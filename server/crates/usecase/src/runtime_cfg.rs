@@ -270,6 +270,9 @@ pub mod bots {
     pub fn reply_poll_ms() -> u64 {
         u64_of("bots", "reply_poll_ms")
     }
+    pub fn bot_debounce_ms() -> u64 {
+        u64_of("bots", "bot_debounce_ms")
+    }
 }
 
 pub mod api {

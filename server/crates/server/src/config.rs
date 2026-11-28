@@ -510,11 +510,6 @@ impl Config {
             }
         }
         let p = self.pipeline.as_ref().expect("validated");
-        if p.semantic_sync_timeout_ms > 0 && p.sidecar_timeout_ms == 0 {
-            return Err(ConfigError::Validation(
-                "[pipeline] sidecar_timeout_ms = 0 при ненулевом semantic_sync_timeout_ms".into(),
-            ));
-        }
         // Карты моделей: единственный носитель — [executor]; отсутствие или
         // неполная карта — отказ старта с именем ключа (uwuwu#1726).
         let Some(aliases) = self.executor.model_aliases.as_ref() else {
@@ -615,7 +610,9 @@ impl Config {
             ("clean_batch_cap", p.clean_batch_cap > 0),
         ] {
             if !ok {
-                return Err(ConfigError::Validation(format!("{name} должен быть > 0")));
+                return Err(ConfigError::Validation(format!(
+                    "[pipeline/search] {name} должен быть > 0"
+                )));
             }
         }
         if g.status_ttl_secs < g.items_ttl_secs {

@@ -32,14 +32,22 @@ pub(crate) struct GuardTiming {
     pub healthy_ms: u64,
 }
 
-impl Default for GuardTiming {
-    fn default() -> Self {
+impl GuardTiming {
+    /// Тайминги гарда из `[bots]` config.toml (uwuwu#1726). Именованный
+    /// конструктор: `Default` скрывал бы зависимость от конфига.
+    pub(crate) fn from_config() -> Self {
         use uwuwu_usecase::runtime_cfg::bots;
         Self {
             backoff_base_ms: bots::guard_backoff_base_ms(),
             backoff_cap_ms: bots::guard_backoff_cap_ms(),
             healthy_ms: bots::guard_healthy_ms(),
         }
+    }
+}
+
+impl Default for GuardTiming {
+    fn default() -> Self {
+        Self::from_config()
     }
 }
 
@@ -130,8 +138,8 @@ impl BotSupervisor {
             debounce_ms: std::env::var("UWUWU_BOT_DEBOUNCE_MS")
                 .ok()
                 .and_then(|value| value.parse().ok())
-                .unwrap_or(60_000),
-            guard: GuardTiming::default(),
+                .unwrap_or_else(uwuwu_usecase::runtime_cfg::bots::bot_debounce_ms),
+            guard: GuardTiming::from_config(),
             compact: None,
             running: Mutex::new(HashMap::new()),
         }
