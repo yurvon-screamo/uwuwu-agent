@@ -602,6 +602,22 @@ impl Config {
                 )));
             }
         }
+        for (name, ok) in [
+            ("sidecar_timeout_ms", p.sidecar_timeout_ms > 0),
+            (
+                "env_gc_verdict_deadline_ms",
+                p.env_gc_verdict_deadline_ms > 0,
+            ),
+            ("budget_floor", p.budget_floor > 0),
+            ("sync_backoff_ms", s.sync_backoff_ms > 0),
+            ("sweep_batch_cap", p.sweep_batch_cap > 0),
+            ("env_gc_batch_cap", p.env_gc_batch_cap > 0),
+            ("clean_batch_cap", p.clean_batch_cap > 0),
+        ] {
+            if !ok {
+                return Err(ConfigError::Validation(format!("{name} должен быть > 0")));
+            }
+        }
         if g.status_ttl_secs < g.items_ttl_secs {
             return Err(ConfigError::Validation(
                 "[github] status_ttl_secs < items_ttl_secs: инвариант #1346".into(),

@@ -34,10 +34,11 @@ pub(crate) struct GuardTiming {
 
 impl Default for GuardTiming {
     fn default() -> Self {
+        use uwuwu_usecase::runtime_cfg::bots;
         Self {
-            backoff_base_ms: 30_000,
-            backoff_cap_ms: 1_800_000,
-            healthy_ms: 600_000,
+            backoff_base_ms: bots::guard_backoff_base_ms(),
+            backoff_cap_ms: bots::guard_backoff_cap_ms(),
+            healthy_ms: bots::guard_healthy_ms(),
         }
     }
 }
@@ -122,8 +123,8 @@ impl BotSupervisor {
             token_of: Arc::new(|env| std::env::var(env).ok().filter(|v| !v.trim().is_empty())),
             // 3600с (владелец 16.11: «15 мало — делай час»): тяжёлые
             // методички/длинные генерации; полл 2с ловит ответ раньше
-            reply_cap_ms: 3_600_000,
-            reply_poll_ms: 2_000,
+            reply_cap_ms: uwuwu_usecase::runtime_cfg::bots::reply_cap_ms(),
+            reply_poll_ms: uwuwu_usecase::runtime_cfg::bots::reply_poll_ms(),
             // Оверрайд только для мок-стенда e2e (по лекалу UWUWU_TG_API):
             // прод-окно — минута по записи владельца 24.11 (#1596).
             debounce_ms: std::env::var("UWUWU_BOT_DEBOUNCE_MS")
