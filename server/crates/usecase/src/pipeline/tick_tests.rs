@@ -26,6 +26,17 @@ fn flash_raw() -> String {
 fn smart_raw() -> String {
     crate::runtime_cfg::executor::aliases()["smart"].clone()
 }
+fn common_raw() -> String {
+    crate::runtime_cfg::executor::aliases()["common"].clone()
+}
+/// Модель целевого провайдера пика — из `[pipeline] peak_provider`,
+/// а не из алиаса `smart`: смена smart не должна ломать тесты пика.
+fn peak_raw() -> String {
+    format!("{}/glm-test#high", crate::spawn_models::peak_provider())
+}
+fn variant_of(raw: &str) -> String {
+    raw.rsplit('#').next().unwrap_or("high").to_string()
+}
 
 struct FakeBoard {
     /// Mutex — тест-хореографии волн (#1412) добавляют строки между тиками
@@ -1177,7 +1188,7 @@ fn fixture_usecase(
 
 /// Карта, где все этапы на GLM — пик-гейт (#1680) должен держать их как раньше.
 fn glm_models() -> Arc<crate::spawn_models::SpawnModels> {
-    let glm = uwuwu_domain::SpawnModel::parse(&smart_raw()).expect("glm-модель");
+    let glm = uwuwu_domain::SpawnModel::parse(&peak_raw()).expect("glm-модель");
     let aliases = crate::model_aliases::ModelAliases::new(glm.clone(), glm.clone(), glm);
     Arc::new(crate::spawn_models::SpawnModels::new(
         aliases,
@@ -1190,7 +1201,7 @@ fn glm_models() -> Arc<crate::spawn_models::SpawnModels> {
 fn explicit_models() -> Arc<crate::spawn_models::SpawnModels> {
     let raws: HashMap<String, String> = [
         ("flash", &flash_raw()),
-        ("common", &flash_raw()),
+        ("common", &common_raw()),
         ("smart", &smart_raw()),
     ]
     .into_iter()
@@ -7728,7 +7739,10 @@ async fn analyst_wave_one_session_for_all_rows() {
         uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap().model,
         "модель аналитика — карта сервера (#1154)"
     );
-    assert_eq!(specs[0].variant.as_deref(), Some("high"));
+    assert_eq!(
+        specs[0].variant.as_deref(),
+        Some(variant_of(&flash_raw()).as_str())
+    );
     // Todo-строка мимо волны; обе Analys-строки в пачке, счётчик первой попытки
     let inner = state.0.lock().unwrap();
     assert_eq!(inner.analys_loops.len(), 2, "только строки волны");
@@ -8282,7 +8296,7 @@ async fn analyst_compact_defers_in_peak_window_1661() {
     // Пик откладывает привязку целевого провайдера (#1680, UC-05): ни
     // адмиссии, ни метки коулдауна — ретрай возможен сразу после окна.
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding("analyst", "p", "ses_master", &smart_raw(), "/tmp/checkout");
+    state.set_master_binding("analyst", "p", "ses_master", &peak_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0);
     fake.usage.lock().unwrap().insert("ses_master".into(), 90.0);
@@ -8329,7 +8343,7 @@ async fn compact_pass_peak_defers_only_target_provider_1661() {
     // модели окно держит только zai-coding-plan, чужие провайдеры идут
     // без отложки. Пин ловит снятие `peak_applies` в CompactPass::run().
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding("analyst", "a", "ses_glm", &smart_raw(), "/tmp/checkout");
+    state.set_master_binding("analyst", "a", "ses_glm", &peak_raw(), "/tmp/checkout");
     state.set_master_binding("analyst", "b", "ses_flash", &flash_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0);
@@ -9070,7 +9084,10 @@ async fn reviewer_spawns_for_review_analys_wave() {
         uwuwu_domain::SpawnModel::parse(&smart_raw()).unwrap().model,
         "модель ревьювера аналитики — карта сервера (#1154, #1634 срез 4)"
     );
-    assert_eq!(specs[0].variant.as_deref(), Some("high"));
+    assert_eq!(
+        specs[0].variant.as_deref(),
+        Some(variant_of(&flash_raw()).as_str())
+    );
 }
 
 #[tokio::test]
@@ -11191,7 +11208,7 @@ async fn high_complexity_shifts_stage_spawn_model_by_one_level() {
         .iter()
         .find(|s| !s.bootstrap)
         .expect("рабочая сессия в спеках");
-    let want = uwuwu_domain::SpawnModel::parse(&flash_raw()).expect("common-алиас");
+    let want = uwuwu_domain::SpawnModel::parse(&common_raw()).expect("common-алиас");
     assert_eq!(work.model, want.model, "дев: flash→common (+1)");
     let boot = specs.iter().find(|s| s.bootstrap).expect("bootstrap");
     let flash = uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap();
@@ -11223,7 +11240,7 @@ async fn low_complexity_moves_reviewer_out_of_peak_gate() {
         .iter()
         .find(|s| !s.bootstrap)
         .expect("рабочая сессия в спеках");
-    let common = uwuwu_domain::SpawnModel::parse(&flash_raw()).expect("common-алиас");
+    let common = uwuwu_domain::SpawnModel::parse(&common_raw()).expect("common-алиас");
     assert_eq!(work.model, common.model, "ревьювер на common (−1)");
 }
 
