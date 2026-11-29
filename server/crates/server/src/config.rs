@@ -1344,4 +1344,32 @@ env_root = "/tmp/env"
             Config::load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         }
     }
+
+    /// uwuwu#1726: старт-проверка обязана называть ключ и секцию. Меняем
+    /// один ключ в загруженном конфиге, без правки кода и теста.
+    #[test]
+    fn zero_runtime_keys_are_rejected_with_key_and_section() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let raw = std::fs::read_to_string(root.join("config.toml")).expect("config.toml");
+        for (key, section) in [
+            ("http_timeout_secs", "github"),
+            ("tg_poll_sec", "bots"),
+            ("bot_debounce_ms", "bots"),
+            ("sidecar_timeout_ms", "pipeline"),
+            ("sync_backoff_ms", "search"),
+        ] {
+            let value: toml::Value = toml::from_str(&raw).expect("toml валиден");
+            let mut table = value;
+            if let Some(entry) = table.get_mut(section).and_then(|v| v.as_table_mut()) {
+                entry.insert(key.to_string(), toml::Value::Integer(0));
+            }
+            let broken = toml::to_string(&table).expect("toml сериализуется");
+            let err = toml::from_str::<Config>(&broken)
+                .expect("toml парсится")
+                .validate_runtime()
+                .expect_err("нуль ключа отклонён");
+            assert!(err.to_string().contains(key), "{key}: {err}");
+            assert!(err.to_string().contains(section), "{section}: {err}");
+        }
+    }
 }

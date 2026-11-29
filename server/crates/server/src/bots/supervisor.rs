@@ -36,11 +36,10 @@ impl GuardTiming {
     /// Тайминги гарда из `[bots]` config.toml (uwuwu#1726). Именованный
     /// конструктор: `Default` скрывал бы зависимость от конфига.
     pub(crate) fn from_config() -> Self {
-        use uwuwu_usecase::runtime_cfg::bots;
         Self {
-            backoff_base_ms: bots::guard_backoff_base_ms(),
-            backoff_cap_ms: bots::guard_backoff_cap_ms(),
-            healthy_ms: bots::guard_healthy_ms(),
+            backoff_base_ms: uwuwu_usecase::runtime_cfg::bots::guard_backoff_base_ms(),
+            backoff_cap_ms: uwuwu_usecase::runtime_cfg::bots::guard_backoff_cap_ms(),
+            healthy_ms: uwuwu_usecase::runtime_cfg::bots::guard_healthy_ms(),
         }
     }
 }
