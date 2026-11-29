@@ -60,7 +60,6 @@
   },
   "default_agent": "developer",
   "lsp": true,
-  "automations": false,
   "permissions": [
     {
       "action": "todowrite",
