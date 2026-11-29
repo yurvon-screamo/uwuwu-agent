@@ -1,9 +1,11 @@
 //! Парс док-спеки бота: fm-шапка (fm_lite, паритет кронов) → BotSpec.
-//! Обязательные поля: model (`provider/id[#variant]`), token_env,
-//! workspace. Битый fm — громкая ошибка парса (молчаливый пропуск
-//! прячет опечатку владельца).
+//! Обязательные поля: model (алиас flash/common/smart или legacy
+//! `provider/id[#variant]`), token_env, workspace. Алиас резолвится в
+//! raw-модель через карту `[executor.model_aliases]`; неизвестный алиас —
+//! громкая ошибка парса (молчаливый пропуск прячет опечатку владельца).
 
 use crate::fm_lite;
+use crate::model_aliases::{ModelAlias, ModelAliases};
 use uwuwu_domain::{BotModel, BotSpec};
 
 /// None/error-строки fm считаются незаданными.
@@ -14,12 +16,24 @@ fn field<'a>(fm: &'a std::collections::BTreeMap<String, String>, key: &str) -> O
         .filter(|v| !v.is_empty())
 }
 
-/// Парс док-спеки; Err — человекочитаемая причина (супервизор логирует
-/// warn раз на тик — bot.spec_invalid).
+/// Парс док-спеки с канон-картой алиасов: точка входа для вызывающих без
+/// серверного конфига. Прод-супервизор использует
+/// [`parse_bot_doc_with_aliases`] — карту из `[executor.model_aliases]`.
 pub fn parse_bot_doc(slug: &str, md: &str) -> Result<BotSpec, String> {
+    parse_bot_doc_with_aliases(slug, md, &ModelAliases::canonical())
+}
+
+/// Парс док-спеки; Err — человекочитаемая причина (супервизор логирует
+/// warn раз на тик — bot.spec_invalid). Алиас `model` резолвится через
+/// переданную карту; legacy raw-id разбирается как раньше.
+pub fn parse_bot_doc_with_aliases(
+    slug: &str,
+    md: &str,
+    aliases: &ModelAliases,
+) -> Result<BotSpec, String> {
     let fm = fm_lite::parse(md);
     let model_raw = field(&fm, "model").ok_or("нет fm model")?;
-    let model = parse_model(model_raw)?;
+    let model = parse_model(model_raw, aliases)?;
     let token_env = field(&fm, "token_env")
         .ok_or("нет fm token_env")?
         .to_string();
@@ -46,8 +60,26 @@ pub fn parse_bot_doc(slug: &str, md: &str) -> Result<BotSpec, String> {
     })
 }
 
-/// `provider/id[#variant]` → BotModel.
-fn parse_model(raw: &str) -> Result<BotModel, String> {
+/// Алиас → raw-модель карты, legacy `provider/id[#variant]` → разбор как
+/// раньше. Всё, что не алиас и не raw-id, — громкая ошибка с именем значения.
+fn parse_model(raw: &str, aliases: &ModelAliases) -> Result<BotModel, String> {
+    match ModelAlias::parse(raw) {
+        Ok(alias) => {
+            let spawn = aliases.get(alias);
+            Ok(BotModel {
+                provider: spawn.model.provider().to_string(),
+                id: spawn.model.id().to_string(),
+                variant: spawn.variant.clone(),
+            })
+        }
+        Err(_) if raw.contains('/') => parse_raw_model(raw),
+        Err(_) => Err(format!(
+            "model: неизвестный алиас '{raw}' (flash/common/smart) или raw provider/id"
+        )),
+    }
+}
+
+fn parse_raw_model(raw: &str) -> Result<BotModel, String> {
     let (prov_id, variant) = raw
         .split_once('#')
         .map_or((raw, None), |(p, v)| (p, Some(v.trim().to_string())));
@@ -106,6 +138,41 @@ greeting: Привет!\nenabled: false\n---\n\n## Методичка\nсозд�
             let s = parse_bot_doc("s", &md).unwrap();
             assert!(!s.enabled, "enabled: {v} должно гасить бота");
         }
+    }
+
+    fn custom_aliases() -> ModelAliases {
+        ModelAliases::new(
+            uwuwu_domain::SpawnModel::parse("flash-prov/flash-id#low").unwrap(),
+            uwuwu_domain::SpawnModel::parse("common-prov/common-id").unwrap(),
+            uwuwu_domain::SpawnModel::parse("smart-prov/smart-id#high").unwrap(),
+        )
+    }
+
+    fn alias_doc(alias: &str) -> String {
+        format!("---\nmodel: {alias}\ntoken_env: TOK\nworkspace: /w\n---\nтело")
+    }
+
+    #[test]
+    fn alias_resolves_to_configured_raw_model() {
+        let spec = parse_bot_doc_with_aliases("s", &alias_doc("smart"), &custom_aliases()).unwrap();
+        assert_eq!(spec.model.provider, "smart-prov");
+        assert_eq!(spec.model.id, "smart-id");
+        assert_eq!(spec.model.variant.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn alias_without_variant_has_no_variant() {
+        let spec =
+            parse_bot_doc_with_aliases("s", &alias_doc("common"), &custom_aliases()).unwrap();
+        assert_eq!(spec.model.provider, "common-prov");
+        assert_eq!(spec.model.variant, None);
+    }
+
+    #[test]
+    fn unknown_alias_fails_loudly_with_name() {
+        let error = parse_bot_doc_with_aliases("s", &alias_doc("ultrasmart"), &custom_aliases())
+            .unwrap_err();
+        assert!(error.contains("ultrasmart"), "{error}");
     }
 
     #[test]

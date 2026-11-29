@@ -7,14 +7,14 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::sleep;
-use uwuwu_domain::{BotModel, ModelRef, Slot, Status};
+use uwuwu_domain::{BotModel, ModelRef, Slot, SpawnModel, Status};
 use uwuwu_usecase::bots::{
     BotAssetStore, BotStateStore, CompactPolicy, MediaKind, TelegramGateway, TgMedia, TgMessage,
     TgUpdate,
 };
 use uwuwu_usecase::{
-    AgentSessionGateway, AssistantReply, Clock, DreamerMark, Liveness, SessionInfo, SessionSpec,
-    TickStateStore, UsecaseError, UsecaseResult, WikiRepo,
+    AgentSessionGateway, AssistantReply, Clock, DreamerMark, Liveness, ModelAliases, SessionInfo,
+    SessionSpec, TickStateStore, UsecaseError, UsecaseResult, WikiRepo,
 };
 
 use super::runner::{forward_line, process_message, spawn_bot_task, BotDeps, BotStructural};
@@ -1465,6 +1465,63 @@ async fn model_change_recreates_session_memory_reset() {
         sessions.created.lock().expect("lock").len(),
         2,
         "ровно одно пересоздание"
+    );
+}
+
+#[tokio::test]
+async fn model_alias_in_doc_resolves_to_configured_raw_model() {
+    let wiki = FakeWiki::with_doc(DOC_SLUG, &doc_md("smart", "UWUWU_BOT_TOKEN_ALIAS", "м"));
+    let sessions = FakeSessions::new();
+    let state = Arc::new(FakeState::default());
+    let clock = FakeClock::at(10_000);
+    let tg = FakeTg::new(vec![private_update(1, "yurvon", "привет")]);
+    let mut sup = supervisor(
+        wiki,
+        sessions.clone(),
+        state.clone(),
+        clock,
+        tg,
+        vec![("UWUWU_BOT_TOKEN_ALIAS", "tok")],
+    );
+    sup.model_aliases = ModelAliases::new(
+        SpawnModel::parse("flash-prov/flash-id#low").unwrap(),
+        SpawnModel::parse("common-prov/common-id").unwrap(),
+        SpawnModel::parse("smart-prov/smart-id#high").unwrap(),
+    );
+    sup.tick().await.unwrap();
+    wait_until(|| state.bot_session(SLUG).is_some(), 2000).await;
+    let created = sessions.created.lock().expect("lock").clone();
+    let session = created.first().expect("сессия создана по алиасу");
+    assert_eq!(session.model, ModelRef::new("smart-prov", "smart-id"));
+    assert_eq!(session.variant.as_deref(), Some("high"));
+}
+
+#[tokio::test]
+async fn unknown_model_alias_does_not_spawn_bot() {
+    let wiki = FakeWiki::with_doc(
+        DOC_SLUG,
+        &doc_md("ultrasmart", "UWUWU_BOT_TOKEN_ALIAS2", "м"),
+    );
+    let sessions = FakeSessions::new();
+    let state = Arc::new(FakeState::default());
+    let clock = FakeClock::at(10_000);
+    let tg = FakeTg::new(vec![private_update(1, "yurvon", "привет")]);
+    let sup = supervisor(
+        wiki,
+        sessions.clone(),
+        state,
+        clock,
+        tg,
+        vec![("UWUWU_BOT_TOKEN_ALIAS2", "tok")],
+    );
+    sup.tick().await.unwrap();
+    assert!(
+        !sup.is_running(SLUG),
+        "неизвестный алиас — бот не поднимается"
+    );
+    assert!(
+        sessions.created.lock().expect("lock").is_empty(),
+        "сессия не создаётся при битом алиасе"
     );
 }
 

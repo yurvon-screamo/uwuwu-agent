@@ -703,6 +703,9 @@ async fn run(
         );
         // Политика построена выше (общая для ботов и аналитики, #1607).
         bot_supervisor.compact = compact_policy;
+        // Алиасы fm ботов — та же карта [executor.model_aliases], что и у
+        // агентов (#1767); raw-модель задана один раз.
+        bot_supervisor.model_aliases = spawn_models.aliases().clone();
         let bot_supervisor = Arc::new(bot_supervisor);
         sidecars.push(Sidecar {
             name: "bots".into(),
