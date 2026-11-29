@@ -1,5 +1,6 @@
 //! opencode-исполнитель: REST-клиент, реализация AgentSessionGateway.
-//! Endpoints сверен с openapi опенкода 2.3.0.
+//! Endpoints сверены с openapi опенкода 2.4.2 (перепроверка #1779: было
+//! 2.3.0, изменений потребляемых поверхностей нет).
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
