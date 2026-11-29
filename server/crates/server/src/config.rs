@@ -485,9 +485,12 @@ impl Config {
             path: path.to_path_buf(),
             source,
         })?;
-        uwuwu_usecase::runtime_cfg::init_from_str(&raw).map_err(ConfigError::Validation)?;
         cfg.validate()?;
         cfg.validate_runtime()?;
+        // Общий конфиг процесса устанавливается только после успешной
+        // проверки: отклонённый файл не должен менять поведение соседних
+        // тестов/вызовов (uwuwu#1726).
+        uwuwu_usecase::runtime_cfg::init_from_str(&raw).map_err(ConfigError::Validation)?;
         Ok(cfg)
     }
 
@@ -572,6 +575,8 @@ impl Config {
             ("http_timeout_secs", g.http_timeout_secs > 0),
             ("wiki_cache_ttl_secs", g.wiki_cache_ttl_secs > 0),
             ("gql_budget_low", g.gql_budget_low > 0),
+            ("page_size", g.page_size > 0),
+            ("max_pages", g.max_pages > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(

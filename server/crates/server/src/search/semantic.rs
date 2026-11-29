@@ -34,11 +34,10 @@ pub struct ClientTimeouts {
 
 impl Default for ClientTimeouts {
     fn default() -> Self {
-        use uwuwu_usecase::runtime_cfg::search;
         Self {
-            connect: Duration::from_secs(search::connect_secs()),
-            query_total: Duration::from_secs(search::query_total_secs()),
-            batch_total: Duration::from_secs(search::batch_total_secs()),
+            connect: Duration::from_secs(uwuwu_usecase::runtime_cfg::search::connect_secs()),
+            query_total: Duration::from_secs(uwuwu_usecase::runtime_cfg::search::query_total_secs()),
+            batch_total: Duration::from_secs(uwuwu_usecase::runtime_cfg::search::batch_total_secs()),
         }
     }
 }
