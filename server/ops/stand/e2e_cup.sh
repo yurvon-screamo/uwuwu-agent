@@ -61,6 +61,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# uwuwu#1726: обязательные секции рантайма — срез server/config.toml,
+# единого источника значений (а не копия чисел в стенде).
+append_runtime_sections() { # $1 — файл конфига
+  sed -n '/^\[executor\.model_aliases\]/,/^\[policy\]/p' config.toml | sed '$d' >> "$1"
+  sed -n '/^\[search\]/,$p' config.toml >> "$1"
+}
+
 mk_config() { # $1 — файл
   cat > "$1" <<EOF
 mode = "live"
@@ -98,6 +105,7 @@ checkout = "/home/yurvon/uwuwu-agent"
 env_root = "/home/yurvon/agents-env"
 executor = "redmi-mock"
 EOF
+  append_runtime_sections "$1"
 }
 mk_config "$CONFIG"
 SRV_PID=""

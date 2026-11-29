@@ -498,18 +498,20 @@ impl AgentSessionGateway for OpencodeClient {
         // слепая зона «новейших-100» прятала ходы в полёте с тишиной
         // провайдера (#1150: 72 мин без движения time.updated) от second
         // source и env-гарда: churn спавнов кладёт новые сессии наверх.
-        const PAGE_LIMIT: usize = 1000;
-        const MAX_PAGES: usize = 100;
+        // uwuwu#1726: лимиты страниц списка сессий — [bots] session_page_limit
+        // и session_max_pages, не константы в коде.
+        let page_limit = uwuwu_usecase::runtime_cfg::bots::session_page_limit();
+        let max_pages = uwuwu_usecase::runtime_cfg::bots::session_max_pages();
         let mut out = Vec::new();
         let mut cursor: Option<String> = None;
-        for _ in 0..MAX_PAGES {
-            let mut url = format!("/session?limit={PAGE_LIMIT}");
+        for _ in 0..max_pages {
+            let mut url = format!("/session?limit={page_limit}");
             if let Some(c) = &cursor {
                 url.push_str(&format!("&cursor={c}"));
             }
             let (status, resp) = self.call(None, &url, reqwest::Method::GET, None).await?;
             Self::check(status, "list sessions")?;
-            let (page, next) = parse_session_page(&resp, PAGE_LIMIT);
+            let (page, next) = parse_session_page(&resp, page_limit);
             out.extend(page);
             let Some(next) = next else {
                 return Ok(out);
@@ -517,7 +519,8 @@ impl AgentSessionGateway for OpencodeClient {
             cursor = Some(next);
         }
         Err(UsecaseError::Session(format!(
-            "list sessions: пагинация не сошлась за {MAX_PAGES} страниц — список искажён, тик пропустит"
+            "list sessions: пагинация не сошлась за {} страниц — список искажён, тик пропустит",
+            max_pages
         )))
     }
 

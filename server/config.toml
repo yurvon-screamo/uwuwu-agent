@@ -195,6 +195,7 @@ post_retention_days = 7
 
 [github]
 http_timeout_secs = 120
+# first GraphQL GitHub: 1..100; 50 — запас к лимиту шлюза (100 строк ~2–3 с)
 page_size = 50
 max_pages = 20
 verify_gql_attempts = 5

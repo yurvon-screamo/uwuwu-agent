@@ -908,7 +908,7 @@ struct ShrinkMeasures {
 fn shrink_guard(section: &str, number: u64, m: ShrinkMeasures) -> UsecaseResult<bool> {
     let body_shrunk = radical_shrink(m.body_was, m.body_now);
     let section_shrunk =
-        m.section_was >= SECTION_GUARD_FLOOR && radical_shrink(m.section_was, m.section_now);
+        m.section_was >= section_guard_floor() && radical_shrink(m.section_was, m.section_now);
     if !body_shrunk && !section_shrunk {
         return Ok(false);
     }
@@ -944,16 +944,16 @@ fn radical_shrink(old: usize, new: usize) -> bool {
 /// несёт потерь data-loss-класса, чистое соотношение стреляло бы по
 /// каждой правке однострочника. Тело-плечо без пола: срез трети носителя
 /// подозрителен при любом размере (одна константа #1409).
-const SECTION_GUARD_FLOOR: usize = 1024;
+/// Значение — `[api] section_guard_floor` (uwuwu#1726).
+fn section_guard_floor() -> usize {
+    crate::runtime_cfg::api::section_guard_floor()
+}
 
 /// Контрольное чтение носителя после успешной мутации (честная квитанция
 /// #1331, ADR-093): мутация отвечает успехом только как факт доставки.
 /// В аномальных окнах носителя (18.44–18.52Z 18.11) эхо-PATCH проходило
 /// при неприменившейся записи — контрольное чтение ловит то, что эхо
 /// пропускает; сильнее на Issues API ничего нет (If-Match не поддерживается).
-const VERIFY_ATTEMPTS: usize = 3;
-const VERIFY_PAUSE_MS: u64 = 1000;
-
 enum Delivery<T> {
     /// Носитель прочитан и содержит ожидаемое — факт доставки.
     Verified(T),
@@ -967,8 +967,8 @@ enum Delivery<T> {
     Blind,
 }
 
-/// До VERIFY_ATTEMPTS попыток чтения носителя с паузой VERIFY_PAUSE_MS
-/// между ними (план-контракт 3×1с, прецедент verify_status): пауза
+/// До `[api] verify_attempts` попыток чтения носителя с паузой
+/// `[api] verify_pause_ms` между ними (прецедент verify_status): пауза
 /// смягчает ложные Stale-отказы на секундном лаге видимости носителя —
 /// минутные аномальные окна инцидента #1331 не покрываются ни паузой,
 /// ни ретраями, но и не осложняются ими. Последняя попытка решает исход:
@@ -980,9 +980,11 @@ where
     M: Fn(&T) -> bool,
 {
     let mut stale = false;
-    for attempt in 0..VERIFY_ATTEMPTS {
+    let attempts = crate::runtime_cfg::pipeline::verify_attempts();
+    let pause_ms = crate::runtime_cfg::pipeline::verify_pause_ms();
+    for attempt in 0..attempts {
         if attempt > 0 {
-            clock.sleep_ms(VERIFY_PAUSE_MS);
+            clock.sleep_ms(pause_ms);
         }
         match read().await {
             Ok(v) if matches(&v) => return Delivery::Verified(v),

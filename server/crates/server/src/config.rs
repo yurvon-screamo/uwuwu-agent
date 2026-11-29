@@ -532,22 +532,30 @@ impl Config {
                 "отсутствует обязательная секция [executor.models]".into(),
             ));
         };
+        // uwuwu#1726: имена агентов выводим из доменного Agent через
+        // канонический agent_name — строковый дрейф теперь ловится компилятором.
         for agent in [
-            "default",
-            "developer",
-            "plan-reviewer",
-            "code-quality-reviewer",
-            "tester",
-            "test-reviewer",
-            "analyst",
-            "analyst-reviewer",
-            "dreamer",
+            uwuwu_domain::Agent::Developer,
+            uwuwu_domain::Agent::PlanReviewer,
+            uwuwu_domain::Agent::CodeQualityReviewer,
+            uwuwu_domain::Agent::Tester,
+            uwuwu_domain::Agent::TestReviewer,
+            uwuwu_domain::Agent::Analyst,
+            uwuwu_domain::Agent::AnalystReviewer,
+            uwuwu_domain::Agent::Dreamer,
         ] {
-            if !models.contains_key(agent) {
+            let name = uwuwu_usecase::agent_name(agent);
+            if !models.contains_key(name) {
                 return Err(ConfigError::Validation(format!(
-                    "[executor.models].{agent}: нет назначения"
+                    "[executor.models].{name}: нет назначения"
                 )));
             }
+        }
+        // "default" — базовый слот, не вариант Agent.
+        if !models.contains_key("default") {
+            return Err(ConfigError::Validation(
+                "[executor.models].default: нет назначения".into(),
+            ));
         }
         let b = self.blob.as_ref().expect("validated");
         if b.presign_ttl_secs > 7 * 24 * 60 * 60 {
@@ -571,6 +579,14 @@ impl Config {
             }
         }
         let g = self.github.as_ref().expect("validated");
+        // Аргумент `first` GraphQL GitHub обязан лежать в 1..100 — страницу
+        // больше 100 шлюз не вернёт (документация «Using pagination in the
+        // GraphQL API»). Верхняя граница держит запас к лимиту шлюза.
+        if g.page_size > 100 {
+            return Err(ConfigError::Validation(
+                "[github] page_size > 100: GraphQL GitHub принимает first в 1..100".into(),
+            ));
+        }
         for (name, ok) in [
             ("http_timeout_secs", g.http_timeout_secs > 0),
             ("wiki_cache_ttl_secs", g.wiki_cache_ttl_secs > 0),
@@ -1350,17 +1366,39 @@ env_root = "/tmp/env"
         }
     }
 
-    /// uwuwu#1726: старт-проверка обязана называть ключ и секцию.
-    /// Изолированный валидный носитель + одна правка, загрузка через
-    /// `Config::load` — тот же путь, что и на старте сервера.
-    #[test]
-    fn zero_runtime_keys_are_rejected_on_load_with_key_and_section() {
+    /// Одна правка в загруженном носителе, загрузка через `Config::load` —
+    /// тот же путь, что и на старте сервера. Временный каталог убирается
+    /// до возврата результата, в том числе при отказе (uwuwu#1726).
+    fn load_with_override(
+        key: &str,
+        section: &str,
+        value: toml::Value,
+    ) -> Result<Config, ConfigError> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let raw = std::fs::read_to_string(root.join("config.toml")).expect("config.toml");
-        let base: toml::Value = toml::from_str(&raw).expect("toml валиден");
-        let dir = std::env::temp_dir().join(format!("uwu-cfg-zero-{}", std::process::id()));
+        let mut table: toml::Value = toml::from_str(&raw).expect("toml валиден");
+        let entry = table
+            .get_mut(section)
+            .and_then(|v| v.as_table_mut())
+            .unwrap_or_else(|| panic!("[{section}] в базовом конфиге"));
+        entry.insert(key.to_string(), value);
+        static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "uwu-cfg-test-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         std::fs::create_dir_all(&dir).expect("tempdir");
         let path = dir.join("config.toml");
+        std::fs::write(&path, toml::to_string(&table).expect("toml")).expect("config");
+        let result = Config::load(&path);
+        std::fs::remove_dir_all(&dir).ok();
+        result
+    }
+
+    /// uwuwu#1726: старт-проверка обязана называть ключ и секцию.
+    #[test]
+    fn zero_runtime_keys_are_rejected_on_load_with_key_and_section() {
         for (key, section) in [
             ("http_timeout_secs", "github"),
             ("tg_poll_sec", "bots"),
@@ -1368,17 +1406,20 @@ env_root = "/tmp/env"
             ("sidecar_timeout_ms", "pipeline"),
             ("sync_backoff_ms", "search"),
         ] {
-            let mut table = base.clone();
-            let entry = table
-                .get_mut(section)
-                .and_then(|v| v.as_table_mut())
-                .unwrap_or_else(|| panic!("[{section}] в базовом конфиге"));
-            entry.insert(key.to_string(), toml::Value::Integer(0));
-            std::fs::write(&path, toml::to_string(&table).expect("toml")).expect("config");
-            let err = Config::load(&path).expect_err("нуль ключа отклонён на загрузке");
+            let err = load_with_override(key, section, toml::Value::Integer(0))
+                .expect_err("нуль ключа отклонён на загрузке");
             assert!(err.to_string().contains(key), "{key}: {err}");
             assert!(err.to_string().contains(section), "{section}: {err}");
         }
-        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// uwuwu#1726: `first` GraphQL GitHub ограничен 1..100 — верхняя
+    /// граница обязательна, иначе шлюз не вернёт страницу.
+    #[test]
+    fn page_size_above_github_limit_is_rejected_on_load() {
+        let err = load_with_override("page_size", "github", toml::Value::Integer(101))
+            .expect_err("page_size > 100 отклонён на загрузке");
+        assert!(err.to_string().contains("page_size"), "{err}");
+        assert!(err.to_string().contains("100"), "{err}");
     }
 }

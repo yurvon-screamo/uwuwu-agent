@@ -279,6 +279,12 @@ pub mod bots {
     pub fn bot_debounce_ms() -> u64 {
         u64_of("bots", "bot_debounce_ms")
     }
+    pub fn session_page_limit() -> usize {
+        usize_of("bots", "session_page_limit")
+    }
+    pub fn session_max_pages() -> usize {
+        usize_of("bots", "session_max_pages")
+    }
 }
 
 pub mod api {

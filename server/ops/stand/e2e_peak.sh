@@ -29,6 +29,17 @@ cd "$(dirname "$0")/../.."   # server/
 # не следует; сам файл валиден отдельно (SC1091 off на этой строке, #1304)
 # shellcheck disable=SC1091
 source "$(dirname "$0")/stand_ports.sh"
+
+# uwuwu#1726: обязательные секции рантайма ([executor.model_aliases/models],
+# [search], [pipeline], [api], [github], [blob], [bots]) берутся из
+# server/config.toml — одного источника значений. Стенд задаёт только свои
+# port/executor/policy, остальное дополняется срезом живого конфига, чтобы
+# Config::load не отказывал старт с «отсутствует обязательная секция».
+append_runtime_sections() {
+  sed -n '/^\[executor\.model_aliases\]/,/^\[policy\]/p' config.toml | sed '$d' >> "$1"
+  sed -n '/^\[search\]/,$p' config.toml >> "$1"
+}
+
 ports="$(stand_pick_ports 2)"
 read -r PORT_SRV_D PORT_MOCK_D <<<"$ports"
 PORT_MOCK="${PORT_MOCK:-$PORT_MOCK_D}"; PORT_SRV="${PORT_SRV:-$PORT_SRV_D}"
@@ -100,6 +111,7 @@ repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/yurvon/uwuwu-agent"
 env_root = "/home/yurvon/agents-env"
 EOF
+append_runtime_sections "$CONFIG"
 # Конец окна: peak off (V3/V4 — гейт оценивается временем тика после рестарта)
 sed 's/peak = { enabled = true.*}/peak = { enabled = false, start_min = 0, end_min = 0 }/' \
   "$CONFIG" > "$CONFIG_OFF"

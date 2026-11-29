@@ -6,9 +6,6 @@ use crate::ports::{IssueView, TaskBoardRepo, WikiRepo};
 use std::sync::Arc;
 use uwuwu_domain::Task;
 
-/// Сколько последних комментов несёт карточка задачи.
-const CARD_COMMENTS: usize = 10;
-
 /// Карточка task_get (#1604): носитель + `comments_fetched` — сколько
 /// комментов прочитано с носителя до среза хвоста (страница фетча, ≤100;
 /// честная пагинация — отдельное решение, вне #1604). Заголовок хвоста
@@ -63,7 +60,7 @@ impl TaskView {
             .comments
             .into_iter()
             .rev()
-            .take(CARD_COMMENTS)
+            .take(crate::runtime_cfg::api::card_comments())
             .rev()
             .collect();
         Ok(CardView {
@@ -131,8 +128,11 @@ pub struct PersonView {
     wiki: Arc<dyn WikiRepo>,
 }
 
-/// Слаг персоны (верхний уровень конфигурации, #1214: docs/person/README.md).
-pub const PERSON_SLUG: &str = "person/README";
+/// Слаг персоны — `[api] person_slug` (uwuwu#1726). Именованный доступ,
+/// чтобы не держать копию значения в коде.
+fn person_slug() -> String {
+    crate::runtime_cfg::api::person_slug()
+}
 
 impl PersonView {
     pub fn new(wiki: Arc<dyn WikiRepo>) -> Self {
@@ -141,7 +141,7 @@ impl PersonView {
 
     pub async fn show(&self) -> Result<String, ViewError> {
         self.wiki
-            .read_doc(PERSON_SLUG)
+            .read_doc(&person_slug())
             .await?
             .ok_or_else(|| ViewError::NotFound("persona (PERSON)".into()))
     }

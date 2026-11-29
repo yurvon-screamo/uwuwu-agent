@@ -128,10 +128,20 @@ impl BotSupervisor {
             reply_poll_ms: uwuwu_usecase::runtime_cfg::bots::reply_poll_ms(),
             // Оверрайд только для мок-стенда e2e (по лекалу UWUWU_TG_API):
             // прод-окно — минута по записи владельца 24.11 (#1596).
-            debounce_ms: std::env::var("UWUWU_BOT_DEBOUNCE_MS")
+            debounce_ms: match std::env::var("UWUWU_BOT_DEBOUNCE_MS")
                 .ok()
-                .and_then(|value| value.parse().ok())
-                .unwrap_or_else(uwuwu_usecase::runtime_cfg::bots::bot_debounce_ms),
+                .and_then(|value| value.parse::<u64>().ok())
+            {
+                // uwuwu#1726: нулевой env-оверрайд обходил старт-проверку
+                // TOML — отклоняем его громко и падаем назад на конфиг.
+                Some(0) => {
+                    tracing::warn!(event = "bot.debounce_env_zero",
+                        "UWUWU_BOT_DEBOUNCE_MS=0 не применяется: используется [bots] bot_debounce_ms");
+                    uwuwu_usecase::runtime_cfg::bots::bot_debounce_ms()
+                }
+                Some(ms) => ms,
+                None => uwuwu_usecase::runtime_cfg::bots::bot_debounce_ms(),
+            },
             guard: GuardTiming::from_config(),
             compact: None,
             running: Mutex::new(HashMap::new()),
