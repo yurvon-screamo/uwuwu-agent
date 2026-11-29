@@ -122,7 +122,7 @@ async fn items_page_carries_the_bounded_page_size() {
 #[tokio::test]
 async fn endless_pagination_stops_at_the_page_guard() {
     // Arrange: каждая страница обещает следующую
-    let pages = vec![items_page(1, 1, Some("same")); MAX_PAGES];
+    let pages = vec![items_page(1, 1, Some("same")); max_pages()];
     let gql = staged(&[(BOARD_ID, BOARD)], &pages);
 
     // Act

@@ -1345,12 +1345,17 @@ env_root = "/tmp/env"
         }
     }
 
-    /// uwuwu#1726: старт-проверка обязана называть ключ и секцию. Меняем
-    /// один ключ в загруженном конфиге, без правки кода и теста.
+    /// uwuwu#1726: старт-проверка обязана называть ключ и секцию.
+    /// Изолированный валидный носитель + одна правка, загрузка через
+    /// `Config::load` — тот же путь, что и на старте сервера.
     #[test]
-    fn zero_runtime_keys_are_rejected_with_key_and_section() {
+    fn zero_runtime_keys_are_rejected_on_load_with_key_and_section() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let raw = std::fs::read_to_string(root.join("config.toml")).expect("config.toml");
+        let base: toml::Value = toml::from_str(&raw).expect("toml валиден");
+        let dir = std::env::temp_dir().join(format!("uwu-cfg-zero-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("tempdir");
+        let path = dir.join("config.toml");
         for (key, section) in [
             ("http_timeout_secs", "github"),
             ("tg_poll_sec", "bots"),
@@ -1358,18 +1363,17 @@ env_root = "/tmp/env"
             ("sidecar_timeout_ms", "pipeline"),
             ("sync_backoff_ms", "search"),
         ] {
-            let value: toml::Value = toml::from_str(&raw).expect("toml валиден");
-            let mut table = value;
-            if let Some(entry) = table.get_mut(section).and_then(|v| v.as_table_mut()) {
-                entry.insert(key.to_string(), toml::Value::Integer(0));
-            }
-            let broken = toml::to_string(&table).expect("toml сериализуется");
-            let err = toml::from_str::<Config>(&broken)
-                .expect("toml парсится")
-                .validate_runtime()
-                .expect_err("нуль ключа отклонён");
+            let mut table = base.clone();
+            let entry = table
+                .get_mut(section)
+                .and_then(|v| v.as_table_mut())
+                .unwrap_or_else(|| panic!("[{section}] в базовом конфиге"));
+            entry.insert(key.to_string(), toml::Value::Integer(0));
+            std::fs::write(&path, toml::to_string(&table).expect("toml")).expect("config");
+            let err = Config::load(&path).expect_err("нуль ключа отклонён на загрузке");
             assert!(err.to_string().contains(key), "{key}: {err}");
             assert!(err.to_string().contains(section), "{section}: {err}");
         }
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -88,10 +88,14 @@ const BOARD_ITEMS_QUERY: &str = r#"
 /// Строк на страницу снимка. Страница держится в секундах — запас к
 /// лимиту шлюза на случай замедления бэкенда GitHub (замер 23.11:
 /// 100 строк — 2–3 с, шлюз обрывал документ на 10 с).
-const PAGE_SIZE: usize = 50;
+fn page_size() -> usize {
+    uwuwu_usecase::runtime_cfg::github::page_size()
+}
 /// Потолок страниц на снимок — гард бесконечной пагинации. Вместе с
-/// PAGE_SIZE держит прежний потолок строк доски.
-const MAX_PAGES: usize = 20;
+/// page_size держит прежний потолок строк доски.
+fn max_pages() -> usize {
+    uwuwu_usecase::runtime_cfg::github::max_pages()
+}
 
 /// TTL-кеш значений по ключу (#1243): цена обращения к GitHub GraphQL
 /// высока (полный снимок доски — страница за страницей, без кеша доходило
@@ -863,10 +867,10 @@ where
     };
     let mut rows = Vec::new();
     let mut cursor: Option<String> = None;
-    for _ in 0..MAX_PAGES {
+    for _ in 0..max_pages() {
         let data = gql(
             BOARD_ITEMS_QUERY,
-            json!({ "id": meta.project_id, "first": PAGE_SIZE, "after": cursor }),
+            json!({ "id": meta.project_id, "first": page_size(), "after": cursor }),
         )
         .await?;
         let project = &data["node"];
@@ -888,7 +892,8 @@ where
         cursor = items["pageInfo"]["endCursor"].as_str().map(String::from);
     }
     Err(UsecaseError::Board(format!(
-        "board «{board}» exceeded the {MAX_PAGES} pages — the guard"
+        "board «{board}» exceeded the {} pages — the guard",
+        max_pages()
     )))
 }
 

@@ -223,6 +223,12 @@ pub mod github {
     pub fn wiki_cache_ttl_secs() -> u64 {
         u64_of("github", "wiki_cache_ttl_secs")
     }
+    pub fn page_size() -> usize {
+        usize_of("github", "page_size")
+    }
+    pub fn max_pages() -> usize {
+        usize_of("github", "max_pages")
+    }
 }
 
 pub mod blob {
