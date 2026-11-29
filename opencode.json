@@ -43,6 +43,15 @@
     }
   },
   "providers": {
+    "opencode-go": {
+      "models": {
+        "hy4-flash-free": {
+          "limit": {
+            "input": 572000
+          }
+        }
+      }
+    },
     "zai-coding-plan": {
       "models": {
         "glm-5.3-flash": {
