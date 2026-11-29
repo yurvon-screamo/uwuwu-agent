@@ -3,14 +3,14 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@opencode/plugin": "0.0.0-beta-19425"
+    "@opencode/plugin": "2.4.2"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {
-    "@opentui/core": "0.5.10",
-    "@opentui/solid": "0.5.10",
+    "@opentui/core": "0.8.4",
+    "@opentui/solid": "0.8.4",
     "@types/bun": "1.4.4",
     "solid-js": "^1.9.18",
     "typescript": "^5.9.3"

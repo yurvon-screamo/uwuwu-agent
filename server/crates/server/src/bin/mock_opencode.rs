@@ -1,7 +1,7 @@
 //! mock-opencode: эмулятор исполнителя для безопасного дебага конвейера
 //! uwuwu-server (без LLM, без Railway, на лаптопе). Контракты — 1:1 с
-//! OpencodeClient (crates/server/src/opencode.rs, openapi 2.3.0 + пин
-//! агента слота из 2.3.2, #1300).
+//! OpencodeClient (crates/server/src/opencode.rs, openapi 2.4.2,
+//! перепроверка #1779 + пин агента слота из 2.3.2, #1300).
 //!
 //! Пин дрейфа (#1329): маршруты пинятся tests/mock_route_coverage.rs
 //! (манифест src/mock_routes.rs + проб реального бинаря) — новый вызов
