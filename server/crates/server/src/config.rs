@@ -590,6 +590,7 @@ impl Config {
             ("guard_healthy_ms", bots.guard_healthy_ms > 0),
             ("reply_cap_ms", bots.reply_cap_ms > 0),
             ("reply_poll_ms", bots.reply_poll_ms > 0),
+            ("bot_debounce_ms", bots.bot_debounce_ms > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
@@ -597,21 +598,22 @@ impl Config {
                 )));
             }
         }
-        for (name, ok) in [
-            ("sidecar_timeout_ms", p.sidecar_timeout_ms > 0),
+        for (section, name, ok) in [
+            ("pipeline", "sidecar_timeout_ms", p.sidecar_timeout_ms > 0),
             (
+                "pipeline",
                 "env_gc_verdict_deadline_ms",
                 p.env_gc_verdict_deadline_ms > 0,
             ),
-            ("budget_floor", p.budget_floor > 0),
-            ("sync_backoff_ms", s.sync_backoff_ms > 0),
-            ("sweep_batch_cap", p.sweep_batch_cap > 0),
-            ("env_gc_batch_cap", p.env_gc_batch_cap > 0),
-            ("clean_batch_cap", p.clean_batch_cap > 0),
+            ("pipeline", "budget_floor", p.budget_floor > 0),
+            ("search", "sync_backoff_ms", s.sync_backoff_ms > 0),
+            ("pipeline", "sweep_batch_cap", p.sweep_batch_cap > 0),
+            ("pipeline", "env_gc_batch_cap", p.env_gc_batch_cap > 0),
+            ("pipeline", "clean_batch_cap", p.clean_batch_cap > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
-                    "[pipeline/search] {name} должен быть > 0"
+                    "[{section}] {name} должен быть > 0"
                 )));
             }
         }

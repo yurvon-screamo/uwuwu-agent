@@ -45,12 +45,6 @@ impl GuardTiming {
     }
 }
 
-impl Default for GuardTiming {
-    fn default() -> Self {
-        Self::from_config()
-    }
-}
-
 struct Running {
     /// Последняя виденная спека (структура/токен — база дифа).
     spec: BotSpec,
