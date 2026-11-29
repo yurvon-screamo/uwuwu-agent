@@ -358,10 +358,11 @@ async fn analyst_review_spawn_carries_model_from_server_map() {
 
     // Assert
     assert!(spawned >= 1, "ревью-спавн состоялся");
+    let aliases = crate::runtime_cfg::executor::aliases();
     assert_model(
         sessions.spec_of(),
         "ревью-спавн аналитики",
-        "zai-coding-plan/glm-5.4#high",
+        &aliases["smart"],
     );
 }
 
@@ -399,11 +400,8 @@ async fn analyst_spawn_carries_model_from_server_map() {
 
     // Assert
     assert!(spawned >= 1, "аналитик-спавн состоялся");
-    assert_model(
-        sessions.spec_of(),
-        "аналитик-спавн",
-        "opencode-go/hy4-flash-free#high",
-    );
+    let aliases = crate::runtime_cfg::executor::aliases();
+    assert_model(sessions.spec_of(), "аналитик-спавн", &aliases["flash"]);
 }
 
 #[tokio::test]
@@ -433,11 +431,8 @@ async fn dreamer_spawn_carries_model_from_server_map() {
 
     // Assert
     assert_eq!(spawned, 1, "дример-спавн состоялся");
-    assert_model(
-        sessions.spec_of(),
-        "дример-спавн",
-        "opencode-go/hy4-flash-free#high",
-    );
+    let aliases = crate::runtime_cfg::executor::aliases();
+    assert_model(sessions.spec_of(), "дример-спавн", &aliases["common"]);
 }
 
 #[tokio::test]
@@ -471,11 +466,8 @@ async fn cron_run_carries_model_from_server_map() {
     // Assert
     assert_eq!(fired.len(), 1, "крон-файр состоялся");
     // мастер без fm agent — Default-слот → default-модель карты
-    assert_model(
-        sessions.spec_of(),
-        "крон-спавн",
-        "opencode-go/hy4-flash-free#high",
-    );
+    let aliases = crate::runtime_cfg::executor::aliases();
+    assert_model(sessions.spec_of(), "крон-спавн", &aliases["flash"]);
 }
 
 #[test]
