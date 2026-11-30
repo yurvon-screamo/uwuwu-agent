@@ -643,16 +643,8 @@ impl Config {
             ("pipeline", "verify_pause_ms", p.verify_pause_ms > 0),
             ("api", "card_comments", a.card_comments > 0),
             ("api", "section_guard_floor", a.section_guard_floor > 0),
-            (
-                "blob",
-                "max_bytes",
-                self.blob.as_ref().expect("validated").max_bytes > 0,
-            ),
-            (
-                "blob",
-                "put_sign_ttl_secs",
-                self.blob.as_ref().expect("validated").put_sign_ttl_secs > 0,
-            ),
+            ("blob", "max_bytes", b.max_bytes > 0),
+            ("blob", "put_sign_ttl_secs", b.put_sign_ttl_secs > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
@@ -1427,12 +1419,28 @@ env_root = "/tmp/env"
             ("bot_debounce_ms", "bots"),
             ("sidecar_timeout_ms", "pipeline"),
             ("sync_backoff_ms", "search"),
+            ("session_page_limit", "bots"),
+            ("session_max_pages", "bots"),
+            ("verify_attempts", "pipeline"),
+            ("verify_pause_ms", "pipeline"),
+            ("card_comments", "api"),
+            ("section_guard_floor", "api"),
+            ("max_bytes", "blob"),
+            ("put_sign_ttl_secs", "blob"),
         ] {
             let err = load_with_override(key, section, toml::Value::Integer(0))
                 .expect_err("нуль ключа отклонён на загрузке");
             assert!(err.to_string().contains(key), "{key}: {err}");
             assert!(err.to_string().contains(section), "{section}: {err}");
         }
+    }
+
+    /// uwuwu#1726: пустой слаг персоны ломает person_show — отказ на загрузке.
+    #[test]
+    fn empty_person_slug_is_rejected_on_load() {
+        let err = load_with_override("person_slug", "api", toml::Value::String(String::new()))
+            .expect_err("пустой person_slug отклонён на загрузке");
+        assert!(err.to_string().contains("person_slug"), "{err}");
     }
 
     /// uwuwu#1726: `first` GraphQL GitHub ограничен 1..100 — верхняя

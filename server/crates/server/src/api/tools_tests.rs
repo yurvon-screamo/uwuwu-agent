@@ -1471,14 +1471,16 @@ async fn task_get_comments_window_full_when_within_limit() {
 /// именно последние N комментов в хронологическом порядке, старейшие
 /// остаются за границей.
 #[tokio::test]
-async fn task_get_comments_tail_carries_latest_ten_in_chronological_order() {
+async fn task_get_comments_tail_carries_latest_window_in_chronological_order() {
+    let window = uwuwu_usecase::runtime_cfg::api::card_comments();
+    let total = window + 2;
     let (tools, _memory) = hub();
     let (number, _) = create_task(&tools, "t: хвост latest", "## П\n\nx.\n").await;
-    for i in 0..12 {
+    for i in 0..total {
         call(
             &tools,
             "task_comment",
-            json!({ "number": number, "text": format!("коммент {i} из 12") }),
+            json!({ "number": number, "text": format!("коммент {i} из {total}") }),
         )
         .await
         .expect("comment");
@@ -1487,31 +1489,26 @@ async fn task_get_comments_tail_carries_latest_ten_in_chronological_order() {
     let card = call(&tools, "task_get", json!({ "number": number }))
         .await
         .expect("get");
-    let tail_at = card
-        .find(&format!(
-            "--- comments (latest {} of 12) ---",
-            uwuwu_usecase::runtime_cfg::api::card_comments()
-        ))
-        .expect("граница хвоста заявлена");
+    let boundary = format!("--- comments (latest {window} of {total}) ---");
+    let tail_at = card.find(&boundary).expect("граница хвоста заявлена");
     let tail = &card[tail_at..];
-    assert!(
-        !tail.contains("коммент 0 из 12"),
-        "старейший 0 за границей окна: {tail}"
-    );
-    assert!(
-        !tail.contains("коммент 1 из 12"),
-        "старейший 1 за границей окна: {tail}"
-    );
+    // Старейшие за границей окна: в хвосте их нет.
+    for i in 0..total - window {
+        assert!(
+            !tail.contains(&format!("коммент {i} из {total}")),
+            "старейший {i} за границей окна: {tail}"
+        );
+    }
+    // Оставшиеся идут в хронологическом порядке.
     let mut at = 0;
-    for i in 2..12 {
-        let marker = format!("коммент {i} из 12");
+    for i in total - window..total {
+        let marker = format!("коммент {i} из {total}");
         let found = tail[at..]
             .find(&marker)
             .unwrap_or_else(|| panic!("{marker} в хвосте после предыдущего: {}", &tail[at..]));
         at += found;
     }
 }
-
 /// #1604 (тест-ревью Common-2): сериализация компактная — одна строка;
 /// pretty парсится так же и тесты проходят, но на большой доске съедает
 /// окно показа финального результата.
