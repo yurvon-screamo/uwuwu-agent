@@ -15,7 +15,7 @@ use uwuwu_usecase::{
     AgentSessionGateway, Clock, Liveness, ModelAliases, TickStateStore, UsecaseResult, WikiRepo,
 };
 
-use super::runner::{spawn_bot_task, BotStructural, RETRY_PAUSE_MS};
+use super::runner::{retry_pause_ms, spawn_bot_task, BotStructural};
 use super::BotLive;
 
 /// Фабрика ТГ-клиента: прод — TelegramClient(token), тесты/e2e — фейки.
@@ -32,12 +32,14 @@ pub(crate) struct GuardTiming {
     pub healthy_ms: u64,
 }
 
-impl Default for GuardTiming {
-    fn default() -> Self {
+impl GuardTiming {
+    /// Тайминги гарда из `[bots]` config.toml (uwuwu#1726). Именованный
+    /// конструктор: `Default` скрывал бы зависимость от конфига.
+    pub(crate) fn from_config() -> Self {
         Self {
-            backoff_base_ms: 30_000,
-            backoff_cap_ms: 1_800_000,
-            healthy_ms: 600_000,
+            backoff_base_ms: uwuwu_usecase::runtime_cfg::bots::guard_backoff_base_ms(),
+            backoff_cap_ms: uwuwu_usecase::runtime_cfg::bots::guard_backoff_cap_ms(),
+            healthy_ms: uwuwu_usecase::runtime_cfg::bots::guard_healthy_ms(),
         }
     }
 }
@@ -125,15 +127,25 @@ impl BotSupervisor {
             token_of: Arc::new(|env| std::env::var(env).ok().filter(|v| !v.trim().is_empty())),
             // 3600с (владелец 16.11: «15 мало — делай час»): тяжёлые
             // методички/длинные генерации; полл 2с ловит ответ раньше
-            reply_cap_ms: 3_600_000,
-            reply_poll_ms: 2_000,
+            reply_cap_ms: uwuwu_usecase::runtime_cfg::bots::reply_cap_ms(),
+            reply_poll_ms: uwuwu_usecase::runtime_cfg::bots::reply_poll_ms(),
             // Оверрайд только для мок-стенда e2e (по лекалу UWUWU_TG_API):
             // прод-окно — минута по записи владельца 24.11 (#1596).
-            debounce_ms: std::env::var("UWUWU_BOT_DEBOUNCE_MS")
+            debounce_ms: match std::env::var("UWUWU_BOT_DEBOUNCE_MS")
                 .ok()
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(60_000),
-            guard: GuardTiming::default(),
+                .and_then(|value| value.parse::<u64>().ok())
+            {
+                // uwuwu#1726: нулевой env-оверрайд обходил старт-проверку
+                // TOML — отклоняем его громко и падаем назад на конфиг.
+                Some(0) => {
+                    tracing::warn!(event = "bot.debounce_env_zero",
+                        "UWUWU_BOT_DEBOUNCE_MS=0 не применяется: используется [bots] bot_debounce_ms");
+                    uwuwu_usecase::runtime_cfg::bots::bot_debounce_ms()
+                }
+                Some(ms) => ms,
+                None => uwuwu_usecase::runtime_cfg::bots::bot_debounce_ms(),
+            },
+            guard: GuardTiming::from_config(),
             compact: None,
             model_aliases: ModelAliases::canonical(),
             running: Mutex::new(HashMap::new()),
@@ -606,7 +618,7 @@ impl BotSupervisor {
             reply_cap_ms: self.reply_cap_ms,
             reply_poll_ms: self.reply_poll_ms,
             debounce_ms: self.debounce_ms,
-            retry_pause_ms: RETRY_PAUSE_MS,
+            retry_pause_ms: retry_pause_ms(),
         };
         Some(spawn_bot_task(deps))
     }

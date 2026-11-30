@@ -2,7 +2,7 @@
 //! идемпотентность, громкость отказа без конфига.
 
 use super::{
-    content_type_for, sha8_hex, BlobPlace, BlobUseCase, BLOB_MAX_BYTES, BLOB_PRESIGN_PUT_TTL_SECS,
+    blob_max_bytes, content_type_for, sha8_hex, BlobPlace, BlobUseCase, BLOB_PRESIGN_PUT_TTL_SECS,
 };
 use crate::error::UsecaseError;
 use async_trait::async_trait;
@@ -184,7 +184,7 @@ async fn same_file_placed_twice_lands_on_same_key() {
 async fn over_limit_file_is_a_loud_rejection() {
     let case = ready_case();
     let err = case
-        .place(&place("big.bin"), &[0u8; BLOB_MAX_BYTES + 1])
+        .place(&place("big.bin"), &vec![0u8; blob_max_bytes() + 1])
         .await
         .expect_err("громкий отказ");
     assert!(matches!(err, UsecaseError::BlobTooBig(_)), "{err}");

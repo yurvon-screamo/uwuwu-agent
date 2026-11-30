@@ -14,9 +14,12 @@ use uwuwu_usecase::{
 #[cfg(test)]
 use std::sync::Mutex;
 
-/// Срок presigned PUT: подпись тратится сразу при отправке — короткий
-/// срок безопаснее (в отличие от GET-ссылки, живущей в носителях).
-const PUT_SIGN_TTL_SECS: u64 = 60;
+/// Срок presigned PUT — `[blob] put_sign_ttl_secs` (uwuwu#1726): подпись
+/// тратится сразу при отправке — короткий срок безопаснее (в отличие от
+/// GET-ссылки, живущей в носителях).
+fn put_sign_ttl_secs() -> u64 {
+    uwuwu_usecase::runtime_cfg::blob::put_sign_ttl_secs()
+}
 
 /// Имена env blob-канала: единый перечень для сборки в main и перечня
 /// недостающих в громком отказе (`BlobNotConfigured`).
@@ -78,7 +81,7 @@ impl BlobStore for TigrisBlobStore {
             .bucket
             .put_object(Some(&self.credentials), key.as_str());
         action.headers_mut().insert("content-type", content_type);
-        let url = action.sign(Duration::from_secs(PUT_SIGN_TTL_SECS));
+        let url = action.sign(Duration::from_secs(put_sign_ttl_secs()));
         let response = self
             .client
             .put(url)

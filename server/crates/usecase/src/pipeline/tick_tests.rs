@@ -19,6 +19,25 @@ use uwuwu_domain::{
     UtcMinute,
 };
 
+/// uwuwu#1726: ожидания моделей берутся из конфига, а не из литералов.
+fn flash_raw() -> String {
+    crate::runtime_cfg::executor::aliases()["flash"].clone()
+}
+fn smart_raw() -> String {
+    crate::runtime_cfg::executor::aliases()["smart"].clone()
+}
+fn common_raw() -> String {
+    crate::runtime_cfg::executor::aliases()["common"].clone()
+}
+/// Модель целевого провайдера пика — из `[pipeline] peak_provider`,
+/// а не из алиаса `smart`: смена smart не должна ломать тесты пика.
+fn peak_raw() -> String {
+    format!("{}/glm-test#high", crate::spawn_models::peak_provider())
+}
+fn variant_of(raw: &str) -> String {
+    raw.rsplit('#').next().unwrap_or("high").to_string()
+}
+
 struct FakeBoard {
     /// Mutex — тест-хореографии волн (#1412) добавляют строки между тиками
     /// (кандидаты приходят волнами, как ночные волны конвейера).
@@ -1169,7 +1188,7 @@ fn fixture_usecase(
 
 /// Карта, где все этапы на GLM — пик-гейт (#1680) должен держать их как раньше.
 fn glm_models() -> Arc<crate::spawn_models::SpawnModels> {
-    let glm = uwuwu_domain::SpawnModel::parse("zai-coding-plan/glm-5.4#high").expect("glm-модель");
+    let glm = uwuwu_domain::SpawnModel::parse(&peak_raw()).expect("glm-модель");
     let aliases = crate::model_aliases::ModelAliases::new(glm.clone(), glm.clone(), glm);
     Arc::new(crate::spawn_models::SpawnModels::new(
         aliases,
@@ -1181,9 +1200,9 @@ fn glm_models() -> Arc<crate::spawn_models::SpawnModels> {
 /// конструктора, который удаляет #1726.
 fn explicit_models() -> Arc<crate::spawn_models::SpawnModels> {
     let raws: HashMap<String, String> = [
-        ("flash", "opencode-go/hy4-flash-free#high"),
-        ("common", "opencode-go/hy4-flash-free#high"),
-        ("smart", "zai-coding-plan/glm-5.4#high"),
+        ("flash", &flash_raw()),
+        ("common", &common_raw()),
+        ("smart", &smart_raw()),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_string(), value.to_string()))
@@ -2224,7 +2243,7 @@ async fn dev_spawn_pins_the_developer_agent() {
     let aliases = crate::model_aliases::ModelAliases::new(
         uwuwu_domain::SpawnModel::parse("p/default").unwrap(),
         uwuwu_domain::SpawnModel::parse("p/dev").unwrap(),
-        uwuwu_domain::SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap(),
+        uwuwu_domain::SpawnModel::parse(&smart_raw()).unwrap(),
     );
     let mut assignments = crate::spawn_models::canonical_assignments();
     assignments.insert(
@@ -7717,12 +7736,13 @@ async fn analyst_wave_one_session_for_all_rows() {
     );
     assert_eq!(
         specs[0].model,
-        uwuwu_domain::SpawnModel::parse("opencode-go/hy4-flash-free#high")
-            .unwrap()
-            .model,
+        uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap().model,
         "модель аналитика — карта сервера (#1154)"
     );
-    assert_eq!(specs[0].variant.as_deref(), Some("high"));
+    assert_eq!(
+        specs[0].variant.as_deref(),
+        Some(variant_of(&flash_raw()).as_str())
+    );
     // Todo-строка мимо волны; обе Analys-строки в пачке, счётчик первой попытки
     let inner = state.0.lock().unwrap();
     assert_eq!(inner.analys_loops.len(), 2, "только строки волны");
@@ -7746,13 +7766,7 @@ async fn analyst_wave_reuses_live_master_session_1607() {
     // Мастер-сессия аналитика (#1607, срез 2б): волна едет промптом в
     // живую привязанную сессию — спавна нет, привязка не трогается.
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_master",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_master", &flash_raw(), "/tmp/checkout");
     let sessions = Arc::new(FakeSessions::new());
     let (u, _) = analyst_uc(
         vec![titled(70, "заявка", Status::Analys)],
@@ -7796,13 +7810,7 @@ async fn analyst_wave_respawns_dead_master_session_1607() {
     // Мёртвая мастер-сессия (#1607): волна спавнит новую сессию,
     // привязка перезаписывается (старая не гасится — статус-кво).
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_dead",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_dead", &flash_raw(), "/tmp/checkout");
     let fake = FakeSessions::new();
     fake.dead_sessions.lock().unwrap().push("ses_dead".into());
     let sessions = Arc::new(fake);
@@ -7817,20 +7825,14 @@ async fn analyst_wave_respawns_dead_master_session_1607() {
     assert_eq!(specs.len(), 1, "один спавн");
     assert_eq!(
         specs[0].model,
-        uwuwu_domain::SpawnModel::parse("opencode-go/hy4-flash-free#high")
-            .unwrap()
-            .model,
+        uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap().model,
         "новая сессия — на модели карты"
     );
     let bound = state
         .master_binding("analyst", "p")
         .expect("привязка перезаписана");
     assert_eq!(bound.0, "ses_1", "привязка указывает на новую сессию");
-    assert_eq!(
-        bound.1.as_str(),
-        "opencode-go/hy4-flash-free#high",
-        "модель рождения записана"
-    );
+    assert_eq!(bound.1.as_str(), &flash_raw(), "модель рождения записана");
 }
 
 #[tokio::test]
@@ -7838,13 +7840,7 @@ async fn analyst_wave_defers_on_unknown_master_session_1607() {
     // Liveness неизвестен (#1607): доска откладывается на тик — спавна
     // нет, кулдауны и цикл-гарды не заряжаются («failed spawn не заряжает»).
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_ghost",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_ghost", &flash_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.liveness_unknown = true;
     let sessions = Arc::new(fake);
@@ -7896,15 +7892,13 @@ async fn analyst_master_recreated_on_model_divergence_1607() {
     let specs = sessions.specs.lock().unwrap();
     assert_eq!(
         specs[0].model,
-        uwuwu_domain::SpawnModel::parse("opencode-go/hy4-flash-free#high")
-            .unwrap()
-            .model,
+        uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap().model,
         "новая сессия — на модели карты, не рождения"
     );
     assert!(
         state
             .master_binding("analyst", "p")
-            .is_some_and(|(_, m, _)| m == "opencode-go/hy4-flash-free#high"),
+            .is_some_and(|(_, m, _)| m == flash_raw()),
         "модель рождения в привязке обновлена"
     );
 }
@@ -7918,7 +7912,7 @@ async fn analyst_master_recreated_on_checkout_divergence_1607() {
         "analyst",
         "p",
         "ses_old",
-        "opencode-go/hy4-flash-free#high",
+        &flash_raw(),
         "/tmp/stale-checkout",
     );
     let sessions = Arc::new(FakeSessions::new());
@@ -8022,13 +8016,7 @@ async fn analyst_compact_fires_on_idle_full_session_1607() {
     // Проход (#1607, срез 4): idle-сессия с занятостью выше доли —
     // нативная адмиссия, метка ДО POST (ADR-082).
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_master",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_master", &flash_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0); // тишина = всё время тика
     fake.usage.lock().unwrap().insert("ses_master".into(), 70.0);
@@ -8060,13 +8048,7 @@ async fn analyst_compact_fires_on_idle_full_session_1607() {
 async fn analyst_compact_skips_fresh_session_1607() {
     // Свежая сессия (idle ниже порога) — проход молчит, метки нет.
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_master",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_master", &flash_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(20_000_000); // idle 0
     fake.usage.lock().unwrap().insert("ses_master".into(), 90.0);
@@ -8097,13 +8079,7 @@ async fn analyst_compact_skips_fresh_session_1607() {
 async fn analyst_compact_honours_cooldown_1607() {
     // Коулдаун прошлой адмиссии — повторного выстрела нет.
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_master",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_master", &flash_raw(), "/tmp/checkout");
     state.set_master_compact_ms("analyst", "p", 20_000_000 - 60_000); // минута назад
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0);
@@ -8134,13 +8110,7 @@ async fn analyst_compact_held_when_cup_full_1607() {
     // Low-6 р.4). Занятой слот держит чужая сессия (роль не analyst —
     // alive-скип волны не срабатывает, волн в доске нет).
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_master",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_master", &flash_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0);
     fake.usage.lock().unwrap().insert("ses_master".into(), 90.0);
@@ -8172,13 +8142,7 @@ async fn analyst_compact_held_when_cup_full_1607() {
 async fn analyst_compact_off_without_section_1607() {
     // Секции [compact] нет — проход off: idle-полная сессия не трогается.
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_master",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_master", &flash_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0);
     fake.usage.lock().unwrap().insert("ses_master".into(), 90.0);
@@ -8201,18 +8165,12 @@ async fn analyst_compact_ignores_foreign_role_bindings_1607() {
     // трогает привязки других ролей (префиксный матч lapнул бы
     // analyst-reviewer:* — проект был бы неверен).
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_master",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_master", &flash_raw(), "/tmp/checkout");
     state.set_master_binding(
         "analyst-reviewer",
         "p",
         "ses_reviewer",
-        "zai-coding-plan/glm-5.4#high",
+        &smart_raw(),
         "/tmp/checkout",
     );
     let mut fake = FakeSessions::new();
@@ -8250,14 +8208,14 @@ async fn analyst_compact_probe_failure_aborts_whole_pass_1607() {
         "analyst",
         "pa",
         "ses_probe_err",
-        "opencode-go/hy4-flash-free#high",
+        &flash_raw(),
         "/tmp/checkout",
     );
     state.set_master_binding(
         "analyst",
         "pb",
         "ses_pb_idle",
-        "opencode-go/hy4-flash-free#high",
+        &flash_raw(),
         "/tmp/checkout",
     );
     let mut fake = FakeSessions::new();
@@ -8338,13 +8296,7 @@ async fn analyst_compact_defers_in_peak_window_1661() {
     // Пик откладывает привязку целевого провайдера (#1680, UC-05): ни
     // адмиссии, ни метки коулдауна — ретрай возможен сразу после окна.
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_master",
-        "zai-coding-plan/glm-5.4#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_master", &peak_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0);
     fake.usage.lock().unwrap().insert("ses_master".into(), 90.0);
@@ -8391,20 +8343,8 @@ async fn compact_pass_peak_defers_only_target_provider_1661() {
     // модели окно держит только zai-coding-plan, чужие провайдеры идут
     // без отложки. Пин ловит снятие `peak_applies` в CompactPass::run().
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "a",
-        "ses_glm",
-        "zai-coding-plan/glm-5.4#high",
-        "/tmp/checkout",
-    );
-    state.set_master_binding(
-        "analyst",
-        "b",
-        "ses_flash",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "a", "ses_glm", &peak_raw(), "/tmp/checkout");
+    state.set_master_binding("analyst", "b", "ses_flash", &flash_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0);
     fake.usage.lock().unwrap().insert("ses_glm".into(), 90.0);
@@ -8449,13 +8389,7 @@ async fn compact_pass_peak_defers_only_target_provider_1661() {
 async fn analyst_compact_skips_dead_binding_1661() {
     // Dead-привязка аналитика компактом не трогается (парность с #1634).
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_old",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_old", &flash_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0);
     fake.dead_sessions.lock().unwrap().push("ses_old".into());
@@ -8480,13 +8414,7 @@ async fn analyst_compact_skips_dead_binding_1661() {
 async fn analyst_compact_skips_unknown_binding_1661() {
     // Unknown-привязка аналитика не даёт ложной тишины: компакта нет.
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_unknown",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_unknown", &flash_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0);
     fake.liveness_unknown = true;
@@ -8520,18 +8448,12 @@ async fn compact_pass_keeps_each_role_event_prefix_1661() {
     use super::degraded_list_support::{has_exact_field, trap_events};
 
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_analyst",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_analyst", &flash_raw(), "/tmp/checkout");
     state.set_master_binding(
         "analyst-reviewer",
         "p",
         "ses_reviewer",
-        "zai-coding-plan/glm-5.4#high",
+        &smart_raw(),
         "/tmp/checkout",
     );
     let mut fake = FakeSessions::new();
@@ -8602,13 +8524,7 @@ async fn compact_pass_marks_cooldown_before_failed_post_1661() {
     use super::degraded_list_support::{has_exact_field, trap_events};
 
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst",
-        "p",
-        "ses_master",
-        "opencode-go/hy4-flash-free#high",
-        "/tmp/checkout",
-    );
+    state.set_master_binding("analyst", "p", "ses_master", &flash_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0);
     fake.compact_fails = true;
@@ -8658,13 +8574,7 @@ async fn compact_pass_aborts_on_usage_probe_failure_1661() {
     // привязку: после отказа по проекту "a" проект "b" не адмитится.
     let state = Arc::new(MemState(Mutex::default()));
     for (project, session) in [("a", "ses_a"), ("b", "ses_b")] {
-        state.set_master_binding(
-            "analyst",
-            project,
-            session,
-            "opencode-go/hy4-flash-free#high",
-            "/tmp/checkout",
-        );
+        state.set_master_binding("analyst", project, session, &flash_raw(), "/tmp/checkout");
     }
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0);
@@ -8710,20 +8620,8 @@ async fn compact_pass_skips_bad_binding_and_admits_neighbor_1661() {
     // одной роли достаточно.
     for kind in ["dead", "unknown"] {
         let state = Arc::new(MemState(Mutex::default()));
-        state.set_master_binding(
-            "analyst",
-            "a",
-            "ses_bad",
-            "opencode-go/hy4-flash-free#high",
-            "/tmp/checkout",
-        );
-        state.set_master_binding(
-            "analyst",
-            "b",
-            "ses_good",
-            "opencode-go/hy4-flash-free#high",
-            "/tmp/checkout",
-        );
+        state.set_master_binding("analyst", "a", "ses_bad", &flash_raw(), "/tmp/checkout");
+        state.set_master_binding("analyst", "b", "ses_good", &flash_raw(), "/tmp/checkout");
         let mut fake = FakeSessions::new();
         fake.activity_ms = Some(0);
         fake.usage.lock().unwrap().insert("ses_bad".into(), 90.0);
@@ -9183,12 +9081,13 @@ async fn reviewer_spawns_for_review_analys_wave() {
     ));
     assert_eq!(
         specs[0].model,
-        uwuwu_domain::SpawnModel::parse("zai-coding-plan/glm-5.4#high")
-            .unwrap()
-            .model,
+        uwuwu_domain::SpawnModel::parse(&smart_raw()).unwrap().model,
         "модель ревьювера аналитики — карта сервера (#1154, #1634 срез 4)"
     );
-    assert_eq!(specs[0].variant.as_deref(), Some("high"));
+    assert_eq!(
+        specs[0].variant.as_deref(),
+        Some(variant_of(&smart_raw()).as_str())
+    );
 }
 
 #[tokio::test]
@@ -9226,7 +9125,7 @@ async fn reviewer_reuses_alive_master_session() {
         "analyst-reviewer",
         "p",
         "ses_master",
-        "zai-coding-plan/glm-5.4#high",
+        &smart_raw(),
         "/tmp/checkout",
     );
     let sessions = Arc::new(FakeSessions::new());
@@ -9287,7 +9186,7 @@ async fn reviewer_defers_on_unknown_master_session() {
         "analyst-reviewer",
         "p",
         "ses_master",
-        "zai-coding-plan/glm-5.4#high",
+        &smart_raw(),
         "/tmp/checkout",
     );
     let sessions = Arc::new(FakeSessions {
@@ -9334,10 +9233,7 @@ async fn reviewer_recreates_on_model_divergence() {
     let bound = state
         .master_binding("analyst-reviewer", "p")
         .expect("привязка есть");
-    assert_eq!(
-        bound.1, "zai-coding-plan/glm-5.4#high",
-        "модель перезаписана картой"
-    );
+    assert_eq!(bound.1, smart_raw(), "модель перезаписана картой");
 }
 
 #[tokio::test]
@@ -9348,7 +9244,7 @@ async fn reviewer_recreates_on_checkout_divergence() {
         "analyst-reviewer",
         "p",
         "ses_old",
-        "zai-coding-plan/glm-5.4#high",
+        &smart_raw(),
         "/stale/checkout",
     );
     let sessions = Arc::new(FakeSessions::new());
@@ -9387,7 +9283,7 @@ async fn reviewer_compact_fires_on_idle_master() {
         "analyst-reviewer",
         "p",
         "ses_master",
-        "zai-coding-plan/glm-5.4#high",
+        &smart_raw(),
         "/tmp/checkout",
     );
     let sessions = Arc::new(FakeSessions {
@@ -9437,7 +9333,7 @@ async fn reviewer_prompt_fail_in_reuse_charges_nothing() {
         "analyst-reviewer",
         "p",
         "ses_master",
-        "zai-coding-plan/glm-5.4#high",
+        &smart_raw(),
         "/tmp/checkout",
     );
     let sessions = Arc::new(FakeSessions {
@@ -9559,7 +9455,7 @@ async fn reviewer_compact_skips_unknown_binding() {
         "analyst-reviewer",
         "p",
         "ses_master",
-        "zai-coding-plan/glm-5.4#high",
+        &smart_raw(),
         "/tmp/checkout",
     );
     let sessions = Arc::new(FakeSessions {
@@ -9612,7 +9508,7 @@ async fn reviewer_compact_held_when_cup_full() {
         "analyst-reviewer",
         "p",
         "ses_master",
-        "zai-coding-plan/glm-5.4#high",
+        &smart_raw(),
         "/tmp/checkout",
     );
     let sessions = Arc::new(FakeSessions {
@@ -11282,7 +11178,7 @@ async fn stage_spawn_carries_model_from_server_map() {
     assert_eq!(out.spawns_done, 1, "спавн стадии состоялся");
     let specs = sessions.specs.lock().unwrap();
     assert_eq!(specs.len(), 2, "bootstrap + work");
-    let want = uwuwu_domain::SpawnModel::parse("opencode-go/hy4-flash-free#high").unwrap();
+    let want = uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap();
     for spec in specs.iter() {
         assert_eq!(spec.model, want.model, "модель спавна = default карты");
         assert_eq!(spec.variant, want.variant, "default — вариант карты");
@@ -11312,11 +11208,10 @@ async fn high_complexity_shifts_stage_spawn_model_by_one_level() {
         .iter()
         .find(|s| !s.bootstrap)
         .expect("рабочая сессия в спеках");
-    let want =
-        uwuwu_domain::SpawnModel::parse("opencode-go/hy4-flash-free#high").expect("common-алиас");
+    let want = uwuwu_domain::SpawnModel::parse(&common_raw()).expect("common-алиас");
     assert_eq!(work.model, want.model, "дев: flash→common (+1)");
     let boot = specs.iter().find(|s| s.bootstrap).expect("bootstrap");
-    let flash = uwuwu_domain::SpawnModel::parse("opencode-go/hy4-flash-free#high").unwrap();
+    let flash = uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap();
     assert_eq!(boot.model, flash.model, "bootstrap без сдвига");
 }
 
@@ -11345,8 +11240,7 @@ async fn low_complexity_moves_reviewer_out_of_peak_gate() {
         .iter()
         .find(|s| !s.bootstrap)
         .expect("рабочая сессия в спеках");
-    let common =
-        uwuwu_domain::SpawnModel::parse("opencode-go/hy4-flash-free#high").expect("common-алиас");
+    let common = uwuwu_domain::SpawnModel::parse(&common_raw()).expect("common-алиас");
     assert_eq!(work.model, common.model, "ревьювер на common (−1)");
 }
 
@@ -11473,17 +11367,9 @@ async fn review_and_test_spawns_carry_map_models_per_agent() {
     // ResultReview/Test) — модель каждой роли из карты, не дефолт.
     // Arrange: по строке на стадию без сессии слота
     let cases = [
-        (
-            Status::ReviewPlan,
-            "plan-reviewer",
-            "zai-coding-plan/glm-5.4#high",
-        ),
-        (
-            Status::ReviewResult,
-            "code-quality-reviewer",
-            "zai-coding-plan/glm-5.4#high",
-        ),
-        (Status::Testing, "tester", "opencode-go/hy4-flash-free#high"),
+        (Status::ReviewPlan, "plan-reviewer", &smart_raw()),
+        (Status::ReviewResult, "code-quality-reviewer", &smart_raw()),
+        (Status::Testing, "tester", &flash_raw()),
     ];
     for (status, agent_name, raw) in cases {
         let (u, _, sessions, _) = usecase(vec![task(5, status)], PrState::Missing);

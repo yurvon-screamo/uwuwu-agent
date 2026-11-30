@@ -2,7 +2,7 @@
 //! (#1214). Пины на слаг — переезд носителя закреплён: неверный слаг
 //! персоны ломает person_show для всех агентских сессий.
 
-use super::views::{DocsView, PersonView, PERSON_SLUG};
+use super::views::{DocsView, PersonView};
 use crate::error::UsecaseResult;
 use crate::error::ViewError;
 use crate::ports::WikiRepo;
@@ -41,13 +41,6 @@ impl WikiRepo for MemWiki {
         entry.push_str(&format!("{line}\n"));
         Ok(entry.lines().count())
     }
-}
-
-#[test]
-fn person_slug_is_top_level_config() {
-    // Слаг персоны — верхний уровень /person (#1214), не легаси
-    // Experience/person/PERSON: константа — носитель контракта.
-    assert_eq!(PERSON_SLUG, "person/README");
 }
 
 #[tokio::test]

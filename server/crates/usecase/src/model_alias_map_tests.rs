@@ -15,12 +15,9 @@ fn strings(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         .collect()
 }
 
+/// uwuwu#1726: канон из загруженного конфига, без литералов моделей.
 fn canonical_raws() -> HashMap<String, String> {
-    strings(&[
-        ("flash", "opencode-go/hy4-flash-free#high"),
-        ("common", "opencode-go/hy4-flash-free#high"),
-        ("smart", "zai-coding-plan/glm-5.4#high"),
-    ])
+    crate::runtime_cfg::executor::aliases()
 }
 
 fn canonical_assignment_raws() -> HashMap<String, String> {
@@ -42,9 +39,10 @@ fn complexity_shift_moves_alias_before_raw_model_selection() {
     let models =
         SpawnModels::from_config(Some(&canonical_raws()), Some(&canonical_assignment_raws()))
             .expect("явная карта валидна");
-    let flash = SpawnModel::parse("opencode-go/hy4-flash-free#high").unwrap();
-    let common = SpawnModel::parse("opencode-go/hy4-flash-free#high").unwrap();
-    let smart = SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap();
+    let aliases = canonical_raws();
+    let flash = SpawnModel::parse(&aliases["flash"]).unwrap();
+    let common = SpawnModel::parse(&aliases["common"]).unwrap();
+    let smart = SpawnModel::parse(&aliases["smart"]).unwrap();
 
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::Regular),
@@ -101,9 +99,10 @@ fn peak_filter_follows_shifted_model_including_synthetic_map() {
     )
     .expect("синтетическая карта валидна");
     let shifted_tester = synthetic.for_agent_shifted(Agent::Tester, Complexity::High);
+    let smart_raw = canonical_raws();
     assert_eq!(
         shifted_tester,
-        SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap()
+        SpawnModel::parse(&smart_raw["smart"]).unwrap()
     );
     assert!(peak_applies(&shifted_tester));
     assert_eq!(peak_policy_for_model(policy, &shifted_tester), policy);
@@ -112,9 +111,10 @@ fn peak_filter_follows_shifted_model_including_synthetic_map() {
 #[test]
 fn canonical_carries_owner_model_map() {
     let models = SpawnModels::canonical();
-    let flash = SpawnModel::parse("opencode-go/hy4-flash-free#high").unwrap();
-    let common = SpawnModel::parse("opencode-go/hy4-flash-free#high").unwrap();
-    let smart = SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap();
+    let aliases = canonical_raws();
+    let flash = SpawnModel::parse(&aliases["flash"]).unwrap();
+    let common = SpawnModel::parse(&aliases["common"]).unwrap();
+    let smart = SpawnModel::parse(&aliases["smart"]).unwrap();
 
     for agent in [Agent::Developer, Agent::Analyst, Agent::Tester] {
         assert_eq!(models.for_agent(agent), flash, "{agent:?} — flash");
@@ -141,9 +141,10 @@ fn alias_level_stays_available_at_runtime() {
     );
     assert_eq!(models.alias_for_agent(Agent::Analyst), ModelAlias::Flash);
     assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Flash));
+    let aliases = canonical_raws();
     assert_eq!(
         models.model_for_alias(ModelAlias::Common),
-        &SpawnModel::parse("opencode-go/hy4-flash-free#high").unwrap()
+        &SpawnModel::parse(&aliases["common"]).unwrap()
     );
 }
 
@@ -186,13 +187,14 @@ fn assignments_only_keep_canonical_aliases() {
         ("tester", "flash"),
     ]);
     let models = SpawnModels::from_config(None, Some(&assignments)).unwrap();
+    let aliases = canonical_raws();
     assert_eq!(
         models.for_agent(Agent::Developer),
-        SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap()
+        SpawnModel::parse(&aliases["smart"]).unwrap()
     );
     assert_eq!(
         models.for_agent(Agent::Tester),
-        SpawnModel::parse("opencode-go/hy4-flash-free#high").unwrap()
+        SpawnModel::parse(&aliases["flash"]).unwrap()
     );
 }
 

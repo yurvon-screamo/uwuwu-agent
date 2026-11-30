@@ -4,8 +4,8 @@
 //! (fields.rs). Тело задачи — чистый контент.
 
 use super::fields::{parse_field_values, Fields, IssueFields};
+use super::http_timeout;
 use super::pv2::Pv2Rest;
-use super::HTTP_TIMEOUT;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -88,10 +88,14 @@ const BOARD_ITEMS_QUERY: &str = r#"
 /// Строк на страницу снимка. Страница держится в секундах — запас к
 /// лимиту шлюза на случай замедления бэкенда GitHub (замер 23.11:
 /// 100 строк — 2–3 с, шлюз обрывал документ на 10 с).
-const PAGE_SIZE: usize = 50;
+fn page_size() -> usize {
+    uwuwu_usecase::runtime_cfg::github::page_size()
+}
 /// Потолок страниц на снимок — гард бесконечной пагинации. Вместе с
-/// PAGE_SIZE держит прежний потолок строк доски.
-const MAX_PAGES: usize = 20;
+/// page_size держит прежний потолок строк доски.
+fn max_pages() -> usize {
+    uwuwu_usecase::runtime_cfg::github::max_pages()
+}
 
 /// TTL-кеш значений по ключу (#1243): цена обращения к GitHub GraphQL
 /// высока (полный снимок доски — страница за страницей, без кеша доходило
@@ -234,7 +238,7 @@ impl GitHubHub {
             token,
             http: reqwest::Client::builder()
                 .user_agent(concat!("uwuwu-server/", env!("CARGO_PKG_VERSION")))
-                .timeout(HTTP_TIMEOUT)
+                .timeout(http_timeout())
                 .build()
                 .expect("reqwest client"),
             // 240 c > тик (poll 180 c): снимок живёт через тик — полный
@@ -406,7 +410,7 @@ impl GitHubHub {
         // бюджетная наблюдаемость: remaining несёт каждая страница строк
         if let Some(rl) = self.last_rate_limit.read().expect("rl lock").as_ref() {
             let remaining = rl.0;
-            if remaining < 300 {
+            if remaining < uwuwu_usecase::runtime_cfg::github::gql_budget_low() {
                 tracing::warn!(
                     event = "gql.budget_low",
                     remaining,
@@ -863,10 +867,10 @@ where
     };
     let mut rows = Vec::new();
     let mut cursor: Option<String> = None;
-    for _ in 0..MAX_PAGES {
+    for _ in 0..max_pages() {
         let data = gql(
             BOARD_ITEMS_QUERY,
-            json!({ "id": meta.project_id, "first": PAGE_SIZE, "after": cursor }),
+            json!({ "id": meta.project_id, "first": page_size(), "after": cursor }),
         )
         .await?;
         let project = &data["node"];
@@ -888,7 +892,8 @@ where
         cursor = items["pageInfo"]["endCursor"].as_str().map(String::from);
     }
     Err(UsecaseError::Board(format!(
-        "board «{board}» exceeded the {MAX_PAGES} pages — the guard"
+        "board «{board}» exceeded the {} pages — the guard",
+        max_pages()
     )))
 }
 
@@ -1745,17 +1750,14 @@ mod goals_json_tests {
 }
 
 #[cfg(test)]
-mod http_timeout_pin_tests {
-    use super::HTTP_TIMEOUT;
-    use std::time::Duration;
+mod http_timeout_tests {
+    use super::http_timeout;
 
-    /// Пин таймаута (#1502): инцидент 22.11 — клиент без таймаута при
-    /// зависшем GitHub-запросе парализовал tick_loop навсегда. Гвард
-    /// против выпила/безмолвного роста: значение обязано быть > 0,
-    /// перекрывать легитимный снапшот (~40 c) и оставаться ниже poll_sec.
+    /// uwuwu#1726: таймаут из конфига, без литерала. Инцидент #1502
+    /// защищён проверкой положительности в `Config::validate_runtime`.
     #[test]
-    fn http_timeout_is_pinned() {
-        assert_eq!(HTTP_TIMEOUT, Duration::from_secs(120));
+    fn http_timeout_comes_from_config() {
+        assert!(http_timeout() > std::time::Duration::ZERO);
     }
 }
 

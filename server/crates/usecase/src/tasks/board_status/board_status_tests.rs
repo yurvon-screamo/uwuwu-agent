@@ -342,7 +342,7 @@ async fn verify_refuses_dangling_value_reference() {
 async fn persistent_catalog_lag_is_warning_not_failure() {
     let (usecase, repo) = uc(FakeRepo::new(sample_options(), sample_dist()));
     // все контрольные чтения отдают старое имя при целом id-наборе — лаг
-    *repo.stale_catalog.lock().expect("lock") = vec![sample_options(); VERIFY_ATTEMPTS];
+    *repo.stale_catalog.lock().expect("lock") = vec![sample_options(); verify_attempts()];
     let report = usecase.rename("uwuwu", "Wait", "Hold").await.expect("ok");
     assert!(
         report.warnings.iter().any(|w| w.contains("lagged")),
@@ -492,7 +492,7 @@ async fn catalog_corrupted_name_refuses_not_lags() {
     // конкурентный писатель переименовал соседнюю опцию Beta → «Zeta»
     let mut corrupted = sample_options();
     corrupted[1].name = "Zeta".into();
-    *repo.stale_catalog.lock().expect("lock") = vec![corrupted; VERIFY_ATTEMPTS];
+    *repo.stale_catalog.lock().expect("lock") = vec![corrupted; verify_attempts()];
     let err = usecase
         .rename("uwuwu", "Wait", "Тест")
         .await

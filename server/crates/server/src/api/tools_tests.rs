@@ -1417,6 +1417,8 @@ async fn task_get_declares_body_bytes_and_comments_window_on_overflow() {
     let card = call(&tools, "task_get", json!({ "number": number }))
         .await
         .expect("get");
+    // Граница хвоста — [api] card_comments, не литерал (uwuwu#1726).
+    let window = uwuwu_usecase::runtime_cfg::api::card_comments();
 
     // Потребительская сверка (аналог TextEncoder в Code Mode): заявленное
     // body_bytes == байтам UTF-8 среза тела между fm-блоком и заголовком
@@ -1425,9 +1427,8 @@ async fn task_get_declares_body_bytes_and_comments_window_on_overflow() {
     let start = card.find("body_bytes: ").expect("fm несёт body_bytes") + "body_bytes: ".len();
     let line_end = start + card[start..].find('\n').expect("конец строки body_bytes");
     let declared: usize = card[start..line_end].parse().expect("body_bytes — целое");
-    let body_end = card
-        .find("\n\n--- comments (latest 10 of 12) ---")
-        .expect("граница хвоста комментов");
+    let boundary = format!("\n\n--- comments (latest {window} of 12) ---");
+    let body_end = card.find(&boundary).expect("граница хвоста коментов");
     // после строки body_bytes в fm идёт пустая строка (\n\n) — тело с неё
     assert_eq!(
         card[line_end + 2..body_end].len(),
@@ -1435,7 +1436,7 @@ async fn task_get_declares_body_bytes_and_comments_window_on_overflow() {
         "срез тела == заявленному body_bytes: {card}"
     );
     assert!(
-        card.contains("--- comments (latest 10 of 12) ---"),
+        card.contains(&format!("--- comments (latest {window} of 12) ---")),
         "граница хвоста комментов заявлена показано/всего: {card}"
     );
 }
@@ -1470,14 +1471,16 @@ async fn task_get_comments_window_full_when_within_limit() {
 /// именно последние N комментов в хронологическом порядке, старейшие
 /// остаются за границей.
 #[tokio::test]
-async fn task_get_comments_tail_carries_latest_ten_in_chronological_order() {
+async fn task_get_comments_tail_carries_latest_window_in_chronological_order() {
+    let window = uwuwu_usecase::runtime_cfg::api::card_comments();
+    let total = window + 2;
     let (tools, _memory) = hub();
     let (number, _) = create_task(&tools, "t: хвост latest", "## П\n\nx.\n").await;
-    for i in 0..12 {
+    for i in 0..total {
         call(
             &tools,
             "task_comment",
-            json!({ "number": number, "text": format!("коммент {i} из 12") }),
+            json!({ "number": number, "text": format!("коммент {i} из {total}") }),
         )
         .await
         .expect("comment");
@@ -1486,28 +1489,26 @@ async fn task_get_comments_tail_carries_latest_ten_in_chronological_order() {
     let card = call(&tools, "task_get", json!({ "number": number }))
         .await
         .expect("get");
-    let tail_at = card
-        .find("--- comments (latest 10 of 12) ---")
-        .expect("граница хвоста заявлена");
+    let boundary = format!("--- comments (latest {window} of {total}) ---");
+    let tail_at = card.find(&boundary).expect("граница хвоста заявлена");
     let tail = &card[tail_at..];
-    assert!(
-        !tail.contains("коммент 0 из 12"),
-        "старейший 0 за границей окна: {tail}"
-    );
-    assert!(
-        !tail.contains("коммент 1 из 12"),
-        "старейший 1 за границей окна: {tail}"
-    );
+    // Старейшие за границей окна: в хвосте их нет.
+    for i in 0..total - window {
+        assert!(
+            !tail.contains(&format!("коммент {i} из {total}")),
+            "старейший {i} за границей окна: {tail}"
+        );
+    }
+    // Оставшиеся идут в хронологическом порядке.
     let mut at = 0;
-    for i in 2..12 {
-        let marker = format!("коммент {i} из 12");
+    for i in total - window..total {
+        let marker = format!("коммент {i} из {total}");
         let found = tail[at..]
             .find(&marker)
             .unwrap_or_else(|| panic!("{marker} в хвосте после предыдущего: {}", &tail[at..]));
         at += found;
     }
 }
-
 /// #1604 (тест-ревью Common-2): сериализация компактная — одна строка;
 /// pretty парсится так же и тесты проходят, но на большой доске съедает
 /// окно показа финального результата.
@@ -2490,7 +2491,7 @@ async fn blob_put_over_limit_is_loud_through_dispatcher() {
     // границе, отказ юзкейса доходит агенту как текст ошибки (тестировщик
     // #1292 — диспетчерский слой поверх юзкейс-теста place()).
     let (tools, _memory) = hub();
-    let big = vec![b'a'; uwuwu_usecase::BLOB_MAX_BYTES + 1];
+    let big = vec![b'a'; uwuwu_usecase::blob_max_bytes() + 1];
     let err = call(
         &tools,
         "blob_put",
@@ -2504,7 +2505,7 @@ async fn blob_put_over_limit_is_loud_through_dispatcher() {
     .await
     .expect_err("громкий отказ по лимиту");
     assert!(err.contains("blob too big"), "{err}");
-    assert!(err.contains("the UC-06 precedent"), "{err}");
+    assert!(err.contains("[blob] max_bytes"), "{err}");
 }
 
 // ===== Батч-снос #1158: поверхность MCP (dry-run/confirm/ack/undo) =====

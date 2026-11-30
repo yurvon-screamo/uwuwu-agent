@@ -49,6 +49,15 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."   # server/
+
+# uwuwu#1726: обязательные секции рантайма — срез server/config.toml,
+# единого источника значений; стенд задаёт только свои port/executor/policy
+# и фазы, остальное дополняется из живого конфига. Иначе Config::load
+# отказывает старт с «отсутствует обязательная секция [search]».
+append_runtime_sections() { # $1 — файл конфига
+  sed -n '/^\[executor\.model_aliases\]/,/^\[policy\]/p' config.toml | sed '$d' >> "$1"
+  sed -n '/^\[search\]/,$p' config.toml >> "$1"
+}
 # stand_ports.sh подключается по пути рантайма ($(dirname "$0")) — статически
 # не следует; сам файл валиден отдельно (SC1091 off на этой строке, #1304)
 # shellcheck disable=SC1091
@@ -554,6 +563,7 @@ repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/yurvon/uwuwu-agent"
 env_root = "/home/yurvon/agents-env"
 EOF
+append_runtime_sections "$CONFIG_PREEMPT"
 rm -f "$STATE"
 LOG_SRV_PRE="$RUN_DIR/server-preempt.log"
 MOCK_MODE=busy MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=1500 \
@@ -673,6 +683,7 @@ repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/yurvon/uwuwu-agent"
 env_root = "/home/yurvon/agents-env"
 EOF
+append_runtime_sections "$CONFIG_SWEEP"
 # 2049 закрыта 14 суток назад (кандидат), 2050 — сутки назад (свежая);
 # done-сиды не занимают слоты CUP — мок-исполнитель не нужен живым ходам,
 # но sidecar sweeper дергает только хаб (без исполнителя)
@@ -731,9 +742,9 @@ wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
 say "фаза 9 ок: 2049 ушла в архив и из task_list, 2050 свежая осталась"
 
-say "фаза 9c: kill-switch — конфиг БЕЗ sweep_days (serde-дефолт 0): клина нет"
+say "фаза 9c: kill-switch — явный sweep_days = 0: клина нет"
 CONFIG_NOSWEEP="$RUN_DIR/config.nosweep.toml"
-grep -v '^sweep_days' "$CONFIG_SWEEP" > "$CONFIG_NOSWEEP"
+sed 's/^sweep_days = .*/sweep_days = 0/' "$CONFIG_SWEEP" > "$CONFIG_NOSWEEP"
 rm -f "$STATE"
 LOG_SRV_NOSWEEP="$RUN_DIR/server-nosweep.log"
 MOCK_MODE=idle MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=100 \
@@ -756,7 +767,7 @@ echo "$NOSWEEP_LIST" | grep -q '2051' \
 kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
-say "фаза 9c ок: конфиг без sweep_days — sweeper структурно выключен, 2051 на доске"
+say "фаза 9c ок: sweep_days = 0 — sweeper структурно выключен, 2051 на доске"
 
 say "фаза 10: дример #1306 — revival отдрименной сессии даёт повторный прогон в ту же дример-сессию (ADR-005 1:1)"
 # Свой стек: свежий мок (agent — ходы завершаются с outcome+токенами),
@@ -1129,6 +1140,7 @@ repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/yurvon/uwuwu-agent"
 env_root = "/home/yurvon/agents-env"
 EOF
+append_runtime_sections "$CONFIG_EGC"
 EGC_SEED="Задачи uwuwu:2060:Done:low:3;Задачи uwuwu:2061:Done:low:0;Задачи uwuwu:2062:Done:low:3"
 
 # 14a: observe-гейт (env_gc_observe = true): кандидаты в логе, команд нет
@@ -1317,6 +1329,7 @@ every_ms = 15000
 escalate_after = 3
 rpm_limit = 30
 EOF
+append_runtime_sections "$CONFIG_JUDGE"
 rm -f "$STATE"
 LOG_SRV_JUDGE="$RUN_DIR/server-judge.log"
 task_status_n() { # статус строки по номеру через task_get

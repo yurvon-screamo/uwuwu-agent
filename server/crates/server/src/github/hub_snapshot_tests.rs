@@ -114,15 +114,15 @@ async fn items_page_carries_the_bounded_page_size() {
     // Assert: страница держится в секундах — запас к лимиту шлюза
     assert_eq!(
         gql.call(1).1["first"].as_u64(),
-        Some(50),
-        "размер страницы снимка изменился — проверь запас к лимиту шлюза"
+        Some(page_size() as u64),
+        "запрос несёт размер страницы из конфига"
     );
 }
 
 #[tokio::test]
 async fn endless_pagination_stops_at_the_page_guard() {
     // Arrange: каждая страница обещает следующую
-    let pages = vec![items_page(1, 1, Some("same")); MAX_PAGES];
+    let pages = vec![items_page(1, 1, Some("same")); max_pages()];
     let gql = staged(&[(BOARD_ID, BOARD)], &pages);
 
     // Act
