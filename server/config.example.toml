@@ -41,7 +41,7 @@ smart = "zai-coding-plan/glm-5.4#high"
 
 # Ключ "default" — bootstrap-сессии; рабочие Design/Dev пишут "developer".
 [executor.models]
-default = "flash"
+default = "common"
 developer = "flash"
 plan-reviewer = "smart"
 code-quality-reviewer = "smart"

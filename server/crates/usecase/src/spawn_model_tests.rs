@@ -467,7 +467,7 @@ async fn cron_run_carries_model_from_server_map() {
     assert_eq!(fired.len(), 1, "крон-файр состоялся");
     // мастер без fm agent — Default-слот → default-модель карты
     let aliases = crate::runtime_cfg::executor::aliases();
-    assert_model(sessions.spec_of(), "крон-спавн", &aliases["flash"]);
+    assert_model(sessions.spec_of(), "крон-спавн", &aliases["common"]);
 }
 
 #[test]
@@ -493,6 +493,6 @@ fn peak_gate_applies_only_to_glm_provider_1680() {
             "не-GLM этап не должен попадать под peak: {agent:?}"
         );
     }
-    // default — flash: теперь тоже GLM.
-    assert!(crate::spawn_models::peak_applies(&models.for_default()));
+    // default — common (#1833): тоже не-GLM.
+    assert!(!crate::spawn_models::peak_applies(&models.for_default()));
 }
