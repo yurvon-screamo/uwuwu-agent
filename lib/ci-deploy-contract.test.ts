@@ -65,7 +65,7 @@ describe("ci.yml — контракт автодеплоя uwuwu-server (uwuwu#1
     // релеем, uwuwu#1202). Пин списка: расширение паттерна = новые деплой-
     // триггеры, сужение = тихий пропуск серверных правок.
     expect(changes).toContain(
-      "server/crates/*|server/Cargo.toml|server/Cargo.lock|server/Dockerfile|server/config.example.toml) server_deploy=true",
+      "server/crates/*|server/Cargo.toml|server/Cargo.lock|server/Dockerfile|server/config.toml|server/config.example.toml) server_deploy=true",
     )
   })
 
