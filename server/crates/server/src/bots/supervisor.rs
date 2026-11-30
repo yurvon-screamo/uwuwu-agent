@@ -8,11 +8,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{BotAction, BotSpec, ModelRef};
 use uwuwu_usecase::bots::{
-    compact_verdict, compose_manual, normalize_lessons, parse_bot_doc, plan_action, BotAssetStore,
-    BotStateStore, CompactFacts, CompactPolicy, TelegramGateway,
+    compact_verdict, compose_manual, normalize_lessons, parse_bot_doc_with_aliases, plan_action,
+    BotAssetStore, BotStateStore, CompactFacts, CompactPolicy, TelegramGateway,
 };
 use uwuwu_usecase::{
-    AgentSessionGateway, Clock, Liveness, TickStateStore, UsecaseResult, WikiRepo,
+    AgentSessionGateway, Clock, Liveness, ModelAliases, TickStateStore, UsecaseResult, WikiRepo,
 };
 
 use super::runner::{spawn_bot_task, BotStructural, RETRY_PAUSE_MS};
@@ -98,6 +98,9 @@ pub struct BotSupervisor {
     /// Политика автокомпакта (#1221): None — механика off (safe default,
     /// секция [compact] конфига отсутствует).
     pub(crate) compact: Option<CompactPolicy>,
+    /// Карта `[executor.model_aliases]` для резолва `model` алиасов в доках
+    /// ботов (#1767); main ставит карту из конфига.
+    pub(crate) model_aliases: ModelAliases,
     running: Mutex<HashMap<String, Running>>,
 }
 
@@ -132,6 +135,7 @@ impl BotSupervisor {
                 .unwrap_or(60_000),
             guard: GuardTiming::default(),
             compact: None,
+            model_aliases: ModelAliases::canonical(),
             running: Mutex::new(HashMap::new()),
         }
     }
@@ -339,7 +343,7 @@ impl BotSupervisor {
             }
             if let Some(md) = self.wiki.read_doc(&slug).await? {
                 let bot_slug = format!("bot/{name}");
-                let mut spec = parse_bot_doc(&bot_slug, &md);
+                let mut spec = parse_bot_doc_with_aliases(&bot_slug, &md, &self.model_aliases);
                 // Уроки — соседний док персональной папки бота (#1424):
                 // Ok(None) — дока нет, носитель честно пуст; Err — читать
                 // не удалось: None (последние известные уроки сохраняются,

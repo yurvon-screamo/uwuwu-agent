@@ -119,6 +119,11 @@ impl SpawnModels {
         self.aliases.get(alias)
     }
 
+    /// Карта алиасов для потребителей вне конвейера (боты, #1767).
+    pub fn aliases(&self) -> &ModelAliases {
+        &self.aliases
+    }
+
     /// Сдвиг сложности (#1689): алиас ключа сдвигается на уровень до
     /// выбора raw-модели. Приоритет сюда не передаётся — только Complexity.
     pub fn for_key_shifted(&self, key: &str, complexity: Complexity) -> SpawnModel {
