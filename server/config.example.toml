@@ -47,8 +47,8 @@ plan-reviewer = "smart"
 code-quality-reviewer = "smart"
 tester = "flash"
 test-reviewer = "smart"
-analyst = "flash"
-analyst-reviewer = "smart"
+analyst = "common"
+analyst-reviewer = "common"
 dreamer = "common"
 
 [policy]

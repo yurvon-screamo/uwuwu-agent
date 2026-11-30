@@ -34,7 +34,8 @@ pub fn peak_policy_for_model(policy: SpawnPolicy, model: &SpawnModel) -> SpawnPo
 }
 
 /// Раскладка владельца: 26.11 (#1684) flash — default/developer/analyst,
-/// common — tester/dreamer, smart — ревьюверы; 27.11 (#1693) tester → flash,
+/// common — tester/dreamer, smart — ревьюверы; 27.11 (#1693) tester → flash;
+/// 01.12 (#1830) analyst/analyst-reviewer → common;
 /// живой конфиг не менялся, канон и `config.example.toml` следуют за ним.
 pub fn canonical_assignments() -> HashMap<String, ModelAlias> {
     crate::runtime_cfg::executor::models()
