@@ -1556,18 +1556,20 @@ env_root = "/tmp/env"
     }
 
     /// Проверка SigV4-границы на старте (uwuwu#1726): подпись не живёт
-    /// дольше семи суток; нарушение — отказ с именем ключа, не ошибка на
-    /// первом вызове подписи. Граница выводится из загруженного значения.
+    /// дольше семи суток. Тест держит обе стороны границы: ровно семь
+    /// суток загрузка принимает, семь суток плюс секунда — отказ с именем
+    /// ключа. Значения не зависят от коммитнутого носителя.
     #[test]
-    fn presign_ttl_above_sigv4_limit_is_rejected_on_load() {
-        // Восемь суток — первая величина за потолком SigV4 в семь суток.
-        let above_limit = 8 * 24 * 60 * 60;
+    fn presign_ttl_sigv4_boundary_is_strict_on_load() {
+        let seven_days = 7 * 24 * 60 * 60;
+        load_with_override("presign_ttl_secs", "blob", toml::Value::Integer(seven_days))
+            .expect("ровно семь суток — допустимая граница");
         let err = load_with_override(
             "presign_ttl_secs",
             "blob",
-            toml::Value::Integer(above_limit),
+            toml::Value::Integer(seven_days + 1),
         )
-        .expect_err("превышение срока подписи отклоняет загрузку");
+        .expect_err("выше семи суток срок подписи отклоняется на старте");
         assert!(err.to_string().contains("presign_ttl_secs"), "{err}");
     }
 
