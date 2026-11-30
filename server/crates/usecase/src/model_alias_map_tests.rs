@@ -28,8 +28,8 @@ fn canonical_assignment_raws() -> HashMap<String, String> {
         ("code-quality-reviewer", "smart"),
         ("tester", "flash"),
         ("test-reviewer", "smart"),
-        ("analyst", "flash"),
-        ("analyst-reviewer", "smart"),
+        ("analyst", "common"),
+        ("analyst-reviewer", "common"),
         ("dreamer", "common"),
     ])
 }
@@ -116,18 +116,24 @@ fn canonical_carries_owner_model_map() {
     let common = SpawnModel::parse(&aliases["common"]).unwrap();
     let smart = SpawnModel::parse(&aliases["smart"]).unwrap();
 
-    for agent in [Agent::Developer, Agent::Analyst, Agent::Tester] {
+    for agent in [Agent::Developer, Agent::Tester] {
         assert_eq!(models.for_agent(agent), flash, "{agent:?} — flash");
     }
-    assert_eq!(models.for_agent(Agent::Dreamer), common, "Dreamer — common");
+    for agent in [Agent::Analyst, Agent::Dreamer] {
+        assert_eq!(models.for_agent(agent), common, "{agent:?} — common");
+    }
     for agent in [
         Agent::PlanReviewer,
         Agent::CodeQualityReviewer,
         Agent::TestReviewer,
-        Agent::AnalystReviewer,
     ] {
         assert_eq!(models.for_agent(agent), smart, "{agent:?} — smart");
     }
+    assert_eq!(
+        models.for_agent(Agent::AnalystReviewer),
+        common,
+        "AnalystReviewer — common"
+    );
     assert_eq!(models.for_default(), flash, "bootstrap — flash");
 }
 
@@ -139,7 +145,7 @@ fn alias_level_stays_available_at_runtime() {
         models.alias_for_agent(Agent::PlanReviewer),
         ModelAlias::Smart
     );
-    assert_eq!(models.alias_for_agent(Agent::Analyst), ModelAlias::Flash);
+    assert_eq!(models.alias_for_agent(Agent::Analyst), ModelAlias::Common);
     assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Flash));
     let aliases = canonical_raws();
     assert_eq!(
@@ -334,9 +340,14 @@ fn one_alias_edit_changes_whole_group() {
     aliases.insert("flash".into(), "p/new-flash#high".into());
     let models = SpawnModels::from_config(Some(&aliases), None).unwrap();
     let want = SpawnModel::parse("p/new-flash#high").unwrap();
-    for key in ["default", "developer", "analyst", "tester"] {
+    for key in ["default", "developer", "tester"] {
         assert_eq!(models.get(key), Some(&want), "{key} — новый flash");
     }
+    assert_eq!(
+        models.get("analyst"),
+        Some(&SpawnModel::parse(&aliases["common"]).unwrap()),
+        "analyst — common, правка flash его не задевает (#1830)"
+    );
 }
 
 #[test]
