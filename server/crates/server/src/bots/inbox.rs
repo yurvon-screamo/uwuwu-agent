@@ -3,8 +3,8 @@
 //! отказ. Чистая сборка строк живёт в `usecase::bots::buffer`.
 
 use super::runner::{
-    forward_line, run_turn, send, tg_max_file_bytes, BotDeps, REFUSE_FAILED, REFUSE_KIND,
-    REFUSE_OVERSIZE,
+    forward_line, run_turn, send, BotDeps, REFUSE_FAILED, REFUSE_KIND, REFUSE_OVERSIZE,
+    TG_MAX_FILE_BYTES,
 };
 use uwuwu_usecase::bots::{classify_message, Incoming, InputBuffer, MediaKind, TgMedia, TgMessage};
 use uwuwu_usecase::UsecaseResult;
@@ -62,10 +62,7 @@ async fn prepare_url(deps: &BotDeps, media: &TgMedia) -> Result<String, Fragment
             kind = "other", "Медиа-тип не поддержан — явный отказ");
         return Err(Fragment::Refusal(REFUSE_KIND.to_string()));
     }
-    if media
-        .file_size
-        .is_some_and(|size| size > tg_max_file_bytes())
-    {
+    if media.file_size.is_some_and(|size| size > TG_MAX_FILE_BYTES) {
         tracing::info!(event = "bot.media_oversize", slug = %deps.slug,
             kind = "pre_check", "Файл больше потолка Bot API — явный отказ");
         return Err(Fragment::Refusal(REFUSE_OVERSIZE.to_string()));

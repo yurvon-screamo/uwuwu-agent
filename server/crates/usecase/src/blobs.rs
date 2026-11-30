@@ -11,8 +11,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 use uwuwu_domain::BlobKey;
 
-/// Потолок файла: прецедент UC-06 (Bot API getFile ≤ 20 MiB).
-pub const BLOB_MAX_BYTES: usize = 20 * 1024 * 1024;
+/// Потолок файла хранилища — `[blob] max_bytes` (uwuwu#1726).
+pub fn blob_max_bytes() -> usize {
+    crate::runtime_cfg::blob::max_bytes()
+}
 
 /// Потолок SigV4: presigned URL живёт максимум 7 суток (604 800 с) —
 /// больше SigV4 не подписывает.
@@ -99,11 +101,12 @@ impl BlobUseCase {
     /// Повторный put тех же байтов даёт тот же ключ (идемпотентно).
     pub async fn place(&self, target: &BlobPlace, bytes: &[u8]) -> UsecaseResult<BlobPutReceipt> {
         let store = self.store()?;
-        if bytes.len() > BLOB_MAX_BYTES {
+        let max_bytes = blob_max_bytes();
+        if bytes.len() > max_bytes {
             return Err(UsecaseError::BlobTooBig(format!(
-                "{} bytes over the {} limit (the UC-06 precedent)",
+                "{} bytes over the {} limit ([blob] max_bytes)",
                 bytes.len(),
-                BLOB_MAX_BYTES
+                max_bytes
             )));
         }
         let sha8 = sha8_hex(bytes);

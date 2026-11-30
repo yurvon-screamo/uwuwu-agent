@@ -3080,9 +3080,10 @@ mod tests {
                 "f".repeat(3072)
             )
         };
-        // 1024: пол пройден, соотношение 1/1024 — отказ
+        // Пол из [api] section_guard_floor — не литерал (uwuwu#1726).
+        let floor = section_guard_floor();
         let (u, _) = writecase(Arc::new(FakeFields::default()));
-        let body = mk(1024);
+        let body = mk(floor);
         u.set_body("uwuwu", 1, Some(&body)).await.unwrap();
         let hash = md_section::body_hash(&body);
         let err = u
@@ -3099,9 +3100,8 @@ mod tests {
             .await
             .expect_err("секция на полу под гардом");
         assert!(err.to_string().contains("radical shrink"), "{err}");
-        // 1023: ниже пола — редактирование свободное
         let (u, board) = writecase(Arc::new(FakeFields::default()));
-        let body = mk(1023);
+        let body = mk(floor - 1);
         u.set_body("uwuwu", 1, Some(&body)).await.unwrap();
         let hash = md_section::body_hash(&body);
         u.set_body_section(

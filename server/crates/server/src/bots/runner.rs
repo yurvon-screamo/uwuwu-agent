@@ -24,11 +24,9 @@ pub(crate) fn retry_pause_ms() -> u64 {
     uwuwu_usecase::runtime_cfg::bots::retry_pause_ms()
 }
 const FALLBACK: &str = "Не успел ответить — напиши ещё раз.";
-/// Потолок скачивания Bot API — `[blob] max_bytes` (uwuwu#1726),
-/// граница getFile в конфиге (план #1171).
-pub(crate) fn tg_max_file_bytes() -> i64 {
-    uwuwu_usecase::runtime_cfg::blob::max_bytes() as i64
-}
+/// Потолок скачивания Bot API: документированные «20 MB» — двоичные,
+/// граница getFile ровно 20 971 520 B. Лимит вендора, не конфиг механики.
+pub(crate) const TG_MAX_FILE_BYTES: i64 = 20 * 1024 * 1024;
 pub(crate) const REFUSE_KIND: &str =
     "Такой тип файлов не принимаю (видео/голос/стикер) — пришли фото \
 или файлом (как документ), либо кинь файл прямо в задачу на GitHub.";

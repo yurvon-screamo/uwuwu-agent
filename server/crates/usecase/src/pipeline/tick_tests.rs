@@ -9086,7 +9086,7 @@ async fn reviewer_spawns_for_review_analys_wave() {
     );
     assert_eq!(
         specs[0].variant.as_deref(),
-        Some(variant_of(&flash_raw()).as_str())
+        Some(variant_of(&smart_raw()).as_str())
     );
 }
 

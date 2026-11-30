@@ -564,6 +564,12 @@ impl Config {
             ));
         }
         let s = self.search.as_ref().expect("validated");
+        let a = self.api.as_ref().expect("validated");
+        if a.person_slug.trim().is_empty() {
+            return Err(ConfigError::Validation(
+                "[api] person_slug не может быть пустым".into(),
+            ));
+        }
         for (name, ok) in [
             ("semantic_sync_budget", s.semantic_sync_budget > 0),
             ("embed_dims", s.embed_dims > 0),
@@ -612,6 +618,8 @@ impl Config {
             ("reply_cap_ms", bots.reply_cap_ms > 0),
             ("reply_poll_ms", bots.reply_poll_ms > 0),
             ("bot_debounce_ms", bots.bot_debounce_ms > 0),
+            ("session_page_limit", bots.session_page_limit > 0),
+            ("session_max_pages", bots.session_max_pages > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
@@ -631,6 +639,20 @@ impl Config {
             ("pipeline", "sweep_batch_cap", p.sweep_batch_cap > 0),
             ("pipeline", "env_gc_batch_cap", p.env_gc_batch_cap > 0),
             ("pipeline", "clean_batch_cap", p.clean_batch_cap > 0),
+            ("pipeline", "verify_attempts", p.verify_attempts > 0),
+            ("pipeline", "verify_pause_ms", p.verify_pause_ms > 0),
+            ("api", "card_comments", a.card_comments > 0),
+            ("api", "section_guard_floor", a.section_guard_floor > 0),
+            (
+                "blob",
+                "max_bytes",
+                self.blob.as_ref().expect("validated").max_bytes > 0,
+            ),
+            (
+                "blob",
+                "put_sign_ttl_secs",
+                self.blob.as_ref().expect("validated").put_sign_ttl_secs > 0,
+            ),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(

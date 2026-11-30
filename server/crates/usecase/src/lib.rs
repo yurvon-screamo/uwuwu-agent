@@ -34,7 +34,7 @@ pub mod spawn_models;
 mod tasks;
 
 pub use blobs::{
-    BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase, BLOB_MAX_BYTES,
+    blob_max_bytes, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase,
     BLOB_PRESIGN_PUT_TTL_SECS, BLOB_PRESIGN_TTL_SECS,
 };
 pub use bots::{
@@ -78,8 +78,8 @@ pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
 pub use spawn_models::SpawnModels;
 pub use tasks::board_status::{
-    BoardStatusRenameUseCase, BoardStatusRepo, RenameReport, StatusFieldImage, StatusOption,
-    StatusPreImage, StatusPreImageStore, VERIFY_ATTEMPTS,
+    verify_attempts, BoardStatusRenameUseCase, BoardStatusRepo, RenameReport, StatusFieldImage,
+    StatusOption, StatusPreImage, StatusPreImageStore,
 };
 pub use tasks::body_hash;
 pub use tasks::clean::{
