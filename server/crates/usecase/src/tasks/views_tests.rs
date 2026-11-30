@@ -55,8 +55,26 @@ fn row(item_id: &str, title: &str, repo: &str, status: Status) -> RowRef {
 }
 
 #[test]
-fn a_unique_number_resolves_to_its_single_row() {
+fn a_unique_number_resolves_to_its_single_row_in_the_hub_repo() {
     let resolved = disambiguate(
+        "Задачи origa",
+        1028,
+        vec![row(
+            "PVTI_hub",
+            "хаб-эпик",
+            "yurvon-screamo/uwuwu-hub",
+            Status::Wait,
+        )],
+        "yurvon-screamo/uwuwu-hub",
+    )
+    .expect("одна строка");
+    assert_eq!(resolved.item_id, "PVTI_hub");
+    assert_eq!(resolved.repo, "yurvon-screamo/uwuwu-hub");
+}
+
+#[test]
+fn a_single_foreign_repo_row_is_refused_even_without_a_twin() {
+    let err = disambiguate(
         "Задачи origa",
         1028,
         vec![row(
@@ -65,10 +83,13 @@ fn a_unique_number_resolves_to_its_single_row() {
             "yurvon-screamo/origa",
             Status::ReviewResult,
         )],
+        "yurvon-screamo/uwuwu-hub",
     )
-    .expect("одна строка");
-    assert_eq!(resolved.item_id, "PVTI_repo");
-    assert_eq!(resolved.repo, "yurvon-screamo/origa");
+    .expect_err("один, но чужой носитель");
+    let text = err.to_string();
+    assert!(text.contains("ambiguous"), "{text}");
+    assert!(text.contains("yurvon-screamo/origa"), "{text}");
+    assert!(text.contains("NO read or write"), "{text}");
 }
 
 #[test]
@@ -90,6 +111,7 @@ fn two_rows_with_one_number_are_refused_with_both_candidates() {
                 Status::ReviewResult,
             ),
         ],
+        "yurvon-screamo/uwuwu-hub",
     )
     .expect_err("коллизия");
     let text = err.to_string();
@@ -103,7 +125,8 @@ fn two_rows_with_one_number_are_refused_with_both_candidates() {
 
 #[test]
 fn a_missing_row_is_reported_as_not_found() {
-    let err = disambiguate("Задачи origa", 1028, Vec::new()).expect_err("строки нет");
+    let err = disambiguate("Задачи origa", 1028, Vec::new(), "yurvon-screamo/uwuwu-hub")
+        .expect_err("строки нет");
     assert!(matches!(err, ViewError::NotFound(_)), "{err}");
 }
 

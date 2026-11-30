@@ -18,11 +18,23 @@ pub struct CardView {
 pub struct TaskView {
     board: Arc<dyn TaskBoardRepo>,
     boards: Vec<(String, String)>, // (project, board)
+    /// Хаб-репозиторий: number-адресуемые MCP-тулы читают/пишут issue
+    /// именно здесь, поэтому строка из другого репозитория не адресуема
+    /// по номеру (#1812, ревью раунда 1).
+    hub_repo: String,
 }
 
 impl TaskView {
-    pub fn new(board: Arc<dyn TaskBoardRepo>, boards: Vec<(String, String)>) -> Self {
-        Self { board, boards }
+    pub fn new(
+        board: Arc<dyn TaskBoardRepo>,
+        boards: Vec<(String, String)>,
+        hub_repo: String,
+    ) -> Self {
+        Self {
+            board,
+            boards,
+            hub_repo,
+        }
     }
 
     pub fn projects(&self) -> Vec<String> {
@@ -47,7 +59,7 @@ impl TaskView {
             ViewError::NotFound(format!("project «{project}» is not in the config"))
         })?;
         let rows = self.board.rows_with_number(board, number).await?;
-        disambiguate(board, number, rows)
+        disambiguate(board, number, rows, &self.hub_repo)
     }
 
     /// Список строк доски проекта (сводка).
@@ -84,18 +96,45 @@ impl TaskView {
     }
 }
 
-/// Чистая часть адресации: одна строка проходит, несколько — отказ со
-/// всеми кандидатами (их item id — второй ключ для gh/GraphQL-правки).
-pub fn disambiguate(board: &str, number: u64, rows: Vec<RowRef>) -> Result<RowRef, ViewError> {
+/// Чистая часть адресации. Опасность — не «много тёзок», а несовпадение
+/// носителя адресованной строки с хаб-репозиторием, по которому MCP
+/// читает/пишет issue. Поэтому отказ нужен и для одной строки чужого
+/// репозитория (ревью раунда 1): иначе task_get/task_comment/task_body
+/// молча мутируют хаб-issue того же номера.
+pub fn disambiguate(
+    board: &str,
+    number: u64,
+    rows: Vec<RowRef>,
+    hub_repo: &str,
+) -> Result<RowRef, ViewError> {
+    let foreign = rows
+        .iter()
+        .find(|row| !hub_repo.is_empty() && !row.repo.is_empty() && row.repo != hub_repo);
+    if let Some(foreign) = foreign {
+        return Err(ViewError::Ambiguous(format!(
+            "task #{number}: a row on board «{board}» belongs to repo {} while MCP addresses \
+             issue #{number} in the hub repo {} — NO read or write is applied; the row is not \
+             addressable by number. Candidates: {}",
+            foreign.repo,
+            hub_repo,
+            rows.iter()
+                .map(RowRef::describe)
+                .collect::<Vec<_>>()
+                .join("; ")
+        )));
+    }
     match rows.len() {
         0 => Err(ViewError::NotFound(format!(
             "task #{number} on board «{board}»"
         ))),
-        1 => Ok(rows.into_iter().next().expect("one row")),
+        1 => rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| ViewError::NotFound(format!("task #{number} on board «{board}»"))),
         _ => Err(ViewError::Ambiguous(format!(
             "task #{number} on board «{board}» is shared by {} rows — a number is unique only \
              within one issue space; NO read or write is applied to either row: {}; resolve by \
-             the explicit item id (uwuwu#1812)",
+             the explicit item id",
             rows.len(),
             rows.iter()
                 .map(RowRef::describe)

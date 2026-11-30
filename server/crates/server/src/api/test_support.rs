@@ -212,6 +212,7 @@ pub(crate) fn tool_hub_on_board(
         tasks: Arc::new(TaskView::new(
             board.clone(),
             vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+            "acme/hub".to_string(),
         )),
         goals: Arc::new(uwuwu_usecase::GoalsView::new(
             aux.clone(),

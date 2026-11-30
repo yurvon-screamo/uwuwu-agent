@@ -219,16 +219,23 @@ pub struct RowRef {
 }
 
 impl RowRef {
-    /// Человекочитаемая кандидатура в отказе неоднозначности.
+    /// Человекочитаемая кандидатура в отказе неоднозначности. Адаптер
+    /// без item id (мок/фрейм без Pv2) честно говорит «id unknown» —
+    /// пустое место в тексте отказа не выдаёт несуществующий ключ.
     pub fn describe(&self) -> String {
+        let id = if self.item_id.is_empty() {
+            "id unknown".to_string()
+        } else {
+            format!("item {}", self.item_id)
+        };
         let repo = if self.repo.is_empty() {
             String::new()
         } else {
             format!(", repo {}", self.repo)
         };
         format!(
-            "item {} «{}» [{}]{}",
-            self.item_id,
+            "{} «{}» [{}]{}",
+            id,
             self.title,
             crate::status_name(self.status),
             repo

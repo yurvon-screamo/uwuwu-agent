@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use uwuwu_domain::{PrUrl, Priority, Slot, Status, Task, TaskFields};
-use uwuwu_usecase::{CommentRef, IssueView};
+use uwuwu_usecase::{CommentRef, IssueView, RowRef};
 use uwuwu_usecase::{IssueFieldStore, TaskBoardRepo};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
@@ -124,6 +124,10 @@ pub struct MemoryHub {
     ///Projects v2 с issue двух репозиториев; мок держит её явно.
     #[cfg(test)]
     collision_rows: Mutex<Vec<Task>>,
+    /// Тестовые identity строк (item id + репозиторий issue): пробы
+    /// коллизии носителей без GraphQL/GitHub (#1812).
+    #[cfg(test)]
+    row_identities: Mutex<Vec<RowRef>>,
 }
 
 impl MemoryHub {
@@ -177,6 +181,8 @@ impl MemoryHub {
             seeds,
             #[cfg(test)]
             collision_rows: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            row_identities: Mutex::new(Vec::new()),
         }
     }
 
@@ -191,6 +197,14 @@ impl MemoryHub {
             .push(Task::new(number, title.to_string(), status));
     }
 
+    #[cfg(test)]
+    pub fn inject_row_identity(&self, identity: RowRef) {
+        self.row_identities
+            .lock()
+            .expect("identity lock")
+            .push(identity);
+    }
+
     fn with_state<T>(&self, f: impl FnOnce(&mut HubState) -> UsecaseResult<T>) -> UsecaseResult<T> {
         let mut guard = self.state.lock().expect("mockhub lock");
         f(&mut guard)
@@ -203,6 +217,16 @@ impl MemoryHub {
 
     #[cfg(not(test))]
     fn collision_rows(&self) -> Vec<Task> {
+        Vec::new()
+    }
+
+    #[cfg(test)]
+    fn row_identities(&self) -> Vec<RowRef> {
+        self.row_identities.lock().expect("identity lock").clone()
+    }
+
+    #[cfg(not(test))]
+    fn row_identities(&self) -> Vec<RowRef> {
         Vec::new()
     }
 
@@ -276,6 +300,29 @@ impl MemoryHub {
 
 #[async_trait]
 impl TaskBoardRepo for MemoryHub {
+    async fn rows_with_number(&self, board: &str, number: u64) -> UsecaseResult<Vec<RowRef>> {
+        let identities = self.row_identities();
+        Ok(self
+            .read_board(board)
+            .await?
+            .into_iter()
+            .filter(|task| task.number() == number)
+            .map(|task| {
+                identities
+                    .iter()
+                    .find(|row| row.number == number && row.title == task.title())
+                    .cloned()
+                    .unwrap_or(RowRef {
+                        item_id: String::new(),
+                        number,
+                        title: task.title().to_string(),
+                        status: task.status(),
+                        repo: String::new(),
+                    })
+            })
+            .collect())
+    }
+
     async fn read_board(&self, board: &str) -> UsecaseResult<Vec<Task>> {
         self.with_state(|state| {
             self.ensure_seed(state);

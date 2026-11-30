@@ -71,7 +71,7 @@ const DISPATCHER_KEYS: &[&str] = &["project"];
 /// диспетчере — единая точка для чтения и мутаций, включая task_comment,
 /// чей хендлер не принимает project. blob_put сюда не входит: его number —
 /// ключ ведра, а не адрес issue.
-const NUMBER_ADDRESSED_TOOLS: &[&str] = &[
+pub(crate) const NUMBER_ADDRESSED_TOOLS: &[&str] = &[
     "task_get",
     "task_edit",
     "task_claim",

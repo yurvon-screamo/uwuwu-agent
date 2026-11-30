@@ -627,7 +627,11 @@ async fn fast_track_from_draft_and_todo() {
     let sessions: Arc<dyn uwuwu_usecase::AgentSessionGateway> = Arc::new(StubSessions);
     let boards = vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())];
     let tools = Arc::new(ToolHub {
-        tasks: Arc::new(TaskView::new(board.clone(), boards.clone())),
+        tasks: Arc::new(TaskView::new(
+            board.clone(),
+            boards.clone(),
+            "acme/hub".to_string(),
+        )),
         goals: Arc::new(uwuwu_usecase::GoalsView::new(
             memory.clone(),
             vec!["uwuwu".to_string()],
