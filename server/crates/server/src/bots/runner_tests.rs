@@ -1525,6 +1525,59 @@ async fn unknown_model_alias_does_not_spawn_bot() {
     );
 }
 
+/// Правка алиаса в доке меняет raw-модель сессии — структурная правка
+/// пересоздаёт сессию (память сбрасывается), как и правка raw-id.
+#[tokio::test]
+async fn alias_change_recreates_session_with_new_raw_model() {
+    let wiki = FakeWiki::with_doc(
+        DOC_SLUG,
+        &doc_md("smart", "UWUWU_BOT_TOKEN_ALIAS_FLIP", "м"),
+    );
+    let sessions = FakeSessions::new();
+    let state = Arc::new(FakeState::default());
+    let clock = FakeClock::at(10_000);
+    let tg = FakeTg::new(vec![private_update(1, "yurvon", "привет")]);
+    let mut sup = supervisor(
+        wiki.clone(),
+        sessions.clone(),
+        state.clone(),
+        clock,
+        tg.clone(),
+        vec![("UWUWU_BOT_TOKEN_ALIAS_FLIP", "tok")],
+    );
+    sup.model_aliases = ModelAliases::new(
+        SpawnModel::parse("flash-prov/flash-id#low").unwrap(),
+        SpawnModel::parse("common-prov/common-id").unwrap(),
+        SpawnModel::parse("smart-prov/smart-id#high").unwrap(),
+    );
+    sup.tick().await.unwrap();
+    wait_until(|| state.bot_session(SLUG).is_some(), 2000).await;
+    let old_session = state.bot_session(SLUG).unwrap();
+    let created = sessions.created.lock().expect("lock").clone();
+    assert_eq!(created[0].model, ModelRef::new("smart-prov", "smart-id"));
+    assert_eq!(created[0].variant.as_deref(), Some("high"));
+
+    wiki.set_doc(
+        DOC_SLUG,
+        &doc_md("flash", "UWUWU_BOT_TOKEN_ALIAS_FLIP", "м"),
+    );
+    sup.tick().await.unwrap();
+    tg.inject(private_update(2, "yurvon", "второе"));
+    let ok = wait_until(
+        || {
+            state.bot_session(SLUG).is_some()
+                && state.bot_session(SLUG).as_deref() != Some(old_session.as_str())
+        },
+        2000,
+    )
+    .await;
+    assert!(ok, "смена алиаса — структурная правка, сессия новая");
+    let created = sessions.created.lock().expect("lock").clone();
+    assert_eq!(created.len(), 2, "ровно одно пересоздание");
+    assert_eq!(created[1].model, ModelRef::new("flash-prov", "flash-id"));
+    assert_eq!(created[1].variant.as_deref(), Some("low"));
+}
+
 #[tokio::test]
 async fn token_env_change_rearms_keeps_session() {
     let wiki = FakeWiki::with_doc(DOC_SLUG, &doc_md("p/m", "UWUWU_BOT_TOKEN_T4A", "м"));

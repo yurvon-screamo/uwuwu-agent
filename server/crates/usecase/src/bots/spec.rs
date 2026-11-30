@@ -175,6 +175,51 @@ greeting: Привет!\nenabled: false\n---\n\n## Методичка\nсозд�
         assert!(error.contains("ultrasmart"), "{error}");
     }
 
+    /// Алиас из `[executor.model_aliases]` (как его строит main) доезжает
+    /// до BotModel: канон-карта в тесте не должна маскировать конфиг.
+    #[test]
+    fn config_map_drives_alias_resolution() {
+        let raw: std::collections::HashMap<String, String> = [
+            ("flash".into(), "flash-prov/flash-id#low".into()),
+            ("common".into(), "common-prov/common-id".into()),
+            ("smart".into(), "smart-prov/smart-id#high".into()),
+        ]
+        .into_iter()
+        .collect();
+        let aliases = ModelAliases::from_map(&raw).expect("карта конфига");
+        let spec = parse_bot_doc_with_aliases("s", &alias_doc("smart"), &aliases).unwrap();
+        assert_eq!(spec.model.provider, "smart-prov");
+        assert_eq!(spec.model.id, "smart-id");
+        assert_eq!(spec.model.variant.as_deref(), Some("high"));
+    }
+
+    /// Legacy fm: raw-id не должен резолвиться через карту алиасов.
+    #[test]
+    fn legacy_raw_model_ignores_alias_map() {
+        let md = "---\nmodel: legacy-prov/legacy-id#low\ntoken_env: TOK\nworkspace: /w\n---\nтело";
+        let spec = parse_bot_doc_with_aliases("s", md, &custom_aliases()).unwrap();
+        assert_eq!(spec.model.provider, "legacy-prov");
+        assert_eq!(spec.model.id, "legacy-id");
+        assert_eq!(spec.model.variant.as_deref(), Some("low"));
+    }
+
+    /// Обёртка без конфига тоже обязана вернуть raw-модель, а не алиас.
+    #[test]
+    fn legacy_entry_point_resolves_canonical_alias() {
+        let spec = parse_bot_doc("s", &alias_doc("smart")).unwrap();
+        assert_eq!(spec.model.provider, "zai-coding-plan");
+        assert_eq!(spec.model.id, "glm-5.4");
+        assert_eq!(spec.model.variant.as_deref(), Some("high"));
+    }
+
+    /// Опечатка в регистре алиаса — не тихая подмена моделью по умолчанию.
+    #[test]
+    fn alias_case_typo_fails_loudly_with_name() {
+        let error =
+            parse_bot_doc_with_aliases("s", &alias_doc("Smart"), &custom_aliases()).unwrap_err();
+        assert!(error.contains("Smart"), "{error}");
+    }
+
     #[test]
     fn missing_or_broken_fields_fail_loudly() {
         assert!(parse_bot_doc("s", "без fm").is_err());
