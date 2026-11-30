@@ -1380,34 +1380,43 @@ env_root = "/tmp/env"
         }
     }
 
-    /// Одна правка в загруженном носителе, загрузка через `Config::load` —
-    /// тот же путь, что и на старте сервера. Временный каталог убирается
-    /// до возврата результата, в том числе при отказе (uwuwu#1726).
-    fn load_with_override(
-        key: &str,
-        section: &str,
-        value: toml::Value,
-    ) -> Result<Config, ConfigError> {
+    /// Коммитнутый носитель — один источник для всех тестов загрузки.
+    fn committed_config() -> String {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let raw = std::fs::read_to_string(root.join("config.toml")).expect("config.toml");
-        let mut table: toml::Value = toml::from_str(&raw).expect("toml валиден");
-        let entry = table
-            .get_mut(section)
-            .and_then(|v| v.as_table_mut())
-            .unwrap_or_else(|| panic!("[{section}] в базовом конфиге"));
-        entry.insert(key.to_string(), value);
+        std::fs::read_to_string(root.join("config.toml")).expect("config.toml")
+    }
+
+    /// Загрузка из произвольного текста тем же путём, что и старт сервера.
+    /// Временный каталог убирается до возврата результата, при любом исходе.
+    fn load_text(src: &str) -> Result<Config, ConfigError> {
         static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "uwu-cfg-test-{}-{}",
+            "uwu-cfg-text-test-{}-{}",
             std::process::id(),
             SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).expect("tempdir");
         let path = dir.join("config.toml");
-        std::fs::write(&path, toml::to_string(&table).expect("toml")).expect("config");
+        std::fs::write(&path, src).expect("config");
         let result = Config::load(&path);
         std::fs::remove_dir_all(&dir).ok();
         result
+    }
+
+    /// Одна правка в загруженном носителе, загрузка через `Config::load` —
+    /// тот же путь, что и на старте сервера (uwuwu#1726).
+    fn load_with_override(
+        key: &str,
+        section: &str,
+        value: toml::Value,
+    ) -> Result<Config, ConfigError> {
+        let mut table: toml::Value = toml::from_str(&committed_config()).expect("toml валиден");
+        let entry = table
+            .get_mut(section)
+            .and_then(|v| v.as_table_mut())
+            .unwrap_or_else(|| panic!("[{section}] в базовом конфиге"));
+        entry.insert(key.to_string(), value);
+        load_text(&toml::to_string(&table).expect("toml сериализуется"))
     }
 
     /// uwuwu#1726: старт-проверка обязана называть ключ и секцию.
@@ -1456,23 +1465,6 @@ env_root = "/tmp/env"
     //-- Тестер uwuwu#1726: сценарии «отсутствие ключа/секции» и «однострочная
     // правка» на том же пути Config::load, что и старт сервера.
 
-    /// Загрузка из произвольного текста тем же путём, что и старт сервера.
-    /// Временный каталог убирается до возврата результата, при любом исходе.
-    fn load_text(src: &str) -> Result<Config, ConfigError> {
-        static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "uwu-cfg-text-test-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).expect("tempdir");
-        let path = dir.join("config.toml");
-        std::fs::write(&path, src).expect("config");
-        let result = Config::load(&path);
-        std::fs::remove_dir_all(&dir).ok();
-        result
-    }
-
     /// Удалить одну секцию целиком (до следующей шапки), не меняя остаток.
     fn without_section(src: &str, section: &str) -> String {
         let header = format!("[{section}]");
@@ -1519,8 +1511,7 @@ env_root = "/tmp/env"
     /// именем — без тихого дефолта из кода (сценарий «отсутствие ключа»).
     #[test]
     fn required_sections_missing_from_carrier_are_named_on_load() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let base = std::fs::read_to_string(root.join("config.toml")).expect("config.toml");
+        let base = committed_config();
         for section in ["search", "pipeline", "api", "github", "blob", "bots"] {
             let edited = without_section(&base, section);
             assert_ne!(edited, base, "[{section}] не найден в носителе");
@@ -1534,42 +1525,66 @@ env_root = "/tmp/env"
     }
 
     /// Старт-проверка полноты карт заменила снятый verbatim-канон: пропущенное
-    /// назначение агента/алиаса называет ключ, а не падает позже в спавне.
+    /// назначение любого агента/алиаса называет ключ, а не падает позже в
+    /// спавне. Ключи берутся из самого носителя — новый агент или алиас
+    /// попадает под проверку без правки теста.
     #[test]
     fn missing_model_or_alias_assignment_is_named_on_load() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let base = std::fs::read_to_string(root.join("config.toml")).expect("config.toml");
-        for (section, key, expected) in [
-            ("executor.models", "tester", "[executor.models].tester"),
-            ("executor.models", "default", "[executor.models].default"),
-            (
-                "executor.model_aliases",
-                "flash",
-                "[executor.model_aliases].flash",
-            ),
+        let base = committed_config();
+        let table: toml::Value = toml::from_str(&base).expect("toml валиден");
+        for (path, label) in [
+            (["executor", "models"], "executor.models"),
+            (["executor", "model_aliases"], "executor.model_aliases"),
         ] {
-            let edited = without_assignment(&base, section, key);
-            assert_ne!(edited, base, "[{section}] {key} не найден в носителе");
-            let err = load_text(&edited).expect_err("пропущенный ключ отклоняет загрузку");
-            assert!(err.to_string().contains(expected), "{expected}: {err}");
+            let keys = table[path[0]][path[1]]
+                .as_table()
+                .unwrap_or_else(|| panic!("[{label}] — таблица"))
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>();
+            assert!(!keys.is_empty(), "[{label}] пустая карта");
+            for key in keys {
+                let edited = without_assignment(&base, label, &key);
+                assert_ne!(edited, base, "[{label}] {key} не найден в носителе");
+                let err = load_text(&edited).expect_err("пропущенный ключ отклоняет загрузку");
+                assert!(
+                    err.to_string().contains(&format!("[{label}].{key}")),
+                    "{label}.{key}: {err}"
+                );
+            }
         }
     }
 
-    /// Однострочная правка значения в носителе меняет загруженный конфиг без
-    /// правки кода и теста. Правка вычисляется от прочитанного значения — тест
-    /// не зашит на число и не ломается, когда владелец меняет конфиг.
+    /// Проверка SigV4-границы на старте (uwuwu#1726): подпись не живёт
+    /// дольше семи суток; нарушение — отказ с именем ключа, не ошибка на
+    /// первом вызове подписи. Граница выводится из загруженного значения.
     #[test]
-    fn one_line_value_edit_flows_into_loaded_config_without_value_pins() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let base = std::fs::read_to_string(root.join("config.toml")).expect("config.toml");
-        let mut table: toml::Value = toml::from_str(&base).expect("toml валиден");
+    fn presign_ttl_above_sigv4_limit_is_rejected_on_load() {
+        // Восемь суток — первая величина за потолком SigV4 в семь суток.
+        let above_limit = 8 * 24 * 60 * 60;
+        let err = load_with_override(
+            "presign_ttl_secs",
+            "blob",
+            toml::Value::Integer(above_limit),
+        )
+        .expect_err("превышение срока подписи отклоняет загрузку");
+        assert!(err.to_string().contains("presign_ttl_secs"), "{err}");
+    }
+
+    /// Однострочная правка значения в носителе доезжает до загрузки с
+    /// валидацией — `Config::load`, а не до голого `toml::from_str`. Тест не
+    /// зашит на число: ожидание выводится из прочитанного значения.
+    /// Потребительскую половину in-process проверить нельзя: `runtime_cfg` —
+    /// `OnceLock` и задаётся один раз (остаток #1798 «две модели конфига»).
+    #[test]
+    fn one_line_value_edit_reaches_validated_config_load_without_value_pins() {
+        let table: toml::Value = toml::from_str(&committed_config()).expect("toml валиден");
         let before = table["api"]["card_comments"]
             .as_integer()
             .expect("[api] card_comments — число");
         let edited_value = before + 1;
-        table["api"]["card_comments"] = toml::Value::Integer(edited_value);
-        let edited = toml::to_string(&table).expect("toml сериализуется");
-        let cfg = toml::from_str::<Config>(&edited).expect("конфиг грузится после правки");
+        let cfg = load_with_override("card_comments", "api", toml::Value::Integer(edited_value))
+            .expect("конфиг грузится после правки");
         assert_eq!(
             cfg.api.expect("[api]").card_comments,
             edited_value as usize,

@@ -255,3 +255,79 @@ fn toml_port_key_reaches_http_bind() {
         log_contents
     );
 }
+
+/// uwuwu#1726 (тестер): негатив того же контракта на уровне процесса —
+/// конфиг без обязательной секции даёт ненулевой exit и имя секции в выводе.
+/// Положительная половина (бинарь стартует с TOML) уже закреплена above.
+/// Отказ происходит до GitHub — внешних ресурсов тест не требует.
+#[test]
+fn missing_required_section_fails_startup_with_section_name() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let base = std::fs::read_to_string(root.join("config.toml")).expect("config.toml");
+    let mut skip = false;
+    let mut edited = String::new();
+    for line in base.lines() {
+        let trimmed = line.trim();
+        if trimmed == "[search]" {
+            skip = true;
+            continue;
+        }
+        if skip && trimmed.starts_with('[') && trimmed.ends_with(']') {
+            skip = false;
+        }
+        if !skip {
+            edited.push_str(line);
+            edited.push('\n');
+        }
+    }
+    assert_ne!(edited, base, "[search] не найден в носителе");
+
+    static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "uwuwu_cfg_startup_neg_{}_{}",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).expect("tempdir создан");
+    let cfg = dir.join("config.toml");
+    std::fs::write(&cfg, edited).expect("конфиг записан");
+    let stderr_path = dir.join("stderr.log");
+    let stderr_file = std::fs::File::create(&stderr_path).expect("лог открыт");
+    let child = Command::new(env!("CARGO_BIN_EXE_uwuwu-server"))
+        .current_dir(&dir)
+        .env("UWUWU_SERVER_CONFIG", &cfg)
+        .env("UWUWU_SERVER_STATE", dir.join("state.json"))
+        .env("GH_TOKEN", "test")
+        .env("UWUWU_SERVER_BEARER", "test")
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(stderr_file))
+        .spawn()
+        .expect("сервер спавнен");
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut child = child;
+    let status = loop {
+        if let Some(code) = child.try_wait().expect("статус ребёнка") {
+            break Some(code);
+        }
+        if Instant::now() >= deadline {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if status.is_none() {
+        let _ = child.kill(); // вовремя не упал — тест всё равно красный
+    }
+    let _ = child.wait();
+
+    let err = std::fs::read_to_string(&stderr_path).unwrap_or_default();
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(
+        status.is_some_and(|s| !s.success()),
+        "сервер не отказал на старте без [search]; stderr:\n{err}"
+    );
+    assert!(
+        err.contains("[search]"),
+        "отказ не называет секцию [search]; stderr:\n{err}"
+    );
+}
