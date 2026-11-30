@@ -67,6 +67,20 @@ const MUTATION_TOOLS: &[&str] = &[
 /// «the tool knows» не входят — рекламировать надо только ключи схемы.
 const DISPATCHER_KEYS: &[&str] = &["project"];
 
+/// Тулы, адресующие строку доски по номеру (#1812). Guard стоит в
+/// диспетчере — единая точка для чтения и мутаций, включая task_comment,
+/// чей хендлер не принимает project. blob_put сюда не входит: его number —
+/// ключ ведра, а не адрес issue.
+const NUMBER_ADDRESSED_TOOLS: &[&str] = &[
+    "task_get",
+    "task_edit",
+    "task_claim",
+    "task_comment",
+    "task_close",
+    "task_body",
+    "task_body_section",
+];
+
 /// Читающие тулы: явное дополнение MUTATION_TOOLS до каталога
 /// (ревью #1572, Common). Пин catalog_partition_... держит разбиение
 /// «мутационные ∪ читающие = каталог»: новый тул без записи в один из
@@ -178,7 +192,10 @@ pub fn tool_descriptors() -> Value {
         tool(
             "task_get",
             "Full task card: fm fields (incl. body_bytes), issue body, \
-             latest comments (shown/total declared)",
+             latest comments (shown/total declared). A number is unique only \
+             within one issue space: if the board has two rows with the same \
+             number (hub issue and repository issue), the call is REFUSED as \
+             ambiguous and lists both candidates with their item ids",
             object(json!({ "number": integer("task number (row-id)"),
                          "project": string("project; default uwuwu") }))
         ),
@@ -445,6 +462,22 @@ impl ToolHub {
                 p
             }
         };
+        // Адресация строки доходит до любого number-адресуемого тула до
+        // чтения/записи носителя (#1812): номер не уникален между
+        // хаб-issue и issue репозитория проекта, тёзки — громкий отказ с
+        // перечнем кандидатов, а не мутация первой попавшейся строки.
+        if NUMBER_ADDRESSED_TOOLS.contains(&name) {
+            if let Some(number) = optional_number(args)? {
+                match self.tasks.address(&project, number).await {
+                    Ok(_) => {}
+                    // Отсутствие строки — не задача гарда: хендлеры сами
+                    // отвечают за форму отказа (пустой патч, base_hash и т.п.)
+                    // и их ошибки не должны подменяться раньше времени.
+                    Err(uwuwu_usecase::ViewError::NotFound(_)) => {}
+                    Err(e) => return Err(view_err(e)),
+                }
+            }
+        }
         match name {
             "projects" => self.projects().await,
             "task_list" => self.task_list(&project).await,

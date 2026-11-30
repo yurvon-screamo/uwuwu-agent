@@ -8,6 +8,9 @@ mod tools;
 pub(crate) mod test_support;
 
 #[cfg(test)]
+mod collision_tests;
+
+#[cfg(test)]
 mod tools_pins_tests;
 
 #[cfg(test)]

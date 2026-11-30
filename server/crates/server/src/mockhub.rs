@@ -119,6 +119,11 @@ pub struct MemoryHub {
     state: Mutex<HubState>,
     /// seed-строки — создаются при пустой доске.
     seeds: Vec<SeedRow>,
+    /// Тестовые строки-тёзки: вторая строка с тем же номером, что и issue
+    /// на другом носителе (коллизия #1812). В проде такую пару даёт
+    ///Projects v2 с issue двух репозиториев; мок держит её явно.
+    #[cfg(test)]
+    collision_rows: Mutex<Vec<Task>>,
 }
 
 impl MemoryHub {
@@ -170,12 +175,35 @@ impl MemoryHub {
                 ..HubState::default()
             }),
             seeds,
+            #[cfg(test)]
+            collision_rows: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Добавить строку-тёзку уже существующему номеру — только для
+    /// контрактных проб коллизии носителей (#1812). Issue-часть остаётся
+    /// одной (как в мок-хабе), строка доски — вторая.
+    #[cfg(test)]
+    pub fn inject_collision_row(&self, number: u64, title: &str, status: Status) {
+        self.collision_rows
+            .lock()
+            .expect("collision lock")
+            .push(Task::new(number, title.to_string(), status));
     }
 
     fn with_state<T>(&self, f: impl FnOnce(&mut HubState) -> UsecaseResult<T>) -> UsecaseResult<T> {
         let mut guard = self.state.lock().expect("mockhub lock");
         f(&mut guard)
+    }
+
+    #[cfg(test)]
+    fn collision_rows(&self) -> Vec<Task> {
+        self.collision_rows.lock().expect("collision lock").clone()
+    }
+
+    #[cfg(not(test))]
+    fn collision_rows(&self) -> Vec<Task> {
+        Vec::new()
     }
 
     fn ensure_seed(&self, state: &mut HubState) {
@@ -254,6 +282,8 @@ impl TaskBoardRepo for MemoryHub {
             let mut rows: Vec<Task> = state
                 .tasks
                 .values()
+                .cloned()
+                .chain(self.collision_rows())
                 // архивная строка покидает снапшот (клин #1293) — как
                 // NOT_ARCHIVED-дефолт GitHub items; снесённая (#1158) — тем же
                 // свойством: item'а на доске нет
@@ -263,7 +293,6 @@ impl TaskBoardRepo for MemoryHub {
                     Some(tag) => tag == board,
                     None => true,
                 })
-                .cloned()
                 .collect();
             // поля (сессии/ветка/PR) — часть строки: без них тик не видит
             // заявленных сессий и решает спавнить (гэп стенда, ловился как
