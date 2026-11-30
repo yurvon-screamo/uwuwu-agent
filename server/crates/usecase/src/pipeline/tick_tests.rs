@@ -2247,6 +2247,10 @@ async fn dev_spawn_pins_the_developer_agent() {
     );
     let mut assignments = crate::spawn_models::canonical_assignments();
     assignments.insert(
+        "default".to_string(),
+        crate::model_aliases::ModelAlias::Flash,
+    );
+    assignments.insert(
         "developer".to_string(),
         crate::model_aliases::ModelAlias::Common,
     );
@@ -11166,8 +11170,8 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
 async fn stage_spawn_carries_model_from_server_map() {
     // #1154 (решение владельца 17.11): модель спавна — карта сервера
     // (SpawnModels), каждый спавн несёт её в теле сессии; деф-файлы
-    // агентов моделей не несут. Дев-семья с #1300 — developer-ключ,
-    // bootstrap — default-ключ (канон 18.11 #417: оба flash#high).
+    // агентов моделей не несут. Дев-семья с #1300 — developer-ключ
+    // (flash), bootstrap — default-ключ (#1833: common).
     // Arrange
     let (u, _, sessions, _) = usecase(vec![task(1, Status::InProgress)], PrState::Missing);
 
@@ -11178,17 +11182,19 @@ async fn stage_spawn_carries_model_from_server_map() {
     assert_eq!(out.spawns_done, 1, "спавн стадии состоялся");
     let specs = sessions.specs.lock().unwrap();
     assert_eq!(specs.len(), 2, "bootstrap + work");
-    let want = uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap();
+    let work_want = uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap();
+    let boot_want = uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap();
     for spec in specs.iter() {
-        assert_eq!(spec.model, want.model, "модель спавна = default карты");
-        assert_eq!(spec.variant, want.variant, "default — вариант карты");
+        let want = if spec.bootstrap { &boot_want } else { &work_want };
+        assert_eq!(spec.model, want.model, "модель спавна = карта сервера");
+        assert_eq!(spec.variant, want.variant, "вариант из карты");
     }
 }
 
 #[tokio::test]
 async fn high_complexity_shifts_stage_spawn_model_by_one_level() {
     // #1689: сложность — отдельная ось; дев со сложной задачей уходит
-    // с flash на common, bootstrap (default) остаётся на flash.
+    // с flash на common, bootstrap (default) остаётся на common (#1833).
     let mut row = task(1, Status::InProgress);
     row.set_complexity(uwuwu_domain::Complexity::High);
     let (u, _, sessions, _) = fixture_usecase_with_models(
@@ -11211,8 +11217,8 @@ async fn high_complexity_shifts_stage_spawn_model_by_one_level() {
     let want = uwuwu_domain::SpawnModel::parse(&common_raw()).expect("common-алиас");
     assert_eq!(work.model, want.model, "дев: flash→common (+1)");
     let boot = specs.iter().find(|s| s.bootstrap).expect("bootstrap");
-    let flash = uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap();
-    assert_eq!(boot.model, flash.model, "bootstrap без сдвига");
+    let common = uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap();
+    assert_eq!(boot.model, common.model, "bootstrap без сдвига");
 }
 
 #[tokio::test]

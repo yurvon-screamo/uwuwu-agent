@@ -22,7 +22,7 @@ fn canonical_raws() -> HashMap<String, String> {
 
 fn canonical_assignment_raws() -> HashMap<String, String> {
     strings(&[
-        ("default", "flash"),
+        ("default", "common"),
         ("developer", "flash"),
         ("plan-reviewer", "smart"),
         ("code-quality-reviewer", "smart"),
@@ -134,7 +134,7 @@ fn canonical_carries_owner_model_map() {
         common,
         "AnalystReviewer — common"
     );
-    assert_eq!(models.for_default(), flash, "bootstrap — flash");
+    assert_eq!(models.for_default(), common, "bootstrap — common");
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn alias_level_stays_available_at_runtime() {
         ModelAlias::Smart
     );
     assert_eq!(models.alias_for_agent(Agent::Analyst), ModelAlias::Common);
-    assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Flash));
+    assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Common));
     let aliases = canonical_raws();
     assert_eq!(
         models.model_for_alias(ModelAlias::Common),
@@ -176,12 +176,9 @@ fn aliases_only_keep_canonical_assignments() {
     ]);
     let models = SpawnModels::from_config(Some(&aliases), None).unwrap();
     let want = SpawnModel::parse("p/new-flash#high").unwrap();
-    assert_eq!(
-        models.for_agent(Agent::Developer),
-        want,
-        "Разработчик — новый flash"
-    );
-    assert_eq!(models.for_default(), want, "bootstrap — новый flash");
+    assert_eq!(models.for_agent(Agent::Developer), want, "Разработчик — новый flash");
+    let common_want = SpawnModel::parse("p/common#high").unwrap();
+    assert_eq!(models.for_default(), common_want, "bootstrap — канон (common), не новый flash");
     assert_eq!(models.for_agent(Agent::Tester), want, "tester — flash");
 }
 
@@ -291,13 +288,21 @@ fn bad_raw_in_alias_section_names_alias() {
 #[test]
 fn missing_agent_key_falls_back_to_canon() {
     let aliases = ModelAliases::canonical();
-    let assignments = HashMap::from([("default".to_string(), ModelAlias::Flash)]);
+    let assignments = HashMap::from([("dreamer".to_string(), ModelAlias::Flash)]);
     let models = SpawnModels::new(aliases, assignments);
     assert_eq!(
         models.for_agent(Agent::Tester),
         SpawnModels::canonical().for_agent(Agent::Tester)
     );
     assert_eq!(models.for_default(), SpawnModels::canonical().for_default());
+    assert_eq!(
+        models.for_agent(Agent::Dreamer),
+        SpawnModel::parse(
+            &crate::runtime_cfg::executor::aliases()["flash"]
+        )
+        .unwrap(),
+        "явный ключ побеждает канон"
+    );
 }
 
 #[test]
@@ -340,14 +345,16 @@ fn one_alias_edit_changes_whole_group() {
     aliases.insert("flash".into(), "p/new-flash#high".into());
     let models = SpawnModels::from_config(Some(&aliases), None).unwrap();
     let want = SpawnModel::parse("p/new-flash#high").unwrap();
-    for key in ["default", "developer", "tester"] {
+    for key in ["developer", "tester"] {
         assert_eq!(models.get(key), Some(&want), "{key} — новый flash");
     }
-    assert_eq!(
-        models.get("analyst"),
-        Some(&SpawnModel::parse(&aliases["common"]).unwrap()),
-        "analyst — common, правка flash его не задевает (#1830)"
-    );
+    for key in ["default", "analyst"] {
+        assert_eq!(
+            models.get(key),
+            Some(&SpawnModel::parse(&aliases["common"]).unwrap()),
+            "{key} — common, правка flash его не задевает (#1830, #1833)"
+        );
+    }
 }
 
 #[test]

@@ -42,7 +42,7 @@ smart = "zai-coding-plan/glm-5.4#high"
 
 # Агент/default → алиас. Raw-моделей здесь нет (#1684).
 [executor.models]
-default = "flash"
+default = "common"
 developer = "flash"
 plan-reviewer = "smart"
 code-quality-reviewer = "smart"
