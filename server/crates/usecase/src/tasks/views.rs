@@ -2,7 +2,7 @@
 //! портов без мутаций. Презентация (MCP) зовёт только их.
 
 use crate::error::ViewError;
-use crate::ports::{IssueView, TaskBoardRepo, WikiRepo};
+use crate::ports::{IssueView, RowRef, TaskBoardRepo, WikiRepo};
 use std::sync::Arc;
 use uwuwu_domain::Task;
 
@@ -36,6 +36,20 @@ impl TaskView {
             .map(|(_, b)| b.as_str())
     }
 
+    /// Адресация строки по номеру (#1812). Номер не уникален между
+    /// issue-пространствами: на доске проекта хаб-эпик и issue репозитория
+    /// могут нести один номер. Одна строка — обычный путь; тёзки — громкий
+    /// отказ с перечнем всех кандидатов (item id + репозиторий), до любой
+    /// мутации. Второй ключ (item id) тем самым становится видимым агенту,
+    /// а номер перестаёт молча указывать не на ту строку.
+    pub async fn address(&self, project: &str, number: u64) -> Result<RowRef, ViewError> {
+        let board = self.board_of(project).ok_or_else(|| {
+            ViewError::NotFound(format!("project «{project}» is not in the config"))
+        })?;
+        let rows = self.board.rows_with_number(board, number).await?;
+        disambiguate(board, number, rows)
+    }
+
     /// Список строк доски проекта (сводка).
     pub async fn list(&self, project: &str) -> Result<Vec<Task>, ViewError> {
         let board = self.board_of(project).ok_or_else(|| {
@@ -67,6 +81,27 @@ impl TaskView {
             issue: IssueView { comments, ..view },
             comments_fetched,
         })
+    }
+}
+
+/// Чистая часть адресации: одна строка проходит, несколько — отказ со
+/// всеми кандидатами (их item id — второй ключ для gh/GraphQL-правки).
+pub fn disambiguate(board: &str, number: u64, rows: Vec<RowRef>) -> Result<RowRef, ViewError> {
+    match rows.len() {
+        0 => Err(ViewError::NotFound(format!(
+            "task #{number} on board «{board}»"
+        ))),
+        1 => Ok(rows.into_iter().next().expect("one row")),
+        _ => Err(ViewError::Ambiguous(format!(
+            "task #{number} on board «{board}» is shared by {} rows — a number is unique only \
+             within one issue space; NO read or write is applied to either row: {}; resolve by \
+             the explicit item id (uwuwu#1812)",
+            rows.len(),
+            rows.iter()
+                .map(RowRef::describe)
+                .collect::<Vec<_>>()
+                .join("; ")
+        ))),
     }
 }
 
