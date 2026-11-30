@@ -98,4 +98,18 @@ describe("server/Dockerfile — BuildKit cache mounts (uwuwu#1162)", () => {
     expect(serverCopy).toBeDefined()
     expect(serverCopy).not.toContain("/build/target/release/")
   })
+
+  test("config.toml — вход стадии build: include_str! без файла ломает сборку образа (uwuwu#1726)", () => {
+    // runtime_cfg::raw() встраивает server/config.toml через include_str! в
+    // не-тестовом коде. Стадия сборки копирует в /build только Cargo.toml,
+    // Cargo.lock, crates/ и ops/thp_off.c; без COPY config.toml cargo build
+    // --release падает «No such file or directory» — образ не собирается.
+    const secondStage = insts.findIndex(
+      (inst, i) => i > 0 && inst.startsWith("FROM "),
+    )
+    expect(secondStage).toBeGreaterThan(0)
+    const buildInsts = insts.slice(0, secondStage)
+    const cfgCopies = buildInsts.filter((inst) => /^COPY\s+config\.toml\s+/.test(inst))
+    expect(cfgCopies).toHaveLength(1)
+  })
 })

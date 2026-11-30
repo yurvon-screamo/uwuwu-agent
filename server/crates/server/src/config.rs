@@ -1452,4 +1452,128 @@ env_root = "/tmp/env"
         assert!(err.to_string().contains("page_size"), "{err}");
         assert!(err.to_string().contains("100"), "{err}");
     }
+
+    //-- Тестер uwuwu#1726: сценарии «отсутствие ключа/секции» и «однострочная
+    // правка» на том же пути Config::load, что и старт сервера.
+
+    /// Загрузка из произвольного текста тем же путём, что и старт сервера.
+    /// Временный каталог убирается до возврата результата, при любом исходе.
+    fn load_text(src: &str) -> Result<Config, ConfigError> {
+        static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "uwu-cfg-text-test-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("tempdir");
+        let path = dir.join("config.toml");
+        std::fs::write(&path, src).expect("config");
+        let result = Config::load(&path);
+        std::fs::remove_dir_all(&dir).ok();
+        result
+    }
+
+    /// Удалить одну секцию целиком (до следующей шапки), не меняя остаток.
+    fn without_section(src: &str, section: &str) -> String {
+        let header = format!("[{section}]");
+        let mut skip = false;
+        let mut out = String::new();
+        for line in src.lines() {
+            let trimmed = line.trim();
+            if trimmed == header {
+                skip = true;
+                continue;
+            }
+            if skip && trimmed.starts_with('[') && trimmed.ends_with(']') {
+                skip = false;
+            }
+            if !skip {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    /// Удалить одно назначение внутри секции, не задев тот же ключ в другой.
+    fn without_assignment(src: &str, section: &str, key: &str) -> String {
+        let header = format!("[{section}]");
+        let prefix = format!("{key} = ");
+        let mut in_section = false;
+        let mut out = String::new();
+        for line in src.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                in_section = trimmed == header;
+            }
+            if in_section && trimmed.starts_with(&prefix) {
+                continue;
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Каждая обязательная секция, вырезанная из носителя, даёт отказ с её
+    /// именем — без тихого дефолта из кода (сценарий «отсутствие ключа»).
+    #[test]
+    fn required_sections_missing_from_carrier_are_named_on_load() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let base = std::fs::read_to_string(root.join("config.toml")).expect("config.toml");
+        for section in ["search", "pipeline", "api", "github", "blob", "bots"] {
+            let edited = without_section(&base, section);
+            assert_ne!(edited, base, "[{section}] не найден в носителе");
+            let err =
+                load_text(&edited).expect_err("отсутствие обязательной секции отклоняет загрузку");
+            assert!(
+                err.to_string().contains(&format!("[{section}]")),
+                "{section}: {err}"
+            );
+        }
+    }
+
+    /// Старт-проверка полноты карт заменила снятый verbatim-канон: пропущенное
+    /// назначение агента/алиаса называет ключ, а не падает позже в спавне.
+    #[test]
+    fn missing_model_or_alias_assignment_is_named_on_load() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let base = std::fs::read_to_string(root.join("config.toml")).expect("config.toml");
+        for (section, key, expected) in [
+            ("executor.models", "tester", "[executor.models].tester"),
+            ("executor.models", "default", "[executor.models].default"),
+            (
+                "executor.model_aliases",
+                "flash",
+                "[executor.model_aliases].flash",
+            ),
+        ] {
+            let edited = without_assignment(&base, section, key);
+            assert_ne!(edited, base, "[{section}] {key} не найден в носителе");
+            let err = load_text(&edited).expect_err("пропущенный ключ отклоняет загрузку");
+            assert!(err.to_string().contains(expected), "{expected}: {err}");
+        }
+    }
+
+    /// Однострочная правка значения в носителе меняет загруженный конфиг без
+    /// правки кода и теста. Правка вычисляется от прочитанного значения — тест
+    /// не зашит на число и не ломается, когда владелец меняет конфиг.
+    #[test]
+    fn one_line_value_edit_flows_into_loaded_config_without_value_pins() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let base = std::fs::read_to_string(root.join("config.toml")).expect("config.toml");
+        let mut table: toml::Value = toml::from_str(&base).expect("toml валиден");
+        let before = table["api"]["card_comments"]
+            .as_integer()
+            .expect("[api] card_comments — число");
+        let edited_value = before + 1;
+        table["api"]["card_comments"] = toml::Value::Integer(edited_value);
+        let edited = toml::to_string(&table).expect("toml сериализуется");
+        let cfg = toml::from_str::<Config>(&edited).expect("конфиг грузится после правки");
+        assert_eq!(
+            cfg.api.expect("[api]").card_comments,
+            edited_value as usize,
+            "значение приходит из файла, а не из литерала в коде"
+        );
+    }
 }
