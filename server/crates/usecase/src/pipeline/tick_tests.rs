@@ -5038,9 +5038,9 @@ async fn wakeup_delivery_occupies_cup_slot() {
 }
 
 #[tokio::test]
-async fn opencode_go_medium_spawn_passes_peak_1680() {
-    // #1680: peak-окно гейтит только этапы zai-coding-plan; dev на
-    // opencode-go должен спавниться в окне без отложки.
+async fn glm_medium_spawn_defers_in_peak_1824() {
+    // #1824: dev — flash = zai-coding-plan; medium-спавн в пике откладывается
+    // (бывший opencode-go-тест потерял предмет: dev больше не на opencode-go).
     let state = Arc::new(MemState(Mutex::default()));
     let (u, _, _, _) = fixture_usecase(
         vec![medium_design(900)],
@@ -5050,8 +5050,8 @@ async fn opencode_go_medium_spawn_passes_peak_1680() {
         FakeSessions::new(),
     );
     let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.deferred_peak, 0, "не-GLM этап не откладывается окном");
-    assert_eq!(out.spawns_done, 1, "не-GLM этап спавнится в окне");
+    assert_eq!(out.deferred_peak, 1, "GLM-этап откладывается окном");
+    assert_eq!(out.spawns_done, 0, "GLM-этап не спавнится в окне");
 }
 
 #[tokio::test]
@@ -7736,12 +7736,12 @@ async fn analyst_wave_one_session_for_all_rows() {
     );
     assert_eq!(
         specs[0].model,
-        uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap().model,
+        uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap().model,
         "модель аналитика — карта сервера (#1154)"
     );
     assert_eq!(
         specs[0].variant.as_deref(),
-        Some(variant_of(&flash_raw()).as_str())
+        Some(variant_of(&common_raw()).as_str())
     );
     // Todo-строка мимо волны; обе Analys-строки в пачке, счётчик первой попытки
     let inner = state.0.lock().unwrap();
@@ -7766,7 +7766,7 @@ async fn analyst_wave_reuses_live_master_session_1607() {
     // Мастер-сессия аналитика (#1607, срез 2б): волна едет промптом в
     // живую привязанную сессию — спавна нет, привязка не трогается.
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding("analyst", "p", "ses_master", &flash_raw(), "/tmp/checkout");
+    state.set_master_binding("analyst", "p", "ses_master", &common_raw(), "/tmp/checkout");
     let sessions = Arc::new(FakeSessions::new());
     let (u, _) = analyst_uc(
         vec![titled(70, "заявка", Status::Analys)],
@@ -7825,14 +7825,14 @@ async fn analyst_wave_respawns_dead_master_session_1607() {
     assert_eq!(specs.len(), 1, "один спавн");
     assert_eq!(
         specs[0].model,
-        uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap().model,
+        uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap().model,
         "новая сессия — на модели карты"
     );
     let bound = state
         .master_binding("analyst", "p")
         .expect("привязка перезаписана");
     assert_eq!(bound.0, "ses_1", "привязка указывает на новую сессию");
-    assert_eq!(bound.1.as_str(), &flash_raw(), "модель рождения записана");
+    assert_eq!(bound.1.as_str(), &common_raw(), "модель рождения записана");
 }
 
 #[tokio::test]
@@ -7840,7 +7840,7 @@ async fn analyst_wave_defers_on_unknown_master_session_1607() {
     // Liveness неизвестен (#1607): доска откладывается на тик — спавна
     // нет, кулдауны и цикл-гарды не заряжаются («failed spawn не заряжает»).
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding("analyst", "p", "ses_ghost", &flash_raw(), "/tmp/checkout");
+    state.set_master_binding("analyst", "p", "ses_ghost", &common_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.liveness_unknown = true;
     let sessions = Arc::new(fake);
@@ -7892,13 +7892,13 @@ async fn analyst_master_recreated_on_model_divergence_1607() {
     let specs = sessions.specs.lock().unwrap();
     assert_eq!(
         specs[0].model,
-        uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap().model,
+        uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap().model,
         "новая сессия — на модели карты, не рождения"
     );
     assert!(
         state
             .master_binding("analyst", "p")
-            .is_some_and(|(_, m, _)| m == flash_raw()),
+            .is_some_and(|(_, m, _)| m == common_raw()),
         "модель рождения в привязке обновлена"
     );
 }
@@ -8344,11 +8344,11 @@ async fn compact_pass_peak_defers_only_target_provider_1661() {
     // без отложки. Пин ловит снятие `peak_applies` в CompactPass::run().
     let state = Arc::new(MemState(Mutex::default()));
     state.set_master_binding("analyst", "a", "ses_glm", &peak_raw(), "/tmp/checkout");
-    state.set_master_binding("analyst", "b", "ses_flash", &flash_raw(), "/tmp/checkout");
+    state.set_master_binding("analyst", "b", "ses_common", &common_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0);
     fake.usage.lock().unwrap().insert("ses_glm".into(), 90.0);
-    fake.usage.lock().unwrap().insert("ses_flash".into(), 90.0);
+    fake.usage.lock().unwrap().insert("ses_common".into(), 90.0);
     let sessions = Arc::new(fake);
     let board = |p: &str| AnalystBoard {
         project: p.into(),
@@ -8374,14 +8374,14 @@ async fn compact_pass_peak_defers_only_target_provider_1661() {
     u.tick().await.unwrap();
     assert_eq!(
         sessions.compacted.lock().unwrap().as_slice(),
-        ["ses_flash"],
-        "в пике отложена только GLM-привязка, flash адмитится"
+        ["ses_common"],
+        "в пике отложена только GLM-привязка, common адмитится"
     );
     assert_eq!(state.master_compact_ms("analyst", "a"), 0, "метки GLM нет");
     assert_eq!(
         state.master_compact_ms("analyst", "b"),
         20_000_000,
-        "метка flash стоит"
+        "метка common стоит"
     );
 }
 
@@ -9081,12 +9081,12 @@ async fn reviewer_spawns_for_review_analys_wave() {
     ));
     assert_eq!(
         specs[0].model,
-        uwuwu_domain::SpawnModel::parse(&smart_raw()).unwrap().model,
+        uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap().model,
         "модель ревьювера аналитики — карта сервера (#1154, #1634 срез 4)"
     );
     assert_eq!(
         specs[0].variant.as_deref(),
-        Some(variant_of(&smart_raw()).as_str())
+        Some(variant_of(&common_raw()).as_str())
     );
 }
 
@@ -9125,7 +9125,7 @@ async fn reviewer_reuses_alive_master_session() {
         "analyst-reviewer",
         "p",
         "ses_master",
-        &smart_raw(),
+        &common_raw(),
         "/tmp/checkout",
     );
     let sessions = Arc::new(FakeSessions::new());
@@ -9186,7 +9186,7 @@ async fn reviewer_defers_on_unknown_master_session() {
         "analyst-reviewer",
         "p",
         "ses_master",
-        &smart_raw(),
+        &common_raw(),
         "/tmp/checkout",
     );
     let sessions = Arc::new(FakeSessions {
@@ -9233,7 +9233,7 @@ async fn reviewer_recreates_on_model_divergence() {
     let bound = state
         .master_binding("analyst-reviewer", "p")
         .expect("привязка есть");
-    assert_eq!(bound.1, smart_raw(), "модель перезаписана картой");
+    assert_eq!(bound.1, common_raw(), "модель перезаписана картой");
 }
 
 #[tokio::test]
@@ -9283,7 +9283,7 @@ async fn reviewer_compact_fires_on_idle_master() {
         "analyst-reviewer",
         "p",
         "ses_master",
-        &smart_raw(),
+        &common_raw(),
         "/tmp/checkout",
     );
     let sessions = Arc::new(FakeSessions {
@@ -9333,7 +9333,7 @@ async fn reviewer_prompt_fail_in_reuse_charges_nothing() {
         "analyst-reviewer",
         "p",
         "ses_master",
-        &smart_raw(),
+        &common_raw(),
         "/tmp/checkout",
     );
     let sessions = Arc::new(FakeSessions {
@@ -9455,7 +9455,7 @@ async fn reviewer_compact_skips_unknown_binding() {
         "analyst-reviewer",
         "p",
         "ses_master",
-        &smart_raw(),
+        &common_raw(),
         "/tmp/checkout",
     );
     let sessions = Arc::new(FakeSessions {
@@ -9508,7 +9508,7 @@ async fn reviewer_compact_held_when_cup_full() {
         "analyst-reviewer",
         "p",
         "ses_master",
-        &smart_raw(),
+        &common_raw(),
         "/tmp/checkout",
     );
     let sessions = Arc::new(FakeSessions {

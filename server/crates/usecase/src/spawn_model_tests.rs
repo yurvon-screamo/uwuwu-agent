@@ -362,7 +362,7 @@ async fn analyst_review_spawn_carries_model_from_server_map() {
     assert_model(
         sessions.spec_of(),
         "ревью-спавн аналитики",
-        &aliases["smart"],
+        &aliases["common"],
     );
 }
 
@@ -401,7 +401,7 @@ async fn analyst_spawn_carries_model_from_server_map() {
     // Assert
     assert!(spawned >= 1, "аналитик-спавн состоялся");
     let aliases = crate::runtime_cfg::executor::aliases();
-    assert_model(sessions.spec_of(), "аналитик-спавн", &aliases["flash"]);
+    assert_model(sessions.spec_of(), "аналитик-спавн", &aliases["common"]);
 }
 
 #[tokio::test]
@@ -473,29 +473,26 @@ async fn cron_run_carries_model_from_server_map() {
 #[test]
 fn peak_gate_applies_only_to_glm_provider_1680() {
     let models = SpawnModels::canonical();
-    // ревьюверы — GLM: peak держит их этапы
+    // GLM-провайдер: peak держит их этапы (#1824: flash — тоже GLM).
     for agent in [
+        Agent::Developer,
+        Agent::Tester,
         Agent::PlanReviewer,
         Agent::CodeQualityReviewer,
         Agent::TestReviewer,
-        Agent::AnalystReviewer,
     ] {
         assert!(
             crate::spawn_models::peak_applies(&models.for_agent(agent)),
             "GLM-этап должен попадать под peak: {agent:?}"
         );
     }
-    // остальные этапы — opencode-go: в окне работают без отложек
-    for agent in [
-        Agent::Developer,
-        Agent::Tester,
-        Agent::Analyst,
-        Agent::Dreamer,
-    ] {
+    // common — opencode-go (#1830: analyst, analyst-reviewer, dreamer): без отложек.
+    for agent in [Agent::Analyst, Agent::Dreamer, Agent::AnalystReviewer] {
         assert!(
             !crate::spawn_models::peak_applies(&models.for_agent(agent)),
             "не-GLM этап не должен попадать под peak: {agent:?}"
         );
     }
-    assert!(!crate::spawn_models::peak_applies(&models.for_default()));
+    // default — flash: теперь тоже GLM.
+    assert!(crate::spawn_models::peak_applies(&models.for_default()));
 }
