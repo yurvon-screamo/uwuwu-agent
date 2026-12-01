@@ -507,11 +507,36 @@ async fn run(
         mode: mode_label,
         tick: shared.clone(),
     });
+    // OAuth 2.1 для MCP-клиентов (#1814): секция [oauth] отсутствует —
+    // None, поведение сети как раньше. Секция без env не доезжает сюда:
+    // secrets() громко отказал на старте.
+    let oauth_gate = match (&cfg.oauth, &secrets.oauth_login_password) {
+        (Some(oauth_cfg), Some(password)) => {
+            let (oauth_router_part, gate) = api::build_oauth(
+                oauth_cfg,
+                password,
+                clock.clone(),
+                &cfg.state_path(&config_path),
+            )
+            .await
+            .map_err(|e| format!("oauth: {e}"))?;
+            Some((oauth_router_part, gate))
+        }
+        _ => None,
+    };
+    let (oauth_router_part, oauth_gate) = match oauth_gate {
+        Some((router, gate)) => (Some(router), Some(gate)),
+        None => (None, None),
+    };
     let mcp_state = Arc::new(api::McpState {
         bearer: Arc::new(secrets.bearer.clone()),
         tools: tool_hub,
+        oauth: oauth_gate,
     });
-    let app = api::http_router(http_state).merge(api::mcp_router(mcp_state));
+    let mut app = api::http_router(http_state).merge(api::mcp_router(mcp_state));
+    if let Some(router) = oauth_router_part {
+        app = app.merge(router);
+    }
 
     // ТГ-сигнализация инцидентов и кроновых сбоев (#1281, UC-02): строится
     // до сайдкаров — крон-сайдкар несёт notify в CronUseCase (#1480).
@@ -992,7 +1017,10 @@ async fn serve(port: u16, app: axum::Router) {
         }
     };
     tracing::info!(event = "http.listening", port, "Http listening");
-    if let Err(e) = axum::serve(listener, app).await {
+    // ConnectInfo — честный peer для per-IP лимитеров OAuth (#1814);
+    // за Railway peer — сам прокси, ключом служит X-Real-IP.
+    let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    if let Err(e) = axum::serve(listener, service).await {
         tracing::error!(event = "http.failed", error = %e, "Http server failed");
     }
 }

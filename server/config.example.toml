@@ -74,6 +74,17 @@ peak = { enabled = true, start_min = 360, end_min = 600 }
 # path = "/api/monitor/usage/quota/limit"
 # api_key_env = "UWUWU_ZAI_API_KEY"
 
+# OAuth 2.1 для MCP-клиентов (#1814): Grok/Gemini через DCR +
+# authorize/token с PKCE. Секция не задана — OAuth выключен, поведение
+# сети как раньше. Закомментирована: активация — строго два шага,
+# сначала env в Railway, затем раскоммент секции вторым мерджем
+# (секция без env — громкий отказ старта, как [notify]/[quota]).
+# [oauth]
+# issuer = "https://mcp.agent.uwuwu.net"
+# resource = "https://mcp.agent.uwuwu.net/mcp"
+# password_env = "UWUWU_OAUTH_LOGIN_PASSWORD"
+# scopes = ["mcp:tools"]
+
 # Судья конвейера (#1364): decision-модель статусных решений на сталл- и
 # кап-точках — вместо автопингов/автопаркинга. Ключ: env GEMINI_API_KEY
 # (нет ключа при enabled=true — контур off с громким warn). Секция не

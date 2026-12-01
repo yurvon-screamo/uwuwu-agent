@@ -102,6 +102,67 @@ fn default_quota_path() -> String {
     "/api/monitor/usage/quota/limit".into()
 }
 
+/// OAuth 2.1 для MCP-клиентов (#1814): issuer и resource — канон сети,
+/// секрет — env, не конфиг. Секция отсутствует — OAuth выключен.
+#[derive(Debug, Clone, Deserialize)]
+pub struct OauthCfg {
+    /// Канонический issuer AS (https; http — только loopback для стенда).
+    pub issuer: String,
+    /// Канонический URL MCP-ресурса (тот же origin, что issuer).
+    pub resource: String,
+    /// Имя env-переменной с паролем владельца для /oauth/login.
+    #[serde(default = "default_oauth_password_env")]
+    pub password_env: String,
+    /// Скоупы из фиксированного списка (дефолт — только mcp:tools).
+    #[serde(default = "default_oauth_scopes")]
+    pub scopes: Vec<String>,
+    /// Лимитер POST /register: попыток за окно (дефолт 10/15).
+    #[serde(default = "default_oauth_limit")]
+    pub register_limit: u32,
+    #[serde(default = "default_oauth_window_min")]
+    pub register_window_min: u64,
+    /// Лимитер POST /oauth/login: попыток за окно на IP (дефолт 10/15).
+    #[serde(default = "default_oauth_limit")]
+    pub login_limit: u32,
+    #[serde(default = "default_oauth_window_min")]
+    pub login_window_min: u64,
+    /// TTL регистраций без единой авторизации, сутки (дефолт 30).
+    #[serde(default = "default_oauth_client_ttl_days")]
+    pub client_ttl_days: u64,
+}
+
+/// Имя env с паролем владельца: значение ставит владелец, в доке —
+/// только имя (канон секретов, #1814).
+pub const DEFAULT_OAUTH_PASSWORD_ENV: &str = "UWUWU_OAUTH_LOGIN_PASSWORD";
+/// Фиксированный список скоупов OAuth (#1814): конфиг обязан быть
+/// подмножеством, лишнее — громкий старт, а не тихий отказ клиентам.
+pub const OAUTH_SCOPES: &[&str] = &["mcp:tools"];
+/// Канонический скоуп MCP-ресурса: гейт /mcp требует его наличия.
+pub const OAUTH_SCOPE_MCP: &str = "mcp:tools";
+/// Кап постоянных регистраций DCR (#1814): только новые записи;
+/// при достижении — пустой 500 с событием, сброс — по ранбуку.
+pub const OAUTH_CLIENT_CAP: usize = 100;
+
+fn default_oauth_password_env() -> String {
+    DEFAULT_OAUTH_PASSWORD_ENV.into()
+}
+
+fn default_oauth_scopes() -> Vec<String> {
+    vec![OAUTH_SCOPE_MCP.into()]
+}
+
+fn default_oauth_limit() -> u32 {
+    10
+}
+
+fn default_oauth_window_min() -> u64 {
+    15
+}
+
+fn default_oauth_client_ttl_days() -> u64 {
+    30
+}
+
 /// Автокомпакт вечных сессий ботов (#1221, ADR-082): нативный compact
 /// по idle-политике в тике супервизора. Секция отсутствует — механика
 /// off (safe default, откат = снять секцию); провенанс дефолтов:
@@ -189,6 +250,11 @@ pub struct Config {
     /// Проба квоты подписки провайдера (#1477); нет секции — off.
     #[serde(default)]
     pub quota: Option<QuotaCfg>,
+    /// OAuth 2.1 для MCP-клиентов (#1814); нет секции — off, поведение
+    /// сети как раньше. Секция есть, а env с паролем пуст — громкий
+    /// отказ старта (канон секретов, как [notify]/[quota]).
+    #[serde(default)]
+    pub oauth: Option<OauthCfg>,
     /// Операционные значения рантайма (аудит uwuwu#1726). Секции обязательны
     /// в загружаемом файле: `Config::load` отказывает старт с именем секции.
     /// `Option` здесь — шов для тестовых inline-конфигов, не второй механизм.
@@ -435,6 +501,9 @@ pub struct Secrets {
     /// Gitea-токены PR-гейта: host → token (#1269).
     pub gitea_tokens: HashMap<String, String>,
     pub bearer: String,
+    /// Пароль владельца для /oauth/login (#1814): Some — секция [oauth]
+    /// есть и env задан; None — OAuth выключен, страница логина 404.
+    pub oauth_login_password: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -677,6 +746,7 @@ impl Config {
                 return Err(ConfigError::Validation("[quota] base_url пуст".into()));
             }
         }
+        self.validate_oauth()?;
         // env-gc (#1431): снос обязан успевать до архивации строки в
         // холодный ящик — иначе env уходит в сироты вне досягаемости
         // доски. sweep_days = 0 (клин выключен) — инвариант не применим.
@@ -720,6 +790,79 @@ impl Config {
                     )));
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// [oauth] (#1814): issuer — https (http только loopback для
+    /// стенда), resource — абсолютный URL того же origin без фрагмента,
+    /// скоупы — подмножество фиксированного списка, лимиты/TTL > 0.
+    fn validate_oauth(&self) -> Result<(), ConfigError> {
+        let Some(o) = &self.oauth else {
+            return Ok(());
+        };
+        Self::validate_oauth_cfg(o)
+    }
+
+    /// Шов ради юнит-тестов (#1814): ассоциированная функция без self.
+    pub(crate) fn validate_oauth_cfg(o: &OauthCfg) -> Result<(), ConfigError> {
+        let issuer_https = o.issuer.strip_prefix("https://");
+        let issuer_loopback = o
+            .issuer
+            .strip_prefix("http://")
+            .filter(|rest| rest.starts_with("127.0.0.1") || rest.starts_with("localhost"));
+        if issuer_https.is_none() && issuer_loopback.is_none() {
+            return Err(ConfigError::Validation(
+                "[oauth] issuer обязан быть https (http — только loopback для стенда)".into(),
+            ));
+        }
+        let origin_of = |url: &str| {
+            let rest = url
+                .strip_prefix("https://")
+                .or_else(|| url.strip_prefix("http://"))?;
+            let host_port = rest.split('/').next()?;
+            if host_port.is_empty() || url.contains('#') {
+                return None;
+            }
+            let scheme = if url.starts_with("https://") {
+                "https"
+            } else {
+                "http"
+            };
+            Some(format!("{scheme}://{host_port}"))
+        };
+        let (Some(issuer_origin), Some(resource_origin)) =
+            (origin_of(&o.issuer), origin_of(&o.resource))
+        else {
+            return Err(ConfigError::Validation(
+                "[oauth] issuer/resource обязаны быть абсолютными URL без фрагмента".into(),
+            ));
+        };
+        if issuer_origin != resource_origin {
+            return Err(ConfigError::Validation(
+                "[oauth] resource обязан быть того же origin, что issuer".into(),
+            ));
+        }
+        if o.scopes.is_empty() || o.scopes.iter().any(|s| !OAUTH_SCOPES.contains(&s.as_str())) {
+            return Err(ConfigError::Validation(format!(
+                "[oauth] scopes — подмножество фиксированного списка {OAUTH_SCOPES:?}"
+            )));
+        }
+        for (name, v) in [
+            ("register_limit", u64::from(o.register_limit)),
+            ("login_limit", u64::from(o.login_limit)),
+            ("client_ttl_days", o.client_ttl_days),
+        ] {
+            if v == 0 {
+                return Err(ConfigError::Validation(format!(
+                    "[oauth] {name} обязан быть > 0"
+                )));
+            }
+        }
+        if o.register_window_min == 0 || o.login_window_min == 0 {
+            return Err(ConfigError::Validation(
+                "[oauth] register_window_min/login_window_min обязаны быть > 0".into(),
+            ));
         }
         Ok(())
     }
@@ -773,12 +916,24 @@ impl Config {
                 "{ENV_OPENCODE_PASSWORD} обязателен в live-режиме (спавны)"
             )));
         }
+        // [oauth] (#1814): секция без пароля — громкий старт, как
+        // [notify]/[quota]; секция отсутствует — None, OAuth выключен.
+        let oauth_login_password = match &self.oauth {
+            None => None,
+            Some(o) => Some(non_empty_env(&o.password_env).ok_or_else(|| {
+                ConfigError::Validation(format!(
+                    "{} обязателен (секция [oauth] включена, вход владельца)",
+                    o.password_env
+                ))
+            })?),
+        };
         Ok(Secrets {
             gh_token,
             opencode_password,
             opencode_gate_cookie,
             gitea_tokens,
             bearer,
+            oauth_login_password,
         })
     }
 

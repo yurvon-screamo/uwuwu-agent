@@ -613,6 +613,7 @@ async fn removed_cron_journal_refuses_loudly_over_mcp_wire() {
     let state = Arc::new(super::McpState {
         bearer: Arc::new("t-bearer".into()),
         tools,
+        oauth: None,
     });
     let app = super::mcp_router(state);
 
@@ -1835,6 +1836,7 @@ async fn docs_delete_refusal_is_error_over_mcp_wire() {
     let state = Arc::new(super::McpState {
         bearer: Arc::new("t-bearer".into()),
         tools,
+        oauth: None,
     });
     let app = super::mcp_router(state);
 
@@ -1944,6 +1946,7 @@ async fn docs_delete_success_is_not_error_over_mcp_wire() {
     let state = Arc::new(super::McpState {
         bearer: Arc::new("t-bearer".into()),
         tools,
+        oauth: None,
     });
     let app = super::mcp_router(state);
 

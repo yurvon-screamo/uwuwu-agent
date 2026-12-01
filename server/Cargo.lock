@@ -2128,6 +2128,15 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hmac"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
+dependencies = [
+ "digest 0.10.7",
+]
+
+[[package]]
+name = "hmac"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
@@ -3808,6 +3817,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "oauth-as"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8704847e09c0cf9f33526b2840f18bb5f395c966a461a1db886ed3ec1c2f2a8"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "getrandom 0.3.4",
+ "hmac 0.12.1",
+ "http",
+ "http-body",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tokio",
+]
+
+[[package]]
 name = "object_store"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4653,7 +4682,7 @@ version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c091b4ca9c4d51c1a959fa746cc74f5a612a2242070a4ae7b14e22b04c71f8c"
 dependencies = [
- "hmac",
+ "hmac 0.13.0",
  "jiff 1.0.1",
  "percent-encoding",
  "sha2 0.11.1",
@@ -5653,16 +5682,20 @@ dependencies = [
  "futures",
  "http-body-util",
  "lancedb",
+ "oauth-as",
  "reqwest",
  "rusty-s3",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "subtle",
  "thiserror",
  "tokio",
  "toml",
  "tower",
  "tracing",
  "tracing-subscriber",
+ "uuid",
  "uwuwu-domain",
  "uwuwu-usecase",
 ]

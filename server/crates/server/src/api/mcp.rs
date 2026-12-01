@@ -22,6 +22,8 @@ pub const BODY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
 pub struct McpState {
     pub bearer: Arc<String>,
     pub tools: Arc<ToolHub>,
+    /// OAuth-гейт (#1814): None — выключен, поведение как раньше.
+    pub oauth: Option<Arc<super::OauthGate>>,
 }
 
 pub fn router(state: Arc<McpState>) -> Router {
@@ -45,7 +47,32 @@ async fn handle(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     if auth.strip_prefix("Bearer ").unwrap_or_default() != *state.bearer {
-        return json_error(None, -32000, "unauthorized");
+        // Статичный bearer мимо — второй шанс: OAuth-токен (#1814).
+        let token = auth.strip_prefix("Bearer ").unwrap_or_default();
+        match &state.oauth {
+            Some(gate) => match gate.authorize(token).await {
+                super::OauthVerdict::Authorized => {}
+                super::OauthVerdict::Unauthorized => {
+                    return json_error_www_authenticate(
+                        None,
+                        -32000,
+                        "unauthorized",
+                        StatusCode::UNAUTHORIZED,
+                        &gate.unauthorized_header(),
+                    );
+                }
+                super::OauthVerdict::InsufficientScope => {
+                    return json_error_www_authenticate(
+                        None,
+                        -32000,
+                        "unauthorized",
+                        StatusCode::FORBIDDEN,
+                        &gate.scope_header(),
+                    )
+                }
+            },
+            None => return json_error(None, -32000, "unauthorized"),
+        }
     }
     let msg: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
@@ -130,6 +157,26 @@ fn json_error(id: Option<Value>, code: i64, message: &str) -> Response {
         .expect("static response")
 }
 
+/// OAuth-отказ (#1814): тот же JSON-RPC-конверт, плюс challenge
+/// `WWW-Authenticate` с `resource_metadata` (RFC 9728 §5.1).
+fn json_error_www_authenticate(
+    id: Option<Value>,
+    code: i64,
+    message: &str,
+    status: StatusCode,
+    www_authenticate: &str,
+) -> Response {
+    Response::builder()
+        .status(status)
+        .header("content-type", "application/json")
+        .header("www-authenticate", www_authenticate)
+        .body(axum::body::Body::from(
+            json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+                .to_string(),
+        ))
+        .expect("static response")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +196,7 @@ mod tests {
         let state = Arc::new(McpState {
             bearer: Arc::new("test-bearer".to_string()),
             tools,
+            oauth: None,
         });
         (router(state), memory)
     }

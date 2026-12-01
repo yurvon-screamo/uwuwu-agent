@@ -52,6 +52,7 @@ fn build_tools(memory: Arc<MemoryHub>) -> Fixture {
     let app = crate::api::mcp_router(Arc::new(McpState {
         bearer: Arc::new(BEARER.to_string()),
         tools: tools.clone(),
+        oauth: None,
     }));
     Fixture { app, tools, memory }
 }

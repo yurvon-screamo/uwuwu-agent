@@ -32,6 +32,10 @@ tracing-subscriber = { workspace = true }
 futures = "0.3.34"
 # LanceDB embedded: проток нужен lance-стеку (prost-build) — ставится в CI/Docker
 lancedb = "0.41.0"
+oauth-as = { version = "1.1", features = ["http", "axum", "resource-metadata"] }
+subtle = "2.6"
+sha2 = "0.10"
+uuid = { workspace = true }
 
 [dev-dependencies]
 http-body-util = { workspace = true }
