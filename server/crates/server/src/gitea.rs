@@ -52,8 +52,23 @@ pub(crate) fn classify_pr(body: &Value) -> PrState {
     }
 }
 
+/// Тело PUT /repos/{o}/{r}/pulls/{n}/merge (#1848): нативный авто-мерж
+/// Gitea вместо немедленного мерджа — форж сам держит PR до зелёных
+/// required-чеков (поллинг-машинерия в фабрике запрещена владельцем).
+/// Расписание ставится и при красных/висящих чеках (Gitea
+/// MergeCheckTypeAuto пропускает not-ready), а резолвится сразу, когда
+/// required-чеков ещё нет (branch protection не применён) — поведение
+/// до срезов #1848 не меняется.
+pub(crate) fn merge_body() -> Value {
+    json!({ "Do": "merge", "merge_when_checks_succeed": true })
+}
+
 /// Ответ PUT /repos/{o}/{r}/pulls/{n}/merge: Ok — мерж принят; Err —
-/// сообщение для bounce («мерж не прошёл: …»). 2xx — успех.
+/// сообщение для bounce («мерж не прошёл: …»). 2xx — успех; 201 —
+/// поставлено расписание авто-мержа (Gitea ScheduleAutoMerge). 409
+/// «already scheduled to auto merge» — повторный вызов мержа тиком на
+/// уже запланированном PR: желаемое состояние уже стоит, это успех,
+/// а не bounce (#1848).
 pub(crate) fn classify_merge(status: u16, body: &str) -> Result<(), String> {
     if (200..300).contains(&status) {
         return Ok(());
@@ -62,6 +77,9 @@ pub(crate) fn classify_merge(status: u16, body: &str) -> Result<(), String> {
         .ok()
         .and_then(|v| v["message"].as_str().map(str::to_string))
         .unwrap_or_else(|| body.chars().take(120).collect());
+    if status == 409 && detail.contains("already scheduled to auto merge") {
+        return Ok(());
+    }
     Err(if detail.is_empty() {
         format!("HTTP {status}")
     } else {
@@ -246,7 +264,7 @@ impl PrGateway for GiteaPrGateway {
             ))
             .bearer_auth(token)
             .header("Accept", "application/json")
-            .json(&json!({ "Do": "merge" }))
+            .json(&merge_body())
             .send()
             .await
             .map_err(|e| UsecaseError::Pr(format!("merge transport: {e}")))?;

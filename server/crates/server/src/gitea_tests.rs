@@ -3,7 +3,7 @@
 //! mergeable-отсутствие → Pending по симметрии #1232), merge-ответы PUT
 //! (успех / конфликт / 404 / 401 / 5xx без тела — merge-пин ревью плана).
 
-use crate::gitea::{classify_merge, classify_pr, parse_gitea_pr_url, GiteaPrGateway};
+use crate::gitea::{classify_merge, classify_pr, merge_body, parse_gitea_pr_url, GiteaPrGateway};
 use serde_json::json;
 use std::collections::HashMap;
 use uwuwu_usecase::{PrGateway, PrState};
@@ -87,6 +87,28 @@ fn classifies_merge_responses() {
         classify_merge(500, "").unwrap_err().contains("HTTP 500"),
         "пустое тело — статус в сообщении"
     );
+}
+
+#[test]
+fn merge_schedules_native_automerge() {
+    // #1848: Gitea-мерж ставит нативное расписание авто-мержа (форж сам
+    // держит PR до зелёных required-чеков, поллинга в фабрике нет), стиль
+    // — merge как прежде
+    let body = merge_body();
+    assert_eq!(body["Do"], "merge");
+    assert_eq!(body["merge_when_checks_succeed"], true);
+}
+
+#[test]
+fn remerge_of_scheduled_pr_is_success_not_bounce() {
+    // #1848: тик зовёт merge каждый проход, пока строка в Review; повторный
+    // вызов на уже запланированном авто-мерже — 409 ErrAlreadyScheduledTo-
+    // AutoMerge от Gitea, желаемое состояние уже стоит — успех без bounce
+    let already =
+        "pull request is already scheduled to auto merge when checks succeed [pull_id: 134]";
+    assert!(classify_merge(409, &format!(r#"{{"message": "{already}"}}"#)).is_ok());
+    // чужой 409 — обычный отказ (например конфликт мержа)
+    assert!(classify_merge(409, r#"{"message": "merge conflicts"}"#).is_err());
 }
 
 // ——— probe-шлюз без сети (детерминированные гарды деградационной матрицы) ———
