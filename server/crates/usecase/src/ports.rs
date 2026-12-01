@@ -34,6 +34,28 @@ pub enum StatusDelivery {
 #[async_trait]
 pub trait TaskBoardRepo: Send + Sync {
     async fn read_board(&self, board: &str) -> UsecaseResult<Vec<Task>>;
+
+    /// Все строки доски с этим номером (#1812): номер уникален только в
+    /// пределах одного issue-пространства, на общей доске его могут нести
+    /// хаб-issue и issue репозитория проекта. Дефолт строит identities из
+    /// снапшота — адаптеры без item id возвращают пустые `item_id`/`repo`;
+    /// носитель Projects v2 переопределяет метод и несёт оба ключа.
+    async fn rows_with_number(&self, board: &str, number: u64) -> UsecaseResult<Vec<RowRef>> {
+        Ok(self
+            .read_board(board)
+            .await?
+            .into_iter()
+            .filter(|t| t.number() == number)
+            .map(|t| RowRef {
+                item_id: String::new(),
+                number: t.number(),
+                title: t.title().to_string(),
+                status: t.status(),
+                repo: String::new(),
+            })
+            .collect())
+    }
+
     /// Статусная запись с честным исходом (#1437): Ok несёт исход
     /// подтверждения носителем — echo мутации и серверные кеши не
     /// доказательство применения (инстансы 19–20.11: «обновлена» при
@@ -180,6 +202,45 @@ pub trait TaskBoardRepo: Send + Sync {
     /// Полная замена тела issue (как записано; fm-шапка стрипается на
     /// границе юзкейса — тела без fm, поля нативные).
     async fn replace_body(&self, number: u64, body_md: &str) -> UsecaseResult<()>;
+}
+
+/// Идентичность строки доски — второй ключ адресации (#1812). Номер issue
+/// уникален только внутри одного issue-пространства: хаб-issue и issue
+/// репозитория проекта на одной доске могут иметь одинаковый номер.
+/// `item_id` (Projects v2 item) различает строки; `repo` называет носитель
+/// issue — пусто, если адаптер не сообщил (мок/фреймы без репозитория).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowRef {
+    pub item_id: String,
+    pub number: u64,
+    pub title: String,
+    pub status: Status,
+    pub repo: String,
+}
+
+impl RowRef {
+    /// Человекочитаемая кандидатура в отказе неоднозначности. Адаптер
+    /// без item id (мок/фрейм без Pv2) честно говорит «id unknown» —
+    /// пустое место в тексте отказа не выдаёт несуществующий ключ.
+    pub fn describe(&self) -> String {
+        let id = if self.item_id.is_empty() {
+            "id unknown".to_string()
+        } else {
+            format!("item {}", self.item_id)
+        };
+        let repo = if self.repo.is_empty() {
+            String::new()
+        } else {
+            format!(", repo {}", self.repo)
+        };
+        format!(
+            "{} «{}» [{}]{}",
+            id,
+            self.title,
+            crate::status_name(self.status),
+            repo
+        )
+    }
 }
 
 /// Задача целиком: для карточки task_get (агентские чтения).

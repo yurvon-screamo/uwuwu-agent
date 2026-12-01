@@ -123,6 +123,9 @@ pub type UsecaseResult<T> = Result<T, UsecaseError>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewError {
     NotFound(String),
+    /// Один номер указывает на несколько строк разных issue-пространств
+    /// (#1812): адресация по номеру неоднозначна, мутация отвергнута до записи.
+    Ambiguous(String),
     Source(UsecaseError),
 }
 
@@ -136,6 +139,7 @@ impl std::fmt::Display for ViewError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotFound(what) => write!(f, "not found: {what}"),
+            Self::Ambiguous(what) => write!(f, "ambiguous row address: {what}"),
             Self::Source(e) => write!(f, "{e}"),
         }
     }

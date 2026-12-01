@@ -36,6 +36,50 @@ fn snapshot_documents_never_join_items_into_project_search() {
     );
 }
 
+#[test]
+fn snapshot_query_requests_the_issue_repository_as_the_second_address_key() {
+    // Без репозитория item строки с одним номером неразличимы (#1812).
+    assert!(
+        BOARD_ITEMS_QUERY.contains("repository{ nameWithOwner }"),
+        "{BOARD_ITEMS_QUERY}"
+    );
+}
+
+#[tokio::test]
+async fn snapshot_keeps_both_rows_with_the_same_number_and_their_repos() {
+    // Arrange: хаб-эпик и issue репозитория проекта — один номер, два item'а
+    let page = json!({
+        "node": {
+            "title": BOARD,
+            "field": { "id": "PVTSSF_status", "options": [{ "id": "o1", "name": "Todo" }] },
+            "items": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [
+                { "id": "PVTI_hub", "content": { "__typename": "Issue", "number": 1028,
+                    "title": "хаб-эпик", "state": "OPEN",
+                    "repository": { "nameWithOwner": "yurvon-screamo/uwuwu-hub" } },
+                  "fieldValues": { "nodes": [] } },
+                { "id": "PVTI_repo", "content": { "__typename": "Issue", "number": 1028,
+                    "title": "issue проекта", "state": "OPEN",
+                    "repository": { "nameWithOwner": "yurvon-screamo/origa" } },
+                  "fieldValues": { "nodes": [] } }
+            ] }
+        }
+    });
+    let gql = staged(&[(BOARD_ID, BOARD)], &[page]);
+
+    // Act
+    let (rows, meta) = read(&gql).await.expect("снимок прочитан");
+
+    // Assert: number-only карта items теряет тёзку, но rows — полная
+    let candidates: Vec<&uwuwu_usecase::RowRef> =
+        meta.rows.iter().filter(|row| row.number == 1028).collect();
+    assert_eq!(candidates.len(), 2, "{:?}", meta.rows);
+    assert_eq!(candidates[0].item_id, "PVTI_hub");
+    assert_eq!(candidates[0].repo, "yurvon-screamo/uwuwu-hub");
+    assert_eq!(candidates[1].item_id, "PVTI_repo");
+    assert_eq!(candidates[1].repo, "yurvon-screamo/origa");
+    assert_eq!(rows.len(), 2);
+}
+
 #[tokio::test]
 async fn board_resolves_by_exact_title_not_by_search_match() {
     // Arrange: чужая доска с тем же словом «Задачи» стоит первой

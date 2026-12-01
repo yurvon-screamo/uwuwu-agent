@@ -2,11 +2,12 @@
 //! (#1214). Пины на слаг — переезд носителя закреплён: неверный слаг
 //! персоны ломает person_show для всех агентских сессий.
 
-use super::views::{DocsView, PersonView};
+use super::views::{disambiguate, DocsView, PersonView};
 use crate::error::UsecaseResult;
 use crate::error::ViewError;
-use crate::ports::WikiRepo;
+use crate::ports::{RowRef, WikiRepo};
 use std::sync::{Arc, Mutex};
+use uwuwu_domain::Status;
 
 struct MemWiki(Mutex<std::collections::HashMap<String, String>>);
 
@@ -41,6 +42,110 @@ impl WikiRepo for MemWiki {
         entry.push_str(&format!("{line}\n"));
         Ok(entry.lines().count())
     }
+}
+
+fn row(item_id: &str, title: &str, repo: &str, status: Status) -> RowRef {
+    RowRef {
+        item_id: item_id.into(),
+        number: 1028,
+        title: title.into(),
+        status,
+        repo: repo.into(),
+    }
+}
+
+#[test]
+fn a_unique_number_resolves_to_its_single_row_in_the_hub_repo() {
+    let resolved = disambiguate(
+        "Задачи origa",
+        1028,
+        vec![row(
+            "PVTI_hub",
+            "хаб-эпик",
+            "yurvon-screamo/uwuwu-hub",
+            Status::Wait,
+        )],
+        "yurvon-screamo/uwuwu-hub",
+    )
+    .expect("одна строка");
+    assert_eq!(resolved.item_id, "PVTI_hub");
+    assert_eq!(resolved.repo, "yurvon-screamo/uwuwu-hub");
+}
+
+#[test]
+fn a_single_foreign_repo_row_is_refused_even_without_a_twin() {
+    let err = disambiguate(
+        "Задачи origa",
+        1028,
+        vec![row(
+            "PVTI_repo",
+            "issue проекта",
+            "yurvon-screamo/origa",
+            Status::ReviewResult,
+        )],
+        "yurvon-screamo/uwuwu-hub",
+    )
+    .expect_err("один, но чужой носитель");
+    let text = err.to_string();
+    assert!(text.contains("ambiguous"), "{text}");
+    assert!(text.contains("yurvon-screamo/origa"), "{text}");
+    assert!(text.contains("NO read or write"), "{text}");
+}
+
+#[test]
+fn two_rows_with_one_number_are_refused_with_both_candidates() {
+    let err = disambiguate(
+        "Задачи origa",
+        1028,
+        vec![
+            row(
+                "PVTI_hub",
+                "хаб-эпик",
+                "yurvon-screamo/uwuwu-hub",
+                Status::Wait,
+            ),
+            row(
+                "PVTI_repo",
+                "issue проекта",
+                "yurvon-screamo/origa",
+                Status::ReviewResult,
+            ),
+        ],
+        "yurvon-screamo/uwuwu-hub",
+    )
+    .expect_err("коллизия");
+    let text = err.to_string();
+    assert!(text.contains("ambiguous"), "{text}");
+    assert!(text.contains("PVTI_hub"), "{text}");
+    assert!(text.contains("PVTI_repo"), "{text}");
+    assert!(text.contains("хаб-эпик"), "{text}");
+    assert!(text.contains("issue проекта"), "{text}");
+    assert!(text.contains("yurvon-screamo/origa"), "{text}");
+}
+
+#[test]
+fn repo_match_ignores_case_and_surrounding_spaces() {
+    // То же написание разным регистром — своя строка, не отказ (#1812).
+    let resolved = disambiguate(
+        "Задачи origa",
+        1028,
+        vec![row(
+            "PVTI_hub",
+            "хаб-эпик",
+            "  YURVON-SCREAMO/UWUWU-HUB ",
+            Status::Wait,
+        )],
+        "yurvon-screamo/uwuwu-hub",
+    )
+    .expect("регистр не повод для отказа");
+    assert_eq!(resolved.item_id, "PVTI_hub");
+}
+
+#[test]
+fn a_missing_row_is_reported_as_not_found() {
+    let err = disambiguate("Задачи origa", 1028, Vec::new(), "yurvon-screamo/uwuwu-hub")
+        .expect_err("строки нет");
+    assert!(matches!(err, ViewError::NotFound(_)), "{err}");
 }
 
 #[tokio::test]

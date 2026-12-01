@@ -71,8 +71,8 @@ pub use ports::{
     AgentSessionGateway, AssistantReply, Clock, CommentRef, CronRow, CronRunTrack, CronStateStore,
     DecisionJudge, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueDigest,
     IssueFieldStore, IssueIndexSource, IssueView, JudgeCfg, JudgeContext, JudgeSessionTail,
-    Liveness, PostCheck, PrGateway, PrProbe, PrState, QuotaProbe, QuotaSnapshot, SessionInfo,
-    SessionSpec, StatusDelivery, TaskBoardRepo, TickStateStore, WikiRepo,
+    Liveness, PostCheck, PrGateway, PrProbe, PrState, QuotaProbe, QuotaSnapshot, RowRef,
+    SessionInfo, SessionSpec, StatusDelivery, TaskBoardRepo, TickStateStore, WikiRepo,
 };
 pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};

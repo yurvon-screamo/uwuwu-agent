@@ -66,7 +66,7 @@ const BOARD_ITEMS_QUERY: &str = r#"
           pageInfo{ hasNextPage endCursor }
           nodes{
             id
-            content{ __typename ...on Issue{ number title state closedAt issueType{ name } } }
+            content{ __typename ...on Issue{ number title state closedAt issueType{ name } repository{ nameWithOwner } } }
             fieldValues(first:30){
               nodes{ __typename
                 ...on ProjectV2ItemFieldSingleSelectValue{
@@ -226,6 +226,10 @@ struct BoardMeta {
     /// issue number → GraphQL node id строки (PVTI_): путь данных
     /// archive_row (#1293) — мутационная мета снапшота.
     items: std::collections::HashMap<u64, String>,
+    /// Все прочитанные строки с их вторым ключом (#1812): item id и
+    /// репозиторий issue. Тёзки различаются здесь, а не в number-only
+    /// карте `items`.
+    rows: Vec<uwuwu_usecase::RowRef>,
 }
 
 impl GitHubHub {
@@ -926,7 +930,7 @@ fn parse_page(items: &[Value], meta: &mut BoardMeta) -> Vec<Task> {
             } else {
                 uwuwu_usecase::parse_status(&v.status)
             };
-            let mut task = Task::new(number, title, status);
+            let mut task = Task::new(number, title.clone(), status);
             // Дата закрытия issue — вход клина холодного ящика (#1293)
             if let Some(raw) = issue["closedAt"].as_str() {
                 if let Ok(ts) = chrono::DateTime::parse_from_rfc3339(raw) {
@@ -944,8 +948,21 @@ fn parse_page(items: &[Value], meta: &mut BoardMeta) -> Vec<Task> {
             task.set_kind(uwuwu_usecase::parse_task_type(
                 issue["issueType"]["name"].as_str().unwrap_or_default(),
             ));
-            meta.items
-                .insert(number, item["id"].as_str().unwrap_or_default().to_string());
+            let item_id = item["id"].as_str().unwrap_or_default().to_string();
+            meta.items.insert(number, item_id.clone());
+            // Второй ключ адресации (#1812): item id + репозиторий issue.
+            // Иначе две строки с одним номером неразличимы, а мутация
+            // попадает в хаб-issue правильного номера, но чужой строки.
+            meta.rows.push(uwuwu_usecase::RowRef {
+                item_id,
+                number,
+                title: title.clone(),
+                status,
+                repo: issue["repository"]["nameWithOwner"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            });
             Some(task)
         })
         .collect()
@@ -1099,6 +1116,24 @@ fn map_task_fields(raw: &Fields) -> uwuwu_domain::TaskFields {
 impl TaskBoardRepo for GitHubHub {
     async fn read_board(&self, board: &str) -> UsecaseResult<Vec<Task>> {
         Ok(self.snapshot(board).await?.0.clone())
+    }
+
+    /// Тёзки с разных носителей (#1812) приходят из одного снимка доски:
+    /// number-only дефолт потерял бы вторую строку и скрыл коллизию.
+    async fn rows_with_number(
+        &self,
+        board: &str,
+        number: u64,
+    ) -> UsecaseResult<Vec<uwuwu_usecase::RowRef>> {
+        Ok(self
+            .snapshot(board)
+            .await?
+            .1
+            .rows
+            .iter()
+            .filter(|row| row.number == number)
+            .cloned()
+            .collect())
     }
 
     async fn set_status(

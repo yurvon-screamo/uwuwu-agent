@@ -369,6 +369,7 @@ async fn run(
     let task_view = Arc::new(uwuwu_usecase::TaskView::new(
         board.clone(),
         boards_cfg.clone(),
+        cfg.hub.repo.clone(),
     ));
     // Реестр целей (#1216): milestones hub-репо, префикс [проект] в
     // тайтле; memory-стенд отвечает «не заведены» (GoalsRepo мок-реализация).
