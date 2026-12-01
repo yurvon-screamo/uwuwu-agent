@@ -213,7 +213,7 @@ mod tests {
     /// дублирует `validate_runtime`, верхняя — tick poll_sec живого
     /// конфига, строго ниже (висящий вызов не глотает тик целиком).
     #[test]
-    fn search_http_timeouts_are_seconds_scale() {
+    fn search_http_timeouts_are_pinned() {
         for (name, secs) in [
             (
                 "connect_secs",

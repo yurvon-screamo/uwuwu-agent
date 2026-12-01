@@ -284,7 +284,7 @@ mod tests {
     /// tick poll_sec живого конфига, строго ниже (висящий вызов
     /// не глотает тик целиком).
     #[test]
-    fn tg_http_timeout_is_seconds_scale() {
+    fn tg_http_timeout_is_pinned() {
         let secs = uwuwu_usecase::runtime_cfg::bots::tg_http_timeout_secs();
         assert!(
             (1..uwuwu_usecase::runtime_cfg::poll_sec()).contains(&secs),

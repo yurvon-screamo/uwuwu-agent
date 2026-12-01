@@ -1365,63 +1365,14 @@ env_root = "/tmp/env"
     /// uwuwu#1726: бесконтактная проверка носителей — каждый коммитнутый
     /// конфиг грузится и проходит обязательные секции. Без утверждений о
     /// значениях: правка любого числа в TOML не ломает этот тест.
+    /// Список носителей и корень — единые, в config_timeouts_tests
+    /// (ревью круг 2: один источник знания о наборе носителей).
     #[test]
     fn committed_configs_load_with_required_sections() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for rel in [
-            "config.toml",
-            "config.example.toml",
-            "ops/config.memory.toml",
-            "ops/config.memory-multi.toml",
-            "ops/config.mock.toml",
-        ] {
+        let root = crate::config_timeouts_tests::committed_configs_root();
+        for rel in crate::config_timeouts_tests::COMMITTED_CONFIG_RELS {
             let path = root.join(rel);
             Config::load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        }
-    }
-
-    /// Пин величины по всем коммитнутым носителям (#1831, ревью круг 1):
-    /// HTTP-таймауты механизма #1726 обязаны быть в секундной шкале —
-    /// миллисекундная проводка любого секундного значения даёт ≥ 1000
-    /// и краснеет, легитимные секунды проходят. Верхняя граница 999:
-    /// HTTP-таймаут больше ~17 минут — безумие, а не шкала. Отношение
-    /// «таймаут < tick poll_sec» пинится на живом носителе (пины
-    /// потребителей) — у ops-стендов poll_sec ужимлен ради скорости,
-    /// инвариант там намеренно не держится. Прямое чтение файлов,
-    /// не runtime_cfg::RAW — покрытие всех носителей, не только живого.
-    #[test]
-    fn committed_configs_http_timeouts_are_seconds_scale() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let keys = [
-            ("github", "http_timeout_secs"),
-            ("bots", "tg_http_timeout_secs"),
-            ("bots", "gate_http_timeout_secs"),
-            ("search", "connect_secs"),
-            ("search", "query_total_secs"),
-            ("search", "batch_total_secs"),
-        ];
-        for rel in [
-            "config.toml",
-            "config.example.toml",
-            "ops/config.memory.toml",
-            "ops/config.memory-multi.toml",
-            "ops/config.mock.toml",
-        ] {
-            let src =
-                std::fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
-            let cfg: toml::Value = src.parse().unwrap_or_else(|e| panic!("{rel}: {e}"));
-            for (section, key) in keys {
-                let secs = cfg
-                    .get(section)
-                    .and_then(|t| t.get(key))
-                    .and_then(|v| v.as_integer())
-                    .unwrap_or_else(|| panic!("{rel}: нет [{section}] {key}"))
-                    as u64;
-                assert!(
-                    (1..=999).contains(&secs),
-                    "{rel}: [{section}] {key} = {secs} вне секундной шкалы 1..=999 (#1831)"
-                );
-            }
         }
     }
 

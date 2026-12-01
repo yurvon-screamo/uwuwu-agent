@@ -1598,12 +1598,14 @@ mod gate_timeout_pin {
             OpencodeClient::new(base, "p".into(), None).list_sessions(),
         )
         .await;
-        assert!(
-            !outcome.is_err(),
-            "сторож сработал: клиент без таймаута на молчащем эндпоинте — \
-             регресс класса #1502 (#1831)"
-        );
-        let sessions = outcome.expect("сторож не сработал");
+        let sessions = match outcome {
+            // Сторож сработал первым — таймера у клиента нет.
+            Err(_) => panic!(
+                "сторож сработал: клиент без таймаута на молчащем эндпоинте — \
+                 регресс класса #1502 (#1831)"
+            ),
+            Ok(sessions) => sessions,
+        };
         assert!(
             sessions.is_err(),
             "молчащий эндпоинт — Err по клиентскому таймауту"
