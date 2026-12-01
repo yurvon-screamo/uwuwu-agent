@@ -519,8 +519,7 @@ async fn run(
             clock.clone(),
             &cfg.state_path(&config_path),
         )
-        .await
-        .map_err(|e| format!("oauth: {e}"))?;
+        .await?;
         app = app.merge(oauth_routes);
         mcp_oauth = Some(gate);
     }
