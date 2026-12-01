@@ -58,7 +58,15 @@ cd "$(dirname "$0")/../.."   # server/
 # и фазы, остальное дополняется из живого конфига. Иначе Config::load
 # отказывает старт с «отсутствует обязательная секция [search]».
 append_runtime_sections() { # $1 — файл конфига
-  sed -n '/^\[executor\.model_aliases\]/,/^\[policy\]/p' config.toml | sed '$d' >> "$1"
+  # Анблок стенда (#1837): memory-конфиг несёт собственные
+  # [executor.model_aliases]/[executor.models] (с #1833) — слепое
+  # дополнение секции из config.toml давало duplicate key и мёртвый
+  # старт сервера (фаза 1 умирала на отсутствии state.json). Секция,
+  # уже живущая в memory-конфиге, из config.toml не дублируется;
+  # корневое пересобирание единого типизированного источника — #1798.
+  if ! grep -q '^\[executor\.model_aliases\]' "$1"; then
+    sed -n '/^\[executor\.model_aliases\]/,/^\[policy\]/p' config.toml | sed '$d' >> "$1"
+  fi
   sed -n '/^\[search\]/,$p' config.toml >> "$1"
 }
 # stand_ports.sh подключается по пути рантайма ($(dirname "$0")) — статически
