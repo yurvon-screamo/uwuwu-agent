@@ -536,7 +536,8 @@ pub trait PrGateway: Send + Sync {
         pr_url: Option<&str>,
         branch: Option<&str>,
     ) -> UsecaseResult<PrProbe>;
-    /// Мерж PR (merge-commit).
+    /// Мерж PR (merge-commit; Gitea — мерж или нативное расписание
+    /// авто-мержа #1848: Ok = «принято форжем», факт мержа добирает probe).
     async fn merge(&self, project_repo: &str, pr_url: &str) -> UsecaseResult<()>;
 }
 

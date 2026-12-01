@@ -1,9 +1,14 @@
 //! Тесты Gitea PR-шлюза (#1269): строгий парс `/pulls/<n>` (живой фрейм
 //! foilcap#31 / PR #74), классификация probe-тела (state/merged/mergeable,
-//! mergeable-отсутствие → Pending по симметрии #1232), merge-ответы PUT
-//! (успех / конфликт / 404 / 401 / 5xx без тела — merge-пин ревью плана).
+//! mergeable-отсутствие → Pending по симметрии #1232), merge-вызовы и
+//! ответы (успех / расписание 201 / 409 already-scheduled / пустой 405 /
+//! конфликт / 404 / 401 / 5xx — пины #1848: глагол POST, тело расписания,
+//! идемпотентный ретрай).
 
-use crate::gitea::{classify_merge, classify_pr, merge_body, parse_gitea_pr_url, GiteaPrGateway};
+use crate::gitea::{
+    classify_merge, classify_pr, merge_body, merge_request_parts, parse_gitea_pr_url,
+    GiteaPrGateway,
+};
 use serde_json::json;
 use std::collections::HashMap;
 use uwuwu_usecase::{PrGateway, PrState};
@@ -97,6 +102,24 @@ fn merge_schedules_native_automerge() {
     let body = merge_body();
     assert_eq!(body["Do"], "merge");
     assert_eq!(body["merge_when_checks_succeed"], true);
+}
+
+#[test]
+fn merge_uses_post_verb() {
+    // Common-пин ревью #1848: классификаторные тесты не различают глагол —
+    // пустой 405 у classify_merge был отказом и на сломанном PUT; возврат
+    // к PUT зелёный без этого пина (у Gitea на /merge только
+    // GET/POST/DELETE)
+    let (method, url) = merge_request_parts("git.l4a.ru", "ek", "ai-generator", 134);
+    assert_eq!(
+        method,
+        reqwest::Method::POST,
+        "PUT на /merge отвечает пустым 405 — только POST"
+    );
+    assert!(
+        url.ends_with("/repos/ek/ai-generator/pulls/134/merge"),
+        "{url}"
+    );
 }
 
 #[test]

@@ -82,7 +82,11 @@ pub struct TickOutcome {
     pub wakeups: usize,
     /// Будильников/респавнов, отложенных политикой (пик/CUP — #1200).
     pub wakeups_deferred: usize,
-    /// Мержей автомержа: строка остаётся в Review (#1232).
+    /// Принятых форжем мержей автомержа: строка остаётся в Review (#1232).
+    /// Ok шлюза = «мерж или нативное расписание Gitea» (#1848): пока
+    /// required-чеки висят, каждый тик ретраит 409 already-scheduled и
+    /// инкрементирует — это счётчик принятий, не фактов мержа; факт
+    /// добирает probe (Merged).
     pub automerged: usize,
     /// Семантических bounce автомержа (red CI / конфликт / PR не найден /
     /// closed / merge fail / отказ дозаполнения ячейки): исход «мерж не
@@ -1010,7 +1014,8 @@ impl TickUseCase {
     }
 
     /// Плечо automerge: в observe — только probe-лог, в live — счётчик
-    /// фактов мержа (bounce/pending/no-op не считаются).
+    /// принятых форжем мержей (мерж или расписание, #1848; bounce/pending/
+    /// no-op не считаются).
     async fn automerge_branch(
         &self,
         view: &RowView<'_>,
