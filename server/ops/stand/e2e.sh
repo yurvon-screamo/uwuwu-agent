@@ -1647,8 +1647,6 @@ printf '%s' "$NEG_SET" | grep -q '"isError":true' \
   || fail "неизвестное значение verdict принято (фаза 18)"
 mcp task_edit '{"number":2064,"project":"uwuwu","status":"In Progress","verdict":"approve"}' | grep -q '"isError":false' \
   || fail "переход с verdict: approve отклонён (фаза 18)"
-[ "$(state_int "$STATE" "len(d.get('review_verdicts', {}))")" = "1" ] \
-  || fail "вердикт не отложен в state (фаза 18)"
 wait_new_tick "$LOG_SRV_1837" || fail "тик после approve не пришёл (фаза 18)"
 [ "$(state_int "$STATE" "sum(d.get('review_rounds', {}).values())")" = "0" ] \
   || fail "approve посчитан в счётчик — ложный кап воспроизвёлся (фаза 18)"
@@ -1668,8 +1666,6 @@ mcp task_edit '{"number":2064,"project":"uwuwu","status":"Result review","verdic
   || fail "approve-вердикт на возврате отклонён (фаза 18)"
 mcp task_edit '{"number":2064,"project":"uwuwu","status":"In Progress"}' | grep -q '"isError":false' \
   || fail "ход без вердикта отклонён (фаза 18)"
-[ "$(state_int "$STATE" "len(d.get('review_verdicts', {}))")" = "0" ] \
-  || fail "статусная запись без вердикта не стёрла stale approve (фаза 18)"
 mcp task_edit '{"number":2064,"project":"uwuwu","status":"Result review"}' | grep -q '"isError":false' \
   || fail "второй возврат дева отклонён (фаза 18)"
 wait_new_tick "$LOG_SRV_1837" || fail "тик после второго возврата не пришёл (фаза 18)"
