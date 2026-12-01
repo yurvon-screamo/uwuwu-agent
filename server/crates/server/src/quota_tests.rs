@@ -209,6 +209,24 @@ fn cfg_section_parses_with_default_path() {
     assert_eq!(cfg.api_key_env, "UWUWU_ZAI_API_KEY");
 }
 
+/// Форма мержа #1822 — два ключа без `path`: TOML-десериализация
+/// содержимого секции даёт serde-дефолт `default_quota_path`. Парс
+/// живого конфига целиком (секция с заголовком в хвосте) держат
+/// include_str-тесты (config.rs/runtime_cfg.rs); e2e-стенд пишет
+/// секцию из трёх ключей — дефолт формы мержа держится этим тестом.
+#[test]
+fn cfg_toml_two_keys_takes_default_path() {
+    let cfg: QuotaCfg =
+        toml::from_str("base_url = \"https://api.z.ai\"\napi_key_env = \"UWUWU_ZAI_API_KEY\"\n")
+            .unwrap();
+    assert_eq!(cfg.base_url, "https://api.z.ai");
+    assert_eq!(
+        cfg.path, "/api/monitor/usage/quota/limit",
+        "path без ключа в TOML — serde-дефолт default_quota_path"
+    );
+    assert_eq!(cfg.api_key_env, "UWUWU_ZAI_API_KEY");
+}
+
 #[tokio::test]
 async fn missing_key_env_is_loud_startup_err() {
     let cfg = QuotaCfg {
