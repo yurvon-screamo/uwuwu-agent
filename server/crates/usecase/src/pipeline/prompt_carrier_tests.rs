@@ -134,6 +134,21 @@ fn developer_def_maps_both_stage_markers_to_phases() {
     assert!(implementation < dev);
 }
 
+/// uwuwu#1828: клауза заземления числовых замеров в чек-листе плана —
+/// удаление или переформулировка должна сделать пин красным.
+#[test]
+fn developer_def_pins_numeric_grounding_clause() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &[
+            "environment state checked against production",
+            "full affected-case list derived from the data",
+        ],
+    );
+}
+
 #[test]
 fn tester_def_pins_reentry_delta_mode() {
     let tester = agent_doc("tester");
