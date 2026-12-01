@@ -1546,6 +1546,9 @@ mod tests {
 
 #[cfg(test)]
 mod gate_timeout_pin {
+    use super::{Duration, OpencodeClient};
+    use uwuwu_usecase::AgentSessionGateway;
+
     /// Пин величины (#1831): проводка #1726 переписала исходные 20 секунд
     /// в `gate_http_timeout_secs` как миллисекунды (20000) — таймаут клиента
     /// opencode вырос до ~5,5 ч, зависший запрос подвешивал однопоточный
@@ -1560,6 +1563,46 @@ mod gate_timeout_pin {
             (1..=180).contains(&secs),
             "gate_http_timeout_secs = {secs} вне коридора секунд 1..=180 \
              — миллисекундная проводка или безумная величина (#1831)"
+        );
+    }
+
+    /// Поведенческий пин (#1831): зависший (молчащий) эндпоинт —
+    /// транспортная ошибка ровно по клиентскому таймауту, tick_loop
+    /// не висит бесконечно (класс инцидента #1502). Виртуальное время
+    /// (start_paused): ожидание мгновенно, тест проверяет сработку
+    /// таймаута, не величину — коридор величины держит
+    /// `gate_http_timeout_is_pinned`.
+    #[tokio::test(start_paused = true)]
+    async fn hung_endpoint_times_out_at_client_timeout() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let base = format!(
+            "http://127.0.0.1:{}",
+            listener.local_addr().expect("addr").port()
+        );
+        std::thread::spawn(move || {
+            let Ok((stream, _)) = listener.accept() else {
+                return;
+            };
+            // Сокет открыт и молчит: держим поток до конца теста —
+            // преждевременный EOF дал бы быструю ошибку вместо таймаута.
+            let held = stream;
+            std::thread::park();
+            drop(held);
+        });
+        let started = tokio::time::Instant::now();
+        let outcome = OpencodeClient::new(base, "p".into(), None)
+            .list_sessions()
+            .await;
+        let waited = started.elapsed();
+        assert!(
+            outcome.is_err(),
+            "молчащий эндпоинт — Err по клиентскому таймауту"
+        );
+        let expected =
+            Duration::from_secs(uwuwu_usecase::runtime_cfg::bots::gate_http_timeout_secs());
+        assert!(
+            waited >= expected && waited < expected + Duration::from_secs(2),
+            "таймаут должен сработать на {expected:?}, пришло {waited:?} (#1831)"
         );
     }
 }
