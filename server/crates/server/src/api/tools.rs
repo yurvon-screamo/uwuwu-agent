@@ -192,10 +192,10 @@ pub fn tool_descriptors() -> Value {
         tool(
             "task_get",
             "Full task card: fm fields (incl. body_bytes), issue body, \
-             latest comments (shown/total declared). A number is unique only \
-             within one issue space: if the board has two rows with the same \
-             number (hub issue and repository issue), the call is REFUSED as \
-             ambiguous and lists both candidates with their item ids",
+             latest comments (shown/total declared). A number addresses an \
+             issue only in the hub repo: a board row from another repo with \
+             the same number makes the call REFUSED as ambiguous, with or \
+             without an explicit project",
             object(json!({ "number": integer("task number (row-id)"),
                          "project": string("project; default uwuwu") }))
         ),
@@ -463,12 +463,20 @@ impl ToolHub {
             }
         };
         // Адресация строки доходит до любого number-адресуемого тула до
-        // чтения/записи носителя (#1812): номер не уникален между
-        // хаб-issue и issue репозитория проекта, тёзки — громкий отказ с
-        // перечнем кандидатов, а не мутация первой попавшейся строки.
+        // чтения/записи носителя (#1812): номер адресует issue только в
+        // хаб-репозитории, чужая строка на доске проекта — громкий отказ,
+        // а не мутация хаб-issue того же номера. Вызов без `project` не
+        // знает доски адресата, поэтому проверяется по всем доскам: чужая
+        // строка на любой из них отклоняет номер.
         if NUMBER_ADDRESSED_TOOLS.contains(&name) {
             if let Some(number) = optional_number(args)? {
-                match self.tasks.address(&project, number).await {
+                let explicit = !arg_str(args, "project").is_empty();
+                let checked = if explicit {
+                    self.tasks.address(&project, number).await
+                } else {
+                    self.tasks.address_any(number).await
+                };
+                match checked {
                     Ok(_) => {}
                     // Отсутствие строки — не задача гарда: хендлеры сами
                     // отвечают за форму отказа (пустой патч, base_hash и т.п.)

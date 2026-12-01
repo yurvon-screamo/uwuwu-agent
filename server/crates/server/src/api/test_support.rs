@@ -208,10 +208,11 @@ pub(crate) fn tool_hub_on_board(
 ) -> (Arc<ToolHub>, Arc<MemoryHub>) {
     let fields: Arc<dyn uwuwu_usecase::IssueFieldStore> = aux.clone();
     let clean_repo: Arc<dyn uwuwu_usecase::CleanBoardRepo> = aux.clone();
+    let boards = vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())];
     let tools = Arc::new(ToolHub {
         tasks: Arc::new(TaskView::new(
             board.clone(),
-            vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+            boards.clone(),
             "acme/hub".to_string(),
         )),
         goals: Arc::new(uwuwu_usecase::GoalsView::new(
@@ -224,20 +225,20 @@ pub(crate) fn tool_hub_on_board(
         writer: Arc::new(TaskWriteUseCase {
             board: board.clone(),
             fields,
-            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+            boards: boards.clone(),
             clock: Arc::new(SystemClock),
             state: Arc::new(StubState),
         }),
         clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
             clean: clean_repo,
             journals: Arc::new(StubJournals::default()),
-            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+            boards: boards.clone(),
             clock: Arc::new(SystemClock),
         }),
         status: Arc::new(uwuwu_usecase::BoardStatusRenameUseCase {
             repo: aux.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
             journal: Arc::new(StubPreImages),
-            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+            boards,
             clock: Arc::new(SystemClock),
         }),
         wiki: wiki.clone(),

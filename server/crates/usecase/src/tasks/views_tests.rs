@@ -124,6 +124,24 @@ fn two_rows_with_one_number_are_refused_with_both_candidates() {
 }
 
 #[test]
+fn repo_match_ignores_case_and_surrounding_spaces() {
+    // То же написание разным регистром — своя строка, не отказ (#1812).
+    let resolved = disambiguate(
+        "Задачи origa",
+        1028,
+        vec![row(
+            "PVTI_hub",
+            "хаб-эпик",
+            "  YURVON-SCREAMO/UWUWU-HUB ",
+            Status::Wait,
+        )],
+        "yurvon-screamo/uwuwu-hub",
+    )
+    .expect("регистр не повод для отказа");
+    assert_eq!(resolved.item_id, "PVTI_hub");
+}
+
+#[test]
 fn a_missing_row_is_reported_as_not_found() {
     let err = disambiguate("Задачи origa", 1028, Vec::new(), "yurvon-screamo/uwuwu-hub")
         .expect_err("строки нет");

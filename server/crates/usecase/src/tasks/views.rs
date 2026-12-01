@@ -20,7 +20,7 @@ pub struct TaskView {
     boards: Vec<(String, String)>, // (project, board)
     /// Хаб-репозиторий: number-адресуемые MCP-тулы читают/пишут issue
     /// именно здесь, поэтому строка из другого репозитория не адресуема
-    /// по номеру (#1812, ревью раунда 1).
+    /// по номеру (#1812).
     hub_repo: String,
 }
 
@@ -50,16 +50,35 @@ impl TaskView {
 
     /// Адресация строки по номеру (#1812). Номер не уникален между
     /// issue-пространствами: на доске проекта хаб-эпик и issue репозитория
-    /// могут нести один номер. Одна строка — обычный путь; тёзки — громкий
-    /// отказ с перечнем всех кандидатов (item id + репозиторий), до любой
-    /// мутации. Второй ключ (item id) тем самым становится видимым агенту,
-    /// а номер перестаёт молча указывать не на ту строку.
+    /// могут нести один номер. Строка чужого репозитория не адресуема по
+    /// номеру — ни одна, ни в паре с тёзкой: отказ до любой мутации.
     pub async fn address(&self, project: &str, number: u64) -> Result<RowRef, ViewError> {
         let board = self.board_of(project).ok_or_else(|| {
             ViewError::NotFound(format!("project «{project}» is not in the config"))
         })?;
         let rows = self.board.rows_with_number(board, number).await?;
         disambiguate(board, number, rows, &self.hub_repo)
+    }
+
+    /// Адресация без опоры на проект (#1812): вызов без `project` не знает,
+    /// какую доску имел в виду агент, поэтому чужая строка на любой
+    /// сконфигурированной доске обязана отклонять номер. Первая Ambiguous
+    /// побеждает; все NotFound — строке нет нигде.
+    pub async fn address_any(&self, number: u64) -> Result<RowRef, ViewError> {
+        let mut found: Option<RowRef> = None;
+        for (_, board) in &self.boards {
+            let rows = self.board.rows_with_number(board, number).await?;
+            match disambiguate(board, number, rows, &self.hub_repo) {
+                Ok(row) => {
+                    if found.is_none() {
+                        found = Some(row);
+                    }
+                }
+                Err(ViewError::NotFound(_)) => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        found.ok_or_else(|| ViewError::NotFound(format!("task #{number} on any board")))
     }
 
     /// Список строк доски проекта (сводка).
@@ -96,20 +115,24 @@ impl TaskView {
     }
 }
 
-/// Чистая часть адресации. Опасность — не «много тёзок», а несовпадение
-/// носителя адресованной строки с хаб-репозиторием, по которому MCP
-/// читает/пишет issue. Поэтому отказ нужен и для одной строки чужого
-/// репозитория (ревью раунда 1): иначе task_get/task_comment/task_body
-/// молча мутируют хаб-issue того же номера.
+/// Чистая часть адресации. Опасность — несовпадение носителя адресованной
+/// строки с хаб-репозиторием, по которому MCP читает/пишет issue. Поэтому
+/// отказ нужен и для одной строки чужого репозитория: иначе
+/// task_get/task_comment/task_body молча мутируют хаб-issue того же номера.
+/// Сравнение репозиториев — без учёта регистра и краевых пробелов: несовпадение
+/// написания не должно ни пропускать чужую строку, ни отклонять свою.
 pub fn disambiguate(
     board: &str,
     number: u64,
     rows: Vec<RowRef>,
     hub_repo: &str,
 ) -> Result<RowRef, ViewError> {
-    let foreign = rows
-        .iter()
-        .find(|row| !hub_repo.is_empty() && !row.repo.is_empty() && row.repo != hub_repo);
+    fn same_repo(a: &str, b: &str) -> bool {
+        a.trim().eq_ignore_ascii_case(b.trim())
+    }
+    let foreign = rows.iter().find(|row| {
+        !hub_repo.is_empty() && !row.repo.is_empty() && !same_repo(&row.repo, hub_repo)
+    });
     if let Some(foreign) = foreign {
         return Err(ViewError::Ambiguous(format!(
             "task #{number}: a row on board «{board}» belongs to repo {} while MCP addresses \
@@ -133,8 +156,8 @@ pub fn disambiguate(
             .ok_or_else(|| ViewError::NotFound(format!("task #{number} on board «{board}»"))),
         _ => Err(ViewError::Ambiguous(format!(
             "task #{number} on board «{board}» is shared by {} rows — a number is unique only \
-             within one issue space; NO read or write is applied to either row: {}; resolve by \
-             the explicit item id",
+             within one issue space; NO read or write is applied; the row is not addressable \
+             by number: {}",
             rows.len(),
             rows.iter()
                 .map(RowRef::describe)

@@ -1,7 +1,6 @@
 //! Контракт адресации строки при коллизии номеров (#1812): две строки с
-//! одним номером — хаб-эпик и issue репозитория проекта. Номер не уникален
-//! между issue-пространствами, и даже одиночная строка чужого
-//! репозитория не адресуема по номеру в MCP (ревью раунда 1).
+//! одним номером — хаб-эпик и issue репозитория проекта. Номер адресует
+//! issue только в хаб-репозитории; чужая строка отклоняет number-вызовы.
 
 use super::mcp::McpState;
 use super::test_support::{blob_usecase, call_tool_wire, StubCronState, StubWiki};
@@ -16,6 +15,7 @@ use uwuwu_usecase::{RowRef, TaskBoardRepo};
 const BEARER: &str = "collision-probe";
 const HUB_REPO: &str = "acme/hub";
 const FOREIGN_REPO: &str = "yurvon-screamo/origa";
+const ORIGA_BOARD: &str = "Задачи origa";
 const FOREIGN_TITLE: &str = "Удалить АДР и прочие артефакты, дублирующие роль увуву вики";
 
 struct Fixture {
@@ -34,44 +34,72 @@ fn row(number: u64, title: &str, status: Status, item_id: &str, repo: &str) -> R
     }
 }
 
-fn build(number: u64, with_twin: bool, row_repo: &str) -> Fixture {
-    let memory = Arc::new(MemoryHub::with_seed(Some((number, Status::Wait))));
-    if with_twin || row_repo == HUB_REPO {
-        memory.inject_row_identity(row(
-            number,
-            "мок-цикл конвейера",
-            Status::Wait,
-            "PVTI_hub",
-            HUB_REPO,
-        ));
-    }
-    if with_twin {
-        memory.inject_collision_row(number, FOREIGN_TITLE, Status::ReviewResult);
-        memory.inject_row_identity(row(
-            number,
-            FOREIGN_TITLE,
-            Status::ReviewResult,
-            "PVTI_repo",
-            row_repo,
-        ));
-    } else {
-        // Одна строка, но репозиторий issue — не хаб: гард обязан ловить
-        // это даже без тёзки (High-1 ревью раунда 1).
-        memory.inject_row_identity(row(
-            number,
-            "мок-цикл конвейера",
-            Status::Wait,
-            "PVTI_repo",
-            row_repo,
-        ));
-    }
-    let (tools, _aux) = super::test_support::tool_hub_on_board(
-        Arc::new(StubWiki),
-        blob_usecase(),
-        Arc::new(StubCronState::default()),
-        memory.clone(),
-        memory.clone(),
-    );
+fn build_tools(memory: Arc<MemoryHub>) -> Fixture {
+    use super::test_support::{StubSessions, StubState};
+    use crate::clock::SystemClock;
+    use uwuwu_usecase::{TaskView, TaskWriteUseCase};
+
+    // Две доски стенда: тёзки инстанса стоят на доске проекта, дефолтная
+    // для номера пуста — гард без `project` обязан видеть их сквозным
+    // сканом, а не только доской по умолчанию. Общий стенд
+    // test_support не трогаем: чужие пины держат одну доску.
+    let boards = vec![
+        ("uwuwu".to_string(), "Задачи uwuwu".to_string()),
+        ("origa".to_string(), "Задачи origa".to_string()),
+    ];
+    let board: Arc<dyn uwuwu_usecase::TaskBoardRepo> = memory.clone();
+    let wiki = Arc::new(StubWiki);
+    let tools = Arc::new(ToolHub {
+        tasks: Arc::new(TaskView::new(
+            board.clone(),
+            boards.clone(),
+            HUB_REPO.to_string(),
+        )),
+        goals: Arc::new(uwuwu_usecase::GoalsView::new(
+            memory.clone(),
+            vec!["uwuwu".to_string(), "origa".to_string()],
+            "https://github.com/acme/hub/milestones".into(),
+        )),
+        docs: Arc::new(uwuwu_usecase::DocsView::new(wiki.clone())),
+        person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
+        writer: Arc::new(TaskWriteUseCase {
+            board: board.clone(),
+            fields: memory.clone() as Arc<dyn uwuwu_usecase::IssueFieldStore>,
+            boards: boards.clone(),
+            clock: Arc::new(SystemClock),
+            state: Arc::new(StubState),
+        }),
+        clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
+            clean: memory.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
+            journals: Arc::new(super::test_support::StubJournals::default()),
+            boards: boards.clone(),
+            clock: Arc::new(SystemClock),
+        }),
+        status: Arc::new(uwuwu_usecase::BoardStatusRenameUseCase {
+            repo: memory.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
+            journal: Arc::new(super::test_support::StubPreImages),
+            boards,
+            clock: Arc::new(SystemClock),
+        }),
+        wiki: wiki.clone(),
+        sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+            StubSessions,
+        ))),
+        search: Arc::new(uwuwu_usecase::SearchUseCase { semantic: None }),
+        blobs: blob_usecase(),
+        crons: Arc::new(uwuwu_usecase::CronUseCase::new(
+            wiki,
+            Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+                StubSessions,
+            ))),
+            Arc::new(SystemClock),
+            Arc::new(uwuwu_usecase::SpawnModels::canonical()),
+            Default::default(),
+            7,
+            Arc::new(StubCronState::default()),
+            None,
+        )),
+    });
     let app = crate::api::mcp_router(Arc::new(McpState {
         bearer: Arc::new(BEARER.to_string()),
         tools: tools.clone(),
@@ -79,8 +107,67 @@ fn build(number: u64, with_twin: bool, row_repo: &str) -> Fixture {
     Fixture { app, tools, memory }
 }
 
+/// Топология инстанса: обе строки 1028 стоят на доске проекта, дефолтная
+/// доска для номера пуста. Вызов без `project` обязан отклоняться так же,
+/// как вызов с ним.
+fn fixture_instance_topology() -> Fixture {
+    let memory = Arc::new(MemoryHub::with_seed_on_board(
+        ORIGA_BOARD,
+        1028,
+        Status::Wait,
+    ));
+    memory.inject_row_identity_on_board(
+        row(
+            1028,
+            "мок-цикл конвейера",
+            Status::Wait,
+            "PVTI_hub",
+            HUB_REPO,
+        ),
+        Some(ORIGA_BOARD),
+    );
+    memory.inject_collision_row_on_board(
+        1028,
+        FOREIGN_TITLE,
+        Status::ReviewResult,
+        Some(ORIGA_BOARD),
+    );
+    memory.inject_row_identity_on_board(
+        row(
+            1028,
+            FOREIGN_TITLE,
+            Status::ReviewResult,
+            "PVTI_repo",
+            FOREIGN_REPO,
+        ),
+        Some(ORIGA_BOARD),
+    );
+    build_tools(memory)
+}
+
+/// Одиночная строка чужого репозитория на доске проекта.
+fn fixture_single_foreign() -> Fixture {
+    let memory = Arc::new(MemoryHub::with_seed_on_board(
+        ORIGA_BOARD,
+        1029,
+        Status::Wait,
+    ));
+    memory.inject_row_identity_on_board(
+        row(
+            1029,
+            "мок-цикл конвейера",
+            Status::Wait,
+            "PVTI_repo",
+            FOREIGN_REPO,
+        ),
+        Some(ORIGA_BOARD),
+    );
+    build_tools(memory)
+}
+
 fn fixture(number: u64) -> Fixture {
-    build(number, true, FOREIGN_REPO)
+    let _ = number;
+    fixture_instance_topology()
 }
 
 async fn call(f: &Fixture, name: &str, args: Value) -> (StatusCode, Value) {
@@ -108,7 +195,12 @@ fn refused(response: &Value, name: &str) -> String {
 #[tokio::test]
 async fn task_get_refuses_a_number_shared_by_two_rows_and_names_both() {
     let f = fixture(1028);
-    let (status, response) = call(&f, "task_get", json!({ "number": 1028 })).await;
+    let (status, response) = call(
+        &f,
+        "task_get",
+        json!({ "number": 1028, "project": "origa" }),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{response}");
     let err = refused(&response, "task_get");
     assert!(err.contains("1028"), "{err}");
@@ -119,10 +211,40 @@ async fn task_get_refuses_a_number_shared_by_two_rows_and_names_both() {
 }
 
 #[tokio::test]
+async fn calls_without_project_are_refused_by_any_board_scan() {
+    // Топология инстанса: тёзки на доске проекта, дефолтная пуста.
+    // Гард без `project` сканирует все доски — иначе пять мутаций молча
+    // уходили бы в хаб-эпик.
+    let f = fixture_instance_topology();
+    for (name, args) in [
+        ("task_get", json!({ "number": 1028 })),
+        (
+            "task_edit",
+            json!({ "number": 1028, "status": "In Progress" }),
+        ),
+        ("task_comment", json!({ "number": 1028, "text": "вердикт" })),
+        (
+            "task_claim",
+            json!({ "number": 1028, "session": "ses_test0123456789" }),
+        ),
+        ("task_close", json!({ "number": 1028 })),
+    ] {
+        let (status, response) = call(&f, name, args).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {response}");
+        let err = refused(&response, name);
+        assert!(err.contains(FOREIGN_REPO), "{name}: {err}");
+    }
+}
+
+#[tokio::test]
 async fn a_single_row_of_a_foreign_repo_is_refused_too() {
-    // High-1: условие опасности — носитель строки, а не число тёзок.
-    let f = build(1029, false, FOREIGN_REPO);
-    let (status, response) = call(&f, "task_get", json!({ "number": 1029 })).await;
+    let f = fixture_single_foreign();
+    let (status, response) = call(
+        &f,
+        "task_get",
+        json!({ "number": 1029, "project": "origa" }),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{response}");
     let err = refused(&response, "task_get");
     assert!(err.contains(FOREIGN_REPO), "{err}");
@@ -137,16 +259,19 @@ async fn every_number_addressed_tool_refuses_without_touching_either_row() {
     for (name, args) in [
         (
             "task_edit",
-            json!({ "number": 1028, "status": "In Progress" }),
+            json!({ "number": 1028, "status": "In Progress", "project": "origa" }),
         ),
-        ("task_comment", json!({ "number": 1028, "text": "вердикт" })),
+        (
+            "task_comment",
+            json!({ "number": 1028, "text": "вердикт", "project": "origa" }),
+        ),
         (
             "task_body",
-            json!({ "number": 1028, "body": "## Итог\n\nтест" }),
+            json!({ "number": 1028, "body": "## Итог\n\nтест", "project": "origa" }),
         ),
         (
             "task_body_section",
-            json!({ "number": 1028, "section": "## Итог", "content": "тест", "base_hash": "x" }),
+            json!({ "number": 1028, "section": "## Итог", "content": "тест", "base_hash": "x", "project": "origa" }),
         ),
         (
             "task_claim",
@@ -226,7 +351,7 @@ fn task_get_descriptor_states_number_is_unique_only_within_one_issue_space() {
         .and_then(|t| t["description"].as_str())
         .unwrap_or_default();
     assert!(
-        description.contains("A number is unique only within one issue space"),
+        description.contains("A number addresses an issue only in the hub repo"),
         "{description}"
     );
 }

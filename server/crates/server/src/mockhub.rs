@@ -115,19 +115,35 @@ fn expand_families(fields: &TaskFields) -> TaskFields {
     out
 }
 
+/// Тестовая строка доски с опциональной привязкой к доске (#1812):
+/// без доски — видна на всех досках стенда, с доской — только на ней.
+/// Безусловный тип: не-тестовые версии методов возвращают пустые векторы.
+#[derive(Clone)]
+struct TaggedTask {
+    task: Task,
+    board: Option<String>,
+}
+
+/// Тестовая identity строки с опциональной привязкой к доске (#1812).
+#[derive(Clone)]
+struct TaggedRow {
+    row: RowRef,
+    board: Option<String>,
+}
+
 pub struct MemoryHub {
     state: Mutex<HubState>,
     /// seed-строки — создаются при пустой доске.
     seeds: Vec<SeedRow>,
     /// Тестовые строки-тёзки: вторая строка с тем же номером, что и issue
     /// на другом носителе (коллизия #1812). В проде такую пару даёт
-    ///Projects v2 с issue двух репозиториев; мок держит её явно.
+    /// Projects v2 с issue двух репозиториев; мок держит её явно.
     #[cfg(test)]
-    collision_rows: Mutex<Vec<Task>>,
+    collision_rows: Mutex<Vec<TaggedTask>>,
     /// Тестовые identity строк (item id + репозиторий issue): пробы
     /// коллизии носителей без GraphQL/GitHub (#1812).
     #[cfg(test)]
-    row_identities: Mutex<Vec<RowRef>>,
+    row_identities: Mutex<Vec<TaggedRow>>,
 }
 
 impl MemoryHub {
@@ -141,6 +157,19 @@ impl MemoryHub {
             .map(|raw| parse_seeds(&raw))
             .unwrap_or_default();
         Self::with_seeds(seeds)
+    }
+
+    /// Явный сид на доске проекта (топология инстанса #1812): строка видна
+    /// только на этой доске — дефолтная доска для номера пуста.
+    #[cfg(test)]
+    pub fn with_seed_on_board(board: &str, number: u64, status: Status) -> Self {
+        Self::with_seeds(vec![SeedRow {
+            board: Some(board.to_string()),
+            number,
+            status,
+            priority: Priority::Empty,
+            days_closed: 0,
+        }])
     }
 
     /// Явный сид (юнит-тесты): строка (номер, статус) на пустой доске,
@@ -188,21 +217,35 @@ impl MemoryHub {
 
     /// Добавить строку-тёзку уже существующему номеру — только для
     /// контрактных проб коллизии носителей (#1812). Issue-часть остаётся
-    /// одной (как в мок-хабе), строка доски — вторая.
+    /// одной (как в мок-хабе), строка доски — вторая. Без доски — видна
+    /// на всех досках стенда, с доской — только на ней (топология
+    /// инстанса: тёзки стоят на доске проекта, а не на дефолтной).
     #[cfg(test)]
-    pub fn inject_collision_row(&self, number: u64, title: &str, status: Status) {
+    pub fn inject_collision_row_on_board(
+        &self,
+        number: u64,
+        title: &str,
+        status: Status,
+        board: Option<&str>,
+    ) {
         self.collision_rows
             .lock()
             .expect("collision lock")
-            .push(Task::new(number, title.to_string(), status));
+            .push(TaggedTask {
+                task: Task::new(number, title.to_string(), status),
+                board: board.map(str::to_string),
+            });
     }
 
     #[cfg(test)]
-    pub fn inject_row_identity(&self, identity: RowRef) {
+    pub fn inject_row_identity_on_board(&self, identity: RowRef, board: Option<&str>) {
         self.row_identities
             .lock()
             .expect("identity lock")
-            .push(identity);
+            .push(TaggedRow {
+                row: identity,
+                board: board.map(str::to_string),
+            });
     }
 
     fn with_state<T>(&self, f: impl FnOnce(&mut HubState) -> UsecaseResult<T>) -> UsecaseResult<T> {
@@ -211,22 +254,22 @@ impl MemoryHub {
     }
 
     #[cfg(test)]
-    fn collision_rows(&self) -> Vec<Task> {
+    fn collision_rows(&self) -> Vec<TaggedTask> {
         self.collision_rows.lock().expect("collision lock").clone()
     }
 
     #[cfg(not(test))]
-    fn collision_rows(&self) -> Vec<Task> {
+    fn collision_rows(&self) -> Vec<TaggedTask> {
         Vec::new()
     }
 
     #[cfg(test)]
-    fn row_identities(&self) -> Vec<RowRef> {
+    fn row_identities(&self) -> Vec<TaggedRow> {
         self.row_identities.lock().expect("identity lock").clone()
     }
 
     #[cfg(not(test))]
-    fn row_identities(&self) -> Vec<RowRef> {
+    fn row_identities(&self) -> Vec<TaggedRow> {
         Vec::new()
     }
 
@@ -310,6 +353,8 @@ impl TaskBoardRepo for MemoryHub {
             .map(|task| {
                 identities
                     .iter()
+                    .filter(|tagged| tagged.board.as_deref().is_none_or(|b| b == board))
+                    .map(|tagged| &tagged.row)
                     .find(|row| row.number == number && row.title == task.title())
                     .cloned()
                     .unwrap_or(RowRef {
@@ -330,7 +375,13 @@ impl TaskBoardRepo for MemoryHub {
                 .tasks
                 .values()
                 .cloned()
-                .chain(self.collision_rows())
+                .chain(self.collision_rows().into_iter().filter_map(|tagged| {
+                    if tagged.board.as_deref().is_none_or(|b| b == board) {
+                        Some(tagged.task)
+                    } else {
+                        None
+                    }
+                }))
                 // архивная строка покидает снапшот (клин #1293) — как
                 // NOT_ARCHIVED-дефолт GitHub items; снесённая (#1158) — тем же
                 // свойством: item'а на доске нет
