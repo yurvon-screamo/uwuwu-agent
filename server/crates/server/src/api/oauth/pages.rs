@@ -29,26 +29,28 @@ pub fn parse_form(body: &str) -> std::collections::HashMap<String, String> {
     map
 }
 
+/// Байты собираются и декодируются как UTF-8 целиком: Latin-1 на
+/// не-ASCII ломал бы не-ASCII пароль владельца молчаливым 401.
 fn decode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let bytes = s.as_bytes();
+    let mut bytes = Vec::with_capacity(s.len());
+    let raw = s.as_bytes();
     let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => out.push(' '),
-            b'%' if i + 2 < bytes.len() => {
-                if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                    out.push((h << 4 | l) as char);
+    while i < raw.len() {
+        match raw[i] {
+            b'+' => bytes.push(b' '),
+            b'%' if i + 2 < raw.len() => {
+                if let (Some(h), Some(l)) = (hex_val(raw[i + 1]), hex_val(raw[i + 2])) {
+                    bytes.push(h << 4 | l);
                     i += 2;
                 } else {
-                    out.push('%');
+                    bytes.push(b'%');
                 }
             }
-            b => out.push(b as char),
+            b => bytes.push(b),
         }
         i += 1;
     }
-    out
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn hex_val(b: u8) -> Option<u8> {
@@ -75,6 +77,29 @@ pub fn valid_return_to(path: &str) -> bool {
 /// Длина впереди — разделитель внутри scope/client_id не размывает ключ.
 pub fn approval_key(client_id: &str, scope: &str) -> String {
     format!("{}|{client_id}|{scope}", client_id.len())
+}
+
+/// HTML-ответ хоста: без кэширования и без фреймов (defense-in-depth;
+/// кликджекинг уже закрыт `SameSite=Lax` сессии).
+pub fn html_response(status: axum::http::StatusCode, page: String) -> oauth_as::http::Response {
+    let mut resp = oauth_as::http::Response::new(oauth_as::http::Body::from(
+        oauth_as::http::Bytes::from(page),
+    ));
+    resp.headers_mut().insert(
+        "content-type",
+        "text/html; charset=utf-8"
+            .parse()
+            .expect("oauth html ctype"),
+    );
+    resp.headers_mut().insert(
+        "cache-control",
+        "no-store".parse().expect("oauth html cache"),
+    );
+    resp.headers_mut()
+        .insert("x-frame-options", "DENY".parse().expect("oauth html frame"));
+    *resp.status_mut() =
+        axum::http::StatusCode::from_u16(status.as_u16()).expect("oauth html status");
+    resp
 }
 
 /// Страница логина владельца: пароль + скрытые next/nonce.

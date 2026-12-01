@@ -38,6 +38,25 @@ fn plain_http_is_refused() {
 }
 
 #[test]
+fn lookalike_loopback_is_refused() {
+    for host in [
+        "127.0.0.1.evil.example",
+        "localhost.evil.example",
+        "127.0.0.1@evil.example",
+        "[::1].evil.example",
+    ] {
+        let mut o = good();
+        o.issuer = format!("http://{host}");
+        o.resource = format!("http://{host}/mcp");
+        assert!(Config::validate_oauth_cfg(&o).is_err(), "{host}");
+    }
+    let mut o = good();
+    o.issuer = "http://[::1]:8099".to_string();
+    o.resource = "http://[::1]:8099/mcp".to_string();
+    assert!(Config::validate_oauth_cfg(&o).is_ok());
+}
+
+#[test]
 fn resource_must_share_issuer_origin() {
     let mut o = good();
     o.resource = "https://other.example/mcp".to_string();

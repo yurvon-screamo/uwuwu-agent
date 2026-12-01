@@ -1,0 +1,93 @@
+//! Файл DCR-регистраций (#1814): чтение с уликой, атомарная запись.
+//! Битый файл — улика в сторону + громкий отказ (никакого «как пустой»:
+//! ранбук велит править файл руками, опечатка не должна тихо всё снести).
+
+use oauth_as::{Client, ScopeSet};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// Запись файла: клиент + метка «авторизована» + штамп обновления.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientRow {
+    pub client: Client,
+    #[serde(default)]
+    pub authorized: bool,
+    pub updated_ms: u64,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct ClientFile {
+    #[serde(default)]
+    pub clients: BTreeMap<String, ClientRow>,
+}
+
+/// Пустой DCR-scope заполняется конфигом: молчаливый отказ в подключении
+/// хуже громкого. Вызывать под write_lock стора.
+pub fn fill_empty_scopes(client: &mut Client, scope_fill: &[String]) {
+    let allowed_empty = client.allowed_scopes.iter().next().is_none();
+    let default_empty = client.default_scopes.iter().next().is_none();
+    if !(allowed_empty && default_empty) {
+        return;
+    }
+    if let Ok(fill) = ScopeSet::from_tokens(scope_fill.iter()) {
+        client.allowed_scopes = fill.clone();
+        client.default_scopes = fill;
+    }
+}
+
+/// Чтение: нет файла — пусто; не читается/не парсится — улика рядом
+/// (`<имя>.corrupt-<unix сек>`, удержание одной последней) + Err.
+pub fn read_clients(path: &Path) -> Result<ClientFile, oauth_as::StorageError> {
+    use oauth_as::StorageError;
+    match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ClientFile::default()),
+        Err(e) => Err(StorageError::new(format!("oauth clients unreadable: {e}"))),
+        Ok(raw) => serde_json::from_slice(&raw).map_err(|e| {
+            preserve_corrupt(path);
+            StorageError::new(format!("oauth clients corrupt (evidence kept aside): {e}"))
+        }),
+    }
+}
+
+/// Атомарная запись: tmp + fsync + rename (по образцу `state.rs`).
+/// Вызывать только под `write_lock` стора.
+pub fn save_clients(path: &Path, file: &ClientFile) -> Result<(), oauth_as::StorageError> {
+    use oauth_as::StorageError;
+    let raw = serde_json::to_vec_pretty(file)
+        .map_err(|e| StorageError::new(format!("oauth clients serialize: {e}")))?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| StorageError::new(format!("oauth mkdir: {e}")))?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, &raw).map_err(|e| StorageError::new(format!("oauth write tmp: {e}")))?;
+    std::fs::rename(&tmp, path).map_err(|e| StorageError::new(format!("oauth rename: {e}")))?;
+    Ok(())
+}
+
+/// Улика битого файла — как `preserve_corrupt_state` в `state.rs`.
+fn preserve_corrupt(path: &Path) {
+    let base = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("oauth-clients.json")
+        .to_string();
+    let prefix = format!("{base}.corrupt-");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let backup = path.with_file_name(format!("{prefix}{stamp}"));
+    if let Some(dir) = path.parent() {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+    if let Err(e) = std::fs::rename(path, &backup) {
+        tracing::warn!(event = "oauth.corrupt_preserve_failed", error = %e, "улика не сохранена");
+    }
+}

@@ -1,41 +1,40 @@
 //! DCR-политика «всё или ничего» (#1814): у `RegistrationPolicy`
 //! нет точки входа для фильтрации — только `Allow`/`Deny`.
-//! `Allow` тогда и только тогда, когда каждый redirect_uri — точное
-//! совпадение с allowlist. Провод отказа: 401 и ничего больше.
+//! Хост сверяется строго (см. `crate::config::uri_host`): userinfo/порт
+//! отрезаются, loopback — точное множество, а не префикс.
 
+use crate::config::{is_loopback_host, uri_host};
 use oauth_as::{RegistrationAttempt, RegistrationDecision, RegistrationPolicy};
 
-/// Точный allowlist redirect URI: https, http-loopback и один
-/// `cursor://`-колбэк документированной регистрации Grok Bot.
+/// Точный allowlist из плана: https + loopback + Grok-callback.
+/// Больше ничего сюда не добавлять без задачи и записи в план.
+pub fn grok_exact() -> Vec<String> {
+    vec![super::CURSOR_CALLBACK.to_string()]
+}
+
 pub struct AllowlistPolicy {
-    allow_https: bool,
-    allow_loopback: bool,
     exact: Vec<String>,
 }
 
 impl AllowlistPolicy {
     pub fn new(exact: Vec<String>) -> Self {
-        Self {
-            allow_https: true,
-            allow_loopback: true,
-            exact,
-        }
+        Self { exact }
     }
 
     pub(crate) fn uri_allowed(&self, uri: &str) -> bool {
         if self.exact.iter().any(|e| e == uri) {
             return true;
         }
-        if self.allow_https && uri.starts_with("https://") && !uri.contains('#') {
+        let Some(host) = uri_host(uri) else {
+            return false;
+        };
+        if uri.starts_with("https://") {
             return true;
         }
-        if self.allow_loopback
-            && (uri.starts_with("http://127.0.0.1") || uri.starts_with("http://localhost"))
-            && !uri.contains('#')
-        {
-            return true;
-        }
-        false
+        is_loopback_host(&host)
+            && (uri.starts_with("http://127.0.0.1")
+                || uri.starts_with("http://localhost")
+                || uri.starts_with("http://[::1]"))
     }
 }
 
@@ -61,9 +60,7 @@ mod tests {
     use super::*;
 
     fn policy() -> AllowlistPolicy {
-        AllowlistPolicy::new(vec![
-            "cursor://anysphere.cursor-mcp/oauth/callback".to_string()
-        ])
+        AllowlistPolicy::new(grok_exact())
     }
 
     /// Документированный массив Grok Bot целиком в allowlist
@@ -75,6 +72,7 @@ mod tests {
             "cursor://anysphere.cursor-mcp/oauth/callback",
             "https://www.cursor.com/agents/mcp/oauth/callback",
             "http://localhost:8787/callback",
+            "http://[::1]:8080/cb",
         ] {
             assert!(p.uri_allowed(uri), "{uri}");
         }
@@ -84,18 +82,27 @@ mod tests {
     fn foreign_https_matches_by_design() {
         // Открытый DCR + любой https — осознанно: ворота — согласие
         // владельца в браузере, а не регистрация. Отказ — только чужим
-        // схемам и пустому списку (см. decide-тесты ниже).
+        // схемам, не-хостам и пустому списку (см. decide-тесты).
         let p = policy();
         assert!(p.uri_allowed("https://evil.example/cb"));
     }
 
     #[test]
-    fn custom_scheme_does_not_match() {
+    fn lookalike_and_userinfo_hosts_are_denied() {
         let p = policy();
-        assert!(!p.uri_allowed("myapp://evil/cb"));
-        assert!(!p.uri_allowed("javascript:alert(1)"));
-        assert!(!p.uri_allowed("https://x.example/cb#frag"));
-        assert!(!p.uri_allowed("cursor://other.app/callback"));
+        for uri in [
+            "http://127.0.0.1.evil.example/cb",
+            "http://localhost.evil.example/cb",
+            "http://127.0.0.1@evil.example/cb",
+            "http://[::1].evil.example/cb",
+            "myapp://evil/cb",
+            "javascript:alert(1)",
+            "https://x.example/cb#frag",
+            "cursor://other.app/callback",
+            "not-a-uri",
+        ] {
+            assert!(!p.uri_allowed(uri), "{uri}");
+        }
     }
 
     #[test]

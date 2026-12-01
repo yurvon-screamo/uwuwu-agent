@@ -37,6 +37,34 @@ async fn reject() -> impl IntoResponse {
     (StatusCode::METHOD_NOT_ALLOWED, "stateless MCP: POST only")
 }
 
+/// OAuth-ветка гейта (#1814): None — выключен, прежний 401 без challenge;
+/// иначе интроспекция: разрешено — None (идём дальше), отказ — ответ.
+async fn oauth_deny(oauth: &Option<Arc<super::OauthGate>>, token: &str) -> Option<Response> {
+    let gate = oauth.as_ref()?;
+    let verdict = gate.authorize(token).await;
+    tracing::debug!(
+        event = "mcp.oauth",
+        verdict = super::oauth::verdict_label(&verdict)
+    );
+    match verdict {
+        super::OauthVerdict::Authorized => None,
+        super::OauthVerdict::Unauthorized => Some(json_error_www_authenticate(
+            None,
+            -32000,
+            "unauthorized",
+            StatusCode::UNAUTHORIZED,
+            &gate.unauthorized_header(),
+        )),
+        super::OauthVerdict::InsufficientScope => Some(json_error_www_authenticate(
+            None,
+            -32000,
+            "insufficient_scope",
+            StatusCode::FORBIDDEN,
+            &gate.scope_header(),
+        )),
+    }
+}
+
 async fn handle(
     State(state): State<Arc<McpState>>,
     headers: HeaderMap,
@@ -49,29 +77,8 @@ async fn handle(
     if auth.strip_prefix("Bearer ").unwrap_or_default() != *state.bearer {
         // Статичный bearer мимо — второй шанс: OAuth-токен (#1814).
         let token = auth.strip_prefix("Bearer ").unwrap_or_default();
-        match &state.oauth {
-            Some(gate) => match gate.authorize(token).await {
-                super::OauthVerdict::Authorized => {}
-                super::OauthVerdict::Unauthorized => {
-                    return json_error_www_authenticate(
-                        None,
-                        -32000,
-                        "unauthorized",
-                        StatusCode::UNAUTHORIZED,
-                        &gate.unauthorized_header(),
-                    );
-                }
-                super::OauthVerdict::InsufficientScope => {
-                    return json_error_www_authenticate(
-                        None,
-                        -32000,
-                        "unauthorized",
-                        StatusCode::FORBIDDEN,
-                        &gate.scope_header(),
-                    )
-                }
-            },
-            None => return json_error(None, -32000, "unauthorized"),
+        if let Some(deny) = oauth_deny(&state.oauth, token).await {
+            return deny;
         }
     }
     let msg: Value = match serde_json::from_slice(&body) {

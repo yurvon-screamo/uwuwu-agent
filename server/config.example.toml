@@ -84,6 +84,11 @@ peak = { enabled = true, start_min = 360, end_min = 600 }
 # resource = "https://mcp.agent.uwuwu.net/mcp"
 # password_env = "UWUWU_OAUTH_LOGIN_PASSWORD"
 # scopes = ["mcp:tools"]
+# register_limit = 10
+# register_window_min = 15
+# login_limit = 10
+# login_window_min = 15
+# client_ttl_days = 30
 
 # Судья конвейера (#1364): decision-модель статусных решений на сталл- и
 # кап-точках — вместо автопингов/автопаркинга. Ключ: env GEMINI_API_KEY

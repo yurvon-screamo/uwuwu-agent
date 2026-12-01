@@ -9,6 +9,12 @@ pub struct FakeClock {
 }
 
 impl FakeClock {
+    pub fn new(start_ms: u64) -> Self {
+        Self {
+            now: std::sync::Mutex::new(start_ms),
+        }
+    }
+
     pub fn advance_ms(&self, delta: u64) {
         *self.now.lock().expect("fake clock lock") += delta;
     }
@@ -67,9 +73,7 @@ pub async fn stand_with_limits(
     login_limit: u32,
 ) -> (axum::Router, Arc<OauthGate>, Arc<FakeClock>, TmpDir) {
     let dir = tmpdir();
-    let clock = Arc::new(FakeClock {
-        now: Mutex::new(1_700_000_000_000),
-    });
+    let clock = Arc::new(FakeClock::new(1_700_000_000_000));
     let cfg = crate::config::OauthCfg {
         issuer: "http://127.0.0.1:8099".to_string(),
         resource: "http://127.0.0.1:8099/mcp".to_string(),
@@ -175,7 +179,7 @@ pub fn pkce_pair() -> (String, String) {
     (verifier, challenge)
 }
 
-fn enc(s: &str) -> String {
+pub(crate) fn enc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/' | b':') {
@@ -237,9 +241,41 @@ pub async fn authorize_and_token(
     redirect_uri: &str,
     scope: Option<&str>,
 ) -> Issued {
-    let (verifier, challenge) = pkce_pair();
+    let g = grant_code(router, client_id, redirect_uri, scope).await;
+    let (status, body) = exchange_code(router, &g.code, client_id, redirect_uri, &g.verifier).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "token: {}",
+        String::from_utf8_lossy(&body)
+    );
+    let tok: serde_json::Value = json(&body);
+    Issued {
+        client_id: client_id.to_string(),
+        access: tok["access_token"].as_str().expect("access").to_string(),
+        refresh: tok
+            .get("refresh_token")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+    }
+}
+
+pub struct GrantArtifacts {
+    pub cookies: String,
+    pub code: String,
+    pub verifier: String,
+}
+
+/// Шаги 2–3 отдельно: login + страница согласия (без consent POST).
+/// Нужны тестам Deny/CSRF: свежий one-shot на каждую попытку.
+pub async fn login_consent_page(
+    router: &axum::Router,
+    client_id: &str,
+    redirect_uri: &str,
+    scope: Option<&str>,
+) -> (String, String, String) {
+    let (_, challenge) = pkce_pair();
     let resource = "http://127.0.0.1:8099/mcp";
-    // 2. Логин.
     let (status, headers, _) = get(router, "/oauth/login?next=/", vec![]).await;
     assert_eq!(status, StatusCode::OK);
     let nonce = set_cookie(&headers, "uwuwu_oauth_nonce").expect("nonce cookie");
@@ -260,7 +296,6 @@ pub async fn authorize_and_token(
     assert_eq!(status, StatusCode::SEE_OTHER, "login");
     let session = set_cookie(&headers, "uwuwu_oauth_session").expect("session cookie");
     let cookies = format!("{session}; {nonce}");
-    // 3. Authorize → consent.
     let mut authz = format!(
         "/authorize?response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256&resource={}",
         enc(client_id),
@@ -275,7 +310,18 @@ pub async fn authorize_and_token(
     assert_eq!(status, StatusCode::OK, "consent page");
     let page = String::from_utf8_lossy(&body).to_string();
     let csrf = extract_csrf(&page);
-    // 4. Consent → код.
+    (cookies, csrf, authz)
+}
+
+/// Шаги 2–4 отдельно: login + consent → артефакты гранта.
+pub async fn grant_code(
+    router: &axum::Router,
+    client_id: &str,
+    redirect_uri: &str,
+    scope: Option<&str>,
+) -> GrantArtifacts {
+    let (verifier, _) = pkce_pair();
+    let (cookies, csrf, authz) = login_consent_page(router, client_id, redirect_uri, scope).await;
     let form = format!(
         "csrf_token={}&return_to={}&action=allow",
         enc(&csrf),
@@ -300,7 +346,7 @@ pub async fn authorize_and_token(
         .and_then(|v| v.to_str().ok())
         .expect("consent redirect")
         .to_string();
-    let (status, headers, _) = get(router, &back, vec![("cookie", cookies)]).await;
+    let (status, headers, _) = get(router, &back, vec![("cookie", cookies.clone())]).await;
     assert_eq!(status, StatusCode::FOUND, "code redirect");
     let location = headers
         .get(axum::http::header::LOCATION)
@@ -308,13 +354,59 @@ pub async fn authorize_and_token(
         .expect("code location")
         .to_string();
     let code = query_value(&location, "code").expect("code");
+    GrantArtifacts {
+        cookies,
+        code,
+        verifier,
+    }
+}
+
+/// Consent POST без assert: тесты негативов проверяют статус сами.
+pub async fn post_consent(
+    router: &axum::Router,
+    cookies: &str,
+    csrf: &str,
+    authz: &str,
+    action: &str,
+) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let form = format!(
+        "csrf_token={}&return_to={}&action={}",
+        enc(csrf),
+        enc(authz),
+        action
+    );
+    post(
+        router,
+        "/oauth/consent",
+        vec![
+            (
+                "content-type",
+                "application/x-www-form-urlencoded".to_string(),
+            ),
+            ("cookie", cookies.to_string()),
+        ],
+        axum::body::Body::from(form),
+    )
+    .await
+}
+
+/// Шаг 5 отдельно: обмен кода на токены (позволяет подменить verifier).
+/// Возвращает сырой ответ: вызывающий проверяет статус сам.
+pub async fn exchange_code(
+    router: &axum::Router,
+    code: &str,
+    client_id: &str,
+    redirect_uri: &str,
+    verifier: &str,
+) -> (StatusCode, Vec<u8>) {
+    let resource = "http://127.0.0.1:8099/mcp";
     // 5. Token.
     let form = format!(
         "grant_type=authorization_code&code={}&redirect_uri={}&client_id={}&code_verifier={}&resource={}",
-        enc(&code),
+        enc(code),
         enc(redirect_uri),
         enc(client_id),
-        enc(&verifier),
+        enc(verifier),
         enc(resource),
     );
     let (status, _, body) = post(
@@ -327,21 +419,7 @@ pub async fn authorize_and_token(
         axum::body::Body::from(form),
     )
     .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "token: {}",
-        String::from_utf8_lossy(&body)
-    );
-    let tok: serde_json::Value = json(&body);
-    Issued {
-        client_id: client_id.to_string(),
-        access: tok["access_token"].as_str().expect("access").to_string(),
-        refresh: tok
-            .get("refresh_token")
-            .and_then(|v| v.as_str())
-            .map(str::to_string),
-    }
+    (status, body)
 }
 
 fn nonce_value(cookie: &str) -> String {

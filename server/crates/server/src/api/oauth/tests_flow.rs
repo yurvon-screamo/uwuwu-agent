@@ -1,6 +1,9 @@
 //! Сквозной флоу и гейт /mcp (#1814): всё по проводу.
 
-use super::support::{authorize_and_token, full_token, get, json, post, stand, stand_with_limits};
+use super::support::{
+    authorize_and_token, full_token, get, json, post, register, stand, stand_with_limits,
+    StatusCode,
+};
 use oauth_as::{Client, ClientAuth, GrantType, ScopeSet, Storage};
 
 #[tokio::test]
@@ -11,7 +14,7 @@ async fn protected_resource_metadata_on_both_paths() {
         "/.well-known/oauth-protected-resource/mcp",
     ] {
         let (status, _, bytes) = get(&router, uri, vec![]).await;
-        assert_eq!(status, axum::http::StatusCode::OK, "{uri}");
+        assert_eq!(status, StatusCode::OK, "{uri}");
         let doc: serde_json::Value = json(&bytes);
         assert_eq!(doc["resource"], "http://127.0.0.1:8099/mcp");
         assert_eq!(
@@ -25,7 +28,7 @@ async fn protected_resource_metadata_on_both_paths() {
 async fn authorization_server_metadata_has_no_device_members() {
     let (router, _, _, _dir) = stand().await;
     let (status, _, bytes) = get(&router, "/.well-known/oauth-authorization-server", vec![]).await;
-    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(status, StatusCode::OK);
     let doc: serde_json::Value = json(&bytes);
     assert!(doc.get("device_authorization_endpoint").is_none());
     assert_eq!(
@@ -71,26 +74,25 @@ async fn oauth_token_reaches_tools_list() {
     let issued = full_token(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
     let mcp = mcp_app(gate);
     let (status, body) = tools_list(&mcp, &issued.access).await;
-    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("\"tools\""), "{body}");
 }
 
 #[tokio::test]
 async fn registration_without_scope_yields_working_token() {
-    // Ключевой тест круга 4: DCR без scope → authorize без scope →
-    // токен со скоупом из конфига, а не «мёртвая» регистрация.
+    // DCR без scope → authorize без scope → токен со скоупом из конфига
+    // (заполнение в файловом put_client: иначе «мёртвая» регистрация).
     let (router, gate, _, _dir) = stand().await;
     let issued = full_token(&router, "http://127.0.0.1:8099/cb", None).await;
     let mcp = mcp_app(gate);
     let (status, body) = tools_list(&mcp, &issued.access).await;
-    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 #[tokio::test]
 async fn mcp_without_token_challenges_with_metadata() {
-    let (router, gate, _, _dir) = stand().await;
+    let (_router, gate, _, _dir) = stand().await;
     let mcp = mcp_app(gate);
-    let _ = router;
     let (status, headers, _) = post(
         &mcp,
         "/mcp",
@@ -98,7 +100,7 @@ async fn mcp_without_token_challenges_with_metadata() {
         axum::body::Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#),
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::UNAUTHORIZED);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
     let challenge = headers
         .get("www-authenticate")
         .and_then(|v| v.to_str().ok())
@@ -145,7 +147,7 @@ async fn custom_scope_token_gets_403_insufficient_scope() {
         axum::body::Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#),
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let challenge = headers
         .get("www-authenticate")
         .and_then(|v| v.to_str().ok())
@@ -157,7 +159,7 @@ async fn custom_scope_token_gets_403_insufficient_scope() {
 async fn wrong_password_is_401() {
     let (router, _, _, _dir) = stand().await;
     let (status, headers, _) = get(&router, "/oauth/login?next=/", vec![]).await;
-    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(status, StatusCode::OK);
     let nonce = super::support::set_cookie(&headers, "uwuwu_oauth_nonce").expect("nonce");
     let nonce_value = nonce.split_once('=').map(|(_, v)| v).unwrap_or("");
     let form = format!("password=wrong&nonce={nonce_value}&next=/");
@@ -174,7 +176,7 @@ async fn wrong_password_is_401() {
         axum::body::Body::from(form),
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::UNAUTHORIZED);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -182,7 +184,7 @@ async fn login_limiter_answers_429() {
     let (router, _, _, _dir) = stand_with_limits(1000, 2).await;
     let bad_login = || async {
         let (status, headers, _) = get(&router, "/oauth/login?next=/", vec![]).await;
-        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(status, StatusCode::OK);
         let nonce = super::support::set_cookie(&headers, "uwuwu_oauth_nonce").expect("nonce");
         let nonce_value = nonce.split_once('=').map(|(_, v)| v).unwrap_or("");
         let form = format!("password=wrong&nonce={nonce_value}&next=/");
@@ -203,10 +205,10 @@ async fn login_limiter_answers_429() {
     };
     for _ in 0..2 {
         let (status, _, _) = bad_login().await;
-        assert_eq!(status, axum::http::StatusCode::UNAUTHORIZED);
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
     let (status, headers, _) = bad_login().await;
-    assert_eq!(status, axum::http::StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert!(headers.contains_key(axum::http::header::RETRY_AFTER));
 }
 
@@ -233,7 +235,7 @@ async fn refresh_rotates_and_reuse_fails() {
     .await;
     assert_eq!(
         status,
-        axum::http::StatusCode::OK,
+        StatusCode::OK,
         "{}",
         String::from_utf8_lossy(&bytes)
     );
@@ -248,7 +250,7 @@ async fn refresh_rotates_and_reuse_fails() {
         axum::body::Body::from(form(&refresh)),
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 fn mcp_app(gate: std::sync::Arc<super::OauthGate>) -> axum::Router {
@@ -264,4 +266,287 @@ fn mcp_app(gate: std::sync::Arc<super::OauthGate>) -> axum::Router {
         oauth: Some(gate),
     });
     crate::api::mcp_router(state)
+}
+
+/// Регрессия UC-2/NFT-1: статичный bearer проходит при включённом OAuth.
+#[tokio::test]
+async fn static_bearer_still_works_with_oauth_on() {
+    let (_router, gate, _, _dir) = stand().await;
+    let mcp = mcp_app(gate);
+    let (status, _, bytes) = post(
+        &mcp,
+        "/mcp",
+        vec![
+            ("content-type", "application/json".to_string()),
+            ("authorization", "Bearer test-bearer".to_string()),
+        ],
+        axum::body::Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+}
+
+/// Чужой bearer при включённом OAuth — 401 с challenge.
+#[tokio::test]
+async fn foreign_bearer_is_unauthorized_with_challenge() {
+    let (_router, gate, _, _dir) = stand().await;
+    let mcp = mcp_app(gate);
+    let (status, headers, _) = post(
+        &mcp,
+        "/mcp",
+        vec![
+            ("content-type", "application/json".to_string()),
+            ("authorization", "Bearer wrong".to_string()),
+        ],
+        axum::body::Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let challenge = headers
+        .get("www-authenticate")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(challenge.contains("resource_metadata="), "{challenge}");
+}
+
+/// Чужой скоуп в /authorize — invalid_scope (валидация адаптера).
+#[tokio::test]
+async fn authorize_with_foreign_scope_is_invalid_scope() {
+    let (router, _, _, _dir) = stand().await;
+    let client_id = register(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
+    let (cookies, _, _) = super::support::login_consent_page(
+        &router,
+        &client_id,
+        "http://127.0.0.1:8099/cb",
+        Some("mcp:tools"),
+    )
+    .await;
+    let challenge = super::support::pkce_pair().1;
+    let url = format!(
+        "/authorize?response_type=code&client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A8099%2Fcb&scope=other&code_challenge={challenge}&code_challenge_method=S256&resource=http%3A%2F%2F127.0.0.1%3A8099%2Fmcp"
+    );
+    let (status, headers, _) = get(&router, &url, vec![("cookie", cookies)]).await;
+    assert_eq!(
+        status,
+        StatusCode::FOUND,
+        "invalid_scope — редирект с ошибкой"
+    );
+    let location = headers
+        .get(axum::http::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(location.contains("invalid_scope"), "{location}");
+}
+
+/// Неверный redirect_uri — отказ, а не код чужому адресу.
+#[tokio::test]
+async fn authorize_with_wrong_redirect_is_rejected() {
+    let (router, _, _, _dir) = stand().await;
+    let client_id = register(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
+    let g = super::support::grant_code(
+        &router,
+        &client_id,
+        "http://127.0.0.1:8099/cb",
+        Some("mcp:tools"),
+    )
+    .await;
+    let url = format!(
+        "/authorize?response_type=code&client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A8099%2Fevil&code_challenge={}&code_challenge_method=S256&resource=http%3A%2F%2F127.0.0.1%3A8099%2Fmcp&scope=mcp%3Atools",
+        super::support::pkce_pair().1
+    );
+    let (status, _, _) = get(&router, &url, vec![("cookie", g.cookies)]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "чужой redirect");
+}
+
+/// Чужой resource — отказ (токены привязаны к ресурсу, RFC 8707).
+#[tokio::test]
+async fn authorize_with_wrong_resource_is_rejected() {
+    let (router, _, _, _dir) = stand().await;
+    let client_id = register(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
+    let g = super::support::grant_code(
+        &router,
+        &client_id,
+        "http://127.0.0.1:8099/cb",
+        Some("mcp:tools"),
+    )
+    .await;
+    let url = format!(
+        "/authorize?response_type=code&client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A8099%2Fcb&code_challenge={}&code_challenge_method=S256&resource=https%3A%2F%2Fother.example%2Fmcp&scope=mcp%3Atools",
+        super::support::pkce_pair().1
+    );
+    let (status, headers, _) = get(&router, &url, vec![("cookie", g.cookies)]).await;
+    assert_eq!(
+        status,
+        StatusCode::FOUND,
+        "чужой resource — редирект с ошибкой"
+    );
+    let location = headers
+        .get(axum::http::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(location.contains("error="), "{location}");
+}
+
+/// Неверный verifier — invalid_grant, код сгорает.
+#[tokio::test]
+async fn token_with_wrong_verifier_is_invalid_grant() {
+    let (router, _, _, _dir) = stand().await;
+    let client_id = register(&router, "http://127.0.0.1:8099/cb", None).await;
+    let g = super::support::grant_code(&router, &client_id, "http://127.0.0.1:8099/cb", None).await;
+    let (status, bytes) = super::support::exchange_code(
+        &router,
+        &g.code,
+        &client_id,
+        "http://127.0.0.1:8099/cb",
+        "wrong",
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let tok: serde_json::Value = json(&bytes);
+    assert_eq!(tok["error"], "invalid_grant");
+}
+
+/// Deny на согласии → access_denied клиенту (302 на его redirect_uri).
+#[tokio::test]
+async fn consent_deny_yields_access_denied() {
+    let (router, _, _, _dir) = stand().await;
+    let client_id = register(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
+    let (cookies, csrf, authz) = super::support::login_consent_page(
+        &router,
+        &client_id,
+        "http://127.0.0.1:8099/cb",
+        Some("mcp:tools"),
+    )
+    .await;
+    let (status, headers, _) =
+        super::support::post_consent(&router, &cookies, &csrf, &authz, "deny").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "deny уходит");
+    let back = headers
+        .get(axum::http::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .expect("deny redirect")
+        .to_string();
+    let (status, headers, _) = get(&router, &back, vec![("cookie", cookies)]).await;
+    assert_eq!(status, StatusCode::FOUND, "access_denied клиенту");
+    let location = headers
+        .get(axum::http::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(location.contains("access_denied"), "{location}");
+}
+
+/// Чужой CSRF и повторное использование формы — 403 в обоих случаях.
+#[tokio::test]
+async fn consent_csrf_mismatch_and_reuse_are_rejected() {
+    let (router, _, _, _dir) = stand().await;
+    let client_id = register(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
+    let (cookies, _csrf, authz) = super::support::login_consent_page(
+        &router,
+        &client_id,
+        "http://127.0.0.1:8099/cb",
+        Some("mcp:tools"),
+    )
+    .await;
+    let (status, _, _) =
+        super::support::post_consent(&router, &cookies, "wrong", &authz, "allow").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "чужой csrf");
+    // Повтор формы grant-потока невозможен: one-shot съедается первым
+    // consent. Здесь — вторая отправка той же формы: снова 403.
+    let (cookies2, csrf2, authz2) = super::support::login_consent_page(
+        &router,
+        &client_id,
+        "http://127.0.0.1:8099/cb",
+        Some("mcp:tools"),
+    )
+    .await;
+    let (status, _, _) =
+        super::support::post_consent(&router, &cookies2, &csrf2, &authz2, "allow").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (status, _, _) =
+        super::support::post_consent(&router, &cookies2, &csrf2, &authz2, "allow").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "повтор формы");
+}
+
+/// Залогиненный GET /oauth/login с чужим next — не редирект наружу.
+#[tokio::test]
+async fn login_form_ignores_foreign_next() {
+    let (router, _, _, _dir) = stand().await;
+    // Сначала логин: cookies сессии.
+    let (status, headers, _) = get(&router, "/oauth/login?next=/", vec![]).await;
+    assert_eq!(status, StatusCode::OK);
+    let nonce = super::support::set_cookie(&headers, "uwuwu_oauth_nonce").expect("nonce");
+    let nonce_value = nonce.split_once('=').map(|(_, v)| v).unwrap_or("");
+    let form = format!("password=pw&nonce={nonce_value}&next=/");
+    let (status, headers, _) = post(
+        &router,
+        "/oauth/login",
+        vec![
+            (
+                "content-type",
+                "application/x-www-form-urlencoded".to_string(),
+            ),
+            ("cookie", nonce),
+        ],
+        axum::body::Body::from(form),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let cookies = super::support::set_cookie(&headers, "uwuwu_oauth_session").expect("session");
+    let (status, headers, _) = get(
+        &router,
+        "/oauth/login?next=https://evil.example/",
+        vec![("cookie", cookies)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "защита от open redirect");
+    let location = headers
+        .get(axum::http::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert_eq!(location, "/", "{location}");
+}
+
+/// Пустой пароль владельца — громкий отказ сборки, а не тихий off.
+#[tokio::test]
+async fn empty_owner_password_is_loud_refusal() {
+    use std::sync::Arc;
+    let dir = std::env::temp_dir().join(format!(
+        "oauth-empty-pw-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("tmp");
+    let clock = Arc::new(super::support::FakeClock::new(1));
+    let cfg = crate::config::OauthCfg {
+        issuer: "http://127.0.0.1:8099".to_string(),
+        resource: "http://127.0.0.1:8099/mcp".to_string(),
+        password_env: "TEST_OAUTH_PW".to_string(),
+        scopes: vec!["mcp:tools".to_string()],
+        register_limit: 10,
+        register_window_min: 15,
+        login_limit: 10,
+        login_window_min: 15,
+        client_ttl_days: 30,
+    };
+    let res = super::super::build_oauth(
+        &cfg,
+        "",
+        clock as Arc<dyn uwuwu_usecase::Clock>,
+        &dir.join("state.json"),
+    )
+    .await;
+    assert!(res.is_err(), "пустой пароль — отказ старта");
+    let _ = std::fs::remove_dir_all(&dir);
 }

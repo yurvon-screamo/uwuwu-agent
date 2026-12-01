@@ -807,10 +807,9 @@ impl Config {
     /// Шов ради юнит-тестов (#1814): ассоциированная функция без self.
     pub(crate) fn validate_oauth_cfg(o: &OauthCfg) -> Result<(), ConfigError> {
         let issuer_https = o.issuer.strip_prefix("https://");
-        let issuer_loopback = o
-            .issuer
-            .strip_prefix("http://")
-            .filter(|rest| rest.starts_with("127.0.0.1") || rest.starts_with("localhost"));
+        let issuer_loopback = uri_host(&o.issuer)
+            .filter(|_| o.issuer.starts_with("http://"))
+            .filter(|host| is_loopback_host(host));
         if issuer_https.is_none() && issuer_loopback.is_none() {
             return Err(ConfigError::Validation(
                 "[oauth] issuer обязан быть https (http — только loopback для стенда)".into(),
@@ -848,9 +847,13 @@ impl Config {
                 "[oauth] scopes — подмножество фиксированного списка {OAUTH_SCOPES:?}"
             )));
         }
+        // Ненулевые лимиты и окна: ноль — «выключенный» лимитер, а не
+        // строгий; тихая смена семантики хуже громкого старта.
         for (name, v) in [
             ("register_limit", u64::from(o.register_limit)),
+            ("register_window_min", o.register_window_min),
             ("login_limit", u64::from(o.login_limit)),
+            ("login_window_min", o.login_window_min),
             ("client_ttl_days", o.client_ttl_days),
         ] {
             if v == 0 {
@@ -858,11 +861,6 @@ impl Config {
                     "[oauth] {name} обязан быть > 0"
                 )));
             }
-        }
-        if o.register_window_min == 0 || o.login_window_min == 0 {
-            return Err(ConfigError::Validation(
-                "[oauth] register_window_min/login_window_min обязаны быть > 0".into(),
-            ));
         }
         Ok(())
     }
@@ -1018,6 +1016,41 @@ impl Config {
 
 pub(crate) fn non_empty_env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
+}
+
+/// Хост URL для allowlist-проверок (#1814): схема и путь отрезаются,
+/// userinfo — часть после последнего `@`, порт отрезается (IPv6 —
+/// в скобках), регистр гасится. `None` — не абсолютный URI.
+pub(crate) fn uri_host(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map(|(_, r)| r)?;
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || url.contains('#') {
+        return None;
+    }
+    let host_port = authority.rsplit('@').next().unwrap_or("");
+    if host_port.is_empty() {
+        return None;
+    }
+    let host = if let Some(v6) = host_port.strip_prefix('[') {
+        // Скобки обязаны закрывать весь литерал: `[::1]:port` — да,
+        // `[::1].evil` — нет (такого хоста не существует).
+        let (inside, rest) = v6.split_once(']')?;
+        if !rest.is_empty() && !rest.starts_with(':') {
+            return None;
+        }
+        inside
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some(host.to_lowercase())
+}
+
+/// Loopback-хосты для стенда (#1814): точное множество, не префикс.
+pub(crate) fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost" | "::1")
 }
 
 /// GITEA_TOKENS → мапа host → token: пары через запятую, разделитель `=`

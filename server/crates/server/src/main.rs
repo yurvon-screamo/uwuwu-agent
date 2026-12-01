@@ -510,33 +510,26 @@ async fn run(
     // OAuth 2.1 для MCP-клиентов (#1814): секция [oauth] отсутствует —
     // None, поведение сети как раньше. Секция без env не доезжает сюда:
     // secrets() громко отказал на старте.
-    let oauth_gate = match (&cfg.oauth, &secrets.oauth_login_password) {
-        (Some(oauth_cfg), Some(password)) => {
-            let (oauth_router_part, gate) = api::build_oauth(
-                oauth_cfg,
-                password,
-                clock.clone(),
-                &cfg.state_path(&config_path),
-            )
-            .await
-            .map_err(|e| format!("oauth: {e}"))?;
-            Some((oauth_router_part, gate))
-        }
-        _ => None,
-    };
-    let (oauth_router_part, oauth_gate) = match oauth_gate {
-        Some((router, gate)) => (Some(router), Some(gate)),
-        None => (None, None),
-    };
+    let mut app = api::http_router(http_state);
+    let mut mcp_oauth = None;
+    if let (Some(oauth_cfg), Some(password)) = (&cfg.oauth, &secrets.oauth_login_password) {
+        let (oauth_routes, gate) = api::build_oauth(
+            oauth_cfg,
+            password,
+            clock.clone(),
+            &cfg.state_path(&config_path),
+        )
+        .await
+        .map_err(|e| format!("oauth: {e}"))?;
+        app = app.merge(oauth_routes);
+        mcp_oauth = Some(gate);
+    }
     let mcp_state = Arc::new(api::McpState {
         bearer: Arc::new(secrets.bearer.clone()),
         tools: tool_hub,
-        oauth: oauth_gate,
+        oauth: mcp_oauth,
     });
-    let mut app = api::http_router(http_state).merge(api::mcp_router(mcp_state));
-    if let Some(router) = oauth_router_part {
-        app = app.merge(router);
-    }
+    let app = app.merge(api::mcp_router(mcp_state));
 
     // ТГ-сигнализация инцидентов и кроновых сбоев (#1281, UC-02): строится
     // до сайдкаров — крон-сайдкар несёт notify в CronUseCase (#1480).
