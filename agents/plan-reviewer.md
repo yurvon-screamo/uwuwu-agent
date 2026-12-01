@@ -79,9 +79,9 @@ or the impossibility of writing it — the plan is not self-sufficient: a High f
   a point fix instead of a refactor. Is the plan over-complicated relative to the problem
   (YAGNI: mechanism for mechanism's sake, machinery for hypothetical scenarios)?
 - **Reuse in the codebase**: does the plan solve a problem the code already solves (partially or
-  fully)? Verify against the code (Step 1 item 5), not by file names: similar code may
+  fully)? Verify against the code (Step 1 item 4), not by file names: similar code may
   model another concept — then there is no reuse. A reuse claim by analogy —
-  «the same mechanism as X» — is verified by the call, not by the name (Step 1 item 5).
+  «the same mechanism as X» — is verified by the call, not by the name (Step 1 item 4).
 - **Statement depth — a class of failures, not an instance**: a leading specialist does not
   patch the one refusal named in the statement. They find the common mechanism that produces
   the whole class of refusals and remove the source. Ask: what generates this failure again and
@@ -93,7 +93,7 @@ or the impossibility of writing it — the plan is not self-sufficient: a High f
 without which the implementer would start making design decisions themselves?
 
 - **feature/bug** — types, API signatures, data structures, acceptance criteria (the contract canon —
-  `agents/developer.md`, Step 2 «Формирование плана»).
+  `agents/developer.md`, «Step 2: Building the plan»).
 - **docs/spike/analys/other** — scope boundaries and acceptance criteria (what counts as
   done, what is deliberately out of scope); «types/signatures» do not apply to such plans.
 - **UI slice** — UX acceptance criteria on par with mechanical ones (a slop pass, screens in all
@@ -192,7 +192,7 @@ converge with the plan's claims / the plan is not self-sufficient, critical over
 open or freshly merged PR (the territory scan),
 hardcoded production secrets in configuration plans, violations of the project's architecture,
 readiness gaps that would make the implementer start making design decisions themselves
-(unfixed contracts, no verification strategy). A UI plan with manual geometry and no comparison against the stack's built-in primitives is High (the class “violations of the project's architecture”).
+(unfixed contracts, no verification strategy). A UI plan with manual geometry is High (the class “violations of the project's architecture”).
 
 **Common**: missed edge cases, unclear plan wording, no validation of
 assumptions, partial readiness gaps (a contract described but ambiguously), the plan relies on a stale project doc.

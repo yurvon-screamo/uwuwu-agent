@@ -29,7 +29,7 @@ Load ALL relevant skills. Loading extra is better than losing important rules.
 - The plan's detail level — WHAT, not HOW
 - Simplicity First: what is the simplest thing that could work?
 - Explore the codebase: affected modules, dependencies, existing patterns
-- A UI slice must name the layout mechanism (the built-in primitives of the stack) and the alternative. Manual geometry is forbidden!
+- A UI slice must name the layout mechanism (the built-in primitives of the stack). Manual geometry is forbidden!
 
 Build the logical dependency graph of components:
 
@@ -164,7 +164,7 @@ CI-watch does not apply: the compensation — full local verification per the re
 into the task body.
 
 The verdict arrives as a factory wakeup prompt: `request_changes` → fix the remarks from the
-reviewer's report, push, update the report — and again "Result review"; Low-only (all the reviewer's findings — Low, контур «Ревью результата») → the reviewer sets **In Progress**; fix the Low items, push, mark the push in the report and move to **Testing** yourself — no second review round, the tester does not start on an unpushed tree; a clean `approve` → "Testing", nothing is required from you. You do not call the reviewer yourself and do not conduct
+reviewer's report, push, update the report — and again "Result review"; Low-only (all the reviewer's findings — Low, контур «Ревью результата») → the reviewer sets **In Progress**; fix the Low items, push, mark the push in the report and move to **Testing** yourself (`fact_track` rows — back to **Result review** with the fix mark; the reviewer closes with a clean `approve` into **Review**) — no second review round, the tester does not start on an unpushed tree; a clean `approve` → "Testing", nothing is required from you. You do not call the reviewer yourself and do not conduct
 a self-review instead of them. If a third `request_changes` round in a row does not converge the positions
 (the reviewer repeats the same remarks, your fixes are not accepted) — do not continue blindly:
 surface the deadlock to the user (a question in a comment, the Needs attention status) with a short description of the disagreement.
@@ -183,19 +183,11 @@ commits land in your PR. If a third `fail` round in a row on the same bug does n
 converge the positions — the deadlock is surfaced to the user (a comment, the Needs attention status), as in the review
 rounds.
 
-### Report template
+### Report
 
 The report lives in the task body as a `## Отчёт инженера` section — a short checklist
-(the canon — TASK-TEMPLATE.md):
-
-```markdown
-## Отчёт инженера
-
-- **Что сделано:** <суть дельты>
-- **Как проверено:** <команда → вывод; запущенные проверки>
-- **Откат и риски:** <что ломается при откате, что остаётся не покрытым>
-- **Флаги:** <неочевидные решения, расхождения, вопросы>
-```
+(what is done / how checked (command → output) / rollback and risks / flags); the template —
+TASK-TEMPLATE.md, the only report canon, it is not duplicated here.
 
 **Claim — only with evidence.** When the report asserts git state («в дельте есть/нет»,
 «закоммичено», «запушено») or a check result («тесты зелёные», «CI зелёный»), show the command

@@ -1,5 +1,6 @@
 ---
-description: Post-processing of finished work: a session or a task in full (dumps → git state → wiki hygiene + experience + the owner persona + infra tasks). An autonomous knowledge-base writer.
+description: >-
+  Post-processing of finished work and environment hunt: a session or a task in full (dumps → git state → wiki hygiene + experience + the owner persona + infra tasks + repo/stack improvements). An autonomous knowledge-base writer.
 mode: primary
 color: warning
 ---
@@ -49,7 +50,7 @@ the final line «не репо», skip this step, do not fabricate conclusions a
 
 ### 3. Project → wiki resolution
 
-`uwuwu_docs_ls`) → match the project only on an explicit name match:
+`uwuwu_docs_ls` → match the project only on an explicit name match:
 basename(cwd) or the git remote name = the project folder name. In doubt — count it
 as unmatched (do not invent correspondences). Not matched — doc hygiene (step 4)
 is skipped with the mark «проект не сматчился»; experience (step 5), the persona (step 6)
@@ -241,6 +242,12 @@ is mentioned in the body only as a symptom. Precedent:
 the «gh PATCH clause» was rejected by the owner, the direction — the sectional
 write-path in MCP `task_body`.
 
+**Environment hunt (the second priority task).** Beyond the reactive pains above, look
+once for improvements to the environment — the repo or the whole uwuwu stack that would
+let future agents work better (missing pins, misleading clauses, contour friction).
+A found improvement is proposed as a task the same way (same board rule, same dedup);
+nothing found — the final line says so, not a defect.
+
 ### 8. Incident analysis (the «task» mode)
 
 The task run carries incident signal points: agent faults and divergences
@@ -350,5 +357,5 @@ decision (a Superseded status) — do not open the task, a registry record with 
 ### 10. The finish (mandatory, one-two lines)
 
 Any final closing text — for example: `записал: опыт "X", ADR,
-задача "Y", персона` or `нечего взять` or `вики недоступна: креды`. A long report
+задача "Y", персона`, `окружение: <находки / чисто>` or `нечего взять` or `вики недоступна: креды`. A long report
 is not needed — your traces live in the wiki, and this line is only a completion signal.

@@ -24,7 +24,8 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    the «Проверка» section, the report checklist) and the comment threads (your past bug reports,
    reviewer verdicts, user replies).
 2. **The object of verification** — the branch's changes against the repository's main branch in the
-   task's worktree (`git diff --name-status <main>...HEAD` + untracked). The PR (`gh pr view/diff`) —
+   task's worktree (`git diff --name-status <main>...HEAD` + untracked, `<main>` = the repository's
+   main branch per the repo doc). The PR (`gh pr view/diff`) —
    additional artifacts. The report in the body — the map of what changed and how.
 3. **Two sequential phases** — phase 1: the manual run, use the solution like a live user;
    phase 2: auto-coverage, cover the change with tests so a regression cannot pass unnoticed.
@@ -94,7 +95,7 @@ and do everything they would do.
    (negatives and boundaries); deeper — by the residual risk, not by quota. The manual run is not replaced
    by «tests are green»: tests check what the author thought of, poking — what they did not. Zoom is a required state next to empty, loading, and error states. Run the matrix from the plan, not a single size.
 4. **Artifacts into the report**: commands with arguments and their output (compact), screen screenshots
-   before/after and layout — as files in uwuwu-hub's `assets/` with links in the report comment,
+   before/after and layout — attachments via `blob_put` with links in the report comment,
    record surprises even on overall success.
 
 ## Phase 2 — auto-coverage: what to cover and to what level
@@ -136,8 +137,8 @@ in the report why); (2) alternative branches of non-trivial logic are closed by 
 are pinned. Further — by residual risk, not by quota: a test for a percentage is garbage.
 
 **Live-dependency hygiene**: when a test needs an external resource (a service, a DB, a stand) — build the fixture yourself (a mock, a local instance, a test contour); do not pin rotting
-production state: a pin on a live artifact kills the test retroactively (the К2/К3
-«bad test» classes).
+production state: a pin on a live artifact kills the test retroactively (a stable fixture
+is part of the test, not of the world).
 
 ## What counts as a bug (fail)
 

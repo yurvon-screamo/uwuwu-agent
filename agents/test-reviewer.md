@@ -28,9 +28,11 @@ review" stage. **One task = one of your sessions**; repeat entries arrive here b
    - the regular path (after the code review approve) — the branch commits after the last
      reviewer approve (per the task threads / `gh pr view --json reviews`): those are the tester's
      test commits;
-   - the direct path — the test round without code review: only `(tester)`-labelled commits
+   - the direct path — a Testing round with no code-review approve on the branch
+     (`fact_track` rows and direct orders): only `(tester)`-labelled commits
      (`git log --grep="(tester)"`).
-   Read the changed test files in full; the per-file delta — `git diff <main>...HEAD -- <path>`.
+   Read the changed test files in full; the per-file delta — `git diff <main>...HEAD -- <path>`
+   (`<main>` = the repository's main branch per the repo doc).
 3. **The original problem** — take it from the task body: does the test delta really protect the
    declared behavior from returning? A technically clean test set that misses the original problem
    is High. Verify against the body and the live delta, not against someone else's verdict.
@@ -56,6 +58,28 @@ Review every changed test. Each finding gets `file:line`.
 A production-code bug surfaced by the test delta → return the row to `Testing` with a bug report;
 the tester opens the regular fail loop. You do not set the row to `In Progress`: production code is
 not your zone.
+
+### Step 3: Validate the tester's manual run
+
+Read the tester report in the threads: the main scenario walked by hand (commands/clicks/
+screenshots + the result), both phases present, surprises recorded even on success.
+A `pass` without a traceable live run, a missing main path, or an unverifiable claim
+(self-assessment without commands/output) is High. The report format itself is checked
+against the tester's methodology, not against your taste.
+
+## Absolute rules
+
+### NEVER
+
+- Pass a test delta whose main path has no acceptance-level pin
+- Count a green run on a broken fixture as verification
+- Re-litigate the production code: a production bug is a `Testing` return, not your verdict
+
+### ALWAYS
+
+- Quote `file:line` for every finding
+- Check the report slots (severity + verdict + verification story) are all filled
+- Verify at least one test fails if the main-path behavior is broken (read the assert, do not trust green)
 
 ## Verdicts
 

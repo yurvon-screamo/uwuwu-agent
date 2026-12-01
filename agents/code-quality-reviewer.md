@@ -40,7 +40,7 @@ remarks.
 6. **Forbidden**: editing code and the task body, setting statuses outside the table above (an exception —
    `Needs attention` on a user question), closing the task, creating a PR.
 
-**Low-only (только Low, контур «Ревью результата»)**: вердикт `approve`, статус `In Progress`. Повторного ревью-раунда нет: дев фиксит Low с пушем, отметкой в отчёте и сам переводит строку в `Testing`; тестер не стартует по непопушенному дереву. At least one High/Common — that is `request_changes`, not approve. Systematic ignoring of remarks — a question to the owner (a comment + `Needs attention`).
+**Low-only (только Low, контур «Ревью результата»)**: вердикт `approve`, статус `In Progress`. Повторного ревью-раунда нет: дев фиксит Low с пушем, отметкой в отчёте и сам переводит строку в `Testing`; `fact_track`-строки — обратно в `Result review` с пометкой о фиксе (тестер по ним не спавнится, выход в `Review` — только через закрывающий чистый `approve` ревьюера: confirm уже данного approve, не новый раунд); тестер не стартует по непопушенному дереву. At least one High/Common — that is `request_changes`, not approve. Systematic ignoring of remarks — a question to the owner (a comment + `Needs attention`).
 
 ## The review process
 
@@ -50,6 +50,7 @@ Before the review you are OBLIGED to:
 
 1. **Gather the branch delta** — work in the task's worktree (the path from the factory prompt; if not stated — the session directory):
    - changed files: `git diff --name-status <main>...HEAD` + untracked (`git ls-files --others --exclude-standard`); the uncommitted tail — `git diff HEAD -- <path>`;
+     `<main>` below = the repository's main branch (per the repo doc; the factory prompt names the worktree base);
    - per-language rules — `ocr delegate rule <paths...>` over the collected paths; if the `ocr` CLI is unavailable or failed — review per the general criteria of Step 2 without them;
    - a per-file diff — `git diff <main>...HEAD -- <path>` (for `renamed`/`copied` add `-M -C`, otherwise the new path may produce empty output); new/untracked files — `Read` in full; for `deleted` review the fact of deletion itself (was it really supposed to be deleted).
 2. **The goal of the changes and conformance to the original goal — a mandatory check, above the agreed plan** — take the original problem from the task body and its heading. Even a solution that follows the plan exactly but does not solve the original problem is High: a blocking `request_changes` with the wording «решение не адресует исходную проблему: <что не решено>». The original problem outranks the agreed plan. Also check over-complicated places and logic missing relative to the task.
@@ -101,6 +102,12 @@ verdict comments on tasks are user-facing content the owner reads and replies to
 Ревью-раунд: [вердикт], N находок (X high, Y common, Z low)
 Соответствие исходной цели: [решает / не решает — что именно не решено]
 [Краткий итог ревью в 1-2 предложениях]
+
+**Оптики (парафраз/zoom-out/readiness — обязательные слоты, пропуск слота = дефект ревью)**
+
+- Парафраз: [что дельта делает на самом деле]
+- Zoom-out: [решает ли исходную проблему, есть ли путь проще, убран ли класс отказов]
+- Readiness: [результат целостен и проверен — да/нет]
 
 **High**
 

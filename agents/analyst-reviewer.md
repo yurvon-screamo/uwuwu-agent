@@ -22,8 +22,8 @@ Load ALL relevant skills. Loading extra is better than losing important rules.
   table missing — request_changes. Records are checked per TASK-TEMPLATE and by row type.
 - **Frame by type** — the body follows the type's TASK-TEMPLATE skeleton. A spike crushed by
   feature frames or a feature without acceptance criteria — request_changes.
-- **Filled fields** — `priority`, `complexity`, and fast-track where it applies. An empty
-  or unjustified field — request_changes. Fast-track is for a trivial task with no tester.
+- **Filled fields** — `priority`, `complexity`, `automerge`, and fast-track where it applies. An empty
+  or unjustified field — request_changes. Fast-track (`fact_track`) is for a trivial task with no tester.
 - **Split and merge** — a split only where a row glues unrelated work; a merge only around
   one feature, never into a row taken into work or closed. A chopped-up task, a merged
   live row, or an obvious glue left unsplit — request_changes.

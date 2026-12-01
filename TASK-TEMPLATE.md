@@ -50,6 +50,7 @@ global IDs at transfer; IDs are not reused, withdrawn records remain. Bug/spike 
 docs/other/refactoring/legacy/qa/infrastructure — records only when the task carries a new or
 changed requirement. Direct/fast-track rows: the session formulates records from the owner's
 verbatim order (source = the order itself). A record without a source is invalid.
+Rows that left analytics before this rule go as is — a missing records table is not a defect.
 
 **Отчёт инженера** — the final H2 section: a short checklist — what is done, how it was checked
 (command → result), rollback and risks, flags. The template is below; no other report canon exists.
@@ -64,8 +65,7 @@ verbatim order (source = the order itself). A record without a source is invalid
 
 ## Template: the «Итог» section (the final header, all types)
 
-The body's first section at final stages, written by the developer and updated on their rounds
-(review fixes, test fails). A digest for whoever opened the task: it points to details, not repeats them.
+A digest for whoever opened the task: it points to details, not repeats them.
 
 ```markdown
 ## Итог
