@@ -72,7 +72,7 @@ async fn tools_list(mcp: &axum::Router, token: &str) -> (axum::http::StatusCode,
 async fn oauth_token_reaches_tools_list() {
     let (router, gate, _, _dir) = stand().await;
     let issued = full_token(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
-    let mcp = mcp_app(gate);
+    let mcp = mcp_app(Some(gate));
     let (status, body) = tools_list(&mcp, &issued.access).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("\"tools\""), "{body}");
@@ -84,7 +84,7 @@ async fn registration_without_scope_yields_working_token() {
     // (заполнение в файловом put_client: иначе «мёртвая» регистрация).
     let (router, gate, _, _dir) = stand().await;
     let issued = full_token(&router, "http://127.0.0.1:8099/cb", None).await;
-    let mcp = mcp_app(gate);
+    let mcp = mcp_app(Some(gate));
     let (status, body) = tools_list(&mcp, &issued.access).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
@@ -92,7 +92,7 @@ async fn registration_without_scope_yields_working_token() {
 #[tokio::test]
 async fn mcp_without_token_challenges_with_metadata() {
     let (_router, gate, _, _dir) = stand().await;
-    let mcp = mcp_app(gate);
+    let mcp = mcp_app(Some(gate));
     let (status, headers, _) = post(
         &mcp,
         "/mcp",
@@ -128,7 +128,6 @@ async fn custom_scope_token_gets_403_insufficient_scope() {
         .put_client(client)
         .await
         .expect("seed custom client");
-    // DCR с таким scope потолок бы отказал — идём мимо регистрации.
     let issued = authorize_and_token(
         &router,
         "custom-scope-client",
@@ -136,7 +135,7 @@ async fn custom_scope_token_gets_403_insufficient_scope() {
         Some("other"),
     )
     .await;
-    let mcp = mcp_app(gate);
+    let mcp = mcp_app(Some(gate));
     let (status, headers, _) = post(
         &mcp,
         "/mcp",
@@ -253,7 +252,7 @@ async fn refresh_rotates_and_reuse_fails() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-fn mcp_app(gate: std::sync::Arc<super::OauthGate>) -> axum::Router {
+fn mcp_app(gate: Option<std::sync::Arc<super::OauthGate>>) -> axum::Router {
     use crate::api::test_support::{blob_usecase, tool_hub, StubCronState, StubWiki};
     let (tools, _) = tool_hub(
         std::sync::Arc::new(StubWiki),
@@ -263,16 +262,67 @@ fn mcp_app(gate: std::sync::Arc<super::OauthGate>) -> axum::Router {
     let state = std::sync::Arc::new(crate::api::McpState {
         bearer: std::sync::Arc::new("test-bearer".to_string()),
         tools,
-        oauth: Some(gate),
+        oauth: gate,
     });
     crate::api::mcp_router(state)
 }
 
+/// Регрессия High круга 2: без секции [oauth] запрос без верного
+/// bearer — прежний 401 без challenge, как до задачи.
+#[tokio::test]
+async fn oauth_disabled_still_requires_bearer() {
+    let mcp = mcp_app(None);
+    for token in ["", "Bearer wrong"] {
+        let mut headers = vec![("content-type", "application/json".to_string())];
+        if !token.is_empty() {
+            headers.push(("authorization", token.to_string()));
+        }
+        let (status, headers, bytes) = post(
+            &mcp,
+            "/mcp",
+            headers,
+            axum::body::Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "токен: {token:?}");
+        assert!(
+            headers.get("www-authenticate").is_none(),
+            "без OAuth нет challenge"
+        );
+        assert!(String::from_utf8_lossy(&bytes).contains("unauthorized"));
+    }
+}
+
+/// Анонимный /authorize: логин → возврат на исходный URL → consent.
+#[tokio::test]
+async fn anonymous_authorize_returns_after_login() {
+    let (router, _, _, _dir) = stand().await;
+    let client_id = register(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
+    let (verifier, challenge) = super::support::pkce_pair();
+    let _ = verifier;
+    let target = format!(
+        "/authorize?response_type=code&client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A8099%2Fcb&code_challenge={challenge}&code_challenge_method=S256&resource=http%3A%2F%2F127.0.0.1%3A8099%2Fmcp&scope=mcp%3Atools"
+    );
+    let (status, headers, _) = get(&router, &target, vec![]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "аноним → логин");
+    let login_url = headers
+        .get(axum::http::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        login_url.starts_with("/oauth/login?next=/authorize%3F"),
+        "{login_url}"
+    );
+    assert!(
+        !login_url.contains("authorize3F"),
+        "hex без % (баг percent_encode): {login_url}"
+    );
+}
 /// Регрессия UC-2/NFT-1: статичный bearer проходит при включённом OAuth.
 #[tokio::test]
 async fn static_bearer_still_works_with_oauth_on() {
     let (_router, gate, _, _dir) = stand().await;
-    let mcp = mcp_app(gate);
+    let mcp = mcp_app(Some(gate));
     let (status, _, bytes) = post(
         &mcp,
         "/mcp",
@@ -295,7 +345,7 @@ async fn static_bearer_still_works_with_oauth_on() {
 #[tokio::test]
 async fn foreign_bearer_is_unauthorized_with_challenge() {
     let (_router, gate, _, _dir) = stand().await;
-    let mcp = mcp_app(gate);
+    let mcp = mcp_app(Some(gate));
     let (status, headers, _) = post(
         &mcp,
         "/mcp",
@@ -389,10 +439,11 @@ async fn authorize_with_wrong_resource_is_rejected() {
         .get(axum::http::header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    assert!(location.contains("error="), "{location}");
+    assert!(location.contains("invalid_target"), "{location}");
 }
 
-/// Неверный verifier — invalid_grant, код сгорает.
+/// Неверный verifier — invalid_grant; код при этом НЕ сгорает:
+/// библиотека сверяет verifier до изъятия, опечатка не убивает флоу.
 #[tokio::test]
 async fn token_with_wrong_verifier_is_invalid_grant() {
     let (router, _, _, _dir) = stand().await;
@@ -414,6 +465,53 @@ async fn token_with_wrong_verifier_is_invalid_grant() {
     );
     let tok: serde_json::Value = json(&bytes);
     assert_eq!(tok["error"], "invalid_grant");
+    // Повтор того же кода с верным verifier — успех: код не сгорел.
+    let (status, _) = super::support::exchange_code(
+        &router,
+        &g.code,
+        &client_id,
+        "http://127.0.0.1:8099/cb",
+        &g.verifier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "код жив после неверной попытки");
+    // Третий обмен того же кода — код одноразовый.
+    let (status, bytes) = super::support::exchange_code(
+        &router,
+        &g.code,
+        &client_id,
+        "http://127.0.0.1:8099/cb",
+        &g.verifier,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "повтор кода");
+    let tok: serde_json::Value = json(&bytes);
+    assert_eq!(tok["error"], "invalid_grant");
+}
+
+/// Выметенный свипом клиент получает отказ в /authorize, а не код:
+/// проверка идёт по поведению адаптера, а не по счётчику капа.
+#[tokio::test]
+async fn swept_client_is_rejected_at_authorize() {
+    let (router, _, clock, _dir) = stand().await;
+    let client_id = register(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
+    // 31 день без активности + любая запись запускает свип.
+    clock.advance_ms(31 * 24 * 60 * 60 * 1000);
+    let _ = register(&router, "http://127.0.0.1:8099/cb2", Some("mcp:tools")).await;
+    // Тот же логин-флоу, но клиент выметен из файла и из памяти.
+    let cookies = super::support::login_cookies(&router).await;
+    let (authz, _verifier) =
+        super::support::authorize_url(&client_id, "http://127.0.0.1:8099/cb", Some("mcp:tools"));
+    let (status, headers, _) = get(&router, &authz, vec![("cookie", cookies)]).await;
+    assert!(
+        status.is_client_error(),
+        "неизвестный клиент — отказ, а не код: {status:?}"
+    );
+    let location = headers
+        .get(axum::http::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(!location.contains("code="), "{location}");
 }
 
 /// Deny на согласии → access_denied клиенту (302 на его redirect_uri).
@@ -445,9 +543,9 @@ async fn consent_deny_yields_access_denied() {
     assert!(location.contains("access_denied"), "{location}");
 }
 
-/// Чужой CSRF и повторное использование формы — 403 в обоих случаях.
+/// Чужой CSRF-токен — 403, форма не съедается молча.
 #[tokio::test]
-async fn consent_csrf_mismatch_and_reuse_are_rejected() {
+async fn consent_csrf_mismatch_is_rejected() {
     let (router, _, _, _dir) = stand().await;
     let client_id = register(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
     let (cookies, _csrf, authz) = super::support::login_consent_page(
@@ -460,9 +558,14 @@ async fn consent_csrf_mismatch_and_reuse_are_rejected() {
     let (status, _, _) =
         super::support::post_consent(&router, &cookies, "wrong", &authz, "allow").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "чужой csrf");
-    // Повтор формы grant-потока невозможен: one-shot съедается первым
-    // consent. Здесь — вторая отправка той же формы: снова 403.
-    let (cookies2, csrf2, authz2) = super::support::login_consent_page(
+}
+
+/// Повторная отправка той же формы — 403: one-shot уже съеден.
+#[tokio::test]
+async fn consent_form_reuse_is_rejected() {
+    let (router, _, _, _dir) = stand().await;
+    let client_id = register(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
+    let (cookies, csrf, authz) = super::support::login_consent_page(
         &router,
         &client_id,
         "http://127.0.0.1:8099/cb",
@@ -470,10 +573,10 @@ async fn consent_csrf_mismatch_and_reuse_are_rejected() {
     )
     .await;
     let (status, _, _) =
-        super::support::post_consent(&router, &cookies2, &csrf2, &authz2, "allow").await;
+        super::support::post_consent(&router, &cookies, &csrf, &authz, "allow").await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let (status, _, _) =
-        super::support::post_consent(&router, &cookies2, &csrf2, &authz2, "allow").await;
+        super::support::post_consent(&router, &cookies, &csrf, &authz, "allow").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "повтор формы");
 }
 

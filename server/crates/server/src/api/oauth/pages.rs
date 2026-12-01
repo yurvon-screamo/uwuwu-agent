@@ -62,11 +62,15 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-/// `return_to` — только origin-relative: абсолютный URL здесь —
-/// open redirect на репутации authorization server.
+/// `return_to` — только origin-relative путь без управляющих символов:
+/// WHATWG вырезает TAB/CR/LF из URL, превращая `/TAB/evil.example`
+/// в `//evil.example` — проверку обходит любой байт < 0x20 и 0x7F.
 pub fn valid_return_to(path: &str) -> bool {
     let bytes = path.as_bytes();
     if bytes.first() != Some(&b'/') {
+        return false;
+    }
+    if bytes.iter().any(|b| *b < 0x20 || *b == 0x7f) {
         return false;
     }
     let sep = |b: Option<&u8>| matches!(b, Some(b'/') | Some(b'\\'));
@@ -157,6 +161,18 @@ mod tests {
         assert!(!valid_return_to("//evil.example/"));
         assert!(!valid_return_to("/\\evil.example/"));
         assert!(!valid_return_to(""));
+        // WHATWG вырезает TAB/CR/LF: такие пути вели бы на чужой хост.
+        assert!(!valid_return_to("/\t/evil.example"));
+        assert!(!valid_return_to("/\n/evil.example"));
+        assert!(!valid_return_to("/\r/evil.example"));
+        assert!(!valid_return_to("/\u{7f}/evil.example"));
+    }
+
+    #[test]
+    fn decode_keeps_utf8() {
+        let form = parse_form("password=%D0%BF%D0%B0%D1%80%D0%BE%D0%BB%D1%8C&next=%2F");
+        assert_eq!(form.get("password").map(String::as_str), Some("пароль"));
+        assert_eq!(form.get("next").map(String::as_str), Some("/"));
     }
 
     #[test]

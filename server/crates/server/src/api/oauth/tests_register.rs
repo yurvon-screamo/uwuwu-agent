@@ -154,7 +154,9 @@ async fn dead_paths_answer_404() {
     let (router, _, _, _dir) = stand().await;
     for (method_get, uri) in [
         (false, "/introspect"),
+        (true, "/introspect"),
         (false, "/device_authorization"),
+        (true, "/device_authorization"),
         (true, "/device"),
         (false, "/device"),
     ] {
@@ -164,5 +166,29 @@ async fn dead_paths_answer_404() {
             post(&router, uri, vec![], axum::body::Body::empty()).await
         };
         assert_eq!(status, axum::http::StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn lookalike_redirect_is_denied_on_the_wire() {
+    let (router, _, _, _dir) = stand().await;
+    for uri in [
+        "http://127.0.0.1.evil.example/cb",
+        "http://127.0.0.1@evil.example/cb",
+        "http://[::1].evil.example/cb",
+    ] {
+        let body = serde_json::json!({
+            "redirect_uris": [uri],
+            "grant_types": ["authorization_code"],
+            "token_endpoint_auth_method": "none",
+        });
+        let (status, _, _) = post(
+            &router,
+            "/register",
+            vec![("content-type", "application/json".to_string())],
+            axum::body::Body::from(body.to_string()),
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::UNAUTHORIZED, "{uri}");
     }
 }

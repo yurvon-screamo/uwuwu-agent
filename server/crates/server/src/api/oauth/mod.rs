@@ -37,8 +37,8 @@ use policy::AllowlistPolicy;
 use sessions::Sessions;
 use std::sync::Arc;
 
-/// Страницы публичного контура без логина тоже лимитируются
-/// (иначе неаутентифицированный рост nonce-карты, High круга 1).
+/// Страницы публичного контура тоже лимитируются — иначе
+/// неаутентифицированный GET-нагон раздувает nonce-карту.
 pub const PAGE_LIMIT: u32 = 120;
 pub const PAGE_WINDOW_MIN: u64 = 15;
 

@@ -2,12 +2,9 @@
 
 use super::super::pages::{login_page, parse_form, valid_return_to};
 use super::helpers::{client_ip, cookie, set_cookie};
-use super::{NONCE_COOKIE, SESSION_COOKIE};
+use super::NONCE_COOKIE;
+use super::SESSION_COOKIE;
 use std::sync::Arc;
-
-fn empty_extensions() -> axum::http::Extensions {
-    axum::http::Extensions::default()
-}
 
 pub async fn login_form(
     axum::extract::State(state): axum::extract::State<Arc<super::HostState>>,
@@ -15,15 +12,7 @@ pub async fn login_form(
     uri: axum::http::Uri,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
-    let ip = client_ip(&headers, &empty_extensions());
-    if let Err(retry) = state.page_limiter.check(&ip) {
-        return (
-            axum::http::StatusCode::TOO_MANY_REQUESTS,
-            [(axum::http::header::RETRY_AFTER, retry.to_string())],
-            "rate limited",
-        )
-            .into_response();
-    }
+    // Лимитер — слоем на роутере (middleware): здесь только форма.
     let next = parse_form(uri.query().unwrap_or(""))
         .remove("next")
         .filter(|n| valid_return_to(n))

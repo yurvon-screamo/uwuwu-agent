@@ -60,8 +60,20 @@ pub fn save_clients(path: &Path, file: &ClientFile) -> Result<(), oauth_as::Stor
         std::fs::create_dir_all(dir).map_err(|e| StorageError::new(format!("oauth mkdir: {e}")))?;
     }
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, &raw).map_err(|e| StorageError::new(format!("oauth write tmp: {e}")))?;
+    let mut f = std::fs::File::create(&tmp)
+        .map_err(|e| StorageError::new(format!("oauth write tmp: {e}")))?;
+    use std::io::Write;
+    f.write_all(&raw)
+        .map_err(|e| StorageError::new(format!("oauth write tmp: {e}")))?;
+    f.sync_all()
+        .map_err(|e| StorageError::new(format!("oauth sync tmp: {e}")))?;
+    drop(f);
     std::fs::rename(&tmp, path).map_err(|e| StorageError::new(format!("oauth rename: {e}")))?;
+    if let Some(dir) = path.parent() {
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
     Ok(())
 }
 

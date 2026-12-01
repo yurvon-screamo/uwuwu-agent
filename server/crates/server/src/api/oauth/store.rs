@@ -20,6 +20,13 @@ pub struct FileClientStore {
     write_lock: tokio::sync::Mutex<()>,
 }
 
+/// Ошибка стора на живом процессе — в журнал громко: файл один на всех
+/// регистрантов, тихий 500 прятал бы порчу носителя.
+fn logged(e: StorageError) -> StorageError {
+    tracing::error!(event = "oauth.store_failed", error = %e);
+    e
+}
+
 impl FileClientStore {
     pub fn new(
         path: PathBuf,
@@ -37,11 +44,6 @@ impl FileClientStore {
             clock,
             write_lock: tokio::sync::Mutex::new(()),
         }
-    }
-
-    /// Пустой DCR-scope заполняется конфигом (иначе «мёртвая» регистрация).
-    fn fill_empty_scopes(&self, client: &mut Client) {
-        super::file::fill_empty_scopes(client, &self.scope_fill);
     }
 
     /// Стартовая загрузка: файл → память, затем свип.
@@ -62,7 +64,8 @@ impl FileClientStore {
         }
     }
 
-    /// Метка «авторизована» — первая успешная выдача кода в consent-пути.
+    /// Метка «авторизована»: ставится согласием (Allow) до выдачи кода —
+    /// первое наблюдаемое использование регистрации; код/токен ещё впереди.
     pub async fn mark_authorized(&self, client_id: &ClientId) {
         let _guard = self.write_lock.lock().await;
         let mut file = match read_clients(&self.path) {
@@ -72,12 +75,21 @@ impl FileClientStore {
                 return;
             }
         };
-        if let Some(row) = file.clients.get_mut(client_id.as_str()) {
-            row.authorized = true;
-            row.updated_ms = self.clock.now_ms();
-            if let Err(e) = save_clients(&self.path, &file) {
-                tracing::warn!(event = "oauth.mark_failed", error = %e, "метка не сохранена");
-            }
+        if file.clients.get_mut(client_id.as_str()).is_none() {
+            tracing::debug!(
+                event = "oauth.mark_unknown",
+                "метка для неизвестного клиента"
+            );
+            return;
+        }
+        let row = file
+            .clients
+            .get_mut(client_id.as_str())
+            .expect("row present");
+        row.authorized = true;
+        row.updated_ms = self.clock.now_ms();
+        if let Err(e) = save_clients(&self.path, &file) {
+            tracing::warn!(event = "oauth.mark_failed", error = %e, "метка не сохранена");
         }
     }
 }
@@ -99,9 +111,9 @@ impl Storage for FileClientStore {
     async fn put_client(&self, client: Client) -> Result<(), StorageError> {
         let _guard = self.write_lock.lock().await;
         let mut filled = client;
-        self.fill_empty_scopes(&mut filled);
-        self.sweep_locked().await?;
-        let mut file = read_clients(&self.path)?;
+        super::file::fill_empty_scopes(&mut filled, &self.scope_fill);
+        self.sweep_locked().await.map_err(logged)?;
+        let mut file = read_clients(&self.path).map_err(logged)?;
         // Кап — только новые записи: обновление существующей не должно
         // отказывать рабочей регистрации из-за чужого переподключения.
         if !file.clients.contains_key(filled.client_id.as_str()) && file.clients.len() >= self.cap {
@@ -132,7 +144,7 @@ impl Storage for FileClientStore {
     ) -> Result<bool, StorageError> {
         let _guard = self.write_lock.lock().await;
         let mut filled = updated;
-        self.fill_empty_scopes(&mut filled);
+        super::file::fill_empty_scopes(&mut filled, &self.scope_fill);
         if !self
             .inner
             .compare_and_swap_client(expected, filled.clone())
@@ -140,7 +152,7 @@ impl Storage for FileClientStore {
         {
             return Ok(false);
         }
-        let mut file = read_clients(&self.path)?;
+        let mut file = read_clients(&self.path).map_err(logged)?;
         if let Some(row) = file.clients.get_mut(filled.client_id.as_str()) {
             row.client = filled;
             row.updated_ms = self.clock.now_ms();
@@ -156,7 +168,7 @@ impl Storage for FileClientStore {
     ) -> Result<bool, StorageError> {
         let _guard = self.write_lock.lock().await;
         let existed = self.inner.delete_client(client_id, window).await?;
-        let mut file = read_clients(&self.path)?;
+        let mut file = read_clients(&self.path).map_err(logged)?;
         if file.clients.remove(client_id.as_str()).is_some() {
             save_clients(&self.path, &file)?;
         }
@@ -170,15 +182,15 @@ impl FileClientStore {
     async fn sweep_locked(&self) -> Result<(), StorageError> {
         let now = self.clock.now_ms();
         let mut file = read_clients(&self.path)?;
-        let mut swept = Vec::new();
+        let mut swept_ids = Vec::new();
         file.clients.retain(|id, row| {
             let stale = !row.authorized && now.saturating_sub(row.updated_ms) > self.ttl_ms;
             if stale {
-                swept.push(id.clone());
+                swept_ids.push(id.clone());
             }
             !stale
         });
-        if swept.is_empty() {
+        if swept_ids.is_empty() {
             return Ok(());
         }
         save_clients(&self.path, &file)?;
@@ -186,9 +198,18 @@ impl FileClientStore {
             recorded_at: std::time::UNIX_EPOCH + std::time::Duration::from_millis(now),
             until: std::time::UNIX_EPOCH + std::time::Duration::from_millis(now),
         };
-        for id in swept {
-            let _ = self.inner.delete_client(&ClientId::new(id), window()).await;
+        let mut swept = 0usize;
+        for id in swept_ids {
+            if self
+                .inner
+                .delete_client(&ClientId::new(&id), window())
+                .await
+                .unwrap_or(false)
+            {
+                swept += 1;
+            }
         }
+        tracing::debug!(event = "oauth.sweep", swept, "выметено из памяти и файла");
         Ok(())
     }
 }

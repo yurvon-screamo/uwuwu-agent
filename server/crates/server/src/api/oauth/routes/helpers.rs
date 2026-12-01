@@ -48,6 +48,7 @@ pub fn percent_encode(s: &str) -> String {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/') {
             out.push(b as char);
         } else {
+            out.push('%');
             out.push_str(&format!("{b:02X}"));
         }
     }
