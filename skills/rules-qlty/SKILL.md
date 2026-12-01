@@ -45,3 +45,28 @@ Find code smells such as duplication and complexity.
 Checking structure of N files in the output.
 - If N=0 → do NOT trust «No issues»; in that case use the native toolchain as the primary linter
 - If N>0 → qlty is valid, trust it.
+
+## Delta vs baseline (the check line of the report)
+
+The Lint row of the engineer report is one of these forms — a bare «qlty clean»
+is forbidden (it masks the repo's baseline debt):
+
+- `qlty: delta clean (upstream <main>)` — qlty reports «No issues» on the delta;
+- `qlty: delta n/a — no changed paths against upstream, baseline N` — docs-only /
+  pure-deletion PR / synchronized branch;
+- `qlty: delta P findings, baseline N` — P = findings on the PR lines (upstream mode
+  shows only new ones); all are fixed before the PR.
+
+Invocations:
+
+- **delta**: `qlty check --no-fix --no-progress --upstream <main>` — a native line-level
+  delta: qlty detects the changed paths against upstream itself and reports findings only
+  in added/changed lines of the PR (pre-existing debt of a touched file is not shown).
+  A moved line counts as new: a line caught in the diff (even a moved old one) is checked
+  as new — «touched it — clean it».
+- **baseline**: `qlty check --all`, the counter — the «N issues» line; N is a snapshot at
+  report time. The reviewer verifies by the delta run, not by N.
+
+Reading gotcha: the diagnostic «No modified files for checks were found on your branch»
+in tracked checkouts is printed next to a real --upstream run and does not mean «nothing
+to check» — only --upstream controls the scope.

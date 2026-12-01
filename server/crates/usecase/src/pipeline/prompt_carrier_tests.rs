@@ -66,10 +66,10 @@ fn analyst_def_pins_clauses_migrated_from_rust_prompts() {
             "into **Review Analys**",
             "duplicate/garbage →",
             "a real blocker →",
-            "a fork outside FT/NFT →",
+            "a fork the owner must decide →",
             "You do not implement the task",
             "do not write into the project's Design Spec",
-            "You do not create tasks",
+            "**Split only real glue**",
         ],
     );
 }
@@ -81,11 +81,11 @@ fn analyst_reviewer_def_pins_clauses_migrated_from_rust_prompts() {
         &reviewer,
         "analyst-reviewer",
         &[
-            "**Sourcing (the main optic, ADR-102):**",
-            "Invented = request_changes.",
-            "**Form/dedup:**",
-            "**Proportionality:**",
-            "**Readiness:**",
+            "**Sources of requirements**",
+            "An invented requirement",
+            "**Frame by type**",
+            "**Filled fields**",
+            "**Title**",
             "`task_get` — the reworked body; verify against the request's sources",
             "Verdicts: approve",
             "into **Todo**",
@@ -208,7 +208,7 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
         (
             "developer",
             &[
-                "A UI slice must name the layout mechanism (the built-in primitives of the stack) and the alternative. Manual geometry needs a reason and a ceiling: the conditions that trigger a switch to the primitives.",
+                "A UI slice must name the layout mechanism (the built-in primitives of the stack). Manual geometry is forbidden!",
                 "When you fix a named root cause, grep the whole repository for that mechanism. Put unhandled occurrences into the report with a reason.",
                 "A UI change that alters layout needs a matrix of width in points × DPR. For a webview, check the fresh build, not only the headless rig.",
             ],
@@ -217,7 +217,7 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
             "plan-reviewer",
             &[
                 "Scope growth from a point fix to a rewrite without the owner's verbatim sanction is High. A `fact_track` row with a structural rewrite goes to the owner as a question before approval.",
-                "A UI plan with manual geometry and no comparison against the stack's built-in primitives is High (the class “violations of the project's architecture”).",
+                "A UI plan with manual geometry is High (the class “violations of the project's architecture”).",
             ],
         ),
         (
@@ -250,6 +250,6 @@ fn fact_track_scope_growth_clause_is_present_in_agents_md() {
     assert_clauses(
         &canon,
         "AGENTS.md",
-        &["Скоп `fact_track`-строки вырос до перекладки → агент останавливается на Needs attention с вопросом о переводе в Design."],
+        &["The scope of a `fact_track` row grown into a rework stops at Needs attention with a question about moving to Design."],
     );
 }
