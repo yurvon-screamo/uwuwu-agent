@@ -135,17 +135,16 @@ fn developer_def_maps_both_stage_markers_to_phases() {
 }
 
 /// uwuwu#1828: клауза заземления числовых замеров в чек-листе плана —
-/// удаление или переформулировка должна сделать пин красным.
+/// удаление или переформулировка должна сделать пин красным. Пин держит
+/// клаузу целиком (одно непрерывное предложение — все смысловые части:
+/// скоуп триггера, среда против прода, цена правила, право на пересчёт).
 #[test]
 fn developer_def_pins_numeric_grounding_clause() {
     let developer = agent_doc("developer");
     assert_clauses(
         &developer,
         "developer",
-        &[
-            "environment state checked against production",
-            "full affected-case list derived from the data",
-        ],
+        &["a numeric measurement a plan's premise or an acceptance criterion stands on names its environment state checked against production, and a rule the plan introduces names its full affected-case list derived from the data — missing either, the reviewer may demand a recount"],
     );
 }
 
