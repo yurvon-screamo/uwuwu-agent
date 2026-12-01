@@ -30,6 +30,9 @@
 //!     классе lost: GET 200 (probe Alive), list скрывает, prompt/
 //!     switch_agent → 404 — lost-resurrection-ветка (юнит-класс T2
 //!     живьём); включается ПОСЛЕ успешного спавна.
+//!   POST /api/session/{id}/compaction {"ms": age} — незавершённая
+//!     компакция (#1857): running-сообщение свежайшим в хвосте
+//!     (сталл-гейт компакции); {"ms": 0} — маркер снят.
 //!
 //! Env: MOCK_MODE (деф. plain), MOCK_PORT (8099 — дефолт standalone-ручного
 //!      запуска; скрипты стенда порт подбирают/передают явно, #1304),
@@ -87,6 +90,10 @@ struct MockSession {
     /// opencode 2.3.2 — POST /session/:id/shell → 204, в ленте type shell
     /// со stdout; user-сообщений и assistant-поворота нет, токены 0.
     shell_messages: Vec<(u64, String, String)>,
+    /// Незавершённая компакция (#1857, контроль-ручка e2e): created_ms
+    /// running-компакции — свежайшее сообщение хвоста (сталл-гейт
+    /// компакции видит маркер). None — компакции нет.
+    compaction_ms: Option<u64>,
 }
 
 #[derive(Default)]
@@ -413,6 +420,18 @@ async fn main() {
             }),
         )
         .route(
+            // Компакция-ручка #1857 (динамическая): {"ms": age} — running-
+            // компакция возраста age становится свежайшим сообщением хвоста
+            // (сталл-гейт компакции видит маркер); {"ms": 0} — снята.
+            "/api/session/{id}/compaction",
+            post({
+                let store = store.clone();
+                move |Path(id): Path<String>, Json(body): Json<Value>| {
+                    set_compaction_marker(store, id, body)
+                }
+            }),
+        )
+        .route(
             "/api/session/{id}/interrupt",
             post({
                 let store = store.clone();
@@ -702,6 +721,7 @@ async fn create_session(
         reply: None,
         turn_ms: None,
         shell_messages: Vec::new(),
+        compaction_ms: None,
     };
     tracing::info!(event = "mock.session_created", id = %id,
         agent = %session.agent, title = %session.title, "POST /session");
@@ -904,6 +924,29 @@ async fn age_session(store: Arc<Store>, id: String, body: Value) -> Resp {
             (
                 StatusCode::OK,
                 Json(json!({ "data": { "id": id, "updated": updated } })),
+            )
+        }
+        None => (StatusCode::NOT_FOUND, Json(json!({ "status": "404" }))),
+    }
+}
+
+/// Незавершённая компакция (#1857, контроль-ручка e2e): {"ms": age} —
+/// running-компакция возраста age становится свежайшим сообщением хвоста
+/// (сталл-гейт компакции видит маркер); {"ms": 0} — маркер снят
+/// (компакция завершилась). created = now - age: возраст растёт реальным
+/// временем, как у живого журнала.
+async fn set_compaction_marker(store: Arc<Store>, id: String, body: Value) -> Resp {
+    let ms = body["ms"].as_u64().unwrap_or(0);
+    let marker = (ms > 0).then(|| now_ms().saturating_sub(ms));
+    let mut sessions = store.sessions.lock().expect("store");
+    match sessions.get_mut(&id) {
+        Some(s) => {
+            s.compaction_ms = marker;
+            tracing::info!(event = "mock.compaction_marker", %id, ms,
+                marker_set = marker.is_some(), "POST /session/{id}/compaction");
+            (
+                StatusCode::OK,
+                Json(json!({ "data": { "id": id, "compaction": marker } })),
             )
         }
         None => (StatusCode::NOT_FOUND, Json(json!({ "status": "404" }))),
@@ -1341,6 +1384,21 @@ async fn message_tail(store: Arc<Store>, id: String) -> Resp {
                     })
                 })
                 .collect();
+            // Незавершённая компакция (#1857): свежайшее сообщение хвоста
+            // (desc — первым) — running-компакция; форма — живая схема
+            // исполнителя 2.4.3 (Session.Message.Compaction.Running)
+            if let Some(created_ms) = s.compaction_ms {
+                tail.insert(
+                    0,
+                    json!({
+                        "id": "msg_comp_running",
+                        "type": "compaction",
+                        "status": "running",
+                        "reason": "manual",
+                        "time": { "created": created_ms },
+                    }),
+                );
+            }
             let msg = if let Some((created_ms, text)) = &s.reply {
                 json!({
                     "type": "assistant",
