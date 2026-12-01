@@ -2189,3 +2189,58 @@ fn docs_descriptors_declare_slug_guard_degradation() {
         );
     }
 }
+
+/// Парность вердикта (#1837): verdict без status в одном вызове — громкий
+/// отказ (прецедент owner_answer); один вызов = переход + вердикт.
+#[tokio::test]
+async fn task_edit_verdict_without_status_is_loudly_rejected() {
+    let tools = hub();
+    let err = call(
+        &tools,
+        "task_edit",
+        json!({ "number": 1, "verdict": "approve" }),
+    )
+    .await
+    .expect_err("отказ");
+    assert_eq!(
+        err,
+        "verdict requires a status in the same edit — one call = transition + verdict"
+    );
+}
+
+/// Фиксированный набор значений (#1837): неизвестное значение — громкий
+/// отказ с перечнем, агент по нему исправляет вызов.
+#[tokio::test]
+async fn task_edit_unknown_verdict_value_is_loudly_rejected() {
+    let tools = hub();
+    let err = call(
+        &tools,
+        "task_edit",
+        json!({ "number": 1, "status": "Testing", "verdict": "hold" }),
+    )
+    .await
+    .expect_err("отказ");
+    assert_eq!(
+        err,
+        "unknown verdict «hold» — fixed set: approve | request_changes"
+    );
+}
+
+/// Канал вердикта в контракте тула (#1837): дескриптор task_edit несёт
+/// ключ verdict с фиксированным набором и правилом парности.
+#[tokio::test]
+async fn task_edit_descriptor_carries_verdict_key() {
+    let desc = super::tools::tool_descriptors();
+    let edit = desc
+        .as_array()
+        .expect("дескрипторы — массив")
+        .iter()
+        .find(|t| t["name"] == "task_edit")
+        .expect("task_edit в дескрипторах");
+    let verdict = edit["inputSchema"]["properties"]["verdict"]["description"]
+        .as_str()
+        .expect("verdict description");
+    assert!(verdict.contains("approve"), "набор в описании тула: {verdict}");
+    assert!(verdict.contains("request_changes"), "набор в описании тула: {verdict}");
+    assert!(verdict.contains("requires status"), "парность в описании тула: {verdict}");
+}

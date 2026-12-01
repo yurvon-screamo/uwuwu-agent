@@ -14296,3 +14296,179 @@ fn candidate_queue_only_filter_keeps_single_row() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].3.number(), 8);
 }
+
+#[tokio::test]
+async fn low_only_approve_edit_tick_chain_does_not_count() {
+    // Цепочка edit → state → тик (#1837): Low-only approve одним вызовом
+    // (status + verdict) откладывает вердикт в state; тик на переходе
+    // ReviewResult → InProgress сбрасывает счётчик вместо инкремента.
+    let state = Arc::new(MemState(Mutex::default()));
+    let writer = crate::tasks::write::TaskWriteUseCase {
+        board: board_with_rows(vec![task(42, Status::ReviewResult)]),
+        fields: Arc::new(FakeFields),
+        boards: vec![("uwuwu".into(), "B".into())],
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+    };
+    use crate::tasks::write::TaskWriter;
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((42, Status::ReviewResult));
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(uwuwu_domain::ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("ReviewResult → In Progress с verdict: approve легален");
+    assert_eq!(
+        state.review_verdict("B", 42),
+        Some(uwuwu_domain::ReviewVerdict::Approve),
+        "write-path отложил approve"
+    );
+    let (u, _, _, _) = usecase_with_state(
+        vec![task(42, Status::InProgress)],
+        PrState::Missing,
+        state.clone(),
+    );
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 42),
+        0,
+        "Low-only approve — зелёный вердикт, счётчик не двигается"
+    );
+    assert_eq!(
+        state.review_verdict("B", 42),
+        None,
+        "тик потребил и стёр отложенный вердикт"
+    );
+}
+
+#[tokio::test]
+async fn request_changes_edit_tick_chain_counts() {
+    // Контроль: request_changes по тому же каналу — инкремент, калибровка
+    // капа не меняется.
+    let state = Arc::new(MemState(Mutex::default()));
+    let writer = crate::tasks::write::TaskWriteUseCase {
+        board: board_with_rows(vec![task(42, Status::ReviewResult)]),
+        fields: Arc::new(FakeFields),
+        boards: vec![("uwuwu".into(), "B".into())],
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+    };
+    use crate::tasks::write::TaskWriter;
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((42, Status::ReviewResult));
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(uwuwu_domain::ReviewVerdict::RequestChanges),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("request_changes-переход легален");
+    let (u, _, _, _) = usecase_with_state(
+        vec![task(42, Status::InProgress)],
+        PrState::Missing,
+        state.clone(),
+    );
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 42),
+        1,
+        "request_changes — счёт как раньше"
+    );
+}
+
+#[tokio::test]
+async fn invisible_turnaround_between_ticks_clears_stale_approve() {
+    // Окно A→B→A (#1837): approve → In Progress и возврат в Result review
+    // между тиками. Возврат идёт статусной записью без вердикта —
+    // write-path стирает approve до потребления; следующий request_changes
+    // по каналу считается как раньше (stale-approve не маскирует счёт).
+    let state = Arc::new(MemState(Mutex::default()));
+    let writer = crate::tasks::write::TaskWriteUseCase {
+        board: board_with_rows(vec![task(42, Status::ReviewResult)]),
+        fields: Arc::new(FakeFields),
+        boards: vec![("uwuwu".into(), "B".into())],
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+    };
+    use crate::tasks::write::TaskWriter;
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((42, Status::ReviewResult));
+    // A → B: Low-only approve с вердиктом
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(uwuwu_domain::ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    // B → A: дев сдал работу — возврат без вердикта стирает approve
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::ReviewResult),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        state.review_verdict("B", 42),
+        None,
+        "невидимый тику оборот стёр approve на стороне записи"
+    );
+    // A → B: настоящий request_changes — счёт не потерян
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(uwuwu_domain::ReviewVerdict::RequestChanges),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (u, _, _, _) = usecase_with_state(
+        vec![task(42, Status::InProgress)],
+        PrState::Missing,
+        state.clone(),
+    );
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 42),
+        1,
+        "stale approve не маскирует счёт: request_changes посчитан"
+    );
+}

@@ -12,7 +12,7 @@ use crate::ports::{
 use crate::tasks::write::{TaskPatch, TaskWriteUseCase, TaskWriter};
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
-use uwuwu_domain::{BranchName, Slot, Status, Task, TaskFields, UtcMinute};
+use uwuwu_domain::{BranchName, ReviewVerdict, Slot, Status, Task, TaskFields, UtcMinute};
 
 /// Фейк с расщеплённой правдой: снапшот (read_board) против носителя
 /// (row_status/set_status) — воспроизведение составного бага #1235.
@@ -1108,4 +1108,129 @@ async fn fact_track_cache_edge_spends_no_fresh_read() {
         Status::UserReview,
     )
     .await;
+}
+
+/// Фикстура вердикт-тестов (#1837): строка в Result review, state с
+/// журналом вердикта — write-path пишет и стирает отложенный вердикт.
+fn verdict_fixture() -> (Arc<StaleBoard>, Arc<NopState>, TaskWriteUseCase) {
+    let board = Arc::new(StaleBoard {
+        snapshot: vec![StaleBoard::task(11, Status::ReviewResult)],
+        carrier: vec![StaleBoard::task(11, Status::ReviewResult)],
+        cached: vec![StaleBoard::task(11, Status::ReviewResult)],
+        writes: Mutex::new(vec![]),
+        fresh_reads: Mutex::new(0),
+        fresh_err: false,
+    });
+    let state = Arc::new(NopState::default());
+    let writer = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FilledFields),
+        boards: vec![("uwuwu".into(), "B".into())],
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+    };
+    (board, state, writer)
+}
+
+async fn edit_verdict_status(
+    writer: &TaskWriteUseCase,
+    status: Option<Status>,
+    verdict: Option<ReviewVerdict>,
+) -> UsecaseResult<()> {
+    writer
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status,
+                verdict,
+                ..Default::default()
+            },
+        )
+        .await
+        .map(|_| ())
+}
+
+#[tokio::test]
+async fn status_edit_with_verdict_parks_it_in_state() {
+    // #1837: один вызов = переход + вердикт; write-path откладывает
+    // вердикт сразу после успешной записи статуса.
+    let (board, state, writer) = verdict_fixture();
+    edit_verdict_status(
+        &writer,
+        Some(Status::InProgress),
+        Some(ReviewVerdict::Approve),
+    )
+    .await
+    .expect("ReviewResult → In Progress легален");
+    assert_eq!(board.writes(), vec![(11, Status::InProgress)]);
+    assert_eq!(
+        state.0.lock().unwrap().clone(),
+        Some(ReviewVerdict::Approve),
+        "вербикт отложен в state вместе со статусной записью"
+    );
+}
+
+#[tokio::test]
+async fn status_edit_without_verdict_clears_the_pending_one() {
+    // Инвариант (#1837): отложенный вердикт всегда описывает последнюю
+    // статусную запись — возврат без вердикта (дев сдал работу, владелец
+    // забрал строку) стирает approve до потребления тиком.
+    let (board, state, writer) = verdict_fixture();
+    edit_verdict_status(
+        &writer,
+        Some(Status::InProgress),
+        Some(ReviewVerdict::Approve),
+    )
+    .await
+    .expect("approve-переход легален");
+    edit_verdict_status(&writer, Some(Status::ReviewResult), None)
+        .await
+        .expect("дев сдал работу — возврат в Result review");
+    assert_eq!(board.writes(), vec![(11, Status::InProgress), (11, Status::ReviewResult)]);
+    assert_eq!(
+        state.0.lock().unwrap().clone(),
+        None,
+        "статусная запись без вердикта стирает отложенный approve"
+    );
+}
+
+#[tokio::test]
+async fn fresh_verdict_overwrites_the_stale_one() {
+    let (_, state, writer) = verdict_fixture();
+    edit_verdict_status(
+        &writer,
+        Some(Status::InProgress),
+        Some(ReviewVerdict::RequestChanges),
+    )
+    .await
+    .expect("request_changes-переход легален");
+    edit_verdict_status(&writer, Some(Status::InProgress), Some(ReviewVerdict::Approve))
+        .await
+        .expect("Low-only approve легален");
+    assert_eq!(
+        state.0.lock().unwrap().clone(),
+        Some(ReviewVerdict::Approve),
+        "перезапись: отложенный вердикт — от последней статусной записи"
+    );
+}
+
+#[tokio::test]
+async fn non_status_edit_leaves_the_pending_verdict() {
+    let (_, state, writer) = verdict_fixture();
+    edit_verdict_status(
+        &writer,
+        Some(Status::InProgress),
+        Some(ReviewVerdict::Approve),
+    )
+    .await
+    .expect("approve-переход легален");
+    edit_verdict_status(&writer, None, None)
+        .await
+        .expect("правка без статуса (branch/pr/priority) легальна");
+    assert_eq!(
+        state.0.lock().unwrap().clone(),
+        Some(ReviewVerdict::Approve),
+        "статусной записи не было — инвариант не трогает вердикт"
+    );
 }

@@ -38,6 +38,9 @@
 #   фаза 17 (#1619): вопрос из Design → Needs attention; ответ владельца
 #     через агента (аргумент owner_answer) возвращает строку в Design без
 #     ручного флипа; без ответа и с пробелами — громкий отказ гейта.
+#   фаза 18 (#1837): вердикт-канал счётчика раундов — Low-only approve
+#     (status+verdict) не двигает счётчик, request_changes — инкремент,
+#     stale-вердикт стирается статусной записью без вердикта.
 #
 # Запуск: server/ops/stand/e2e.sh   (из каталога server; cargo build сам)
 # Выход: 0 — ок; 1 — провал с диагнозом. Логи/state/config — mktemp-рандир
@@ -1589,4 +1592,88 @@ SRV_PID=""; MOCK_PID=""
 sleep 1
 say "фаза 17 ок: NA → Design с owner_answer без ручного флипа; без ответа и с пробелами — отказ"
 
-say "ИТОГ: E2E зелёный (observe-чистота + полный цикл с ре-энтри и семейство-непрерывностью сессий #1237 + мульти-экзекьютор + гард #1163 + self-эхо в прод-геометрии #1237 + слепой hold #1263 + преемпшен CUP #1259 + давка-волна #1412 + клин #1293 + дример #1306 + phantom-квитанции #1331 + lost-сессия #1288: десинк-парковка + lost-resurrection + env-gc #1431 + судья #1364 + мастер-сессии и компакт #1607 + ответ владельца из NA #1619); логи: $RUN_DIR"
+# фаза 18 (#1837): счётчик раундов различает вердикт. Канал — структурированный
+# ключ verdict на task_edit: Low-only approve на счётной паре сбрасывает серию
+# (парковки нет), request_changes — инкремент; статусная запись без вердикта
+# стирает отложенный вердикт (окно A→B→A закрыто на стороне записи).
+# Наблюдаемое — review_rounds/review_verdicts в state-файле после тика.
+state_int() { # $1 — state-файл, $2 — python-выражение над корнем json
+  python3 -c "import json; d=json.load(open('$1')); print($2)" 2>/dev/null || echo EXPR_ERR
+}
+wait_new_tick() { # $1 — лог сервера: ждём tick.completed новее счётчика
+  local before after i
+  before=$(grep -c '"event":"tick.completed"' "$1" 2>/dev/null || true)
+  for i in $(seq 1 12); do
+    sleep 5
+    after=$(grep -c '"event":"tick.completed"' "$1" 2>/dev/null || true)
+    [ "$after" -gt "$before" ] && return 0
+  done
+  return 1
+}
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+sleep 1
+rm -f "$STATE"
+LOG_SRV_1837="$RUN_DIR/server-1837.log"
+MOCK_MODE=plain MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
+  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 \
+  "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
+MOCK_PID=$!
+sleep 1
+UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+  UWUWU_SERVER_MODE=live \
+  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_MOCK_SEED="2064:Result review" \
+  RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_1837" 2>&1 &
+SRV_PID=$!
+sleep 5
+mcp task_get '{"number":2064}' | grep -q '"isError":false' \
+  || fail "сид 2064 не прочитан (фаза 18)"
+wait_new_tick "$LOG_SRV_1837" || fail "первый тик не пришёл (фаза 18)"
+NEG_PAIR=$(mcp task_edit '{"number":2064,"project":"uwuwu","verdict":"approve"}')
+printf '%s' "$NEG_PAIR" | grep -q '"isError":true' \
+  || fail "verdict без status принят (фаза 18)"
+NEG_SET=$(mcp task_edit '{"number":2064,"project":"uwuwu","status":"In Progress","verdict":"hold"}')
+printf '%s' "$NEG_SET" | grep -q '"isError":true' \
+  || fail "неизвестное значение verdict принято (фаза 18)"
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"In Progress","verdict":"approve"}' | grep -q '"isError":false' \
+  || fail "переход с verdict: approve отклонён (фаза 18)"
+[ "$(state_int "$STATE" "len(d.get('review_verdicts', {}))")" = "1" ] \
+  || fail "вердикт не отложен в state (фаза 18)"
+wait_new_tick "$LOG_SRV_1837" || fail "тик после approve не пришёл (фаза 18)"
+[ "$(state_int "$STATE" "sum(d.get('review_rounds', {}).values())")" = "0" ] \
+  || fail "approve посчитан в счётчик — ложный кап воспроизвёлся (фаза 18)"
+[ "$(state_int "$STATE" "len(d.get('review_verdicts', {}))")" = "0" ] \
+  || fail "тик не потребил отложенный вердикт (фаза 18)"
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"Result review"}' | grep -q '"isError":false' \
+  || fail "возврат дева в Result review отклонён (фаза 18)"
+wait_new_tick "$LOG_SRV_1837" || fail "тик после возврата не пришёл (фаза 18)"
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"In Progress","verdict":"request_changes"}' | grep -q '"isError":false' \
+  || fail "request_changes-переход отклонён (фаза 18)"
+wait_new_tick "$LOG_SRV_1837" || fail "тик после request_changes не пришёл (фаза 18)"
+[ "$(state_int "$STATE" "sum(d.get('review_rounds', {}).values())")" = "1" ] \
+  || fail "request_changes не посчитан — калибровка капа сломана (фаза 18)"
+# окно A→B→A: stale approve стирается статусной записью без вердикта —
+# следующий ход без вердикта (владелец/фабрика) считается как раньше
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"Result review","verdict":"approve"}' | grep -q '"isError":false' \
+  || fail "approve-вердикт на возврате отклонён (фаза 18)"
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"In Progress"}' | grep -q '"isError":false' \
+  || fail "ход без вердикта отклонён (фаза 18)"
+[ "$(state_int "$STATE" "len(d.get('review_verdicts', {}))")" = "0" ] \
+  || fail "статусная запись без вердикта не стёрла stale approve (фаза 18)"
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"Result review"}' | grep -q '"isError":false' \
+  || fail "второй возврат дева отклонён (фаза 18)"
+wait_new_tick "$LOG_SRV_1837" || fail "тик после второго возврата не пришёл (фаза 18)"
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"In Progress"}' | grep -q '"isError":false' \
+  || fail "ход владельца без вердикта отклонён (фаза 18)"
+wait_new_tick "$LOG_SRV_1837" || fail "тик после хода владельца не пришёл (фаза 18)"
+[ "$(state_int "$STATE" "sum(d.get('review_rounds', {}).values())")" = "2" ] \
+  || fail "stale approve маскировал счёт: ожидался раунд 2 (фаза 18)"
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+sleep 1
+say "фаза 18 ок: approve не двигает счётчик, request_changes — инкремент, stale-вердикт стирается записью без вердикта"
+
+say "ИТОГ: E2E зелёный (observe-чистота + полный цикл с ре-энтри и семейство-непрерывностью сессий #1237 + мульти-экзекьютор + гард #1163 + self-эхо в прод-геометрии #1237 + слепой hold #1263 + преемпшен CUP #1259 + давка-волна #1412 + клин #1293 + дример #1306 + phantom-квитанции #1331 + lost-сессия #1288: десинк-парковка + lost-resurrection + env-gc #1431 + судья #1364 + мастер-сессии и компакт #1607 + ответ владельца из NA #1619 + вердикт-канал счётчика #1837); логи: $RUN_DIR"
