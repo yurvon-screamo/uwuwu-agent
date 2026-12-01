@@ -1038,7 +1038,7 @@ impl TickUseCase {
                         // на ретраях тика, пока висят required-чеки);
                         // факт мержа добирает следующий probe (Merged)
                         tracing::info!(
-                            event = "automerge.merged",
+                            event = "automerge.accepted",
                             number = task.number(),
                             "Automerge: мерж принят форжем (мерж или нативное расписание Gitea) — строка остаётся в Review"
                         );

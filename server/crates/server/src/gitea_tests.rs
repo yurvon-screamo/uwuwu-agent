@@ -58,7 +58,7 @@ fn classifies_pr_body() {
             mergeable: true,
             ci_green: true
         },
-        "#447: репо без PR-CI — зелёный"
+        "#1848 (решение 3): required-чеки держит форж — фабрика CI не читает, зелёный"
     );
     assert_eq!(
         classify_pr(&json!({ "state": "open", "mergeable": false })),
@@ -136,8 +136,9 @@ fn remerge_of_scheduled_pr_is_success_not_bounce() {
 
 #[test]
 fn empty_method_not_allowed_is_error_not_success() {
-    // #1848: PUT на Gitea /merge не зарегистрирован (GET/POST/DELETE) и
-    // отвечает ПУСТЫМ 405 — это отказ, не успех; пин против возврата глагола
+    // Пустое тело при 405 — отказ (подпись чужого метода на /merge Gitea;
+    // в классе уже покрыт classifies_merge_responses). НЕ пин глагола:
+    // на PUT-мутации остаётся зелёным — глагол держит merge_uses_post_verb.
     assert!(classify_merge(405, "").is_err());
 }
 
@@ -238,6 +239,9 @@ async fn live_probe_real_gitea_pr_is_not_missing() {
     );
     println!("live probe PR #74 вердикт: {state:?}");
     if let PrState::Open { ci_green, .. } = &state {
-        assert!(ci_green, "#447: репо без PR-CI — зелёный");
+        assert!(
+            ci_green,
+            "#1848 (решение 3): форж гейтит сам, фабрика CI не читает"
+        );
     }
 }
