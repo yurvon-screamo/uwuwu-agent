@@ -201,8 +201,6 @@ pub async fn full_token(router: &axum::Router, redirect_uri: &str, scope: Option
 
 /// Только DCR: возвращает client_id.
 pub async fn register(router: &axum::Router, redirect_uri: &str, scope: Option<&str>) -> String {
-    let (verifier, challenge) = pkce_pair();
-    let resource = "http://127.0.0.1:8099/mcp";
     // 1. DCR.
     let mut reg = serde_json::json!({
         "redirect_uris": [redirect_uri],
