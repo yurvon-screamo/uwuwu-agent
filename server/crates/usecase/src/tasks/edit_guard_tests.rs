@@ -271,8 +271,10 @@ impl Clock for FixedClock {
     }
 }
 
-/// edit() state/clock не касается — мёртвые заглушки под конструкцию.
-struct NopState;
+/// edit() пишет и стирает отложенный вердикт (#1837) — state фиксирует
+/// запись вердикта; прочее — мёртвые заглушки под конструкцию.
+#[derive(Default)]
+struct NopState(Mutex<Option<uwuwu_domain::ReviewVerdict>>);
 
 impl TickStateStore for NopState {
     fn last_comment_id(&self, _: &str, _: u64) -> Option<String> {
@@ -377,6 +379,14 @@ impl TickStateStore for NopState {
 
     fn set_review_rounds(&self, _: &str, _: u64, _: u32) {}
 
+    fn review_verdict(&self, _: &str, _: u64) -> Option<uwuwu_domain::ReviewVerdict> {
+        *self.0.lock().unwrap()
+    }
+
+    fn set_review_verdict(&self, _: &str, _: u64, verdict: Option<uwuwu_domain::ReviewVerdict>) {
+        *self.0.lock().unwrap() = verdict;
+    }
+
     fn own_comment(&self, _: &str) -> bool {
         false
     }
@@ -445,7 +455,7 @@ fn writer_with(board: Arc<StaleBoard>, fields: Arc<dyn IssueFieldStore>) -> Task
         fields,
         boards: vec![("uwuwu".into(), "B".into())],
         clock: Arc::new(FixedClock),
-        state: Arc::new(NopState),
+        state: Arc::new(NopState::default()),
     }
 }
 

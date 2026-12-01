@@ -649,6 +649,8 @@ struct MemStateInner {
     loops: Vec<(u64, Slot, Status, u32)>,
     /// (number, rounds) — цикл-гвард ревью-контура (#1311)
     review_rounds: Vec<(u64, u32)>,
+    /// (number, verdict) — отложенный вердикт статусной записи (#1837)
+    review_verdicts: Vec<(u64, Option<uwuwu_domain::ReviewVerdict>)>,
     /// (number, status, rounds) — цикл-гвард аналитики (#1135)
     analys_loops: Vec<(u64, Status, u32)>,
     /// (number, status, repeats) — цикл-гвард ревью-контура
@@ -950,6 +952,24 @@ impl TickStateStore for MemState {
             e.1 = rounds;
         } else {
             g.review_rounds.push((n, rounds));
+        }
+    }
+    fn review_verdict(&self, _b: &str, n: u64) -> Option<uwuwu_domain::ReviewVerdict> {
+        self.0
+            .lock()
+            .unwrap()
+            .review_verdicts
+            .iter()
+            .rev()
+            .find(|(num, _)| *num == n)
+            .and_then(|(_, v)| *v)
+    }
+    fn set_review_verdict(&self, _b: &str, n: u64, verdict: Option<uwuwu_domain::ReviewVerdict>) {
+        let mut g = self.0.lock().unwrap();
+        if let Some(e) = g.review_verdicts.iter_mut().find(|(num, _)| *num == n) {
+            e.1 = verdict;
+        } else {
+            g.review_verdicts.push((n, verdict));
         }
     }
     fn own_comment(&self, id: &str) -> bool {

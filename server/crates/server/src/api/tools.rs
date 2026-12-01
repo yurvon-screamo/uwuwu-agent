@@ -253,7 +253,8 @@ pub fn tool_descriptors() -> Value {
                 "title": string("new title"),
                 "type": string(&(type_enum_list() + "; empty — leave untouched")),
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
-                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage (fix the reply in the body/thread first). Ignored with a note when the row is not in Needs attention")
+                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage (fix the reply in the body/thread first). Ignored with a note when the row was not in Needs attention"),
+                "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; the round cap counts only request_changes")
             }))
         ),
         tool(
@@ -901,6 +902,26 @@ impl ToolHub {
         if owner_answer.is_some() && status.is_none() {
             return Err("owner_answer requires a status transition out of Needs attention".into());
         }
+        // Парность вердикта (#1837): вердикт описывает переход — легален
+        // только в одном вызове со status, иначе громкий отказ (прецедент
+        // owner_answer). Значение — из фиксированного набора.
+        let verdict = match args.get("verdict").and_then(|v| v.as_str()) {
+            None => None,
+            Some(raw) => match uwuwu_domain::ReviewVerdict::parse(raw) {
+                Some(v) if status.is_some() => Some(v),
+                Some(_) => {
+                    return Err(
+                        "verdict requires a status in the same edit — one call = transition + verdict"
+                            .into(),
+                    )
+                }
+                None => {
+                    return Err(format!(
+                        "unknown verdict «{raw}» — fixed set: approve | request_changes"
+                    ))
+                }
+            },
+        };
         let patch = uwuwu_usecase::TaskPatch {
             status: status.map(|s| uwuwu_usecase::parse_status(&s)),
             kind,
@@ -911,6 +932,7 @@ impl ToolHub {
             title: str_arg(args, "title"),
             automerge: args.get("automerge").and_then(|v| v.as_bool()),
             owner_answer,
+            verdict,
         };
         if patch.is_empty() {
             return Err("empty patch: set at least one field".into());

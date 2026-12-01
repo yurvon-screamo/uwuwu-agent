@@ -164,6 +164,10 @@ impl TickStateStore for NoopState {
         0
     }
     fn set_review_rounds(&self, _b: &str, _n: u64, _r: u32) {}
+    fn review_verdict(&self, _b: &str, _n: u64) -> Option<uwuwu_domain::ReviewVerdict> {
+        None
+    }
+    fn set_review_verdict(&self, _b: &str, _n: u64, _v: Option<uwuwu_domain::ReviewVerdict>) {}
     fn own_comment(&self, _id: &str) -> bool {
         false
     }

@@ -109,6 +109,11 @@ struct StateFile {
     /// сбрасывают.
     #[serde(default)]
     review_rounds: BTreeMap<String, u32>,
+    /// «board:number» → вердикт последней статусной записи (#1837):
+    /// ключ значения тула («approve»/«request_changes»), читается через
+    /// ReviewVerdict::parse — мусорное значение читается как None.
+    #[serde(default)]
+    review_verdicts: BTreeMap<String, String>,
     /// «board:number» → (статус цикла, кругов) — цикл-гвард аналитики (#1135).
     #[serde(default)]
     analys_loops: BTreeMap<String, (String, u32)>,
@@ -337,6 +342,13 @@ impl JsonStateStore {
                 let cut = guard.review_rounds.len() - 5000;
                 for k in keys.into_iter().take(cut) {
                     guard.review_rounds.remove(&k);
+                }
+            }
+            if guard.review_verdicts.len() > 5000 {
+                let keys: Vec<String> = guard.review_verdicts.keys().cloned().collect();
+                let cut = guard.review_verdicts.len() - 5000;
+                for k in keys.into_iter().take(cut) {
+                    guard.review_verdicts.remove(&k);
                 }
             }
             // legacy-ключи триажа (эпоха до #1135) — вечный мёртвый груз
@@ -777,6 +789,38 @@ impl TickStateStore for JsonStateStore {
             .expect("state lock")
             .review_rounds
             .insert(key, rounds);
+    }
+
+    fn review_verdict(&self, board: &str, number: u64) -> Option<uwuwu_domain::ReviewVerdict> {
+        let key = Self::key(board, number);
+        self.state
+            .lock()
+            .expect("state lock")
+            .review_verdicts
+            .get(&key)
+            .and_then(|raw| uwuwu_domain::ReviewVerdict::parse(raw))
+    }
+
+    fn set_review_verdict(
+        &self,
+        board: &str,
+        number: u64,
+        verdict: Option<uwuwu_domain::ReviewVerdict>,
+    ) {
+        let key = Self::key(board, number);
+        let mut guard = self.state.lock().expect("state lock");
+        match verdict {
+            Some(v) => {
+                let raw = match v {
+                    uwuwu_domain::ReviewVerdict::Approve => "approve",
+                    uwuwu_domain::ReviewVerdict::RequestChanges => "request_changes",
+                };
+                guard.review_verdicts.insert(key, raw.to_string());
+            }
+            None => {
+                guard.review_verdicts.remove(&key);
+            }
+        }
     }
 
     fn own_comment(&self, id: &str) -> bool {

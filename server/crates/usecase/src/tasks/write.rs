@@ -10,7 +10,7 @@ use crate::ports::{
 use crate::tasks::md_section;
 use async_trait::async_trait;
 use std::sync::Arc;
-use uwuwu_domain::{Slot, Status, Task, TaskType};
+use uwuwu_domain::{ReviewVerdict, Slot, Status, Task, TaskType};
 
 /// Параметры создания задачи (канон create: Analys + дефолты, #1135).
 #[derive(Debug, Clone, Default)]
@@ -215,6 +215,10 @@ pub struct TaskPatch {
     /// Дословный ответ владельца (#1619): разрешает возврат из Needs
     /// attention в стадию-источник. Сам по себе не мутация.
     pub owner_answer: Option<String>,
+    /// Структурированный вердикт ревьювера на статусном переходе (#1837):
+    /// легален только парой со status (presentation отказывает громко);
+    /// write-path применяет инвариант отложенного вердикта.
+    pub verdict: Option<ReviewVerdict>,
 }
 
 impl TaskPatch {
@@ -232,6 +236,7 @@ impl TaskPatch {
                 automerge: None,
                 kind: None,
                 owner_answer: None,
+                verdict: None,
             }
         )
     }
@@ -477,6 +482,11 @@ impl TaskWriter for TaskWriteUseCase {
                 "Гард канона пропустил переход"
             );
             status_delivery = Some(self.board.set_status(&board, number, status).await?);
+            // Инвариант отложенного вердикта (#1837): статусная запись
+            // с вердиктом записывает/перезаписывает его, без вердикта —
+            // стирает; отложенный вердикт всегда описывает последнюю
+            // статусную запись строки.
+            self.state.set_review_verdict(&board, number, patch.verdict);
         }
         if let Some(title) = &patch.title {
             if rows
