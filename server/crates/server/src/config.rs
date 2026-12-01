@@ -1365,12 +1365,12 @@ env_root = "/tmp/env"
     /// uwuwu#1726: бесконтактная проверка носителей — каждый коммитнутый
     /// конфиг грузится и проходит обязательные секции. Без утверждений о
     /// значениях: правка любого числа в TOML не ломает этот тест.
-    /// Список носителей и корень — единые, в config_timeouts_tests
+    /// Список носителей и корень — единые, в committed_configs_tests
     /// (ревью круг 2: один источник знания о наборе носителей).
     #[test]
     fn committed_configs_load_with_required_sections() {
-        let root = crate::config_timeouts_tests::committed_configs_root();
-        for rel in crate::config_timeouts_tests::COMMITTED_CONFIG_RELS {
+        let root = crate::committed_configs_tests::committed_configs_root();
+        for rel in crate::committed_configs_tests::COMMITTED_CONFIG_RELS {
             let path = root.join(rel);
             Config::load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         }

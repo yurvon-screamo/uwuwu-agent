@@ -8,9 +8,9 @@ mod api;
 mod bots;
 mod clean_journal;
 mod clock;
-mod config;
 #[cfg(test)]
-mod config_timeouts_tests;
+mod committed_configs_tests;
+mod config;
 mod diag;
 #[cfg(test)]
 mod direct_tick_tests;
