@@ -32,10 +32,12 @@ pub(crate) fn parse_gitea_pr_url(url: &str) -> Option<(String, String, String, u
     Some((host.to_string(), owner, repo, number))
 }
 
-/// Тело GET /repos/{o}/{r}/pulls/{n} → вердикт (без CI-гейта: конвенция
-/// «репо без PR-CI» #447 — ci_green=true). merged → Merged; closed →
-/// Closed; mergeable отсутствует или null (инстанс ещё считает) →
-/// Pending — симметрия GitHub #1232.
+/// Тело GET /repos/{o}/{r}/pulls/{n} → вердикт. ci_green=true — не
+/// «репо без PR-CI» (после срез 1 #1848 у foilcap PR-CI есть), а решение
+/// 3 владельца (#1848): required-чеки держит сам форж — branch protection
+/// плюс нативный авто-мерж; фабрика CI не читает и не ждёт (поллинг
+/// запрещён). merged → Merged; closed → Closed; mergeable отсутствует
+/// или null (инстанс ещё считает) → Pending — симметрия GitHub #1232.
 pub(crate) fn classify_pr(body: &Value) -> PrState {
     if body["merged"].as_bool() == Some(true) {
         return PrState::Merged;
@@ -52,8 +54,40 @@ pub(crate) fn classify_pr(body: &Value) -> PrState {
     }
 }
 
-/// Ответ PUT /repos/{o}/{r}/pulls/{n}/merge: Ok — мерж принят; Err —
-/// сообщение для bounce («мерж не прошёл: …»). 2xx — успех.
+/// Тело POST /repos/{o}/{r}/pulls/{n}/merge (#1848): нативный авто-мерж
+/// Gitea вместо немедленного мерджа — форж сам держит PR до зелёных
+/// required-чеков (поллинг-машинерия в фабрике запрещена владельцем).
+/// Расписание ставится и при красных/висящих чеках (Gitea
+/// MergeCheckTypeAuto пропускает not-ready), а резолвится сразу, когда
+/// required-чеков ещё нет (branch protection не применён) — поведение
+/// до срезов #1848 не меняется.
+pub(crate) fn merge_body() -> Value {
+    json!({ "Do": "merge", "merge_when_checks_succeed": true })
+}
+
+/// Глагол и URL вызова мержа как данные — единственный пин глагола:
+/// у Gitea на /merge зарегистрированы GET/POST/DELETE (m.Combo в
+/// routers/api/v1/api.go), PUT отвечает ПУСТЫМ 405, и классификатором
+/// такой отказ не отличим от легального — возврат к PUT тестами
+/// classify_merge не ловится (#1848, Common-пин ревью).
+pub(crate) fn merge_request_parts(
+    host: &str,
+    owner: &str,
+    repo: &str,
+    number: u64,
+) -> (reqwest::Method, String) {
+    (
+        reqwest::Method::POST,
+        format!("https://{host}/api/v1/repos/{owner}/{repo}/pulls/{number}/merge"),
+    )
+}
+
+/// Ответ POST /repos/{o}/{r}/pulls/{n}/merge: Ok — мерж принят; Err —
+/// сообщение для bounce («мерж не прошёл: …»). 2xx — успех; 201 —
+/// поставлено расписание авто-мержа (Gitea ScheduleAutoMerge). 409
+/// «already scheduled to auto merge» — повторный вызов мержа тиком на
+/// уже запланированном PR: желаемое состояние уже стоит, это успех,
+/// а не bounce (#1848).
 pub(crate) fn classify_merge(status: u16, body: &str) -> Result<(), String> {
     if (200..300).contains(&status) {
         return Ok(());
@@ -62,6 +96,9 @@ pub(crate) fn classify_merge(status: u16, body: &str) -> Result<(), String> {
         .ok()
         .and_then(|v| v["message"].as_str().map(str::to_string))
         .unwrap_or_else(|| body.chars().take(120).collect());
+    if status == 409 && detail.contains("already scheduled to auto merge") {
+        return Ok(());
+    }
     Err(if detail.is_empty() {
         format!("HTTP {status}")
     } else {
@@ -239,14 +276,13 @@ impl PrGateway for GiteaPrGateway {
                 "merge #{number}: Gitea-инстанс {host} без токена"
             )));
         };
+        let (method, url) = merge_request_parts(&host, &owner, &repo, number);
         let resp = self
             .http
-            .put(format!(
-                "https://{host}/api/v1/repos/{owner}/{repo}/pulls/{number}/merge"
-            ))
+            .request(method, url)
             .bearer_auth(token)
             .header("Accept", "application/json")
-            .json(&json!({ "Do": "merge" }))
+            .json(&merge_body())
             .send()
             .await
             .map_err(|e| UsecaseError::Pr(format!("merge transport: {e}")))?;

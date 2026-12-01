@@ -2389,7 +2389,7 @@ async fn automerge_merged_is_noop_row_stays_review() {
     // резолв совпадает с живой ячейкой — переписывания нет (ревью Low #1519)
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/3".into());
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 0, "no-op не считается мержем");
+    assert_eq!(out.automerge_accepted, 0, "no-op не считается мержем");
     assert_eq!(out.automerge_bounced, 0, "no-op — не bounce");
     assert_eq!(prs.merges.lock().unwrap().len(), 0, "merge-API не зовётся");
     let log = board.log.lock().unwrap();
@@ -2415,7 +2415,7 @@ async fn automerge_merged_via_branch_is_noop_and_fills_cell() {
     let (u, board, _, prs) = usecase(vec![t], PrState::Merged);
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/99".into());
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 0);
+    assert_eq!(out.automerge_accepted, 0);
     assert_eq!(
         out.automerge_bounced, 0,
         "смерженный руками PR — не bounce «PR not found»"
@@ -2448,7 +2448,7 @@ async fn automerge_merged_cell_fill_failure_warns_without_bounce() {
         .set_pr_fails
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 0);
+    assert_eq!(out.automerge_accepted, 0);
     assert_eq!(
         out.automerge_bounced, 0,
         "отказ записи на Merged — не bounce: строка ждёт владельца"
@@ -2482,7 +2482,7 @@ async fn automerge_green_open_without_url_bounces_defensively() {
     );
     // url: None — вердикт Open без конкретного PR
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 0);
+    assert_eq!(out.automerge_accepted, 0);
     assert_eq!(out.automerge_bounced, 1, "без цели вердикта мержа нет");
     assert!(prs.merges.lock().unwrap().is_empty());
     let log = board.log.lock().unwrap();
@@ -2522,7 +2522,7 @@ async fn automerge_merge_failure_bounces_with_counter() {
     );
     prs.merge_fails.store(true, Ordering::Relaxed);
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 0, "неудавшийся мерж не считается");
+    assert_eq!(out.automerge_accepted, 0, "неудавшийся мерж не считается");
     assert_eq!(
         out.automerge_bounced, 1,
         "merge fail — семантический bounce"
@@ -2578,7 +2578,7 @@ async fn automerge_green_merges_row_stays_review() {
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/5".into());
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(prs.merges.lock().unwrap().len(), 1);
-    assert_eq!(out.automerged, 1);
+    assert_eq!(out.automerge_accepted, 1);
     assert_eq!(out.automerge_bounced, 0, "мерж — не bounce");
     let log = board.log.lock().unwrap();
     assert!(
@@ -2610,7 +2610,7 @@ async fn automerge_fills_empty_pr_cell_from_probe_before_merge() {
     );
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/77".into());
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 1, "мерж состоялся");
+    assert_eq!(out.automerge_accepted, 1, "мерж состоялся");
     assert_eq!(out.automerge_bounced, 0, "дозаполнение — не bounce");
     assert_eq!(
         prs.merges.lock().unwrap().as_slice(),
@@ -2644,7 +2644,7 @@ async fn automerge_repairs_stale_pr_cell_from_probe() {
     );
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/99".into());
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 1);
+    assert_eq!(out.automerge_accepted, 1);
     assert_eq!(
         prs.merges.lock().unwrap().as_slice(),
         ["https://github.com/a/c/pull/99"],
@@ -2679,7 +2679,7 @@ async fn automerge_cell_fill_failure_bounces_without_merge() {
         .set_pr_fails
         .store(true, std::sync::atomic::Ordering::Relaxed); // мок-отказ записи canonical PR-ячейки
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 0, "мержа без ячейки нет");
+    assert_eq!(out.automerge_accepted, 0, "мержа без ячейки нет");
     assert_eq!(out.automerge_bounced, 1, "отказ дозаполнения — bounce");
     assert!(
         prs.merges.lock().unwrap().is_empty(),
@@ -2758,7 +2758,7 @@ async fn automerge_foreign_url_is_quiet_row_stays_review() {
     let (u, board, _, prs) = usecase(vec![t], PrState::Foreign);
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(prs.merges.lock().unwrap().len(), 0, "merge не зовётся");
-    assert_eq!(out.automerged, 0);
+    assert_eq!(out.automerge_accepted, 0);
     let log = board.log.lock().unwrap();
     assert!(
         !log.iter()
@@ -2981,7 +2981,7 @@ async fn one_tick_keeps_all_branch_outcomes_and_carrier_writes() {
             spawns_done: 1,
             held_cup: 1,
             observed: 1,
-            automerged: 1,
+            automerge_accepted: 1,
             attention_flagged: 1,
             ..Default::default()
         },
