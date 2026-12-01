@@ -48,22 +48,12 @@ impl TaskView {
             .map(|(_, b)| b.as_str())
     }
 
-    /// Адресация строки по номеру (#1812). Номер не уникален между
-    /// issue-пространствами: на доске проекта хаб-эпик и issue репозитория
-    /// могут нести один номер. Строка чужого репозитория не адресуема по
-    /// номеру — ни одна, ни в паре с тёзкой: отказ до любой мутации.
-    pub async fn address(&self, project: &str, number: u64) -> Result<RowRef, ViewError> {
-        let board = self.board_of(project).ok_or_else(|| {
-            ViewError::NotFound(format!("project «{project}» is not in the config"))
-        })?;
-        let rows = self.board.rows_with_number(board, number).await?;
-        disambiguate(board, number, rows, &self.hub_repo)
-    }
-
-    /// Адресация без опоры на проект (#1812): вызов без `project` не знает,
-    /// какую доску имел в виду агент, поэтому чужая строка на любой
-    /// сконфигурированной доске обязана отклонять номер. Первая Ambiguous
-    /// побеждает; все NotFound — строке нет нигде.
+    /// Адресация строки по номеру (#1812): номер адресует issue только в
+    /// хаб-репозитории. Опасность — число глобальное (чужая строка с этим
+    /// номером на любой доске), поэтому скан идёт по всем доскам
+    /// независимо от значения `project`: явный проект на доске без строки
+    /// гард не отключает. Первая Ambiguous побеждает; все NotFound —
+    /// строке нет нигде.
     pub async fn address_any(&self, number: u64) -> Result<RowRef, ViewError> {
         let mut found: Option<RowRef> = None;
         for (_, board) in &self.boards {

@@ -35,71 +35,20 @@ fn row(number: u64, title: &str, status: Status, item_id: &str, repo: &str) -> R
 }
 
 fn build_tools(memory: Arc<MemoryHub>) -> Fixture {
-    use super::test_support::{StubSessions, StubState};
-    use crate::clock::SystemClock;
-    use uwuwu_usecase::{TaskView, TaskWriteUseCase};
-
-    // Две доски стенда: тёзки инстанса стоят на доске проекта, дефолтная
-    // для номера пуста — гард без `project` обязан видеть их сквозным
-    // сканом, а не только доской по умолчанию. Общий стенд
-    // test_support не трогаем: чужие пины держат одну доску.
+    // Две доски стенда — общей фабрикой test_support: тёзки инстанса стоят
+    // на доске проекта, дефолтная для номера пуста.
     let boards = vec![
         ("uwuwu".to_string(), "Задачи uwuwu".to_string()),
         ("origa".to_string(), "Задачи origa".to_string()),
     ];
-    let board: Arc<dyn uwuwu_usecase::TaskBoardRepo> = memory.clone();
-    let wiki = Arc::new(StubWiki);
-    let tools = Arc::new(ToolHub {
-        tasks: Arc::new(TaskView::new(
-            board.clone(),
-            boards.clone(),
-            HUB_REPO.to_string(),
-        )),
-        goals: Arc::new(uwuwu_usecase::GoalsView::new(
-            memory.clone(),
-            vec!["uwuwu".to_string(), "origa".to_string()],
-            "https://github.com/acme/hub/milestones".into(),
-        )),
-        docs: Arc::new(uwuwu_usecase::DocsView::new(wiki.clone())),
-        person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
-        writer: Arc::new(TaskWriteUseCase {
-            board: board.clone(),
-            fields: memory.clone() as Arc<dyn uwuwu_usecase::IssueFieldStore>,
-            boards: boards.clone(),
-            clock: Arc::new(SystemClock),
-            state: Arc::new(StubState),
-        }),
-        clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
-            clean: memory.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
-            journals: Arc::new(super::test_support::StubJournals::default()),
-            boards: boards.clone(),
-            clock: Arc::new(SystemClock),
-        }),
-        status: Arc::new(uwuwu_usecase::BoardStatusRenameUseCase {
-            repo: memory.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
-            journal: Arc::new(super::test_support::StubPreImages),
-            boards,
-            clock: Arc::new(SystemClock),
-        }),
-        wiki: wiki.clone(),
-        sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
-            StubSessions,
-        ))),
-        search: Arc::new(uwuwu_usecase::SearchUseCase { semantic: None }),
-        blobs: blob_usecase(),
-        crons: Arc::new(uwuwu_usecase::CronUseCase::new(
-            wiki,
-            Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
-                StubSessions,
-            ))),
-            Arc::new(SystemClock),
-            Arc::new(uwuwu_usecase::SpawnModels::canonical()),
-            Default::default(),
-            7,
-            Arc::new(StubCronState::default()),
-            None,
-        )),
-    });
+    let (tools, _aux) = super::test_support::tool_hub_on_boards(
+        Arc::new(StubWiki),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+        memory.clone(),
+        memory.clone(),
+        boards,
+    );
     let app = crate::api::mcp_router(Arc::new(McpState {
         bearer: Arc::new(BEARER.to_string()),
         tools: tools.clone(),
@@ -165,8 +114,7 @@ fn fixture_single_foreign() -> Fixture {
     build_tools(memory)
 }
 
-fn fixture(number: u64) -> Fixture {
-    let _ = number;
+fn fixture() -> Fixture {
     fixture_instance_topology()
 }
 
@@ -194,7 +142,7 @@ fn refused(response: &Value, name: &str) -> String {
 
 #[tokio::test]
 async fn task_get_refuses_a_number_shared_by_two_rows_and_names_both() {
-    let f = fixture(1028);
+    let f = fixture();
     let (status, response) = call(
         &f,
         "task_get",
@@ -213,8 +161,8 @@ async fn task_get_refuses_a_number_shared_by_two_rows_and_names_both() {
 #[tokio::test]
 async fn calls_without_project_are_refused_by_any_board_scan() {
     // Топология инстанса: тёзки на доске проекта, дефолтная пуста.
-    // Гард без `project` сканирует все доски — иначе пять мутаций молча
-    // уходили бы в хаб-эпик.
+    // Гард сканирует все доски — иначе пять мутаций молча уходили бы в
+    // хаб-эпик.
     let f = fixture_instance_topology();
     for (name, args) in [
         ("task_get", json!({ "number": 1028 })),
@@ -228,6 +176,34 @@ async fn calls_without_project_are_refused_by_any_board_scan() {
             json!({ "number": 1028, "session": "ses_test0123456789" }),
         ),
         ("task_close", json!({ "number": 1028 })),
+    ] {
+        let (status, response) = call(&f, name, args).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {response}");
+        let err = refused(&response, name);
+        assert!(err.contains(FOREIGN_REPO), "{name}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn explicit_project_on_a_board_without_the_row_is_refused_too() {
+    // Отказ не зависит от значения `project`: явный проект на доске без
+    // строки (дефолт "uwuwu" в топологии инстанса) гард не отключает.
+    let f = fixture_instance_topology();
+    for (name, args) in [
+        ("task_get", json!({ "number": 1028, "project": "uwuwu" })),
+        (
+            "task_edit",
+            json!({ "number": 1028, "status": "In Progress", "project": "uwuwu" }),
+        ),
+        (
+            "task_comment",
+            json!({ "number": 1028, "text": "вердикт", "project": "uwuwu" }),
+        ),
+        (
+            "task_claim",
+            json!({ "number": 1028, "session": "ses_test0123456789", "project": "uwuwu" }),
+        ),
+        ("task_close", json!({ "number": 1028, "project": "uwuwu" })),
     ] {
         let (status, response) = call(&f, name, args).await;
         assert_eq!(status, StatusCode::OK, "{name}: {response}");
@@ -253,7 +229,7 @@ async fn a_single_row_of_a_foreign_repo_is_refused_too() {
 
 #[tokio::test]
 async fn every_number_addressed_tool_refuses_without_touching_either_row() {
-    let f = fixture(1028);
+    let f = fixture();
     let before = f.memory.read_issue("", 1028).await.expect("before");
     let before_body = before.body.clone();
     for (name, args) in [
@@ -294,7 +270,7 @@ async fn every_number_addressed_tool_refuses_without_touching_either_row() {
 
 #[tokio::test]
 async fn unique_number_still_addresses_the_row_as_before() {
-    let f = fixture(1028);
+    let f = fixture();
     let created = f
         .tools
         .call(&json!({

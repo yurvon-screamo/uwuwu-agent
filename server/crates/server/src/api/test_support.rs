@@ -206,9 +206,29 @@ pub(crate) fn tool_hub_on_board(
     board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
     aux: Arc<MemoryHub>,
 ) -> (Arc<ToolHub>, Arc<MemoryHub>) {
+    tool_hub_on_boards(
+        wiki,
+        blobs,
+        crons_state,
+        board,
+        aux,
+        vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+    )
+}
+
+/// Та же сборка с явным списком досок (#1812): топология инстанса (тёзки
+/// на доске проекта при пустой дефолтной) собирается общей фабрикой, а не
+/// копией разводки ToolHub.
+pub(crate) fn tool_hub_on_boards(
+    wiki: Arc<dyn WikiRepo>,
+    blobs: Arc<uwuwu_usecase::BlobUseCase>,
+    crons_state: Arc<dyn uwuwu_usecase::CronStateStore>,
+    board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
+    aux: Arc<MemoryHub>,
+    boards: Vec<(String, String)>,
+) -> (Arc<ToolHub>, Arc<MemoryHub>) {
     let fields: Arc<dyn uwuwu_usecase::IssueFieldStore> = aux.clone();
     let clean_repo: Arc<dyn uwuwu_usecase::CleanBoardRepo> = aux.clone();
-    let boards = vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())];
     let tools = Arc::new(ToolHub {
         tasks: Arc::new(TaskView::new(
             board.clone(),
