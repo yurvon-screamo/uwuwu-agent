@@ -111,6 +111,13 @@ fn remerge_of_scheduled_pr_is_success_not_bounce() {
     assert!(classify_merge(409, r#"{"message": "merge conflicts"}"#).is_err());
 }
 
+#[test]
+fn empty_method_not_allowed_is_error_not_success() {
+    // #1848: PUT на Gitea /merge не зарегистрирован (GET/POST/DELETE) и
+    // отвечает ПУСТЫМ 405 — это отказ, не успех; пин против возврата глагола
+    assert!(classify_merge(405, "").is_err());
+}
+
 // ——— probe-шлюз без сети (детерминированные гарды деградационной матрицы) ———
 
 #[tokio::test]

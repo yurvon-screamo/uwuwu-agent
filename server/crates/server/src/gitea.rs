@@ -63,12 +63,14 @@ pub(crate) fn merge_body() -> Value {
     json!({ "Do": "merge", "merge_when_checks_succeed": true })
 }
 
-/// Ответ PUT /repos/{o}/{r}/pulls/{n}/merge: Ok — мерж принят; Err —
+/// Ответ POST /repos/{o}/{r}/pulls/{n}/merge: Ok — мерж принят; Err —
 /// сообщение для bounce («мерж не прошёл: …»). 2xx — успех; 201 —
 /// поставлено расписание авто-мержа (Gitea ScheduleAutoMerge). 409
 /// «already scheduled to auto merge» — повторный вызов мержа тиком на
 /// уже запланированном PR: желаемое состояние уже стоит, это успех,
-/// а не bounce (#1848).
+/// а не bounce (#1848). Глагол POST: у Gitea на /merge зарегистрированы
+/// GET/POST/DELETE (m.Combo), PUT отвечает пустым 405 — прежний PUT
+/// бился всегда, Gitea-автомерж до #1848 не работал ни разу.
 pub(crate) fn classify_merge(status: u16, body: &str) -> Result<(), String> {
     if (200..300).contains(&status) {
         return Ok(());
@@ -259,7 +261,7 @@ impl PrGateway for GiteaPrGateway {
         };
         let resp = self
             .http
-            .put(format!(
+            .post(format!(
                 "https://{host}/api/v1/repos/{owner}/{repo}/pulls/{number}/merge"
             ))
             .bearer_auth(token)
