@@ -909,12 +909,10 @@ impl ToolHub {
             None => None,
             Some(raw) => match uwuwu_domain::ReviewVerdict::parse(raw) {
                 Some(v) if status.is_some() => Some(v),
-                Some(_) => {
-                    return Err(
-                        "verdict requires a status in the same edit — one call = transition + verdict"
-                            .into(),
-                    )
-                }
+                Some(_) => return Err(
+                    "verdict requires a status in the same edit — one call = transition + verdict"
+                        .into(),
+                ),
                 None => {
                     return Err(format!(
                         "unknown verdict «{raw}» — fixed set: approve | request_changes"

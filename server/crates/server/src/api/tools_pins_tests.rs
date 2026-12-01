@@ -2240,7 +2240,16 @@ async fn task_edit_descriptor_carries_verdict_key() {
     let verdict = edit["inputSchema"]["properties"]["verdict"]["description"]
         .as_str()
         .expect("verdict description");
-    assert!(verdict.contains("approve"), "набор в описании тула: {verdict}");
-    assert!(verdict.contains("request_changes"), "набор в описании тула: {verdict}");
-    assert!(verdict.contains("requires status"), "парность в описании тула: {verdict}");
+    assert!(
+        verdict.contains("approve"),
+        "набор в описании тула: {verdict}"
+    );
+    assert!(
+        verdict.contains("request_changes"),
+        "набор в описании тула: {verdict}"
+    );
+    assert!(
+        verdict.contains("requires status"),
+        "парность в описании тула: {verdict}"
+    );
 }

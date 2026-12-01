@@ -1187,7 +1187,10 @@ async fn status_edit_without_verdict_clears_the_pending_one() {
     edit_verdict_status(&writer, Some(Status::ReviewResult), None)
         .await
         .expect("дев сдал работу — возврат в Result review");
-    assert_eq!(board.writes(), vec![(11, Status::InProgress), (11, Status::ReviewResult)]);
+    assert_eq!(
+        board.writes(),
+        vec![(11, Status::InProgress), (11, Status::ReviewResult)]
+    );
     assert_eq!(
         state.0.lock().unwrap().clone(),
         None,
@@ -1205,9 +1208,13 @@ async fn fresh_verdict_overwrites_the_stale_one() {
     )
     .await
     .expect("request_changes-переход легален");
-    edit_verdict_status(&writer, Some(Status::InProgress), Some(ReviewVerdict::Approve))
-        .await
-        .expect("Low-only approve легален");
+    edit_verdict_status(
+        &writer,
+        Some(Status::InProgress),
+        Some(ReviewVerdict::Approve),
+    )
+    .await
+    .expect("Low-only approve легален");
     assert_eq!(
         state.0.lock().unwrap().clone(),
         Some(ReviewVerdict::Approve),

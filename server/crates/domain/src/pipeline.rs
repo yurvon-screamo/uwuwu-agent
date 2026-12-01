@@ -449,39 +449,19 @@ mod tests {
         let rc = Some(ReviewVerdict::RequestChanges);
         let approve = Some(ReviewVerdict::Approve);
         assert_eq!(
-            review_round_step(
-                Some(Status::ReviewResult),
-                Status::InProgress,
-                0,
-                rc
-            ),
+            review_round_step(Some(Status::ReviewResult), Status::InProgress, 0, rc),
             ReviewRoundStep::Count { escalate: false }
         );
         assert_eq!(
-            review_round_step(
-                Some(Status::ReviewResult),
-                Status::InProgress,
-                1,
-                rc
-            ),
+            review_round_step(Some(Status::ReviewResult), Status::InProgress, 1, rc),
             ReviewRoundStep::Count { escalate: false }
         );
         assert_eq!(
-            review_round_step(
-                Some(Status::ReviewResult),
-                Status::InProgress,
-                2,
-                rc
-            ),
+            review_round_step(Some(Status::ReviewResult), Status::InProgress, 2, rc),
             ReviewRoundStep::Count { escalate: false }
         );
         assert_eq!(
-            review_round_step(
-                Some(Status::ReviewResult),
-                Status::InProgress,
-                3,
-                approve
-            ),
+            review_round_step(Some(Status::ReviewResult), Status::InProgress, 3, approve),
             ReviewRoundStep::Reset,
             "Low-only approve на 4-м переходе — сброс серии, не эскалация"
         );
@@ -493,22 +473,12 @@ mod tests {
         // считаются одинаково — калибровка капа не меняется
         for verdict in [None, Some(ReviewVerdict::RequestChanges)] {
             assert_eq!(
-                review_round_step(
-                    Some(Status::ReviewResult),
-                    Status::InProgress,
-                    3,
-                    verdict
-                ),
+                review_round_step(Some(Status::ReviewResult), Status::InProgress, 3, verdict),
                 ReviewRoundStep::Count { escalate: true },
                 "verdict {verdict:?}: 4-й переход счётной пары — кап"
             );
             assert_eq!(
-                review_round_step(
-                    Some(Status::ReviewTesting),
-                    Status::Testing,
-                    3,
-                    verdict
-                ),
+                review_round_step(Some(Status::ReviewTesting), Status::Testing, 3, verdict),
                 ReviewRoundStep::Count { escalate: true },
                 "verdict {verdict:?}: тест-контур — тот же кап"
             );
