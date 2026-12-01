@@ -121,9 +121,14 @@ async fn compaction_running_holds_row_then_releases_when_marker_clears() {
     };
 
     // 2. Незавершённая ручная компакция: маркер — свежайшее сообщение
-    //    хвоста. Сессию «состариваем» за мягкий гейт (15 мин) без
-    //    реальных минут — иначе после снятия маркера тишина свежа и
-    //    фаза возобновления не наступит (прецедент quota-e2e).
+    //    хвоста; маркер несёт возраст сам (created = now - 20 мин), тишина
+    //    глубока сразу. Порядок ручек — маркер ДО старения (ревью #1857
+    //    Low-6): пока маркер стоит, гейт держит строку, и тик между
+    //    запросами не видит глубокую тишину без маркера (флейк-окно
+    //    устранено). Старение (reply/idle на 20 мин назад) нужно для
+    //    фазы возобновления: после снятия маркера тишина остаётся
+    //    глубокой — уходит мягкий пинг (прецедент quota-e2e).
+    set_compaction(stand.mock_port, &session, COMPACTION_AGE_MS).await;
     let age: reqwest::Response = http
         .post(format!(
             "http://127.0.0.1:{}/api/session/{}/age",
@@ -135,7 +140,6 @@ async fn compaction_running_holds_row_then_releases_when_marker_clears() {
         .await
         .expect("age session");
     assert!(age.status().is_success(), "ручка age мока отказала");
-    set_compaction(stand.mock_port, &session, COMPACTION_AGE_MS).await;
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let signal = last_event(&server_log, EV_COMPACTION);
