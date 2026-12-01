@@ -205,6 +205,36 @@ pub fn chunk_text(md: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// Пин величины (класс #1831, ревью круг 1): проводка #1726 перенесла
+    /// HTTP-таймауты search в TOML, старт-проверка у них только `> 0`.
+    /// Сайдкар semantic-sync идёт с `timeout: None` — клиентские таймауты
+    /// единственный предел: мс-проводка любого ключа вешает tick_loop
+    /// на часы (класс инцидента #1502). Коридор секунд: нижняя граница
+    /// дублирует `validate_runtime`, верхняя — tick poll_sec живого
+    /// конфига, строго ниже (висящий вызов не глотает тик целиком).
+    #[test]
+    fn search_http_timeouts_are_seconds_scale() {
+        for (name, secs) in [
+            (
+                "connect_secs",
+                uwuwu_usecase::runtime_cfg::search::connect_secs(),
+            ),
+            (
+                "query_total_secs",
+                uwuwu_usecase::runtime_cfg::search::query_total_secs(),
+            ),
+            (
+                "batch_total_secs",
+                uwuwu_usecase::runtime_cfg::search::batch_total_secs(),
+            ),
+        ] {
+            assert!(
+                (1..uwuwu_usecase::runtime_cfg::poll_sec()).contains(&secs),
+                "[search] {name} = {secs} вне коридора секунд 1..poll_sec (#1831)"
+            );
+        }
+    }
+
     #[test]
     fn doc_prefix_formats_title() {
         assert_eq!(

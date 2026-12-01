@@ -1756,14 +1756,15 @@ mod http_timeout_tests {
     /// uwuwu#1726: таймаут из конфига, без литерала. Пин величины
     /// (класс #1502, коридор как у gate-таймаута #1831): положительность
     /// дублирует `validate_runtime`, верхняя граница — tick poll_sec
-    /// живого конфига (180 c): висящий GitHub-запрос не должен глотать
+    /// живого конфига, строго ниже: висящий GitHub-запрос не глотает
     /// тик целиком.
     #[test]
-    fn http_timeout_comes_from_config() {
+    fn http_timeout_is_pinned() {
         let d = http_timeout();
         assert!(
-            d > std::time::Duration::ZERO && d <= std::time::Duration::from_secs(180),
-            "github http_timeout = {d:?} вне коридора секунд 1..=180 (#1831)"
+            d > std::time::Duration::ZERO
+                && d < std::time::Duration::from_secs(uwuwu_usecase::runtime_cfg::poll_sec()),
+            "github http_timeout = {d:?} вне коридора секунд 1..poll_sec (#1831)"
         );
     }
 }

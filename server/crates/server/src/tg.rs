@@ -277,6 +277,21 @@ impl TelegramGateway for TelegramClient {
 mod tests {
     use super::*;
 
+    /// Пин величины (класс #1831, ревью круг 1): проводка #1726 перенесла
+    /// таймаут в `bots.tg_http_timeout_secs` (было `from_secs(35)`),
+    /// старт-проверка только `> 0`, пина величины нет вовсе. Коридор
+    /// секунд: нижняя граница дублирует `validate_runtime`, верхняя —
+    /// tick poll_sec живого конфига, строго ниже (висящий вызов
+    /// не глотает тик целиком).
+    #[test]
+    fn tg_http_timeout_is_seconds_scale() {
+        let secs = uwuwu_usecase::runtime_cfg::bots::tg_http_timeout_secs();
+        assert!(
+            (1..uwuwu_usecase::runtime_cfg::poll_sec()).contains(&secs),
+            "[bots] tg_http_timeout_secs = {secs} вне коридора секунд 1..poll_sec (#1831)"
+        );
+    }
+
     #[test]
     fn with_base_trims_trailing_slash() {
         let c = TelegramClient::with_base("http://127.0.0.1:8098/", "tok".into());
