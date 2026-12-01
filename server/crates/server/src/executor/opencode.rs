@@ -1543,3 +1543,23 @@ mod tests {
         assert_eq!(h.iter().filter(|l| l.ends_with("/model")).count(), 2);
     }
 }
+
+#[cfg(test)]
+mod gate_timeout_pin {
+    /// Пин величины (#1831): проводка #1726 переписала исходные 20 секунд
+    /// в `gate_http_timeout_secs` как миллисекунды (20000) — таймаут клиента
+    /// opencode вырос до ~5,5 ч, зависший запрос подвешивал однопоточный
+    /// tick_loop на полдня (класс инцидента #1502). Коридор секунд:
+    /// нижняя граница дублирует `validate_runtime` (> 0), верхняя —
+    /// tick poll_sec живого конфига (180 c): висящий gate-вызов без
+    /// per-request бюджета не должен глотать тик целиком.
+    #[test]
+    fn gate_http_timeout_is_pinned() {
+        let secs = uwuwu_usecase::runtime_cfg::bots::gate_http_timeout_secs();
+        assert!(
+            (1..=180).contains(&secs),
+            "gate_http_timeout_secs = {secs} вне коридора секунд 1..=180 \
+             — миллисекундная проводка или безумная величина (#1831)"
+        );
+    }
+}
