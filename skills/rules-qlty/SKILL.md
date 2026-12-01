@@ -46,7 +46,7 @@ Checking structure of N files in the output.
 - If N=0 → do NOT trust «No issues»; in that case use the native toolchain as the primary linter
 - If N>0 → qlty is valid, trust it.
 
-## Delta vs baseline (the report line)
+## Delta vs baseline (the check line of the report)
 
 The Lint row of the engineer report is one of these forms — a bare «qlty clean»
 is forbidden (it masks the repo's baseline debt):

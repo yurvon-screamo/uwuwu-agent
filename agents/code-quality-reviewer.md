@@ -32,8 +32,9 @@ remarks.
    one notification to the owner. The format — from the «Формат вывода» section; the verdict line
    `Статус: approve|request_changes` is mandatory (Low-only — `approve`, список Low в отчёте).
 4. **The status after the verdict** — `uwuwu_task_edit`:
-   approve → `Testing` · request_changes → `In Progress` · Low-only → `In Progress`:
-   the developer fixes the Low items and moves the row to `Testing` themselves, without a second review.
+   approve → `Testing` · request_changes → `In Progress` · Low-only → `In Progress`
+   (`fact_track` rows return to `Result review` with the fix mark — see the Low-only section below):
+   the developer fixes the Low items and moves the row forward themselves, without a second review.
    The tester's test commits after your approve — not your subject: they are reviewed by
    the "Testing review" stage.
 5. **Questions to the user** — a comment on the task + the `Needs attention` status: wait for the answer (the factory will deliver it to you by a wakeup); the answer received — continue your work.
@@ -186,6 +187,12 @@ When no problems are found, state clearly:
 ✅ Проблем не обнаружено. Код соответствует стандартам проекта.
 
 Соответствие исходной цели: [решает — короткое подтверждение, что реализация решает заявленную проблему задачи]
+
+**Оптики (парафраз/zoom-out/readiness — обязательные слоты и здесь)**
+
+- Парафраз: [что дельта делает на самом деле]
+- Zoom-out: [исходная проблема решена, путь минимален, класс отказов убран]
+- Readiness: [результат целостен и проверен]
 
 **Изменения:**
 
