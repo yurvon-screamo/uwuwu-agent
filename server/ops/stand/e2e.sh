@@ -58,16 +58,16 @@ cd "$(dirname "$0")/../.."   # server/
 # и фазы, остальное дополняется из живого конфига. Иначе Config::load
 # отказывает старт с «отсутствует обязательная секция [search]».
 append_runtime_sections() { # $1 — файл конфига
-  # Анблок стенда (#1837): memory-конфиг несёт собственные
-  # [executor.model_aliases]/[executor.models] (с #1833) — слепое
-  # дополнение секции из config.toml давало duplicate key и мёртвый
-  # старт сервера (фаза 1 умирала на отсутствии state.json). Секция,
-  # уже живущая в memory-конфиге, из config.toml не дублируется;
-  # корневое пересобирание единого типизированного источника — #1798.
-  if ! grep -q '^\[executor\.model_aliases\]' "$1"; then
+  # Анблок стенда (#1837): memory-конфиг с #1833 полный — несёт
+  # [executor.model_aliases]/[executor.models]/[search]/[pipeline] сам;
+  # слепое дополнение секций из config.toml давало duplicate key и
+  # мёртвый старт сервера (фаза 1 умирала на отсутствии state.json).
+  # Дописывается только то, чего в memory-конфиге ещё нет; корневое
+  # пересобирание единого типизированного источника — #1798.
+  grep -q '^\[executor\.model_aliases\]' "$1" || \
     sed -n '/^\[executor\.model_aliases\]/,/^\[policy\]/p' config.toml | sed '$d' >> "$1"
-  fi
-  sed -n '/^\[search\]/,$p' config.toml >> "$1"
+  grep -q '^\[search\]' "$1" || \
+    sed -n '/^\[search\]/,$p' config.toml >> "$1"
 }
 # stand_ports.sh подключается по пути рантайма ($(dirname "$0")) — статически
 # не следует; сам файл валиден отдельно (SC1091 off на этой строке, #1304)
@@ -1609,9 +1609,9 @@ state_int() { # $1 — state-файл, $2 — python-выражение над �
   python3 -c "import json; d=json.load(open('$1')); print($2)" 2>/dev/null || echo EXPR_ERR
 }
 wait_new_tick() { # $1 — лог сервера: ждём tick.completed новее счётчика
-  local before after i
+  local before after
   before=$(grep -c '"event":"tick.completed"' "$1" 2>/dev/null || true)
-  for i in $(seq 1 12); do
+  for _ in $(seq 1 12); do
     sleep 5
     after=$(grep -c '"event":"tick.completed"' "$1" 2>/dev/null || true)
     [ "$after" -gt "$before" ] && return 0
