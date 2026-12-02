@@ -313,13 +313,16 @@ async fn oauth_disabled_still_requires_bearer() {
 }
 
 /// Анонимный /authorize: логин → возврат на исходный URL → consent.
+/// Проверяет всю цепочку, а не только первый 303: GET без сессии,
+/// форма логина, POST с настоящим next, GET исходного URL с сессией,
+/// страница согласия с именем клиента.
 #[tokio::test]
 async fn anonymous_authorize_returns_after_login() {
     let (router, _, _, _dir) = stand().await;
     let client_id = register(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
-    let (_verifier, challenge) = super::support::pkce_pair();
     let target = format!(
-        "/authorize?response_type=code&client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A8099%2Fcb&code_challenge={challenge}&code_challenge_method=S256&resource=http%3A%2F%2F127.0.0.1%3A8099%2Fmcp&scope=mcp%3Atools"
+        "/authorize?response_type=code&client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A8099%2Fcb&code_challenge={}&code_challenge_method=S256&resource=http%3A%2F%2F127.0.0.1%3A8099%2Fmcp&scope=mcp%3Atools",
+        super::support::pkce_pair().1
     );
     let (status, headers, _) = get(&router, &target, vec![]).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "аноним → логин");
@@ -331,10 +334,47 @@ async fn anonymous_authorize_returns_after_login() {
         login_url.starts_with("/oauth/login?next=/authorize%3F"),
         "{login_url}"
     );
-    assert!(
-        !login_url.contains("authorize3F"),
-        "hex без % (баг percent_encode): {login_url}"
-    );
+    // Форма логина по редиректу, POST с настоящим next из query.
+    let (status, headers, _) = get(&router, login_url, vec![]).await;
+    assert_eq!(status, StatusCode::OK, "форма логина");
+    let nonce = super::support::set_cookie(&headers, "uwuwu_oauth_nonce").expect("nonce");
+    let nonce_value = nonce.split_once('=').map(|(_, v)| v).unwrap_or("");
+    let next = login_url.split_once("next=").map(|(_, n)| n).unwrap_or("/");
+    let form = format!("password=pw&nonce={nonce_value}&next={next}");
+    let (status, headers, _) = post(
+        &router,
+        "/oauth/login",
+        vec![
+            (
+                "content-type",
+                "application/x-www-form-urlencoded".to_string(),
+            ),
+            ("cookie", nonce),
+        ],
+        axum::body::Body::from(form),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "логин → возврат");
+    let back = headers
+        .get(axum::http::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .expect("возврат на исходный URL");
+    assert_eq!(back, target, "возврат ровно на исходный /authorize");
+    // С сессией — страница согласия с именем клиента, а не редирект.
+    let session = headers
+        .get_all(axum::http::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with("uwuwu_oauth_session="))
+        .expect("session cookie")
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let (status, _, body) = get(&router, back, vec![("cookie", session)]).await;
+    assert_eq!(status, StatusCode::OK, "страница согласия");
+    let page = String::from_utf8_lossy(&body);
+    assert!(page.contains(&client_id), "согласие называет клиента");
 }
 /// Регрессия UC-2/NFT-1: статичный bearer проходит при включённом OAuth.
 #[tokio::test]

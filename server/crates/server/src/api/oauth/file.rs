@@ -45,7 +45,7 @@ pub fn read_clients(path: &Path) -> Result<ClientFile, oauth_as::StorageError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ClientFile::default()),
         Err(e) => Err(StorageError::new(format!("clients unreadable: {e}"))),
         Ok(raw) => serde_json::from_slice(&raw)
-            .map_err(|e| StorageError::new(format!("clients corrupt (evidence kept aside): {e}"))),
+            .map_err(|e| StorageError::new(format!("clients corrupt: {e}"))),
     }
 }
 
@@ -60,8 +60,7 @@ pub fn quarantine_corrupt(path: &Path) -> bool {
     if serde_json::from_slice::<ClientFile>(&raw).is_ok() {
         return false;
     }
-    preserve_corrupt(path);
-    true
+    preserve_corrupt(path)
 }
 
 /// Атомарная запись: tmp + fsync + rename (по образцу `state.rs`).
@@ -93,7 +92,8 @@ pub fn save_clients(path: &Path, file: &ClientFile) -> Result<(), oauth_as::Stor
 }
 
 /// Улика битого файла — как `preserve_corrupt_state` в `state.rs`.
-fn preserve_corrupt(path: &Path) {
+/// Возвращает true, только если улика реально сохранена.
+fn preserve_corrupt(path: &Path) -> bool {
     let base = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -116,5 +116,7 @@ fn preserve_corrupt(path: &Path) {
     }
     if let Err(e) = std::fs::rename(path, &backup) {
         tracing::warn!(event = "oauth.corrupt_preserve_failed", error = %e, "улика не сохранена");
+        return false;
     }
+    true
 }

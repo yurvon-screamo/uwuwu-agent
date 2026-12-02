@@ -78,21 +78,22 @@ impl FileClientStore {
         let mut file = match read_clients(&self.path) {
             Ok(file) => file,
             Err(e) => {
-                tracing::warn!(event = "oauth.mark_unreadable", error = %e, "метка потеряна");
+                tracing::error!(event = "oauth.mark_unreadable", error = %e, "метка потеряна");
                 return;
             }
         };
-        let Some(row) = file.clients.get_mut(client_id.as_str()) else {
+        if let Some(row) = file.clients.get_mut(client_id.as_str()) {
+            row.authorized = true;
+            row.updated_ms = self.clock.now_ms();
+        } else {
             tracing::debug!(
                 event = "oauth.mark_unknown",
                 "метка для неизвестного клиента"
             );
             return;
-        };
-        row.authorized = true;
-        row.updated_ms = self.clock.now_ms();
+        }
         if let Err(e) = save_clients(&self.path, &file) {
-            tracing::warn!(event = "oauth.mark_failed", error = %e, "метка не сохранена");
+            tracing::error!(event = "oauth.mark_failed", error = %e, "метка не сохранена");
         }
     }
 
@@ -117,12 +118,18 @@ impl FileClientStore {
             recorded_at: std::time::UNIX_EPOCH + std::time::Duration::from_millis(now),
             until: std::time::UNIX_EPOCH + std::time::Duration::from_millis(now),
         };
+        let mut swept = 0usize;
         for id in swept_ids {
-            let _ = self
+            if self
                 .inner
                 .delete_client(&ClientId::new(&id), window())
-                .await;
+                .await
+                .unwrap_or(false)
+            {
+                swept += 1;
+            }
         }
+        tracing::debug!(event = "oauth.sweep", swept, "выметено из памяти и файла");
         Ok(())
     }
 }
