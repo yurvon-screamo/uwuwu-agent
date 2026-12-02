@@ -14536,3 +14536,207 @@ async fn invisible_turnaround_between_ticks_clears_stale_approve() {
         "безвердиктный ход владельца после стёртого stale approve — счёт как раньше (1 → 2), а не Reset"
     );
 }
+
+#[tokio::test]
+async fn low_only_approve_at_cap_does_not_park_the_row() {
+    // #1837, главный сценарий постановки в сборе: серия 3 × request_changes,
+    // 4-й переход счётной пары — Low-only approve. Классификатор даёт Reset,
+    // но эскалационная ветка тика живёт рядом — пиним её фактическое молчание:
+    // парковки в Needs attention с дайджестом нет, конвейер живёт (дев-раунд
+    // назначается). Отдельно счётчик покрывает домен и цепочка ниже.
+    let state = Arc::new(MemState(Mutex::default()));
+    let writer = crate::tasks::write::TaskWriteUseCase {
+        board: board_with_rows(vec![task(42, Status::ReviewResult)]),
+        fields: Arc::new(FakeFields),
+        boards: vec![("uwuwu".into(), "B".into())],
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+    };
+    use crate::ports::TickStateStore as _;
+    use crate::tasks::write::TaskWriter;
+    state.set_review_rounds("B", 42, 3);
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((42, Status::ReviewResult));
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(uwuwu_domain::ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("Low-only approve на 4-м переходе легален");
+    let (u, board, _, _) = usecase_with_state(
+        vec![task(42, Status::InProgress)],
+        PrState::Missing,
+        state.clone(),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 42),
+        0,
+        "Low-only approve на серии 3 — Reset, не 4-й счёт"
+    );
+    assert_eq!(out.attention_flagged, 0, "ложной парковки нет");
+    assert_eq!(
+        out.spawns_done, 1,
+        "конвейер живёт: дев-раунд назначен, строку не бросили"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter()
+            .any(|l| l.starts_with("status#42=NeedsAttention")),
+        "строка не уходит в Needs attention: {log:?}"
+    );
+    assert!(
+        !log.iter()
+            .any(|l| l.starts_with("comment#42=⚠︎ Review-round cap")),
+        "дайджест капа владельцу не постится: {log:?}"
+    );
+    assert_eq!(
+        state.review_verdict("B", 42),
+        None,
+        "тик потребил отложенный approve"
+    );
+}
+
+#[tokio::test]
+async fn cap_budget_renews_after_approve_reset() {
+    // Обратная сторона Reset: approve разрывает серию не навсегда — после
+    // сброса кап снова считает «подряд request_changes», 4-й после сброса
+    // эскалирует строку. Пин калибровки против перегиба фиксa (approve
+    // обязан рвать серию, а не выключать кап до конца жизни строки).
+    let state = Arc::new(MemState(Mutex::default()));
+    let writer = crate::tasks::write::TaskWriteUseCase {
+        board: board_with_rows(vec![task(43, Status::ReviewResult)]),
+        fields: Arc::new(FakeFields),
+        boards: vec![("uwuwu".into(), "B".into())],
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+    };
+    use crate::ports::TickStateStore as _;
+    use crate::tasks::write::TaskWriter;
+    state.set_review_rounds("B", 43, 3);
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((43, Status::ReviewResult));
+    // сброс: Low-only approve ревьювера на серии 3
+    writer
+        .edit(
+            "uwuwu",
+            43,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(uwuwu_domain::ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (u0, _, _, _) = usecase_with_state(
+        vec![task(43, Status::InProgress)],
+        PrState::Missing,
+        state.clone(),
+    );
+    let out0 = u0.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(state.review_rounds("B", 43), 0, "сброс серии");
+    assert_eq!(out0.attention_flagged, 0, "approve не паркует");
+    // новая серия: 4 подряд request_changes по каналу
+    for round in 0..4u32 {
+        // между кругами проходит время > кулдауна слота (фейк-часы
+        // заморожены — кулдаун иначе держал бы спавн круга, #1163)
+        state.0.lock().unwrap().spawn_ms.clear();
+        // дев сдал работу: возврат без вердикта — ре-энтри, счёт не трогает
+        let board_r = board_with_rows(vec![task(43, Status::InProgress)]);
+        let writer_r = crate::tasks::write::TaskWriteUseCase {
+            board: board_r,
+            fields: Arc::new(FakeFields),
+            boards: vec![("uwuwu".into(), "B".into())],
+            clock: Arc::new(FixedClock),
+            state: state.clone(),
+        };
+        writer_r
+            .edit(
+                "uwuwu",
+                43,
+                crate::tasks::write::TaskPatch {
+                    status: Some(Status::ReviewResult),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let (u1, _, _, _) = usecase_with_state(
+            vec![task(43, Status::ReviewResult)],
+            PrState::Missing,
+            state.clone(),
+        );
+        let _ = u1.run(&plan(Mode::Live, 7)).await.unwrap();
+        // ревьювер вернул строку: request_changes по каналу
+        let board_c = board_with_rows(vec![task(43, Status::ReviewResult)]);
+        let writer_c = crate::tasks::write::TaskWriteUseCase {
+            board: board_c,
+            fields: Arc::new(FakeFields),
+            boards: vec![("uwuwu".into(), "B".into())],
+            clock: Arc::new(FixedClock),
+            state: state.clone(),
+        };
+        writer_c
+            .edit(
+                "uwuwu",
+                43,
+                crate::tasks::write::TaskPatch {
+                    status: Some(Status::InProgress),
+                    verdict: Some(uwuwu_domain::ReviewVerdict::RequestChanges),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let (u2, board2, _, _) = usecase_with_state(
+            vec![task(43, Status::InProgress)],
+            PrState::Missing,
+            state.clone(),
+        );
+        let out = u2.run(&plan(Mode::Live, 7)).await.unwrap();
+        if round == 3 {
+            // 4-й подряд request_changes после сброса — кап по новой серии
+            assert_eq!(
+                out.review_flagged, 1,
+                "4-й подряд после сброса — эскалация (кап жив)"
+            );
+            assert_eq!(
+                out.spawns_done, 0,
+                "5-й раунд не назначается — конвейер бросает строку"
+            );
+            let log = board2.log.lock().unwrap();
+            assert!(
+                log.iter()
+                    .any(|l| l.starts_with("status#43=NeedsAttention")),
+                "4-й подряд request_changes после сброса — строка в Needs attention: {log:?}"
+            );
+            assert!(
+                log.iter()
+                    .any(|l| l.starts_with("comment#43=⚠︎ Review-round cap")),
+                "дайджест эскалации владельцу: {log:?}"
+            );
+        } else {
+            assert_eq!(
+                state.review_rounds("B", 43),
+                round + 1,
+                "раунд {round} новой серии: счёт продолжается с нуля"
+            );
+            assert_eq!(out.attention_flagged, 0, "до капа — без эскалации");
+        }
+    }
+}
