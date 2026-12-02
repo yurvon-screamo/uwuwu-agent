@@ -1,0 +1,22 @@
+{
+  "data": [
+    {
+      "kind": "shell",
+      "id": "job_live_shell_1",
+      "sessionID": "ses_dev_64",
+      "status": "running",
+      "title": "cargo test --workspace",
+      "time": { "started": 100000000, "completed": null },
+      "shellID": "sh_live_1",
+      "command": "cargo test --workspace"
+    },
+    {
+      "kind": "codemode",
+      "id": "job_live_codemode_1",
+      "sessionID": "ses_dev_64",
+      "status": "running",
+      "title": "execute: ожидание сабагента",
+      "time": { "started": 99000000 }
+    }
+  ]
+}

@@ -724,6 +724,60 @@ impl AgentSessionGateway for OpencodeClient {
             .await?;
         Self::check(status, &format!("compact {session}"))
     }
+
+    /// Живые фоновые джобы сессии (#1823):
+    /// `GET /experimental/job?sessionID={id}&status=running` — вид живой,
+    /// не БД (завершённые исчезают из выдачи сразу, рестарт сервиса
+    /// убивает джобы). Ok(None) — running-джобов нет; Ok(Some(age)) —
+    /// возраст старейшего (now − Job.Time.started). Вид не фильтруется:
+    /// любой running-джоб = жизнь (живой Job.Kind: shell | subagent |
+    /// image | video | codemode — сверено по openapi 02.12). Неуспех /
+    /// не-массив data / SessionNotFound — Err: гейт деградирует к
+    /// прежней механике, не тихий Ok(None).
+    async fn background_busy(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        let (status, resp) = self
+            .call(
+                None,
+                &format!("/experimental/job?sessionID={session}&status=running"),
+                reqwest::Method::GET,
+                None,
+            )
+            .await?;
+        Self::check(status, &format!("job {session}"))?;
+        let jobs = resp.get("data").and_then(|d| d.as_array()).ok_or_else(|| {
+            UsecaseError::Session(format!("job {session}: неожиданная форма ответа"))
+        })?;
+        if jobs.is_empty() {
+            return Ok(None);
+        }
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        // Строгость намеренная (#1823, ревью Low): started — required
+        // по openapi; джоб без started молча дропался бы из min и мог
+        // оказаться старейшим (возраст занижен → лишнее подавление).
+        // Дрейф формы = Err (философия пробы), не угадывание возраста.
+        let mut oldest: Option<u64> = None;
+        for job in jobs {
+            let Some(started) = job
+                .get("time")
+                .and_then(|t| t.get("started"))
+                .and_then(|s| s.as_u64())
+            else {
+                return Err(UsecaseError::Session(format!(
+                    "job {session}: нет time.started в выдаче"
+                )));
+            };
+            oldest = Some(oldest.map_or(started, |m: u64| m.min(started)));
+        }
+        let Some(started) = oldest else {
+            return Err(UsecaseError::Session(format!(
+                "job {session}: пустая выдача после парсинга"
+            )));
+        };
+        Ok(Some(now_ms.saturating_sub(started)))
+    }
 }
 
 impl OpencodeClient {
@@ -1410,6 +1464,142 @@ mod tests {
         assert!(
             res.is_err(),
             "HTML-заглушка не должна выглядеть как отсутствие активности: {res:?}"
+        );
+    }
+
+    // ——— #1823: проба живых фоновых джобов — pathname и семантика ———
+
+    /// Живой ответ исполнителя (форма openapi 2.4.3, Jobs.Shell/CodeMode):
+    /// running shell + codemode — оба держат подавление, вид не важен.
+    fn jobs_live_body(started_shell: u64, started_codemode: u64) -> String {
+        serde_json::json!({
+            "data": [
+                { "kind": "shell", "id": "job_sh", "sessionID": "ses_x",
+                  "status": "running", "title": "cargo test",
+                  "time": { "started": started_shell },
+                  "shellID": "sh_1", "command": "cargo test --workspace" },
+                { "kind": "codemode", "id": "job_cm", "sessionID": "ses_x",
+                  "status": "running", "title": "execute",
+                  "time": { "started": started_codemode } }
+            ]
+        })
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn background_busy_running_shell_and_codemode_returns_oldest_age() {
+        // вид джоба не фильтруется: shell + codemode — оба running;
+        // возраст — старейшего (min started)
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let (base, _hits) = stub_multi(vec![(
+            "HTTP/1.1 200 OK",
+            jobs_live_body(now_ms - 20 * 60_000, now_ms - 5 * 60_000),
+        )]);
+        let c = OpencodeClient::new(base, "p".into(), None);
+        let age = c.background_busy("ses_x").await.unwrap();
+        let age_ms = age.expect("running-джобы есть — Some");
+        assert!(
+            (19 * 60_000..=21 * 60_000).contains(&age_ms),
+            "возраст старейшего ~20 мин: {age_ms}"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_fixture_shape_parses() {
+        // фикстура живой формы — контракт адаптер↔форма под тестом
+        let body = include_str!("../../tests/fixtures/job_fixture.json");
+        let base = stub_server("HTTP/1.1 200 OK", "application/json", body);
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert!(
+            c.background_busy("ses_x").await.unwrap().is_some(),
+            "живая выдача с running shell+codemode — Some"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_empty_returns_none() {
+        let base = stub_server("HTTP/1.1 200 OK", "application/json", "{\"data\":[]}");
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert_eq!(
+            c.background_busy("ses_x").await.unwrap(),
+            None,
+            "джобов нет — тихий None, не Err"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_500_is_err_not_none() {
+        // неуспех — Err (деградация гейта к прежней механике), не None
+        let base = stub_server(
+            "HTTP/1.1 500 Internal Server Error",
+            "application/json",
+            "{}",
+        );
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert!(
+            c.background_busy("ses_x").await.is_err(),
+            "500 не должен выглядеть как отсутствие джобов"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_session_not_found_is_err() {
+        // сессия удалена между сканами — Err, прежняя механика
+        let base = stub_server(
+            "HTTP/1.1 404 Not Found",
+            "application/json",
+            "{\"_tag\":\"SessionNotFoundError\",\"sessionID\":\"ses_x\"}",
+        );
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert!(
+            c.background_busy("ses_x").await.is_err(),
+            "404 не должен выглядеть как отсутствие джобов"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_unexpected_shape_is_err() {
+        // дрейф формы (нет массива data) — Err, не тихий None
+        let base = stub_server("HTTP/1.1 200 OK", "application/json", "{\"jobs\":[]}");
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert!(
+            c.background_busy("ses_x").await.is_err(),
+            "неожиданная форма не должна выглядеть как отсутствие джобов"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_missing_started_is_err() {
+        // джоб без time.started — возраст не вычислить: Err, не угадываем
+        let base = stub_server(
+            "HTTP/1.1 200 OK",
+            "application/json",
+            "{\"data\":[{\"kind\":\"shell\",\"status\":\"running\"}]}",
+        );
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert!(
+            c.background_busy("ses_x").await.is_err(),
+            "джоб без started не должен молча подавлять сталл"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_mixed_shape_is_err() {
+        // #1823, ревью Low: смешанная выдача (один джоб со started,
+        // второй без) — Err целиком, а не min по валидным: джоб без
+        // started может быть старейшим, возраст был бы занижен
+        let base = stub_server(
+            "HTTP/1.1 200 OK",
+            "application/json",
+            "{\"data\":[{\"kind\":\"shell\",\"status\":\"running\",\"time\":{\"started\":1}},{\"kind\":\"video\",\"status\":\"running\"}]}",
+        );
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert!(
+            c.background_busy("ses_x").await.is_err(),
+            "частичный started не должен давать частичный возраст"
         );
     }
 

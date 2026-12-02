@@ -33,6 +33,11 @@ pub const STALL_MAX_PINGS: u32 = 2;
 /// не закрыта — прямой промпт в сессию через 15 мин, повтор через 30.
 pub const STALL_SOFT_SILENCE_MS: u64 = 15 * 60_000;
 pub const STALL_SOFT_EVERY_MS: u64 = 30 * 60_000;
+/// Горизонт подавления сталл-детекта живым фоновым джобом (#1823,
+/// слово владельца 02.12.2026 «1 час»): running-джоб моложе горизонта —
+/// живая сессия, пинги/судья/эскалация не выполняются; старше —
+/// прежняя механика (страховка потерянного хода ADR-044).
+pub const STALL_JOB_HORIZON_MS: u64 = 60 * 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -145,6 +150,11 @@ pub struct TickOutcome {
     /// исчерпание окна подписки — пинги/эскалация не выполняются, сигнал
     /// массовости — tick_loop (main.rs).
     pub limit_paused: usize,
+    /// Строк с живым фоновым джобом (#1823): гейт подавил сталл-проход —
+    /// running-джоб моложе горизонта (вид не фильтруется: любой
+    /// running-вид = жизнь), пинги/эскалация не выполняются. Сигнал
+    /// массовости не нужен: подавление — норма контура, не деградация.
+    pub live_job_suppressed: usize,
     /// Строк с недостоверной пробой активности исполнителя (Err): отказ
     /// сталл-прохода строки — без эскалации и записи каунтеров (#1281).
     pub probe_failed: usize,
@@ -666,6 +676,7 @@ impl TickUseCase {
             stall_flagged = out.stall_flagged,
             compaction_running = out.compaction_running,
             limit_paused = out.limit_paused,
+            live_job_suppressed = out.live_job_suppressed,
             review_flagged = out.review_flagged,
             session_lost_flagged = out.session_lost_flagged,
             observed = out.observed,
@@ -1610,6 +1621,38 @@ impl TickUseCase {
         if let Some(quota) = &self.quota {
             if let Some(act) = self.quota_gate(quota, task, out).await {
                 return Ok(act);
+            }
+        }
+        // Живые фоновые джобы (#1823): running-джоб — сессия жива,
+        // хотя сообщений нет (вид не фильтруется). Подавление только
+        // моложе горизонта (STALL_JOB_HORIZON_MS): вечный джоб идёт
+        // прежней механикой (страховка потерянного хода ADR-044). Err пробы —
+        // прежняя механика немедленно (проба — улучшение, не зависимость,
+        // прецедент quota_gate #1477).
+        match self
+            .sessions
+            .project(&board.project)
+            .background_busy(&session)
+            .await
+        {
+            Ok(Some(age_ms)) if age_ms < STALL_JOB_HORIZON_MS => {
+                tracing::info!(
+                    event = "stall.live_job_suppressed",
+                    number = task.number(),
+                    job_age_min = age_ms / 60_000,
+                    "Живой фоновый джоб: сталл-проход подавлен — сессия жива"
+                );
+                out.live_job_suppressed += 1;
+                return Ok(StallAct::None);
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(
+                    event = "stall.jobs_probe_err",
+                    number = task.number(),
+                    error = %e,
+                    "Проба живых джобов недоступна — сталл-механика живёт как раньше"
+                );
             }
         }
         // Контур судьи (#1364): тот же гейтинг (тишина, раунд по статусу,
