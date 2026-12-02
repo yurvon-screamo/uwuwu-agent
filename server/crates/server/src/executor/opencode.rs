@@ -1562,6 +1562,26 @@ mod tests {
             None,
             "упавшая компакция — не маркер"
         );
+        // команда в полёте — реальный сосед маркера в хвосте (2.4.3
+        // Session.Message.Shell несёт верхнеуровневый status:
+        // running|exited|timeout|killed): фильтр по type обязан её
+        // отсечь — «любой running» это не компакция (ревью Common-2)
+        let shell_running = serde_json::json!({
+            "data": [{
+                "id": "msg_s", "type": "shell", "status": "running",
+                "command": "cargo test", "time": { "created": 11u64 }
+            }]
+        })
+        .to_string();
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", shell_running)]);
+        assert_eq!(
+            client(&base)
+                .compaction_running_ms("ses1")
+                .await
+                .expect("probe"),
+            None,
+            "running у shell-сообщения — не компакция (фильтр по type)"
+        );
     }
 
     #[tokio::test]

@@ -330,6 +330,11 @@ struct FakeSessions {
     /// вердикт тишины недостоверен, сталл-проход откладывается).
     /// AtomicBool — флип в двухфазных сценах (прецедент abort_fails).
     compaction_fails: AtomicBool,
+    /// Счётчик вызовов пробы маркера (#1857, ревью Common-1): контракт
+    /// «проба живёт только на сталл-решении» — гейт за порогами тишины
+    /// и интервалом раунда; лишний вызов = HTTP-зов на каждую строку
+    /// каждый тик (прецедент FakeQuota.calls).
+    compaction_calls: std::sync::atomic::AtomicUsize,
 }
 
 /// Слепок живой сессии в фейке: (id, agent, directory, outcome, updated).
@@ -377,6 +382,7 @@ impl FakeSessions {
             compacted: Mutex::default(),
             compaction_ms: Mutex::default(),
             compaction_fails: AtomicBool::new(false),
+            compaction_calls: std::sync::atomic::AtomicUsize::new(0),
         }
     }
     fn with_live(agent: &str) -> Self {
@@ -521,6 +527,7 @@ impl AgentSessionGateway for FakeSessions {
         Ok(self.activity_ms)
     }
     async fn compaction_running_ms(&self, _s: &str) -> UsecaseResult<Option<u64>> {
+        self.compaction_calls.fetch_add(1, Ordering::SeqCst);
         if self.compaction_fails.load(Ordering::SeqCst) {
             return Err(UsecaseError::Session(
                 "compaction probe недоступен (мок #1857)".into(),
@@ -1641,6 +1648,7 @@ fn wake_usecase(
         compacted: Mutex::default(),
         compaction_ms: Mutex::default(),
         compaction_fails: AtomicBool::new(false),
+        compaction_calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let u = TickUseCase {
         board,
@@ -4638,6 +4646,7 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
         compacted: Mutex::default(),
         compaction_ms: Mutex::default(),
         compaction_fails: AtomicBool::new(false),
+        compaction_calls: std::sync::atomic::AtomicUsize::new(0),
     };
     let (u, _, _, _) = usecase_with_sessions(
         vec![dead, candidate],
@@ -5381,6 +5390,7 @@ async fn undelivered_comment_is_not_marked_seen() {
             compacted: Mutex::default(),
             compaction_ms: Mutex::default(),
             compaction_fails: AtomicBool::new(false),
+            compaction_calls: std::sync::atomic::AtomicUsize::new(0),
         });
         let prs = Arc::new(FakePrs {
             state: PrState::Missing,
@@ -5467,6 +5477,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         compacted: Mutex::default(),
         compaction_ms: Mutex::default(),
         compaction_fails: AtomicBool::new(false),
+        compaction_calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let u2 = TickUseCase {
         board: board.clone(),
@@ -5563,6 +5574,7 @@ async fn multi_comment_tail_delivered_together() {
         compacted: Mutex::default(),
         compaction_ms: Mutex::default(),
         compaction_fails: AtomicBool::new(false),
+        compaction_calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -6939,6 +6951,95 @@ async fn compaction_gate_skips_judge_call() {
     assert_eq!(
         out.judge_calls, 1,
         "контроль: без маркера судья вызывается тем же тиком"
+    );
+}
+
+/// Проба маркера компакции живёт только на сталл-решении (#1857,
+/// ревью Common-1): строка в свежей тишине (ниже мягкого гейта) не
+/// доходит до сталл-прохода — маркер в хвосте пробу не дёргает.
+/// Гейт, поднятый выше порогов тишины, красит тестом: лишний
+/// HTTP-зов на каждую строку каждый тик и сигнал на здоровых
+/// компакциях (прецедент limit_probe_runs_only_at_stall_decision).
+#[tokio::test]
+async fn compaction_probe_skipped_while_silence_below_gate() {
+    const NOW: u64 = 100_000_000;
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        // тишина 5 минут — ниже мягкого гейта тишины
+        activity_ms: Some(NOW - 5 * 60_000),
+        idle_reply: true,
+        // маркер стоит: лишний вызов пробы виден даже на свежей строке
+        compaction_ms: Mutex::new(Some(NOW - 5 * 60_000)),
+        ..FakeSessions::new()
+    });
+    let u = quota_stall_usecase(
+        board,
+        sess.clone(),
+        Arc::new(MemState(Mutex::default())),
+        None,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        sess.compaction_calls.load(Ordering::SeqCst),
+        0,
+        "свежая строка не доходит до сталл-решения — проба маркера не зовётся"
+    );
+    assert_eq!(
+        out.compaction_running, 0,
+        "сигнала компакции на свежей строке нет"
+    );
+}
+
+/// Вторая граница того же контракта (ревью Common-1, фаза 2): тишина
+/// глубокая — сталл-проход достигнут, но интервал раунда пингов не
+/// вышел, проход завершается до гейта и проба не зовётся. Пин
+/// сюрприза ручного прогона #1857: после мягкого пинга сигнал
+/// компакции молчит до конца интервала — дизайн из тела, теперь
+/// закреплён юнитом.
+#[tokio::test]
+async fn compaction_probe_skipped_within_round_interval() {
+    const NOW: u64 = 100_000_000;
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        // тишина 25 минут — мягкий гейт пройден, сталл-проход идёт
+        activity_ms: Some(NOW - 25 * 60_000),
+        idle_reply: true,
+        compaction_ms: Mutex::new(Some(NOW - 25 * 60_000)),
+        ..FakeSessions::new()
+    });
+    // пинг раунда 2 минуты назад — интервал (30 мин) не вышел
+    let state = Arc::new(MemState(Mutex::new(MemStateInner {
+        stalls: vec![(64, Status::InProgress, NOW - 2 * 60_000)],
+        ..Default::default()
+    })));
+    let u = quota_stall_usecase(board, sess.clone(), state, None);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        sess.compaction_calls.load(Ordering::SeqCst),
+        0,
+        "интервал раунда не вышел — проход завершается до гейта"
+    );
+    assert_eq!(
+        out.compaction_running, 0,
+        "сигнала компакции внутри интервала нет"
     );
 }
 
