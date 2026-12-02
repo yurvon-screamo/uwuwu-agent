@@ -253,8 +253,8 @@ pub fn tool_descriptors() -> Value {
                 "title": string("new title"),
                 "type": string(&(type_enum_list() + "; empty — leave untouched")),
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
-                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage (fix the reply in the body/thread first). Ignored with a note when the row was not in Needs attention"),
-                "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; the round cap counts only request_changes")
+                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage (fix the reply in the body/thread first). Ignored with a note when the row is not in Needs attention"),
+                "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; approve resets the round streak, request_changes and verdict-less transitions count into the round cap")
             }))
         ),
         tool(
@@ -904,21 +904,35 @@ impl ToolHub {
         }
         // Парность вердикта (#1837): вердикт описывает переход — легален
         // только в одном вызове со status, иначе громкий отказ (прецедент
-        // owner_answer). Значение — из фиксированного набора.
-        let verdict = match args.get("verdict").and_then(|v| v.as_str()) {
-            None => None,
-            Some(raw) => match uwuwu_domain::ReviewVerdict::parse(raw) {
+        // owner_answer). Значение — из фиксированного набора; не-стринговый
+        // мусор (true/1/{}) не читается молча как «нет вердикта» — громкий
+        // отказ (прецедент automerge: последствия ключа не интерпретируются
+        // по умолчанию); null — «не задано» (конвенция строк).
+        let verdict_arg = args.get("verdict");
+        let verdict = match verdict_arg {
+            Some(v) if v.is_string() => match uwuwu_domain::ReviewVerdict::parse(
+                v.as_str().expect("string checked above"),
+            ) {
                 Some(v) if status.is_some() => Some(v),
-                Some(_) => return Err(
-                    "verdict requires a status in the same edit — one call = transition + verdict"
-                        .into(),
-                ),
+                Some(_) => {
+                    return Err(
+                        "verdict requires a status in the same edit — one call = transition + verdict"
+                            .into(),
+                    )
+                }
                 None => {
                     return Err(format!(
-                        "unknown verdict «{raw}» — fixed set: approve | request_changes"
+                        "unknown verdict «{}» — fixed set: approve | request_changes",
+                        v.as_str().expect("string checked above")
                     ))
                 }
             },
+            Some(v) if !v.is_null() => {
+                return Err(format!(
+                    "verdict: expecting string, got {v} — a verdict-bearing transition is never interpreted silently"
+                ))
+            }
+            _ => None,
         };
         let patch = uwuwu_usecase::TaskPatch {
             status: status.map(|s| uwuwu_usecase::parse_status(&s)),

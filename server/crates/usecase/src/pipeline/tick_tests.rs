@@ -14314,6 +14314,8 @@ async fn low_only_approve_edit_tick_chain_does_not_count() {
     // Цепочка edit → state → тик (#1837): Low-only approve одним вызовом
     // (status + verdict) откладывает вердикт в state; тик на переходе
     // ReviewResult → InProgress сбрасывает счётчик вместо инкремента.
+    // Предпосев серии 3 — Reset и «переход не тронут» различимы на
+    // уровне цепочки: счётчик после approve — 0, не 3 и не 4.
     let state = Arc::new(MemState(Mutex::default()));
     let writer = crate::tasks::write::TaskWriteUseCase {
         board: board_with_rows(vec![task(42, Status::ReviewResult)]),
@@ -14322,7 +14324,9 @@ async fn low_only_approve_edit_tick_chain_does_not_count() {
         clock: Arc::new(FixedClock),
         state: state.clone(),
     };
+    use crate::ports::TickStateStore as _;
     use crate::tasks::write::TaskWriter;
+    state.set_review_rounds("B", 42, 3);
     state
         .0
         .lock()
@@ -14355,7 +14359,7 @@ async fn low_only_approve_edit_tick_chain_does_not_count() {
     assert_eq!(
         state.review_rounds("B", 42),
         0,
-        "Low-only approve — зелёный вердикт, счётчик не двигается"
+        "Low-only approve — зелёный вердикт: серия 3 разорвана в ноль (не 4-й счёт и не нетронутая тройка)"
     );
     assert_eq!(
         state.review_verdict("B", 42),
@@ -14459,7 +14463,7 @@ async fn invisible_turnaround_between_ticks_clears_stale_approve() {
         None,
         "невидимый тику оборот стёр approve на стороне записи"
     );
-    // A → B: настоящий request_changes — счёт не потерян
+    // Настоящий подсчитанный раунд: request_changes по каналу (тик — счёт 1)
     writer
         .edit(
             "uwuwu",
@@ -14481,6 +14485,54 @@ async fn invisible_turnaround_between_ticks_clears_stale_approve() {
     assert_eq!(
         state.review_rounds("B", 42),
         1,
-        "stale approve не маскирует счёт: request_changes посчитан"
+        "request_changes — счёт как раньше"
+    );
+    // Хвост — два безвердиктных перехода (дев сдал, владелец вернул в
+    // работу): возврат — None-класс, счёт не трогает; счётная пара без
+    // вердикта — счёт как раньше (2): счётчик живёт дальше без маскировки
+    // стёртым stale approve.
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::ReviewResult),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (u2, _, _, _) = usecase_with_state(
+        vec![task(42, Status::ReviewResult)],
+        PrState::Missing,
+        state.clone(),
+    );
+    u2.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 42),
+        1,
+        "возврат дева — None-класс: счёт серии не тронут"
+    );
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (u3, _, _, _) = usecase_with_state(
+        vec![task(42, Status::InProgress)],
+        PrState::Missing,
+        state.clone(),
+    );
+    u3.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 42),
+        2,
+        "безвердиктный ход владельца после стёртого stale approve — счёт как раньше (1 → 2), а не Reset"
     );
 }

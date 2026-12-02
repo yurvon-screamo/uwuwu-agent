@@ -446,6 +446,15 @@ impl TaskWriter for TaskWriteUseCase {
             )));
         }
         let need_rows = patch.title.is_some();
+        // Парность вердикта — контракт usecase, не только presentation
+        // (#1837): внутрипроцессный вызывающий с verdict без status
+        // получает громкий отказ, а не молчаливое отбрасывание вердикта.
+        if patch.verdict.is_some() && patch.status.is_none() {
+            return Err(UsecaseError::Board(
+                "verdict requires a status in the same patch — one write = transition + verdict"
+                    .into(),
+            ));
+        }
         let rows = if need_rows {
             self.board.read_board(&board).await?
         } else {

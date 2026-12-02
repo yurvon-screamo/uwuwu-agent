@@ -1605,8 +1605,17 @@ say "фаза 17 ок: NA → Design с owner_answer без ручного фл�
 # (парковки нет), request_changes — инкремент; статусная запись без вердикта
 # стирает отложенный вердикт (окно A→B→A закрыто на стороне записи).
 # Наблюдаемое — review_rounds/review_verdicts в state-файле после тика.
-state_int() { # $1 — state-файл, $2 — python-выражение над корнем json
-  python3 -c "import json; d=json.load(open('$1')); print($2)" 2>/dev/null || echo EXPR_ERR
+state_int() { # $1 — state-файл, $2 — python-выражение над корнем json;
+  # сбой чтения (нет файла/python/битый json) не схлопывается в число —
+  # текст отказа называет реальную причину, а не винит счётчик
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    print(eval(sys.argv[2], {"d": d}))
+except Exception as e:
+    print(f"STATE_READ_FAILED: {type(e).__name__}: {e}")
+PY
 }
 wait_new_tick() { # $1 — лог сервера: ждём tick.completed новее счётчика
   local before after

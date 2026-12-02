@@ -274,9 +274,9 @@ impl Clock for FixedClock {
 /// edit() пишет и стирает отложенный вердикт (#1837) — state фиксирует
 /// запись вердикта; прочее — мёртвые заглушки под конструкцию.
 #[derive(Default)]
-struct NopState(Mutex<Option<uwuwu_domain::ReviewVerdict>>);
+struct VerdictRecordingState(Mutex<Option<uwuwu_domain::ReviewVerdict>>);
 
-impl TickStateStore for NopState {
+impl TickStateStore for VerdictRecordingState {
     fn last_comment_id(&self, _: &str, _: u64) -> Option<String> {
         None
     }
@@ -455,7 +455,7 @@ fn writer_with(board: Arc<StaleBoard>, fields: Arc<dyn IssueFieldStore>) -> Task
         fields,
         boards: vec![("uwuwu".into(), "B".into())],
         clock: Arc::new(FixedClock),
-        state: Arc::new(NopState::default()),
+        state: Arc::new(VerdictRecordingState::default()),
     }
 }
 
@@ -1112,7 +1112,11 @@ async fn fact_track_cache_edge_spends_no_fresh_read() {
 
 /// Фикстура вердикт-тестов (#1837): строка в Result review, state с
 /// журналом вердикта — write-path пишет и стирает отложенный вердикт.
-fn verdict_fixture() -> (Arc<StaleBoard>, Arc<NopState>, TaskWriteUseCase) {
+fn verdict_fixture() -> (
+    Arc<StaleBoard>,
+    Arc<VerdictRecordingState>,
+    TaskWriteUseCase,
+) {
     let board = Arc::new(StaleBoard {
         snapshot: vec![StaleBoard::task(11, Status::ReviewResult)],
         carrier: vec![StaleBoard::task(11, Status::ReviewResult)],
@@ -1121,7 +1125,7 @@ fn verdict_fixture() -> (Arc<StaleBoard>, Arc<NopState>, TaskWriteUseCase) {
         fresh_reads: Mutex::new(0),
         fresh_err: false,
     });
-    let state = Arc::new(NopState::default());
+    let state = Arc::new(VerdictRecordingState::default());
     let writer = TaskWriteUseCase {
         board: board.clone(),
         fields: Arc::new(FilledFields),
@@ -1167,7 +1171,7 @@ async fn status_edit_with_verdict_parks_it_in_state() {
     assert_eq!(
         state.0.lock().unwrap().clone(),
         Some(ReviewVerdict::Approve),
-        "вербикт отложен в state вместе со статусной записью"
+        "вердикт отложен в state вместе со статусной записью"
     );
 }
 

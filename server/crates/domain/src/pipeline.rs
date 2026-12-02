@@ -184,8 +184,9 @@ pub enum ReviewRoundStep {
 
 /// Структурированный вердикт ревьювера на статусном переходе (#1837):
 /// канал перехода читает структуру, не тексты (вторая узкая ревизия
-/// ADR-106 после Decision-судьи). None — ход без вердикта (владелец,
-/// фабрика, дев): счёт как раньше.
+/// ADR-106 после Decision-судьи). Отсутствие вердикта (нет значения
+/// в `Option<ReviewVerdict>`) — ход не ревьювера (владелец, фабрика,
+/// дев): счёт как раньше.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewVerdict {
     Approve,
@@ -193,13 +194,21 @@ pub enum ReviewVerdict {
 }
 
 impl ReviewVerdict {
-    /// Парсинг значения тула `task_edit.verdict`; неизвестное — None.
-    pub fn parse(key: &str) -> Option<Self> {
-        match key {
-            "approve" => Some(Self::Approve),
-            "request_changes" => Some(Self::RequestChanges),
-            _ => None,
+    /// Ключ значения тула `task_edit.verdict`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Approve => "approve",
+            Self::RequestChanges => "request_changes",
         }
+    }
+
+    /// Парсинг значения тула; неизвестный ключ — отсутствие вердикта.
+    pub fn parse(key: &str) -> Option<Self> {
+        let keys = [
+            (Self::Approve, "approve"),
+            (Self::RequestChanges, "request_changes"),
+        ];
+        keys.iter().find(|(_, k)| *k == key).map(|(v, _)| *v)
     }
 }
 

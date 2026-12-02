@@ -2253,3 +2253,34 @@ async fn task_edit_descriptor_carries_verdict_key() {
         "парность в описании тула: {verdict}"
     );
 }
+
+/// Строгая типизация вердикта (#1837, Low ревью результата): не-стринговый
+/// мусор (true/1/{}) не читается молча как «нет вердикта» — громкий отказ
+/// (прецедент automerge); null — «не задано» (конвенция строк).
+#[tokio::test]
+async fn task_edit_non_string_verdict_is_loudly_rejected() {
+    let tools = hub();
+    for garbage in [json!(true), json!(1), json!({})] {
+        let err = call(
+            &tools,
+            "task_edit",
+            json!({ "number": 1, "status": "Testing", "verdict": garbage }),
+        )
+        .await
+        .expect_err("отказ");
+        assert!(
+            err.starts_with("verdict: expecting string"),
+            "мусор {garbage} отвергнут с типовой ошибкой: {err}"
+        );
+    }
+    let ok = call(
+        &tools,
+        "task_edit",
+        json!({ "number": 1, "status": "Testing", "verdict": null }),
+    )
+    .await;
+    assert!(
+        ok.is_ok() || !ok.err().unwrap_or_default().contains("verdict: expecting"),
+        "null — «не задано», не типовой мусор"
+    );
+}
