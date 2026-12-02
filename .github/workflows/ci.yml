@@ -75,6 +75,7 @@ jobs:
             done <<< "$files"
             echo "rust=$rust" >> "$GITHUB_OUTPUT"
             echo "plugins=$plugins" >> "$GITHUB_OUTPUT"
+            echo "stand=$stand" >> "$GITHUB_OUTPUT"
           fi
           # server_deploy (#1211): только на push-ране мастера, дифф пуша
           # (PUSH_BASE..HEAD — устойчив к merge-commit/squash/rebase и
