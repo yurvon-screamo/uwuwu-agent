@@ -1333,6 +1333,40 @@ env_root = "/tmp/env"
         assert!(err.to_string().contains("конфиг:"), "каноничный префикс");
     }
 
+    /// Шов [oauth] (#1814): секция есть, env пуст — громкая ошибка старта.
+    /// Образец — `notify_section_without_env_fails_startup` рядом.
+    #[test]
+    fn oauth_section_without_env_fails_startup() {
+        const KEY: &str = "UWUWU_TEST_OAUTH_ABSENT_1814";
+        // secrets() читает и базовые секреты: подкладываем их, чтобы шов
+        // [oauth] был первой ошибкой (глобал процесса — сохраняем/возвращаем).
+        let old_gh = std::env::var("GH_TOKEN").ok();
+        let old_bearer = std::env::var("UWUWU_SERVER_BEARER").ok();
+        std::env::set_var("GH_TOKEN", "test");
+        std::env::set_var("UWUWU_SERVER_BEARER", "test");
+        std::env::remove_var(KEY);
+        let raw = format!(
+            "{}\n[oauth]\nissuer = \"https://auth.example\"\nresource = \"https://auth.example/mcp\"\npassword_env = \"{KEY}\"\n",
+            minimal()
+        );
+        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let err = cfg
+            .secrets()
+            .expect_err("секция без env должна валить старт");
+        match old_gh {
+            Some(v) => std::env::set_var("GH_TOKEN", v),
+            None => std::env::remove_var("GH_TOKEN"),
+        }
+        match old_bearer {
+            Some(v) => std::env::set_var("UWUWU_SERVER_BEARER", v),
+            None => std::env::remove_var("UWUWU_SERVER_BEARER"),
+        }
+        assert!(
+            err.to_string().contains(KEY),
+            "имя env в тексте ошибки: {err}"
+        );
+    }
+
     /// Секция + env — пара (токен, chat) для TelegramClient.
     #[test]
     fn notify_section_with_env_returns_token_and_chat() {

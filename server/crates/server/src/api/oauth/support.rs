@@ -272,6 +272,13 @@ pub struct GrantArtifacts {
 
 /// Только логин: возвращает куки сессии. Без assert-ов на authorize.
 pub async fn login_cookies(router: &axum::Router) -> String {
+    let (session, nonce) = login_session(router).await;
+    format!("{session}; {nonce}")
+}
+
+/// Общий шаг входа: форма → POST → пара кук (сессия + nonce).
+/// Один шов для `login_cookies` и `login_consent_page`.
+async fn login_session(router: &axum::Router) -> (String, String) {
     let (status, headers, _) = get(router, "/oauth/login?next=/", vec![]).await;
     assert_eq!(status, StatusCode::OK);
     let nonce = set_cookie(&headers, "uwuwu_oauth_nonce").expect("nonce cookie");
@@ -291,7 +298,7 @@ pub async fn login_cookies(router: &axum::Router) -> String {
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "login");
     let session = set_cookie(&headers, "uwuwu_oauth_session").expect("session cookie");
-    format!("{session}; {nonce}")
+    (session, nonce)
 }
 
 /// Authz-URL для готового client_id (без запроса): тесты сами решают,
@@ -320,38 +327,9 @@ pub async fn login_consent_page(
     redirect_uri: &str,
     scope: Option<&str>,
 ) -> (String, String, String) {
-    let (_, challenge) = pkce_pair();
-    let resource = "http://127.0.0.1:8099/mcp";
-    let (status, headers, _) = get(router, "/oauth/login?next=/", vec![]).await;
-    assert_eq!(status, StatusCode::OK);
-    let nonce = set_cookie(&headers, "uwuwu_oauth_nonce").expect("nonce cookie");
-    let form = format!("password=pw&nonce={}&next=/", enc(&nonce_value(&nonce)));
-    let (status, headers, _) = post(
-        router,
-        "/oauth/login",
-        vec![
-            (
-                "content-type",
-                "application/x-www-form-urlencoded".to_string(),
-            ),
-            ("cookie", nonce.clone()),
-        ],
-        axum::body::Body::from(form),
-    )
-    .await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "login");
-    let session = set_cookie(&headers, "uwuwu_oauth_session").expect("session cookie");
+    let (session, nonce) = login_session(router).await;
     let cookies = format!("{session}; {nonce}");
-    let mut authz = format!(
-        "/authorize?response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256&resource={}",
-        enc(client_id),
-        enc(redirect_uri),
-        enc(&challenge),
-        enc(resource),
-    );
-    if let Some(s) = scope {
-        authz.push_str(&format!("&scope={}", enc(s)));
-    }
+    let (authz, _) = authorize_url(client_id, redirect_uri, scope);
     let (status, _, body) = get(router, &authz, vec![("cookie", cookies.clone())]).await;
     assert_eq!(status, StatusCode::OK, "consent page");
     let page = String::from_utf8_lossy(&body).to_string();

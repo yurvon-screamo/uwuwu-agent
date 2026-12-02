@@ -1,7 +1,8 @@
 //! Постоянные DCR-регистрации (#1814): обёртка над `MemoryStorage`.
 //! Четыре клиентских метода — в `/data/oauth-clients.json`, остальное —
 //! делегат в память. Инвариант: файл и память меняются под одним
-//! tokio-локом (read → modify → save); битый файл — улика + громкий
+//! tokio-локом `write_lock` (read → modify → save; лок берётся и в
+//! `store.rs`, и в `store_impl.rs`); битый файл — улика + громкий
 //! отказ старта, а не тихий сброс.
 
 use super::file::{read_clients, save_clients};
@@ -52,7 +53,8 @@ impl FileClientStore {
         let file = match read_clients(&self.path) {
             Ok(file) => file,
             Err(e) => {
-                super::file::quarantine_corrupt(&self.path);
+                let quarantined = super::file::quarantine_corrupt(&self.path);
+                tracing::debug!(event = "oauth.corrupt_quarantined", quarantined);
                 return Err(e);
             }
         };
@@ -73,12 +75,14 @@ impl FileClientStore {
 
     /// Метка «авторизована»: ставится согласием (Allow) до выдачи кода —
     /// первое наблюдаемое использование регистрации; код/токен впереди.
+    /// Ошибки — через общий `logged()` (событие `oauth.store_failed`),
+    /// чтобы алерт на носитель видел и DCR, и Allow.
     pub async fn mark_authorized(&self, client_id: &ClientId) {
         let _guard = self.write_lock.lock().await;
         let mut file = match read_clients(&self.path) {
             Ok(file) => file,
             Err(e) => {
-                tracing::error!(event = "oauth.mark_unreadable", error = %e, "метка потеряна");
+                let _ = logged(e);
                 return;
             }
         };
@@ -93,7 +97,7 @@ impl FileClientStore {
             return;
         }
         if let Err(e) = save_clients(&self.path, &file) {
-            tracing::error!(event = "oauth.mark_failed", error = %e, "метка не сохранена");
+            let _ = logged(e);
         }
     }
 

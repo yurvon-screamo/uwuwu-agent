@@ -77,3 +77,50 @@ async fn corrupt_file_is_loud_not_silent() {
         }
     }
 }
+
+/// Живая порча не трогает файл: карантин — только старт, DCR — громкий
+/// 500 без улики, старая регистрация жива в памяти.
+#[tokio::test]
+async fn live_corrupt_does_not_quarantine() {
+    let holder = test_dir("store-live-corrupt");
+    let dir = holder.path();
+    let file = dir.join("oauth-clients.json");
+    let clock = std::sync::Arc::new(FakeClock::new(1_700_000_000_000));
+    let as_clock = clock.clone() as std::sync::Arc<dyn uwuwu_usecase::Clock>;
+    let store = super::FileClientStore::new(
+        file.clone(),
+        vec!["mcp:tools".to_string()],
+        30,
+        100,
+        as_clock,
+    );
+    store.bootstrap().await.expect("чистый старт");
+    store.put_client(client("live-old")).await.expect("put");
+    // Порча на живом процессе — как ручная правка мимо рестарта.
+    std::fs::write(&file, "{not json").expect("corrupt fixture");
+    let err = store
+        .put_client(client("live-new"))
+        .await
+        .expect_err("битый стор — громко");
+    assert!(
+        err.to_string().contains("corrupt"),
+        "причина в ошибке: {err}"
+    );
+    // Файл на месте без улики — следующий старт увидит порчу, а не пустоту.
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("file stays"),
+        "{not json"
+    );
+    let quarantined = std::fs::read_dir(dir)
+        .expect("ls")
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+        .any(|n| n.starts_with("oauth-clients.json.corrupt-"));
+    assert!(!quarantined, "живой процесс улику не сохраняет");
+    // Старая регистрация жива в памяти.
+    let found = store
+        .get_client(&oauth_as::ClientId::new("live-old"))
+        .await
+        .expect("read")
+        .expect("жива в памяти");
+    assert_eq!(found.client_id.as_str(), "live-old");
+}

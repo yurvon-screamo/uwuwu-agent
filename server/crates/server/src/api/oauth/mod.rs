@@ -80,7 +80,7 @@ pub async fn build_oauth(
     store
         .bootstrap()
         .await
-        .map_err(|e| format!("oauth clients: {e}"))?;
+        .map_err(|e| format!("oauth store: {e}"))?;
     let mut server_cfg = ServerConfig::new(cfg.issuer.clone(), format!("{}/device", cfg.issuer));
     let mut reg = RegistrationConfig::new();
     reg.allowed_grant_types = vec![GrantType::AuthorizationCode, GrantType::RefreshToken];

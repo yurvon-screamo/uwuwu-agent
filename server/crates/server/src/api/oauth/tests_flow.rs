@@ -320,10 +320,8 @@ async fn oauth_disabled_still_requires_bearer() {
 async fn anonymous_authorize_returns_after_login() {
     let (router, _, _, _dir) = stand().await;
     let client_id = register(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
-    let target = format!(
-        "/authorize?response_type=code&client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A8099%2Fcb&code_challenge={}&code_challenge_method=S256&resource=http%3A%2F%2F127.0.0.1%3A8099%2Fmcp&scope=mcp%3Atools",
-        super::support::pkce_pair().1
-    );
+    let (target, _) =
+        super::support::authorize_url(&client_id, "http://127.0.0.1:8099/cb", Some("mcp:tools"));
     let (status, headers, _) = get(&router, &target, vec![]).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "аноним → логин");
     let login_url = headers

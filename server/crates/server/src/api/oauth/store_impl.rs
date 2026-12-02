@@ -1,5 +1,7 @@
 //! Trait-impl стора (#1814): делегат в память + 4 клиентских
-//! метода в файл. Логика блокировок и свипа — в `store.rs`.
+//! метода в файл. Блокировка — общий `write_lock` стора (берётся
+//! и здесь, и в `store.rs`); инвариант «файл и память под одним
+//! локом» держится на обоих файлах через `pub(crate)`-поля.
 
 use super::file::{read_clients, save_clients, ClientRow};
 use super::store::{logged, FileClientStore};
@@ -24,7 +26,9 @@ impl Storage for FileClientStore {
         let _guard = self.write_lock.lock().await;
         let mut filled = client;
         super::file::fill_empty_scopes(&mut filled, &self.scope_fill);
-        self.sweep_locked().await.map_err(logged)?;
+        // Свип уже пишет свой отказ в журнал сам (logged внутри);
+        // повторный logged здесь дублировал бы одну ошибку дважды.
+        self.sweep_locked().await?;
         let mut file = read_clients(&self.path).map_err(logged)?;
         // Кап — только новые записи: обновление существующей не должно
         // отказывать рабочей регистрации из-за чужого переподключения.

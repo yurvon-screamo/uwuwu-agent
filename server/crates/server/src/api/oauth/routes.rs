@@ -64,7 +64,8 @@ async fn purge_stale(
     next.run(req).await
 }
 
-/// Лимитер публичных страниц: закрывает неаутентифицированный рост
+/// Лимитер всего OAuth-роутера (метаданные, /token, /authorize,
+/// /register, страницы): закрывает неаутентифицированный рост
 /// nonce-карты. Порог щедрый: легитимных юзеров двое.
 async fn page_limiter(
     State(state): State<Arc<HostState>>,
