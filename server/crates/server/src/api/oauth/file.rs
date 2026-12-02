@@ -36,18 +36,32 @@ pub fn fill_empty_scopes(client: &mut Client, scope_fill: &[String]) {
     }
 }
 
-/// Чтение: нет файла — пусто; не читается/не парсится — улика рядом
-/// (`<имя>.corrupt-<unix сек>`, удержание одной последней) + Err.
+/// Чтение без побочных эффектов: нет файла — пусто; иначе — содержимое
+/// или ошибка. Переименование битого файла — только через
+/// `quarantine_corrupt` (старт), живые чтения файл не трогают.
 pub fn read_clients(path: &Path) -> Result<ClientFile, oauth_as::StorageError> {
     use oauth_as::StorageError;
     match std::fs::read(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ClientFile::default()),
-        Err(e) => Err(StorageError::new(format!("oauth clients unreadable: {e}"))),
-        Ok(raw) => serde_json::from_slice(&raw).map_err(|e| {
-            preserve_corrupt(path);
-            StorageError::new(format!("oauth clients corrupt (evidence kept aside): {e}"))
-        }),
+        Err(e) => Err(StorageError::new(format!("clients unreadable: {e}"))),
+        Ok(raw) => serde_json::from_slice(&raw)
+            .map_err(|e| StorageError::new(format!("clients corrupt (evidence kept aside): {e}"))),
     }
+}
+
+/// Карантин битого файла: улика рядом (`<имя>.corrupt-<unix сек>`,
+/// удержание одной последней). Вызывает только старт — живые чтения
+/// файл не переименовывают, иначе следующий старт видит «нет файла».
+/// Возвращает true, если улика сохранена.
+pub fn quarantine_corrupt(path: &Path) -> bool {
+    let Ok(raw) = std::fs::read(path) else {
+        return false;
+    };
+    if serde_json::from_slice::<ClientFile>(&raw).is_ok() {
+        return false;
+    }
+    preserve_corrupt(path);
+    true
 }
 
 /// Атомарная запись: tmp + fsync + rename (по образцу `state.rs`).
@@ -55,20 +69,21 @@ pub fn read_clients(path: &Path) -> Result<ClientFile, oauth_as::StorageError> {
 pub fn save_clients(path: &Path, file: &ClientFile) -> Result<(), oauth_as::StorageError> {
     use oauth_as::StorageError;
     let raw = serde_json::to_vec_pretty(file)
-        .map_err(|e| StorageError::new(format!("oauth clients serialize: {e}")))?;
+        .map_err(|e| StorageError::new(format!("clients serialize: {e}")))?;
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| StorageError::new(format!("oauth mkdir: {e}")))?;
+        std::fs::create_dir_all(dir)
+            .map_err(|e| StorageError::new(format!("clients mkdir: {e}")))?;
     }
     let tmp = path.with_extension("tmp");
     let mut f = std::fs::File::create(&tmp)
-        .map_err(|e| StorageError::new(format!("oauth write tmp: {e}")))?;
+        .map_err(|e| StorageError::new(format!("clients write tmp: {e}")))?;
     use std::io::Write;
     f.write_all(&raw)
-        .map_err(|e| StorageError::new(format!("oauth write tmp: {e}")))?;
+        .map_err(|e| StorageError::new(format!("clients write tmp: {e}")))?;
     f.sync_all()
-        .map_err(|e| StorageError::new(format!("oauth sync tmp: {e}")))?;
+        .map_err(|e| StorageError::new(format!("clients sync tmp: {e}")))?;
     drop(f);
-    std::fs::rename(&tmp, path).map_err(|e| StorageError::new(format!("oauth rename: {e}")))?;
+    std::fs::rename(&tmp, path).map_err(|e| StorageError::new(format!("clients rename: {e}")))?;
     if let Some(dir) = path.parent() {
         if let Ok(d) = std::fs::File::open(dir) {
             let _ = d.sync_all();

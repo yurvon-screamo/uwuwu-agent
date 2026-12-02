@@ -54,7 +54,7 @@ async fn authorization_server_metadata_has_no_device_members() {
     }
 }
 
-async fn tools_list(mcp: &axum::Router, token: &str) -> (axum::http::StatusCode, String) {
+async fn tools_list(mcp: &axum::Router, token: &str) -> (StatusCode, String) {
     let (status, _, bytes) = post(
         mcp,
         "/mcp",
@@ -267,8 +267,27 @@ fn mcp_app(gate: Option<std::sync::Arc<super::OauthGate>>) -> axum::Router {
     crate::api::mcp_router(state)
 }
 
-/// Регрессия High круга 2: без секции [oauth] запрос без верного
-/// bearer — прежний 401 без challenge, как до задачи.
+/// Страницы логина не кэшируются и не фреймятся (defense-in-depth).
+#[tokio::test]
+async fn login_pages_carry_no_store_headers() {
+    let (router, _, _, _dir) = stand().await;
+    let (status, headers, _) = get(&router, "/oauth/login?next=/", vec![]).await;
+    assert_eq!(status, StatusCode::OK);
+    for (name, want) in [
+        ("content-type", "text/html; charset=utf-8"),
+        ("cache-control", "no-store"),
+        ("x-frame-options", "DENY"),
+    ] {
+        assert_eq!(
+            headers.get(name).and_then(|v| v.to_str().ok()),
+            Some(want),
+            "{name}"
+        );
+    }
+}
+
+/// Без секции [oauth] запрос без верного bearer — прежний 401
+/// без challenge, как до задачи (регрессионный тест гейта).
 #[tokio::test]
 async fn oauth_disabled_still_requires_bearer() {
     let mcp = mcp_app(None);
@@ -298,8 +317,7 @@ async fn oauth_disabled_still_requires_bearer() {
 async fn anonymous_authorize_returns_after_login() {
     let (router, _, _, _dir) = stand().await;
     let client_id = register(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
-    let (verifier, challenge) = super::support::pkce_pair();
-    let _ = verifier;
+    let (_verifier, challenge) = super::support::pkce_pair();
     let target = format!(
         "/authorize?response_type=code&client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A8099%2Fcb&code_challenge={challenge}&code_challenge_method=S256&resource=http%3A%2F%2F127.0.0.1%3A8099%2Fmcp&scope=mcp%3Atools"
     );
@@ -503,9 +521,10 @@ async fn swept_client_is_rejected_at_authorize() {
     let (authz, _verifier) =
         super::support::authorize_url(&client_id, "http://127.0.0.1:8099/cb", Some("mcp:tools"));
     let (status, headers, _) = get(&router, &authz, vec![("cookie", cookies)]).await;
-    assert!(
-        status.is_client_error(),
-        "неизвестный клиент — отказ, а не код: {status:?}"
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "выметенный клиент: {status:?}"
     );
     let location = headers
         .get(axum::http::header::LOCATION)
@@ -620,17 +639,13 @@ async fn login_form_ignores_foreign_next() {
 }
 
 /// Пустой пароль владельца — громкий отказ сборки, а не тихий off.
+/// Пояс поверх `Config::secrets`: `build_oauth` не принимает пустой
+/// секрет, даже если вызван напрямую, а не через конфиг.
 #[tokio::test]
 async fn empty_owner_password_is_loud_refusal() {
     use std::sync::Arc;
-    let dir = std::env::temp_dir().join(format!(
-        "oauth-empty-pw-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).expect("tmp");
+    let holder = super::support::test_dir("empty-pw");
+    let dir = holder.path();
     let clock = Arc::new(super::support::FakeClock::new(1));
     let cfg = crate::config::OauthCfg {
         issuer: "http://127.0.0.1:8099".to_string(),
@@ -651,5 +666,4 @@ async fn empty_owner_password_is_loud_refusal() {
     )
     .await;
     assert!(res.is_err(), "пустой пароль — отказ старта");
-    let _ = std::fs::remove_dir_all(&dir);
 }

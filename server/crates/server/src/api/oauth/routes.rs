@@ -64,8 +64,8 @@ async fn purge_stale(
     next.run(req).await
 }
 
-/// Лимитер публичных страниц: без него — неаутентифицированный рост
-/// nonce-карты (High круга 1). Порог щедрый: легитимных юзеров двое.
+/// Лимитер публичных страниц: закрывает неаутентифицированный рост
+/// nonce-карты. Порог щедрый: легитимных юзеров двое.
 async fn page_limiter(
     State(state): State<Arc<HostState>>,
     req: axum::http::Request<axum::body::Body>,

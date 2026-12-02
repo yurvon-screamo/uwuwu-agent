@@ -1,7 +1,7 @@
 //! DCR-контракты (#1814): allowlist «всё или ничего», скоупы,
 //! кап/TTL, лимитеры — всё по проводу через адаптер.
 
-use super::support::{get, json, post, stand, stand_with_limits};
+use super::support::{get, json, post, stand, stand_with_limits, StatusCode};
 
 #[tokio::test]
 async fn grok_documented_array_registers() {
@@ -22,7 +22,7 @@ async fn grok_documented_array_registers() {
         axum::body::Body::from(body.to_string()),
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::CREATED, "DCR Grok");
+    assert_eq!(status, StatusCode::CREATED, "DCR Grok");
     let resp: serde_json::Value = json(&bytes);
     assert!(resp["client_id"].as_str().is_some_and(|s| !s.is_empty()));
 }
@@ -46,7 +46,7 @@ async fn foreign_redirect_denies_whole_registration() {
     )
     .await;
     // Политика Deny: провод — 401 и ничего больше.
-    assert_eq!(status, axum::http::StatusCode::UNAUTHORIZED);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -65,7 +65,7 @@ async fn scope_outside_ceiling_is_invalid_client_metadata() {
         axum::body::Body::from(body.to_string()),
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     let resp: serde_json::Value = json(&bytes);
     assert_eq!(resp["error"], "invalid_client_metadata");
 }
@@ -91,7 +91,7 @@ async fn register_limiter_answers_429_with_retry_after() {
             axum::body::Body::from(body.to_string()),
         )
         .await;
-        assert_eq!(status, axum::http::StatusCode::CREATED);
+        assert_eq!(status, StatusCode::CREATED);
     }
     let (status, headers, _) = post(
         &router,
@@ -100,7 +100,7 @@ async fn register_limiter_answers_429_with_retry_after() {
         axum::body::Body::from(body.to_string()),
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert!(headers.contains_key(axum::http::header::RETRY_AFTER));
 }
 
@@ -122,7 +122,7 @@ async fn cap_recovers_after_ttl_sweep() {
             axum::body::Body::from(reg(i)),
         )
         .await;
-        assert_eq!(status, axum::http::StatusCode::CREATED, "регистрация {i}");
+        assert_eq!(status, StatusCode::CREATED, "регистрация {i}");
     }
     // 101-я при полном сторе — пустой 500 (кап только новых записей).
     let (status, _, _) = post(
@@ -132,7 +132,7 @@ async fn cap_recovers_after_ttl_sweep() {
         axum::body::Body::from(reg(100)),
     )
     .await;
-    assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     // +31 день: свип сносит неавторизованные, кап восстанавливается.
     clock.advance_ms(31 * 24 * 60 * 60 * 1000);
     let (status, _, _) = post(
@@ -142,11 +142,7 @@ async fn cap_recovers_after_ttl_sweep() {
         axum::body::Body::from(reg(101)),
     )
     .await;
-    assert_eq!(
-        status,
-        axum::http::StatusCode::CREATED,
-        "восстановление после свипа"
-    );
+    assert_eq!(status, StatusCode::CREATED, "восстановление после свипа");
 }
 
 #[tokio::test]
@@ -165,7 +161,7 @@ async fn dead_paths_answer_404() {
         } else {
             post(&router, uri, vec![], axum::body::Body::empty()).await
         };
-        assert_eq!(status, axum::http::StatusCode::NOT_FOUND, "{uri}");
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
     }
 }
 
@@ -189,6 +185,6 @@ async fn lookalike_redirect_is_denied_on_the_wire() {
             axum::body::Body::from(body.to_string()),
         )
         .await;
-        assert_eq!(status, axum::http::StatusCode::UNAUTHORIZED, "{uri}");
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri}");
     }
 }

@@ -3,6 +3,7 @@
 //! клиенты обязаны это переваривать. Auth — bearer (тот же, что /health).
 
 use crate::api::tools::ToolHub;
+use crate::api::OauthGate;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -37,11 +38,8 @@ async fn reject() -> impl IntoResponse {
     (StatusCode::METHOD_NOT_ALLOWED, "stateless MCP: POST only")
 }
 
-/// OAuth-ветка гейта (#1814): вызывается только при включённом OAuth
-/// (None отсечён вызывателем в прежний 401). Интроспекция: разрешено —
-/// None (идём дальше), отказ — готовый ответ.
-async fn oauth_deny(oauth: &Option<Arc<super::OauthGate>>, token: &str) -> Option<Response> {
-    let gate = oauth.as_ref()?;
+/// OAuth-ветка гейта (#1814): вызывается только при включённом OAuth.
+async fn oauth_deny(gate: &OauthGate, token: &str) -> Option<Response> {
     let verdict = gate.authorize(token).await;
     tracing::debug!(
         event = "mcp.oauth",
@@ -79,13 +77,11 @@ async fn handle(
         // Статичный bearer мимо — второй шанс: OAuth-токен (#1814).
         // OAuth выключен — прежний 401 без challenge, как до задачи.
         let token = auth.strip_prefix("Bearer ").unwrap_or_default();
-        match &state.oauth {
-            None => return json_error(None, -32000, "unauthorized"),
-            Some(_) => {
-                if let Some(deny) = oauth_deny(&state.oauth, token).await {
-                    return deny;
-                }
-            }
+        let Some(gate) = &state.oauth else {
+            return json_error(None, -32000, "unauthorized");
+        };
+        if let Some(deny) = oauth_deny(gate, token).await {
+            return deny;
         }
     }
     let msg: Value = match serde_json::from_slice(&body) {

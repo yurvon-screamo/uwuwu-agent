@@ -49,9 +49,9 @@ impl Drop for TmpDir {
     }
 }
 
-fn tmpdir() -> TmpDir {
+pub fn test_dir(prefix: &str) -> TmpDir {
     let path = std::env::temp_dir().join(format!(
-        "oauth-test-{}-{}",
+        "oauth-{prefix}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -60,6 +60,10 @@ fn tmpdir() -> TmpDir {
     ));
     std::fs::create_dir_all(&path).expect("oauth test dir");
     TmpDir { path }
+}
+
+fn tmpdir() -> TmpDir {
+    test_dir("test")
 }
 
 /// Стенд: issuer/resource на loopback, пароль `pw`, лимитеры ослаблены

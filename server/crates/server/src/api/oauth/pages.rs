@@ -2,6 +2,8 @@
 //! Минимальные функциональные формы без дизайн-системы: называют
 //! клиента и точный скоуп, Allow/Deny — двумя равными кнопками.
 
+use axum::http::StatusCode;
+
 /// HTML-escape интерполяций: consent доверяет только своим данным.
 pub fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -85,7 +87,7 @@ pub fn approval_key(client_id: &str, scope: &str) -> String {
 
 /// HTML-ответ хоста: без кэширования и без фреймов (defense-in-depth;
 /// кликджекинг уже закрыт `SameSite=Lax` сессии).
-pub fn html_response(status: axum::http::StatusCode, page: String) -> oauth_as::http::Response {
+pub fn html_response(status: StatusCode, page: String) -> oauth_as::http::Response {
     let mut resp = oauth_as::http::Response::new(oauth_as::http::Body::from(
         oauth_as::http::Bytes::from(page),
     ));
@@ -101,8 +103,7 @@ pub fn html_response(status: axum::http::StatusCode, page: String) -> oauth_as::
     );
     resp.headers_mut()
         .insert("x-frame-options", "DENY".parse().expect("oauth html frame"));
-    *resp.status_mut() =
-        axum::http::StatusCode::from_u16(status.as_u16()).expect("oauth html status");
+    *resp.status_mut() = StatusCode::from_u16(status.as_u16()).expect("oauth html status");
     resp
 }
 

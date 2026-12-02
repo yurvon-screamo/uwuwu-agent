@@ -1,6 +1,6 @@
 //! Стойкость клиентского стора (#1814): рестарт не теряет регистрации.
 
-use super::support::FakeClock;
+use super::support::{test_dir, FakeClock};
 use oauth_as::{store::Storage, Client, ClientAuth, GrantType, ScopeSet};
 
 fn client(id: &str) -> Client {
@@ -16,29 +16,10 @@ fn client(id: &str) -> Client {
     }
 }
 
-fn tmpdir() -> (std::path::PathBuf, impl Drop) {
-    struct Guard(std::path::PathBuf);
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let path = std::env::temp_dir().join(format!(
-        "oauth-store-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&path).expect("oauth test dir");
-    let guard = Guard(path.clone());
-    (path, guard)
-}
-
 #[tokio::test]
 async fn client_survives_store_restart() {
-    let (dir, _guard) = tmpdir();
+    let holder = test_dir("store");
+    let dir = holder.path();
     let file = dir.join("state.json");
     let clock = std::sync::Arc::new(FakeClock::new(1_700_000_000_000));
     let as_clock = clock.clone() as std::sync::Arc<dyn uwuwu_usecase::Clock>;
@@ -66,7 +47,8 @@ async fn client_survives_store_restart() {
 
 #[tokio::test]
 async fn corrupt_file_is_loud_not_silent() {
-    let (dir, _guard) = tmpdir();
+    let holder = test_dir("store-corrupt");
+    let dir = holder.path();
     let file = dir.join("oauth-clients.json");
     std::fs::write(&file, "{not json").expect("corrupt fixture");
     let clock = std::sync::Arc::new(FakeClock::new(1_700_000_000_000));
@@ -82,12 +64,12 @@ async fn corrupt_file_is_loud_not_silent() {
         "битый файл — громкий отказ"
     );
     // Улика рядом, исходник не затёрт пустым.
-    let kept = std::fs::read_dir(&dir)
+    let kept = std::fs::read_dir(dir)
         .expect("ls")
         .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
         .any(|n| n.starts_with("oauth-clients.json.corrupt-"));
     assert!(kept, "улика corrupt-* на месте");
-    for entry in std::fs::read_dir(&dir).expect("ls").flatten() {
+    for entry in std::fs::read_dir(dir).expect("ls").flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with("oauth-clients.json.corrupt-") {
             let body = std::fs::read_to_string(entry.path()).unwrap_or_default();

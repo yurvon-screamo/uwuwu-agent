@@ -2,8 +2,8 @@
 
 use super::super::pages::{login_page, parse_form, valid_return_to};
 use super::helpers::{client_ip, cookie, set_cookie};
-use super::NONCE_COOKIE;
-use super::SESSION_COOKIE;
+use super::{NONCE_COOKIE, SESSION_COOKIE};
+use axum::http::StatusCode;
 use std::sync::Arc;
 
 pub async fn login_form(
@@ -11,7 +11,6 @@ pub async fn login_form(
     headers: axum::http::HeaderMap,
     uri: axum::http::Uri,
 ) -> axum::response::Response {
-    use axum::response::IntoResponse;
     // Лимитер — слоем на роутере (middleware): здесь только форма.
     let next = parse_form(uri.query().unwrap_or(""))
         .remove("next")
@@ -30,19 +29,28 @@ pub async fn login_form(
         return super::consent::redirect(&next);
     }
     let nonce = state.sessions.issue_nonce(state.clock.now_ms());
+    login_page_response(StatusCode::OK, &nonce, &next)
+}
+
+/// Страница логина в обоих исходах: форма с новым nonce и запрет
+/// кэширования/фреймов — одинаковый конверт для 200 и 401.
+fn login_page_response(status: StatusCode, nonce: &str, next: &str) -> axum::response::Response {
+    use axum::response::IntoResponse;
     (
-        axum::http::StatusCode::OK,
+        status,
         [
             (
                 axum::http::header::SET_COOKIE,
-                set_cookie(NONCE_COOKIE, &nonce, Some(600)),
+                set_cookie(NONCE_COOKIE, nonce, Some(600)),
             ),
             (
                 axum::http::header::CONTENT_TYPE,
                 "text/html; charset=utf-8".to_string(),
             ),
+            (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
+            (axum::http::header::X_FRAME_OPTIONS, "DENY".to_string()),
         ],
-        login_page(&next, &nonce),
+        login_page(next, nonce),
     )
         .into_response()
 }
@@ -59,7 +67,7 @@ pub async fn login_submit(
     if let Err(retry) = state.login_limiter.check(&ip) {
         tracing::warn!(event = "oauth.login_limited", ip = %ip, "лимит логина");
         return (
-            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::TOO_MANY_REQUESTS,
             [(axum::http::header::RETRY_AFTER, retry.to_string())],
             "rate limited",
         )
@@ -84,21 +92,7 @@ pub async fn login_submit(
     if !(nonce_ok && password_ok) {
         tracing::warn!(event = "oauth.login_failed", ip = %ip, "неверный пароль/nonce");
         let nonce = state.sessions.issue_nonce(state.clock.now_ms());
-        return (
-            axum::http::StatusCode::UNAUTHORIZED,
-            [
-                (
-                    axum::http::header::SET_COOKIE,
-                    set_cookie(NONCE_COOKIE, &nonce, Some(600)),
-                ),
-                (
-                    axum::http::header::CONTENT_TYPE,
-                    "text/html; charset=utf-8".to_string(),
-                ),
-            ],
-            login_page(&next, &nonce),
-        )
-            .into_response();
+        return login_page_response(StatusCode::UNAUTHORIZED, &nonce, &next);
     }
     let sid = uuid::Uuid::new_v4().to_string();
     let now = state.clock.now_ms();
@@ -114,7 +108,7 @@ pub async fn login_submit(
         );
     });
     (
-        axum::http::StatusCode::SEE_OTHER,
+        StatusCode::SEE_OTHER,
         [
             (axum::http::header::LOCATION, next),
             (

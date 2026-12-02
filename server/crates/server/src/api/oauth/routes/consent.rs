@@ -4,6 +4,7 @@ use super::super::pages::{approval_key, consent_page, html_response, parse_form,
 use super::super::sessions::Sessions;
 use super::helpers::cookie;
 use super::SESSION_COOKIE;
+use axum::http::StatusCode;
 use oauth_as::{ApprovalDecision, ApprovalRequest};
 use std::sync::Arc;
 
@@ -41,7 +42,7 @@ pub fn approval_decision(sessions: &Sessions, req: &ApprovalRequest<'_>) -> Appr
                 &req.uri.to_string(),
                 &csrf,
             );
-            ApprovalDecision::Respond(Box::new(html_response(axum::http::StatusCode::OK, page)))
+            ApprovalDecision::Respond(Box::new(html_response(StatusCode::OK, page)))
         }
     }
 }
@@ -61,7 +62,7 @@ fn issue_csrf() -> String {
 pub fn redirect(to: &str) -> axum::response::Response {
     use axum::response::IntoResponse;
     (
-        axum::http::StatusCode::SEE_OTHER,
+        StatusCode::SEE_OTHER,
         [(axum::http::header::LOCATION, to.to_string())],
         "",
     )
@@ -81,7 +82,7 @@ pub async fn consent_submit(
     };
     let return_to = form.get("return_to").cloned().unwrap_or_default();
     if !valid_return_to(&return_to) {
-        return (axum::http::StatusCode::BAD_REQUEST, "bad return_to").into_response();
+        return (StatusCode::BAD_REQUEST, "bad return_to").into_response();
     }
     let decision = state.sessions.with_map(|map| {
         let row = map.get_mut(&sid)?;
@@ -112,9 +113,7 @@ pub async fn consent_submit(
     });
     let (client_id, allow) = match decision {
         Some(Ok(v)) => v,
-        Some(Err(())) => {
-            return (axum::http::StatusCode::FORBIDDEN, "expired form").into_response()
-        }
+        Some(Err(())) => return (StatusCode::FORBIDDEN, "expired form").into_response(),
         None => return redirect("/oauth/login"),
     };
     if allow {

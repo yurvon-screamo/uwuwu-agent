@@ -12,6 +12,7 @@ mod routes;
 mod service;
 mod sessions;
 mod store;
+mod store_impl;
 
 pub use gate::{verdict_label, OauthGate, OauthVerdict};
 pub use store::FileClientStore;
