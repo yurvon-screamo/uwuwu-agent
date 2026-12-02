@@ -234,13 +234,38 @@ else
   bad "срез стенда: хелпер stand_config.sh упал"
 fi
 
+# (б) гарды #1837: цель, уже несущая часть секций (memory-конфиг с #1833
+# полный сам), не получает дублей заголовков — дописывается только
+# недостающее; слепое дополнение давало duplicate key и мёртвый старт.
+PROBE_CFG2="$OUT_DIR/stand_config_guard_probe.toml"
+: > "$PROBE_CFG2"
+# shellcheck disable=SC1091
+if source "$STAND_DIR/stand_config.sh" \
+   && { stand_slice_section "$SERVER_DIR/config.toml" executor.model_aliases >> "$PROBE_CFG2"; \
+        stand_slice_section "$SERVER_DIR/config.toml" search >> "$PROBE_CFG2"; } \
+   && stand_append_runtime_sections "$PROBE_CFG2"; then
+  dups="$(grep -oE '^\[[^]]+\]' "$PROBE_CFG2" | sort | uniq -d)"
+  got2="$(grep -oE '^\[[^]]+\]' "$PROBE_CFG2" | sed 's/^\[\(.*\)\]$/\1/' | sort)"
+  if [ -z "$dups" ] && [ "$got2" = "$want" ]; then
+    ok "гарды среза: цель с живыми секциями без дублей, множество == allow-list"
+  else
+    bad "гарды среза: дубли '$dups' или множество != allow-list"
+  fi
+else
+  bad "гарды среза: прогон хелпера над предзасеянной целью упал"
+fi
+
 # Структурная сторона по всем скриптам стендов, кроме самих хелперов:
 # класс болезни #1822 (локальный срез «до конца файла» тащит любую новую
 # хвостовую секцию в конфиг стенда) ловится в четвёртом и будущих скриптах.
 for f in "$STAND_DIR"/*.sh; do
   case "$(basename "$f")" in stand_ports.sh|stand_config.sh) continue ;; esac
+  # Детектор класса: локальная функция среза ИЛИ любой sed-диапазон
+  # «от секции до конца файла» — хвост `]/,$p` (и экранированная форма
+  # `]/,\$p` в двойных кавычках) как общий литерал всех форм, включая
+  # срез от другой секции без имени функции.
   if grep -qE '^(stand_)?append_runtime_sections\(\)' "$f" \
-     || grep -qF "/^\[search\]/,\$p" "$f"; then
+     || grep -qE ']/,\\?\$p' "$f"; then
     bad "$(basename "$f"): локальная копия среза секций — класс болезни #1822 вернулся, режь через stand_config.sh"
   else
     ok "$(basename "$f"): локальной копии среза нет (stand_config.sh)"

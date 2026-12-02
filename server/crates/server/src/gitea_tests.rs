@@ -1,9 +1,14 @@
 //! Тесты Gitea PR-шлюза (#1269): строгий парс `/pulls/<n>` (живой фрейм
 //! foilcap#31 / PR #74), классификация probe-тела (state/merged/mergeable,
-//! mergeable-отсутствие → Pending по симметрии #1232), merge-ответы PUT
-//! (успех / конфликт / 404 / 401 / 5xx без тела — merge-пин ревью плана).
+//! mergeable-отсутствие → Pending по симметрии #1232), merge-вызовы и
+//! ответы (успех / расписание 201 / 409 already-scheduled / пустой 405 /
+//! конфликт / 404 / 401 / 5xx — пины #1848: глагол POST, тело расписания,
+//! идемпотентный ретрай).
 
-use crate::gitea::{classify_merge, classify_pr, parse_gitea_pr_url, GiteaPrGateway};
+use crate::gitea::{
+    classify_merge, classify_pr, merge_body, merge_request_parts, parse_gitea_pr_url,
+    GiteaPrGateway,
+};
 use serde_json::json;
 use std::collections::HashMap;
 use uwuwu_usecase::{PrGateway, PrState};
@@ -53,7 +58,7 @@ fn classifies_pr_body() {
             mergeable: true,
             ci_green: true
         },
-        "#447: репо без PR-CI — зелёный"
+        "#1848 (решение 3): required-чеки держит форж — фабрика CI не читает, зелёный"
     );
     assert_eq!(
         classify_pr(&json!({ "state": "open", "mergeable": false })),
@@ -87,6 +92,54 @@ fn classifies_merge_responses() {
         classify_merge(500, "").unwrap_err().contains("HTTP 500"),
         "пустое тело — статус в сообщении"
     );
+}
+
+#[test]
+fn merge_schedules_native_automerge() {
+    // #1848: Gitea-мерж ставит нативное расписание авто-мержа (форж сам
+    // держит PR до зелёных required-чеков, поллинга в фабрике нет), стиль
+    // — merge как прежде
+    let body = merge_body();
+    assert_eq!(body["Do"], "merge");
+    assert_eq!(body["merge_when_checks_succeed"], true);
+}
+
+#[test]
+fn merge_uses_post_verb() {
+    // Common-пин ревью #1848: классификаторные тесты не различают глагол —
+    // пустой 405 у classify_merge был отказом и на сломанном PUT; возврат
+    // к PUT зелёный без этого пина (у Gitea на /merge только
+    // GET/POST/DELETE)
+    let (method, url) = merge_request_parts("git.l4a.ru", "ek", "ai-generator", 134);
+    assert_eq!(
+        method,
+        reqwest::Method::POST,
+        "PUT на /merge отвечает пустым 405 — только POST"
+    );
+    assert!(
+        url.ends_with("/repos/ek/ai-generator/pulls/134/merge"),
+        "{url}"
+    );
+}
+
+#[test]
+fn remerge_of_scheduled_pr_is_success_not_bounce() {
+    // #1848: тик зовёт merge каждый проход, пока строка в Review; повторный
+    // вызов на уже запланированном авто-мерже — 409 ErrAlreadyScheduledTo-
+    // AutoMerge от Gitea, желаемое состояние уже стоит — успех без bounce
+    let already =
+        "pull request is already scheduled to auto merge when checks succeed [pull_id: 134]";
+    assert!(classify_merge(409, &format!(r#"{{"message": "{already}"}}"#)).is_ok());
+    // чужой 409 — обычный отказ (например конфликт мержа)
+    assert!(classify_merge(409, r#"{"message": "merge conflicts"}"#).is_err());
+}
+
+#[test]
+fn empty_method_not_allowed_is_error_not_success() {
+    // Пустое тело при 405 — отказ (подпись чужого метода на /merge Gitea;
+    // в классе уже покрыт classifies_merge_responses). НЕ пин глагола:
+    // на PUT-мутации остаётся зелёным — глагол держит merge_uses_post_verb.
+    assert!(classify_merge(405, "").is_err());
 }
 
 // ——— probe-шлюз без сети (детерминированные гарды деградационной матрицы) ———
@@ -186,6 +239,9 @@ async fn live_probe_real_gitea_pr_is_not_missing() {
     );
     println!("live probe PR #74 вердикт: {state:?}");
     if let PrState::Open { ci_green, .. } = &state {
-        assert!(ci_green, "#447: репо без PR-CI — зелёный");
+        assert!(
+            ci_green,
+            "#1848 (решение 3): форж гейтит сам, фабрика CI не читает"
+        );
     }
 }

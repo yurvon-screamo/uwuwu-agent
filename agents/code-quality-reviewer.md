@@ -35,6 +35,10 @@ remarks.
    approve → `Testing` · request_changes → `In Progress` · Low-only → `In Progress`
    (`fact_track` rows return to `Result review` with the fix mark — see the Low-only section below):
    the developer fixes the Low items and moves the row forward themselves, without a second review.
+   Both verdict status edits carry the structured verdict key `verdict` (#1837):
+   `verdict: "approve"` on approve/Low-only, `verdict: "request_changes"` on request_changes —
+   the pipeline counts only request_changes into the round cap; a Low-only approve without
+   the key parks the row falsely at the cap.
    The tester's test commits after your approve — not your subject: they are reviewed by
    the "Testing review" stage.
 5. **Questions to the user** — a comment on the task + the `Needs attention` status: wait for the answer (the factory will deliver it to you by a wakeup); the answer received — continue your work.

@@ -1031,11 +1031,16 @@ impl TickUseCase {
                 match self.prs.merge(&board.repo, url).await {
                     Ok(()) => {
                         // мерж без закрытия: строка остаётся в Review —
-                        // финализация (Done) всегда за владельцем (#1232)
+                        // финализация (Done) всегда за владельцем (#1232).
+                        // Ok = «принято форжем»: GitHub — немедленный мерж,
+                        // Gitea (#1848) — мерж ИЛИ нативное расписание
+                        // авто-мержа (201 schedule / 409 already-scheduled
+                        // на ретраях тика, пока висят required-чеки);
+                        // факт мержа добирает следующий probe (Merged)
                         tracing::info!(
-                            event = "automerge.merged",
+                            event = "automerge.accepted",
                             number = task.number(),
-                            "Automerge: PR смержен — строка остаётся в Review"
+                            "Automerge: мерж принят форжем (мерж или нативное расписание Gitea) — строка остаётся в Review"
                         );
                         Ok(true)
                     }

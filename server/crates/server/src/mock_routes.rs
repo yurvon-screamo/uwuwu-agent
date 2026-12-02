@@ -15,6 +15,9 @@ pub const MOCK_ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/api/session/{id}"),
     ("POST", "/api/session/{id}/abort"),
     ("POST", "/api/session/{id}/age"),
+    // Контроль-ручка #1857 (незавершённая компакция) — в манифесте на
+    // равных с /age: pin-проба гоняет её живьём на каждом прогоне
+    ("POST", "/api/session/{id}/compaction"),
     ("POST", "/api/session/{id}/interrupt"),
     ("POST", "/api/session/{id}/prompt"),
     ("POST", "/api/session/{id}/command"),

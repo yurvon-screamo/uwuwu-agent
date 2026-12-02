@@ -33,7 +33,15 @@ stand_append_runtime_sections() { # $1 — файл конфига стенда
   local root src sec
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   src="$root/config.toml"
+  # Гард #1837: секция, уже живущая в цели (memory-конфиг с #1833 несёт
+  # [executor.model_aliases]/[executor.models]/[search]/[pipeline] сам),
+  # не дописывается — слепое дополнение давало duplicate key и мёртвый
+  # старт сервера. Дописывается только недостающее, по-секционно. Форма
+  # `if ! grep` — не `grep || …`: под set -e зовущего несработавший grep
+  # на последней итерации уронил бы вызов со статусом 1.
   for sec in executor.model_aliases executor.models search pipeline api github blob bots; do
-    stand_slice_section "$src" "$sec" >> "$1"
+    if ! grep -q "^\[$sec\]" "$1"; then
+      stand_slice_section "$src" "$sec" >> "$1"
+    fi
   done
 }

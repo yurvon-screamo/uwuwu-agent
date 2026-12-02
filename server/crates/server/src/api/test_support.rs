@@ -582,6 +582,10 @@ impl TickStateStore for StubState {
         0
     }
     fn set_review_rounds(&self, _: &str, _: u64, _: u32) {}
+    fn review_verdict(&self, _: &str, _: u64) -> Option<uwuwu_domain::ReviewVerdict> {
+        None
+    }
+    fn set_review_verdict(&self, _: &str, _: u64, _: Option<uwuwu_domain::ReviewVerdict>) {}
     fn own_comment(&self, _: &str) -> bool {
         false
     }

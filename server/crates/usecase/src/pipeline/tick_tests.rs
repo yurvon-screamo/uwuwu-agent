@@ -321,6 +321,20 @@ struct FakeSessions {
     compact_mark_at_post: Mutex<Vec<u64>>,
     /// Журнал нативных компактов (#1626 re-entry + #1634 compact_pass).
     compacted: Mutex<Vec<String>>,
+    /// Маркер незавершённой компакции (#1857): ms создания running-
+    /// compaction-сообщения журнала — проба сталл-гейта компакции.
+    /// None — маркера нет (старая механика без изменений). Mutex —
+    /// двухфазные сцены «маркер появился/исчез» (прецедент FakeQuota).
+    compaction_ms: Mutex<Option<u64>>,
+    /// Отказ пробы маркера компакции (Err — срез честности #1281:
+    /// вердикт тишины недостоверен, сталл-проход откладывается).
+    /// AtomicBool — флип в двухфазных сценах (прецедент abort_fails).
+    compaction_fails: AtomicBool,
+    /// Счётчик вызовов пробы маркера (#1857, ревью Common-1): контракт
+    /// «проба живёт только на сталл-решении» — гейт за порогами тишины
+    /// и интервалом раунда; лишний вызов = HTTP-зов на каждую строку
+    /// каждый тик (прецедент FakeQuota.calls).
+    compaction_calls: std::sync::atomic::AtomicUsize,
 }
 
 /// Слепок живой сессии в фейке: (id, agent, directory, outcome, updated).
@@ -366,6 +380,9 @@ impl FakeSessions {
             compact_mark_at_post: Mutex::default(),
 
             compacted: Mutex::default(),
+            compaction_ms: Mutex::default(),
+            compaction_fails: AtomicBool::new(false),
+            compaction_calls: std::sync::atomic::AtomicUsize::new(0),
         }
     }
     fn with_live(agent: &str) -> Self {
@@ -509,6 +526,15 @@ impl AgentSessionGateway for FakeSessions {
         }
         Ok(self.activity_ms)
     }
+    async fn compaction_running_ms(&self, _s: &str) -> UsecaseResult<Option<u64>> {
+        self.compaction_calls.fetch_add(1, Ordering::SeqCst);
+        if self.compaction_fails.load(Ordering::SeqCst) {
+            return Err(UsecaseError::Session(
+                "compaction probe недоступен (мок #1857)".into(),
+            ));
+        }
+        Ok(*self.compaction_ms.lock().unwrap())
+    }
     async fn last_assistant_reply(
         &self,
         _s: &str,
@@ -649,6 +675,8 @@ struct MemStateInner {
     loops: Vec<(u64, Slot, Status, u32)>,
     /// (number, rounds) — цикл-гвард ревью-контура (#1311)
     review_rounds: Vec<(u64, u32)>,
+    /// (number, verdict) — отложенный вердикт статусной записи (#1837)
+    review_verdicts: Vec<(u64, Option<uwuwu_domain::ReviewVerdict>)>,
     /// (number, status, rounds) — цикл-гвард аналитики (#1135)
     analys_loops: Vec<(u64, Status, u32)>,
     /// (number, status, repeats) — цикл-гвард ревью-контура
@@ -950,6 +978,24 @@ impl TickStateStore for MemState {
             e.1 = rounds;
         } else {
             g.review_rounds.push((n, rounds));
+        }
+    }
+    fn review_verdict(&self, _b: &str, n: u64) -> Option<uwuwu_domain::ReviewVerdict> {
+        self.0
+            .lock()
+            .unwrap()
+            .review_verdicts
+            .iter()
+            .rev()
+            .find(|(num, _)| *num == n)
+            .and_then(|(_, v)| *v)
+    }
+    fn set_review_verdict(&self, _b: &str, n: u64, verdict: Option<uwuwu_domain::ReviewVerdict>) {
+        let mut g = self.0.lock().unwrap();
+        if let Some(e) = g.review_verdicts.iter_mut().find(|(num, _)| *num == n) {
+            e.1 = verdict;
+        } else {
+            g.review_verdicts.push((n, verdict));
         }
     }
     fn own_comment(&self, id: &str) -> bool {
@@ -1620,6 +1666,9 @@ fn wake_usecase(
         usage: Mutex::default(),
 
         compacted: Mutex::default(),
+        compaction_ms: Mutex::default(),
+        compaction_fails: AtomicBool::new(false),
+        compaction_calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let u = TickUseCase {
         board,
@@ -2389,7 +2438,7 @@ async fn automerge_merged_is_noop_row_stays_review() {
     // резолв совпадает с живой ячейкой — переписывания нет (ревью Low #1519)
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/3".into());
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 0, "no-op не считается мержем");
+    assert_eq!(out.automerge_accepted, 0, "no-op не считается мержем");
     assert_eq!(out.automerge_bounced, 0, "no-op — не bounce");
     assert_eq!(prs.merges.lock().unwrap().len(), 0, "merge-API не зовётся");
     let log = board.log.lock().unwrap();
@@ -2415,7 +2464,7 @@ async fn automerge_merged_via_branch_is_noop_and_fills_cell() {
     let (u, board, _, prs) = usecase(vec![t], PrState::Merged);
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/99".into());
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 0);
+    assert_eq!(out.automerge_accepted, 0);
     assert_eq!(
         out.automerge_bounced, 0,
         "смерженный руками PR — не bounce «PR not found»"
@@ -2448,7 +2497,7 @@ async fn automerge_merged_cell_fill_failure_warns_without_bounce() {
         .set_pr_fails
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 0);
+    assert_eq!(out.automerge_accepted, 0);
     assert_eq!(
         out.automerge_bounced, 0,
         "отказ записи на Merged — не bounce: строка ждёт владельца"
@@ -2482,7 +2531,7 @@ async fn automerge_green_open_without_url_bounces_defensively() {
     );
     // url: None — вердикт Open без конкретного PR
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 0);
+    assert_eq!(out.automerge_accepted, 0);
     assert_eq!(out.automerge_bounced, 1, "без цели вердикта мержа нет");
     assert!(prs.merges.lock().unwrap().is_empty());
     let log = board.log.lock().unwrap();
@@ -2522,7 +2571,7 @@ async fn automerge_merge_failure_bounces_with_counter() {
     );
     prs.merge_fails.store(true, Ordering::Relaxed);
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 0, "неудавшийся мерж не считается");
+    assert_eq!(out.automerge_accepted, 0, "неудавшийся мерж не считается");
     assert_eq!(
         out.automerge_bounced, 1,
         "merge fail — семантический bounce"
@@ -2578,7 +2627,7 @@ async fn automerge_green_merges_row_stays_review() {
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/5".into());
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(prs.merges.lock().unwrap().len(), 1);
-    assert_eq!(out.automerged, 1);
+    assert_eq!(out.automerge_accepted, 1);
     assert_eq!(out.automerge_bounced, 0, "мерж — не bounce");
     let log = board.log.lock().unwrap();
     assert!(
@@ -2610,7 +2659,7 @@ async fn automerge_fills_empty_pr_cell_from_probe_before_merge() {
     );
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/77".into());
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 1, "мерж состоялся");
+    assert_eq!(out.automerge_accepted, 1, "мерж состоялся");
     assert_eq!(out.automerge_bounced, 0, "дозаполнение — не bounce");
     assert_eq!(
         prs.merges.lock().unwrap().as_slice(),
@@ -2644,7 +2693,7 @@ async fn automerge_repairs_stale_pr_cell_from_probe() {
     );
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/99".into());
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 1);
+    assert_eq!(out.automerge_accepted, 1);
     assert_eq!(
         prs.merges.lock().unwrap().as_slice(),
         ["https://github.com/a/c/pull/99"],
@@ -2679,7 +2728,7 @@ async fn automerge_cell_fill_failure_bounces_without_merge() {
         .set_pr_fails
         .store(true, std::sync::atomic::Ordering::Relaxed); // мок-отказ записи canonical PR-ячейки
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.automerged, 0, "мержа без ячейки нет");
+    assert_eq!(out.automerge_accepted, 0, "мержа без ячейки нет");
     assert_eq!(out.automerge_bounced, 1, "отказ дозаполнения — bounce");
     assert!(
         prs.merges.lock().unwrap().is_empty(),
@@ -2758,7 +2807,7 @@ async fn automerge_foreign_url_is_quiet_row_stays_review() {
     let (u, board, _, prs) = usecase(vec![t], PrState::Foreign);
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(prs.merges.lock().unwrap().len(), 0, "merge не зовётся");
-    assert_eq!(out.automerged, 0);
+    assert_eq!(out.automerge_accepted, 0);
     let log = board.log.lock().unwrap();
     assert!(
         !log.iter()
@@ -2981,7 +3030,7 @@ async fn one_tick_keeps_all_branch_outcomes_and_carrier_writes() {
             spawns_done: 1,
             held_cup: 1,
             observed: 1,
-            automerged: 1,
+            automerge_accepted: 1,
             attention_flagged: 1,
             ..Default::default()
         },
@@ -4615,6 +4664,9 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
         usage: Mutex::default(),
 
         compacted: Mutex::default(),
+        compaction_ms: Mutex::default(),
+        compaction_fails: AtomicBool::new(false),
+        compaction_calls: std::sync::atomic::AtomicUsize::new(0),
     };
     let (u, _, _, _) = usecase_with_sessions(
         vec![dead, candidate],
@@ -5356,6 +5408,9 @@ async fn undelivered_comment_is_not_marked_seen() {
             usage: Mutex::default(),
 
             compacted: Mutex::default(),
+            compaction_ms: Mutex::default(),
+            compaction_fails: AtomicBool::new(false),
+            compaction_calls: std::sync::atomic::AtomicUsize::new(0),
         });
         let prs = Arc::new(FakePrs {
             state: PrState::Missing,
@@ -5440,6 +5495,9 @@ async fn undelivered_comment_is_not_marked_seen() {
         usage: Mutex::default(),
 
         compacted: Mutex::default(),
+        compaction_ms: Mutex::default(),
+        compaction_fails: AtomicBool::new(false),
+        compaction_calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let u2 = TickUseCase {
         board: board.clone(),
@@ -5534,6 +5592,9 @@ async fn multi_comment_tail_delivered_together() {
         usage: Mutex::default(),
 
         compacted: Mutex::default(),
+        compaction_ms: Mutex::default(),
+        compaction_fails: AtomicBool::new(false),
+        compaction_calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -6659,6 +6720,346 @@ async fn limit_pause_skips_judge_call() {
     assert_eq!(
         out.judge_calls, 1,
         "контроль: при живом окне судья вызывается на том же тике"
+    );
+}
+
+// —— Гейт незавершённой компакции (#1857) ——
+
+/// Компакция-сталл-сцена: строка в глубокой тишине с раундом пингов,
+/// свежайшая запись журнала сессии — running-компакция (нативный
+/// compact в полёте, инцидент вечера 30.11). `compaction_ms` — маркер
+/// (None — маркера нет), `quota` — проба лимитного гейта.
+fn compaction_stall_fixture(
+    compaction_ms: Option<u64>,
+    quota: Option<Arc<dyn QuotaProbe>>,
+) -> (
+    Arc<FakeBoard>,
+    Arc<MemState>,
+    Arc<FakeSessions>,
+    TickUseCase,
+) {
+    const NOW: u64 = 100_000_000;
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sessions = Arc::new(FakeSessions {
+        activity_ms: Some(NOW - 25 * 60_000),
+        idle_reply: true,
+        compaction_ms: Mutex::new(compaction_ms),
+        ..FakeSessions::new()
+    });
+    // раунд пингов текущего процесса: сталл-точка достигнута
+    let state = Arc::new(MemState(Mutex::new(MemStateInner {
+        stalls: vec![
+            (64, Status::InProgress, NOW - 40 * 60_000),
+            (64, Status::InProgress, NOW - 35 * 60_000),
+        ],
+        ..Default::default()
+    })));
+    let u = quota_stall_usecase(board.clone(), sessions.clone(), state.clone(), quota);
+    (board, state, sessions, u)
+}
+
+/// Главный сценарий #1857: тишина при живой сессии — незавершённая
+/// компакция. Сталл-механика не применяется: ни пингов, ни эскалации,
+/// ни парковки; раунд не пишется; сигнал — счётчик гейта. Красный до
+/// фикса: строка паркуется в Needs attention по мёртвому шаблону.
+#[tokio::test]
+async fn compaction_running_silence_holds_row_without_pings_or_parking() {
+    const NOW: u64 = 100_000_000;
+    let (board, state, _sessions, u) = compaction_stall_fixture(Some(NOW - 25 * 60_000), None);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.compaction_running, 1,
+        "компакция-тишина видима в счётчике гейта"
+    );
+    assert_eq!(out.stall_flagged, 0, "эскалации по компакции нет");
+    assert_eq!(out.stall_pings, 0, "автопинг на компакции не отправляется");
+    assert_eq!(
+        out.soft_pings, 0,
+        "мягкий пинг на компакции не отправляется"
+    );
+    assert_eq!(
+        state.0.lock().unwrap().stalls.len(),
+        2,
+        "каунтеры раунда не растут — компакция не сталл-раунд"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("status#64=NeedsAttention")),
+        "строка не паркуется: компакция — не мёртвый сталл"
+    );
+    assert!(
+        board.comments.is_empty(),
+        "коммент-пингов нет — владелец не будится"
+    );
+}
+
+/// Компакция-гейт старше лимитного (#1857): сцена с исчерпанным окном
+/// квоты И маркером компакции — сигнал компакции, лимитная пауза не
+/// срабатывает и проба квоты не тратится (причина тишины сессии
+/// точнее провайдерного окна). После завершения компакции строку
+/// возьмёт лимитный гейт следующим тиком.
+#[tokio::test]
+async fn compaction_gate_precedes_limit_gate() {
+    const NOW: u64 = 100_000_000;
+    let quota = Arc::new(FakeQuota::new(FakeQuotaState::Exhausted));
+    let (_board, _state, _sessions, u) =
+        compaction_stall_fixture(Some(NOW - 25 * 60_000), Some(quota.clone()));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.compaction_running, 1,
+        "компакция-тишина классифицирована компакцией"
+    );
+    assert_eq!(out.limit_paused, 0, "лимитная пауза не сработала");
+    assert_eq!(
+        quota.calls.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "гейт до квоты: проба квоты на компакции не тратится"
+    );
+}
+
+/// Err пробы маркера — сталл-проход строки откладывается громко
+/// (срез честности #1281): вердикт тишины без маркера недостоверен,
+/// эскалация по нему — та же ложная парковка, против которой гейт.
+#[tokio::test]
+async fn compaction_probe_err_defers_row_pass() {
+    let (board, state, sessions, _u) = compaction_stall_fixture(None, None);
+    sessions.compaction_fails.store(true, Ordering::SeqCst);
+    let u = quota_stall_usecase(board.clone(), sessions, state, None);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.probe_failed, 1,
+        "Err пробы маркера — проход отложен громко"
+    );
+    assert_eq!(out.stall_flagged, 0, "эскалации по недостоверной пробе нет");
+    assert_eq!(out.compaction_running, 0, "сигнал компакции не выдаётся");
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("status#64=NeedsAttention")),
+        "строка не паркуется по недостоверной пробе"
+    );
+}
+
+/// Маркер исчез (компакция завершилась) — старая механика возвращается:
+/// мягкий пинг уходит idle-сессии, гейт не держит строку вечно.
+#[tokio::test]
+async fn compaction_gate_releases_when_marker_clears() {
+    const NOW: u64 = 100_000_000;
+    let (board, _state, sessions, _u) = compaction_stall_fixture(Some(NOW - 25 * 60_000), None);
+    let held = quota_stall_usecase(
+        board.clone(),
+        sessions.clone(),
+        Arc::new(MemState(Mutex::default())),
+        None,
+    );
+    let out = held.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.compaction_running, 1,
+        "маркер на месте — строка держится"
+    );
+    assert_eq!(out.soft_pings, 0, "пингов на компакции нет");
+    *sessions.compaction_ms.lock().unwrap() = None;
+    let released = quota_stall_usecase(
+        board.clone(),
+        sessions.clone(),
+        Arc::new(MemState(Mutex::default())),
+        None,
+    );
+    let out = released.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.compaction_running, 0,
+        "маркера нет — компакция-класс не применяется"
+    );
+    assert_eq!(
+        out.soft_pings, 1,
+        "механика вернулась: мягкий пинг idle-сессии после компакции"
+    );
+}
+
+/// Гейт до судьи (#1857, зеркало limit_pause_skips_judge_call):
+/// компакция-тишина на judge-стадии не сжигает вызов decision-модели;
+/// контроль — маркер снят, тот же тик зовёт судью.
+#[tokio::test]
+async fn compaction_gate_skips_judge_call() {
+    const NOW: u64 = 100_000_000;
+    struct FreezeClock;
+    impl Clock for FreezeClock {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            NOW
+        }
+    }
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![judge_row(
+            64,
+            Status::InProgress,
+            "ses_dev_64",
+            Slot::Dev,
+        )]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::InProgress);
+    let make_uc = |compaction: Option<u64>| {
+        let sessions = Arc::new(FakeSessions {
+            activity_ms: Some(NOW - 70 * 60_000),
+            idle_reply: false,
+            compaction_ms: Mutex::new(compaction),
+            ..FakeSessions::new()
+        });
+        TickUseCase {
+            board: board.clone(),
+            sessions: Arc::new(SessionRouter::uniform(sessions)),
+            prs: Arc::new(FakePrs {
+                state: PrState::Missing,
+                merges: Mutex::default(),
+                merge_fails: AtomicBool::new(false),
+                url: Mutex::default(),
+                probes: Mutex::default(),
+            }),
+            clock: Arc::new(FreezeClock),
+            state: Arc::new(MemState(Mutex::default())),
+            models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+            boot_ms: NOW - 50 * 60_000,
+            judge: Some(judge.clone()),
+            judge_cfg: JudgeCfg {
+                enabled: true,
+                ..JudgeCfg::default()
+            },
+            quota: None,
+        }
+    };
+    let out = make_uc(Some(NOW - 70 * 60_000))
+        .run(&plan(Mode::Live, 7))
+        .await
+        .unwrap();
+    assert_eq!(
+        out.compaction_running, 1,
+        "компакция-тишина на judge-стадии классифицирована"
+    );
+    assert_eq!(
+        out.judge_calls, 0,
+        "гейт до судьи: на компакции decision-модель не вызывается"
+    );
+    let out = make_uc(None).run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.judge_calls, 1,
+        "контроль: без маркера судья вызывается тем же тиком"
+    );
+}
+
+/// Проба маркера компакции живёт только на сталл-решении (#1857,
+/// ревью Common-1): строка в свежей тишине (ниже мягкого гейта) не
+/// доходит до сталл-прохода — маркер в хвосте пробу не дёргает.
+/// Гейт, поднятый выше порогов тишины, красит тестом: лишний
+/// HTTP-зов на каждую строку каждый тик и сигнал на здоровых
+/// компакциях (прецедент limit_probe_runs_only_at_stall_decision).
+#[tokio::test]
+async fn compaction_probe_skipped_while_silence_below_gate() {
+    const NOW: u64 = 100_000_000;
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        // тишина 5 минут — ниже мягкого гейта тишины
+        activity_ms: Some(NOW - 5 * 60_000),
+        idle_reply: true,
+        // маркер стоит: лишний вызов пробы виден даже на свежей строке
+        compaction_ms: Mutex::new(Some(NOW - 5 * 60_000)),
+        ..FakeSessions::new()
+    });
+    let u = quota_stall_usecase(
+        board,
+        sess.clone(),
+        Arc::new(MemState(Mutex::default())),
+        None,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        sess.compaction_calls.load(Ordering::SeqCst),
+        0,
+        "свежая строка не доходит до сталл-решения — проба маркера не зовётся"
+    );
+    assert_eq!(
+        out.compaction_running, 0,
+        "сигнала компакции на свежей строке нет"
+    );
+}
+
+/// Вторая граница того же контракта (ревью Common-1, фаза 2): тишина
+/// глубокая — сталл-проход достигнут, но интервал раунда пингов не
+/// вышел, проход завершается до гейта и проба не зовётся. Пин
+/// сюрприза ручного прогона #1857: после мягкого пинга сигнал
+/// компакции молчит до конца интервала — дизайн из тела, теперь
+/// закреплён юнитом.
+#[tokio::test]
+async fn compaction_probe_skipped_within_round_interval() {
+    const NOW: u64 = 100_000_000;
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        // тишина 25 минут — мягкий гейт пройден, сталл-проход идёт
+        activity_ms: Some(NOW - 25 * 60_000),
+        idle_reply: true,
+        compaction_ms: Mutex::new(Some(NOW - 25 * 60_000)),
+        ..FakeSessions::new()
+    });
+    // пинг раунда 2 минуты назад — интервал (30 мин) не вышел
+    let state = Arc::new(MemState(Mutex::new(MemStateInner {
+        stalls: vec![(64, Status::InProgress, NOW - 2 * 60_000)],
+        ..Default::default()
+    })));
+    let u = quota_stall_usecase(board, sess.clone(), state, None);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        sess.compaction_calls.load(Ordering::SeqCst),
+        0,
+        "интервал раунда не вышел — проход завершается до гейта"
+    );
+    assert_eq!(
+        out.compaction_running, 0,
+        "сигнала компакции внутри интервала нет"
     );
 }
 
@@ -14287,4 +14688,515 @@ fn candidate_queue_only_filter_keeps_single_row() {
 
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].3.number(), 8);
+}
+
+#[tokio::test]
+async fn low_only_approve_edit_tick_chain_does_not_count() {
+    // Цепочка edit → state → тик (#1837): Low-only approve одним вызовом
+    // (status + verdict) откладывает вердикт в state; тик на переходе
+    // ReviewResult → InProgress сбрасывает счётчик вместо инкремента.
+    // Предпосев серии 2: баг-путь (вердикт игнорируется) посчитал бы
+    // третий раунд БЕЗ паркинга (3 < капа) — счётчик стал бы 3 и ассерт
+    // «0» красный; Reset даёт 0. Серия 3 здесь не годится: баг-путь
+    // паркует строку и тоже обнуляет счётчик — ассерт не различил бы.
+    let state = Arc::new(MemState(Mutex::default()));
+    let writer = crate::tasks::write::TaskWriteUseCase {
+        board: board_with_rows(vec![task(42, Status::ReviewResult)]),
+        fields: Arc::new(FakeFields),
+        boards: vec![("uwuwu".into(), "B".into())],
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+    };
+    use crate::ports::TickStateStore as _;
+    use crate::tasks::write::TaskWriter;
+    state.set_review_rounds("B", 42, 2);
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((42, Status::ReviewResult));
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(uwuwu_domain::ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("ReviewResult → In Progress с verdict: approve легален");
+    assert_eq!(
+        state.review_verdict("B", 42),
+        Some(uwuwu_domain::ReviewVerdict::Approve),
+        "write-path отложил approve"
+    );
+    let (u, _, _, _) = usecase_with_state(
+        vec![task(42, Status::InProgress)],
+        PrState::Missing,
+        state.clone(),
+    );
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 42),
+        0,
+        "Low-only approve — зелёный вердикт: серия 2 разорвана в ноль (баг-путь дал бы 3-й счёт без паркинга)"
+    );
+    assert_eq!(
+        state.review_verdict("B", 42),
+        None,
+        "тик потребил и стёр отложенный вердикт"
+    );
+}
+
+#[tokio::test]
+async fn request_changes_edit_tick_chain_counts() {
+    // Контроль: request_changes по тому же каналу — инкремент, калибровка
+    // капа не меняется.
+    let state = Arc::new(MemState(Mutex::default()));
+    let writer = crate::tasks::write::TaskWriteUseCase {
+        board: board_with_rows(vec![task(42, Status::ReviewResult)]),
+        fields: Arc::new(FakeFields),
+        boards: vec![("uwuwu".into(), "B".into())],
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+    };
+    use crate::tasks::write::TaskWriter;
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((42, Status::ReviewResult));
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(uwuwu_domain::ReviewVerdict::RequestChanges),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("request_changes-переход легален");
+    let (u, _, _, _) = usecase_with_state(
+        vec![task(42, Status::InProgress)],
+        PrState::Missing,
+        state.clone(),
+    );
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 42),
+        1,
+        "request_changes — счёт как раньше"
+    );
+}
+
+#[tokio::test]
+async fn invisible_turnaround_between_ticks_clears_stale_approve() {
+    // Окно A→B→A (#1837): approve → In Progress и возврат в Result review
+    // между тиками. Возврат идёт статусной записью без вердикта —
+    // write-path стирает approve до потребления; следующий request_changes
+    // по каналу считается как раньше (stale-approve не маскирует счёт).
+    let state = Arc::new(MemState(Mutex::default()));
+    let writer = crate::tasks::write::TaskWriteUseCase {
+        board: board_with_rows(vec![task(42, Status::ReviewResult)]),
+        fields: Arc::new(FakeFields),
+        boards: vec![("uwuwu".into(), "B".into())],
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+    };
+    use crate::tasks::write::TaskWriter;
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((42, Status::ReviewResult));
+    // A → B: Low-only approve с вердиктом
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(uwuwu_domain::ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    // B → A: дев сдал работу — возврат без вердикта стирает approve
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::ReviewResult),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        state.review_verdict("B", 42),
+        None,
+        "невидимый тику оборот стёр approve на стороне записи"
+    );
+    // Настоящий подсчитанный раунд: request_changes по каналу (тик — счёт 1)
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(uwuwu_domain::ReviewVerdict::RequestChanges),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (u, _, _, _) = usecase_with_state(
+        vec![task(42, Status::InProgress)],
+        PrState::Missing,
+        state.clone(),
+    );
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 42),
+        1,
+        "request_changes — счёт как раньше"
+    );
+    // Хвост — два безвердиктных перехода (дев сдал, владелец вернул в
+    // работу): возврат — None-класс, счёт не трогает; счётная пара без
+    // вердикта — счёт как раньше (2): счётчик живёт дальше без маскировки
+    // стёртым stale approve.
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::ReviewResult),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (u2, _, _, _) = usecase_with_state(
+        vec![task(42, Status::ReviewResult)],
+        PrState::Missing,
+        state.clone(),
+    );
+    u2.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 42),
+        1,
+        "возврат дева — None-класс: счёт серии не тронут"
+    );
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (u3, _, _, _) = usecase_with_state(
+        vec![task(42, Status::InProgress)],
+        PrState::Missing,
+        state.clone(),
+    );
+    u3.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 42),
+        2,
+        "безвердиктный ход владельца после стёртого stale approve — счёт как раньше (1 → 2), а не Reset"
+    );
+}
+
+/// Хелпер тестов канала вердикта (#1837): writer с борд-фикстурой в
+/// from-статусе (FakeBoard.set_status строку не мутирует — на каждый
+/// переход свежий носитель) и общим state цепочки.
+fn verdict_chain_writer(
+    state: &Arc<MemState>,
+    n: u64,
+    from: Status,
+) -> crate::tasks::write::TaskWriteUseCase {
+    crate::tasks::write::TaskWriteUseCase {
+        board: board_with_rows(vec![task(n, from)]),
+        fields: Arc::new(FakeFields),
+        boards: vec![("uwuwu".into(), "B".into())],
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+    }
+}
+
+/// Посев серии раундов + last_seen тика — через порт TickStateStore,
+/// без белого ящика в раскладке MemState.
+fn seed_review_series(state: &Arc<MemState>, n: u64, rounds: u32, last_seen: Status) {
+    use crate::ports::TickStateStore as _;
+    state.set_review_rounds("B", n, rounds);
+    state.set_last_seen_status("B", n, last_seen);
+}
+
+#[tokio::test]
+async fn low_only_approve_at_cap_does_not_park_the_row() {
+    // #1837, главный сценарий постановки в сборе: серия 3 × request_changes,
+    // 4-й переход счётной пары — Low-only approve. Классификатор даёт Reset,
+    // но эскалационная ветка тика живёт рядом — пиним её фактическое молчание:
+    // парковки в Needs attention с дайджестом нет, конвейер живёт (дев-раунд
+    // назначается). Сам по себе «счётчик 0» Reset от парковки не отличает
+    // (ложный паркинг тоже обнуляет) — различают review_flagged, спавн и
+    // журнал борда ниже; мутация «вердикт игнорируется» роняет тест на них.
+    let state = Arc::new(MemState(Mutex::default()));
+    seed_review_series(&state, 42, 3, Status::ReviewResult);
+    let writer = verdict_chain_writer(&state, 42, Status::ReviewResult);
+    use crate::tasks::write::TaskWriter;
+    writer
+        .edit(
+            "uwuwu",
+            42,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(uwuwu_domain::ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("Low-only approve на 4-м переходе легален");
+    let (u, board, _, _) = usecase_with_state(
+        vec![task(42, Status::InProgress)],
+        PrState::Missing,
+        state.clone(),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 42),
+        0,
+        "счётчик в нуле после approve на серии 3 (Reset или парковка — различают ассерты ниже)"
+    );
+    assert_eq!(
+        out.review_flagged, 0,
+        "ветка капа молчала: эскалации с дайджестом нет"
+    );
+    assert_eq!(
+        out.spawns_done, 1,
+        "конвейер живёт: дев-раунд назначен, строку не бросили"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter()
+            .any(|l| l.starts_with("status#42=NeedsAttention")),
+        "строка не уходит в Needs attention: {log:?}"
+    );
+    assert!(
+        !log.iter()
+            .any(|l| l.starts_with("comment#42=⚠︎ Review-round cap")),
+        "дайджест капа владельцу не постится: {log:?}"
+    );
+    assert_eq!(
+        state.review_verdict("B", 42),
+        None,
+        "тик потребил отложенный approve"
+    );
+}
+
+#[tokio::test]
+async fn test_review_pair_low_only_approve_breaks_streak() {
+    // Вторая дефектная пара постановки (#1837): ReviewTesting → Testing —
+    // на ней едет Low-only approve тест-ревьювера (approve-with-notes
+    // возвращает строку в Testing). Цепочка edit → state → тик: серия 2,
+    // approve даёт Reset в 0; баг-путь (вердикт игнорируется) посчитал бы
+    // третий раунд без паркинга — ассерт «0» красный, соседние ассерты
+    // (review_flagged, журнал) ловят и вариант с паркингом на серии 3.
+    let state = Arc::new(MemState(Mutex::default()));
+    seed_review_series(&state, 44, 2, Status::ReviewTesting);
+    let writer = verdict_chain_writer(&state, 44, Status::ReviewTesting);
+    use crate::tasks::write::TaskWriter;
+    writer
+        .edit(
+            "uwuwu",
+            44,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::Testing),
+                verdict: Some(uwuwu_domain::ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("approve тест-ревьювера на паре ReviewTesting → Testing легален");
+    assert_eq!(
+        state.review_verdict("B", 44),
+        Some(uwuwu_domain::ReviewVerdict::Approve),
+        "write-path отложил approve тест-ревью-пары"
+    );
+    let (u, board, _, _) = usecase_with_state(
+        vec![task(44, Status::Testing)],
+        PrState::Missing,
+        state.clone(),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 44),
+        0,
+        "approve на тест-паре — Reset (баг-путь дал бы 3-й счёт без паркинга)"
+    );
+    assert_eq!(
+        out.review_flagged, 0,
+        "ветка капа молчала: эскалации с дайджестом нет"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter()
+            .any(|l| l.starts_with("status#44=NeedsAttention")),
+        "строка не уходит в Needs attention: {log:?}"
+    );
+    assert!(
+        !log.iter()
+            .any(|l| l.starts_with("comment#44=⚠︎ Review-round cap")),
+        "дайджест капа владельцу не постится: {log:?}"
+    );
+    assert_eq!(
+        state.review_verdict("B", 44),
+        None,
+        "тик потребил отложенный approve"
+    );
+}
+
+#[tokio::test]
+async fn cap_budget_renews_after_approve_reset() {
+    // Обратная сторона Reset: approve разрывает серию не навсегда — после
+    // сброса кап снова считает «подряд request_changes», 4-й после сброса
+    // эскалирует строку. Пин калибровки против перегиба фиксa (approve
+    // обязан рвать серию, а не выключать кап до конца жизни строки).
+    // Предпосев 2: баг-путь на сброс-переходе дал бы 3-й счёт без паркинга
+    // — ассерт «0» красный; ложный паркинг (серия 3) ловят review_flagged
+    // и журнал борда u0.
+    let state = Arc::new(MemState(Mutex::default()));
+    seed_review_series(&state, 43, 2, Status::ReviewResult);
+    let writer = verdict_chain_writer(&state, 43, Status::ReviewResult);
+    use crate::tasks::write::TaskWriter;
+    // сброс: Low-only approve ревьювера
+    writer
+        .edit(
+            "uwuwu",
+            43,
+            crate::tasks::write::TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(uwuwu_domain::ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (u0, board0, _, _) = usecase_with_state(
+        vec![task(43, Status::InProgress)],
+        PrState::Missing,
+        state.clone(),
+    );
+    let out0 = u0.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.review_rounds("B", 43),
+        0,
+        "сброс серии (баг-путь дал бы 3-й счёт без паркинга)"
+    );
+    assert_eq!(
+        out0.review_flagged, 0,
+        "approve на серии не эскалирует: ветка капа молчала"
+    );
+    // гард лога держим в блоке — через awaits цикла ниже его тянуть нельзя
+    // (clippy await_holding_lock)
+    {
+        let log0 = board0.log.lock().unwrap();
+        assert!(
+            !log0
+                .iter()
+                .any(|l| l.starts_with("status#43=NeedsAttention")),
+            "ложного паркинга на сброс-переходе нет: {log0:?}"
+        );
+        assert!(
+            !log0
+                .iter()
+                .any(|l| l.starts_with("comment#43=⚠︎ Review-round cap")),
+            "дайджест капа на сброс-переходе не постится: {log0:?}"
+        );
+    }
+    // новая серия: 4 подряд request_changes по каналу
+    for round in 0..4u32 {
+        // между кругами проходит время > кулдауна слота (фейк-часы
+        // заморожены — кулдаун иначе держал бы спавн круга, #1163)
+        state.0.lock().unwrap().spawn_ms.clear();
+        // дев сдал работу: возврат без вердикта — ре-энтри, счёт не трогает
+        verdict_chain_writer(&state, 43, Status::InProgress)
+            .edit(
+                "uwuwu",
+                43,
+                crate::tasks::write::TaskPatch {
+                    status: Some(Status::ReviewResult),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let (u1, _, _, _) = usecase_with_state(
+            vec![task(43, Status::ReviewResult)],
+            PrState::Missing,
+            state.clone(),
+        );
+        let _ = u1.run(&plan(Mode::Live, 7)).await.unwrap();
+        // ревьювер вернул строку: request_changes по каналу
+        verdict_chain_writer(&state, 43, Status::ReviewResult)
+            .edit(
+                "uwuwu",
+                43,
+                crate::tasks::write::TaskPatch {
+                    status: Some(Status::InProgress),
+                    verdict: Some(uwuwu_domain::ReviewVerdict::RequestChanges),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let (u2, board2, _, _) = usecase_with_state(
+            vec![task(43, Status::InProgress)],
+            PrState::Missing,
+            state.clone(),
+        );
+        let out = u2.run(&plan(Mode::Live, 7)).await.unwrap();
+        if round == 3 {
+            // 4-й подряд request_changes после сброса — кап по новой серии
+            assert_eq!(
+                out.review_flagged, 1,
+                "4-й подряд после сброса — эскалация (кап жив)"
+            );
+            assert_eq!(
+                out.spawns_done, 0,
+                "5-й раунд не назначается — конвейер бросает строку"
+            );
+            let log = board2.log.lock().unwrap();
+            assert!(
+                log.iter()
+                    .any(|l| l.starts_with("status#43=NeedsAttention")),
+                "4-й подряд request_changes после сброса — строка в Needs attention: {log:?}"
+            );
+            assert!(
+                log.iter()
+                    .any(|l| l.starts_with("comment#43=⚠︎ Review-round cap")),
+                "дайджест эскалации владельцу: {log:?}"
+            );
+        } else {
+            assert_eq!(
+                state.review_rounds("B", 43),
+                round + 1,
+                "раунд {round} новой серии: счёт продолжается с нуля"
+            );
+            assert_eq!(out.review_flagged, 0, "до капа — без эскалации");
+        }
+    }
 }

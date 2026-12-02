@@ -110,7 +110,7 @@ Run the checklist:
 - [ ] Every affected module is understood at the structure and responsibility level
 - [ ] Security considerations are accounted for
 - [ ] The testing and verification strategy is defined for every phase
-- [ ] Verification relies on evidence independent of the implementer (autotests/e2e/production data), not the agent's self-assessment
+- [ ] Verification relies on evidence independent of the implementer (autotests/e2e/production data), not the agent's self-assessment; a numeric measurement a plan's premise or an acceptance criterion stands on names its environment state checked against production, and a rule the plan introduces names its full affected-case list derived from the data — missing either, the reviewer may demand a recount
 - [ ] The dependency graph is built and the order justified
 - [ ] Risks and mitigations are defined, open questions documented
 

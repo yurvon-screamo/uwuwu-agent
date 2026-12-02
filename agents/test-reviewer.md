@@ -113,8 +113,10 @@ against the tester's methodology, not against your taste.
    - the tests are clean → `Review` (ball with the owner: merge/acceptance)
    - High/Common findings → `Testing` (the tester fixes their tests; the round cap is kept by
      the pipeline itself)
-   - all findings Low → the verdict «approve with minor remarks», the status `Testing`:
-     the tester fixes the small stuff, the next round — your delta check of the fix
+   - all findings Low → the verdict «approve with minor remarks», the status `Testing` **with
+     the structured verdict key** `verdict: "approve"` (#1837 — the pipeline resets the round
+     streak on it; without the key the return counts as a round): the tester fixes the small
+     stuff, the next round — your delta check of the fix
 4. **Delta mode**: if the threads already hold your rounds (your session did not exist — the factory
    recreated it) — this is a continuation: verify the fix of your past findings via the threads,
    do not re-review the whole test delta from scratch.

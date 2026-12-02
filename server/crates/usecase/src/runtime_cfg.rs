@@ -30,6 +30,17 @@ fn value(section: &str, key: &str) -> &'static toml::Value {
         .unwrap_or_else(|| panic!("config.toml: нет [{section}] {key} (uwuwu#1726)"))
 }
 
+/// Корневой tick poll_sec (#1831): верхняя граница пинов HTTP-таймаутов —
+/// висящий вызов без собственного бюджета не глотает тик целиком
+/// (величину держит validate_runtime: 10..=3600, здесь просто чтение).
+pub fn poll_sec() -> u64 {
+    raw()
+        .get("poll_sec")
+        .and_then(|v| v.as_integer())
+        .map(|v| v as u64)
+        .unwrap_or_else(|| panic!("config.toml: нет poll_sec или не число"))
+}
+
 /// Число с явным приведением; неверный тип — отказ с именем ключа.
 pub fn usize_of(section: &str, key: &str) -> usize {
     value(section, key)

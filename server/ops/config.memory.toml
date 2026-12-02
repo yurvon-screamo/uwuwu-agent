@@ -170,6 +170,6 @@ user_msg_poll_ms = 3000
 stale_update_ms = 1800000
 session_page_limit = 1000
 session_max_pages = 100
-gate_http_timeout_secs = 20000
+gate_http_timeout_secs = 20
 poll_limit = 5
 list_limit = 10

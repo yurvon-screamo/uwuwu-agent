@@ -36,3 +36,5 @@ lancedb = "0.41.0"
 [dev-dependencies]
 http-body-util = { workspace = true }
 tower = { workspace = true }
+# start_paused у #[tokio::test]: виртуальное время для пина таймаута (#1831)
+tokio = { workspace = true, features = ["test-util"] }

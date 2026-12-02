@@ -82,8 +82,12 @@ pub struct TickOutcome {
     pub wakeups: usize,
     /// Будильников/респавнов, отложенных политикой (пик/CUP — #1200).
     pub wakeups_deferred: usize,
-    /// Мержей автомержа: строка остаётся в Review (#1232).
-    pub automerged: usize,
+    /// Принятых форжем мержей автомержа: строка остаётся в Review (#1232).
+    /// Ok шлюза = «мерж или нативное расписание Gitea» (#1848): пока
+    /// required-чеки висят, каждый тик ретраит 409 already-scheduled и
+    /// инкрементирует — это счётчик принятий, не фактов мержа; факт
+    /// добирает probe (Merged). Имя несёт семантику: не «merged».
+    pub automerge_accepted: usize,
     /// Семантических bounce автомержа (red CI / конфликт / PR не найден /
     /// closed / merge fail / отказ дозаполнения ячейки): исход «мерж не
     /// состоялся, причина на строке» — наблюдаемость исходов (#1519).
@@ -102,6 +106,10 @@ pub struct TickOutcome {
     pub soft_pings_deferred: usize,
     /// Строк, переведённых в Needs attention сталл-детектом.
     pub stall_flagged: usize,
+    /// Тишин, классифицированных незавершённой компакцией (#1857):
+    /// сталл-механика (пинги/судья/парковка) не применялась, сигнал —
+    /// отдельным контуром (`stall.compaction_running` в журнале).
+    pub compaction_running: usize,
     /// Строк, снятых с раунда капом ревью-раундов (#1311).
     pub review_flagged: usize,
     /// Вызовов судьи (#1364): точек сталла/капа, где вердикт запрошен.
@@ -187,6 +195,11 @@ enum StallAct {
     /// простой классифицирован как лимитный: пинги/каунтеры/судья/
     /// эскалация не выполняются, самовозобновление — пробой после спада.
     LimitPaused,
+    /// Компакция-тишина (#1857): свежайшая запись журнала — running-
+    /// компакция, ходы сессии блокированы нативным compact. Класс не
+    /// сталл: пинги/судья/парковка не применяются, сигнал отдельным
+    /// контуром; самовозобновление — завершением компакции.
+    CompactionRunning,
 }
 
 /// Полоса отказов пробы за тик, при которой тик сигнализирует деградацию
@@ -644,13 +657,14 @@ impl TickUseCase {
             wakeups = out.wakeups,
             wakeups_deferred = out.wakeups_deferred,
             lost_deferred = out.lost_deferred,
-            automerged = out.automerged,
+            automerge_accepted = out.automerge_accepted,
             automerge_bounced = out.automerge_bounced,
             held_live = out.held_live,
             stall_pings = out.stall_pings,
             soft_pings = out.soft_pings,
             soft_pings_deferred = out.soft_pings_deferred,
             stall_flagged = out.stall_flagged,
+            compaction_running = out.compaction_running,
             limit_paused = out.limit_paused,
             review_flagged = out.review_flagged,
             session_lost_flagged = out.session_lost_flagged,
@@ -1010,7 +1024,8 @@ impl TickUseCase {
     }
 
     /// Плечо automerge: в observe — только probe-лог, в live — счётчик
-    /// фактов мержа (bounce/pending/no-op не считаются).
+    /// принятых форжем мержей (мерж или расписание, #1848; bounce/pending/
+    /// no-op не считаются).
     async fn automerge_branch(
         &self,
         view: &RowView<'_>,
@@ -1031,7 +1046,7 @@ impl TickUseCase {
             .await
             .map_err(|e| self.log_action_failed(task, e))?;
         if merged {
-            effects.out.automerged += 1;
+            effects.out.automerge_accepted += 1;
         }
         Ok(())
     }
@@ -1238,6 +1253,8 @@ impl TickUseCase {
                 // лимитная пауза учтена гейтом (out.limit_paused), сигнал
                 // массовости — tick_loop (main.rs)
                 Ok(StallAct::LimitPaused) => {}
+                // компакция-тишина учтена гейтом (out.compaction_running)
+                Ok(StallAct::CompactionRunning) => {}
                 // обе Err-ветки — путь доставки: классифицированная потеря
                 // маршрутизируется, прочие отказы логируются как раньше (#1288)
                 Err(e) => {
@@ -1315,6 +1332,12 @@ impl TickUseCase {
         out: &mut TickOutcome,
     ) -> bool {
         let rounds = self.state.review_rounds(&board.board, task.number());
+        // Отложенный вердикт (#1837): читаем и стираем — вердикт описывает
+        // последнюю статусную запись; тик потребляет его на наблюдённом
+        // переходе. Запись без вердикта write-path уже стёрла.
+        let verdict = self.state.review_verdict(&board.board, task.number());
+        self.state
+            .set_review_verdict(&board.board, task.number(), None);
         // слот последней ревью-сессии — по паре цикла счёт-перехода
         let round_slot = if prev == Some(Status::ReviewPlan) {
             Slot::PlanReview
@@ -1325,7 +1348,7 @@ impl TickUseCase {
         } else {
             Slot::ResultReview
         };
-        match uwuwu_domain::review_round_step(prev, task.status(), rounds) {
+        match uwuwu_domain::review_round_step(prev, task.status(), rounds, verdict) {
             ReviewRoundStep::Count { escalate } => {
                 let next = rounds + 1;
                 self.state
@@ -1578,6 +1601,11 @@ impl TickUseCase {
         if count > 0 && now.saturating_sub(last_ping) < every {
             return Ok(StallAct::None);
         }
+        // Компакция-гейт (#1857) — до лимитного гейта и пингов/судьи,
+        // семантика — в доке compaction_gate.
+        if let Some(act) = self.compaction_gate(board, task, &session, now, out).await {
+            return Ok(act);
+        }
         // Лимитный гейт (#1477): до пингов/судьи — см. quota_gate.
         if let Some(quota) = &self.quota {
             if let Some(act) = self.quota_gate(quota, task, out).await {
@@ -1616,6 +1644,51 @@ impl TickUseCase {
         }
         self.stall_action(board, task, slot, &session, soft, silence, count, now, cup)
             .await
+    }
+
+    /// Компакция-гейт (#1857): проба маркера незавершённой компакции.
+    /// Some — тишина классифицирована компакцией (CompactionRunning,
+    /// сталл-механика не применяется) или проба недостоверна
+    /// (ProbeFailed, #1281); None — маркера нет, старая механика.
+    async fn compaction_gate(
+        &self,
+        board: &BoardPlan,
+        task: &Task,
+        session: &str,
+        now: u64,
+        out: &mut TickOutcome,
+    ) -> Option<StallAct> {
+        match self
+            .sessions
+            .project(&board.project)
+            .compaction_running_ms(session)
+            .await
+        {
+            Ok(Some(started_ms)) => {
+                // пауза — норма контура: info, как stall.limit_paused;
+                // атрибуты — значениями, не Debug
+                tracing::info!(
+                    event = "stall.compaction_running",
+                    number = task.number(),
+                    compaction_min = now.saturating_sub(started_ms) / 60_000,
+                    "Тишина — незавершённая компакция: сталл-механика не \
+                     применяется, ходы сессии ждут завершения compact"
+                );
+                out.compaction_running += 1;
+                Some(StallAct::CompactionRunning)
+            }
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!(
+                    event = "stall.compaction_probe_err",
+                    number = task.number(),
+                    error = %e,
+                    "Проба маркера компакции недостоверна — сталл-проход \
+                     строки отложен"
+                );
+                Some(StallAct::ProbeFailed)
+            }
+        }
     }
 
     /// Лимитный гейт (#1477): исчерпание окна подписки — простой ходов
