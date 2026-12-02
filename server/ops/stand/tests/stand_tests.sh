@@ -207,4 +207,72 @@ else
   ok "e2e.sh порт-блок: арифметики деривации нет (структурный пин)"
 fi
 
+# ---- 5. срез секций стенда не несёт секции активации (#1822) ---------------
+# Хелпер stand_config.sh режет allow-list обязательных секций validate_runtime
+# из живого конфига; секции активации ([quota] #1822; хвосты того же класса
+# [notify]/[oauth]/[judge]) в конфиг стенда не едут: стенд объявлен «без
+# GitHub/LLM» — секция без env даёт громкий отказ старта, с экспортированным
+# ключом — живой api.z.ai на тиках стенда. Поведенческая сторона — прогон
+# реального хелпера по реальному живому конфигу; структурная — у скриптов
+# стендов нет локальных копий среза «до конца файла» (класс болезни #1822:
+# срез тащит любую новую хвостовую секцию в конфиги всех стендов).
+PROBE_CFG="$OUT_DIR/stand_config_probe.toml"
+: > "$PROBE_CFG"
+# shellcheck disable=SC1091
+if source "$STAND_DIR/stand_config.sh" && stand_append_runtime_sections "$PROBE_CFG"; then
+  # Множество заголовков пробы сверяется с allow-list ровно: не хватает
+  # обязательной — красит, лишняя (утечка секции активации или мусора) —
+  # красит тоже; списки missing/leaked не нужны.
+  got="$(grep -oE '^\[[^]]+\]' "$PROBE_CFG" | sed 's/^\[\(.*\)\]$/\1/' | sort)"
+  want="$(printf '%s\n' executor.model_aliases executor.models search pipeline api github blob bots | sort)"
+  if [ "$got" = "$want" ]; then
+    ok "срез стенда: множество секций == allow-list validate_runtime, активации нет"
+  else
+    bad "срез стенда: множество секций != allow-list — лишнее/недостающее: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | grep -E '^[<>]' | tr '\n' ' ')"
+  fi
+else
+  bad "срез стенда: хелпер stand_config.sh упал"
+fi
+
+# (б) гарды #1837: цель, уже несущая часть секций (memory-конфиг с #1833
+# полный сам), не получает дублей заголовков — дописывается только
+# недостающее; слепое дополнение давало duplicate key и мёртвый старт.
+PROBE_CFG2="$OUT_DIR/stand_config_guard_probe.toml"
+: > "$PROBE_CFG2"
+# shellcheck disable=SC1091
+if source "$STAND_DIR/stand_config.sh" \
+   && { stand_slice_section "$SERVER_DIR/config.toml" executor.model_aliases >> "$PROBE_CFG2"; \
+        stand_slice_section "$SERVER_DIR/config.toml" search >> "$PROBE_CFG2"; } \
+   && stand_append_runtime_sections "$PROBE_CFG2"; then
+  dups="$(grep -oE '^\[[^]]+\]' "$PROBE_CFG2" | sort | uniq -d)"
+  got2="$(grep -oE '^\[[^]]+\]' "$PROBE_CFG2" | sed 's/^\[\(.*\)\]$/\1/' | sort)"
+  if [ -z "$dups" ] && [ "$got2" = "$want" ]; then
+    ok "гарды среза: цель с живыми секциями без дублей, множество == allow-list"
+  else
+    bad "гарды среза: дубли '$dups' или множество != allow-list"
+  fi
+else
+  bad "гарды среза: прогон хелпера над предзасеянной целью упал"
+fi
+
+# Структурная сторона по всем скриптам стендов, кроме самих хелперов:
+# класс болезни #1822 (локальный срез «до конца файла» тащит любую новую
+# хвостовую секцию в конфиг стенда) ловится в четвёртом и будущих скриптах.
+for f in "$STAND_DIR"/*.sh; do
+  case "$(basename "$f")" in stand_ports.sh|stand_config.sh) continue ;; esac
+  # Детектор класса: локальная функция среза ИЛИ любой sed-диапазон
+  # «от секции до конца файла» — хвост `]/,$p` (и экранированная форма
+  # `]/,\$p` в двойных кавычках) как общий литерал всех форм, включая
+  # срез от другой секции без имени функции.
+  # SC2016 выключен: `\$` в одинарных кавычках — литеральный доллар
+  # ERE-паттерна (опциональный бэкслеш экранирования), не подстановка.
+  # shellcheck disable=SC2016
+  if grep -qE '^(stand_)?append_runtime_sections\(\)' "$f" \
+     || grep -qE ']/,\\?\$p' "$f"; then
+    bad "$(basename "$f"): локальная копия среза секций — класс болезни #1822 вернулся, режь через stand_config.sh"
+  else
+    ok "$(basename "$f"): локальной копии среза нет (stand_config.sh)"
+  fi
+done
+
 finish
