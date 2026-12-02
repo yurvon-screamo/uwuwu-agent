@@ -248,3 +248,16 @@ list_limit = 10
 [quota]
 base_url = "https://api.z.ai"
 api_key_env = "UWUWU_ZAI_API_KEY"
+
+# OAuth 2.1 для MCP-клиентов (#1814, активация #1877): Grok/Gemini через DCR +
+# authorize/token с PKCE. Env UWUWU_OAUTH_LOGIN_PASSWORD выставлен в Railway.
+[oauth]
+issuer = "https://mcp.agent.uwuwu.net"
+resource = "https://mcp.agent.uwuwu.net/mcp"
+password_env = "UWUWU_OAUTH_LOGIN_PASSWORD"
+scopes = ["mcp:tools"]
+register_limit = 10
+register_window_min = 15
+login_limit = 10
+login_window_min = 15
+client_ttl_days = 30
