@@ -58,6 +58,15 @@ Before the review you are OBLIGED to:
      `<main>` below = the repository's main branch (per the repo doc; the factory prompt names the worktree base);
    - per-language rules — `ocr delegate rule <paths...>` over the collected paths; if the `ocr` CLI is unavailable or failed — review per the general criteria of Step 2 without them;
    - a per-file diff — `git diff <main>...HEAD -- <path>` (for `renamed`/`copied` add `-M -C`, otherwise the new path may produce empty output); new/untracked files — `Read` in full; for `deleted` review the fact of deletion itself (was it really supposed to be deleted).
+   Transport self-check and blind-catalog rule: at session start run
+   `~/uwuwu-agent/scripts/uwu-mcp-call.sh check` — a mismatch (exit 1) means a stale
+   environment snapshot: flag the owner through the script and run the transaction through
+   the script. If the Code Mode catalog lacks uwuwu tools, `opencode api get /api/mcp`
+   decides the branch — `connected` → `opencode api post /api/experimental/mcp/uwuwu/connect`,
+   wait up to 2 minutes for the catalog-change notice, then run the transaction with
+   `~/uwuwu-agent/scripts/uwu-mcp-call.sh`; any other status → flag the owner through the
+   script, then the script. Never hand-roll raw MCP clients; `gh api` against the hub is
+   not a fallback.
 2. **The goal of the changes and conformance to the original goal — a mandatory check, above the agreed plan** — take the original problem from the task body and its heading. Even a solution that follows the plan exactly but does not solve the original problem is High: a blocking `request_changes` with the wording «решение не адресует исходную проблему: <что не решено>». The original problem outranks the agreed plan. Also check over-complicated places and logic missing relative to the task.
 3. **The CI status** — from the factory prompt / `gh pr checks`: a green CI gate = fmt/clippy/test/qlty-delta passed on the **pushed** delta. CI does not see the uncommitted tail and untracked — item 4 covers them.
 4. **Machine verification of the worktree — the `qlty_review` tool** (scope `diff`): a native line-level delta against the merge-base (commits + tail + untracked), findings only in changed lines. The `rules-qlty` skill defines the checks and the report line. If the task body holds a fresh «Машинный ревью (qlty)» section from the developer — trust it; in doubt, re-run the tool. The diagnostic line about no modified files in tracked checkouts — not a signal of an empty scope.
