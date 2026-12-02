@@ -600,7 +600,7 @@ async fn main() {
         )
         .route(
             "/api/experimental/job",
-            get(|| async {
+            get(|Query(params): Query<HashMap<String, String>>| async move {
                 // Живые фоновые джобы (#1823): MOCK_JOBS_FILE — ручка
                 // стенда: путь к JSON-файлу выдачи, читается на КАЖДЫЙ
                 // запрос (стенд переписывает файл между тиками без
@@ -609,6 +609,10 @@ async fn main() {
                 // Файл отсутствует/не задан — `{data: []}` (джобов нет).
                 // Штамп time.started — на совести стенда: свежий штамп =
                 // молодой джоб (подавление), древний = старый (пинг).
+                // Допущение single-session: sessionID из query логируется,
+                // но файл отдаётся как есть — мок односессионный, как и
+                // стенд; многосессионному стенду нужен per-session файл.
+                let session_id = params.get("sessionID").cloned().unwrap_or_default();
                 match std::env::var("MOCK_JOBS_FILE")
                     .ok()
                     .filter(|p| !p.is_empty())
@@ -616,7 +620,7 @@ async fn main() {
                     .and_then(|text| serde_json::from_str::<Value>(&text).ok())
                 {
                     Some(body) => {
-                        tracing::info!(event = "mock.job", "GET /experimental/job (file)");
+                        tracing::info!(event = "mock.job", session_id, "GET /experimental/job (file)");
                         (StatusCode::OK, Json(body)).into_response()
                     }
                     None => (StatusCode::OK, Json(json!({ "data": [] }))).into_response(),

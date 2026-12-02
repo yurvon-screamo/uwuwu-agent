@@ -340,6 +340,11 @@ struct FakeSessions {
     /// Err пробы (деградация к прежней механике).
     background_busy_age: Option<u64>,
     jobs_err_sessions: Mutex<Vec<String>>,
+    /// Счётчик вызовов пробы живых джобов (#1823, ревью Common-1):
+    /// контракт «проба живёт только на сталл-решении» — гейт за порогами
+    /// тишины и интервалом раунда; лишний вызов = HTTP-зов на каждую
+    /// строку каждый тик (прецедент compaction_calls #1857).
+    jobs_calls: std::sync::atomic::AtomicUsize,
 }
 
 /// Слепок живой сессии в фейке: (id, agent, directory, outcome, updated).
@@ -390,6 +395,7 @@ impl FakeSessions {
             compaction_calls: std::sync::atomic::AtomicUsize::new(0),
             background_busy_age: None,
             jobs_err_sessions: Mutex::default(),
+            jobs_calls: std::sync::atomic::AtomicUsize::new(0),
         }
     }
     fn with_live(agent: &str) -> Self {
@@ -486,6 +492,7 @@ impl AgentSessionGateway for FakeSessions {
         Ok(())
     }
     async fn background_busy(&self, s: &str) -> UsecaseResult<Option<u64>> {
+        self.jobs_calls.fetch_add(1, Ordering::SeqCst);
         if self
             .jobs_err_sessions
             .lock()
@@ -1692,6 +1699,7 @@ fn wake_usecase(
         compaction_calls: std::sync::atomic::AtomicUsize::new(0),
         background_busy_age: None,
         jobs_err_sessions: Mutex::default(),
+        jobs_calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let u = TickUseCase {
         board,
@@ -4692,6 +4700,7 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
         compaction_calls: std::sync::atomic::AtomicUsize::new(0),
         background_busy_age: None,
         jobs_err_sessions: Mutex::default(),
+        jobs_calls: std::sync::atomic::AtomicUsize::new(0),
     };
     let (u, _, _, _) = usecase_with_sessions(
         vec![dead, candidate],
@@ -5438,6 +5447,7 @@ async fn undelivered_comment_is_not_marked_seen() {
             compaction_calls: std::sync::atomic::AtomicUsize::new(0),
             background_busy_age: None,
             jobs_err_sessions: Mutex::default(),
+            jobs_calls: std::sync::atomic::AtomicUsize::new(0),
         });
         let prs = Arc::new(FakePrs {
             state: PrState::Missing,
@@ -5527,6 +5537,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         compaction_calls: std::sync::atomic::AtomicUsize::new(0),
         background_busy_age: None,
         jobs_err_sessions: Mutex::default(),
+        jobs_calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let u2 = TickUseCase {
         board: board.clone(),
@@ -5626,6 +5637,7 @@ async fn multi_comment_tail_delivered_together() {
         compaction_calls: std::sync::atomic::AtomicUsize::new(0),
         background_busy_age: None,
         jobs_err_sessions: Mutex::default(),
+        jobs_calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -7438,6 +7450,140 @@ async fn judge_not_called_on_live_job() {
         judge.calls.lock().unwrap().is_empty(),
         "судья не видел живой тишины"
     );
+}
+
+/// Пин вызова пробы (#1823, ревью Common-1): свежая строка (тишина ниже
+/// гейтов) не дёргает пробу вовсе — даже при стоящем молодом джобе.
+/// Гейт, поднятый выше порогов тишины, красит тестом: лишний HTTP-зов
+/// на каждую строку каждый тик (прецеденты limit/quota, compaction).
+#[tokio::test]
+async fn jobs_probe_skipped_while_silence_below_gate() {
+    const NOW: u64 = 100_000_000;
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        // тишина 5 минут — ниже мягкого гейта тишины
+        activity_ms: Some(NOW - 5 * 60_000),
+        idle_reply: true,
+        // молодой джоб стоит: лишний вызов пробы виден даже на свежей строке
+        background_busy_age: Some(4 * 60_000),
+        ..FakeSessions::new()
+    });
+    let u = quota_stall_usecase(
+        board,
+        sess.clone(),
+        Arc::new(MemState(Mutex::default())),
+        None,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        sess.jobs_calls.load(Ordering::SeqCst),
+        0,
+        "свежая строка не доходит до сталл-решения — проба джобов не зовётся"
+    );
+    assert_eq!(
+        out.live_job_suppressed, 0,
+        "подавления на свежей строке нет"
+    );
+}
+
+/// Вторая граница того же контракта: тишина глубокая, но интервал
+/// раунда пингов не вышел — сталл-проход завершается до гейта, проба
+/// не зовётся (прецедент compaction_probe_skipped_within_round_interval).
+#[tokio::test]
+async fn jobs_probe_skipped_within_round_interval() {
+    const NOW: u64 = 100_000_000;
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        // тишина 25 минут — мягкий гейт пройден, сталл-проход идёт
+        activity_ms: Some(NOW - 25 * 60_000),
+        idle_reply: true,
+        background_busy_age: Some(20 * 60_000),
+        ..FakeSessions::new()
+    });
+    // пинг раунда 2 минуты назад — интервал (30 мин) не вышел
+    let state = Arc::new(MemState(Mutex::new(MemStateInner {
+        stalls: vec![(64, Status::InProgress, NOW - 2 * 60_000)],
+        ..Default::default()
+    })));
+    let u = quota_stall_usecase(board, sess.clone(), state, None);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        sess.jobs_calls.load(Ordering::SeqCst),
+        0,
+        "интервал раунда не вышел — проход завершается до гейта"
+    );
+    assert_eq!(
+        out.live_job_suppressed, 0,
+        "подавления внутри интервала нет"
+    );
+}
+
+/// Порядок гейтов на смерженном коде (#1857 + #1823): маркер компакции
+/// открыт И молодой джоб стоит — выигрывает компакция-гейт (он раньше),
+/// проба джобов не зовётся. Комбинация доказана тестом, а не порядком
+/// строк в коде.
+#[tokio::test]
+async fn compaction_gate_wins_over_live_job() {
+    const NOW: u64 = 100_000_000;
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        activity_ms: Some(NOW - 25 * 60_000),
+        idle_reply: true,
+        // маркер компакции открыт + молодой джоб — оба супрессора
+        compaction_ms: Mutex::new(Some(NOW - 10 * 60_000)),
+        background_busy_age: Some(20 * 60_000),
+        ..FakeSessions::new()
+    });
+    let u = quota_stall_usecase(
+        board,
+        sess.clone(),
+        Arc::new(MemState(Mutex::default())),
+        None,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.compaction_running, 1,
+        "маркер компакции — сигнал компакции"
+    );
+    assert_eq!(
+        out.live_job_suppressed, 0,
+        "гейт джобов не достигнут — двойного подавления нет"
+    );
+    assert_eq!(
+        sess.jobs_calls.load(Ordering::SeqCst),
+        0,
+        "проба джобов за гейтом компакции не зовётся"
+    );
+    assert_eq!(out.stall_flagged, 0, "эскалации нет");
+    assert_eq!(out.stall_pings, 0, "коммент-пинга нет");
+    assert_eq!(out.soft_pings, 0, "мягкого пинга нет");
 }
 
 /// Изоляция построчная (#1281): массовый отказ пробы не глушит обработку

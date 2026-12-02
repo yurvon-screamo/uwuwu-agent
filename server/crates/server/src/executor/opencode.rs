@@ -754,17 +754,26 @@ impl AgentSessionGateway for OpencodeClient {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        let oldest = jobs
-            .iter()
-            .filter_map(|j| {
-                j.get("time")
-                    .and_then(|t| t.get("started"))
-                    .and_then(|s| s.as_u64())
-            })
-            .min();
+        // Строгость намеренная (#1823, ревью Low): started — required
+        // по openapi; джоб без started молча дропался бы из min и мог
+        // оказаться старейшим (возраст занижен → лишнее подавление).
+        // Дрейф формы = Err (философия пробы), не угадывание возраста.
+        let mut oldest: Option<u64> = None;
+        for job in jobs {
+            let Some(started) = job
+                .get("time")
+                .and_then(|t| t.get("started"))
+                .and_then(|s| s.as_u64())
+            else {
+                return Err(UsecaseError::Session(format!(
+                    "job {session}: нет time.started в выдаче"
+                )));
+            };
+            oldest = Some(oldest.map_or(started, |m: u64| m.min(started)));
+        }
         let Some(started) = oldest else {
             return Err(UsecaseError::Session(format!(
-                "job {session}: нет time.started в выдаче"
+                "job {session}: пустая выдача после парсинга"
             )));
         };
         Ok(Some(now_ms.saturating_sub(started)))
@@ -1574,6 +1583,23 @@ mod tests {
         assert!(
             c.background_busy("ses_x").await.is_err(),
             "джоб без started не должен молча подавлять сталл"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_mixed_shape_is_err() {
+        // #1823, ревью Low: смешанная выдача (один джоб со started,
+        // второй без) — Err целиком, а не min по валидным: джоб без
+        // started может быть старейшим, возраст был бы занижен
+        let base = stub_server(
+            "HTTP/1.1 200 OK",
+            "application/json",
+            "{\"data\":[{\"kind\":\"shell\",\"status\":\"running\",\"time\":{\"started\":1}},{\"kind\":\"video\",\"status\":\"running\"}]}",
+        );
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert!(
+            c.background_busy("ses_x").await.is_err(),
+            "частичный started не должен давать частичный возраст"
         );
     }
 
