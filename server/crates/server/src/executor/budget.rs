@@ -109,6 +109,14 @@ impl AgentSessionGateway for BudgetedSessions {
         self.inner.last_activity_ms(session).await
     }
 
+    /// Проба живых фоновых джобов (#1823): чтение, не спавн — мимо
+    /// бюджета (прецедент last_activity_ms). Форвард обязателен явно:
+    /// без него дефолт трейта Err тихо вернул бы старую механику,
+    /// баг остался бы — пинится тестом форварда ниже.
+    async fn background_busy(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        self.inner.background_busy(session).await
+    }
+
     /// Прямой shell без LLM-поворота (#1526): детерминированный канал,
     /// не спавн — тарификации не касается (прецедент last_activity_ms).
     async fn run_shell(
@@ -184,6 +192,9 @@ mod tests {
         async fn export_session(&self, _s: &str) -> UsecaseResult<String> {
             Ok(String::new())
         }
+        async fn background_busy(&self, _s: &str) -> UsecaseResult<Option<u64>> {
+            Ok(Some(20 * 60_000))
+        }
     }
     struct ConstClock;
     impl uwuwu_usecase::Clock for ConstClock {
@@ -230,6 +241,27 @@ mod tests {
             "кап 2 исчерпан"
         );
         budgeted.create_session(&spec(true)).await.unwrap(); // bootstrap по-прежнему ок
+    }
+
+    #[tokio::test]
+    async fn background_busy_forwards_to_inner_without_touching_budget() {
+        // #1823: пропуск форварда = дефолт трейта Err = тихий возврат
+        // старой механики (баг остаётся, виден только warn). Тест держит
+        // цепочку тик → декоратор → адаптер; чтение бюджета не тратит.
+        let budgeted = BudgetedSessions::with_shared(
+            Arc::new(Counting(Arc::new(AtomicUsize::new(1)))),
+            Arc::new(Mutex::new(SpawnBudget::new(1))),
+            Arc::new(ConstClock),
+        );
+        assert_eq!(
+            budgeted.background_busy("ses_x").await.unwrap(),
+            Some(20 * 60_000),
+            "форвард отдаёт значение inner, не дефолт Err"
+        );
+        assert!(
+            budgeted.spawn_allowed(),
+            "проба не тронула бюджет: слот капа цел"
+        );
     }
 
     #[tokio::test]
