@@ -335,6 +335,11 @@ struct FakeSessions {
     /// и интервалом раунда; лишний вызов = HTTP-зов на каждую строку
     /// каждый тик (прецедент FakeQuota.calls).
     compaction_calls: std::sync::atomic::AtomicUsize,
+    /// Возраст старейшего running-джоба сессии, мс (#1823): None —
+    /// джобов нет; Some(age) — живой фон. jobs_err_sessions — точечный
+    /// Err пробы (деградация к прежней механике).
+    background_busy_age: Option<u64>,
+    jobs_err_sessions: Mutex<Vec<String>>,
 }
 
 /// Слепок живой сессии в фейке: (id, agent, directory, outcome, updated).
@@ -383,6 +388,8 @@ impl FakeSessions {
             compaction_ms: Mutex::default(),
             compaction_fails: AtomicBool::new(false),
             compaction_calls: std::sync::atomic::AtomicUsize::new(0),
+            background_busy_age: None,
+            jobs_err_sessions: Mutex::default(),
         }
     }
     fn with_live(agent: &str) -> Self {
@@ -477,6 +484,20 @@ impl AgentSessionGateway for FakeSessions {
         }
         self.compacted.lock().unwrap().push(session.to_string());
         Ok(())
+    }
+    async fn background_busy(&self, s: &str) -> UsecaseResult<Option<u64>> {
+        if self
+            .jobs_err_sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|x| x == s)
+        {
+            return Err(UsecaseError::Session(
+                "background_busy недоступен (мок #1823)".into(),
+            ));
+        }
+        Ok(self.background_busy_age)
     }
     async fn run_command(&self, _s: &str, _n: &str, _a: &str, _b: u64) -> UsecaseResult<()> {
         Ok(())
@@ -1669,6 +1690,8 @@ fn wake_usecase(
         compaction_ms: Mutex::default(),
         compaction_fails: AtomicBool::new(false),
         compaction_calls: std::sync::atomic::AtomicUsize::new(0),
+        background_busy_age: None,
+        jobs_err_sessions: Mutex::default(),
     });
     let u = TickUseCase {
         board,
@@ -4667,6 +4690,8 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
         compaction_ms: Mutex::default(),
         compaction_fails: AtomicBool::new(false),
         compaction_calls: std::sync::atomic::AtomicUsize::new(0),
+        background_busy_age: None,
+        jobs_err_sessions: Mutex::default(),
     };
     let (u, _, _, _) = usecase_with_sessions(
         vec![dead, candidate],
@@ -5411,6 +5436,8 @@ async fn undelivered_comment_is_not_marked_seen() {
             compaction_ms: Mutex::default(),
             compaction_fails: AtomicBool::new(false),
             compaction_calls: std::sync::atomic::AtomicUsize::new(0),
+            background_busy_age: None,
+            jobs_err_sessions: Mutex::default(),
         });
         let prs = Arc::new(FakePrs {
             state: PrState::Missing,
@@ -5498,6 +5525,8 @@ async fn undelivered_comment_is_not_marked_seen() {
         compaction_ms: Mutex::default(),
         compaction_fails: AtomicBool::new(false),
         compaction_calls: std::sync::atomic::AtomicUsize::new(0),
+        background_busy_age: None,
+        jobs_err_sessions: Mutex::default(),
     });
     let u2 = TickUseCase {
         board: board.clone(),
@@ -5595,6 +5624,8 @@ async fn multi_comment_tail_delivered_together() {
         compaction_ms: Mutex::default(),
         compaction_fails: AtomicBool::new(false),
         compaction_calls: std::sync::atomic::AtomicUsize::new(0),
+        background_busy_age: None,
+        jobs_err_sessions: Mutex::default(),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -7098,6 +7129,315 @@ async fn limit_probe_runs_only_at_stall_decision() {
         "свежая строка не доходит до сталл-решения — проба не зовётся"
     );
     assert_eq!(out.limit_paused, 0);
+}
+
+/// Фикстура сталл-точки с пробой живых джобов (#1823): тишина 25 мин
+/// при завершённом ходе (idle), раунд пингов текущего процесса исчерпан
+/// (2 пинга) — без гейта строка эскалируется. job_age — возраст
+/// старейшего running-джоба (None — джобов нет), jobs_err — точечный
+/// Err пробы (деградация к прежней механике).
+fn jobs_stall_fixture(
+    job_age: Option<u64>,
+    jobs_err: bool,
+) -> (Arc<FakeBoard>, Arc<MemState>, TickUseCase) {
+    const NOW: u64 = 100_000_000;
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let mut err_sessions = Vec::new();
+    if jobs_err {
+        err_sessions.push("ses_dev_64".to_string());
+    }
+    let sess = Arc::new(FakeSessions {
+        activity_ms: Some(NOW - 25 * 60_000),
+        idle_reply: true,
+        background_busy_age: job_age,
+        jobs_err_sessions: Mutex::new(err_sessions),
+        ..FakeSessions::new()
+    });
+    let state = Arc::new(MemState(Mutex::new(MemStateInner {
+        stalls: vec![
+            (64, Status::InProgress, NOW - 40 * 60_000),
+            (64, Status::InProgress, NOW - 35 * 60_000),
+        ],
+        ..Default::default()
+    })));
+    let u = quota_stall_usecase(board.clone(), sess, state.clone(), None);
+    (board, state, u)
+}
+
+/// Живой молодой джоб подавляет сталл (#1823): тишина при завершённом
+/// ходе, раунд исчерпан — без гейта была бы эскалация; running-джоб
+/// 20 мин (моложе часа) — ни пингов, ни паркинга, каунтеры раунда
+/// не растут (пост-джобный пинг не задержан).
+#[tokio::test]
+async fn live_job_suppresses_stall_no_pings_no_escalation() {
+    let (board, state, u) = jobs_stall_fixture(Some(20 * 60_000), false);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.live_job_suppressed, 1, "подавление видно в outcome");
+    assert_eq!(out.stall_flagged, 0, "эскалации нет");
+    assert_eq!(out.stall_pings, 0, "коммент-пинга нет");
+    assert_eq!(out.soft_pings, 0, "мягкого пинга нет");
+    assert_eq!(
+        state.0.lock().unwrap().stalls.len(),
+        2,
+        "каунтеры раунда не растут — пост-джобный пинг не задержан"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("status#64=NeedsAttention")),
+        "строка не паркуется: живой джоб = живая сессия"
+    );
+}
+
+/// Джоб старше горизонта — прежняя механика (#1823, страховка ADR-044):
+/// running 61 мин при исчерпанном раунде — эскалация как раньше.
+#[tokio::test]
+async fn old_job_escalates_as_before() {
+    let (board, _state, u) = jobs_stall_fixture(Some(61 * 60_000), false);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.live_job_suppressed, 0, "подавления нет");
+    assert_eq!(
+        out.stall_flagged, 1,
+        "старый джоб — прежняя механика, эскалация"
+    );
+    assert!(
+        board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("status#64=NeedsAttention")),
+        "парковка старого джоба — как обычный сталл"
+    );
+}
+
+/// Граница горизонта строгая: возраст ровно час — уже не «моложе»,
+/// подавления нет, мягкий пинг уходит (свежий раунд, тишина 25 мин idle).
+#[tokio::test]
+async fn horizon_boundary_is_strict() {
+    const NOW: u64 = 100_000_000;
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        activity_ms: Some(NOW - 25 * 60_000),
+        idle_reply: true,
+        background_busy_age: Some(crate::pipeline::tick::STALL_JOB_HORIZON_MS),
+        jobs_err_sessions: Mutex::default(),
+        ..FakeSessions::new()
+    });
+    let state = Arc::new(MemState(Mutex::default()));
+    let u = quota_stall_usecase(board.clone(), sess, state, None);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.live_job_suppressed, 0, "ровно час — не моложе");
+    assert_eq!(out.soft_pings, 1, "пинг уходит по старой механике");
+}
+
+/// Err пробы — прежняя механика (#1823): отказ вспомогательной пробы
+/// не парализует эскалацию (прецедент quota_gate).
+#[tokio::test]
+async fn jobs_probe_err_keeps_old_mechanics() {
+    let (_board, _state, u) = jobs_stall_fixture(None, true);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.live_job_suppressed, 0, "Err пробы — подавления нет");
+    assert_eq!(
+        out.stall_flagged, 1,
+        "эскалация живёт при недоступной пробе джобов"
+    );
+}
+
+/// Различающая сила (#1823): джоб завершился — подавление снялось,
+/// детектор срабатывает штатно (мягкий пинг на свежем раунде).
+#[tokio::test]
+async fn suppression_releases_when_job_ends() {
+    const NOW: u64 = 100_000_000;
+    fn board_with_dev() -> Arc<FakeBoard> {
+        Arc::new(FakeBoard {
+            rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+            log: Mutex::default(),
+            comments: Vec::default(),
+            fields_fails: false,
+            set_session_fails: false,
+            set_pr_fails: AtomicBool::new(false),
+            clear_session_fails: AtomicBool::new(false),
+            status_fails: AtomicBool::new(false),
+        })
+    }
+    fn sess_with_job(job_age: Option<u64>) -> Arc<FakeSessions> {
+        Arc::new(FakeSessions {
+            activity_ms: Some(NOW - 25 * 60_000),
+            idle_reply: true,
+            background_busy_age: job_age,
+            jobs_err_sessions: Mutex::default(),
+            ..FakeSessions::new()
+        })
+    }
+    // тик 1: молодой джоб — подавление, каунтеры раунда не пишутся
+    let state = Arc::new(MemState(Mutex::default()));
+    let board = board_with_dev();
+    let u = quota_stall_usecase(
+        board.clone(),
+        sess_with_job(Some(20 * 60_000)),
+        state.clone(),
+        None,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.live_job_suppressed, 1, "тик 1: живой джоб подавлен");
+    assert_eq!(out.soft_pings, 0, "тик 1: пинга нет");
+    assert!(
+        state.0.lock().unwrap().stalls.is_empty(),
+        "тик 1: метка раунда не пишется"
+    );
+    // тик 2: джоб завершился — тот же state, метки нет, мягкий пинг уходит
+    let board2 = board_with_dev();
+    let u2 = quota_stall_usecase(board2.clone(), sess_with_job(None), state.clone(), None);
+    let out2 = u2.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out2.live_job_suppressed, 0, "тик 2: подавлять нечего");
+    assert_eq!(out2.soft_pings, 1, "тик 2: детектор сработал штатно");
+}
+
+/// Траектория за горизонтом — тестом (#1823, ревью круг 2): старый
+/// джоб не глушит контур — мягкий пинг #1 на свежем раунде, а при
+/// исчерпанном раунде эскалация (пинг #2 → Needs attention — путь
+/// старой механики, покрыт существующими сталл-тестами).
+#[tokio::test]
+async fn old_job_trajectory_ping_then_escalation() {
+    const NOW: u64 = 100_000_000;
+    // шаг 1: свежий раунд + старый джоб — мягкий пинг #1, метка пишется
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        activity_ms: Some(NOW - 25 * 60_000),
+        idle_reply: true,
+        background_busy_age: Some(61 * 60_000),
+        jobs_err_sessions: Mutex::default(),
+        ..FakeSessions::new()
+    });
+    let state = Arc::new(MemState(Mutex::default()));
+    let u = quota_stall_usecase(board, sess, state.clone(), None);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.live_job_suppressed, 0, "старый джоб не подавляет");
+    assert_eq!(out.soft_pings, 1, "шаг 1: мягкий пинг #1 уходит");
+    assert_eq!(
+        state.0.lock().unwrap().stalls.len(),
+        1,
+        "шаг 1: метка раунда пишется"
+    );
+    // шаг 2: исчерпанный раунд + старый джоб — эскалация, не тишина
+    let (board2, _state2, u2) = jobs_stall_fixture(Some(61 * 60_000), false);
+    let out2 = u2.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out2.stall_flagged, 1,
+        "шаг 2: парковка при живом старом джобе"
+    );
+    assert!(
+        board2
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("status#64=NeedsAttention")),
+        "шаг 2: строка в Needs attention"
+    );
+}
+
+/// Судья не вызывается на живом молодом джобе (#1823): гейт стоит до
+/// судьи — decision-API не жжётся, гвард escalate_after не кормится.
+#[tokio::test]
+async fn judge_not_called_on_live_job() {
+    const NOW: u64 = 100_000_000;
+    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::NeedsAttention);
+    let cfg = JudgeCfg {
+        enabled: true,
+        ..JudgeCfg::default()
+    };
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sessions = Arc::new(FakeSessions {
+        activity_ms: Some(NOW - 25 * 60_000),
+        idle_reply: true,
+        background_busy_age: Some(20 * 60_000),
+        jobs_err_sessions: Mutex::default(),
+        ..FakeSessions::new()
+    });
+    struct FreezeClock;
+    impl Clock for FreezeClock {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            100_000_000
+        }
+    }
+    let state = Arc::new(MemState(Mutex::default()));
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::new(
+            "kisa",
+            sessions.clone(),
+            Vec::new(),
+            std::collections::HashMap::new(),
+        )),
+        prs: Arc::new(FakePrs {
+            state: PrState::Missing,
+            merges: Mutex::default(),
+            merge_fails: AtomicBool::new(false),
+            probes: Mutex::default(),
+            url: Mutex::default(),
+        }),
+        clock: Arc::new(FreezeClock),
+        state: state.clone(),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: 0,
+        judge: Some(judge.clone() as Arc<dyn DecisionJudge>),
+        judge_cfg: cfg,
+        quota: None,
+    };
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.live_job_suppressed, 1, "подавление сработало");
+    assert_eq!(out.judge_calls, 0, "гейт до судьи: модель не вызывается");
+    assert!(
+        judge.calls.lock().unwrap().is_empty(),
+        "судья не видел живой тишины"
+    );
 }
 
 /// Изоляция построчная (#1281): массовый отказ пробы не глушит обработку
