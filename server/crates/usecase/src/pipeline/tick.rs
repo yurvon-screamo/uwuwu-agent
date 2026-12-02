@@ -1332,6 +1332,12 @@ impl TickUseCase {
         out: &mut TickOutcome,
     ) -> bool {
         let rounds = self.state.review_rounds(&board.board, task.number());
+        // Отложенный вердикт (#1837): читаем и стираем — вердикт описывает
+        // последнюю статусную запись; тик потребляет его на наблюдённом
+        // переходе. Запись без вердикта write-path уже стёрла.
+        let verdict = self.state.review_verdict(&board.board, task.number());
+        self.state
+            .set_review_verdict(&board.board, task.number(), None);
         // слот последней ревью-сессии — по паре цикла счёт-перехода
         let round_slot = if prev == Some(Status::ReviewPlan) {
             Slot::PlanReview
@@ -1342,7 +1348,7 @@ impl TickUseCase {
         } else {
             Slot::ResultReview
         };
-        match uwuwu_domain::review_round_step(prev, task.status(), rounds) {
+        match uwuwu_domain::review_round_step(prev, task.status(), rounds, verdict) {
             ReviewRoundStep::Count { escalate } => {
                 let next = rounds + 1;
                 self.state

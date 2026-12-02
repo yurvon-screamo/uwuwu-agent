@@ -5,7 +5,8 @@
 use crate::error::{UsecaseError, UsecaseResult};
 use async_trait::async_trait;
 use uwuwu_domain::{
-    Agent, AgentSlot, BranchName, ModelRef, PrUrl, Slot, Status, Task, TaskFields, UtcMinute,
+    Agent, AgentSlot, BranchName, ModelRef, PrUrl, ReviewVerdict, Slot, Status, Task, TaskFields,
+    UtcMinute,
 };
 
 /// Мутатор fm-ячеек задачи (branch/pr/priority/…).
@@ -835,6 +836,13 @@ pub trait TickStateStore: Send + Sync {
     /// в отличие от spawn_loop (слепота attention-гварда к циклу ревью).
     fn review_rounds(&self, board: &str, number: u64) -> u32;
     fn set_review_rounds(&self, board: &str, number: u64, rounds: u32);
+    /// Отложенный вердикт последней статусной записи строки (#1837):
+    /// write-path пишет его при успешной записи статуса и стирает на
+    /// статусной записи без вердикта; тик потребляет и стирает на
+    /// наблюдённом переходе. None — вердикта нет.
+    fn review_verdict(&self, board: &str, number: u64) -> Option<ReviewVerdict>;
+    /// None стирает отложенный вердикт.
+    fn set_review_verdict(&self, board: &str, number: u64, verdict: Option<ReviewVerdict>);
     /// Реестр серверных постов (self-эхо-фильтр #1204): коммент опубликован
     /// агентом через MCP task_comment (не юзером и не фабрикой).
     fn own_comment(&self, id: &str) -> bool;

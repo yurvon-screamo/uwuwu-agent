@@ -109,6 +109,11 @@ struct StateFile {
     /// сбрасывают.
     #[serde(default)]
     review_rounds: BTreeMap<String, u32>,
+    /// «board:number» → вердикт последней статусной записи (#1837):
+    /// ключ значения тула («approve»/«request_changes»), читается через
+    /// ReviewVerdict::parse — мусорное значение читается как None.
+    #[serde(default)]
+    review_verdicts: BTreeMap<String, String>,
     /// «board:number» → (статус цикла, кругов) — цикл-гвард аналитики (#1135).
     #[serde(default)]
     analys_loops: BTreeMap<String, (String, u32)>,
@@ -337,6 +342,13 @@ impl JsonStateStore {
                 let cut = guard.review_rounds.len() - 5000;
                 for k in keys.into_iter().take(cut) {
                     guard.review_rounds.remove(&k);
+                }
+            }
+            if guard.review_verdicts.len() > 5000 {
+                let keys: Vec<String> = guard.review_verdicts.keys().cloned().collect();
+                let cut = guard.review_verdicts.len() - 5000;
+                for k in keys.into_iter().take(cut) {
+                    guard.review_verdicts.remove(&k);
                 }
             }
             // legacy-ключи триажа (эпоха до #1135) — вечный мёртвый груз
@@ -777,6 +789,36 @@ impl TickStateStore for JsonStateStore {
             .expect("state lock")
             .review_rounds
             .insert(key, rounds);
+    }
+
+    fn review_verdict(&self, board: &str, number: u64) -> Option<uwuwu_domain::ReviewVerdict> {
+        let key = Self::key(board, number);
+        self.state
+            .lock()
+            .expect("state lock")
+            .review_verdicts
+            .get(&key)
+            .and_then(|raw| uwuwu_domain::ReviewVerdict::parse(raw))
+    }
+
+    fn set_review_verdict(
+        &self,
+        board: &str,
+        number: u64,
+        verdict: Option<uwuwu_domain::ReviewVerdict>,
+    ) {
+        let key = Self::key(board, number);
+        let mut guard = self.state.lock().expect("state lock");
+        match verdict {
+            // ключ значения — на типе домена (прецедент JudgeStatus):
+            // новое значение вердикта — одна правка в крейте домена
+            Some(v) => {
+                guard.review_verdicts.insert(key, v.key().to_string());
+            }
+            None => {
+                guard.review_verdicts.remove(&key);
+            }
+        }
     }
 
     fn own_comment(&self, id: &str) -> bool {
@@ -1440,6 +1482,69 @@ mod tests {
         let s = store(path);
         assert_eq!(s.review_rounds("B", 5001), 7, "свежий ключ жив");
         assert_eq!(s.review_rounds("B", 1), 0, "старейший ключ срезан капом");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn review_verdicts_roundtrip_clear_and_persist() {
+        // #1837: отложенный вердикт переживает рестарт (окно «правка → save
+        // конца тика» — единственная честная потеря, см. отчёт задачи);
+        // None стирает ключ, а не хранит пустоту; ключ значения — на типе
+        // домена (ReviewVerdict::key), читается через parse
+        let dir = std::env::temp_dir().join(format!("uwuwu-state-rv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        {
+            let s = store(path.clone());
+            s.set_review_verdict(
+                "Задачи uwuwu",
+                901,
+                Some(uwuwu_domain::ReviewVerdict::Approve),
+            );
+            s.set_review_verdict(
+                "Задачи uwuwu",
+                902,
+                Some(uwuwu_domain::ReviewVerdict::RequestChanges),
+            );
+            s.set_review_verdict("Задачи uwuwu", 902, None);
+            TickStateStore::save(&s).unwrap();
+        }
+        let s = store(path);
+        assert_eq!(
+            TickStateStore::review_verdict(&s, "Задачи uwuwu", 901),
+            Some(uwuwu_domain::ReviewVerdict::Approve),
+            "вердикт переживает рестарт"
+        );
+        assert_eq!(
+            TickStateStore::review_verdict(&s, "Задачи uwuwu", 902),
+            None,
+            "стирание — отсутствие ключа, не пустое значение"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn review_verdicts_gc_caps_the_map() {
+        // #1837: тот же GC-кап 5000, что у карты счётчиков
+        let dir = std::env::temp_dir().join(format!("uwuwu-state-rv-gc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        let s = store(path.clone());
+        for n in 1..=5001u64 {
+            s.set_review_verdict("B", n, Some(uwuwu_domain::ReviewVerdict::Approve));
+        }
+        TickStateStore::save(&s).unwrap();
+        let s = store(path);
+        assert_eq!(
+            TickStateStore::review_verdict(&s, "B", 5001),
+            Some(uwuwu_domain::ReviewVerdict::Approve),
+            "свежий ключ жив"
+        );
+        assert_eq!(
+            TickStateStore::review_verdict(&s, "B", 1),
+            None,
+            "старейший ключ срезан капом"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
