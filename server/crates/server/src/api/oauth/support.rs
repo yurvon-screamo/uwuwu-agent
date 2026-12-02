@@ -446,25 +446,31 @@ pub async fn exchange_code(
     (status, body)
 }
 
-fn nonce_value(cookie: &str) -> String {
+pub(crate) fn nonce_value(cookie: &str) -> String {
     cookie
         .split_once('=')
         .map(|(_, v)| v.to_string())
         .unwrap_or_default()
 }
 
+/// Значение скрытого поля формы по имени: `name="next" value="..."`.
+/// Покрывает и `next`/`nonce` логина, и `csrf_token` согласия.
+pub(crate) fn extract_input(page: &str, name: &str) -> Option<String> {
+    let marker = format!("name=\"{name}\" value=\"");
+    let start = page.find(&marker)?.checked_add(marker.len())?;
+    let raw = page[start..].split('"').next()?;
+    Some(html_unescape(raw))
+}
+
+fn html_unescape(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
 fn extract_csrf(page: &str) -> String {
-    let marker = "name=\"csrf_token\" value=\"";
-    let start = page
-        .find(marker)
-        .expect("csrf field")
-        .checked_add(marker.len())
-        .expect("csrf");
-    page[start..]
-        .split('"')
-        .next()
-        .expect("csrf value")
-        .to_string()
+    extract_input(page, "csrf_token").expect("csrf field")
 }
 
 fn query_value(url: &str, name: &str) -> Option<String> {

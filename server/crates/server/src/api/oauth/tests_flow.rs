@@ -160,7 +160,7 @@ async fn wrong_password_is_401() {
     let (status, headers, _) = get(&router, "/oauth/login?next=/", vec![]).await;
     assert_eq!(status, StatusCode::OK);
     let nonce = super::support::set_cookie(&headers, "uwuwu_oauth_nonce").expect("nonce");
-    let nonce_value = nonce.split_once('=').map(|(_, v)| v).unwrap_or("");
+    let nonce_value = super::support::nonce_value(&nonce);
     let form = format!("password=wrong&nonce={nonce_value}&next=/");
     let (status, _, _) = post(
         &router,
@@ -185,7 +185,7 @@ async fn login_limiter_answers_429() {
         let (status, headers, _) = get(&router, "/oauth/login?next=/", vec![]).await;
         assert_eq!(status, StatusCode::OK);
         let nonce = super::support::set_cookie(&headers, "uwuwu_oauth_nonce").expect("nonce");
-        let nonce_value = nonce.split_once('=').map(|(_, v)| v).unwrap_or("");
+        let nonce_value = super::support::nonce_value(&nonce);
         let form = format!("password=wrong&nonce={nonce_value}&next=/");
         post(
             &router,
@@ -332,13 +332,25 @@ async fn anonymous_authorize_returns_after_login() {
         login_url.starts_with("/oauth/login?next=/authorize%3F"),
         "{login_url}"
     );
-    // Форма логина по редиректу, POST с настоящим next из query.
-    let (status, headers, _) = get(&router, login_url, vec![]).await;
+    // Форма логина по редиректу: скрытые next/nonce берём из тела формы,
+    // а не из URL — иначе сломанный рендер (next="/") тест не ловит.
+    let (status, headers, body) = get(&router, login_url, vec![]).await;
     assert_eq!(status, StatusCode::OK, "форма логина");
+    let page = String::from_utf8_lossy(&body).into_owned();
+    let next = super::support::extract_input(&page, "next").expect("hidden next");
+    assert_eq!(next, target, "форма ведёт ровно на исходный /authorize");
+    let nonce_field = super::support::extract_input(&page, "nonce").expect("hidden nonce");
     let nonce = super::support::set_cookie(&headers, "uwuwu_oauth_nonce").expect("nonce");
-    let nonce_value = nonce.split_once('=').map(|(_, v)| v).unwrap_or("");
-    let next = login_url.split_once("next=").map(|(_, n)| n).unwrap_or("/");
-    let form = format!("password=pw&nonce={nonce_value}&next={next}");
+    assert_eq!(
+        nonce_field,
+        super::support::nonce_value(&nonce),
+        "форма несёт свежий nonce"
+    );
+    let form = format!(
+        "password=pw&nonce={}&next={}",
+        super::support::enc(&nonce_field),
+        super::support::enc(&next)
+    );
     let (status, headers, _) = post(
         &router,
         "/oauth/login",
@@ -359,16 +371,8 @@ async fn anonymous_authorize_returns_after_login() {
         .expect("возврат на исходный URL");
     assert_eq!(back, target, "возврат ровно на исходный /authorize");
     // С сессией — страница согласия с именем клиента, а не редирект.
-    let session = headers
-        .get_all(axum::http::header::SET_COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .find(|v| v.starts_with("uwuwu_oauth_session="))
-        .expect("session cookie")
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .to_string();
+    let session =
+        super::support::set_cookie(&headers, "uwuwu_oauth_session").expect("session cookie");
     let (status, _, body) = get(&router, back, vec![("cookie", session)]).await;
     assert_eq!(status, StatusCode::OK, "страница согласия");
     let page = String::from_utf8_lossy(&body);
@@ -646,7 +650,7 @@ async fn login_form_ignores_foreign_next() {
     let (status, headers, _) = get(&router, "/oauth/login?next=/", vec![]).await;
     assert_eq!(status, StatusCode::OK);
     let nonce = super::support::set_cookie(&headers, "uwuwu_oauth_nonce").expect("nonce");
-    let nonce_value = nonce.split_once('=').map(|(_, v)| v).unwrap_or("");
+    let nonce_value = super::support::nonce_value(&nonce);
     let form = format!("password=pw&nonce={nonce_value}&next=/");
     let (status, headers, _) = post(
         &router,

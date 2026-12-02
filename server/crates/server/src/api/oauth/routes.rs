@@ -22,7 +22,7 @@ pub const NONCE_COOKIE: &str = "uwuwu_oauth_nonce";
 
 pub fn oauth_router(state: Arc<HostState>) -> axum::Router {
     let register_limit = axum::middleware::from_fn_with_state(state.clone(), register_limiter);
-    let page_limit = axum::middleware::from_fn_with_state(state.clone(), page_limiter);
+    let oauth_limit = axum::middleware::from_fn_with_state(state.clone(), oauth_limiter);
     let purge = axum::middleware::from_fn_with_state(state.clone(), purge_stale);
     axum::Router::new()
         .route("/.well-known/oauth-protected-resource", get(metadata::prm))
@@ -49,7 +49,7 @@ pub fn oauth_router(state: Arc<HostState>) -> axum::Router {
         .route("/device_authorization", post(gone).get(gone))
         .route("/device", get(gone).post(gone))
         .route("/introspect", post(gone).get(gone))
-        .layer(page_limit)
+        .layer(oauth_limit)
         .layer(purge)
         .with_state(state)
 }
@@ -67,13 +67,13 @@ async fn purge_stale(
 /// Лимитер всего OAuth-роутера (метаданные, /token, /authorize,
 /// /register, страницы): закрывает неаутентифицированный рост
 /// nonce-карты. Порог щедрый: легитимных юзеров двое.
-async fn page_limiter(
+async fn oauth_limiter(
     State(state): State<Arc<HostState>>,
     req: axum::http::Request<axum::body::Body>,
     next: Next,
 ) -> Response {
     let ip = client_ip(req.headers(), req.extensions());
-    if let Err(retry) = state.page_limiter.check(&ip) {
+    if let Err(retry) = state.oauth_limiter.check(&ip) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
             [(axum::http::header::RETRY_AFTER, retry.to_string())],

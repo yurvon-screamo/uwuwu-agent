@@ -38,10 +38,10 @@ use policy::AllowlistPolicy;
 use sessions::Sessions;
 use std::sync::Arc;
 
-/// Страницы публичного контура тоже лимитируются — иначе
+/// Запросы всего OAuth-роутера тоже лимитируются — иначе
 /// неаутентифицированный GET-нагон раздувает nonce-карту.
-pub const PAGE_LIMIT: u32 = 120;
-pub const PAGE_WINDOW_MIN: u64 = 15;
+pub const OAUTH_LIMIT: u32 = 120;
+pub const OAUTH_WINDOW_MIN: u64 = 15;
 
 /// Состояние хоста для axum-роутов.
 pub struct HostState {
@@ -52,7 +52,7 @@ pub struct HostState {
     pub password_hash: [u8; 32],
     pub login_limiter: IpLimiter,
     pub register_limiter: IpLimiter,
-    pub page_limiter: IpLimiter,
+    pub oauth_limiter: IpLimiter,
     pub issuer: String,
     pub resource: String,
     pub default_scope: String,
@@ -130,9 +130,9 @@ pub async fn build_oauth(
             cfg.register_window_min.saturating_mul(60_000),
             clock.clone(),
         ),
-        page_limiter: IpLimiter::new(
-            PAGE_LIMIT,
-            PAGE_WINDOW_MIN.saturating_mul(60_000),
+        oauth_limiter: IpLimiter::new(
+            OAUTH_LIMIT,
+            OAUTH_WINDOW_MIN.saturating_mul(60_000),
             clock.clone(),
         ),
         issuer: cfg.issuer.clone(),

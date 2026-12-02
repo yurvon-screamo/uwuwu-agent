@@ -66,11 +66,11 @@ impl FileClientStore {
     }
 
     /// Снос просроченных без единой авторизации — из файла И памяти.
+    /// Ошибки уже громко записаны внутри `sweep_locked` через `logged()`,
+    /// повторная запись здесь дублировала бы одну ошибку дважды.
     pub async fn sweep(&self) {
         let _guard = self.write_lock.lock().await;
-        if let Err(e) = self.sweep_locked().await {
-            tracing::warn!(event = "oauth.sweep_failed", error = %e, "свип пропущен");
-        }
+        let _ = self.sweep_locked().await;
     }
 
     /// Метка «авторизована»: ставится согласием (Allow) до выдачи кода —

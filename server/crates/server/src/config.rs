@@ -1339,28 +1339,46 @@ env_root = "/tmp/env"
     fn oauth_section_without_env_fails_startup() {
         const KEY: &str = "UWUWU_TEST_OAUTH_ABSENT_1814";
         // secrets() читает и базовые секреты: подкладываем их, чтобы шов
-        // [oauth] был первой ошибкой (глобал процесса — сохраняем/возвращаем).
-        let old_gh = std::env::var("GH_TOKEN").ok();
-        let old_bearer = std::env::var("UWUWU_SERVER_BEARER").ok();
-        std::env::set_var("GH_TOKEN", "test");
-        std::env::set_var("UWUWU_SERVER_BEARER", "test");
-        std::env::remove_var(KEY);
+        // [oauth] был первой ошибкой. Глобал процесса — через гварда:
+        // восстановление в Drop переживает и падение assert'ов.
+        struct EnvGuard {
+            key: &'static str,
+            old: Option<String>,
+        }
+        impl EnvGuard {
+            fn set(key: &'static str, value: &str) -> Self {
+                let old = std::env::var(key).ok();
+                std::env::set_var(key, value);
+                Self { key, old }
+            }
+            fn remove(key: &'static str) -> Self {
+                let old = std::env::var(key).ok();
+                std::env::remove_var(key);
+                Self { key, old }
+            }
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match self.old.take() {
+                    Some(v) => std::env::set_var(self.key, v),
+                    None => std::env::remove_var(self.key),
+                }
+            }
+        }
+        let _gh = EnvGuard::set(ENV_GH_TOKEN, "test");
+        let _bearer = EnvGuard::set(ENV_BEARER, "test");
+        let _absent = EnvGuard::remove(KEY);
         let raw = format!(
             "{}\n[oauth]\nissuer = \"https://auth.example\"\nresource = \"https://auth.example/mcp\"\npassword_env = \"{KEY}\"\n",
             minimal()
         );
         let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
-        let err = cfg
-            .secrets()
-            .expect_err("секция без env должна валить старт");
-        match old_gh {
-            Some(v) => std::env::set_var("GH_TOKEN", v),
-            None => std::env::remove_var("GH_TOKEN"),
-        }
-        match old_bearer {
-            Some(v) => std::env::set_var("UWUWU_SERVER_BEARER", v),
-            None => std::env::remove_var("UWUWU_SERVER_BEARER"),
-        }
+        let res = cfg.secrets();
+        // Гварды сняты в конце скоупа; результат проверяем после восстановления.
+        drop(_gh);
+        drop(_bearer);
+        drop(_absent);
+        let err = res.expect_err("секция без env должна валить старт");
         assert!(
             err.to_string().contains(KEY),
             "имя env в тексте ошибки: {err}"
