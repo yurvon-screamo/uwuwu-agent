@@ -460,6 +460,16 @@ pub trait AgentSessionGateway: Send + Sync {
     async fn compact_session(&self, _session: &str) -> UsecaseResult<()> {
         Ok(())
     }
+    /// Живые фоновые джобы сессии (#1823): Ok(None) — running-джобов
+    /// нет; Ok(Some(age_ms)) — есть, возраст старейшего running-джоба
+    /// (now − Job.Time.started исполнителя). Дефолт Err — ручки нет
+    /// (прецедент run_shell): тихий Ok(None) без ручки маскировал бы
+    /// баг под «джобов нет», гейт молча возвращал бы старую механику.
+    async fn background_busy(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        Err(UsecaseError::Session(format!(
+            "background_busy не поддерживается гейтвеем ({session})"
+        )))
+    }
     /// ms последней активности сессии (последнее сообщение) или None.
     async fn last_activity_ms(&self, session: &str) -> UsecaseResult<Option<u64>>;
     /// Последний ассистентский ответ сессии (для ботов: ожидание реплая).
