@@ -2273,14 +2273,27 @@ async fn task_edit_non_string_verdict_is_loudly_rejected() {
             "мусор {garbage} отвергнут с типовой ошибкой: {err}"
         );
     }
+    // null — «не задано» (конвенция строк): легальный переход с null-вердиктом
+    // принимается целиком (Ok), а не «отказ с посторонней причиной» —
+    // дизъюнкция вида is_ok() || !err.contains(...) прошла бы на любом
+    // чужом отказе и ничего не доказывала бы.
+    let tools = hub();
+    call(
+        &tools,
+        "task_create",
+        json!({ "title": "verdict-null-прогон", "direct": true }),
+    )
+    .await
+    .expect("create direct");
     let ok = call(
         &tools,
         "task_edit",
-        json!({ "number": 1, "status": "Testing", "verdict": null }),
+        json!({ "number": 1, "status": "Result review", "verdict": null }),
     )
     .await;
     assert!(
-        ok.is_ok() || !ok.err().unwrap_or_default().contains("verdict: expecting"),
-        "null — «не задано», не типовой мусор"
+        ok.is_ok(),
+        "null — «не задано»: переход с null-вердиктом принят целиком: {:?}",
+        ok.err()
     );
 }

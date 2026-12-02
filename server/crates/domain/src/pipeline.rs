@@ -474,6 +474,11 @@ mod tests {
             ReviewRoundStep::Reset,
             "Low-only approve на 4-м переходе — сброс серии, не эскалация"
         );
+        assert_eq!(
+            review_round_step(Some(Status::ReviewTesting), Status::Testing, 3, approve),
+            ReviewRoundStep::Reset,
+            "та же пара цикла у тест-ревьювера (approve-with-notes → Testing) — сброс серии"
+        );
     }
 
     #[test]
