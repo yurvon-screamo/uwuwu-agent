@@ -50,17 +50,13 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."   # server/
 
-# uwuwu#1726: обязательные секции рантайма — срез server/config.toml,
-# единого источника значений; стенд задаёт только свои port/executor/policy
-# и фазы, остальное дополняется из живого конфига. Иначе Config::load
-# отказывает старт с «отсутствует обязательная секция [search]».
-append_runtime_sections() { # $1 — файл конфига
-  sed -n '/^\[executor\.model_aliases\]/,/^\[policy\]/p' config.toml | sed '$d' >> "$1"
-  sed -n '/^\[search\]/,$p' config.toml >> "$1"
-}
+# Срез секций рантайма — общий хелпер stand_config.sh (#1822): allow-list
+# обязательных секций validate_runtime; секции активации ([quota] и
+# следующие) в конфиг стенда не едут — стенды «без GitHub/LLM».
 # stand_ports.sh подключается по пути рантайма ($(dirname "$0")) — статически
 # не следует; сам файл валиден отдельно (SC1091 off на этой строке, #1304)
 # shellcheck disable=SC1091
+source "$(dirname "$0")/stand_config.sh"
 source "$(dirname "$0")/stand_ports.sh"
 # Порты: оверрайд задан — как есть; не задан — свободные из пробы-бинда
 # (подбор в переменную: отказ stand_pick_ports роняет прогон здесь —
@@ -74,6 +70,11 @@ PORT_MOCK="${PORT_MOCK:-$PORT_MOCK_D}"; PORT_SRV="${PORT_SRV:-$PORT_SRV_D}"
 MOCK2_PORT="${MOCK2_PORT:-$MOCK2_PORT_D}"
 PORT_JUDGE="${PORT_JUDGE:-$PORT_JUDGE_D}"; PORT_JUDGE_DOWN="${PORT_JUDGE_DOWN:-$PORT_JUDGE_DOWN_D}"
 BEARER="${UWUWU_SERVER_BEARER:-stand-e2e-bearer}"
+# config.secrets() валидирует GH_TOKEN безусловно (non_empty_env), хотя
+# observe/live-стенд GitHub не зовёт (моки): без ручки скрипт молча
+# полагается на GH_TOKEN окружения хоста; тут — явная ручка (паттерн
+# e2e_peak.sh/e2e_cup.sh, #1822)
+export GH_TOKEN="${GH_TOKEN:-stand-e2e-dummy}"
 SEED_N=2046
 # Рандир логов/state: /tmp по умолчанию; UWUWU_STAND_RUN_DIR — оверрайд
 # (параллельные прогоны и внешние чистки /tmp — изоляция в scratch канона)
@@ -563,7 +564,7 @@ repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/yurvon/uwuwu-agent"
 env_root = "/home/yurvon/agents-env"
 EOF
-append_runtime_sections "$CONFIG_PREEMPT"
+stand_append_runtime_sections "$CONFIG_PREEMPT"
 rm -f "$STATE"
 LOG_SRV_PRE="$RUN_DIR/server-preempt.log"
 MOCK_MODE=busy MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=1500 \
@@ -683,7 +684,7 @@ repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/yurvon/uwuwu-agent"
 env_root = "/home/yurvon/agents-env"
 EOF
-append_runtime_sections "$CONFIG_SWEEP"
+stand_append_runtime_sections "$CONFIG_SWEEP"
 # 2049 закрыта 14 суток назад (кандидат), 2050 — сутки назад (свежая);
 # done-сиды не занимают слоты CUP — мок-исполнитель не нужен живым ходам,
 # но sidecar sweeper дергает только хаб (без исполнителя)
@@ -1140,7 +1141,7 @@ repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/yurvon/uwuwu-agent"
 env_root = "/home/yurvon/agents-env"
 EOF
-append_runtime_sections "$CONFIG_EGC"
+stand_append_runtime_sections "$CONFIG_EGC"
 EGC_SEED="Задачи uwuwu:2060:Done:low:3;Задачи uwuwu:2061:Done:low:0;Задачи uwuwu:2062:Done:low:3"
 
 # 14a: observe-гейт (env_gc_observe = true): кандидаты в логе, команд нет
@@ -1329,7 +1330,7 @@ every_ms = 15000
 escalate_after = 3
 rpm_limit = 30
 EOF
-append_runtime_sections "$CONFIG_JUDGE"
+stand_append_runtime_sections "$CONFIG_JUDGE"
 rm -f "$STATE"
 LOG_SRV_JUDGE="$RUN_DIR/server-judge.log"
 task_status_n() { # статус строки по номеру через task_get

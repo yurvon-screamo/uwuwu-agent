@@ -207,4 +207,42 @@ else
   ok "e2e.sh порт-блок: арифметики деривации нет (структурный пин)"
 fi
 
+# ---- 5. срез секций стенда не несёт секции активации (#1822) ---------------
+# Хелпер stand_config.sh режет allow-list обязательных секций validate_runtime
+# из живого конфига; секции активации ([quota] #1822; хвосты того же класса
+# [notify]/[oauth]/[judge]) в конфиг стенда не едут: стенд объявлен «без
+# GitHub/LLM» — секция без env даёт громкий отказ старта, с экспортированным
+# ключом — живой api.z.ai на тиках стенда. Поведенческая сторона — прогон
+# реального хелпера по реальному живому конфигу; структурная — у скриптов
+# стендов нет локальных копий среза «до конца файла» (класс болезни #1822:
+# срез тащит любую новую хвостовую секцию в конфиги всех стендов).
+PROBE_CFG="$OUT_DIR/stand_config_probe.toml"
+: > "$PROBE_CFG"
+# shellcheck disable=SC1091
+if source "$STAND_DIR/stand_config.sh" && stand_append_runtime_sections "$PROBE_CFG"; then
+  missing=""; leaked=""
+  for sec in executor.model_aliases executor.models search pipeline api github blob bots; do
+    grep -q "^\[$sec\]" "$PROBE_CFG" || missing="$missing [$sec]"
+  done
+  for sec in quota notify oauth judge; do
+    grep -q "^\[$sec\]" "$PROBE_CFG" && leaked="$leaked [$sec]"
+  done
+  if [ -z "$missing" ] && [ -z "$leaked" ]; then
+    ok "срез стенда: обязательные секции рантайма на месте, секции активации не едут"
+  else
+    bad "срез стенда: missing='$missing' leaked='$leaked' — секции в конфиге стенда: $(grep '^\[' "$PROBE_CFG" | tr '\n' ' ')"
+  fi
+else
+  bad "срез стенда: хелпер stand_config.sh упал"
+fi
+
+for f in e2e.sh e2e_cup.sh e2e_peak.sh; do
+  if grep -qE '^(stand_)?append_runtime_sections\(\)' "$STAND_DIR/$f" \
+     || grep -qF "/^\[search\]/,\$p" "$STAND_DIR/$f"; then
+    bad "$f: локальная копия среза секций — класс болезни #1822 вернулся, режь через stand_config.sh"
+  else
+    ok "$f: локальной копии среза нет (stand_config.sh)"
+  fi
+done
+
 finish
