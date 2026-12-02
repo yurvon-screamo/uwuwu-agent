@@ -25,15 +25,15 @@ cd "$(dirname "$0")/../.."   # server/
 # Порты: оверрайды заданы — как есть; не заданы — свободные из пробы-бинда:
 # и с e2e.sh, и между параллельными прогонами самого peak столкновений нет
 # (#1304). stand_ports.sh — первая python3-зависимость этого скрипта
-# stand_ports.sh подключается по пути рантайма ($(dirname "$0")) — статически
-# не следует; сам файл валиден отдельно (SC1091 off на этой строке, #1304)
-# shellcheck disable=SC1091
-source "$(dirname "$0")/stand_config.sh"
-source "$(dirname "$0")/stand_ports.sh"
-
 # Срез секций рантайма — общий хелпер stand_config.sh (#1822): allow-list
 # обязательных секций validate_runtime; секции активации ([quota] и
 # следующие) в конфиг стенда не едут — стенды «без GitHub/LLM».
+# shellcheck disable=SC1091
+source "$(dirname "$0")/stand_config.sh"
+# stand_ports.sh подключается по пути рантайма ($(dirname "$0")) — статически
+# не следует; сам файл валиден отдельно (SC1091 off на этой строке, #1304)
+# shellcheck disable=SC1091
+source "$(dirname "$0")/stand_ports.sh"
 
 ports="$(stand_pick_ports 2)"
 read -r PORT_SRV_D PORT_MOCK_D <<<"$ports"

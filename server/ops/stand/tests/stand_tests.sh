@@ -220,28 +220,30 @@ PROBE_CFG="$OUT_DIR/stand_config_probe.toml"
 : > "$PROBE_CFG"
 # shellcheck disable=SC1091
 if source "$STAND_DIR/stand_config.sh" && stand_append_runtime_sections "$PROBE_CFG"; then
-  missing=""; leaked=""
-  for sec in executor.model_aliases executor.models search pipeline api github blob bots; do
-    grep -q "^\[$sec\]" "$PROBE_CFG" || missing="$missing [$sec]"
-  done
-  for sec in quota notify oauth judge; do
-    grep -q "^\[$sec\]" "$PROBE_CFG" && leaked="$leaked [$sec]"
-  done
-  if [ -z "$missing" ] && [ -z "$leaked" ]; then
-    ok "срез стенда: обязательные секции рантайма на месте, секции активации не едут"
+  # Множество заголовков пробы сверяется с allow-list ровно: не хватает
+  # обязательной — красит, лишняя (утечка секции активации или мусора) —
+  # красит тоже; списки missing/leaked не нужны.
+  got="$(grep -oE '^\[[^]]+\]' "$PROBE_CFG" | sed 's/^\[\(.*\)\]$/\1/' | sort)"
+  want="$(printf '%s\n' executor.model_aliases executor.models search pipeline api github blob bots | sort)"
+  if [ "$got" = "$want" ]; then
+    ok "срез стенда: множество секций == allow-list validate_runtime, активации нет"
   else
-    bad "срез стенда: missing='$missing' leaked='$leaked' — секции в конфиге стенда: $(grep '^\[' "$PROBE_CFG" | tr '\n' ' ')"
+    bad "срез стенда: множество секций != allow-list — лишнее/недостающее: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | grep -E '^[<>]' | tr '\n' ' ')"
   fi
 else
   bad "срез стенда: хелпер stand_config.sh упал"
 fi
 
-for f in e2e.sh e2e_cup.sh e2e_peak.sh; do
-  if grep -qE '^(stand_)?append_runtime_sections\(\)' "$STAND_DIR/$f" \
-     || grep -qF "/^\[search\]/,\$p" "$STAND_DIR/$f"; then
-    bad "$f: локальная копия среза секций — класс болезни #1822 вернулся, режь через stand_config.sh"
+# Структурная сторона по всем скриптам стендов, кроме самих хелперов:
+# класс болезни #1822 (локальный срез «до конца файла» тащит любую новую
+# хвостовую секцию в конфиг стенда) ловится в четвёртом и будущих скриптах.
+for f in "$STAND_DIR"/*.sh; do
+  case "$(basename "$f")" in stand_ports.sh|stand_config.sh) continue ;; esac
+  if grep -qE '^(stand_)?append_runtime_sections\(\)' "$f" \
+     || grep -qF "/^\[search\]/,\$p" "$f"; then
+    bad "$(basename "$f"): локальная копия среза секций — класс болезни #1822 вернулся, режь через stand_config.sh"
   else
-    ok "$f: локальной копии среза нет (stand_config.sh)"
+    ok "$(basename "$f"): локальной копии среза нет (stand_config.sh)"
   fi
 done
 

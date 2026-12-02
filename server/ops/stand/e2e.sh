@@ -53,10 +53,11 @@ cd "$(dirname "$0")/../.."   # server/
 # Срез секций рантайма — общий хелпер stand_config.sh (#1822): allow-list
 # обязательных секций validate_runtime; секции активации ([quota] и
 # следующие) в конфиг стенда не едут — стенды «без GitHub/LLM».
+# shellcheck disable=SC1091
+source "$(dirname "$0")/stand_config.sh"
 # stand_ports.sh подключается по пути рантайма ($(dirname "$0")) — статически
 # не следует; сам файл валиден отдельно (SC1091 off на этой строке, #1304)
 # shellcheck disable=SC1091
-source "$(dirname "$0")/stand_config.sh"
 source "$(dirname "$0")/stand_ports.sh"
 # Порты: оверрайд задан — как есть; не задан — свободные из пробы-бинда
 # (подбор в переменную: отказ stand_pick_ports роняет прогон здесь —
