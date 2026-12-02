@@ -135,6 +135,12 @@ impl AgentSessionGateway for BudgetedSessions {
         self.inner.compact_session(session).await
     }
 
+    /// Проба маркера компакции (#1857): чтение журнала — не спавн,
+    /// тарификации бюджета не касается (прецедент context_usage_pct).
+    async fn compaction_running_ms(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        self.inner.compaction_running_ms(session).await
+    }
+
     async fn last_assistant_reply(&self, session: &str) -> UsecaseResult<Option<AssistantReply>> {
         self.inner.last_assistant_reply(session).await
     }

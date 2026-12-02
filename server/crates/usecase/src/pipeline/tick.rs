@@ -106,6 +106,10 @@ pub struct TickOutcome {
     pub soft_pings_deferred: usize,
     /// Строк, переведённых в Needs attention сталл-детектом.
     pub stall_flagged: usize,
+    /// Тишин, классифицированных незавершённой компакцией (#1857):
+    /// сталл-механика (пинги/судья/парковка) не применялась, сигнал —
+    /// отдельным контуром (`stall.compaction_running` в журнале).
+    pub compaction_running: usize,
     /// Строк, снятых с раунда капом ревью-раундов (#1311).
     pub review_flagged: usize,
     /// Вызовов судьи (#1364): точек сталла/капа, где вердикт запрошен.
@@ -191,6 +195,11 @@ enum StallAct {
     /// простой классифицирован как лимитный: пинги/каунтеры/судья/
     /// эскалация не выполняются, самовозобновление — пробой после спада.
     LimitPaused,
+    /// Компакция-тишина (#1857): свежайшая запись журнала — running-
+    /// компакция, ходы сессии блокированы нативным compact. Класс не
+    /// сталл: пинги/судья/парковка не применяются, сигнал отдельным
+    /// контуром; самовозобновление — завершением компакции.
+    CompactionRunning,
 }
 
 /// Полоса отказов пробы за тик, при которой тик сигнализирует деградацию
@@ -655,6 +664,7 @@ impl TickUseCase {
             soft_pings = out.soft_pings,
             soft_pings_deferred = out.soft_pings_deferred,
             stall_flagged = out.stall_flagged,
+            compaction_running = out.compaction_running,
             limit_paused = out.limit_paused,
             review_flagged = out.review_flagged,
             session_lost_flagged = out.session_lost_flagged,
@@ -1243,6 +1253,8 @@ impl TickUseCase {
                 // лимитная пауза учтена гейтом (out.limit_paused), сигнал
                 // массовости — tick_loop (main.rs)
                 Ok(StallAct::LimitPaused) => {}
+                // компакция-тишина учтена гейтом (out.compaction_running)
+                Ok(StallAct::CompactionRunning) => {}
                 // обе Err-ветки — путь доставки: классифицированная потеря
                 // маршрутизируется, прочие отказы логируются как раньше (#1288)
                 Err(e) => {
@@ -1583,6 +1595,11 @@ impl TickUseCase {
         if count > 0 && now.saturating_sub(last_ping) < every {
             return Ok(StallAct::None);
         }
+        // Компакция-гейт (#1857) — до лимитного гейта и пингов/судьи,
+        // семантика — в доке compaction_gate.
+        if let Some(act) = self.compaction_gate(board, task, &session, now, out).await {
+            return Ok(act);
+        }
         // Лимитный гейт (#1477): до пингов/судьи — см. quota_gate.
         if let Some(quota) = &self.quota {
             if let Some(act) = self.quota_gate(quota, task, out).await {
@@ -1621,6 +1638,51 @@ impl TickUseCase {
         }
         self.stall_action(board, task, slot, &session, soft, silence, count, now, cup)
             .await
+    }
+
+    /// Компакция-гейт (#1857): проба маркера незавершённой компакции.
+    /// Some — тишина классифицирована компакцией (CompactionRunning,
+    /// сталл-механика не применяется) или проба недостоверна
+    /// (ProbeFailed, #1281); None — маркера нет, старая механика.
+    async fn compaction_gate(
+        &self,
+        board: &BoardPlan,
+        task: &Task,
+        session: &str,
+        now: u64,
+        out: &mut TickOutcome,
+    ) -> Option<StallAct> {
+        match self
+            .sessions
+            .project(&board.project)
+            .compaction_running_ms(session)
+            .await
+        {
+            Ok(Some(started_ms)) => {
+                // пауза — норма контура: info, как stall.limit_paused;
+                // атрибуты — значениями, не Debug
+                tracing::info!(
+                    event = "stall.compaction_running",
+                    number = task.number(),
+                    compaction_min = now.saturating_sub(started_ms) / 60_000,
+                    "Тишина — незавершённая компакция: сталл-механика не \
+                     применяется, ходы сессии ждут завершения compact"
+                );
+                out.compaction_running += 1;
+                Some(StallAct::CompactionRunning)
+            }
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!(
+                    event = "stall.compaction_probe_err",
+                    number = task.number(),
+                    error = %e,
+                    "Проба маркера компакции недостоверна — сталл-проход \
+                     строки отложен"
+                );
+                Some(StallAct::ProbeFailed)
+            }
+        }
     }
 
     /// Лимитный гейт (#1477): исчерпание окна подписки — простой ходов

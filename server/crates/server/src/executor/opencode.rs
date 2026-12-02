@@ -562,6 +562,40 @@ impl AgentSessionGateway for OpencodeClient {
             .and_then(message_activity_ms))
     }
 
+    /// Маркер незавершённой компакции (#1857): свежайшее сообщение хвоста
+    /// (limit=1, order=desc) — compaction со status=running. Форма
+    /// сообщения — живая схема исполнителя (opencode 2.4.3,
+    /// Session.Message.Compaction.Running: type/status/reason, time
+    /// содержит только created). Завершённая/упавшая компакция маркером
+    /// не считается — ходы сессии снова свободны. Обе формы ответа
+    /// (массив и {data:[...]}) — иначе вечное Ok(None) (инцидент 17.11).
+    /// Голова compaction/running БЕЗ читаемого времени — Err, не Ok(None):
+    /// «маркер есть, проба недостоверна» (ProbeFailed у гейта, #1281);
+    /// None означал бы «маркера нет» — ту самую ложную парковку.
+    async fn compaction_running_ms(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        let (status, resp) = self
+            .call(
+                None,
+                &format!("/session/{session}/message?limit=1&order=desc"),
+                reqwest::Method::GET,
+                None,
+            )
+            .await?;
+        Self::check(status, &format!("compaction tail {session}"))?;
+        message_array(&resp)
+            .and_then(|msgs| msgs.first())
+            .filter(|msg| msg["type"] == "compaction" && msg["status"] == "running")
+            .map(|msg| {
+                message_activity_ms(msg).ok_or_else(|| {
+                    UsecaseError::Session(format!(
+                        "compaction running без читаемого времени — \
+                         маркер есть, проба недостоверна ({session})"
+                    ))
+                })
+            })
+            .transpose()
+    }
+
     /// Форма хвоста сверена живой пробой опенкода 2.3.0 (задача #1150):
     /// сообщения несут `type` («user»|«assistant»|…), у ассистента —
     /// `content[].text`, `finish` и `time.created`; лимит 5 — в хвосте
@@ -1422,6 +1456,166 @@ mod tests {
         let (base, hits) = stub_multi(vec![("HTTP/1.1 500 Internal Server Error", "{}".into())]);
         assert!(client(&base).compact_session("ses1").await.is_err());
         assert_eq!(hits.lock().expect("hits").len(), 1);
+    }
+
+    // ——— #1857: проба маркера незавершённой компакции ———
+
+    #[tokio::test]
+    async fn compaction_marker_probe_reads_running_compaction_head() {
+        // форма живой схемы исполнителя (opencode 2.4.3,
+        // Session.Message.Compaction.Running): type compaction,
+        // status running, reason manual, time только created
+        let head = serde_json::json!([{
+            "id": "msg_c", "type": "compaction",
+            "status": "running", "reason": "manual",
+            "time": { "created": 1_700_000_000_000u64 }
+        }])
+        .to_string();
+        let (base, hits) = stub_multi(vec![("HTTP/1.1 200 OK", head)]);
+        let ms = client(&base)
+            .compaction_running_ms("ses1")
+            .await
+            .expect("probe")
+            .expect("маркер виден");
+        assert_eq!(ms, 1_700_000_000_000);
+        assert_eq!(
+            hits.lock().expect("hits").as_slice(),
+            ["GET /api/session/ses1/message?limit=1&order=desc"],
+            "хвост limit=1 desc — свежайшее сообщение"
+        );
+    }
+
+    #[tokio::test]
+    async fn compaction_marker_probe_data_wrapped_shape() {
+        // data-обёртка opencode 2.3+ (пин #1254): без неё вечное Ok(None)
+        let head = serde_json::json!({
+            "data": [{
+                "id": "msg_c", "type": "compaction",
+                "status": "running", "reason": "auto",
+                "time": { "created": 42u64 }
+            }]
+        })
+        .to_string();
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", head)]);
+        assert_eq!(
+            client(&base)
+                .compaction_running_ms("ses1")
+                .await
+                .expect("probe"),
+            Some(42)
+        );
+    }
+
+    #[tokio::test]
+    async fn compaction_marker_probe_ignores_completed_and_other_types() {
+        // завершённая компакция — ходы свободны, маркера нет
+        let completed = serde_json::json!({
+            "data": [{
+                "id": "msg_c", "type": "compaction",
+                "status": "completed", "reason": "manual",
+                "summary": "## Objective", "time": { "created": 7u64 }
+            }]
+        })
+        .to_string();
+        // свежайшее сообщение — не компакция (assistant-ответ поверх)
+        let assistant_head = serde_json::json!({
+            "data": [{
+                "id": "msg_a", "type": "assistant",
+                "finish": "stop",
+                "time": { "created": 9u64, "completed": 12u64 }
+            }]
+        })
+        .to_string();
+        // упавшая компакция — не running
+        let failed = serde_json::json!({
+            "data": [{
+                "id": "msg_c", "type": "compaction",
+                "status": "failed", "reason": "auto",
+                "time": { "created": 5u64 }
+            }]
+        })
+        .to_string();
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", completed)]);
+        assert_eq!(
+            client(&base)
+                .compaction_running_ms("ses1")
+                .await
+                .expect("probe"),
+            None,
+            "завершённая компакция — не маркер"
+        );
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", assistant_head)]);
+        assert_eq!(
+            client(&base)
+                .compaction_running_ms("ses1")
+                .await
+                .expect("probe"),
+            None,
+            "свежайшее сообщение не компакция — не маркер"
+        );
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", failed)]);
+        assert_eq!(
+            client(&base)
+                .compaction_running_ms("ses1")
+                .await
+                .expect("probe"),
+            None,
+            "упавшая компакция — не маркер"
+        );
+        // команда в полёте — реальный сосед маркера в хвосте (2.4.3
+        // Session.Message.Shell несёт верхнеуровневый status:
+        // running|exited|timeout|killed): фильтр по type обязан её
+        // отсечь — «любой running» это не компакция (ревью Common-2)
+        let shell_running = serde_json::json!({
+            "data": [{
+                "id": "msg_s", "type": "shell", "status": "running",
+                "command": "cargo test", "time": { "created": 11u64 }
+            }]
+        })
+        .to_string();
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", shell_running)]);
+        assert_eq!(
+            client(&base)
+                .compaction_running_ms("ses1")
+                .await
+                .expect("probe"),
+            None,
+            "running у shell-сообщения — не компакция (фильтр по type)"
+        );
+    }
+
+    #[tokio::test]
+    async fn compaction_marker_probe_gate_html_stub_is_error_not_none() {
+        // #1160-класс: заглушка гейта не выглядит как «маркера нет» —
+        // сталл-логике нужен Err, слепой вердикт недопустим
+        let base = stub_server(
+            "HTTP/1.1 200 OK",
+            "text/html; charset=utf-8",
+            GATE_STUB_BODY,
+        );
+        let res = client(&base).compaction_running_ms("ses_x").await;
+        assert!(
+            res.is_err(),
+            "HTML-заглушка не должна выглядеть как отсутствие маркера: {res:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn compaction_marker_head_without_time_is_err_not_none() {
+        // ревью #1857 Low-3: голова compaction/running без читаемого
+        // времени — «маркер есть, проба недостоверна» (Err → ProbeFailed),
+        // не Ok(None) «маркера нет» — иначе та самая ложная парковка
+        let head = serde_json::json!([{
+            "id": "msg_c", "type": "compaction",
+            "status": "running", "reason": "manual"
+        }])
+        .to_string();
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", head)]);
+        let res = client(&base).compaction_running_ms("ses1").await;
+        assert!(
+            res.is_err(),
+            "маркер без времени не должен выглядеть как отсутствие маркера: {res:?}"
+        );
     }
 
     #[tokio::test]

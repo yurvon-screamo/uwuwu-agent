@@ -462,6 +462,16 @@ pub trait AgentSessionGateway: Send + Sync {
     }
     /// ms последней активности сессии (последнее сообщение) или None.
     async fn last_activity_ms(&self, session: &str) -> UsecaseResult<Option<u64>>;
+    /// Маркер незавершённой компакции (#1857): ms создания свежайшего
+    /// compaction-сообщения журнала со `status=running` — нативный
+    /// compact в полёте, ходы сессии блокированы до его завершения.
+    /// Ok(None) — маркера нет (компакция не идёт или уже завершена/
+    /// упала). Err — транспортный отказ пробы. Дефолт Ok(None) —
+    /// фейки портов не переопределяют; прод-клиент и бюджет-обёртка
+    /// несут настоящую пробу (прецедент context_usage_pct).
+    async fn compaction_running_ms(&self, _session: &str) -> UsecaseResult<Option<u64>> {
+        Ok(None)
+    }
     /// Последний ассистентский ответ сессии (для ботов: ожидание реплая).
     async fn last_assistant_reply(&self, session: &str) -> UsecaseResult<Option<AssistantReply>>;
     /// Список сессий исполнителя (для дримера: idle-детект).
