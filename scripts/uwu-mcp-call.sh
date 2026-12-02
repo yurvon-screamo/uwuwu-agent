@@ -21,7 +21,6 @@ set -euo pipefail
 TOKEN_CONF="${UWUWU_MCP_TOKEN_CONF:-/home/yurvon/.config/environment.d/uwuwu-mcp.conf}"
 OPENCODE_CONFIG="${UWUWU_OPENCODE_CONFIG:-$HOME/uwuwu-agent/opencode.json}"
 INSPECTOR_PIN="@modelcontextprotocol/inspector@2.17.0"
-MCP_SERVER="uwuwu"
 
 die() { echo "uwu-mcp-call: $*" >&2; exit 2; }
 
