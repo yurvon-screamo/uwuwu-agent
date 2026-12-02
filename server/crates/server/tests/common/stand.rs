@@ -20,7 +20,9 @@ pub struct StandOptions<'a> {
     /// `env_gc_hours`) или секции (например, `[quota]`). Пустая строка —
     /// дополнительных ключей/секций нет. Верхнеуровневые ключи обязаны
     /// стоять до первой секции — после `[executor]`/`[hub]` они
-    /// распарсились бы в чужую таблицу.
+    /// распарсились бы в чужую таблицу. Маркер `{port}` заменяется на
+    /// реальный порт стенда — секции типа `[oauth]` (issuer/resource)
+    /// обязаны указывать на живой слушатель.
     pub config_extra: &'a str,
     /// Env сервера сверх базового (сид памяти, документы memory-hub и т.п.).
     pub server_env: &'a [(&'a str, &'a str)],
@@ -236,7 +238,9 @@ pub async fn spawn_stand(dir: &Path, opts: StandOptions<'_>) -> Stand {
          [policy]\ncup = 2\n\n[policy.peak]\nenabled = false\nstart_min = 360\nend_min = 600\n\n\
          [[project]]\nname = \"stand\"\nboard = \"stand\"\nrepo = \"e2e/stand\"\n\
          checkout = \"{dir}/checkout\"\nenv_root = \"{dir}\"\n",
-        config_extra = opts.config_extra,
+        config_extra = opts
+            .config_extra
+            .replace("{port}", &server_port.to_string()),
         models = if opts.config_extra.contains("[executor.model_aliases]") {
             ""
         } else {
