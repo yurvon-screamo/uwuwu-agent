@@ -1252,6 +1252,33 @@ env_root = "/tmp/env"
 
     // ——— носители кода конвейера (#1333) ———
 
+    /// Живой конфиг, секция `[quota]` (#1477, активация #1822): когда секция
+    /// есть — она несёт форму провайдера (base_url z.ai, имя env ключа).
+    /// Опечатка в значениях парсится без ошибки и деградирует тихо (проба
+    /// Err → старая механика сталл-детекта), поэтому форма пинится здесь.
+    /// Присутствие секции не пинится: off — легальное состояние (Деплоймент,
+    /// откат активации = снятие секции).
+    #[test]
+    fn live_config_quota_section_when_present_carries_provider_form_1822() {
+        let raw = include_str!("../../../config.toml");
+        let cfg = toml::from_str::<Config>(raw).expect("прод-конфиг валиден");
+        let Some(q) = cfg.quota.as_ref() else {
+            return; // секция снята (откат) — пин формы не применяется
+        };
+        assert_eq!(
+            q.base_url, "https://api.z.ai",
+            "база провайдера кодинг-плана — z.ai"
+        );
+        assert_eq!(
+            q.api_key_env, "UWUWU_ZAI_API_KEY",
+            "ключ — env GLM Coding Plan исполнителя (Деплоймент)"
+        );
+        assert_eq!(
+            q.path, "/api/monitor/usage/quota/limit",
+            "дефолт пути — форма api.z.ai (serde-дефолт, ключ в секции опущен)"
+        );
+    }
+
     /// Живой прод-конфиг (server/config.toml коммитится в репо) — контракт
     /// носителей #1333: у не-GitHub проектов `repo` остаётся GitHub-каркасом
     /// (единственный потребитель — PR-слой автомержа prs.probe/merge, код в
