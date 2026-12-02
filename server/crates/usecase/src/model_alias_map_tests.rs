@@ -176,9 +176,17 @@ fn aliases_only_keep_canonical_assignments() {
     ]);
     let models = SpawnModels::from_config(Some(&aliases), None).unwrap();
     let want = SpawnModel::parse("p/new-flash#high").unwrap();
-    assert_eq!(models.for_agent(Agent::Developer), want, "Разработчик — новый flash");
+    assert_eq!(
+        models.for_agent(Agent::Developer),
+        want,
+        "Разработчик — новый flash"
+    );
     let common_want = SpawnModel::parse("p/common#high").unwrap();
-    assert_eq!(models.for_default(), common_want, "bootstrap — канон (common), не новый flash");
+    assert_eq!(
+        models.for_default(),
+        common_want,
+        "bootstrap — канон (common), не новый flash"
+    );
     assert_eq!(models.for_agent(Agent::Tester), want, "tester — flash");
 }
 
@@ -297,10 +305,7 @@ fn missing_agent_key_falls_back_to_canon() {
     assert_eq!(models.for_default(), SpawnModels::canonical().for_default());
     assert_eq!(
         models.for_agent(Agent::Dreamer),
-        SpawnModel::parse(
-            &crate::runtime_cfg::executor::aliases()["flash"]
-        )
-        .unwrap(),
+        SpawnModel::parse(&crate::runtime_cfg::executor::aliases()["flash"]).unwrap(),
         "явный ключ побеждает канон"
     );
 }

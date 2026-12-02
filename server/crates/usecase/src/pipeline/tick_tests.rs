@@ -7740,7 +7740,9 @@ async fn analyst_wave_one_session_for_all_rows() {
     );
     assert_eq!(
         specs[0].model,
-        uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap().model,
+        uwuwu_domain::SpawnModel::parse(&common_raw())
+            .unwrap()
+            .model,
         "модель аналитика — карта сервера (#1154)"
     );
     assert_eq!(
@@ -7829,7 +7831,9 @@ async fn analyst_wave_respawns_dead_master_session_1607() {
     assert_eq!(specs.len(), 1, "один спавн");
     assert_eq!(
         specs[0].model,
-        uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap().model,
+        uwuwu_domain::SpawnModel::parse(&common_raw())
+            .unwrap()
+            .model,
         "новая сессия — на модели карты"
     );
     let bound = state
@@ -7896,7 +7900,9 @@ async fn analyst_master_recreated_on_model_divergence_1607() {
     let specs = sessions.specs.lock().unwrap();
     assert_eq!(
         specs[0].model,
-        uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap().model,
+        uwuwu_domain::SpawnModel::parse(&common_raw())
+            .unwrap()
+            .model,
         "новая сессия — на модели карты, не рождения"
     );
     assert!(
@@ -9085,7 +9091,9 @@ async fn reviewer_spawns_for_review_analys_wave() {
     ));
     assert_eq!(
         specs[0].model,
-        uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap().model,
+        uwuwu_domain::SpawnModel::parse(&common_raw())
+            .unwrap()
+            .model,
         "модель ревьювера аналитики — карта сервера (#1154, #1634 срез 4)"
     );
     assert_eq!(
@@ -11185,7 +11193,11 @@ async fn stage_spawn_carries_model_from_server_map() {
     let work_want = uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap();
     let boot_want = uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap();
     for spec in specs.iter() {
-        let want = if spec.bootstrap { &boot_want } else { &work_want };
+        let want = if spec.bootstrap {
+            &boot_want
+        } else {
+            &work_want
+        };
         assert_eq!(spec.model, want.model, "модель спавна = карта сервера");
         assert_eq!(spec.variant, want.variant, "вариант из карты");
     }

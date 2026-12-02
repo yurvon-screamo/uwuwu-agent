@@ -1788,11 +1788,19 @@ mod goals_json_tests {
 mod http_timeout_tests {
     use super::http_timeout;
 
-    /// uwuwu#1726: таймаут из конфига, без литерала. Инцидент #1502
-    /// защищён проверкой положительности в `Config::validate_runtime`.
+    /// uwuwu#1726: таймаут из конфига, без литерала. Пин величины
+    /// (класс #1502, коридор как у gate-таймаута #1831): положительность
+    /// дублирует `validate_runtime`, верхняя граница — tick poll_sec
+    /// живого конфига, строго ниже: висящий GitHub-запрос не глотает
+    /// тик целиком.
     #[test]
-    fn http_timeout_comes_from_config() {
-        assert!(http_timeout() > std::time::Duration::ZERO);
+    fn http_timeout_is_pinned() {
+        let d = http_timeout();
+        assert!(
+            d > std::time::Duration::ZERO
+                && d < std::time::Duration::from_secs(uwuwu_usecase::runtime_cfg::poll_sec()),
+            "github http_timeout = {d:?} вне коридора секунд 1..poll_sec (#1831)"
+        );
     }
 }
 

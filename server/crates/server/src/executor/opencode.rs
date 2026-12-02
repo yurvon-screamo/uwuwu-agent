@@ -1543,3 +1543,7 @@ mod tests {
         assert_eq!(h.iter().filter(|l| l.ends_with("/model")).count(), 2);
     }
 }
+
+#[cfg(test)]
+#[path = "gate_timeout_pin_tests.rs"]
+mod gate_timeout_pin;
