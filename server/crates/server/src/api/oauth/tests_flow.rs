@@ -513,7 +513,8 @@ async fn token_with_wrong_verifier_is_invalid_grant() {
 async fn swept_client_is_rejected_at_authorize() {
     let (router, _, clock, _dir) = stand().await;
     let client_id = register(&router, "http://127.0.0.1:8099/cb", Some("mcp:tools")).await;
-    // 31 день без активности + любая запись запускает свип.
+    // 31 день без активности + любая запись запускает свип (результат
+    // не нужен — важен сам проход cap-проверки со свипом).
     clock.advance_ms(31 * 24 * 60 * 60 * 1000);
     let _ = register(&router, "http://127.0.0.1:8099/cb2", Some("mcp:tools")).await;
     // Тот же логин-флоу, но клиент выметен из файла и из памяти.
