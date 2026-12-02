@@ -509,11 +509,28 @@ async fn run(
         mode: mode_label,
         tick: shared.clone(),
     });
+    // OAuth 2.1 для MCP-клиентов (#1814): секция [oauth] отсутствует —
+    // None, поведение сети как раньше. Секция без env не доезжает сюда:
+    // secrets() громко отказал на старте.
+    let mut app = api::http_router(http_state);
+    let mut mcp_oauth = None;
+    if let (Some(oauth_cfg), Some(password)) = (&cfg.oauth, &secrets.oauth_login_password) {
+        let (oauth_routes, gate) = api::build_oauth(
+            oauth_cfg,
+            password,
+            clock.clone(),
+            &cfg.state_path(&config_path),
+        )
+        .await?;
+        app = app.merge(oauth_routes);
+        mcp_oauth = Some(gate);
+    }
     let mcp_state = Arc::new(api::McpState {
         bearer: Arc::new(secrets.bearer.clone()),
         tools: tool_hub,
+        oauth: mcp_oauth,
     });
-    let app = api::http_router(http_state).merge(api::mcp_router(mcp_state));
+    let app = app.merge(api::mcp_router(mcp_state));
 
     // ТГ-сигнализация инцидентов и кроновых сбоев (#1281, UC-02): строится
     // до сайдкаров — крон-сайдкар несёт notify в CronUseCase (#1480).
@@ -994,7 +1011,10 @@ async fn serve(port: u16, app: axum::Router) {
         }
     };
     tracing::info!(event = "http.listening", port, "Http listening");
-    if let Err(e) = axum::serve(listener, app).await {
+    // ConnectInfo — честный peer для per-IP лимитеров OAuth (#1814);
+    // за Railway peer — сам прокси, ключом служит X-Real-IP.
+    let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    if let Err(e) = axum::serve(listener, service).await {
         tracing::error!(event = "http.failed", error = %e, "Http server failed");
     }
 }

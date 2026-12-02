@@ -2119,6 +2119,7 @@ async fn mcp_tools_list_serves_canonical_task_types_only() {
     let state = Arc::new(super::McpState {
         bearer: Arc::new("t-bearer".into()),
         tools: tools.clone(),
+        oauth: None,
     });
     let app = super::mcp_router(state);
 
@@ -2214,6 +2215,7 @@ async fn mcp_task_edit_schema_lists_canonical_statuses() {
     let state = Arc::new(super::McpState {
         bearer: Arc::new("t-bearer".into()),
         tools: tools.clone(),
+        oauth: None,
     });
     let app = super::mcp_router(state);
 
@@ -3251,6 +3253,7 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
     let mcp = crate::api::mcp_router(Arc::new(McpState {
         bearer: Arc::new("wire-bearer".to_string()),
         tools,
+        oauth: None,
     }));
 
     // Шаг 1 агента: резервирование без байтов — квитанция несёт только
@@ -4105,6 +4108,7 @@ async fn blob_put_null_data_base64_reserves_over_wire_and_wrong_type_refuses() {
     let mcp = crate::api::mcp_router(Arc::new(McpState {
         bearer: Arc::new("wire-bearer".to_string()),
         tools,
+        oauth: None,
     }));
 
     let (status, msg) = call_tool_wire(

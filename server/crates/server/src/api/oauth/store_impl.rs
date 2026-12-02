@@ -1,0 +1,101 @@
+//! Trait-impl стора (#1814): делегат в память + 4 клиентских
+//! метода в файл. Блокировка — общий `write_lock` стора (берётся
+//! и здесь, и в `store.rs`); инвариант «файл и память под одним
+//! локом» держится на обоих файлах через `pub(crate)`-поля.
+
+use super::file::{read_clients, save_clients, ClientRow};
+use super::store::{logged, FileClientStore};
+use oauth_as::{Client, ClientId, Storage, StorageError};
+use std::sync::Arc;
+
+impl Storage for FileClientStore {
+    oauth_as::delegate_storage! {
+        to inner;
+        put_device_grant, get_device_grant, find_device_grant_by_user_code, take_device_grant,
+        compare_and_swap_device_grant, put_authorization_code, compare_and_swap_authorization_code,
+        take_authorization_code, put_token, get_token, delete_token, put_refresh_token,
+        get_refresh_token, rotate_refresh_token, take_refresh_token, revoke_token_family,
+        sweep_expired,
+    }
+
+    async fn get_client(&self, client_id: &ClientId) -> Result<Option<Arc<Client>>, StorageError> {
+        self.inner.get_client(client_id).await
+    }
+
+    async fn put_client(&self, client: Client) -> Result<(), StorageError> {
+        let _guard = self.write_lock.lock().await;
+        let mut filled = client;
+        super::file::fill_empty_scopes(&mut filled, &self.scope_fill);
+        // Свип уже пишет свой отказ в журнал сам (logged внутри);
+        // повторный logged здесь дублировал бы одну ошибку дважды.
+        self.sweep_locked().await?;
+        let mut file = read_clients(&self.path).map_err(logged)?;
+        // Кап — только новые записи: обновление существующей не должно
+        // отказывать рабочей регистрации из-за чужого переподключения.
+        if !file.clients.contains_key(filled.client_id.as_str()) && file.clients.len() >= self.cap {
+            tracing::warn!(event = "oauth.client_cap", "кап регистраций достигнут");
+            return Err(StorageError::new("oauth client cap reached"));
+        }
+        self.inner
+            .put_client(filled.clone())
+            .await
+            .map_err(logged)?;
+        let authorized = file
+            .clients
+            .get(filled.client_id.as_str())
+            .map(|row| row.authorized)
+            .unwrap_or(false);
+        file.clients.insert(
+            filled.client_id.as_str().to_string(),
+            ClientRow {
+                client: filled,
+                authorized,
+                updated_ms: self.clock.now_ms(),
+            },
+        );
+        save_clients(&self.path, &file).map_err(logged)
+    }
+
+    async fn compare_and_swap_client(
+        &self,
+        expected: &Client,
+        updated: Client,
+    ) -> Result<bool, StorageError> {
+        let _guard = self.write_lock.lock().await;
+        let mut filled = updated;
+        super::file::fill_empty_scopes(&mut filled, &self.scope_fill);
+        if !self
+            .inner
+            .compare_and_swap_client(expected, filled.clone())
+            .await
+            .map_err(logged)?
+        {
+            return Ok(false);
+        }
+        let mut file = read_clients(&self.path).map_err(logged)?;
+        if let Some(row) = file.clients.get_mut(filled.client_id.as_str()) {
+            row.client = filled;
+            row.updated_ms = self.clock.now_ms();
+            save_clients(&self.path, &file).map_err(logged)?;
+        }
+        Ok(true)
+    }
+
+    async fn delete_client(
+        &self,
+        client_id: &ClientId,
+        window: oauth_as::store::RevocationWindow,
+    ) -> Result<bool, StorageError> {
+        let _guard = self.write_lock.lock().await;
+        let existed = self
+            .inner
+            .delete_client(client_id, window)
+            .await
+            .map_err(logged)?;
+        let mut file = read_clients(&self.path).map_err(logged)?;
+        if file.clients.remove(client_id.as_str()).is_some() {
+            save_clients(&self.path, &file).map_err(logged)?;
+        }
+        Ok(existed)
+    }
+}
