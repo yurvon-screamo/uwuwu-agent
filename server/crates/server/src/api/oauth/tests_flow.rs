@@ -36,6 +36,11 @@ async fn authorization_server_metadata_has_no_device_members() {
         serde_json::json!(["authorization_code", "refresh_token"])
     );
     assert!(doc.get("registration_endpoint").is_some());
+    assert_eq!(
+        doc["authorization_endpoint"],
+        serde_json::json!("http://127.0.0.1:8099/authorize"),
+        "рекламируемый authorization_endpoint — живой путь этого же AS, не чужой"
+    );
     let methods = doc["code_challenge_methods_supported"]
         .as_array()
         .expect("pkce methods")

@@ -1,20 +1,23 @@
 //! E2E главного сценария #1814 (гейт UWUWU_E2E=1): живой uwuwu-server
 //! (hub driver=memory, секция [oauth]) проходит полный OAuth-флоу
 //! MCP-клиента — discovery → DCR → authorize (логин владельца +
-//! согласие) → token (PKCE S256) → tools/list — и держит статичный
-//! bearer рядом (сосуществование), то, что тестировщик гонял руками
-//! на стенде scratch/standB.
+//! согласие) → token (PKCE S256) → tools/list + tools/call — и держит
+//! статичный bearer рядом (сосуществование).
 //!
 //! Ин-процесс контрактные тесты (api::oauth) роутер собирают руками —
 //! вайринг build_oauth → merge в живой бинарник этот тест и закрывает.
+//! Consumer URL'ов — метаданные AS (registration/authorization/token),
+//! как их и читает реальный клиент по спеке.
 //!
 //! Запуск: UWUWU_E2E=1 cargo test -p uwuwu-server --test oauth_stand_e2e
 
 mod common;
 
-use common::stand::{e2e_enabled, spawn_stand, StandOptions, BEARER};
+use base64::Engine as _;
+use common::stand::{e2e_enabled, mcp_call, spawn_stand, StandOptions, BEARER};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::path::PathBuf;
 use std::time::Duration;
 
 const PASSWORD_ENV: &str = "UWUWU_OAUTH_LOGIN_PASSWORD";
@@ -37,47 +40,36 @@ fn config_extra() -> String {
         .to_string()
 }
 
-/// PKCE-пара: verifier → S256-challenge (base64url без паддинга, RFC 7636).
-/// Verifier — hex от sha256(seed): 64 символа из unreserved-алфавита,
-/// либа бракует короткие верификаторы (43–128, RFC 7636 §4.1) как
-/// даунгрейд — ручной 64-символьный формат и воспроизводим.
-fn pkce() -> (String, String) {
-    let seed = format!(
-        "e2e-verifier-seed-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos()
-    );
-    let digest = Sha256::digest(seed.as_bytes());
-    let verifier: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-    let challenge = base64url_nopad(&Sha256::digest(verifier.as_bytes()));
+/// Каталог стенда убирается и при красном прогоне — хвост в системном
+/// temp не остаётся (конвенция соседних e2e).
+struct StandTempDir(PathBuf);
+
+impl StandTempDir {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("oauth-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("tmp dir");
+        Self(path)
+    }
+}
+
+impl Drop for StandTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// PKCE-пара — вектор RFC 7636 App. B: верификатор детерминирован,
+/// challenge считается движком base64 (URL_SAFE_NO_PAD), как в либе.
+fn pkce_pair() -> (String, String) {
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_string();
+    let digest = Sha256::digest(verifier.as_bytes());
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest);
     (verifier, challenge)
 }
 
-/// Base64url без паддинга: свой компактный энкодер (6-битные группы),
-/// внешняя зависимость в тесты не заводится.
-fn base64url_nopad(bytes: &[u8]) -> String {
-    const ALPHA: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(ALPHA[(n >> 18) as usize & 63] as char);
-        out.push(ALPHA[(n >> 12) as usize & 63] as char);
-        if chunk.len() > 1 {
-            out.push(ALPHA[(n >> 6) as usize & 63] as char);
-        }
-        if chunk.len() > 2 {
-            out.push(ALPHA[n as usize & 63] as char);
-        }
-    }
-    out
-}
-
-/// Значение скрытого поля формы (HTML-unescape сущностей страниц).
+/// Значение скрытого поля формы — обратный порядок к `escape` сервера
+/// (pages.rs): сущности сначала, `&amp;` последним.
 fn hidden_value(page: &str, name: &str) -> String {
     let marker = format!("name=\"{name}\" value=\"");
     let start = page
@@ -86,10 +78,10 @@ fn hidden_value(page: &str, name: &str) -> String {
     let rest = &page[start + marker.len()..];
     let end = rest.find('"').expect("закрывающая кавычка");
     rest[..end]
-        .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
-        .replace("&#x27;", "'")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&")
 }
 
 fn session_cookie_of(resp: &reqwest::Response) -> String {
@@ -125,27 +117,16 @@ fn urlencoded(s: &str) -> String {
         .collect()
 }
 
-#[test]
-fn encoder_matches_rfc4648_base64url() {
-    // пин хелпера: эталон посчитан python base64.urlsafe_b64encode + strip '='
-    assert_eq!(
-        base64url_nopad(&Sha256::digest(b"e2e-verifier-123")),
-        "trs0ESdyXVl3LmIQpcTwY9kUutAJeMXsHg1cZgld1FA"
-    );
-}
-
 #[tokio::test]
 async fn oauth_client_connects_and_bearer_survives() {
     if !e2e_enabled() {
         println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("uwuwu-oauth-e2e-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("tmp dir");
+    let dir = StandTempDir::new();
     let server_env = [(PASSWORD_ENV, PASSWORD)];
     let stand = spawn_stand(
-        &dir,
+        &dir.0,
         StandOptions {
             config_extra: &config_extra(),
             server_env: &server_env,
@@ -189,7 +170,8 @@ async fn oauth_client_connects_and_bearer_survives() {
         "challenge scope: {challenge}"
     );
 
-    // Discovery: PRM → AS-метаданные.
+    // Discovery: PRM → AS-метаданные; URL'ы флоу — из метаданных, как у
+    // реального клиента: реклама authorization_endpoint тоже контракт.
     let prm: Value = http
         .get(format!("{base}/.well-known/oauth-protected-resource"))
         .send()
@@ -225,13 +207,22 @@ async fn oauth_client_connects_and_bearer_survives() {
         as_meta.get("device_authorization_endpoint").is_none(),
         "девайс-полей в AS-метаданных нет"
     );
+    assert_eq!(
+        as_meta["authorization_endpoint"],
+        json!(format!("{issuer}/authorize")),
+        "рекламируемый authorization_endpoint — живой путь этого же AS"
+    );
     let register_ep = as_meta["registration_endpoint"]
         .as_str()
         .expect("registration_endpoint")
         .to_string();
+    let auth_ep = as_meta["authorization_endpoint"]
+        .as_str()
+        .expect("authorization_endpoint")
+        .to_string();
 
     // DCR документированным массивом Grok.
-    let reg: Value = http
+    let resp = http
         .post(register_ep)
         .json(&json!({
             "redirect_uris": GROK_REDIRECTS,
@@ -240,17 +231,16 @@ async fn oauth_client_connects_and_bearer_survives() {
         }))
         .send()
         .await
-        .expect("DCR")
-        .json()
-        .await
-        .expect("DCR json");
+        .expect("DCR");
+    assert_eq!(resp.status(), reqwest::StatusCode::CREATED, "DCR — 201");
+    let reg: Value = resp.json().await.expect("DCR json");
     let client_id = reg["client_id"].as_str().expect("client_id").to_string();
     assert!(!client_id.is_empty(), "DCR выдал client_id");
 
     // Анонимный /authorize → 303 на логин с сохранением исходного URL.
-    let (verifier, challenge_s256) = pkce();
+    let (verifier, challenge_s256) = pkce_pair();
     let auth_url = format!(
-        "{base}/authorize?response_type=code&client_id={client_id}&redirect_uri={}&code_challenge={challenge_s256}&code_challenge_method=S256&resource={}&scope={}",
+        "{auth_ep}?response_type=code&client_id={client_id}&redirect_uri={}&code_challenge={challenge_s256}&code_challenge_method=S256&resource={}&scope={}",
         urlencoded(CALLBACK),
         urlencoded(&format!("{base}/mcp")),
         urlencoded(MCP_SCOPE),
@@ -305,7 +295,8 @@ async fn oauth_client_connects_and_bearer_survives() {
     assert_eq!(back, auth_path, "возврат ровно на исходный /authorize");
     let session_cookie = session_cookie_of(&resp);
 
-    // Согласие: страница называет клиента и скоуп; Allow с CSRF.
+    // Согласие: страница называет клиента и скоуп; Allow с CSRF — 303
+    // ведёт на исходный /authorize, дальше прыжок по нему.
     let consent_page = http
         .get(&auth_url)
         .header("Cookie", &session_cookie)
@@ -330,10 +321,21 @@ async fn oauth_client_connects_and_bearer_survives() {
         .await
         .expect("consent post");
     assert_eq!(resp.status(), reqwest::StatusCode::SEE_OTHER, "Allow → 303");
+    let consent_back = resp
+        .headers()
+        .get("location")
+        .expect("location после согласия")
+        .to_str()
+        .expect("ascii")
+        .to_string();
+    assert_eq!(
+        consent_back, auth_path,
+        "Allow возвращает на исходный /authorize"
+    );
 
     // Код на redirect_uri клиента (iss-параметр по спеке OAuth 2.1).
     let resp = http
-        .get(&auth_url)
+        .get(format!("{base}{consent_back}"))
         .header("Cookie", &session_cookie)
         .send()
         .await
@@ -355,7 +357,7 @@ async fn oauth_client_connects_and_bearer_survives() {
 
     // Обмен кода: PKCE-verifier + resource → access + refresh.
     let token_ep = as_meta["token_endpoint"].as_str().expect("token_endpoint");
-    let tokens: Value = http
+    let resp = http
         .post(token_ep)
         .form(&json!({
             "grant_type": "authorization_code",
@@ -367,10 +369,9 @@ async fn oauth_client_connects_and_bearer_survives() {
         }))
         .send()
         .await
-        .expect("token post")
-        .json()
-        .await
-        .expect("token json");
+        .expect("token post");
+    assert_eq!(resp.status(), reqwest::StatusCode::OK, "token — 200");
+    let tokens: Value = resp.json().await.expect("token json");
     let access = tokens["access_token"].as_str().expect("access_token");
     assert_eq!(
         tokens["scope"],
@@ -382,7 +383,8 @@ async fn oauth_client_connects_and_bearer_survives() {
         "refresh выдаётся"
     );
 
-    // OAuth-токен открывает /mcp; статичный bearer жив рядом; чужой — нет.
+    // OAuth-токен открывает /mcp: и list, и call (Gherkin: «может
+    // вызвать один из них»); статичный bearer жив рядом; чужой — нет.
     let resp = http
         .post(format!("{base}/mcp"))
         .header("Authorization", format!("Bearer {access}"))
@@ -401,6 +403,18 @@ async fn oauth_client_connects_and_bearer_survives() {
             .as_array()
             .is_some_and(|t| !t.is_empty()),
         "tools/list вернул тулы"
+    );
+    let called = mcp_call(
+        &http,
+        stand.port,
+        access,
+        "task_list",
+        json!({"project":"stand"}),
+    )
+    .await;
+    assert_eq!(
+        called, "[]",
+        "tools/call с OAuth-токеном отработал на живом гейте"
     );
     let resp = http
         .post(format!("{base}/mcp"))
@@ -440,6 +454,4 @@ async fn oauth_client_connects_and_bearer_survives() {
             "{path} — 404"
         );
     }
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
