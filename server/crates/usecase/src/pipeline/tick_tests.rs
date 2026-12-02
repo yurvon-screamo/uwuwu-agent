@@ -14539,7 +14539,7 @@ async fn invisible_turnaround_between_ticks_clears_stale_approve() {
     );
 }
 
-/// Хелпер тестов канала вердикта (#1837): writer с бород-фикстурой в
+/// Хелпер тестов канала вердикта (#1837): writer с борд-фикстурой в
 /// from-статусе (FakeBoard.set_status строку не мутирует — на каждый
 /// переход свежий носитель) и общим state цепочки.
 fn verdict_chain_writer(
@@ -14556,12 +14556,12 @@ fn verdict_chain_writer(
     }
 }
 
-/// Посев серии раундов + last_seen тика (белый ящик допускается только
-/// здесь — раскладка MemState фиксится тестами слоя state).
+/// Посев серии раундов + last_seen тика — через порт TickStateStore,
+/// без белого ящика в раскладке MemState.
 fn seed_review_series(state: &Arc<MemState>, n: u64, rounds: u32, last_seen: Status) {
     use crate::ports::TickStateStore as _;
     state.set_review_rounds("B", n, rounds);
-    state.0.lock().unwrap().statuses.push((n, last_seen));
+    state.set_last_seen_status("B", n, last_seen);
 }
 
 #[tokio::test]
