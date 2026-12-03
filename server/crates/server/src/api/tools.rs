@@ -226,7 +226,7 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_create",
-            "Create a task on the project board (Analys; title unique; direct — straight to In Progress)",
+            "Create a task on the project board (Analys; title unique; direct — straight to In Progress; an owner order «here and now»/«сделай сейчас» is a direct task — set direct, unsure → ask before create: a direct order born without the flag silently runs the full pipeline)",
             object(json!({
                 "title": string("title (unique on the board)"),
                 "project": string("project; default uwuwu"),
@@ -235,7 +235,7 @@ pub fn tool_descriptors() -> Value {
                 "priority": string("high|medium|low; default medium"),
                 "complexity": string("regular|high|low; default regular; shifts the model tier by 0/+1/-1"),
                 "automerge": json!({"type":"boolean","description":"automerge: merge the PR on entering Review, the row stays in Review; default true (direct — false)"}),
-                "direct": json!({"type":"boolean","description":"direct task (#1357): row goes straight to In Progress, the agent finalizes to Review itself bypassing factory stages. Only on the owner's direct order — verbatim quote of the order in the body; default false"}),
+                "direct": json!({"type":"boolean","description":"direct task (#1357): row goes straight to In Progress, the agent finalizes to Review itself bypassing factory stages. Set true when the owner's order is «here and now»/«сделай сейчас» — execution outside the full pipeline; unsure whether the order is direct → ask the owner BEFORE create: with the default false a direct order silently lands in Analys and runs the full pipeline. Only on the owner's direct order — verbatim quote of the order in the body; default false"}),
                 "fact_track": json!({"type":"boolean","description":"fact_track task (#1631): shortened pipe without Design and Testing — only In Progress → Result review → Review. Create-only, immutable, mutually exclusive with direct; default false"})
             }))
         ),
