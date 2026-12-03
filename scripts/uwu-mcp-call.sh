@@ -2,7 +2,7 @@
 # Canonical out-of-catalog call to the uwuwu MCP server. Run with no args for the full help.
 # Contract: read the token from the source file on every call (immune to stale session env);
 # the bearer token never appears in argv — it goes into a 0600 session config (--config/--server),
-# removed on exit.
+# removed on exit and on INT/TERM/HUP.
 
 set -euo pipefail
 
@@ -14,6 +14,7 @@ die() { echo "uwu-mcp-call: $*" >&2; exit 2; }
 
 read_token() {
   [ -f "$TOKEN_CONF" ] || die "token file not found: $TOKEN_CONF"
+  [ -r "$TOKEN_CONF" ] || die "token file not readable (check permissions): $TOKEN_CONF"
   local line
   line="$(grep -h '^UWUWU_MCP_TOKEN=' "$TOKEN_CONF" | head -1)" || true
   [ -n "$line" ] || die "no UWUWU_MCP_TOKEN entry in $TOKEN_CONF"
@@ -22,20 +23,29 @@ read_token() {
   printf '%s' "$line"
 }
 
-# URL carrier is the opencode config (mcp.servers.uwuwu.url); unreadable config -> exit 2.
+# URL carrier is the opencode config (mcp.servers.uwuwu.url). JSONC tolerated: comments and
+# trailing commas are stripped before parsing (opencode itself accepts this form).
 read_url() {
   [ -f "$OPENCODE_CONFIG" ] || die "opencode config not found: $OPENCODE_CONFIG"
+  [ -r "$OPENCODE_CONFIG" ] || die "opencode config not readable (check permissions): $OPENCODE_CONFIG"
   local url
+  # single quotes on purpose: the node program must not expand shell-side
+  # shellcheck disable=SC2016
   url="$(node -e '
     try {
-      const cfg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+      const txt = require("fs").readFileSync(process.argv[1], "utf8")
+        .replace(/^\uFEFF/, "")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/(^|[^:"\x27\\])\/\/.*$/gm, "$1")
+        .replace(/,(\s*[}\]])/g, "$1");
+      const cfg = JSON.parse(txt);
       const url = cfg.mcp && cfg.mcp.servers && cfg.mcp.servers.uwuwu && cfg.mcp.servers.uwuwu.url;
       process.stdout.write(typeof url === "string" && url ? url : "");
     } catch {
       process.stdout.write("");
     }
   ' "$OPENCODE_CONFIG")"
-  [ -n "$url" ] || die "cannot read mcp.servers.uwuwu.url from $OPENCODE_CONFIG (file missing, invalid JSON, or not a config object)"
+  [ -n "$url" ] || die "cannot read mcp.servers.uwuwu.url from $OPENCODE_CONFIG (file missing, unreadable, invalid JSON/JSONC, or not a config object)"
   printf '%s' "$url"
 }
 
@@ -73,7 +83,9 @@ Inputs (env overrides with defaults — no constants to edit per node):
   UWUWU_MCP_TOKEN_CONF    token file (default: /home/yurvon/.config/environment.d/uwuwu-mcp.conf)
   UWUWU_OPENCODE_CONFIG   opencode config with mcp.servers.uwuwu.url (default: ~/uwuwu-agent/opencode.json)
 
-Output: stdout — client JSON; stderr — inspector/bunx progress.
+Output: stdout — client JSON. stderr — client progress AND error JSON: on exit 5 the last
+  stderr line is the class discriminator — {"error":{"code":"tool_not_found"}} = unknown tool
+  name; {"error":{"code":"tool_is_error"}} = the tool ran and refused/failed (isError).
 Exit codes:
   0  ok
   1  check mismatch (stale env snapshot) — check mode only
@@ -81,12 +93,12 @@ Exit codes:
   3  server rejected auth/connection (foreign or stale token — flag the owner) — client passthrough
   5  tool refused — EITHER unknown tool name OR the tool returned an error (isError: validation
      failure, row not found, gate rejection…). The server reports every tool-level refusal
-     through isError, and the client maps both to the same code — 5 means "call refused",
-     not "name wrong".
+     through isError, and the client maps both to the same code — 5 means "call refused";
+     read error.code on stderr for the class.
   other codes pass through from the client.
 
 The token never appears in argv: it goes into a 0600 session config consumed via
---config/--server and removed on exit.
+--config/--server, removed on exit and on INT/TERM/HUP.
 HELP
     exit 0
     ;;
@@ -107,7 +119,7 @@ if [ -n "${2:-}" ]; then
       args="$2"
       ;;
     *)
-      [ -f "$2" ] || die "args file not found: $2 (expect a file path or an inline JSON object/array starting with '{' or '[')"
+      [ -f "$2" ] || die "args file not found: $2 (expect a file path or an inline JSON object starting with '{')"
       args="$(cat "$2")"
       ;;
   esac
@@ -123,9 +135,17 @@ node -e '
   if (v === null || typeof v !== "object" || Array.isArray(v)) process.exit(1);
 ' "$args" || die "args must be a JSON object, got: $(printf '%s' "$args" | head -c 60)"
 
-# Session config with the bearer token: mktemp is 0600, removed after the client exits.
+# Session config with the bearer token: mktemp is 0600; removed on normal exit AND on
+# INT/TERM/HUP — a killed call must not leave a token copy in a world-writable directory.
 session_conf="$(mktemp "${TMPDIR:-/tmp}/uwu-mcp-call.XXXXXX")"
 chmod 600 "$session_conf"
+# invoked from the traps above, never directly
+# shellcheck disable=SC2329
+cleanup_conf() { rm -f "$session_conf"; }
+trap cleanup_conf EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
 UWU_URL="$url" UWU_TOKEN="$token" node -e '
   const conf = {
     mcpServers: {
