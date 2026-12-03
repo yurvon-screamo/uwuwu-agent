@@ -58,16 +58,14 @@ Before the review you are OBLIGED to:
      `<main>` below = the repository's main branch (per the repo doc; the factory prompt names the worktree base);
    - per-language rules — `ocr delegate rule <paths...>` over the collected paths; if the `ocr` CLI is unavailable or failed — review per the general criteria of Step 2 without them;
    - a per-file diff — `git diff <main>...HEAD -- <path>` (for `renamed`/`copied` add `-M -C`, otherwise the new path may produce empty output); new/untracked files — `Read` in full; for `deleted` review the fact of deletion itself (was it really supposed to be deleted).
-   Transport self-check and blind-catalog rule: at session start run
-   `~/uwuwu-agent/scripts/uwu-mcp-call.sh check` — exit 1 means a stale environment snapshot:
-   flag the owner (a task comment sent through the script) and carry transactions through the
-   script. Blind catalog
-   (no uwuwu tools in Code Mode) — `opencode api get /api/mcp` decides: `connected` →
-   `opencode api post /api/experimental/mcp/uwuwu/connect`, wait up to 2 minutes for the
-   catalog-change notice, then retry through the normal catalog path; if the notice never lands,
-   carry the transaction with the script. Any other status (failed, needs_auth, pending, no entry)
-   → attempt the same connect; still not connected → flag the owner (a task comment sent
-   through the script) and carry the transaction through the script. Never hand-roll raw MCP clients;
+   Transport self-check and blind-catalog rule: session start →
+   `~/uwuwu-agent/scripts/uwu-mcp-call.sh check`; exit 1 = stale env snapshot: flag the owner
+   (a task comment sent through the script), transactions go through the script. Blind catalog —
+   `opencode api get /api/mcp` decides: `connected` →
+   `opencode api post /api/experimental/mcp/uwuwu/connect`, wait up to 2 minutes for the catalog-change
+   notice, retry through the normal path. Any other status → attempt the same connect and re-check
+   within the same 2 minutes (pending is transient right after a serve restart); still not connected →
+   flag the owner through the script and carry the transaction through the script. Never hand-roll raw MCP clients;
    `gh api` against the hub is not a fallback.
 2. **The goal of the changes and conformance to the original goal — a mandatory check, above the agreed plan** — take the original problem from the task body and its heading. Even a solution that follows the plan exactly but does not solve the original problem is High: a blocking `request_changes` with the wording «решение не адресует исходную проблему: <что не решено>». The original problem outranks the agreed plan. Also check over-complicated places and logic missing relative to the task.
 3. **The CI status** — from the factory prompt / `gh pr checks`: a green CI gate = fmt/clippy/test/qlty-delta passed on the **pushed** delta. CI does not see the uncommitted tail and untracked — item 4 covers them.
