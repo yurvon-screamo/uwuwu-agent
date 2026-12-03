@@ -15,6 +15,9 @@ mod collision_tests;
 mod tools_pins_tests;
 
 #[cfg(test)]
+mod tools_direct_contract_tests;
+
+#[cfg(test)]
 mod tools_tests;
 
 pub use http::{router as http_router, AppState};
