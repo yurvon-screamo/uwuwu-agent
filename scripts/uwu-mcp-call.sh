@@ -1,20 +1,8 @@
 #!/usr/bin/env bash
-# Canonical out-of-catalog call to the uwuwu MCP server (task #1852).
-#
-# Usage:
-#   uwu-mcp-call.sh check                     — compare UWUWU_MCP_TOKEN (env) with the token file; exit 0 match / 1 mismatch
-#   uwu-mcp-call.sh <tool-name> [args.json]   — tools/call via the official MCP Inspector CLI; tool name may carry
-#                                               the Code Mode prefix (uwuwu_task_get -> task_get); args file omitted ->
-#                                               read JSON args from stdin, empty object if stdin is a tty.
-#
-# Inputs (env overrides with defaults — no constants to edit per node):
-#   UWUWU_MCP_TOKEN_CONF    token file (default: /home/yurvon/.config/environment.d/uwuwu-mcp.conf)
-#   UWUWU_OPENCODE_CONFIG   opencode config with mcp.servers.uwuwu.url (default: ~/uwuwu-agent/opencode.json)
-#
-# Output: stdout — client JSON; stderr — inspector/bunx progress.
-# Exit codes (call mode): 0 ok · 2 input/config error · 3 auth (stale/foreign token — flag the owner) ·
-# 5 tool_not_found (name wrong) · other codes pass through from the client.
-# The token is read from the source file on every call — the script works while the session env is stale.
+# Canonical out-of-catalog call to the uwuwu MCP server. Run with no args for the full help.
+# Contract: read the token from the source file on every call (immune to stale session env);
+# the bearer token never appears in argv — it goes into a 0600 session config (--config/--server),
+# removed on exit.
 
 set -euo pipefail
 
@@ -25,21 +13,30 @@ INSPECTOR_PIN="@modelcontextprotocol/inspector@2.17.0"
 die() { echo "uwu-mcp-call: $*" >&2; exit 2; }
 
 read_token() {
+  [ -f "$TOKEN_CONF" ] || die "token file not found: $TOKEN_CONF"
   local line
-  line="$(grep '^UWUWU_MCP_TOKEN=' "$TOKEN_CONF")" || die "no UWUWU_MCP_TOKEN line in $TOKEN_CONF"
+  line="$(grep -h '^UWUWU_MCP_TOKEN=' "$TOKEN_CONF" | head -1)" || true
+  [ -n "$line" ] || die "no UWUWU_MCP_TOKEN entry in $TOKEN_CONF"
   line="${line#UWUWU_MCP_TOKEN=}"
-  [ -n "$line" ] || die "empty token in $TOKEN_CONF"
+  [ -n "$line" ] || die "UWUWU_MCP_TOKEN is empty in $TOKEN_CONF"
   printf '%s' "$line"
 }
 
+# URL carrier is the opencode config (mcp.servers.uwuwu.url); unreadable config -> exit 2.
 read_url() {
-  node -e '
-    const fs = require("fs");
-    const cfg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-    const url = cfg.mcp && cfg.mcp.servers && cfg.mcp.servers.uwuwu && cfg.mcp.servers.uwuwu.url;
-    if (!url) { console.error("uwu-mcp-call: no mcp.servers.uwuwu.url in " + process.argv[1]); process.exit(2); }
-    process.stdout.write(url);
-  ' "$OPENCODE_CONFIG"
+  [ -f "$OPENCODE_CONFIG" ] || die "opencode config not found: $OPENCODE_CONFIG"
+  local url
+  url="$(node -e '
+    try {
+      const cfg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+      const url = cfg.mcp && cfg.mcp.servers && cfg.mcp.servers.uwuwu && cfg.mcp.servers.uwuwu.url;
+      process.stdout.write(typeof url === "string" && url ? url : "");
+    } catch {
+      process.stdout.write("");
+    }
+  ' "$OPENCODE_CONFIG")"
+  [ -n "$url" ] || die "cannot read mcp.servers.uwuwu.url from $OPENCODE_CONFIG (file missing, invalid JSON, or not a config object)"
+  printf '%s' "$url"
 }
 
 cmd="${1:-}"
@@ -47,7 +44,11 @@ case "$cmd" in
   check)
     env_token="${UWUWU_MCP_TOKEN:-}"
     conf_token="$(read_token)"
-    if [ "${env_token:0:12}" = "${conf_token:0:12}" ] && [ -n "$env_token" ]; then
+    if [ -z "$env_token" ]; then
+      echo "uwu-mcp-call: UWUWU_MCP_TOKEN is empty in env (terminal chain did not deliver it); source file prefix: ${conf_token:0:8}…"
+      exit 1
+    fi
+    if [ "${env_token:0:12}" = "${conf_token:0:12}" ]; then
       echo "uwu-mcp-call: token prefixes match (${env_token:0:8}…)"
       exit 0
     fi
@@ -55,7 +56,38 @@ case "$cmd" in
     exit 1
     ;;
   ""|-h|--help)
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<'HELP'
+uwu-mcp-call — canonical out-of-catalog call to the uwuwu MCP server.
+
+Usage:
+  uwu-mcp-call.sh check
+      Compare UWUWU_MCP_TOKEN (env) with the token file. Exit 0 = match, 1 = mismatch
+      (stale env snapshot — flag the owner, carry transactions through this script).
+  uwu-mcp-call.sh <tool-name> [args.json|'{inline json}']
+      tools/call via the official MCP Inspector CLI (pinned @2.17.0). The tool name may
+      carry the Code Mode prefix (uwuwu_task_get -> task_get). Second argument: a JSON
+      file path or an inline JSON object; omitted -> read JSON args from stdin
+      (empty object when stdin is a tty).
+
+Inputs (env overrides with defaults — no constants to edit per node):
+  UWUWU_MCP_TOKEN_CONF    token file (default: /home/yurvon/.config/environment.d/uwuwu-mcp.conf)
+  UWUWU_OPENCODE_CONFIG   opencode config with mcp.servers.uwuwu.url (default: ~/uwuwu-agent/opencode.json)
+
+Output: stdout — client JSON; stderr — inspector/bunx progress.
+Exit codes:
+  0  ok
+  1  check mismatch (stale env snapshot) — check mode only
+  2  input/config error — this script (bad args, missing/unreadable token or url config)
+  3  server rejected auth/connection (foreign or stale token — flag the owner) — client passthrough
+  5  tool refused — EITHER unknown tool name OR the tool returned an error (isError: validation
+     failure, row not found, gate rejection…). The server reports every tool-level refusal
+     through isError, and the client maps both to the same code — 5 means "call refused",
+     not "name wrong".
+  other codes pass through from the client.
+
+The token never appears in argv: it goes into a 0600 session config consumed via
+--config/--server and removed on exit.
+HELP
     exit 0
     ;;
 esac
@@ -67,21 +99,54 @@ tool="${tool#uwuwu_}"   # Code Mode name -> server name
 token="$(read_token)"
 url="$(read_url)"
 
-args="{}"
+# Args: file path or inline JSON object (the first shape a model tries), else stdin.
+args=""
 if [ -n "${2:-}" ]; then
-  [ -f "$2" ] || die "args file not found: $2"
-  args="$(cat "$2")"
+  case "$2" in
+    \{*|\[*)
+      args="$2"
+      ;;
+    *)
+      [ -f "$2" ] || die "args file not found: $2 (expect a file path or an inline JSON object/array starting with '{' or '[')"
+      args="$(cat "$2")"
+      ;;
+  esac
 elif [ ! -t 0 ]; then
   args="$(cat)"
 fi
 [ -n "$args" ] || args="{}"
-node -e 'JSON.parse(process.argv[1])' "$args" 2>/dev/null || die "args are not valid JSON: $args"
 
-exec bunx "$INSPECTOR_PIN" \
-  --cli "$url" \
-  --transport http \
-  --header "Authorization: Bearer $token" \
+# Must parse AND be a JSON object — arrays/scalars are refused here (exit 2), not by the client.
+node -e '
+  let v;
+  try { v = JSON.parse(process.argv[1]); } catch { process.exit(1); }
+  if (v === null || typeof v !== "object" || Array.isArray(v)) process.exit(1);
+' "$args" || die "args must be a JSON object, got: $(printf '%s' "$args" | head -c 60)"
+
+# Session config with the bearer token: mktemp is 0600, removed after the client exits.
+session_conf="$(mktemp "${TMPDIR:-/tmp}/uwu-mcp-call.XXXXXX")"
+chmod 600 "$session_conf"
+UWU_URL="$url" UWU_TOKEN="$token" node -e '
+  const conf = {
+    mcpServers: {
+      uwuwu: {
+        type: "http",
+        url: process.env.UWU_URL,
+        headers: { Authorization: "Bearer " + process.env.UWU_TOKEN },
+      },
+    },
+  };
+  require("fs").writeFileSync(process.argv[1], JSON.stringify(conf, null, 2) + "\n");
+' "$session_conf"
+
+rc=0
+bunx "$INSPECTOR_PIN" \
+  --cli \
+  --config "$session_conf" \
+  --server uwuwu \
   --stored-auth-only \
   --method tools/call \
   --tool-name "$tool" \
-  --tool-args-json "$args"
+  --tool-args-json "$args" || rc=$?
+rm -f "$session_conf"
+exit "$rc"
