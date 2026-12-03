@@ -2,7 +2,8 @@
 # Canonical out-of-catalog call to the uwuwu MCP server. Run with no args for the full help.
 # Contract: read the token from the source file on every call (immune to stale session env);
 # the bearer token never appears in argv — it goes into a 0600 session config (--config/--server),
-# removed on exit and on INT/TERM/HUP.
+# removed on normal exit and cleaned up after INT/TERM/HUP once the client settles; SIGKILL
+# bypasses cleanup — remove ${TMPDIR:-/tmp}/uwu-mcp-call.* manually.
 
 set -euo pipefail
 
@@ -24,7 +25,8 @@ read_token() {
 }
 
 # URL carrier is the opencode config (mcp.servers.uwuwu.url). JSONC tolerated: comments and
-# trailing commas are stripped before parsing (opencode itself accepts this form).
+# trailing commas outside string values are stripped by a single character walk (values like
+# "x // y" or URLs containing "//" survive untouched; plain JSON passes through unchanged).
 read_url() {
   [ -f "$OPENCODE_CONFIG" ] || die "opencode config not found: $OPENCODE_CONFIG"
   [ -r "$OPENCODE_CONFIG" ] || die "opencode config not readable (check permissions): $OPENCODE_CONFIG"
@@ -33,12 +35,28 @@ read_url() {
   # shellcheck disable=SC2016
   url="$(node -e '
     try {
-      const txt = require("fs").readFileSync(process.argv[1], "utf8")
-        .replace(/^\uFEFF/, "")
-        .replace(/\/\*[\s\S]*?\*\//g, "")
-        .replace(/(^|[^:"\x27\\])\/\/.*$/gm, "$1")
-        .replace(/,(\s*[}\]])/g, "$1");
-      const cfg = JSON.parse(txt);
+      const txt = require("fs").readFileSync(process.argv[1], "utf8").replace(/^\uFEFF/, "");
+      let out = "";
+      let inStr = false;
+      for (let i = 0; i < txt.length; i++) {
+        const c = txt[i];
+        if (inStr) {
+          out += c;
+          if (c === "\\") { out += txt[i + 1] ?? ""; i++; continue; }
+          if (c === "\"") inStr = false;
+          continue;
+        }
+        if (c === "\"") { inStr = true; out += c; continue; }
+        if (c === "/" && txt[i + 1] === "/") { while (i < txt.length && txt[i] !== "\n") i++; out += "\n"; continue; }
+        if (c === "/" && txt[i + 1] === "*") { i += 2; while (i < txt.length && !(txt[i] === "*" && txt[i + 1] === "/")) i++; i++; continue; }
+        if (c === ",") {
+          let j = i + 1;
+          while (j < txt.length && /\s/.test(txt[j])) j++;
+          if (txt[j] === "}" || txt[j] === "]") continue;
+        }
+        out += c;
+      }
+      const cfg = JSON.parse(out);
       const url = cfg.mcp && cfg.mcp.servers && cfg.mcp.servers.uwuwu && cfg.mcp.servers.uwuwu.url;
       process.stdout.write(typeof url === "string" && url ? url : "");
     } catch {
@@ -98,7 +116,9 @@ Exit codes:
   other codes pass through from the client.
 
 The token never appears in argv: it goes into a 0600 session config consumed via
---config/--server, removed on exit and on INT/TERM/HUP.
+--config/--server. Cleanup: removed on normal exit; INT/TERM/HUP are handled after the
+client settles (the config is deleted then — a killed call leaves nothing behind);
+SIGKILL bypasses cleanup — remove ${TMPDIR:-/tmp}/uwu-mcp-call.* manually.
 HELP
     exit 0
     ;;
@@ -135,8 +155,9 @@ node -e '
   if (v === null || typeof v !== "object" || Array.isArray(v)) process.exit(1);
 ' "$args" || die "args must be a JSON object, got: $(printf '%s' "$args" | head -c 60)"
 
-# Session config with the bearer token: mktemp is 0600; removed on normal exit AND on
-# INT/TERM/HUP — a killed call must not leave a token copy in a world-writable directory.
+# Session config with the bearer token: mktemp is 0600; removed on normal exit; INT/TERM/HUP
+# are handled after the client settles (bash defers signal traps while waiting on a child).
+# SIGKILL is uncatchable — a manual sweep of ${TMPDIR:-/tmp}/uwu-mcp-call.* applies.
 session_conf="$(mktemp "${TMPDIR:-/tmp}/uwu-mcp-call.XXXXXX")"
 chmod 600 "$session_conf"
 # invoked from the traps above, never directly

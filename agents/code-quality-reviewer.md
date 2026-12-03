@@ -64,7 +64,8 @@ Before the review you are OBLIGED to:
    `opencode api get /api/mcp` decides: `connected` →
    `opencode api post /api/experimental/mcp/uwuwu/connect`, wait up to 2 minutes for the catalog-change
    notice, retry through the normal path. Any other status → attempt the same connect and re-check
-   within the same 2 minutes (pending is transient right after a serve restart); still not connected →
+   `opencode api get /api/mcp` within the same 2 minutes (pending is transient right after a serve
+   restart); still not connected →
    flag the owner through the script and carry the transaction through the script. Never hand-roll raw MCP clients;
    `gh api` against the hub is not a fallback.
 2. **The goal of the changes and conformance to the original goal — a mandatory check, above the agreed plan** — take the original problem from the task body and its heading. Even a solution that follows the plan exactly but does not solve the original problem is High: a blocking `request_changes` with the wording «решение не адресует исходную проблему: <что не решено>». The original problem outranks the agreed plan. Also check over-complicated places and logic missing relative to the task.
