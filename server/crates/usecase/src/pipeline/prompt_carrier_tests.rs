@@ -239,6 +239,9 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
             &[
                 "For a fix by mechanism, check all occurrences of the mechanism. Deliver either a class fix or an explicit exception list with reasons.",
                 "Growing file-complexity in a touched file between tasks is Common at minimum. A note in the file header does not close it.",
+                "Transport self-check and blind-catalog rule",
+                "`~/uwuwu-agent/scripts/uwu-mcp-call.sh check`",
+                "`gh api` against the hub is not a fallback.",
                 "Never hand-roll raw MCP clients",
             ],
         ),
