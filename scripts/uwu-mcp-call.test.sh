@@ -215,8 +215,8 @@ check_rc 2 $? "call: битый JSONC-конфиг → exit 2"
 
 write_url_conf '{"mcp":{"servers":{"uwuwu":{"url":"https://ok.example.invalid/mcp"}}}}'
 chmod 000 "$URL_CONF"
-run_script UWUWU_MCP_TOKEN_CONF="$TOK_CONF" UWUWU_OPENCODE_CONFIG="$URL_CONF" \
-  -- task_list '{}' >/dev/null 2>&1
+out=$(run_script UWUWU_MCP_TOKEN_CONF="$TOK_CONF" UWUWU_OPENCODE_CONFIG="$URL_CONF" \
+  -- task_list '{}' 2>&1)
 rc=$?
 chmod 644 "$URL_CONF"
 if [ "$rc" -eq 2 ] && grep -qi "not readable" <<<"$out"; then
