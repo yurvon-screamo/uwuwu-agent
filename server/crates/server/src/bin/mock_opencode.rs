@@ -67,6 +67,8 @@ struct MockSession {
     directory: String,
     /// Модель сессии `provider/id` из create-тела — каталог /model (#1221).
     model: String,
+    /// Вариант модели из create-тела — GET /session (:model-switched #1923).
+    model_variant: Option<String>,
     updated_ms: u64,
     outcome: String,
     tokens_in: u64,
@@ -575,6 +577,22 @@ async fn main() {
             }),
         )
         .route(
+            "/api/session/{id}/model",
+            post({
+                let store = store.clone();
+                let mode = mode.clone();
+                move |Path(id): Path<String>, Json(body): Json<Value>| {
+                    let store = store.clone();
+                    async move {
+                        if mode == "gate" {
+                            return gate_post_reject();
+                        }
+                        switch_model(store, id, body).await.into_response()
+                    }
+                }
+            }),
+        )
+        .route(
             "/api/session/{id}/message",
             get({
                 let store = store.clone();
@@ -705,6 +723,34 @@ async fn switch_agent(store: Arc<Store>, id: String, body: Value) -> StatusCode 
     }
 }
 
+/// Смена модели живой сессии (#1923, контракт opencode 2.4.4): 204,
+/// модель персистится и отдаётся GET /session. lost-ручка #1288 — 404,
+/// как у прочих записей в сессию (доставка ретраится тиком).
+async fn switch_model(store: Arc<Store>, id: String, body: Value) -> StatusCode {
+    let provider = body["model"]["providerID"].as_str().unwrap_or_default();
+    let model_id = body["model"]["id"].as_str().unwrap_or_default();
+    let variant = body["model"]["variant"].as_str();
+    let target = format!(
+        "{provider}/{model_id}{}",
+        variant.map(|v| format!("#{v}")).unwrap_or_default()
+    );
+    let mut sessions = store.sessions.lock().expect("store");
+    match sessions.get_mut(&id) {
+        Some(s) => {
+            if session_is_lost(&store, &s.directory) {
+                tracing::warn!(event = "mock.model_lost", %id, "lost-directory ручка: switch_model → 404");
+                return StatusCode::NOT_FOUND;
+            }
+            s.model = format!("{provider}/{model_id}");
+            s.model_variant = variant.map(str::to_string);
+            s.updated_ms = now_ms();
+            tracing::info!(event = "mock.model_switched", %id, %target, "POST /session/:id/model");
+            StatusCode::NO_CONTENT
+        }
+        None => StatusCode::NOT_FOUND,
+    }
+}
+
 async fn create_session(
     store: Arc<Store>,
     counter: Arc<AtomicU64>,
@@ -737,6 +783,7 @@ async fn create_session(
             .unwrap_or_default()
             .to_string(),
         model,
+        model_variant: body["model"]["variant"].as_str().map(str::to_string),
         updated_ms,
         outcome: String::new(),
         tokens_in: 0,
@@ -844,6 +891,20 @@ fn session_json(s: &MockSession) -> Value {
     });
     if !s.agent.is_empty() {
         v["agent"] = json!(s.agent);
+    }
+    // Session.Info.model живой формы (#1923): источник текущей модели
+    // для идемпотентного switch_model (совпадающая модель — без POST).
+    if !s.model.is_empty() {
+        let (provider, id) = s.model.split_once('/').unwrap_or((&s.model, ""));
+        // Живая форма 2.4.4 (ревью Common-1): opencode нормализует
+        // отсутствующий вариант в "default" — мок обязан отдавать то же,
+        // иначе стенд не ловит вечный POST на карте без #variant.
+        let m = json!({
+            "providerID": provider,
+            "id": id,
+            "variant": s.model_variant.as_deref().unwrap_or("default")
+        });
+        v["model"] = m;
     }
     v
 }

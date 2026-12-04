@@ -5,8 +5,8 @@
 use crate::error::{UsecaseError, UsecaseResult};
 use async_trait::async_trait;
 use uwuwu_domain::{
-    Agent, AgentSlot, BranchName, ModelRef, PrUrl, ReviewVerdict, Slot, Status, Task, TaskFields,
-    UtcMinute,
+    Agent, AgentSlot, BranchName, ModelRef, PrUrl, ReviewVerdict, Slot, SpawnModel, Status, Task,
+    TaskFields, UtcMinute,
 };
 
 /// Мутатор fm-ячеек задачи (branch/pr/priority/…).
@@ -392,6 +392,17 @@ pub trait AgentSessionGateway: Send + Sync {
     /// несут настоящую механику (прецедент abort_session).
     async fn switch_agent(&self, _session: &str, _agent: Agent) -> UsecaseResult<()> {
         Ok(())
+    }
+    /// Актуализация модели живой сессии по текущей карте (#1923) перед
+    /// доставкой промпта: opencode `POST /session/:id/model`
+    /// (204, модель действует со следующего model call). Идемпотентна —
+    /// совпадающая модель не отправляет запрос (лишний model-switched
+    /// сдвигал бы активность и забивал ленту). Ok(true) — модель сменена,
+    /// Ok(false) — уже совпадала. Дефолт Ok(false) — гейтвеи без ручки
+    /// (фейки портов) не переопределяют; прод-клиент и бюджет-обёртка
+    /// несут настоящую механику (прецедент switch_agent).
+    async fn switch_model(&self, _session: &str, _model: SpawnModel) -> UsecaseResult<bool> {
+        Ok(false)
     }
     /// Slash-команда сессии (детерминированные shell-блоки — env-подготовка,
     /// спавн стадий task-env #1431). Бюджет ожидания ответа: POST /command

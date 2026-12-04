@@ -800,9 +800,7 @@ impl TickUseCase {
         // модель слота уже известна из карты, остальные провайдеры
         // работают в окне. CUP и исключение High остаются в доменном gate.
         let complexity = task.complexity();
-        let slot_model = Agent::of_slot(slot)
-            .map(|agent| self.models.for_agent_shifted(agent, complexity))
-            .unwrap_or_else(|| self.models.for_default());
+        let slot_model = self.models.for_stage(slot, complexity);
         let policy = crate::spawn_models::peak_policy_for_model(view.plan.policy, &slot_model);
         let mut gated = gate(task, action, policy, *effects.active_now, view.now);
         if matches!(gated, Gate::HeldCup { .. })
@@ -843,17 +841,7 @@ impl TickUseCase {
                     number = task.number(),
                     complexity = naming::complexity_name(complexity),
                     shift = complexity.tier_delta(),
-                    alias = Agent::of_slot(slot)
-                        .map(|agent| {
-                            self.models
-                                .alias_for_key_shifted(naming::agent_name(agent), complexity)
-                                .as_str()
-                        })
-                        .unwrap_or_else(|| {
-                            self.models
-                                .alias_for_key_shifted("default", complexity)
-                                .as_str()
-                        }),
+                    alias = self.models.alias_for_stage(slot, complexity).as_str(),
                     model = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
                     "Spawn deferred: peak window"
                 );
@@ -2217,6 +2205,7 @@ impl TickUseCase {
             // пинга: судья считает, что агент должен продолжить
             self.judge_prompt(
                 board,
+                task,
                 slot,
                 session,
                 &format!(
@@ -2323,6 +2312,7 @@ impl TickUseCase {
         // будим агента: строка покидает активную стадию
         self.judge_prompt(
             board,
+            task,
             task.stage_slot().unwrap_or(Slot::Dev),
             session,
             "⚖︎ Pipeline judge: the row moved to Needs attention — the turn is \
@@ -2334,16 +2324,28 @@ impl TickUseCase {
         Ok(StallAct::Flagged)
     }
 
-    /// Промпт агенту слота от судьи: пин агента слота (#1300) + прямой
-    /// промпт — механика мягкого пинга. Ошибка доставки — Err вызывающему
-    /// (тик переживёт: вердикт применён до промпта).
+    /// Модель этапа по текущей карте — общий источник для смены модели
+    /// на wakeup, мягком пинге и промпте судьи (#1923). Резолв живёт в
+    /// `SpawnModels::for_stage`, здесь только подставка сложности задачи.
+    fn stage_model(&self, slot: Slot, task: &Task) -> uwuwu_domain::SpawnModel {
+        self.models.for_stage(slot, task.complexity())
+    }
+
+    /// Промпт агенту слота от судьи: актуализация модели по карте (#1923),
+    /// пин агента слота (#1300) + прямой промпт — механика мягкого пинга.
+    /// Ошибка доставки — Err вызывающему (тик переживёт: вердикт применён
+    /// до промпта).
     async fn judge_prompt(
         &self,
         board: &BoardPlan,
+        task: &Task,
         slot: Slot,
         session: &str,
         text: &str,
     ) -> UsecaseResult<()> {
+        let model = self.stage_model(slot, task);
+        self.actualize_session_model(board, task.number(), session, &model)
+            .await?;
         let gw = self.sessions.project(&board.project);
         if let Some(agent) = Agent::of_slot(slot) {
             gw.switch_agent(session, agent).await?;
@@ -2487,6 +2489,11 @@ impl TickUseCase {
                 );
                 return Ok(StallAct::Deferred);
             }
+            // Та же актуализация модели, что на wakeup (#1923): мягкий
+            // пинг тоже запускает ход в живой сессии стадии.
+            let model = self.stage_model(slot, task);
+            self.actualize_session_model(board, task.number(), session, &model)
+                .await?;
             let gw = self.sessions.project(&board.project);
             // пин агента слота перед ходом (#1300) — как на будильнике
             if let Some(agent) = Agent::of_slot(slot) {
