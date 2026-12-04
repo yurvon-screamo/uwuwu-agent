@@ -1,6 +1,7 @@
 //! Реестр MCP-инструментов: дескрипторы + диспетчер. Тонкие обёртки
 //! юзкейсов (views) — никакой бизнес-логики в presentation.
 
+use super::text_input::{resolve_text, text_source_error};
 use base64::Engine as _;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -274,7 +275,8 @@ pub fn tool_descriptors() -> Value {
              content-type>' --data-binary @file '<put_url>') and pass the receipt key; the \
              server reads the object as UTF-8 and posts it verbatim — no JSON/JS escaping \
              in the agent session. Exactly one of text/text_blob: both or neither is refused. \
-             A missing object, non-UTF-8 bytes or an oversized object is refused without posting",
+             A missing object, non-UTF-8 bytes, an empty/whitespace-only object or an oversized \
+             object is refused without posting",
             object(json!({
                 "number": integer("task number"),
                 "text": string("comment text (inline; for large reports use text_blob)"),
@@ -399,7 +401,9 @@ pub fn tool_descriptors() -> Value {
              or body_blob — loud refusal; explicit empty string clears the body. For a large \
              body, body_blob names a blob_put object with the UTF-8 markdown: the server reads \
              it, so the agent never escapes a large literal (same channel as task_comment's \
-             text_blob). Exactly one of body/body_blob: both are refused",
+             text_blob). Exactly one of body/body_blob: both are refused. An empty or \
+             whitespace-only blob object is refused — it must never clear the body (only an \
+             explicit body: \"\" clears deliberately)",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -1003,38 +1007,9 @@ impl ToolHub {
         ok_text(format!("task #{number}: dev slot claimed by {session}"))
     }
 
-    /// Приём текста для task_comment/task_body: инлайн-строка или blob-ключ.
-    /// Ровно один источник — обе формы одновременно не принимаются, чтобы
-    /// молча не потерять большой текст из-за опечатки в аргументе.
-    async fn resolve_text(
-        &self,
-        args: &Value,
-        inline_key: &str,
-        blob_key: &str,
-    ) -> Result<Option<String>, String> {
-        let inline = args.get(inline_key).and_then(|v| v.as_str());
-        let blob = arg_str(args, blob_key);
-        let blob = blob.trim();
-        if inline.is_some() && !blob.is_empty() {
-            return Err(format!(
-                "use either {inline_key} or {blob_key}, not both — the write is refused, the carrier is untouched"
-            ));
-        }
-        if !blob.is_empty() {
-            let text = self
-                .blobs
-                .read_text(blob)
-                .await
-                .map_err(|e| e.to_string())?;
-            return Ok(Some(text));
-        }
-        Ok(inline.map(str::to_string))
-    }
-
     async fn task_comment(&self, args: &Value) -> Result<Value, String> {
         let number = need_number(args)?;
-        let text = self
-            .resolve_text(args, "text", "text_blob")
+        let text = resolve_text(&self.blobs, args, "text", "text_blob")
             .await?
             .ok_or_else(|| text_source_error("text", "text_blob"))?;
         let reply = str_arg(args, "reply_to");
@@ -1113,7 +1088,7 @@ impl ToolHub {
         let number = need_number(args)?;
         // «параметр отсутствует» ≠ «явно пустая строка» (#1572): Option-разбор
         // на границе; отказ с длиной носителя и рецептом строит юзкейс
-        let body = self.resolve_text(args, "body", "body_blob").await?;
+        let body = resolve_text(&self.blobs, args, "body", "body_blob").await?;
         let receipt = self
             .writer
             .set_body(project, number, body.as_deref())
@@ -1456,14 +1431,6 @@ fn str_arg(args: &Value, key: &str) -> Option<String> {
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
         .filter(|s| !s.is_empty())
-}
-
-/// Отказ при отсутствии обоих форм текста: имена легальных ключей —
-/// в тексте ошибки, чтобы опечатка не превращалась в пустую мутацию.
-fn text_source_error(inline_key: &str, blob_key: &str) -> String {
-    format!(
-        "{inline_key} or {blob_key} is required (no content was passed); the write is REFUSED, the carrier is untouched"
-    )
 }
 
 fn need_number(args: &Value) -> Result<u64, String> {

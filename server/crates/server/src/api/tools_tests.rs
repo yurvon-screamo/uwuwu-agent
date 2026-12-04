@@ -3196,53 +3196,13 @@ async fn radical_shrink_with_confirm_writes_and_receipt_carries_lengths() {
 /// опирается на прод-бакет и не закрепляет протухшие пресайны.
 #[tokio::test]
 async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
-    use super::test_support::{call_tool_wire, BlobHttpFake, BlobObjects};
+    use super::test_support::{call_tool_wire, BlobHttpFake, BlobObjects, HttpBlobStore};
     use crate::api::McpState;
     use axum::http::StatusCode;
 
     /// Пейлоад загрузки: та же строка служит иглой для оракула «байты не
     /// едут в контекст» и телом PUT — иначе ассерт не может упасть.
     const AGENT_BYTES: &[u8] = b"E2E-1537-agent-bytes";
-
-    struct TestHttpStore {
-        fake: BlobHttpFake,
-    }
-
-    #[async_trait::async_trait]
-    impl uwuwu_usecase::BlobStore for TestHttpStore {
-        async fn put(
-            &self,
-            key: &uwuwu_domain::BlobKey,
-            content_type: &str,
-            bytes: &[u8],
-        ) -> uwuwu_usecase::UsecaseResult<()> {
-            self.fake.objects.lock().expect("lock").insert(
-                key.as_str().to_string(),
-                (bytes.to_vec(), content_type.to_string()),
-            );
-            Ok(())
-        }
-        async fn get(&self, key: &uwuwu_domain::BlobKey) -> uwuwu_usecase::UsecaseResult<Vec<u8>> {
-            self.fake
-                .objects
-                .lock()
-                .expect("lock")
-                .get(key.as_str())
-                .map(|(bytes, _)| bytes.clone())
-                .ok_or_else(|| {
-                    uwuwu_usecase::UsecaseError::Blob(format!(
-                        "get {}: no such object",
-                        key.as_str()
-                    ))
-                })
-        }
-        fn presign_get_url(&self, key: &uwuwu_domain::BlobKey) -> String {
-            self.fake.agent_get_url(key.as_str())
-        }
-        fn presign_put_url(&self, key: &uwuwu_domain::BlobKey, _content_type: &str) -> String {
-            self.fake.agent_put_url(key.as_str())
-        }
-    }
 
     /// Общий `tools/call` по проводу; эта приёмка ждёт успешный текст
     /// квитанции, а не голый JSON-RPC.
@@ -3258,7 +3218,7 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
 
     let fake = BlobHttpFake::start().await;
     let objects: BlobObjects = fake.objects.clone();
-    let store = Arc::new(TestHttpStore { fake });
+    let store = Arc::new(HttpBlobStore { fake });
     let (tools, _memory) = tool_hub(
         Arc::new(StubWiki),
         Arc::new(uwuwu_usecase::BlobUseCase::ready(store)),
@@ -3387,51 +3347,11 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
 /// Ни на одном шаге большой текст не едет в аргументах MCP-вызова.
 #[tokio::test]
 async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
-    use super::test_support::{call_tool_wire, BlobHttpFake};
+    use super::test_support::{call_tool_wire, BlobHttpFake, HttpBlobStore};
     use crate::api::McpState;
     use axum::http::StatusCode;
 
     const REPORT: &str = "## Итог\n\nкавычки \" ' ` и \\ / — кириллица 🎯\nхвост-1915\n";
-
-    struct TextStore {
-        fake: BlobHttpFake,
-    }
-
-    #[async_trait::async_trait]
-    impl uwuwu_usecase::BlobStore for TextStore {
-        async fn put(
-            &self,
-            key: &uwuwu_domain::BlobKey,
-            content_type: &str,
-            bytes: &[u8],
-        ) -> uwuwu_usecase::UsecaseResult<()> {
-            self.fake.objects.lock().expect("lock").insert(
-                key.as_str().to_string(),
-                (bytes.to_vec(), content_type.to_string()),
-            );
-            Ok(())
-        }
-        async fn get(&self, key: &uwuwu_domain::BlobKey) -> uwuwu_usecase::UsecaseResult<Vec<u8>> {
-            self.fake
-                .objects
-                .lock()
-                .expect("lock")
-                .get(key.as_str())
-                .map(|(bytes, _)| bytes.clone())
-                .ok_or_else(|| {
-                    uwuwu_usecase::UsecaseError::Blob(format!(
-                        "get {}: no such object",
-                        key.as_str()
-                    ))
-                })
-        }
-        fn presign_get_url(&self, key: &uwuwu_domain::BlobKey) -> String {
-            self.fake.agent_get_url(key.as_str())
-        }
-        fn presign_put_url(&self, key: &uwuwu_domain::BlobKey, _content_type: &str) -> String {
-            self.fake.agent_put_url(key.as_str())
-        }
-    }
 
     async fn wire_call(app: &axum::Router, name: &str, args: Value) -> String {
         let (status, msg) = call_tool_wire(app, name, args, "wire-bearer").await;
@@ -3446,7 +3366,7 @@ async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
     let fake = BlobHttpFake::start().await;
     let (tools, _memory) = tool_hub(
         Arc::new(StubWiki),
-        Arc::new(uwuwu_usecase::BlobUseCase::ready(Arc::new(TextStore {
+        Arc::new(uwuwu_usecase::BlobUseCase::ready(Arc::new(HttpBlobStore {
             fake,
         }))),
         Arc::new(StubCronState::default()),
@@ -4436,6 +4356,75 @@ async fn task_body_takes_full_body_from_blob_key() {
         "контрольное чтение: {card}"
     );
     assert!(!card.contains("старое тело."), "старое тело ушло: {card}");
+}
+
+/// High-находка ревью: пустой объект — это промах заливки, а не акт
+/// «очистить тело». Пустой/whitespace blob обязан отказать, носитель
+/// остаётся прежним; инлайн `body: ""` по-прежнему очищает осознанно.
+#[tokio::test]
+async fn empty_blob_never_clears_the_task_body() {
+    use uwuwu_usecase::BlobStore as _;
+
+    // blob_put с data_base64 сам отказывает пустой payload — объект
+    // кладём напрямую в носитель: ровно то, что остаётся после
+    // промашной заливки пресайном (потерянный --data-binary).
+    let store = Arc::new(crate::s3::MemoryBlobStore::default());
+    let blobs = Arc::new(uwuwu_usecase::BlobUseCase::ready(store.clone()));
+    let (tools, _memory) = tool_hub(
+        Arc::new(StubWiki),
+        blobs,
+        Arc::new(StubCronState::default()),
+    );
+    let original = "## П\n\nтело, которое нельзя терять.\n";
+    let (number, _) = create_task(&tools, "t: пустой блоб", original).await;
+    for (index, content) in ["", " \n\t "].into_iter().enumerate() {
+        let key = uwuwu_domain::BlobKey::parse(&format!("blobs/uwuwu/{number}/e{index}-empty.md"))
+            .expect("ключ пробы");
+        store
+            .put(&key, "text/plain", content.as_bytes())
+            .await
+            .expect("empty object in the store");
+        let key = key.as_str().to_string();
+        let err = call(
+            &tools,
+            "task_body",
+            json!({ "number": number, "project": "uwuwu", "body_blob": key }),
+        )
+        .await
+        .expect_err("пустой блоб — отказ");
+        assert!(err.contains("empty"), "{err}");
+        let card = call(&tools, "task_get", json!({ "number": number }))
+            .await
+            .expect("control read");
+        assert!(
+            card.contains("тело, которое нельзя терять."),
+            "тело сохранено: {card}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn task_body_refuses_both_text_sources() {
+    let (tools, _memory) = hub();
+    let (number, _) = create_task(&tools, "t: обе формы тела", "## П\n\nдо.\n").await;
+    let key = put_text_blob(&tools, number, "из блоба").await;
+    let err = call(
+        &tools,
+        "task_body",
+        json!({
+            "number": number,
+            "project": "uwuwu",
+            "body": "инлайн",
+            "body_blob": key
+        }),
+    )
+    .await
+    .expect_err("обе формы — отказ");
+    assert!(err.contains("not both"), "{err}");
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("control read");
+    assert!(!card.contains("из блоба"), "{card}");
 }
 
 #[test]

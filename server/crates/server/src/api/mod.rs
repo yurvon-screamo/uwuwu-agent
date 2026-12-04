@@ -3,6 +3,7 @@
 mod http;
 mod mcp;
 pub(crate) mod oauth;
+mod text_input;
 mod tools;
 
 #[cfg(test)]

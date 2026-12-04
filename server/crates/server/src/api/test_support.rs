@@ -156,6 +156,49 @@ impl BlobHttpFake {
     }
 }
 
+/// Носитель поверх BlobHttpFake для обеих MCP-приёмок пресайна (#1537)
+/// и приёма текста по ключу (#1915): одна реализация BlobStore вместо
+/// двух копий в tools_tests (ревью раунд 1, Low-3).
+pub(crate) struct HttpBlobStore {
+    pub fake: BlobHttpFake,
+}
+
+#[async_trait]
+impl uwuwu_usecase::BlobStore for HttpBlobStore {
+    async fn put(
+        &self,
+        key: &uwuwu_domain::BlobKey,
+        content_type: &str,
+        bytes: &[u8],
+    ) -> UsecaseResult<()> {
+        self.fake.objects.lock().expect("lock").insert(
+            key.as_str().to_string(),
+            (bytes.to_vec(), content_type.to_string()),
+        );
+        Ok(())
+    }
+
+    async fn get(&self, key: &uwuwu_domain::BlobKey) -> UsecaseResult<Vec<u8>> {
+        self.fake
+            .objects
+            .lock()
+            .expect("lock")
+            .get(key.as_str())
+            .map(|(bytes, _)| bytes.clone())
+            .ok_or_else(|| {
+                uwuwu_usecase::UsecaseError::Blob(format!("get {}: no such object", key.as_str()))
+            })
+    }
+
+    fn presign_get_url(&self, key: &uwuwu_domain::BlobKey) -> String {
+        self.fake.agent_get_url(key.as_str())
+    }
+
+    fn presign_put_url(&self, key: &uwuwu_domain::BlobKey, _content_type: &str) -> String {
+        self.fake.agent_put_url(key.as_str())
+    }
+}
+
 fn fetch(objects: &BlobObjects, key: &str) -> Response {
     match objects.lock().expect("lock").get(key).cloned() {
         Some((bytes, ctype)) => blob_response(StatusCode::OK, Some(ctype), bytes),
