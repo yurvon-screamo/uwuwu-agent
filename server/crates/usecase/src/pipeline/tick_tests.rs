@@ -5,6 +5,9 @@
 //! модули — сцены по контурам тика. Новые сцены ложатся в модуль своего контура.
 
 use crate::error::{UsecaseError, UsecaseResult};
+use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
+use crate::pipeline::analyst_review::AnalystReviewUseCase;
+use crate::pipeline::dreamer::DreamerUseCase;
 use crate::pipeline::tick::{
     BoardPlan, Mode, TickOutcome, TickPlan, TickUseCase, PROBE_DEGRADE_MIN_ROWS,
 };
@@ -16,64 +19,29 @@ use crate::router::SessionRouter;
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use uwuwu_domain::AgentSlot;
 use uwuwu_domain::{
     Agent, BranchName, PeakWindow, PrUrl, Priority, Slot, SpawnPolicy, Status, Task, TaskFields,
     UtcMinute,
 };
 
+mod degraded;
 mod fixtures;
 mod kit;
 mod limit;
+mod lost;
+mod reentry;
+mod rounds;
+mod spawn;
+mod stall;
+mod stall_jobs;
+mod wake;
 
 use self::fixtures::*;
 use self::kit::*;
 pub(crate) use kit::{FixedClock, MemState};
 
-/// Пин lifecycle-роутинга (#1248): Design-спавн routed-проекта — create
-/// (bootstrap и рабочая) И начальный prompt уходят в один гейтвей —
-/// исполнителя проекта; дефолтный prompt не получил вовсе.
-#[tokio::test]
-async fn spawn_design_routes_create_and_initial_prompt_to_project_executor() {
-    let default_gw = Arc::new(FakeSessions::new());
-    let named_gw = Arc::new(FakeSessions::new());
-    let u = routed_usecase(
-        vec![task(438, Status::Design)],
-        Vec::new(),
-        Arc::new(FixedClock),
-        default_gw.clone(),
-        named_gw.clone(),
-    );
-    let out = u.run(&routed_plan(Mode::Live)).await.unwrap();
-    assert_eq!(out.spawns_done, 1, "Design-строка заспавнена");
-    // bootstrap + рабочая сессия — на исполнителе проекта
-    assert_eq!(
-        named_gw.specs.lock().unwrap().len(),
-        2,
-        "create_session на named-исполнителе (bootstrap + рабочая)"
-    );
-    assert!(
-        default_gw.specs.lock().unwrap().is_empty(),
-        "дефолт не создаёт сессии routed-проекта"
-    );
-    // начальный prompt рабочей сессии — на исполнителе проекта
-    let named_prompts = named_gw.prompts.lock().unwrap();
-    assert_eq!(
-        named_prompts.len(),
-        1,
-        "начальный prompt на named-исполнителе, получено: {named_prompts:?}"
-    );
-    let (session, _) = named_prompts[0].split_once('|').expect("session|text");
-    let named_ids = named_gw.spawned.lock().unwrap();
-    assert!(
-        named_ids.contains(&session.to_string()),
-        "промптится сессия, созданная на том же исполнителе"
-    );
-    assert!(
-        default_gw.prompts.lock().unwrap().is_empty(),
-        "дефолтный гейтвей начальный prompt НЕ получил"
-    );
-}
-
+/// Задача In Progress с живой дев-сессией (wake-сценарии #1204).
 fn dev_task(n: u64, session: &str) -> Task {
     let mut t = task(n, Status::InProgress);
     let mut f = TaskFields::default();
@@ -347,6 +315,7 @@ impl TaskBoardRepo for CommentBoard {
     }
 }
 
+/// Срез 4 (#1281): недостоверная проба живости в момент эскалации —
 #[tokio::test]
 async fn observe_never_touches_ports() {
     let (u, board, sessions, _) = usecase(vec![task(1, Status::InProgress)], PrState::Missing);
@@ -357,148 +326,7 @@ async fn observe_never_touches_ports() {
     assert!(sessions.spawned.lock().unwrap().is_empty(), "спавнов нет");
 }
 
-#[tokio::test]
-async fn live_spawns_and_claims_session() {
-    let (u, board, sessions, _) = usecase(vec![task(1, Status::InProgress)], PrState::Missing);
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.spawns_done, 1);
-    assert_eq!(
-        sessions.spawned.lock().unwrap().len(),
-        2,
-        "bootstrap + work"
-    );
-    assert!(
-        !sessions.prompts.lock().unwrap().is_empty(),
-        "спавн-промпт отправлен"
-    );
-    assert!(board
-        .log
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|l| l.starts_with("session#1")));
-}
-
-/// Пин агента слота в спавн-конверте (#1300): дев-сессия рождается с
-/// явным `agent=developer` и моделью из developer-ключа карты моделей
-/// (ключ "default" остаётся bootstrap-сессиям) — опора на ambient-дефолт
-/// исполнителя подменяла агента дев-сессии (инцидент #1044).
-#[tokio::test]
-async fn dev_spawn_pins_the_developer_agent() {
-    // Кастомная карта с разведёнными ключами default/developer — пин
-    // перехода модели: рабочая дев-сессия берёт developer-ключ.
-    let board = Arc::new(FakeBoard {
-        rows: std::sync::Mutex::new(vec![task(1, Status::InProgress)]),
-        log: Mutex::default(),
-        comments: Vec::default(),
-        fields_fails: false,
-        set_session_fails: false,
-        set_pr_fails: AtomicBool::new(false),
-        clear_session_fails: AtomicBool::new(false),
-        status_fails: AtomicBool::new(false),
-    });
-    let sessions = Arc::new(FakeSessions::new());
-    let aliases = crate::model_aliases::ModelAliases::new(
-        uwuwu_domain::SpawnModel::parse("p/default").unwrap(),
-        uwuwu_domain::SpawnModel::parse("p/dev").unwrap(),
-        uwuwu_domain::SpawnModel::parse(&smart_raw()).unwrap(),
-    );
-    let mut assignments = crate::spawn_models::canonical_assignments();
-    assignments.insert(
-        "default".to_string(),
-        crate::model_aliases::ModelAlias::Flash,
-    );
-    assignments.insert(
-        "developer".to_string(),
-        crate::model_aliases::ModelAlias::Common,
-    );
-    let u = TickUseCase {
-        board: board.clone(),
-        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-        }),
-        clock: Arc::new(FixedClock),
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::new(aliases, assignments)),
-        boot_ms: 0,
-        quota: None,
-    };
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.spawns_done, 1);
-    let specs = sessions.specs.lock().unwrap();
-    assert_eq!(specs.len(), 2, "bootstrap + work");
-    let boot = &specs[0];
-    let work = &specs[1];
-    assert!(
-        matches!(boot.agent, AgentSlot::Default),
-        "bootstrap-сессия остаётся без агент-пина"
-    );
-    assert_eq!(boot.model.id(), "default", "bootstrap — default-ключ карты");
-    assert!(
-        matches!(work.agent, AgentSlot::Role(Agent::Developer)),
-        "дев-сессия рождается с явным developer, получено {:?}",
-        work.agent
-    );
-    assert_eq!(work.model.provider(), "p");
-    assert_eq!(
-        work.model.id(),
-        "dev",
-        "модель дева — из developer-ключа карты (переход с default-ключа осознанный)"
-    );
-}
-
-/// Тайтл спавн-сессии несёт эмодзи-маркер стадии между номером и тайтлом
-/// (задача #1212); bootstrap наследует тем же значением.
-#[tokio::test]
-async fn spawn_title_carries_stage_marker() {
-    // Dev-слот (In Progress): маркер 🔨, bootstrap и work — одинаково
-    let (u, _, sessions, _) = usecase(vec![task(1, Status::InProgress)], PrState::Missing);
-    u.run(&plan(Mode::Live, 7)).await.unwrap();
-    {
-        let specs = sessions.specs.lock().unwrap();
-        assert_eq!(specs.len(), 2, "bootstrap + work");
-        assert_eq!(specs[0].title, "bootstrap #1 🔨 t1");
-        assert_eq!(specs[1].title, "#1 🔨 t1");
-    }
-
-    // PlanReview-слот: маркер 🔍 и агент plan-reviewer
-    let (u, _, sessions, _) = usecase(vec![task(2, Status::ReviewPlan)], PrState::Missing);
-    u.run(&plan(Mode::Live, 7)).await.unwrap();
-    let specs = sessions.specs.lock().unwrap();
-    let work = specs.last().expect("рабочая сессия");
-    assert_eq!(work.title, "#2 🔍 t2");
-    assert!(
-        matches!(work.agent, AgentSlot::Role(Agent::PlanReviewer)),
-        "ревью-план спавнится кастомным агентом"
-    );
-}
-
-#[tokio::test]
-async fn live_spawn_writes_branch_cell_from_worktree_name() {
-    // #1166: фабрика пишет Branch при спавне — PR-финализация без ручного
-    // `--branch` перестаёт рендериться «—» (рид гейтится веткой).
-    let (u, board, _sessions, _) = usecase(vec![task(7, Status::InProgress)], PrState::Missing);
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.spawns_done, 1);
-    let log = board.log.lock().unwrap().clone();
-    let branch = log
-        .iter()
-        .find(|l| l.starts_with("branch#7="))
-        .expect("Branch-ячейка записана фабрикой");
-    assert_eq!(branch, "branch#7=work/task-7", "имя ветки ворктри task-env");
-    let branch_pos = log.iter().position(|l| l.starts_with("branch#")).unwrap();
-    let session_pos = log.iter().position(|l| l.starts_with("session#")).unwrap();
-    assert!(
-        branch_pos < session_pos,
-        "ячейка пишется до привязки сессии (env уже готов)"
-    );
-}
-
+/// Порядок гейтов на смерженном коде (#1857 + #1823): маркер компакции
 #[tokio::test]
 async fn cup_holds_spawn_in_live() {
     // #1244: кап держат фактические запуски (busy + состоявшиеся спавны
@@ -534,6 +362,7 @@ fn carrier(t: &mut Task, n: u64, with_pr: bool) {
     t.set_automerge(true);
 }
 
+/// Полоса отказов пробы достигает порога деградации (#1281): пять слепых
 #[tokio::test]
 async fn automerge_merged_is_noop_row_stays_review() {
     // #1232: PR уже влит (вручную/раньше) — no-op: merge-API не зовётся,
@@ -1042,138 +871,6 @@ async fn observe_does_not_charge_spawn_loops() {
     );
 }
 
-/// Пять спавнов слота без смены статуса (#1046, порог >4 из домена):
-/// эскалация в Needs attention, коммент владельцу и ни одного нового
-/// спавна. Пин перенесённой ветки `spawn_precheck`: без него инверсия
-/// условия или потеря статуса/коммента не будет замечена.
-#[tokio::test]
-async fn spawn_loop_escalation_flags_attention_and_notifies_owner() {
-    // Arrange
-    let state = Arc::new(MemState(Mutex::default()));
-    state
-        .0
-        .lock()
-        .unwrap()
-        .loops
-        .push((66, Slot::Dev, Status::InProgress, 4));
-    state.set_last_seen_status("B", 66, Status::InProgress);
-    let (u, board, sessions, _) = usecase_with_state(
-        vec![task(66, Status::InProgress)],
-        PrState::Missing,
-        state.clone(),
-    );
-
-    // Act
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-
-    // Assert
-    assert_eq!(
-        out.attention_flagged, 1,
-        "пятый спавн без прогресса — эскалация"
-    );
-    assert_eq!(out.spawns_allowed, 0, "эскалация до гейта — спавна нет");
-    assert_eq!(out.spawns_done, 0, "сессия не создана");
-    let log = board.log.lock().unwrap();
-    assert!(
-        log.iter().any(|l| l == "status#66=NeedsAttention"),
-        "строка снята с тика в Needs attention: {log:?}"
-    );
-    assert!(
-        log.iter()
-            .any(|l| l.starts_with("comment#66=") && l.contains("Spawn loop")),
-        "владелец получил дайджест петли: {log:?}"
-    );
-    assert!(
-        sessions.specs.lock().unwrap().is_empty(),
-        "эскалация не запускает сессию"
-    );
-}
-
-/// Композиция тика после разнесения `process_row` по хелперам: один проход
-/// по смешанной доске отрабатывает все три ветки `decide`, эскалацию петель
-/// и кап, не теряя счётчиков и записей на носителе. Пин именно observable
-/// исхода — перестановка хелперов без смены поведения тест не ломает, а
-/// потеря ветки/счётчика/записи ломает.
-#[tokio::test]
-async fn one_tick_keeps_all_branch_outcomes_and_carrier_writes() {
-    // Arrange
-    let state = Arc::new(MemState(Mutex::default()));
-    state
-        .0
-        .lock()
-        .unwrap()
-        .loops
-        .push((14, Slot::Dev, Status::InProgress, 4));
-    state.set_last_seen_status("B", 14, Status::InProgress);
-    let mut carrier_row = task(11, Status::UserReview);
-    carrier(&mut carrier_row, 11, true);
-    let (u, board, sessions, prs) = usecase_with_state(
-        vec![
-            task(10, Status::InProgress), // Spawn — занимает единственный слот
-            carrier_row,                  // Automerge
-            task(12, Status::Todo),       // Observe
-            task(14, Status::InProgress), // эскалация спавн-петли
-            task(15, Status::InProgress), // второй кандидат — удержан капом
-        ],
-        PrState::Open {
-            mergeable: true,
-            ci_green: true,
-        },
-        state,
-    );
-    *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/11".into());
-
-    // Act
-    let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
-
-    // Assert
-    // `rows_total` считается при чтении доски, до построения очереди;
-    // весь outcome целиком ловит и потерю ветки, и шум в любом счётчике.
-    assert_eq!(
-        out,
-        TickOutcome {
-            rows_total: 5,
-            spawns_allowed: 1,
-            spawns_done: 1,
-            held_cup: 1,
-            observed: 1,
-            automerge_accepted: 1,
-            attention_flagged: 1,
-            ..Default::default()
-        },
-        "весь outcome тика: шум в любом счётчике ломает композицию"
-    );
-    let specs = sessions.specs.lock().unwrap().clone();
-    assert_eq!(specs.len(), 2, "bootstrap + рабочая сессия: {specs:?}");
-    assert!(
-        specs.iter().all(|s| s.title.contains("#10")),
-        "сессии созданы только для строки #10: {specs:?}"
-    );
-    assert_eq!(prs.merges.lock().unwrap().len(), 1, "один мерж");
-    let log = board.log.lock().unwrap();
-    assert!(
-        log.iter().any(|l| l.starts_with("session#10=")),
-        "дев-ячейка #10 записана: {log:?}"
-    );
-    assert!(
-        !log.iter().any(|l| l.starts_with("status#11")),
-        "мерж не трогает статус строки #11: {log:?}"
-    );
-    assert!(
-        log.iter().any(|l| l == "status#14=NeedsAttention"),
-        "эскалация #14 записала статус: {log:?}"
-    );
-    assert!(
-        log.iter()
-            .any(|l| l.starts_with("comment#14=") && l.contains("Spawn loop")),
-        "эскалация #14 оставила коммент владельцу: {log:?}"
-    );
-    assert!(
-        !log.iter().any(|l| l.starts_with("session#14=")),
-        "эскалация не создаёт сессию: {log:?}"
-    );
-}
-
 #[tokio::test]
 async fn status_journey_resets_loop_counter() {
     // Счётчик (In Progress, 2) пережил путь IP→Design→Ревью плана→IP:
@@ -1542,35 +1239,6 @@ async fn cup_busy_counts_non_pipeline_sessions() {
     assert_eq!(out.held_cup, 1);
 }
 
-/// Ревью раунд 2 Low-2: Ok(false) адаптера исполняет ветку «модель уже
-/// совпадала» — без action-лога, но с фактом проверки в журнале фейка.
-#[tokio::test]
-async fn actualize_session_model_honors_gateway_no_change() {
-    let fake = FakeSessions {
-        switch_model_unchanged: true,
-        ..Default::default()
-    };
-    let (u, _, sessions, _) = fixture_usecase(
-        vec![],
-        vec![],
-        Arc::new(MemState(Mutex::default())),
-        Arc::new(FixedClock),
-        fake,
-    );
-    let model = crate::spawn_models::SpawnModels::canonical()
-        .for_stage(Slot::Dev, task(1, Status::InProgress).complexity());
-    let changed = u
-        .actualize_session_model(&board_plan(), 1, "ses_dev", &model)
-        .await
-        .expect("switch_model");
-    assert!(!changed, "совпадающая модель не считается сменой");
-    assert_eq!(
-        sessions.switched_models.lock().unwrap().len(),
-        1,
-        "проверка модели была, POST адаптера не было"
-    );
-}
-
 #[tokio::test]
 async fn glm_medium_spawn_defers_in_peak_1824() {
     // #1824: peak-гейт держит medium-спавн этапа на GLM. После #1919 flash
@@ -1786,6 +1454,7 @@ async fn escalation_deferred_when_liveness_probe_unreliable() {
     );
 }
 
+/// Фейк пробы квоты (#1477): состояние переключается тестом — Exhausted /
 /// Ok / Err (сцена спада окна = самовозобновление); счётчик вызовов
 /// пинит «проба — только на сталл-решении».
 struct FakeQuota {
@@ -2208,101 +1877,6 @@ async fn compaction_gate_wins_over_live_job() {
     assert_eq!(out.soft_pings, 0, "мягкого пинга нет");
 }
 
-fn stage_prompts_spawned_per_slot() {
-    // связка мок-стенда с источником (#1383 круг 3): spawn_prompt обязан
-    // нести дословный маркер стадии из STAGE_PROMPTS — на нём
-    // классифицирует спавн mock_opencode::stage_action_of_prompt
-    let board = BoardPlan {
-        board: "B".into(),
-        project: "p".into(),
-        repo: "a/c".into(),
-        checkout: "/tmp/checkout".into(),
-        env_root: "/tmp/env".into(),
-    };
-    let task = Task::new(7, "t".into(), Status::Design);
-    for (slot, marker) in crate::pipeline::actions::STAGE_PROMPTS {
-        let prompt = crate::pipeline::actions::spawn_prompt(&board, &task, *slot);
-        assert!(
-                prompt.contains(marker),
-                "spawn_prompt слота {slot:?} потерял маркер «{marker}» — мок-стенд перестанет классифицировать стадию"
-            );
-    }
-}
-
-#[tokio::test]
-async fn spawn_prompt_demands_finish_transaction() {
-    // Дыра промптинга (владелец 16.11): контракт хода обязан быть в промпте
-    // спавна — «засыпает после ответа» + два легальных финала хода
-    let board = BoardPlan {
-        board: "B".into(),
-        project: "p".into(),
-        repo: "a/c".into(),
-        checkout: "/tmp/checkout".into(),
-        env_root: "/tmp/env".into(),
-    };
-    let task = Task::new(7, "t".into(), Status::Design);
-    let prompt = crate::pipeline::actions::spawn_prompt(&board, &task, Slot::Design);
-    assert!(
-        prompt.contains("SLEEPS after the reply"),
-        "промпт объясняет сон сессии"
-    );
-    assert!(
-        prompt.contains("Plan review"),
-        "финал хода назван для стадии"
-    );
-    assert!(
-        prompt.contains("Needs attention"),
-        "вопрос владельцу — легальный финал"
-    );
-    assert!(
-        prompt.contains("owner_answer"),
-        "#1619: возврат по ответу владельца объяснён в промпте спавна"
-    );
-}
-
-#[tokio::test]
-async fn spawn_prompt_test_stage_marker_contract() {
-    // #1413: дизамбигуация классификации стадий — тест-ревьювер
-    // классифицируется по уникальному маркеру `stage=test-reviewer`,
-    // tester-промпт его не несёт (у него `stage=tester`). Контракт двух
-    // поверхностей пинится на реальном выводе spawn_prompt — дрейф
-    // маркеров краснеет на юните, а не на дорогом прогоне стенда.
-    let board = BoardPlan {
-        board: "B".into(),
-        project: "p".into(),
-        repo: "a/c".into(),
-        checkout: "/tmp/checkout".into(),
-        env_root: "/tmp/env".into(),
-    };
-    let tester_prompt = crate::pipeline::actions::spawn_prompt(
-        &board,
-        &Task::new(8, "t".into(), Status::Testing),
-        Slot::Test,
-    );
-    assert!(
-        !tester_prompt.contains("stage=test-reviewer"),
-        "tester-промпт без stage-маркера тест-ревьювера"
-    );
-    // чекпойнт pass тестировщика: развилка по (tester)-коммитам названа
-    assert!(
-        tester_prompt.contains("Testing review") && tester_prompt.contains("(tester) commits"),
-        "finish-инструкция тестировщика несёт чекпойнт pass: {tester_prompt}"
-    );
-    let test_review_prompt = crate::pipeline::actions::spawn_prompt(
-        &board,
-        &Task::new(9, "t".into(), Status::ReviewTesting),
-        Slot::TestReview,
-    );
-    assert!(
-        test_review_prompt.contains("stage=test-reviewer"),
-        "stage-маркер тест-ревьювера в промпте: {test_review_prompt}"
-    );
-    assert!(
-        test_review_prompt.contains("«Review»") && test_review_prompt.contains("«Testing»"),
-        "finish-инструкция тест-ревьювера называет оба вердикт-статуса: {test_review_prompt}"
-    );
-}
-
 #[tokio::test]
 async fn idle_sessions_do_not_hold_cup() {
     // Регресс 17.11 (#1206-семья): «живая» в API конвейерная сессия,
@@ -2375,51 +1949,6 @@ async fn idle_sessions_do_not_hold_cup() {
         "active = busy, очередь кандидатов кап не держит (#1244)"
     );
 }
-
-#[tokio::test]
-async fn spawn_backlog_fills_cap_without_deadlock() {
-    // #1244 (CUP-дедлок): 10 строк-кандидатов без сессий, cap 7 —
-    // очередь НЕ держит кап сама на себя: 7 спавнов проходят
-    // (busy=0 + состоявшиеся спавны тика), 3 ждут следующего тика.
-    // Старая формула считала кандидатов активными: 10 ≥ 7 → held
-    // всем навечно, ни один спавн (прод 23:15 UTC: spawns=0, held=24).
-    let rows: Vec<Task> = (100..110u64).map(|n| task(n, Status::InProgress)).collect();
-    let (u, _, _sessions, _) = usecase(rows, PrState::Missing);
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(
-        out.spawns_done, 7,
-        "бэклог заполняет кап без самоблокировки"
-    );
-    assert_eq!(out.held_cup, 3, "излишек ждёт следующего тика");
-}
-
-#[tokio::test]
-async fn failed_spawn_does_not_charge_loop_or_cooldown() {
-    // 15.11, #1151 (high): временный отказ спавна (бюджет 10/ч) не должен
-    // заряжать луп-счётчик (3 отказа = ложная эскалация) и кулдаун слота —
-    // заряжаем только состоявшийся спавн
-    let sessions = Arc::new(FailingCreate);
-    let state = Arc::new(MemState(Mutex::default()));
-    let (mut u, _, _, _) = usecase(vec![task(40, Status::InProgress)], PrState::Missing);
-    u.sessions = Arc::new(SessionRouter::uniform(sessions.clone()));
-    u.state = state.clone();
-    for round in 0..4 {
-        let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-        assert_eq!(out.spawns_done, 0, "круг {round}: спавн не состоялся");
-        assert_eq!(out.attention_flagged, 0, "круг {round}: без эскалации");
-    }
-    assert!(
-        state.0.lock().unwrap().loops.is_empty(),
-        "failed-спавны не заряжают луп-счётчик"
-    );
-}
-
-// ===== Аналитика (#1135): волновой сайдкар + парный ревьювер =====
-
-use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
-use crate::pipeline::analyst_review::AnalystReviewUseCase;
-use crate::pipeline::dreamer::DreamerUseCase;
-use uwuwu_domain::AgentSlot;
 
 fn analyst_board() -> AnalystBoard {
     AnalystBoard {
@@ -2630,6 +2159,7 @@ async fn analyst_wave_held_when_cup_full() {
     assert!(board.log.lock().unwrap().is_empty(), "статусы не тронуты");
 }
 
+#[tokio::test]
 async fn analyst_alive_guard_sees_second_turn() {
     // Регресс #1231: outcome — атрибут последнего финала, при новом ходе
     // не очищается. Аналитик на 2+ ходе (wakeup, busy=true, финал уже
@@ -5642,51 +5172,6 @@ fn tick_with_clock(
 }
 
 #[tokio::test]
-async fn spawn_held_when_live_session_in_env_dir() {
-    // сирота спавна/клейм в гонке с тиком: дев-сессия живёт в env строки
-    // при пустой ячейке — второй источник держит дублирующий спавн (#1150)
-    let sessions = FakeSessions::with_env_session("ses_orphan", "/tmp/env/50", "", "", 2000);
-    let (u, board, sessions, _) = usecase_with_sessions(
-        vec![task(50, Status::InProgress)],
-        PrState::Missing,
-        sessions,
-        Arc::new(MemState(Mutex::default())),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert!(
-        sessions.spawned.lock().unwrap().is_empty(),
-        "спавн поверх живой сессии env не состоялся"
-    );
-    assert_eq!(out.held_live, 1, "гард держит и считает hold");
-    assert_eq!(out.spawns_done, 0);
-    assert!(
-        !board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.starts_with("session#50")),
-        "ячейка не перезаписана"
-    );
-}
-
-#[tokio::test]
-async fn spawn_allowed_when_env_session_finished() {
-    // финал хода (outcome succeeded) — спавн нового раунда не держится
-    let sessions = FakeSessions::with_env_session("ses_done", "/tmp/env/51", "", "succeeded", 2000);
-    let (u, _, sessions, _) = usecase_with_sessions(
-        vec![task(51, Status::InProgress)],
-        PrState::Missing,
-        sessions,
-        Arc::new(MemState(Mutex::default())),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.spawns_done, 1, "завершённая сессия спавну не мешает");
-    assert_eq!(out.held_live, 0);
-    assert_eq!(sessions.spawned.lock().unwrap().len(), 2);
-}
-
-#[tokio::test]
 async fn reviewer_env_session_does_not_hold_dev_spawn() {
     // ревьювер, досматривающий вердикт прошлого раунда (та же env-
     // директория), спавн дева не держит — семьи разные
@@ -5792,64 +5277,6 @@ fn env_repo_dir_formula_is_pinned() {
     // одной функцией; формат пинится тестом (расхождение = тихая слепота)
     assert_eq!(board_plan().env_repo_dir(50), "/tmp/env/50");
     assert_eq!(board_plan().env_repo_dir(1), "/tmp/env/1");
-}
-
-async fn stage_spawn_carries_model_from_server_map() {
-    // #1154 (решение владельца 17.11): модель спавна — карта сервера
-    // (SpawnModels), каждый спавн несёт её в теле сессии; деф-файлы
-    // агентов моделей не несут. Дев-семья с #1300 — developer-ключ
-    // (flash), bootstrap — default-ключ (#1833: common).
-    // Arrange
-    let (u, _, sessions, _) = usecase(vec![task(1, Status::InProgress)], PrState::Missing);
-
-    // Act
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-
-    // Assert
-    assert_eq!(out.spawns_done, 1, "спавн стадии состоялся");
-    let specs = sessions.specs.lock().unwrap();
-    assert_eq!(specs.len(), 2, "bootstrap + work");
-    let work_want = uwuwu_domain::SpawnModel::parse(&flash_raw()).unwrap();
-    let boot_want = uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap();
-    for spec in specs.iter() {
-        let want = if spec.bootstrap {
-            &boot_want
-        } else {
-            &work_want
-        };
-        assert_eq!(spec.model, want.model, "модель спавна = карта сервера");
-        assert_eq!(spec.variant, want.variant, "вариант из карты");
-    }
-}
-
-#[tokio::test]
-async fn high_complexity_shifts_stage_spawn_model_by_one_level() {
-    // #1689: сложность — отдельная ось; дев со сложной задачей уходит
-    // с flash на common, bootstrap (default) остаётся на common (#1833).
-    let mut row = task(1, Status::InProgress);
-    row.set_complexity(uwuwu_domain::Complexity::High);
-    let (u, _, sessions, _) = fixture_usecase_with_models(
-        vec![row],
-        Vec::new(),
-        Arc::new(MemState::empty()),
-        Arc::new(FixedClock),
-        FakeSessions::new(),
-        explicit_models(),
-    );
-
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-
-    assert_eq!(out.spawns_done, 1, "спавн стадии состоялся");
-    let specs = sessions.specs.lock().unwrap();
-    let work = specs
-        .iter()
-        .find(|s| !s.bootstrap)
-        .expect("рабочая сессия в спеках");
-    let want = uwuwu_domain::SpawnModel::parse(&common_raw()).expect("common-алиас");
-    assert_eq!(work.model, want.model, "дев: flash→common (+1)");
-    let boot = specs.iter().find(|s| s.bootstrap).expect("bootstrap");
-    let common = uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap();
-    assert_eq!(boot.model, common.model, "bootstrap без сдвига");
 }
 
 #[tokio::test]
@@ -6432,6 +5859,7 @@ async fn cup_preempt_resets_victim_loop_guard_and_cooldown() {
     );
 }
 
+#[tokio::test]
 async fn cup_no_preempt_in_peak_for_low_waiter() {
     // Пин порядка гейтов: DeferredPeak раньше HeldCup — не-high
     // кандидат в пик-окно жертв не гасит (его спавн всё равно заморожен)

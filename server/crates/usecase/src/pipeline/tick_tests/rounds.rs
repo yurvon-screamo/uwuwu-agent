@@ -239,6 +239,7 @@ async fn review_rounds_approve_resets_counter() {
     );
 }
 
+#[tokio::test]
 async fn test_review_cycle_counts_and_escalates_with_test_review_digest() {
     // #1413: пара тест-ревью цикла (ReviewTesting → Testing) считается
     // тем же капом; дайджест эскалации называет сессию TestReview-слота
@@ -369,6 +370,7 @@ async fn review_rounds_observe_mode_does_not_write() {
     );
 }
 
+#[tokio::test]
 async fn plan_review_loop_escalates_by_same_cap() {
     // #1311 (план-контур): цикл Design ↔ Ревью плана дыряв так же —
     // 7-й подряд request_changes плана (ReviewPlan → Design) эскалирует

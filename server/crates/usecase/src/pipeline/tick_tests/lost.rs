@@ -460,6 +460,7 @@ async fn reviewer_respawns_dead_master_session() {
     assert_ne!(bound.0, "ses_old");
 }
 
+#[tokio::test]
 async fn dead_respawn_cancelled_when_serve_lists_session() {
     // проба лжёт (404 живому ходу, serve-шторм 13.11): сессия числится
     // в списке исполнителя — респавн отменён (#1072 → #1163)
