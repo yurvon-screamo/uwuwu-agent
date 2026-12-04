@@ -9864,6 +9864,23 @@ async fn analyst_skips_cron_and_empty_titles() {
 }
 
 #[tokio::test]
+async fn analyst_wave_ignores_agent_drafts() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    let (u, _) = analyst_uc(
+        vec![titled(1, "черновик агента", Status::Draft)],
+        state,
+        sessions.clone(),
+    );
+    assert_eq!(
+        u.tick().await.unwrap(),
+        0,
+        "Draft не входит в волну аналитики"
+    );
+    assert!(sessions.spawned.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn analyst_cooldown_holds_row() {
     let inner = MemStateInner {
         analys_ms: vec![("B".into(), 1, 2000)],

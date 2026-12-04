@@ -35,6 +35,11 @@ pub struct NewTask {
     /// (чужой ключ — громкий отказ гарда #1572 на границе MCP).
     /// Взаимоисключающ с direct (оба true — громкий отказ create).
     pub fact_track: bool,
+    /// draft-класс (#1922): черновик агента; строка рождается в Draft —
+    /// вне пайплайна, подъём в Analys/Todo/In Progress только со словом
+    /// владельца (owner_answer на task_edit). Create-only, immutable.
+    /// Взаимоисключающ с direct и fact_track.
+    pub draft: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -372,6 +377,13 @@ impl TaskWriter for TaskWriteUseCase {
                 "direct and fact_track are mutually exclusive — a row cannot bypass and require Result review at once".into(),
             ));
         }
+        // draft (#1922) — третий, внепайплайновый класс: несовместим ни
+        // с direct (In Progress), ни с fact_track (укороченный пайп).
+        if spec.draft && (spec.direct || spec.fact_track) {
+            return Err(UsecaseError::Board(
+                "draft is mutually exclusive with direct and fact_track — a row cannot be outside the pipeline and in it at once".into(),
+            ));
+        }
         let number = self
             .board
             .create_issue(
@@ -396,8 +408,11 @@ impl TaskWriter for TaskWriteUseCase {
         let priority = if spec.priority.is_empty() {
             // direct-строке поля разбора пишет create (развилка 2 плана):
             // пустой priority → medium (дефолт владельца 13.11); обычная
-            // create-строка — None (гейт выхода из Analys требует явности)
-            if spec.direct {
+            // create-строка — None (гейт выхода из Analys требует явности).
+            // draft (#1922) тоже пишет medium: владелец может поднять его
+            // сразу в In Progress мимо выхода из Analys — пустой priority
+            // поставил бы строку последней в очереди CUP (review #585).
+            if spec.direct || spec.draft {
                 Some("medium")
             } else {
                 None
@@ -423,9 +438,13 @@ impl TaskWriter for TaskWriteUseCase {
             .await?;
         // direct (#1357): строка рождается в In Progress — фабрика по ней
         // не спавнит (decide гасит спавн-ветку), работу ведёт сессия
-        // поручения. Аналитик-гейт не ветвится: это не edit-переход из
-        // Analys; окно Analys — запросы одного usecase-вызова (риски плана)
-        if spec.direct {
+        // поручения. draft (#1922): строка уходит в Draft — вне пайплайна;
+        // оба статуса ставятся после add_to_board-дефолта Analys, как и
+        // в оригинальном direct-пути. Аналитик-гейт не ветвится: это не
+        // edit-переход из Analys; окно Analys — запросы одного usecase-вызова.
+        if spec.draft {
+            self.board.set_status(&board, number, Status::Draft).await?;
+        } else if spec.direct {
             self.board
                 .set_status(&board, number, Status::InProgress)
                 .await?;
@@ -1534,13 +1553,20 @@ impl TaskWriteUseCase {
                 "Гард канона: переход запрещён (свежий носитель подтвердил отказ)"
             ),
         }
+        let no_owner_word = owner_answer.is_none_or(|answer| answer.trim().is_empty());
         let hint = if fresh == Status::NeedsAttention
             && !uwuwu_domain::Status::can_transition(fresh, to)
-            && owner_answer.is_none_or(|answer| answer.trim().is_empty())
+            && no_owner_word
         {
             // #1619: самообучающий отказ доезжает до живого агента, даже
             // если его сессия заспавнена до деплоя новой клаузы промпта.
             "; Needs attention → source stage requires owner_answer (the verbatim owner reply, fixed in the body/thread first)"
+        } else if fresh == Status::Draft
+            && matches!(to, Status::Analys | Status::Todo | Status::InProgress)
+            && no_owner_word
+        {
+            // #1922: драфт вне пайплайна — отказ называет рецепт подъёма.
+            "; Draft → pipeline stage requires owner_answer (the verbatim owner word, fixed in the body/thread first)"
         } else {
             ""
         };
@@ -1700,6 +1726,7 @@ mod tests {
             automerge: true,
             direct: false,
             fact_track: false,
+            draft: false,
         }
     }
 
@@ -2260,6 +2287,34 @@ mod tests {
             "direct-строка не застревает в Analys"
         );
         assert!(carrier.direct);
+    }
+
+    /// draft-create (#1922): поля разбора пишутся с рождения — подъём
+    /// драфта сразу в In Progress минует гейт выхода из Analys, поэтому
+    /// пустой Priority ушёл бы в конец очереди CUP (ревью #585).
+    #[tokio::test]
+    async fn create_draft_writes_parse_fields_and_stays_in_draft() {
+        let fields = Arc::new(FakeFields::default());
+        let (u, board) = writecase(fields);
+        let mut s = spec("черновик агента");
+        s.draft = true;
+        u.create("uwuwu", s).await.unwrap();
+        assert_eq!(
+            board.cells.lock().expect("fake board").clone(),
+            vec![(
+                1,
+                Some("medium".into()),
+                Some(true),
+                Some(false),
+                Some(false)
+            )],
+            "draft: medium/on — поля разбора на носителе с рождения"
+        );
+        assert_eq!(
+            board.carrier.lock().expect("fake carrier").status,
+            Status::Draft,
+            "draft-строка вне пайплайна"
+        );
     }
 
     /// fact_track-create (#1631): флаг пишется на board-порт явно
