@@ -346,6 +346,19 @@ fn create_session_body(spec: &SessionSpec) -> Value {
     body
 }
 
+/// Тело POST /session/:id/model (#1923): та же модель, что кладётся в
+/// спавн, — provider/id и variant из карты сервера.
+fn switch_model_body(model: &uwuwu_domain::SpawnModel) -> Value {
+    let mut m = json!({
+        "providerID": model.model.provider(),
+        "id": model.model.id(),
+    });
+    if let Some(variant) = &model.variant {
+        m["variant"] = json!(variant);
+    }
+    json!({ "model": m })
+}
+
 #[async_trait]
 impl AgentSessionGateway for OpencodeClient {
     async fn create_session(&self, spec: &SessionSpec) -> UsecaseResult<String> {
@@ -392,6 +405,51 @@ impl AgentSessionGateway for OpencodeClient {
         // классифицированный Err (#1288): seen не пишется, маршрутизация
         // потери на тике
         Self::check_session(status, &format!("switch agent {session}"))
+    }
+
+    /// Актуализация модели живой сессии по текущей карте (#1923): живая
+    /// проба 2.4.4 — GET /session/:id несёт Session.Info.model, POST
+    /// /session/:id/model меняет модель со следующего model call (204).
+    /// Совпадающая модель — без POST: opencode пишет модель в ленту
+    /// model-switched, лишний переход сдвигал бы активность wakeup-логики.
+    async fn switch_model(
+        &self,
+        session: &str,
+        model: uwuwu_domain::SpawnModel,
+    ) -> UsecaseResult<()> {
+        let (status, resp) = self
+            .call(
+                None,
+                &format!("/session/{session}"),
+                reqwest::Method::GET,
+                None,
+            )
+            .await?;
+        Self::check_session(status, &format!("switch model probe {session}"))?;
+        // Обе формы ответа живы: прод кладёт сессию в data (openapi 2.4),
+        // мок-харнесс отвечает голым объектом (как create_session).
+        let current = if resp["data"]["model"].is_null() {
+            &resp["model"]
+        } else {
+            &resp["data"]["model"]
+        };
+        let same = current["providerID"].as_str() == Some(model.model.provider())
+            && current["id"].as_str() == Some(model.model.id())
+            && current["variant"].as_str() == model.variant.as_deref();
+        if same {
+            return Ok(());
+        }
+        let (status, _) = self
+            .call(
+                None,
+                &format!("/session/{session}/model"),
+                reqwest::Method::POST,
+                Some(switch_model_body(&model)),
+            )
+            .await?;
+        // 404 между liveness-пробой и сменой — честный SessionNotFound:
+        // seen-маркер не пишется, доставка ретраится тиком (#1288).
+        Self::check_session(status, &format!("switch model {session}"))
     }
 
     /// Slash-команда сессии. POST /command синхронен (проба #1526): ответ
@@ -844,7 +902,7 @@ impl OpencodeClient {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
-    use uwuwu_domain::{Agent, AgentSlot, ModelRef};
+    use uwuwu_domain::{Agent, AgentSlot, ModelRef, SpawnModel};
 
     /// Мульти-запросный стаб (#1221): canned-ответы по одному на
     /// соединение, каждый (METHOD path) записывается — строгий pathname-
@@ -943,6 +1001,71 @@ mod tests {
         assert_eq!(
             without["model"]["id"], "glm-5.4",
             "модель в теле всегда (карта сервера)"
+        );
+    }
+
+    /// Тело смены модели несёт ровно ту модель, что и спавн (#1923):
+    /// карта сервера, вариант — из алиаса, без деф-агентских моделей.
+    #[test]
+    fn switch_model_body_carries_server_map_model() {
+        let with =
+            switch_model_body(&SpawnModel::parse("opencode-go/hy4-flash-free#high").unwrap());
+        assert_eq!(with["model"]["providerID"], "opencode-go");
+        assert_eq!(with["model"]["id"], "hy4-flash-free");
+        assert_eq!(with["model"]["variant"], "high");
+
+        let without = switch_model_body(&SpawnModel::parse("zai-coding-plan/glm-5.4").unwrap());
+        assert!(
+            without["model"].get("variant").is_none(),
+            "без варианта — поле не шлём"
+        );
+    }
+
+    /// Идемпотентность (#1923): совпадающая модель — только GET пробы,
+    /// POST смены не шлём (лишний model-switched сдвинул бы активность
+    /// и мог съесть свежесть коммента на wakeup).
+    #[tokio::test]
+    async fn switch_model_skips_post_when_session_already_current() {
+        let (base, hits) = stub_multi(vec![(
+            "HTTP/1.1 200 OK",
+            r#"{"data":{"model":{"providerID":"p","id":"m","variant":"high"}}}"#.into(),
+        )]);
+        let client = OpencodeClient::new(base, "pw".into(), None);
+        client
+            .switch_model("ses_x", SpawnModel::parse("p/m#high").unwrap())
+            .await
+            .expect("switch_model");
+        assert_eq!(
+            hits.lock().unwrap().as_slice(),
+            ["GET /api/session/ses_x"],
+            "совпадающая модель — без POST /model"
+        );
+    }
+
+    /// 404 между liveness-пробой и сменой модели (#1923/#1288):
+    /// классифицированный SessionNotFound, без тихой доставки промпта.
+    #[tokio::test]
+    async fn switch_model_classifies_404_between_liveness_and_switch() {
+        let (base, hits) = stub_multi(vec![
+            (
+                "HTTP/1.1 200 OK",
+                r#"{"data":{"model":{"providerID":"p","id":"old"}}}"#.into(),
+            ),
+            ("HTTP/1.1 404 Not Found", "{}".into()),
+        ]);
+        let client = OpencodeClient::new(base, "pw".into(), None);
+        let err = client
+            .switch_model("ses_x", SpawnModel::parse("p/new#high").unwrap())
+            .await
+            .expect_err("404 — отказ, не тишина");
+        assert!(
+            matches!(err, UsecaseError::SessionNotFound(_)),
+            "expected SessionNotFound, got {err:?}"
+        );
+        assert_eq!(
+            hits.lock().unwrap().as_slice(),
+            ["GET /api/session/ses_x", "POST /api/session/ses_x/model"],
+            "источник текущей модели — GET, смена — POST"
         );
     }
 

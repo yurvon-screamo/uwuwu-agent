@@ -345,6 +345,31 @@ impl TickUseCase {
                     );
                     return Ok(WakeAct::Deferred);
                 }
+                // #1923: карта моделей сменилась (#1919) — живая сессия
+                // держит stale-модель с рождения. Актуализируем её по
+                // текущей карте ДО любого хода: раунд-промпта, re-entry
+                // тестера и wakeup по свежим комментам. Идемпотентность —
+                // в адаптере: совпадающая модель не шлёт POST. Отказ —
+                // Err без seen-маркера, доставка повторится тиком (#1288).
+                let target = format!("{}/{}", slot_model.model.provider(), slot_model.model.id());
+                let gateway = self.sessions.project(&board.project);
+                if let Err(e) = gateway.switch_model(session, slot_model.clone()).await {
+                    tracing::warn!(
+                        event = "wakeup.model_switch_failed",
+                        number = task.number(),
+                        model = %target,
+                        error = %e,
+                        "Не удалось актуализировать модель живой сессии — доставка повторится тиком"
+                    );
+                    return Err(e);
+                }
+                tracing::info!(
+                    event = "wakeup.model_actualized",
+                    number = task.number(),
+                    model = %target,
+                    variant = slot_model.variant.as_deref().unwrap_or_default(),
+                    "Модель живой сессии приведена к текущей карте"
+                );
                 // Раунд-промпт мастер-сессии (#1626 срез 2) — та же политика
                 // запуска, что у будильника
                 if let Some(act) = self
