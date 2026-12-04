@@ -31,6 +31,21 @@ fn analyst_def_pins_clauses_migrated_from_rust_prompts() {
     );
 }
 
+/// uwuwu#1887: новая клауза активации fact_track, не перенос из Rust-промптов.
+/// Отдельный тест: чистка семейства «мигрировавших» пинов не заденет её.
+#[test]
+fn analyst_def_pins_fact_track_activation_clause() {
+    let analyst = agent_doc("analyst");
+    assert_clauses(
+        &analyst,
+        "analyst",
+        &[
+            "pass `fact_track: true` to `task_create` for every new row that needs no Design and no tester",
+            "Fast-track rows enter In Progress only from the owner's hand",
+        ],
+    );
+}
+
 #[test]
 fn analyst_reviewer_def_pins_clauses_migrated_from_rust_prompts() {
     let reviewer = agent_doc("analyst-reviewer");
