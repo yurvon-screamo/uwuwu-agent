@@ -297,8 +297,8 @@ async fn run(
     // Два слоя карты моделей (#1684): алиасы несут raw, агенты ссылаются
     // на алиас. Ошибка любого слоя — отказ старта, не тихий фоллбэк.
     let spawn_models = Arc::new(uwuwu_usecase::SpawnModels::from_config(
-        cfg.executor.model_aliases.as_ref(),
-        cfg.executor.models.as_ref(),
+        Some(&cfg.executor.model_aliases),
+        Some(&cfg.executor.models),
     )?);
     // Проба квоты подписки провайдера (#1477): opt-in владельца ([quota]).
     // Секция без ключа-env — громкий старт-отказ (прецедент [notify]:

@@ -87,7 +87,6 @@ spawns_max_per_hour = 10
 spawn_budget_window_ms = 3600000
 memory_snapshot_period_ms = 1800000
 sidecar_timeout_ms = 120000
-semantic_sync_timeout_ms = 0
 task_env_gc_script = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh"
 [api]
 default_project = "uwuwu"
