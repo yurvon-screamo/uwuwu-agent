@@ -40,6 +40,10 @@ async fn hung_endpoint_times_out_at_blob_get_budget() {
         bucket: "uwuwu-blobs-it".to_string(),
         access_key: "probe".to_string(),
         secret: "probe".to_string(),
+        max_bytes: 20 * 1024 * 1024,
+        presign_ttl_secs: 7 * 24 * 60 * 60,
+        presign_put_ttl_secs: 5 * 60,
+        put_sign_ttl_secs: 60,
     })
     .expect("config");
     let key = BlobKey::parse("blobs/uwuwu/misc/a1b2c3d4-hang.txt").expect("ключ");
@@ -118,6 +122,10 @@ async fn live_probe_tigris_get_roundtrip_on_real_bucket() {
         bucket: std::env::var("UWUWU_S3_BUCKET").expect("bucket"),
         access_key: std::env::var("UWUWU_S3_ACCESS_KEY").expect("access key"),
         secret: std::env::var("UWUWU_S3_SECRET").expect("secret"),
+        max_bytes: 20 * 1024 * 1024,
+        presign_ttl_secs: 7 * 24 * 60 * 60,
+        presign_put_ttl_secs: 5 * 60,
+        put_sign_ttl_secs: 60,
     })
     .expect("config");
     let key = BlobKey::parse(&format!(

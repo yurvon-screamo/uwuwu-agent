@@ -50,7 +50,7 @@ mod tests {
     use uwuwu_usecase::BlobStore;
 
     fn blobs() -> BlobUseCase {
-        BlobUseCase::ready(Arc::new(MemoryBlobStore::default()))
+        BlobUseCase::ready(Arc::new(MemoryBlobStore::default()), crate::api::test_support::blob_limits())
     }
 
     #[tokio::test]
@@ -83,7 +83,7 @@ mod tests {
     #[tokio::test]
     async fn blob_key_resolves_the_uploaded_text() {
         let store = Arc::new(MemoryBlobStore::default());
-        let case = BlobUseCase::ready(store.clone());
+        let case = BlobUseCase::ready(store.clone(), crate::api::test_support::blob_limits());
         let key = uwuwu_domain::BlobKey::parse("blobs/uwuwu/misc/x-a.md").expect("ключ");
         store
             .put(&key, "text/plain", "из блоба".as_bytes())

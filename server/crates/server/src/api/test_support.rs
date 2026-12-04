@@ -17,6 +17,15 @@ use uwuwu_usecase::{
     TaskWriteUseCase, TickStateStore, UsecaseResult, WikiRepo,
 };
 
+/// Фикстур лимитов blob — значения `[blob]` живого носителя (uwuwu#1798).
+pub(crate) fn blob_limits() -> uwuwu_usecase::BlobLimits {
+    uwuwu_usecase::BlobLimits {
+        max_bytes: 20 * 1024 * 1024,
+        presign_ttl_secs: 7 * 24 * 60 * 60,
+        presign_put_ttl_secs: 5 * 60,
+    }
+}
+
 /// Именованный фикстур карт моделей (uwuwu#1798): явные карты, не второй
 /// источник из встроенного конфига и не канон-фолбэк.
 pub(crate) fn models_fixture() -> uwuwu_usecase::SpawnModels {
@@ -57,9 +66,10 @@ pub(crate) struct StubWiki;
 /// Blob-канал в пробах диспетчера: memory-стор (#1292) — полный путь
 /// place→presign без S3, как прод-контур, но без сети.
 pub(crate) fn blob_usecase() -> Arc<uwuwu_usecase::BlobUseCase> {
-    Arc::new(uwuwu_usecase::BlobUseCase::ready(Arc::new(
-        crate::s3::MemoryBlobStore::default(),
-    )))
+    Arc::new(uwuwu_usecase::BlobUseCase::ready(
+        Arc::new(crate::s3::MemoryBlobStore::default()),
+        blob_limits(),
+    ))
 }
 
 /// Общий JSON-RPC `tools/call` через MCP-роутер (#1256, ревью тестов #1537):
@@ -249,6 +259,7 @@ fn blob_response(status: StatusCode, ctype: Option<String>, body: Vec<u8>) -> Re
 pub(crate) fn blob_usecase_missing(names: &[&str]) -> Arc<uwuwu_usecase::BlobUseCase> {
     Arc::new(uwuwu_usecase::BlobUseCase::missing(
         names.iter().map(|name| (*name).to_string()).collect(),
+        blob_limits(),
     ))
 }
 

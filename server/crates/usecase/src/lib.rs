@@ -34,8 +34,7 @@ pub mod spawn_models;
 mod tasks;
 
 pub use blobs::{
-    blob_max_bytes, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase,
-    BLOB_PRESIGN_PUT_TTL_SECS, BLOB_PRESIGN_TTL_SECS,
+    BlobLimits, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase,
 };
 pub use bots::{
     build_prompt, chunk_reply, classify_message, parse_bot_doc_with_aliases,

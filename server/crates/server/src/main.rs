@@ -215,14 +215,21 @@ fn build_sessions(
 /// Частично заданы — тулы дают громкий отказ с перечнем недостающих
 /// (ADR-010); кривые значения — громкая ошибка старта через Result
 /// (конвенция бута main → BootError, без panic в бут-пути).
-fn build_blob_usecase() -> Result<Arc<uwuwu_usecase::BlobUseCase>, String> {
+fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobUseCase>, String> {
     let missing: Vec<String> = s3::S3_ENV_NAMES
         .iter()
         .filter(|name| config::non_empty_env(name).is_none())
         .map(|name| (*name).to_string())
         .collect();
     if !missing.is_empty() {
-        return Ok(Arc::new(uwuwu_usecase::BlobUseCase::missing(missing)));
+        return Ok(Arc::new(uwuwu_usecase::BlobUseCase::missing(
+            missing,
+            uwuwu_usecase::BlobLimits {
+                max_bytes: blob.max_bytes,
+                presign_ttl_secs: blob.presign_ttl_secs,
+                presign_put_ttl_secs: blob.presign_put_ttl_secs,
+            },
+        )));
     }
     let config = s3::TigrisConfig {
         // Все пять проверены выше — env не меняется в рантайме.
@@ -231,9 +238,20 @@ fn build_blob_usecase() -> Result<Arc<uwuwu_usecase::BlobUseCase>, String> {
         bucket: config::non_empty_env("UWUWU_S3_BUCKET").unwrap_or_default(),
         access_key: config::non_empty_env("UWUWU_S3_ACCESS_KEY").unwrap_or_default(),
         secret: config::non_empty_env("UWUWU_S3_SECRET").unwrap_or_default(),
+        max_bytes: blob.max_bytes,
+        presign_ttl_secs: blob.presign_ttl_secs,
+        presign_put_ttl_secs: blob.presign_put_ttl_secs,
+        put_sign_ttl_secs: blob.put_sign_ttl_secs,
     };
     let store = s3::TigrisBlobStore::new(config)?;
-    Ok(Arc::new(uwuwu_usecase::BlobUseCase::ready(Arc::new(store))))
+    Ok(Arc::new(uwuwu_usecase::BlobUseCase::ready(
+        Arc::new(store),
+        uwuwu_usecase::BlobLimits {
+            max_bytes: blob.max_bytes,
+            presign_ttl_secs: blob.presign_ttl_secs,
+            presign_put_ttl_secs: blob.presign_put_ttl_secs,
+        },
+    )))
 }
 
 async fn run(
@@ -418,7 +436,7 @@ async fn run(
     });
 
     // Blob-канал (#1292): сборка из env — см. build_blob_usecase.
-    let blobs_usecase = build_blob_usecase()?;
+    let blobs_usecase = build_blob_usecase(&cfg.blob)?;
 
     let tool_hub = Arc::new(api::ToolHub {
         blobs: blobs_usecase,
@@ -752,6 +770,8 @@ async fn run(
                                     now_ms,
                                     age_days: cfg.sweep_days,
                                     observe: is_observe,
+                                    batch_cap: cfg.pipeline.sweep_batch_cap,
+                                    budget_floor: cfg.pipeline.budget_floor,
                                 },
                             )
                             .await?;
@@ -776,6 +796,7 @@ async fn run(
             hours: cfg.env_gc_hours,
             observe: gc_observe,
             poll_sec: cfg.poll_sec,
+            pipeline: cfg.pipeline.clone(),
         }));
         tracing::info!(
             event = "env.gc.enabled",
@@ -864,6 +885,7 @@ struct EnvGcLoopArgs {
     hours: u32,
     observe: bool,
     poll_sec: u64,
+    pipeline: config::PipelineCfg,
 }
 
 /// env-gc (#1431): периодический снос env терминальных строк по доскам
@@ -878,6 +900,7 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
         hours,
         observe,
         poll_sec,
+        pipeline,
     } = args;
     let gone = uwuwu_usecase::env_gc::EnvGcGone::default();
     loop {
@@ -898,6 +921,10 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
                 now_ms: clock.now_ms(),
                 age_hours: hours,
                 observe,
+                batch_cap: pipeline.env_gc_batch_cap,
+                deadline_ms: pipeline.env_gc_verdict_deadline_ms,
+                delete_attempts: pipeline.env_gc_bootstrap_delete_attempts,
+                script: pipeline.task_env_gc_script.clone(),
             };
             let sessions = usecase.sessions.project(&b.project);
             let ctx = uwuwu_usecase::env_gc::EnvGcCtx {

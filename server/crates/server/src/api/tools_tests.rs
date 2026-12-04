@@ -2617,7 +2617,7 @@ async fn blob_put_over_limit_is_loud_through_dispatcher() {
     // границе, отказ юзкейса доходит агенту как текст ошибки (тестировщик
     // #1292 — диспетчерский слой поверх юзкейс-теста place()).
     let (tools, _memory) = hub();
-    let big = vec![b'a'; uwuwu_usecase::blob_max_bytes() + 1];
+    let big = vec![b'a'; crate::api::test_support::blob_limits().max_bytes + 1];
     let err = call(
         &tools,
         "blob_put",
@@ -3341,7 +3341,7 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
     let store = Arc::new(HttpBlobStore { fake });
     let (tools, _memory) = tool_hub(
         Arc::new(StubWiki),
-        Arc::new(uwuwu_usecase::BlobUseCase::ready(store)),
+        Arc::new(uwuwu_usecase::BlobUseCase::ready(store, crate::api::test_support::blob_limits())),
         Arc::new(StubCronState::default()),
     );
     let mcp = crate::api::mcp_router(Arc::new(McpState {
@@ -3486,9 +3486,10 @@ async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
     let fake = BlobHttpFake::start().await;
     let (tools, _memory) = tool_hub(
         Arc::new(StubWiki),
-        Arc::new(uwuwu_usecase::BlobUseCase::ready(Arc::new(HttpBlobStore {
-            fake,
-        }))),
+        Arc::new(uwuwu_usecase::BlobUseCase::ready(
+            Arc::new(HttpBlobStore { fake }),
+            crate::api::test_support::blob_limits(),
+        )),
         Arc::new(StubCronState::default()),
     );
     let mcp = crate::api::mcp_router(Arc::new(McpState {
@@ -4493,7 +4494,7 @@ async fn empty_blob_never_clears_the_task_body() {
     // кладём напрямую в носитель: ровно то, что остаётся после
     // промашной заливки пресайном (потерянный --data-binary).
     let store = Arc::new(crate::s3::MemoryBlobStore::default());
-    let blobs = Arc::new(uwuwu_usecase::BlobUseCase::ready(store.clone()));
+    let blobs = Arc::new(uwuwu_usecase::BlobUseCase::ready(store.clone(), crate::api::test_support::blob_limits()));
     let (tools, _memory) = tool_hub(
         Arc::new(StubWiki),
         blobs,
