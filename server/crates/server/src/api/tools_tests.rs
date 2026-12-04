@@ -2450,14 +2450,14 @@ async fn blob_put_returns_key_and_url_get_resigns_by_key() {
         .expect("key in the receipt");
     assert!(key.starts_with("blobs/uwuwu/1292/"), "{put}");
     assert!(key.ends_with("скрин от МПНЧ.png"), "имя сохранено: {put}");
-    assert!(put.contains("URL (TTL 7 days): memory://"), "{put}");
+    assert!(put.contains("URL (TTL 604800 s): memory://"), "{put}");
     assert!(put.contains("image/png"), "{put}");
 
     let get = call(&tools, "blob_get", json!({ "key": key }))
         .await
         .expect("get ok");
     assert!(
-        get.contains(&format!("URL (TTL 7 days): memory://{key}")),
+        get.contains(&format!("URL (TTL 604800 s): memory://{key}")),
         "{get}"
     );
     assert!(
@@ -2483,7 +2483,7 @@ async fn blob_put_presign_mode_returns_both_urls_without_bytes() {
     assert!(key.starts_with("blobs/uwuwu/1537/"), "{put}");
     assert!(put.contains("PUT URL (TTL 300 s"), "{put}");
     assert!(put.contains("memory-put://"), "{put}");
-    assert!(put.contains("URL (TTL 7 days): memory://"), "{put}");
+    assert!(put.contains("URL (TTL 604800 s): memory://"), "{put}");
     assert!(put.contains("image/png"), "{put}");
 
     let get = call(&tools, "blob_get", json!({ "key": key }))
@@ -3376,7 +3376,7 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
         .to_string();
     let get_url = receipt
         .lines()
-        .find(|l| l.starts_with("URL (TTL 7 days): "))
+        .find(|l| l.starts_with("URL (TTL 604800 s): "))
         .expect("GET URL в квитанции")
         .rsplit(": ")
         .next()
@@ -4324,7 +4324,7 @@ async fn blob_put_null_data_base64_reserves_over_wire_and_wrong_type_refuses() {
         .unwrap_or_default();
     assert!(receipt.starts_with("key: blobs/uwuwu/1537/"), "{receipt}");
     assert!(receipt.contains("PUT URL (TTL 300 s"), "{receipt}");
-    assert!(receipt.contains("URL (TTL 7 days): memory://"), "{receipt}");
+    assert!(receipt.contains("URL (TTL 604800 s): memory://"), "{receipt}");
 
     let (_, wrong) = call_tool_wire(
         &mcp,

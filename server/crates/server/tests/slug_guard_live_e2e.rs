@@ -1090,7 +1090,7 @@ async fn run_doc_delete_scenario(dir: std::path::PathBuf, rig: RigGithub) {
     assert!(!err, "blob_get: {blob_answer}");
     let url = blob_answer
         .lines()
-        .find_map(|line| line.strip_prefix("URL (TTL 7 days): "))
+        .find_map(|line| line.strip_prefix("URL (TTL 604800 s): "))
         .expect("presigned GET в ответе blob_get");
     let restored = http
         .get(url)
