@@ -741,8 +741,8 @@ impl TaskWriter for TaskWriteUseCase {
                  content (only fm/task_get-header wrapping or a comments tail from a copied \
                  card, stripped on the boundary); \
                  task_body REPLACES the whole carrier body (write, not read; current body: \
-                 {} bytes). Read the body via task_get; to clear deliberately pass \
-                 body: \"\"",
+                 {} bytes). Read the body via task_get; for a large body pass `body_blob` \
+                 with a blob key; to clear deliberately pass body: \"\"",
                 current.body.len()
             )));
         }

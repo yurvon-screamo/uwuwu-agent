@@ -1,6 +1,7 @@
 //! Реестр MCP-инструментов: дескрипторы + диспетчер. Тонкие обёртки
 //! юзкейсов (views) — никакой бизнес-логики в presentation.
 
+use super::text_input::{resolve_text, text_source_error};
 use base64::Engine as _;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -267,10 +268,21 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_comment",
-            "Comment on a task (question/report to the owner; wakes agents)",
+            "Comment on a task (question/report to the owner; wakes agents). Short text — \
+             inline via text. Large text (a report of tens of KB) — via text_blob: upload the \
+             file to the blob channel with blob_put (omit data_base64 for the presigned PUT, \
+             then send the bytes from the shell with curl -X PUT -H 'Content-Type: <receipt \
+             content-type>' --data-binary @file '<put_url>') and pass the receipt key; the \
+             server reads the object as UTF-8 and posts it verbatim — no JSON/JS escaping \
+             in the agent session. Exactly one of text/text_blob: both or neither is refused. \
+             A missing object, non-UTF-8 bytes, an empty/whitespace-only object or an oversized \
+             object is refused without posting",
             object(json!({
                 "number": integer("task number"),
-                "text": string("comment text"),
+                "text": string("comment text (inline; for large reports use text_blob)"),
+                "text_blob": string("blob key holding the comment text as UTF-8 bytes \
+                                     (uploaded via blob_put; the server reads it — no manual \
+                                     escaping)"),
                 "reply_to": string("quote anchor for thread reply (optional)")
             }))
         ),
@@ -385,8 +397,13 @@ pub fn tool_descriptors() -> Value {
             "task_body",
             "Full replacement of the task body (fm is not written into the body — fields are \
              native; a copied task_get header and comments tail are stripped on write; edit \
-             large bodies sectionally via task_body_section). Write, not read: without the \
-             body parameter — loud refusal; explicit empty string clears the body",
+             large bodies sectionally via task_body_section). Write, not read: without body \
+             or body_blob — loud refusal; explicit empty string clears the body. For a large \
+             body, body_blob names a blob_put object with the UTF-8 markdown: the server reads \
+             it, so the agent never escapes a large literal (same channel as task_comment's \
+             text_blob). Exactly one of body/body_blob: both are refused. An empty or \
+             whitespace-only blob object is refused — it must never clear the body (only an \
+             explicit body: \"\" clears deliberately)",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -394,7 +411,9 @@ pub fn tool_descriptors() -> Value {
                               comments tail are stripped on write; ABSENT parameter is a loud \
                               refusal (read via task_get); empty or whitespace-only string — \
                               clear deliberately; fm/task_get-header-only input or a comments \
-                              tail without body is refused (no effective content)")
+                              tail without body is refused (no effective content)"),
+                "body_blob": string("blob key holding the full body as UTF-8 bytes (uploaded \
+                                    via blob_put; the server reads it — no manual escaping)")
             }))
         ),
         tool(
@@ -990,13 +1009,16 @@ impl ToolHub {
 
     async fn task_comment(&self, args: &Value) -> Result<Value, String> {
         let number = need_number(args)?;
-        let text = arg_str(args, "text");
+        let text = resolve_text(&self.blobs, args, "text", "text_blob")
+            .await?
+            .ok_or_else(|| text_source_error("text", "text_blob"))?;
         let reply = str_arg(args, "reply_to");
+        let size = text.len();
         self.writer
             .comment(number, &text, reply.as_deref())
             .await
             .map_err(|e| e.to_string())?;
-        ok_text(format!("comment posted to #{number}"))
+        ok_text(format!("comment posted to #{number} ({size} bytes)"))
     }
 
     async fn task_close(&self, args: &Value) -> Result<Value, String> {
@@ -1066,10 +1088,10 @@ impl ToolHub {
         let number = need_number(args)?;
         // «параметр отсутствует» ≠ «явно пустая строка» (#1572): Option-разбор
         // на границе; отказ с длиной носителя и рецептом строит юзкейс
-        let body = args.get("body").and_then(|v| v.as_str());
+        let body = resolve_text(&self.blobs, args, "body", "body_blob").await?;
         let receipt = self
             .writer
-            .set_body(project, number, body)
+            .set_body(project, number, body.as_deref())
             .await
             .map_err(|e| e.to_string())?;
         // явная очистка названа актом (ревью #1572 Low): секционный путь
