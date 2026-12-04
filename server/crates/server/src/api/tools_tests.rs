@@ -497,6 +497,50 @@ async fn task_create_defaults_to_analys() {
 }
 
 #[tokio::test]
+async fn task_create_draft_lands_outside_pipeline() {
+    let (tools, memory) = hub();
+    let n = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "черновик агента", "draft": true }),
+    )
+    .await
+    .expect("draft create ок");
+    let number: u64 = n
+        .trim()
+        .split('#')
+        .nth(1)
+        .and_then(|s| s.split(' ').next())
+        .and_then(|s| s.parse().ok())
+        .expect("номер в ответе");
+    assert!(n.contains("(Draft)"), "draft create: {n}");
+    let rows = memory.read_board("Задачи uwuwu").await.unwrap();
+    let row = rows.iter().find(|t| t.number() == number).unwrap();
+    assert_eq!(row.status(), uwuwu_domain::Status::Draft);
+}
+
+#[tokio::test]
+async fn task_create_draft_mutually_exclusive_with_direct_and_fact_track() {
+    let (tools, _) = hub();
+    for (title, extra) in [
+        ("draft+direct", json!({ "direct": true })),
+        ("draft+fact_track", json!({ "fact_track": true })),
+    ] {
+        let mut args = json!({ "project": "uwuwu", "title": title, "draft": true });
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let err = call(&tools, "task_create", args)
+            .await
+            .expect_err("смешанный класс create отклонён");
+        assert!(
+            err.contains("draft"),
+            "отказ называет conflicting flag: {err}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn analysis_pipeline_edges_on_mcp_surface() {
     let (tools, _memory) = hub();
     let n = call(
@@ -618,8 +662,8 @@ async fn analys_exit_gate_on_mcp_surface() {
 
 #[tokio::test]
 async fn fast_track_from_draft_and_todo() {
-    // Draft (черновик владельца) → In Progress напрямую (создание через сид:
-    // Draft — владелец в UI, MCP-ребро тоже должно работать)
+    // Draft → In Progress напрямую по слову владельца (#1922: черновик
+    // не поднимается агентом без owner_answer; ребро для владельца живо)
     let memory = Arc::new(MemoryHub::with_seed(Some((1, uwuwu_domain::Status::Draft))));
     let board: Arc<dyn uwuwu_usecase::TaskBoardRepo> = memory.clone();
     let fields: Arc<dyn uwuwu_usecase::IssueFieldStore> = memory.clone();
@@ -678,10 +722,10 @@ async fn fast_track_from_draft_and_todo() {
     call(
         &tools,
         "task_edit",
-        json!({ "project": "uwuwu", "number": 1, "status": "In Progress" }),
+        json!({ "project": "uwuwu", "number": 1, "status": "In Progress", "owner_answer": "владелец: в работу" }),
     )
     .await
-    .expect("fast-track Draft → In Progress");
+    .expect("fast-track Draft → In Progress по слову владельца");
     // Todo → In Progress (ребро существовало и до реформы)
     memory
         .set_status("Задачи uwuwu", 1, uwuwu_domain::Status::Todo)
@@ -747,6 +791,71 @@ fn descriptors_expose_fact_track_create_only() {
     assert!(
         edit.get("fact_track").is_none(),
         "edit не рекламит fact_track (create-only): {edit:?}"
+    );
+}
+
+/// #1922: draft — create-only флаг: create рекламит ключ,
+/// task_edit — нет (подъём драфта идёт через owner_answer).
+#[test]
+fn descriptors_expose_draft_create_only() {
+    let list = tool_descriptors();
+    let find = |name: &str| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"].as_str() == Some(name))
+            .unwrap_or_else(|| panic!("{name} на поверхности"))["inputSchema"]["properties"]
+            .clone()
+    };
+    let create = find("task_create");
+    assert!(
+        create.get("draft").is_some(),
+        "create рекламит draft: {create:?}"
+    );
+    let edit = find("task_edit");
+    assert!(
+        edit.get("draft").is_none(),
+        "edit не рекламит draft (create-only): {edit:?}"
+    );
+    assert!(
+        edit.get("owner_answer").is_some(),
+        "подъём драфта требует owner_answer на edit: {edit:?}"
+    );
+}
+
+#[tokio::test]
+async fn draft_promotion_requires_owner_word_on_mcp_surface() {
+    let memory = Arc::new(MemoryHub::with_seed(Some((1, uwuwu_domain::Status::Draft))));
+    let board: Arc<dyn uwuwu_usecase::TaskBoardRepo> = memory.clone();
+    let (tools, _) = tool_hub_on_board(
+        Arc::new(StubWiki),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+        board,
+        memory.clone(),
+    );
+    let err = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": 1, "status": "Analys" }),
+    )
+    .await
+    .expect_err("без слова владельца подъём закрыт");
+    assert!(
+        err.contains("owner_answer"),
+        "отказ называет слово владельца: {err}"
+    );
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": 1, "status": "Analys", "owner_answer": "владелец: в работу" }),
+    )
+    .await
+    .expect("подъём по слову владельца");
+    let rows = memory.read_board("Задачи uwuwu").await.unwrap();
+    assert_eq!(
+        rows.iter().find(|t| t.number() == 1).unwrap().status(),
+        uwuwu_domain::Status::Analys
     );
 }
 

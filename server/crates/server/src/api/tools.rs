@@ -226,7 +226,7 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_create",
-            "Create a task on the project board (Analys; title unique; direct — straight to In Progress; an owner order «here and now»/«сделай сейчас» is a direct task — set direct, unsure → ask before create: a direct order born without the flag silently runs the full pipeline)",
+            "Create a task on the project board (Analys by default; draft — a Draft row outside the pipeline until the owner promotes it; title unique; direct — straight to In Progress; an owner order «here and now»/«сделай сейчас» is a direct task — set direct, unsure → ask before create: a direct order born without the flag silently runs the full pipeline)",
             object(json!({
                 "title": string("title (unique on the board)"),
                 "project": string("project; default uwuwu"),
@@ -236,7 +236,8 @@ pub fn tool_descriptors() -> Value {
                 "complexity": string("regular|high|low; default regular; shifts the model tier by 0/+1/-1"),
                 "automerge": json!({"type":"boolean","description":"automerge: merge the PR on entering Review, the row stays in Review; default true (direct — false)"}),
                 "direct": json!({"type":"boolean","description":"direct task (#1357): row goes straight to In Progress, the agent finalizes to Review itself bypassing factory stages. Set true when the owner's order is «here and now»/«сделай сейчас» — execution outside the full pipeline; unsure whether the order is direct → ask the owner BEFORE create: with the default false a direct order silently lands in Analys and runs the full pipeline. Only on the owner's direct order — verbatim quote of the order in the body; default false"}),
-                "fact_track": json!({"type":"boolean","description":"fact_track task (#1631): shortened pipe without Design and Testing — only In Progress → Result review → Review. Create-only, immutable, mutually exclusive with direct; default false"})
+                "fact_track": json!({"type":"boolean","description":"fact_track task (#1631): shortened pipe without Design and Testing — only In Progress → Result review → Review. Create-only, immutable, mutually exclusive with direct; default false"}),
+                "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys/Todo/In Progress with owner_answer on task_edit. Mutually exclusive with direct and fact_track; default false"})
             }))
         ),
         tool(
@@ -253,7 +254,7 @@ pub fn tool_descriptors() -> Value {
                 "title": string("new title"),
                 "type": string(&(type_enum_list() + "; empty — leave untouched")),
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
-                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage (fix the reply in the body/thread first). Ignored with a note when the row is not in Needs attention"),
+                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body/thread first. Ignored with a note when no owner word is needed"),
                 "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; approve resets the round streak, request_changes and verdict-less transitions count into the round cap")
             }))
         ),
@@ -851,6 +852,10 @@ impl ToolHub {
             .get("fact_track")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        // draft-класс (#1922): агентский черновик вне пайплайна; подъём —
+        // только по слову владельца (owner_answer на task_edit). Взаимоисключён
+        // с direct/fact_track — отказ ниже, в юзкейсе.
+        let draft = args.get("draft").and_then(|v| v.as_bool()).unwrap_or(false);
         // direct-строке дефолт off (план #1357, развилка 5): мерж только по
         // явному мандату владельца (automerge: true в create-вызове), не по
         // умолчанию конвейера. Не-boolean значение (null не считается —
@@ -876,13 +881,16 @@ impl ToolHub {
             automerge,
             direct,
             fact_track,
+            draft,
         };
         let n = self
             .writer
             .create(project, spec)
             .await
             .map_err(|e| e.to_string())?;
-        ok_text(if direct {
+        ok_text(if draft {
+            format!("draft task #{n} created (Draft) on the {project} board — outside the pipeline until the owner promotes it")
+        } else if direct {
             format!("direct task #{n} created (In Progress) on the {project} board")
         } else if fact_track {
             format!("fact_track task #{n} created (Analys) on the {project} board")
