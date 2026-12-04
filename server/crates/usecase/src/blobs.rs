@@ -149,7 +149,10 @@ impl BlobUseCase {
 
     /// Приём текста из blob-канала: ключ → байты → UTF-8. Байты грузятся
     /// сервером, а не через контекст агента; лимит и гард ключа — те же,
-    /// что у put-пути. Отказ громкий: неверный ключ, нет объекта, не UTF-8.
+    /// что у put-пути. Отказ громкий: неверный ключ, нет объекта, не UTF-8,
+    /// пустой объект. Последнее критично для task_body: пустая строка там
+    /// означает «явно очистить тело», а пустой файл или потерянный
+    /// --data-binary — это промах, а не намерение (#1915, High-ревью).
     pub async fn read_text(&self, key: &str) -> UsecaseResult<String> {
         let store = self.store()?;
         let key = BlobKey::parse_read(key).ok_or_else(|| {
@@ -164,9 +167,17 @@ impl BlobUseCase {
                 max_bytes
             )));
         }
-        String::from_utf8(bytes).map_err(|e| {
+        let text = String::from_utf8(bytes).map_err(|e| {
             UsecaseError::Blob(format!("text blob {} is not UTF-8: {e}", key.as_str()))
-        })
+        })?;
+        if text.trim().is_empty() {
+            return Err(UsecaseError::Blob(format!(
+                "text blob {} is empty or whitespace-only — refusing: an empty blob must not \
+                 clear a task body (to clear deliberately use task_body with body: \"\")",
+                key.as_str()
+            )));
+        }
+        Ok(text)
     }
 }
 

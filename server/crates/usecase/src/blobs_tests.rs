@@ -299,6 +299,46 @@ async fn read_text_refuses_non_utf8_invalid_key_and_missing_object() {
 }
 
 #[tokio::test]
+async fn read_text_refuses_empty_and_whitespace_objects() {
+    let (case, store) = case_with_store();
+    // Дедуп-ключ place() высчитывает по байтам; пустые объекты сюда
+    // кладём напрямую — ровно то, что остаётся после промашной заливки.
+    let empty_key = "blobs/uwuwu/1292/aaaaaaaa-empty.md";
+    let blank_key = "blobs/uwuwu/1292/bbbbbbbb-blank.md";
+    {
+        let mut puts = store.puts.lock().expect("lock");
+        puts.push((empty_key.to_string(), Vec::new()));
+        puts.push((blank_key.to_string(), b" \n\t ".to_vec()));
+    }
+    for key in [empty_key, blank_key] {
+        let err = case
+            .read_text(key)
+            .await
+            .expect_err("пустой объект — отказ, а не пустое тело");
+        assert!(matches!(err, UsecaseError::Blob(_)), "{key}: {err}");
+        assert!(err.to_string().contains("empty"), "{key}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn read_text_refuses_an_object_over_the_blob_limit() {
+    let (case, store) = case_with_store();
+    // place() лимит проверяет на записи; читающий путь обязан держать
+    // тот же потолок — объект мог быть залит пресайном вне сервера.
+    let key = "blobs/uwuwu/1292/cccccccc-huge.md";
+    store
+        .puts
+        .lock()
+        .expect("lock")
+        .push((key.to_string(), vec![b'x'; blob_max_bytes() + 1]));
+    let err = case
+        .read_text(key)
+        .await
+        .expect_err("сверх лимита — громкий отказ");
+    assert!(matches!(err, UsecaseError::BlobTooBig(_)), "{err}");
+}
+
+#[tokio::test]
 async fn read_text_without_config_is_a_loud_refusal() {
     let case = BlobUseCase::missing(vec!["UWUWU_S3_ENDPOINT".to_string()]);
     let err = case

@@ -21,6 +21,15 @@ fn put_sign_ttl_secs() -> u64 {
     uwuwu_usecase::runtime_cfg::blob::put_sign_ttl_secs()
 }
 
+/// Серверное чтение blob — новый сетевой вызов прямо на пути MCP-запроса.
+/// Свой бюджет, отдельный от подписи PUT и от github-клиента (#1502):
+/// молчащий эндпоинт не должен подвешивать вызов без предела (#1915).
+pub(crate) const BLOB_GET_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Срок подписи серверного GET: не зависит от `[blob] put_sign_ttl_secs`,
+/// который настраивают под медленные аплоады (#1915, Low-ревью).
+pub(crate) const BLOB_GET_SIGN_TTL: Duration = Duration::from_secs(60);
+
 /// Имена env blob-канала: единый перечень для сборки в main и перечня
 /// недостающих в громком отказе (`BlobNotConfigured`).
 pub const S3_ENV_NAMES: [&str; 5] = [
@@ -48,6 +57,9 @@ pub struct TigrisBlobStore {
     bucket: Bucket,
     credentials: Credentials,
     client: reqwest::Client,
+    /// Чтение стоит на пути MCP-запроса — отдельный клиент с бюджетом,
+    /// чтобы медленная заливка put не диктовала таймаут чтения.
+    get_client: reqwest::Client,
 }
 
 impl TigrisBlobStore {
@@ -70,6 +82,10 @@ impl TigrisBlobStore {
             bucket,
             credentials: Credentials::new(config.access_key, config.secret),
             client: reqwest::Client::new(),
+            get_client: reqwest::Client::builder()
+                .timeout(BLOB_GET_TIMEOUT)
+                .build()
+                .map_err(|e| format!("UWUWU_S3_ENDPOINT: HTTP client: {e}"))?,
         })
     }
 }
@@ -97,25 +113,19 @@ impl BlobStore for TigrisBlobStore {
     }
 
     async fn get(&self, key: &BlobKey) -> UsecaseResult<Vec<u8>> {
-        // Серверное чтение той же подписью, что и put: короткий TTL —
-        // подпись тратится сразу, в подлинниках/кэшах не живёт.
         let url = self
             .bucket
             .get_object(Some(&self.credentials), key.as_str())
-            .sign(Duration::from_secs(put_sign_ttl_secs()));
+            .sign(BLOB_GET_SIGN_TTL);
         let response = self
-            .client
+            .get_client
             .get(url)
             .send()
             .await
-            .map_err(|e| UsecaseError::Blob(format!("get {}: {e}", key.as_str())))?;
-        let bytes = response
-            .error_for_status()
             .map_err(|e| UsecaseError::Blob(format!("get {}: {e}", key.as_str())))?
-            .bytes()
-            .await
+            .error_for_status()
             .map_err(|e| UsecaseError::Blob(format!("get {}: {e}", key.as_str())))?;
-        Ok(bytes.to_vec())
+        read_bounded(response, uwuwu_usecase::blob_max_bytes(), key.as_str()).await
     }
 
     fn presign_get_url(&self, key: &BlobKey) -> String {
@@ -152,6 +162,43 @@ impl MemoryBlobStore {
         self.files.lock().expect("blobs lock").clone()
     }
 }
+
+/// Потоковое чтение с потолком до буферизации: пресайн-заливка размером
+/// не ограничена, поэтому объём проверяется по объявленной длине и по
+/// каждому чанку — память не растёт до размера чужого объекта. Одна
+/// копия: чанки сразу складываются в возвращаемый буфер.
+async fn read_bounded(
+    mut response: reqwest::Response,
+    max: usize,
+    key: &str,
+) -> UsecaseResult<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|declared| declared as usize > max)
+    {
+        return Err(UsecaseError::BlobTooBig(format!(
+            "get {key}: declared length over the {max} limit ([blob] max_bytes)"
+        )));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| UsecaseError::Blob(format!("get {key}: {e}")))?
+    {
+        if bytes.len() + chunk.len() > max {
+            return Err(UsecaseError::BlobTooBig(format!(
+                "get {key}: object over the {max} limit ([blob] max_bytes)"
+            )));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+#[path = "s3_get_tests.rs"]
+mod s3_get_tests;
 
 #[cfg(test)]
 #[async_trait]
@@ -368,6 +415,15 @@ mod tests {
             assert_eq!(bytes.as_slice(), b"\x89PNG-it", "байты дошли до носителя");
             assert_eq!(ctype, "image/png", "content-type дошёл до носителя");
         }
+
+        // Новый серверный путь чтения (#1915): тот же TigrisBlobStore,
+        // настоящий reqwest-транспорт, подпись SigV4 проверена фейком S3.
+        let read = store.get(&key).await.expect("get через SigV4-транспорт");
+        assert_eq!(
+            read.as_slice(),
+            b"\x89PNG-it",
+            "серверное чтение вернуло байты"
+        );
 
         let url = store.presign_get_url(&key);
         let fetched = reqwest::get(&url)
