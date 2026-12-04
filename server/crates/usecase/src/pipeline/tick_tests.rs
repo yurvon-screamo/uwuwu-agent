@@ -5129,15 +5129,16 @@ async fn wakeup_delivery_occupies_cup_slot() {
 
 #[tokio::test]
 async fn glm_medium_spawn_defers_in_peak_1824() {
-    // #1824: dev — flash = zai-coding-plan; medium-спавн в пике откладывается
-    // (бывший opencode-go-тест потерял предмет: dev больше не на opencode-go).
+    // #1824: peak-гейт держит medium-спавн этапа на GLM. После #1919 flash
+    // (developer) ушёл на opencode-go — тест использует явную glm-карту.
     let state = Arc::new(MemState(Mutex::default()));
-    let (u, _, _, _) = fixture_usecase(
+    let (u, _, _, _) = fixture_usecase_with_models(
         vec![medium_design(900)],
         Vec::new(),
         state,
         Arc::new(PeakClock),
         FakeSessions::new(),
+        glm_models(),
     );
     let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.deferred_peak, 1, "GLM-этап откладывается окном");
