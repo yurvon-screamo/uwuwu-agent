@@ -71,7 +71,10 @@ fn complexity_shift_moves_alias_before_raw_model_selection() {
 fn alias_level_stays_available_at_runtime() {
     let models = models_fixture();
     assert_eq!(models.alias_for_agent(Agent::Tester), ModelAlias::Flash);
-    assert_eq!(models.alias_for_agent(Agent::PlanReviewer), ModelAlias::Smart);
+    assert_eq!(
+        models.alias_for_agent(Agent::PlanReviewer),
+        ModelAlias::Smart
+    );
     assert_eq!(models.alias_for_agent(Agent::Analyst), ModelAlias::Common);
     assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Common));
     assert_eq!(
@@ -172,14 +175,22 @@ fn peak_gate_applies_only_to_target_provider() {
             end_min: 1439,
         },
     };
-    assert_eq!(peak_policy_for_model(policy, &target, provider).peak.enabled, policy.peak.enabled);
+    assert_eq!(
+        peak_policy_for_model(policy, &target, provider)
+            .peak
+            .enabled,
+        policy.peak.enabled
+    );
     assert!(!peak_policy_for_model(policy, &other, provider).peak.enabled);
     let window = PeakWindow {
         enabled: true,
         start_min: 0,
         end_min: 1439,
     };
-    assert!(window.holds(uwuwu_domain::UtcMinute { minute_of_day: 0, weekday: 1 }));
+    assert!(window.holds(uwuwu_domain::UtcMinute {
+        minute_of_day: 0,
+        weekday: 1
+    }));
 }
 
 #[test]

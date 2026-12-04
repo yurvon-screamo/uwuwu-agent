@@ -4,8 +4,8 @@
 //! квитанция полного task_body. Мок-hub — в памяти, без GitHub.
 
 use super::test_support::{
-    blob_usecase, blob_usecase_missing, fm_hash, models_fixture, receipt_number, tool_hub, tool_hub_on_board,
-    StubCronState, StubSessions, StubState, StubWiki,
+    blob_usecase, blob_usecase_missing, fm_hash, models_fixture, receipt_number, tool_hub,
+    tool_hub_on_board, StubCronState, StubSessions, StubState, StubWiki,
 };
 use super::tools::{tool_descriptors, ToolHub};
 use crate::clock::SystemClock;
@@ -1542,7 +1542,7 @@ async fn task_get_declares_body_bytes_and_comments_window_on_overflow() {
         .await
         .expect("get");
     // Граница хвоста — [api] card_comments, не литерал (uwuwu#1726).
-    let window = uwuwu_usecase::runtime_cfg::api::card_comments();
+    let window = uwuwu_usecase::runtime_values::card_comments();
 
     // Потребительская сверка (аналог TextEncoder в Code Mode): заявленное
     // body_bytes == байтам UTF-8 среза тела между fm-блоком и заголовком
@@ -1596,7 +1596,7 @@ async fn task_get_comments_window_full_when_within_limit() {
 /// остаются за границей.
 #[tokio::test]
 async fn task_get_comments_tail_carries_latest_window_in_chronological_order() {
-    let window = uwuwu_usecase::runtime_cfg::api::card_comments();
+    let window = uwuwu_usecase::runtime_values::card_comments();
     let total = window + 2;
     let (tools, _memory) = hub();
     let (number, _) = create_task(&tools, "t: хвост latest", "## П\n\nx.\n").await;
@@ -3341,7 +3341,10 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
     let store = Arc::new(HttpBlobStore { fake });
     let (tools, _memory) = tool_hub(
         Arc::new(StubWiki),
-        Arc::new(uwuwu_usecase::BlobUseCase::ready(store, crate::api::test_support::blob_limits())),
+        Arc::new(uwuwu_usecase::BlobUseCase::ready(
+            store,
+            crate::api::test_support::blob_limits(),
+        )),
         Arc::new(StubCronState::default()),
     );
     let mcp = crate::api::mcp_router(Arc::new(McpState {
@@ -4494,7 +4497,10 @@ async fn empty_blob_never_clears_the_task_body() {
     // кладём напрямую в носитель: ровно то, что остаётся после
     // промашной заливки пресайном (потерянный --data-binary).
     let store = Arc::new(crate::s3::MemoryBlobStore::default());
-    let blobs = Arc::new(uwuwu_usecase::BlobUseCase::ready(store.clone(), crate::api::test_support::blob_limits()));
+    let blobs = Arc::new(uwuwu_usecase::BlobUseCase::ready(
+        store.clone(),
+        crate::api::test_support::blob_limits(),
+    ));
     let (tools, _memory) = tool_hub(
         Arc::new(StubWiki),
         blobs,

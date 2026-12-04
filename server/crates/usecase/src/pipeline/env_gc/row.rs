@@ -213,11 +213,7 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
     let command = batch_command(ctx.script, targets);
     let started = Instant::now();
     let output = match sessions
-        .run_shell(
-            bootstrap,
-            &command,
-            ctx.deadline_ms,
-        )
+        .run_shell(bootstrap, &command, ctx.deadline_ms)
         .await
     {
         Ok(output) => {

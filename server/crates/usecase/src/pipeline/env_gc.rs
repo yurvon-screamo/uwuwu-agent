@@ -295,7 +295,13 @@ pub async fn sweep_envs(ctx: &EnvGcCtx<'_>, policy: EnvGcPolicy) -> UsecaseResul
     // утечку при занятой сессии — класс протухших «env-gc …» в листинге).
     // Без шелла в сессии LLM-ход не стартует — гашение штатное.
     if let Some(bootstrap) = &bootstrap {
-        delete_bootstrap(ctx.sessions, bootstrap, ctx.board_name, policy.delete_attempts).await;
+        delete_bootstrap(
+            ctx.sessions,
+            bootstrap,
+            ctx.board_name,
+            policy.delete_attempts,
+        )
+        .await;
     }
     tracing::info!(
         event = "env.gc.completed",

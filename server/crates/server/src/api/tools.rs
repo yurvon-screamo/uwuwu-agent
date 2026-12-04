@@ -36,7 +36,7 @@ pub struct ToolHub {
 
 /// Дефолтный проект для инструментов без явного project — `[api] default_project` config.toml.
 pub fn default_project() -> String {
-    uwuwu_usecase::runtime_cfg::api::default_project()
+    uwuwu_usecase::runtime_values::default_project()
 }
 
 /// Мутационные тулы: имена — семантический факт «тул мутирует носитель»

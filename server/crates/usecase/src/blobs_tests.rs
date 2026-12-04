@@ -208,10 +208,13 @@ async fn over_limit_file_is_a_loud_rejection() {
 
 #[tokio::test]
 async fn unconfigured_channel_names_missing_env_vars() {
-    let case = BlobUseCase::missing(vec![
-        "UWUWU_S3_ENDPOINT".to_string(),
-        "UWUWU_S3_SECRET".to_string(),
-    ], limits());
+    let case = BlobUseCase::missing(
+        vec![
+            "UWUWU_S3_ENDPOINT".to_string(),
+            "UWUWU_S3_SECRET".to_string(),
+        ],
+        limits(),
+    );
     let err = case
         .place(&place("a.png"), b"x")
         .await

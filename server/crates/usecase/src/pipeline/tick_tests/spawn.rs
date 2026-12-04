@@ -116,7 +116,11 @@ async fn dev_spawn_pins_the_developer_agent() {
         }),
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::new(aliases, assignments, "zai-coding-plan".to_string())),
+        models: Arc::new(crate::spawn_models::SpawnModels::new(
+            aliases,
+            assignments,
+            "zai-coding-plan".to_string(),
+        )),
         boot_ms: 0,
         quota: None,
     };

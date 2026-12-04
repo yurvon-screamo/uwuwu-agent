@@ -5,7 +5,6 @@
 //! held-ран краснеет. Отказ-семантика reachable (#1450) здесь не пинится
 //! — её закрывают router/crons/tick-тесты #1450.
 
-use crate::spawn_models::models_fixture;
 use crate::pipeline::tick_tests::FixedClock;
 use crate::pipeline::tick_tests::{board_with_rows, empty_tick_state, gateway_with_busy_sessions};
 use crate::pipeline::{
@@ -14,6 +13,7 @@ use crate::pipeline::{
 };
 use crate::ports::Clock;
 use crate::router::SessionRouter;
+use crate::spawn_models::models_fixture;
 use std::sync::Arc;
 use uwuwu_domain::{PeakWindow, Status, Task, UtcMinute};
 

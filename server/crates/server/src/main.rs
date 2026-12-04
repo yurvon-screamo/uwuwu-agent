@@ -144,7 +144,7 @@ fn build_sessions(
     let spawn_cap: usize = std::env::var("UWUWU_SPAWNS_MAX_PER_HOUR")
         .ok()
         .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(uwuwu_usecase::runtime_cfg::pipeline::spawns_max_per_hour());
+        .unwrap_or(uwuwu_usecase::runtime_values::spawns_max_per_hour());
     let shared_budget = Arc::new(std::sync::Mutex::new(uwuwu_domain::SpawnBudget::new(
         spawn_cap,
     )));
@@ -695,19 +695,19 @@ async fn run(
         // через raw-гейтвей дефолтного исполнителя (вне спавн-бюджета/CUP;
         // маршрутизация ботов по executor — вне скоупа #1203)
         let bot_sessions: Arc<dyn uwuwu_usecase::AgentSessionGateway> = raw_default.clone();
-        let mut bot_supervisor = bots::BotSupervisor::new(
-            wiki.clone(),
-            bot_sessions,
-            state.clone(),
-            asset_store.clone(),
-            state.clone() as Arc<dyn uwuwu_usecase::TickStateStore>,
-            clock.clone(),
-            Arc::new(|token| {
+        let mut bot_supervisor = bots::BotSupervisor::new(bots::supervisor::BotSupervisorDeps {
+            wiki: wiki.clone(),
+            sessions: bot_sessions,
+            state: state.clone(),
+            assets: asset_store.clone(),
+            tick_state: state.clone() as Arc<dyn uwuwu_usecase::TickStateStore>,
+            clock: clock.clone(),
+            make_tg: Arc::new(|token| {
                 Arc::new(tg::TelegramClient::new(token.to_string()))
                     as Arc<dyn uwuwu_usecase::bots::TelegramGateway>
             }),
-            spawn_models.aliases().clone(),
-        );
+            model_aliases: spawn_models.aliases().clone(),
+        });
         // Политика построена выше (общая для ботов и аналитики, #1607).
         bot_supervisor.compact = compact_policy;
         // Алиасы fm ботов — та же карта [executor.model_aliases], что и у
@@ -836,7 +836,7 @@ async fn run(
                     match b.sync_index(search::semantic_sync_budget()).await {
                         Ok(_) => Ok(()),
                         Err(e) => {
-                            let until = now + uwuwu_usecase::runtime_cfg::search::backoff_ms();
+                            let until = now + uwuwu_usecase::runtime_values::backoff_ms();
                             *backoff.lock().expect("backoff lock") = until;
                             tracing::warn!(event = "semantic.backoff",
                                 until_ms = until, error = %e,
@@ -1019,7 +1019,7 @@ async fn serve(port: u16, app: axum::Router) {
 
 /// Сателлит тика: имя + замыкание-проход (мягкая изоляция отказов).
 fn sidecar_timeout() -> Duration {
-    Duration::from_millis(uwuwu_usecase::runtime_cfg::pipeline::sidecar_timeout_ms())
+    Duration::from_millis(uwuwu_usecase::runtime_values::sidecar_timeout_ms())
 }
 
 struct Sidecar {

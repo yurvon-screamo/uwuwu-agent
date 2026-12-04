@@ -37,9 +37,9 @@ impl GuardTiming {
     /// конструктор: `Default` скрывал бы зависимость от конфига.
     pub(crate) fn from_config() -> Self {
         Self {
-            backoff_base_ms: uwuwu_usecase::runtime_cfg::bots::guard_backoff_base_ms(),
-            backoff_cap_ms: uwuwu_usecase::runtime_cfg::bots::guard_backoff_cap_ms(),
-            healthy_ms: uwuwu_usecase::runtime_cfg::bots::guard_healthy_ms(),
+            backoff_base_ms: uwuwu_usecase::runtime_values::guard_backoff_base_ms(),
+            backoff_cap_ms: uwuwu_usecase::runtime_values::guard_backoff_cap_ms(),
+            healthy_ms: uwuwu_usecase::runtime_values::guard_healthy_ms(),
         }
     }
 }
@@ -106,17 +106,31 @@ pub struct BotSupervisor {
     running: Mutex<HashMap<String, Running>>,
 }
 
+/// Зависимости супервизора: именованная сборка вместо россыпи параметров
+/// (qlty function-parameters; #1798 добавил карту алиасов).
+pub struct BotSupervisorDeps {
+    pub wiki: Arc<dyn WikiRepo>,
+    pub sessions: Arc<dyn AgentSessionGateway>,
+    pub state: Arc<dyn BotStateStore>,
+    pub assets: Arc<dyn BotAssetStore>,
+    pub tick_state: Arc<dyn TickStateStore>,
+    pub clock: Arc<dyn Clock>,
+    pub make_tg: TgFactory,
+    pub model_aliases: ModelAliases,
+}
+
 impl BotSupervisor {
-    pub fn new(
-        wiki: Arc<dyn WikiRepo>,
-        sessions: Arc<dyn AgentSessionGateway>,
-        state: Arc<dyn BotStateStore>,
-        assets: Arc<dyn BotAssetStore>,
-        tick_state: Arc<dyn TickStateStore>,
-        clock: Arc<dyn Clock>,
-        make_tg: TgFactory,
-        model_aliases: ModelAliases,
-    ) -> Self {
+    pub fn new(deps: BotSupervisorDeps) -> Self {
+        let BotSupervisorDeps {
+            wiki,
+            sessions,
+            state,
+            assets,
+            tick_state,
+            clock,
+            make_tg,
+            model_aliases,
+        } = deps;
         Self {
             wiki,
             sessions,
@@ -128,8 +142,8 @@ impl BotSupervisor {
             token_of: Arc::new(|env| std::env::var(env).ok().filter(|v| !v.trim().is_empty())),
             // 3600с (владелец 16.11: «15 мало — делай час»): тяжёлые
             // методички/длинные генерации; полл 2с ловит ответ раньше
-            reply_cap_ms: uwuwu_usecase::runtime_cfg::bots::reply_cap_ms(),
-            reply_poll_ms: uwuwu_usecase::runtime_cfg::bots::reply_poll_ms(),
+            reply_cap_ms: uwuwu_usecase::runtime_values::reply_cap_ms(),
+            reply_poll_ms: uwuwu_usecase::runtime_values::reply_poll_ms(),
             // Оверрайд только для мок-стенда e2e (по лекалу UWUWU_TG_API):
             // прод-окно — минута по записи владельца 24.11 (#1596).
             debounce_ms: match std::env::var("UWUWU_BOT_DEBOUNCE_MS")
@@ -141,10 +155,10 @@ impl BotSupervisor {
                 Some(0) => {
                     tracing::warn!(event = "bot.debounce_env_zero",
                         "UWUWU_BOT_DEBOUNCE_MS=0 не применяется: используется [bots] bot_debounce_ms");
-                    uwuwu_usecase::runtime_cfg::bots::bot_debounce_ms()
+                    uwuwu_usecase::runtime_values::bot_debounce_ms()
                 }
                 Some(ms) => ms,
-                None => uwuwu_usecase::runtime_cfg::bots::bot_debounce_ms(),
+                None => uwuwu_usecase::runtime_values::bot_debounce_ms(),
             },
             guard: GuardTiming::from_config(),
             compact: None,

@@ -8,7 +8,7 @@ use super::*;
 fn blob_get_budgets_are_pinned() {
     assert!(
         !BLOB_GET_TIMEOUT.is_zero()
-            && BLOB_GET_TIMEOUT < Duration::from_secs(uwuwu_usecase::runtime_cfg::poll_sec()),
+            && BLOB_GET_TIMEOUT < Duration::from_secs(uwuwu_usecase::runtime_values::poll_sec()),
         "бюджет чтения {BLOB_GET_TIMEOUT:?}: ноль или больше тика — \
          висящий вызов глотает конвейер (#1502)"
     );

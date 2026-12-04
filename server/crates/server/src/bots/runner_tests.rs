@@ -900,19 +900,19 @@ fn supervisor(
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
     );
-    let mut sup = BotSupervisor::new(
+    let mut sup = BotSupervisor::new(crate::bots::supervisor::BotSupervisorDeps {
         wiki,
         sessions,
         state,
-        FakeAssets::new(),
-        Arc::new(MemTickState::default()),
+        assets: FakeAssets::new(),
+        tick_state: Arc::new(MemTickState::default()),
         clock,
-        Arc::new(move |_| {
+        make_tg: Arc::new(move |_| {
             let handle = tg.clone();
             Arc::new(TgHandle(handle)) as Arc<dyn TelegramGateway>
         }),
-        test_aliases(),
-    );
+        model_aliases: test_aliases(),
+    });
     sup.token_of = Arc::new(move |env| tokens.get(env).cloned());
     sup.reply_cap_ms = 300;
     sup.reply_poll_ms = 10;

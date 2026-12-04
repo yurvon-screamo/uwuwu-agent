@@ -89,12 +89,12 @@ const BOARD_ITEMS_QUERY: &str = r#"
 /// лимиту шлюза на случай замедления бэкенда GitHub (замер 23.11:
 /// 100 строк — 2–3 с, шлюз обрывал документ на 10 с).
 fn page_size() -> usize {
-    uwuwu_usecase::runtime_cfg::github::page_size()
+    uwuwu_usecase::runtime_values::page_size()
 }
 /// Потолок страниц на снимок — гард бесконечной пагинации. Вместе с
 /// page_size держит прежний потолок строк доски.
 fn max_pages() -> usize {
-    uwuwu_usecase::runtime_cfg::github::max_pages()
+    uwuwu_usecase::runtime_values::max_pages()
 }
 
 /// TTL-кеш значений по ключу (#1243): цена обращения к GitHub GraphQL
@@ -414,7 +414,7 @@ impl GitHubHub {
         // бюджетная наблюдаемость: remaining несёт каждая страница строк
         if let Some(rl) = self.last_rate_limit.read().expect("rl lock").as_ref() {
             let remaining = rl.0;
-            if remaining < uwuwu_usecase::runtime_cfg::github::gql_budget_low() {
+            if remaining < uwuwu_usecase::runtime_values::gql_budget_low() {
                 tracing::warn!(
                     event = "gql.budget_low",
                     remaining,
@@ -1798,7 +1798,7 @@ mod http_timeout_tests {
         let d = http_timeout();
         assert!(
             d > std::time::Duration::ZERO
-                && d < std::time::Duration::from_secs(uwuwu_usecase::runtime_cfg::poll_sec()),
+                && d < std::time::Duration::from_secs(uwuwu_usecase::runtime_values::poll_sec()),
             "github http_timeout = {d:?} вне коридора секунд 1..poll_sec (#1831)"
         );
     }

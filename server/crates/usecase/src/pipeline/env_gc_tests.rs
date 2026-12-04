@@ -9,13 +9,13 @@ use super::env_gc::{
 const TASK_ENV_GC_SCRIPT: &str = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh";
 const ENV_GC_BATCH_CAP: usize = 20;
 const ENV_GC_DEADLINE_MS: u64 = 900_000;
-use crate::spawn_models::models_fixture;
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::ports::{
     AgentSessionGateway, AssistantReply, CommentRef, IssueView, Liveness, SessionInfo, SessionSpec,
     TaskBoardRepo,
 };
 use crate::router::SessionRouter;
+use crate::spawn_models::models_fixture;
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -513,7 +513,7 @@ async fn mature_done_row_dispatches_sweep_and_is_swept() {
     );
     assert_eq!(
         *gw.last_budget_ms.lock().unwrap(),
-        crate::runtime_cfg::pipeline::env_gc_deadline_ms(),
+        ENV_GC_DEADLINE_MS,
         "юзкейс носит бюджет прохода в команде"
     );
     assert_eq!(out.swept, 1);

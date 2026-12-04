@@ -10,7 +10,6 @@
 //! `Methodology:` он не читает — чужой маркер ломает стенд, чужой
 //! указатель уводит сессию мимо стенда.
 
-use crate::spawn_models::models_fixture;
 use crate::error::UsecaseResult;
 use crate::naming;
 use crate::pipeline::actions::{spawn_prompt, STAGE_PROMPTS};
@@ -23,6 +22,7 @@ use crate::ports::{
     AgentSessionGateway, AssistantReply, Clock, Liveness, SessionInfo, SessionSpec, TickStateStore,
 };
 use crate::router::SessionRouter;
+use crate::spawn_models::models_fixture;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{Agent, Slot, Status, Task};

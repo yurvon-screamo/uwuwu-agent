@@ -50,7 +50,10 @@ mod tests {
     use uwuwu_usecase::BlobStore;
 
     fn blobs() -> BlobUseCase {
-        BlobUseCase::ready(Arc::new(MemoryBlobStore::default()), crate::api::test_support::blob_limits())
+        BlobUseCase::ready(
+            Arc::new(MemoryBlobStore::default()),
+            crate::api::test_support::blob_limits(),
+        )
     }
 
     #[tokio::test]

@@ -13,7 +13,6 @@ use super::degraded_list_support::{
     assert_degraded, dreamer_target, has_exact_field, is_exact_degraded, router, trap_events,
     RecordingGw,
 };
-use crate::spawn_models::models_fixture;
 use crate::pipeline::analyst::AnalystUseCase;
 use crate::pipeline::analyst_review::AnalystReviewUseCase;
 use crate::pipeline::cup_pins_tests::{analyst_boards, DreamerClock};
@@ -21,6 +20,7 @@ use crate::pipeline::dreamer::DreamerUseCase;
 use crate::pipeline::tick_tests::{board_with_rows, empty_tick_state, FixedClock};
 use crate::ports::{DreamerMark, TickStateStore};
 use crate::router::SessionRouter;
+use crate::spawn_models::models_fixture;
 use std::sync::Arc;
 use uwuwu_domain::{PeakWindow, Status, Task};
 

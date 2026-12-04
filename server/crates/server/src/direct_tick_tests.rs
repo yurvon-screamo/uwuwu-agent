@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use uwuwu_domain::{PeakWindow, Slot, SpawnPolicy, Status, UtcMinute};
 use uwuwu_usecase::{
-    BoardPlan, Clock, Mode, PrGateway, PrProbe, PrState, SessionRouter, TaskBoardRepo,
-    TickPlan, TickUseCase, UsecaseResult,
+    BoardPlan, Clock, Mode, PrGateway, PrProbe, PrState, SessionRouter, TaskBoardRepo, TickPlan,
+    TickUseCase, UsecaseResult,
 };
 
 use crate::api::test_support::{models_fixture, StubSessions, StubState};

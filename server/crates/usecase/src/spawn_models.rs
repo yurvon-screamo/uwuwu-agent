@@ -151,7 +151,12 @@ impl SpawnModels {
     pub fn for_agent(&self, agent: Agent) -> SpawnModel {
         self.get(naming::agent_name(agent))
             .cloned()
-            .unwrap_or_else(|| panic!("[executor.models].{}: нет назначения", naming::agent_name(agent)))
+            .unwrap_or_else(|| {
+                panic!(
+                    "[executor.models].{}: нет назначения",
+                    naming::agent_name(agent)
+                )
+            })
     }
 
     /// Модель bootstrap-сессий подготовки env (ключ "default").

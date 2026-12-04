@@ -239,7 +239,7 @@ impl OpencodeClient {
             http: reqwest::Client::builder()
                 .default_headers(headers)
                 .timeout(Duration::from_secs(
-                    uwuwu_usecase::runtime_cfg::bots::gate_http_timeout_secs(),
+                    uwuwu_usecase::runtime_values::gate_http_timeout_secs(),
                 ))
                 .build()
                 .expect("reqwest client"),
@@ -607,8 +607,8 @@ impl AgentSessionGateway for OpencodeClient {
         // source и env-гарда: churn спавнов кладёт новые сессии наверх.
         // uwuwu#1726: лимиты страниц списка сессий — [bots] session_page_limit
         // и session_max_pages, не константы в коде.
-        let page_limit = uwuwu_usecase::runtime_cfg::bots::session_page_limit();
-        let max_pages = uwuwu_usecase::runtime_cfg::bots::session_max_pages();
+        let page_limit = uwuwu_usecase::runtime_values::session_page_limit();
+        let max_pages = uwuwu_usecase::runtime_values::session_max_pages();
         let mut out = Vec::new();
         let mut cursor: Option<String> = None;
         for _ in 0..max_pages {

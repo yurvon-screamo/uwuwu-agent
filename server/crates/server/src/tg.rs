@@ -37,7 +37,7 @@ impl TelegramClient {
             token,
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(
-                    uwuwu_usecase::runtime_cfg::bots::tg_http_timeout_secs(),
+                    uwuwu_usecase::runtime_values::tg_http_timeout_secs(),
                 ))
                 .build()
                 .expect("reqwest client"),
@@ -285,9 +285,9 @@ mod tests {
     /// не глотает тик целиком).
     #[test]
     fn tg_http_timeout_is_pinned() {
-        let secs = uwuwu_usecase::runtime_cfg::bots::tg_http_timeout_secs();
+        let secs = uwuwu_usecase::runtime_values::tg_http_timeout_secs();
         assert!(
-            (1..uwuwu_usecase::runtime_cfg::poll_sec()).contains(&secs),
+            (1..uwuwu_usecase::runtime_values::poll_sec()).contains(&secs),
             "[bots] tg_http_timeout_secs = {secs} вне коридора секунд 1..poll_sec (#1831)"
         );
     }

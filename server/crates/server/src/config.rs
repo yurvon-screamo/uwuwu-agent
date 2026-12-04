@@ -481,8 +481,50 @@ impl Config {
         // Общий конфиг процесса устанавливается только после успешной
         // проверки: отклонённый файл не должен менять поведение соседних
         // тестов/вызовов (uwuwu#1726).
-        uwuwu_usecase::runtime_cfg::init_from_str(&raw).map_err(ConfigError::Validation)?;
+        uwuwu_usecase::runtime_values::init(cfg.snapshot());
         Ok(cfg)
+    }
+
+    /// Типизированный снимок значений для глубинных потребителей — из
+    /// загруженного и проверенного `Config`, без второго(raw) слоя.
+    fn snapshot(&self) -> uwuwu_usecase::RuntimeValues {
+        uwuwu_usecase::RuntimeValues {
+            poll_sec: self.poll_sec,
+            verify_attempts: self.pipeline.verify_attempts,
+            verify_pause_ms: self.pipeline.verify_pause_ms,
+            clean_cap: self.pipeline.clean_batch_cap,
+            spawns_max_per_hour: self.pipeline.spawns_max_per_hour,
+            sidecar_timeout_ms: self.pipeline.sidecar_timeout_ms,
+            default_project: self.api.default_project.clone(),
+            card_comments: self.api.card_comments,
+            section_guard_floor: self.api.section_guard_floor,
+            person_slug: self.api.person_slug.clone(),
+            http_timeout_secs: self.github.http_timeout_secs,
+            page_size: self.github.page_size,
+            max_pages: self.github.max_pages,
+            gql_budget_low: self.github.gql_budget_low,
+            wiki_cache_ttl_secs: self.github.wiki_cache_ttl_secs,
+            session_page_limit: self.bots.session_page_limit,
+            session_max_pages: self.bots.session_max_pages,
+            gate_http_timeout_secs: self.bots.gate_http_timeout_secs,
+            tg_poll_sec: self.bots.tg_poll_sec,
+            retry_pause_ms: self.bots.retry_pause_ms,
+            tg_http_timeout_secs: self.bots.tg_http_timeout_secs,
+            guard_backoff_base_ms: self.bots.guard_backoff_base_ms,
+            guard_backoff_cap_ms: self.bots.guard_backoff_cap_ms,
+            guard_healthy_ms: self.bots.guard_healthy_ms,
+            reply_cap_ms: self.bots.reply_cap_ms,
+            reply_poll_ms: self.bots.reply_poll_ms,
+            bot_debounce_ms: self.bots.bot_debounce_ms,
+            semantic_sync_budget: self.search.semantic_sync_budget,
+            embed_model: self.search.embed_model.clone(),
+            embed_dims: self.search.embed_dims,
+            embed_batch: self.search.embed_batch,
+            connect_secs: self.search.connect_secs,
+            query_total_secs: self.search.query_total_secs,
+            batch_total_secs: self.search.batch_total_secs,
+            sync_backoff_ms: self.search.sync_backoff_ms,
+        }
     }
 
     /// Обязательность секций рантайма (uwuwu#1798): секции — не `Option`,
@@ -666,12 +708,17 @@ impl Config {
             ("retention_secs", s.retention_secs > 0),
         ] {
             if !ok {
-                return Err(ConfigError::Validation(format!("[search] {name} должен быть > 0")));
+                return Err(ConfigError::Validation(format!(
+                    "[search] {name} должен быть > 0"
+                )));
             }
         }
         for (name, ok) in [
             ("review_round_cap", p.review_round_cap > 0),
-            ("env_gc_bootstrap_delete_attempts", p.env_gc_bootstrap_delete_attempts > 0),
+            (
+                "env_gc_bootstrap_delete_attempts",
+                p.env_gc_bootstrap_delete_attempts > 0,
+            ),
             ("slot_session_live_ms", p.slot_session_live_ms > 0),
             ("clean_journal_cap", p.clean_journal_cap > 0),
             ("spawn_cooldown_ms", p.spawn_cooldown_ms > 0),
@@ -681,12 +728,18 @@ impl Config {
             ("stall_soft_silence_ms", p.stall_soft_silence_ms > 0),
             ("stall_soft_every_ms", p.stall_soft_every_ms > 0),
             ("probe_degrade_min_rows", p.probe_degrade_min_rows > 0),
-            ("session_lost_escalate_after", p.session_lost_escalate_after > 0),
+            (
+                "session_lost_escalate_after",
+                p.session_lost_escalate_after > 0,
+            ),
             ("limit_signal_threshold", p.limit_signal_threshold > 0),
             ("limit_signal_cooldown_ms", p.limit_signal_cooldown_ms > 0),
             ("analyst_wave_cooldown_ms", p.analyst_wave_cooldown_ms > 0),
             ("analyst_cycle_limit", p.analyst_cycle_limit > 0),
-            ("analyst_review_cooldown_ms", p.analyst_review_cooldown_ms > 0),
+            (
+                "analyst_review_cooldown_ms",
+                p.analyst_review_cooldown_ms > 0,
+            ),
             ("dreamer_idle_ms", p.dreamer_idle_ms > 0),
             ("dreamer_day_cap", p.dreamer_day_cap > 0),
             ("cron_run_silence_ms", p.cron_run_silence_ms > 0),
@@ -694,23 +747,40 @@ impl Config {
             ("incident_threshold", p.incident_threshold > 0),
             ("incident_window_ms", p.incident_window_ms > 0),
             ("incident_cooldown_ms", p.incident_cooldown_ms > 0),
-            ("executor_unavailable_threshold", p.executor_unavailable_threshold > 0),
-            ("executor_unavailable_window_ms", p.executor_unavailable_window_ms > 0),
-            ("executor_unavailable_cooldown_ms", p.executor_unavailable_cooldown_ms > 0),
-            ("task_env_command_budget_ms", p.task_env_command_budget_ms > 0),
+            (
+                "executor_unavailable_threshold",
+                p.executor_unavailable_threshold > 0,
+            ),
+            (
+                "executor_unavailable_window_ms",
+                p.executor_unavailable_window_ms > 0,
+            ),
+            (
+                "executor_unavailable_cooldown_ms",
+                p.executor_unavailable_cooldown_ms > 0,
+            ),
+            (
+                "task_env_command_budget_ms",
+                p.task_env_command_budget_ms > 0,
+            ),
             ("state_cap", p.state_cap > 0),
             ("spawn_budget_window_ms", p.spawn_budget_window_ms > 0),
             ("memory_snapshot_period_ms", p.memory_snapshot_period_ms > 0),
         ] {
             if !ok {
-                return Err(ConfigError::Validation(format!("[pipeline] {name} должен быть > 0")));
+                return Err(ConfigError::Validation(format!(
+                    "[pipeline] {name} должен быть > 0"
+                )));
             }
         }
         for (name, ok) in [
             ("default_project", !a.default_project.trim().is_empty()),
             ("embed_model", !s.embed_model.trim().is_empty()),
             ("cron_dir", !p.cron_dir.trim().is_empty()),
-            ("task_env_gc_script", !p.task_env_gc_script.trim().is_empty()),
+            (
+                "task_env_gc_script",
+                !p.task_env_gc_script.trim().is_empty(),
+            ),
             ("peak_provider", !p.peak_provider.trim().is_empty()),
             ("title_max_chars", a.title_max_chars > 0),
             ("goal_gist_glyphs", a.goal_gist_glyphs > 0),
@@ -735,7 +805,9 @@ impl Config {
             ("rest_per_page", g.rest_per_page > 0),
         ] {
             if !ok {
-                return Err(ConfigError::Validation(format!("[github] {name} должен быть > 0")));
+                return Err(ConfigError::Validation(format!(
+                    "[github] {name} должен быть > 0"
+                )));
             }
         }
         for (name, ok) in [
@@ -743,7 +815,9 @@ impl Config {
             ("presign_ttl_secs", b.presign_ttl_secs > 0),
         ] {
             if !ok {
-                return Err(ConfigError::Validation(format!("[blob] {name} должен быть > 0")));
+                return Err(ConfigError::Validation(format!(
+                    "[blob] {name} должен быть > 0"
+                )));
             }
         }
         for (name, ok) in [
@@ -755,7 +829,9 @@ impl Config {
             ("list_limit", bots.list_limit > 0),
         ] {
             if !ok {
-                return Err(ConfigError::Validation(format!("[bots] {name} должен быть > 0")));
+                return Err(ConfigError::Validation(format!(
+                    "[bots] {name} должен быть > 0"
+                )));
             }
         }
         if g.status_ttl_secs < g.items_ttl_secs {
@@ -1133,7 +1209,10 @@ mod tests {
             toml::from_str(&committed_config()).expect("committed config валиден");
         let mut value: toml::Value = toml::from_str(src)?;
         let table = value.as_table_mut().expect("корень TOML — таблица");
-        if let Some(executor) = table.get_mut("executor").and_then(toml::Value::as_table_mut) {
+        if let Some(executor) = table
+            .get_mut("executor")
+            .and_then(toml::Value::as_table_mut)
+        {
             if let Some(base_executor) = base.get("executor") {
                 for key in ["model_aliases", "models"] {
                     if !executor.contains_key(key) {
@@ -1850,10 +1929,7 @@ env_root = "/tmp/env"
             assert_ne!(edited, base, "[{section}] не найден в носителе");
             let err =
                 load_text(&edited).expect_err("отсутствие обязательной секции отклоняет загрузку");
-            assert!(
-                err.to_string().contains(section),
-                "{section}: {err}"
-            );
+            assert!(err.to_string().contains(section), "{section}: {err}");
         }
     }
 
@@ -1921,8 +1997,7 @@ env_root = "/tmp/env"
         let cfg = load_with_override("card_comments", "api", toml::Value::Integer(edited_value))
             .expect("конфиг грузится после правки");
         assert_eq!(
-            cfg.api.card_comments,
-            edited_value as usize,
+            cfg.api.card_comments, edited_value as usize,
             "значение приходит из файла, а не из литерала в коде"
         );
     }
