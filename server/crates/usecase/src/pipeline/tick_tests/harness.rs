@@ -14,6 +14,7 @@ use uwuwu_domain::{BranchName, PrUrl, Slot, Status, Task, TaskFields, UtcMinute}
 use super::fixtures::*;
 use super::kit::*;
 
+/// Задача In Progress с живой дев-сессией (wake-сценарии #1204).
 pub(super) fn dev_task(n: u64, session: &str) -> Task {
     let mut t = task(n, Status::InProgress);
     let mut f = TaskFields::default();
