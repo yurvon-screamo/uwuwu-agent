@@ -118,10 +118,7 @@ impl TickUseCase {
         // карты (раньше шла по default-ключу); переход пинен тестом
         // dev_spawn_pins_the_developer_agent, ключи канонически одинаковы
         let complexity = task.complexity();
-        let work_model = match Agent::of_slot(slot) {
-            Some(agent) => self.models.for_agent_shifted(agent, complexity),
-            None => self.models.for_default(),
-        };
+        let work_model = self.models.for_stage(slot, complexity);
         let model_label = format!("{}/{}", work_model.model.provider(), work_model.model.id());
         let work = sessions
             .create_session(&SessionSpec {
@@ -319,9 +316,7 @@ impl TickUseCase {
                 // будильник: пик держит не-high только у целевого провайдера
                 // (#1680); живой агент другого провайдера будится в окне.
                 let complexity = task.complexity();
-                let slot_model = Agent::of_slot(slot)
-                    .map(|agent| self.models.for_agent_shifted(agent, complexity))
-                    .unwrap_or_else(|| self.models.for_default());
+                let slot_model = self.models.for_stage(slot, complexity);
                 let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model);
                 if slot_policy.peak.holds(now) && task.priority() != Priority::High {
                     tracing::info!(
@@ -434,9 +429,7 @@ impl TickUseCase {
                 // Пик фильтруется по сдвинутой модели слота (#1689/#1680).
                 let spawn = Action::Spawn { slot };
                 let complexity = task.complexity();
-                let slot_model = Agent::of_slot(slot)
-                    .map(|agent| self.models.for_agent_shifted(agent, complexity))
-                    .unwrap_or_else(|| self.models.for_default());
+                let slot_model = self.models.for_stage(slot, complexity);
                 let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model);
                 if gate(task, &spawn, slot_policy, global_active, now) != Gate::Allowed {
                     tracing::info!(
@@ -863,9 +856,7 @@ impl TickUseCase {
         }
         let spawn = Action::Spawn { slot };
         let complexity = task.complexity();
-        let slot_model = Agent::of_slot(slot)
-            .map(|agent| self.models.for_agent_shifted(agent, complexity))
-            .unwrap_or_else(|| self.models.for_default());
+        let slot_model = self.models.for_stage(slot, complexity);
         let slot_policy = crate::spawn_models::peak_policy_for_model(plan.policy, &slot_model);
         if gate(
             task,

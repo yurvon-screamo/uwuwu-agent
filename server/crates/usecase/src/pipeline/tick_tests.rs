@@ -318,6 +318,8 @@ struct FakeSessions {
     wake_events: Mutex<Vec<String>>,
     /// Отказ смены модели (ревью Low-3): тик не шлёт промпт и не пишет seen.
     switch_model_fails: AtomicBool,
+    /// Модель уже совпадала (ревью раунд 2 Low-2): адаптер вернул Ok(false).
+    switch_model_unchanged: bool,
     /// Журнал пинов агента слота (#1300): `{session}|{agent}`.
     switched: Mutex<Vec<String>>,
     /// Отказ abort_session (гашение не удалось — кандидат остаётся held).
@@ -401,6 +403,7 @@ impl FakeSessions {
             switched_models: Mutex::default(),
             wake_events: Mutex::default(),
             switch_model_fails: AtomicBool::new(false),
+            switch_model_unchanged: false,
             spawn_probe: AtomicBool::new(true),
             usage: Mutex::default(),
             usage_fails_sessions: Mutex::default(),
@@ -575,7 +578,7 @@ impl AgentSessionGateway for FakeSessions {
             .lock()
             .unwrap()
             .push(format!("switch-model|{s}|{target}"));
-        Ok(true)
+        Ok(!self.switch_model_unchanged)
     }
     fn spawn_allowed(&self) -> bool {
         self.spawn_probe.load(Ordering::SeqCst)
@@ -1733,6 +1736,7 @@ fn wake_usecase(
         switched_models: Mutex::default(),
         wake_events: Mutex::default(),
         switch_model_fails: AtomicBool::new(false),
+        switch_model_unchanged: false,
         spawn_probe: AtomicBool::new(true),
         usage: Mutex::default(),
 
@@ -4737,6 +4741,7 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
         switched_models: Mutex::default(),
         wake_events: Mutex::default(),
         switch_model_fails: AtomicBool::new(false),
+        switch_model_unchanged: false,
         spawn_probe: AtomicBool::new(true),
         usage: Mutex::default(),
 
@@ -5132,6 +5137,35 @@ async fn wakeup_model_switch_failure_holds_prompt_and_seen_marker() {
         sessions.prompts.lock().unwrap().len(),
         1,
         "ровно один промпт, без дубля"
+    );
+}
+
+/// Ревью раунд 2 Low-2: Ok(false) адаптера исполняет ветку «модель уже
+/// совпадала» — без action-лога, но с фактом проверки в журнале фейка.
+#[tokio::test]
+async fn actualize_session_model_honors_gateway_no_change() {
+    let fake = FakeSessions {
+        switch_model_unchanged: true,
+        ..Default::default()
+    };
+    let (u, _, sessions, _) = fixture_usecase(
+        vec![],
+        vec![],
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(FixedClock),
+        fake,
+    );
+    let model = crate::spawn_models::SpawnModels::canonical()
+        .for_stage(Slot::Dev, task(1, Status::InProgress).complexity());
+    let changed = u
+        .actualize_session_model(&board_plan(), 1, "ses_dev", &model)
+        .await
+        .expect("switch_model");
+    assert!(!changed, "совпадающая модель не считается сменой");
+    assert_eq!(
+        sessions.switched_models.lock().unwrap().len(),
+        1,
+        "проверка модели была, POST адаптера не было"
     );
 }
 
@@ -5613,6 +5647,7 @@ async fn undelivered_comment_is_not_marked_seen() {
             switched_models: Mutex::default(),
             wake_events: Mutex::default(),
             switch_model_fails: AtomicBool::new(false),
+            switch_model_unchanged: false,
             spawn_probe: AtomicBool::new(true),
             usage: Mutex::default(),
 
@@ -5706,6 +5741,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         switched_models: Mutex::default(),
         wake_events: Mutex::default(),
         switch_model_fails: AtomicBool::new(false),
+        switch_model_unchanged: false,
         spawn_probe: AtomicBool::new(true),
         usage: Mutex::default(),
 
@@ -5809,6 +5845,7 @@ async fn multi_comment_tail_delivered_together() {
         switched_models: Mutex::default(),
         wake_events: Mutex::default(),
         switch_model_fails: AtomicBool::new(false),
+        switch_model_unchanged: false,
         spawn_probe: AtomicBool::new(true),
         usage: Mutex::default(),
 

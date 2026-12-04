@@ -8,7 +8,7 @@
 use crate::model_aliases::{ModelAlias, ModelAliases};
 use crate::naming;
 use std::collections::HashMap;
-use uwuwu_domain::{Agent, Complexity, SpawnModel, SpawnPolicy};
+use uwuwu_domain::{Agent, Complexity, Slot, SpawnModel, SpawnPolicy};
 
 /// Провайдер peak-окна живёт в `[pipeline] peak_provider` config.toml (uwuwu#1726).
 pub fn peak_provider() -> String {
@@ -143,6 +143,16 @@ impl SpawnModels {
     /// То же для агента конвейера: один вызов для всех стадийных спавнов.
     pub fn for_agent_shifted(&self, agent: Agent, complexity: Complexity) -> SpawnModel {
         self.for_key_shifted(naming::agent_name(agent), complexity)
+    }
+
+    /// Модель этапа конвейера: именованный слот берёт модель своего
+    /// агента со сдвигом сложности, безымянный — default (#1923 ревью
+    /// Low-1). Единственный резолв для спавна, wakeup, мягкого пинга
+    /// и промпта судьи — копии в pipeline разъехались бы при правке пика.
+    pub fn for_stage(&self, slot: Slot, complexity: Complexity) -> SpawnModel {
+        Agent::of_slot(slot)
+            .map(|agent| self.for_agent_shifted(agent, complexity))
+            .unwrap_or_else(|| self.for_default())
     }
 
     /// Модель агента конвейера (по имени из naming::agent_name).

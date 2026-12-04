@@ -800,9 +800,7 @@ impl TickUseCase {
         // модель слота уже известна из карты, остальные провайдеры
         // работают в окне. CUP и исключение High остаются в доменном gate.
         let complexity = task.complexity();
-        let slot_model = Agent::of_slot(slot)
-            .map(|agent| self.models.for_agent_shifted(agent, complexity))
-            .unwrap_or_else(|| self.models.for_default());
+        let slot_model = self.models.for_stage(slot, complexity);
         let policy = crate::spawn_models::peak_policy_for_model(view.plan.policy, &slot_model);
         let mut gated = gate(task, action, policy, *effects.active_now, view.now);
         if matches!(gated, Gate::HeldCup { .. })
@@ -2337,11 +2335,10 @@ impl TickUseCase {
     }
 
     /// Модель этапа по текущей карте — общий источник для смены модели
-    /// на wakeup, мягком пинге и промпте судьи (#1923).
+    /// на wakeup, мягком пинге и промпте судьи (#1923). Резолв живёт в
+    /// `SpawnModels::for_stage`, здесь только подставка сложности задачи.
     fn stage_model(&self, slot: Slot, task: &Task) -> uwuwu_domain::SpawnModel {
-        Agent::of_slot(slot)
-            .map(|agent| self.models.for_agent_shifted(agent, task.complexity()))
-            .unwrap_or_else(|| self.models.for_default())
+        self.models.for_stage(slot, task.complexity())
     }
 
     /// Промпт агенту слота от судьи: актуализация модели по карте (#1923),

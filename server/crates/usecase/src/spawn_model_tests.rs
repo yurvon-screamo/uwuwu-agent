@@ -16,11 +16,31 @@ use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
-use uwuwu_domain::{Agent, PeakWindow, Slot, SpawnModel, Status, Task};
+use uwuwu_domain::{Agent, Complexity, PeakWindow, Slot, SpawnModel, Status, Task};
 
 /// Канон-карта владельца (единственный механизм моделей — #1154).
 fn models() -> Arc<SpawnModels> {
     Arc::new(SpawnModels::canonical())
+}
+
+/// Единственный резолв модели этапа (#1923 ревью раунд 2 Low-1):
+/// слот — модель своего агента со сдвигом сложности, нет агента — default.
+/// Один вызов на спавн/wakeup/пинг/судью, копий в pipeline больше нет.
+#[test]
+fn stage_model_resolution_is_single_and_shifted() {
+    let models = models();
+    for complexity in [Complexity::Low, Complexity::Regular, Complexity::High] {
+        for slot in Slot::ALL {
+            let expected = Agent::of_slot(slot)
+                .map(|agent| models.for_agent_shifted(agent, complexity))
+                .unwrap_or_else(|| models.for_default());
+            assert_eq!(
+                models.for_stage(slot, complexity),
+                expected,
+                "{slot:?}/{complexity:?}"
+            );
+        }
+    }
 }
 
 /// Захватывающий шлюз: спеки create_session + выдача list_sessions.
