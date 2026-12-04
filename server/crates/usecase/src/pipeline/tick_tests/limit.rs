@@ -1,0 +1,136 @@
+//! Лимитный гейт сталла: окно подписки исчерпано (#1477).
+//!
+//! Сцены перенесены из tick_tests.rs без правок (#1864).
+
+use super::*;
+
+/// Лимитный гейт (#1477): окно исчерпано — тишина классифицирована как
+/// лимитная: ни пингов, ни эскалации, ни записи каунтеров раунда.
+#[tokio::test]
+async fn limit_exhaustion_holds_row_without_pings_escalation_or_counters() {
+    let (board, state, u) =
+        quota_stall_fixture(Some(Arc::new(FakeQuota::new(FakeQuotaState::Exhausted))));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.limit_paused, 1, "лимитная пауза видна в outcome");
+    assert_eq!(out.stall_flagged, 0, "эскалации по лимитной тишине нет");
+    assert_eq!(out.stall_pings, 0, "коммент-пинг на паузе не отправляется");
+    assert_eq!(out.soft_pings, 0, "мягкий пинг на паузе не отправляется");
+    assert_eq!(
+        state.0.lock().unwrap().stalls.len(),
+        2,
+        "каунтеры раунда не растут — пост-резетный пинг не задержан"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("status#64=NeedsAttention")),
+        "строка не паркуется: лимитная тишина не сбой сессии"
+    );
+}
+/// Окно живо (проба ok) — старая механика без изменений: раунд
+/// исчерпан, эскалация как раньше.
+#[tokio::test]
+async fn quota_probe_ok_keeps_old_mechanics() {
+    let (board, _state, u) =
+        quota_stall_fixture(Some(Arc::new(FakeQuota::new(FakeQuotaState::Ok))));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.limit_paused, 0, "исчерпания нет — паузы нет");
+    assert_eq!(
+        out.stall_flagged, 1,
+        "раунд исчерпан, сессия жива — эскалация по старой механике"
+    );
+    assert!(
+        board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("status#64=NeedsAttention")),
+        "парковка обычного сталла не заблокирована гейтом"
+    );
+}
+/// Err пробы квоты — старая механика немедленно: отказ вспомогательной
+/// пробы не парализует эскалацию сталл-детекта.
+#[tokio::test]
+async fn quota_probe_err_keeps_old_mechanics() {
+    let (_board, _state, u) =
+        quota_stall_fixture(Some(Arc::new(FakeQuota::new(FakeQuotaState::Err))));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.limit_paused, 0, "Err пробы — паузы нет");
+    assert_eq!(
+        out.stall_flagged, 1,
+        "эскалация живёт при недоступной пробе квоты"
+    );
+}
+/// Самовозобновление (#1477): спад процента между тиками — строка снимает
+/// паузу и получает обычный мягкий пинг (idle-ход завершён без транзакции).
+/// Гейт не пишет каунтеры — пост-резетный (пост-спадный) пинг не задержан.
+#[tokio::test]
+async fn limit_pause_releases_when_window_drains() {
+    let quota = Arc::new(FakeQuota::new(FakeQuotaState::Exhausted));
+    let (_board, state, u) = quota_stall_fixture(Some(quota.clone()));
+    // чистый state: раунд пингов не начат — пауза держит строку ДО первого
+    // пинга, а не после исчерпания раунда
+    state.0.lock().unwrap().stalls.clear();
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.limit_paused, 1,
+        "первый тик: окно исчерпано — строка на паузе"
+    );
+    assert_eq!(
+        out.soft_pings, 0,
+        "пауза до пинга: мягкий пинг не сжигается в лимитном окне"
+    );
+    assert!(
+        state.0.lock().unwrap().stalls.is_empty(),
+        "пауза не пишет каунтеры — раунд не начат"
+    );
+    *quota.state.lock().unwrap() = FakeQuotaState::Ok;
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.limit_paused, 0, "спад процента — пауза не продлевается");
+    assert_eq!(
+        out.soft_pings, 1,
+        "самовозобновление: обычный мягкий пинг после спада"
+    );
+}
+
+// —— Гейт незавершённой компакции (#1857) ——
+/// Проба квоты — только на сталл-решении (#1477, ревью L3): свежая
+/// строка (тишина ниже гейтов) не дёргает пробу вовсе.
+#[tokio::test]
+async fn limit_probe_runs_only_at_stall_decision() {
+    const NOW: u64 = 100_000_000;
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        // активность 5 минут назад (300_000 ms) — ниже мягкого гейта тишины
+        activity_ms: Some(NOW - 5 * 60_000),
+        idle_reply: true,
+        ..FakeSessions::new()
+    });
+    let quota = Arc::new(FakeQuota::new(FakeQuotaState::Ok));
+    let u = quota_stall_usecase(
+        board,
+        sess,
+        Arc::new(MemState(Mutex::default())),
+        Some(quota.clone()),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        quota.calls.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "свежая строка не доходит до сталл-решения — проба не зовётся"
+    );
+    assert_eq!(out.limit_paused, 0);
+}
