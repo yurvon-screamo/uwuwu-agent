@@ -27,6 +27,8 @@ fn analyst_def_pins_clauses_migrated_from_rust_prompts() {
             "You do not implement the task",
             "do not write into the project's Design Spec",
             "**Split only real glue**",
+            "pass `fact_track: true` to `task_create` for every new row that needs no Design and no tester",
+            "Fast-track rows enter In Progress only from the owner's hand",
         ],
     );
 }
