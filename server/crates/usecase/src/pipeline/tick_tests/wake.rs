@@ -1,0 +1,933 @@
+//! Будильники и доставка: коммент-хвосты, verdict-окна, self-эхо.
+
+use super::*;
+
+/// Пин lifecycle-роутинга (#1248): будильник живой stage-сессии routed-проекта
+/// ходит в гейтвей проекта; дефолтный prompt не получил.
+#[tokio::test]
+async fn wakeup_prompt_routes_to_project_executor() {
+    let mut t = task(440, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_live").unwrap(),
+    );
+    t.apply_fields(f);
+    let default_gw = Arc::new(FakeSessions::new());
+
+    // активность сессии старше коммента — fresh-доставка
+    let named_gw = Arc::new(FakeSessions {
+        activity_ms: Some(1000),
+        ..FakeSessions::new()
+    });
+    let u = routed_usecase(
+        vec![t],
+        vec![CommentRef {
+            id: "c1".into(),
+            created_ms: 3000,
+            body: "свежий коммент".into(),
+        }],
+        Arc::new(FixedClock),
+        default_gw.clone(),
+        named_gw.clone(),
+    );
+    let out = u.run(&routed_plan(Mode::Live)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "будильник доставлен");
+    let named_prompts = named_gw.prompts.lock().unwrap();
+    assert!(
+        named_prompts.iter().any(|p| p.contains("Wakeup")),
+        "wakeup-prompt на гейтвее проекта: {named_prompts:?}"
+    );
+    assert!(
+        default_gw.prompts.lock().unwrap().is_empty(),
+        "дефолтный гейтвей wakeup-prompt НЕ получил"
+    );
+}
+
+#[tokio::test]
+async fn own_comment_of_holding_session_is_not_delivered_and_baseline_stays() {
+    // #1204 (self-эхо): агент опубликовал коммент в свой ход, ход закрылся
+    // (активность новее коммента) — эхо-будки нет. #1533 уточняет контракт:
+    // читатель (спавн до коммента) — автор эха, хвост адресован следующему
+    // держателю — seen не двигается. Эхо дальше не приедет: срез гасит его
+    // на каждом тике, при смешанном хвосте доставляется только чужой
+    // (mixed_tail), свежий читатель следующего раунда поглотит его рождением.
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_own_comment("own-echo", 10);
+
+    // геометрия прод-эха: seen-бейзлайн стоит, хвост = свой коммент
+    state.set_last_comment_id("Задачи uwuwu", 61, "old-seen");
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![
+            CommentRef {
+                id: "old-seen".into(),
+                created_ms: 1000,
+                body: "старое".into(),
+            },
+            CommentRef {
+                id: "own-echo".into(),
+                created_ms: 3000,
+                body: "мой отчёт".into(),
+            },
+        ],
+        Some(5000),
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 0, "свой коммент не будит");
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+    assert_eq!(
+        state.0.lock().unwrap().comments.last().map(String::as_str),
+        Some("old-seen"),
+        "читатель родился до коммента — хвост ждёт следующего держателя (#1533)"
+    );
+}
+
+#[tokio::test]
+async fn own_comment_older_than_reader_birth_is_sliced_and_baseline_moves() {
+    // #1204 (транзишн-класс NOTICED, live-репродакция 16.11): MCP-коммент,
+    // опубликованный до спавна свежей сессии (seen-бейзлайна нет, активность
+    // новее коммента — спавн и ход после поста), не доставляется
+    // idle-фоллбеком: хвост целиком свой → тихий сдвиг бейзлайна.
+    // #1533: сдвиг теперь требует метки рождения (спавн после коммента) —
+    // свежий читатель поглощает недостижимый хвост. Имя = ассерт:
+    // коммент старше рождения читателя → срез и сдвиг.
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_own_comment("triage-echo", 10);
+    state.mark_spawn("Задачи uwuwu", 61, Slot::Dev, 7000);
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![CommentRef {
+            id: "triage-echo".into(),
+            created_ms: 3000,
+            body: "старый триаж-коммент".into(),
+        }],
+        Some(5000),
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 0, "коммент до спавна не будит свежую сессию");
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+    assert_eq!(
+        state.0.lock().unwrap().comments.last().map(String::as_str),
+        Some("triage-echo"),
+        "бейзлайн тихо встал на последний — эхо не вернётся следующим тиком"
+    );
+}
+
+#[tokio::test]
+async fn mixed_tail_delivers_foreign_comments_only() {
+    // #1204: хвост из своего и чужого — чужой доставляется, свой срезается,
+    // seen двигается на фактический последний (здесь — чужой).
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_own_comment("own-echo", 10);
+    state.set_last_comment_id("Задачи uwuwu", 61, "old-seen");
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![
+            CommentRef {
+                id: "old-seen".into(),
+                created_ms: 1000,
+                body: "старое".into(),
+            },
+            CommentRef {
+                id: "own-echo".into(),
+                created_ms: 3000,
+                body: "мой отчёт".into(),
+            },
+            CommentRef {
+                id: "owner-reply".into(),
+                created_ms: 7000,
+                body: "ответ владельца".into(),
+            },
+        ],
+        Some(5000),
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "чужой будит");
+    let sent = sessions.prompts.lock().unwrap().join("\n");
+    assert!(sent.contains("ответ владельца"), "чужой в доставке: {sent}");
+    assert!(!sent.contains("мой отчёт"), "свой срезан: {sent}");
+    assert_eq!(
+        state.0.lock().unwrap().comments.last().map(String::as_str),
+        Some("owner-reply"),
+        "seen на фактическом последнем"
+    );
+}
+
+#[tokio::test]
+async fn user_comment_wakes_holder_as_before() {
+    // #1204 (регресс-гард): юзерский коммент мимо реестра — будит как
+    // раньше, даже если создан в окно активности сессии.
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, sessions, _) = wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![CommentRef {
+            id: "user-q".into(),
+            created_ms: 3000,
+            body: "вопрос владельца".into(),
+        }],
+        Some(5000),
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1);
+    let sent = sessions.prompts.lock().unwrap().join("\n");
+    assert!(sent.contains("вопрос владельца"));
+}
+
+#[tokio::test]
+async fn fresh_agent_comment_of_another_stage_wakes_holder() {
+    // #1204 (регресс-гард): вердикт другой стадии (в реестре — любой
+    // MCP-пост, но свежее активности адресата) — foreign, будит.
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_own_comment("verdict", 10);
+    let (u, sessions, _) = wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![CommentRef {
+            id: "verdict".into(),
+            created_ms: 7000,
+            body: "request_changes ревьювера".into(),
+        }],
+        Some(5000),
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1);
+    let sent = sessions.prompts.lock().unwrap().join("\n");
+    assert!(sent.contains("request_changes"));
+}
+
+#[tokio::test]
+async fn own_comment_mid_turn_with_live_journal_is_not_delivered() {
+    // #1204 Low-2 (детерминированная часть): свой коммент в активном ходе
+    // (журнал жив — активность ≥ коммента) не доставляется и seen не
+    // двигает — доставка повторится после ответа (at-least-once).
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_own_comment("own-echo", 10);
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![CommentRef {
+            id: "own-echo".into(),
+            created_ms: 3000,
+            body: "мой отчёт".into(),
+        }],
+        Some(5000),
+        false,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 0);
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+    assert!(
+        state.0.lock().unwrap().comments.is_empty(),
+        "seen не двигается при работающем агенте — доставка повторится"
+    );
+}
+
+#[tokio::test]
+async fn fresh_reader_consumes_stale_registry_tail_without_delivery() {
+    // #1533 (член рождения own-среза): реестр-комменты, изданные ДО рождения
+    // читателя (spawn-метка новее коммента), не доставляются свежей сессии
+    // даже с пустым журналом (активности нет) — спавн-промпт уже несёт
+    // контекст (#1204, триаж-класс) — и поглощаются: такой хвост не
+    // достанется этому слоту ни в одном будущем раунде.
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_own_comment("triage-echo", 10);
+    state.mark_spawn("Задачи uwuwu", 61, Slot::Dev, 7000);
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![CommentRef {
+            id: "triage-echo".into(),
+            created_ms: 3000,
+            body: "старый триаж-коммент".into(),
+        }],
+        None, // пустой журнал свежей сессии
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 0, "коммент до рождения читателя не будит");
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+    assert_eq!(
+        state.0.lock().unwrap().comments.last().map(String::as_str),
+        Some("triage-echo"),
+        "поглощено: читатель родился после коммента — хвост недостижим"
+    );
+}
+
+#[tokio::test]
+async fn unknown_activity_fails_open_and_delivers_tail() {
+    // #1204 (fail-open): активность недоступна — срез не делается,
+    // лишняя эхо-будка лучше потерянного коммента (семантика TS).
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_own_comment("own-echo", 10);
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![CommentRef {
+            id: "own-echo".into(),
+            created_ms: 3000,
+            body: "мой отчёт".into(),
+        }],
+        None,
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "без активности — доставляем всё");
+    let sent = sessions.prompts.lock().unwrap().join("\n");
+    assert!(sent.contains("мой отчёт"));
+    assert_eq!(
+        state.0.lock().unwrap().comments.last().map(String::as_str),
+        Some("own-echo")
+    );
+}
+
+#[tokio::test]
+async fn mcp_comment_marks_registry_with_node_id() {
+    // #1204 (Low-1 ревью): единственная точка маркировки — writer.comment()
+    // кладёт node_id ответа поста в реестр; own-тест wake-пути режет эхо
+    // именно по этому id. Лента фейка честная (пост попадает в контрольное
+    // чтение #1331).
+    let board = Arc::new(CommentBoard::default());
+    let state = Arc::new(MemState(Mutex::default()));
+    let writer = crate::tasks::write::TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields),
+        boards: vec![("uwuwu".into(), "B".into())],
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+    };
+    use crate::tasks::write::TaskWriter;
+    writer.comment(61, "мой отчёт", None).await.unwrap();
+    assert!(
+        state.own_comment("fakec-1"),
+        "MCP-пост промаркирован node_id ответа"
+    );
+}
+
+#[tokio::test]
+async fn empty_node_id_post_is_not_marked() {
+    // #1204 (ветка fail-open маркировки): пустой node_id (нестандартный
+    // ответ POST) не попадает в реестр — коммент доставлен, срез не врёт.
+    let board = Arc::new(CloseBoard {
+        boards: vec![("B".into(), vec![61])],
+        log: Mutex::default(),
+    });
+    let state = Arc::new(MemState(Mutex::default()));
+    let writer = crate::tasks::write::TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields),
+        boards: vec![("uwuwu".into(), "B".into())],
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+    };
+    use crate::tasks::write::TaskWriter;
+    writer.comment(61, "текст", None).await.unwrap();
+    assert!(
+        !state.own_comment(""),
+        "пустой id не маркируется — иначе empty-id класс давал бы ложные срезы"
+    );
+}
+
+/// Пин агента слота на будильнике (#1300): доставка хода дев-строке
+/// предваряется switch_agent — легаси-безымянная дев-сессия получает
+/// developer до промпта (инцидент #1044: wake перебросил кости резолва
+/// исполнителя, ход делал аналитик).
+#[tokio::test]
+async fn wake_pins_the_slot_agent() {
+    let (u, sessions, _) = wake_usecase(
+        vec![dev_task(1, "ses_dev")],
+        vec![CommentRef {
+            id: "c1".into(),
+            created_ms: 3000,
+            body: "владелец: продолжай".into(),
+        }],
+        Some(1000),
+        true, // ход завершён (idle) — доставка сразу
+        Arc::new(MemState(Mutex::default())),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "wakeup доставлен");
+    let switched = sessions.switched.lock().unwrap();
+    assert!(
+        switched.iter().any(|s| s == "ses_dev|developer"),
+        "wake пинит developer на дев-сессии до промпта: {switched:?}"
+    );
+}
+
+/// #1923: wakeup в живую сессию актуализирует модель по текущей карте
+/// ДО доставки коммента — карта сменилась (#1919), сессия жива и держит
+/// старую модель; промпт не должен уходить в сессию со stale-моделью.
+#[tokio::test]
+async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
+    let task = dev_task(1, "ses_dev");
+    let expected = crate::spawn_models::SpawnModels::canonical()
+        .for_agent_shifted(Agent::Developer, task.complexity());
+    let expected_target = format!("ses_dev|{}", model_label(&expected));
+    let (u, sessions, _) = wake_usecase(
+        vec![task],
+        vec![CommentRef {
+            id: "c1".into(),
+            created_ms: 3000,
+            body: "владелец: продолжай".into(),
+        }],
+        Some(1000),
+        true,
+        Arc::new(MemState(Mutex::default())),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.wakeups, 1, "wakeup доставлен");
+    let switched = sessions.switched_models.lock().unwrap();
+    assert!(
+        switched.iter().any(|s| s == &expected_target),
+        "wakeup актуализирует модель живой сессии по текущей карте: {switched:?}"
+    );
+    let events = sessions.wake_events.lock().unwrap();
+    let switch_at = events
+        .iter()
+        .position(|e| e.starts_with("switch-model|ses_dev"))
+        .expect("смена модели живой сессии перед промптом (#1923)");
+    let prompt_at = events
+        .iter()
+        .position(|e| e.starts_with("prompt|ses_dev"))
+        .expect("промпт доставлен");
+    assert!(
+        switch_at < prompt_at,
+        "сначала switch-model, потом prompt: {events:?}"
+    );
+}
+
+/// CUP-гвард будильника (#1231): доставка промпта в idle-сессию — новый
+/// ход, тот же LLM-слот. При полном капе будильник откладывается;
+/// seen-маркер не пишется — доставка повторится на свободном тике
+/// (комменты не теряются).
+#[tokio::test]
+async fn wakeup_held_when_cup_full() {
+    // #1231: доставка промпта в idle-сессию — новый ход, тот же LLM-слот.
+    // При полном капе будильник откладывается; seen-маркер не пишется —
+    // доставка повторится на свободном тике (комменты не теряются).
+    let state = Arc::new(MemState(Mutex::default()));
+    let mut t = task(170, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_wake_170").unwrap(),
+    );
+    t.apply_fields(f);
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![t]),
+        log: Mutex::default(),
+        comments: vec![CommentRef {
+            id: "c1".into(),
+            created_ms: 3000,
+            body: "свежий коммент владельца".into(),
+        }],
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sessions = Arc::new(FakeSessions {
+        activity_ms: Some(1000), // коммент свежее активности сессии → fresh
+        ..Default::default()
+    });
+
+    // сама строка idle + чужой ход в полёте — единый кап занят
+    for (id, busy) in [("ses_wake_170", false), ("ses_other", true)] {
+        sessions
+            .extra
+            .lock()
+            .unwrap()
+            .push(crate::ports::SessionInfo {
+                id: id.into(),
+                title: String::new(),
+                agent: String::new(),
+                directory: String::new(),
+                updated_ms: 0,
+                outcome: "succeeded".into(),
+                total_tokens: 0,
+                busy,
+            });
+    }
+    let prs = Arc::new(FakePrs {
+        state: PrState::Missing,
+        merges: Mutex::default(),
+        merge_fails: AtomicBool::new(false),
+        probes: Mutex::default(),
+        url: Mutex::default(),
+    });
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
+        prs: prs.clone(),
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: 0,
+        quota: None,
+    };
+    let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "при полном капе будильник не доставляется"
+    );
+    assert_eq!(out.wakeups, 0);
+    assert_eq!(out.wakeups_deferred, 1);
+    assert!(
+        state.0.lock().unwrap().comments.is_empty(),
+        "seen не пишется — доставка повторится на свободном тике"
+    );
+}
+
+#[tokio::test]
+async fn wakeup_delivery_occupies_cup_slot() {
+    // Доставленный будильник занимает слот капа в этом же тике (#1231):
+    // кандидат на спавн после доставки ждёт следующего тика — массовый
+    // штурм комментариев/бэклога не плодит ходы сверх капа.
+    let state = Arc::new(MemState(Mutex::default()));
+    let mut woken = task(180, Status::InProgress);
+    let mut fw = TaskFields::default();
+    fw.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_wake_180").unwrap(),
+    );
+    woken.apply_fields(fw);
+    let candidate = task(181, Status::InProgress);
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![woken, candidate]),
+        log: Mutex::default(),
+        comments: vec![CommentRef {
+            id: "c180".into(),
+            created_ms: 3000,
+            body: "свежий коммент владельца".into(),
+        }],
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sessions = Arc::new(FakeSessions {
+        activity_ms: Some(1000),
+        ..Default::default()
+    });
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(crate::ports::SessionInfo {
+            id: "ses_wake_180".into(),
+            title: String::new(),
+            agent: String::new(),
+            updated_ms: 0,
+            outcome: "succeeded".into(),
+            total_tokens: 0,
+            directory: String::new(),
+            busy: false,
+        });
+    let prs = Arc::new(FakePrs {
+        state: PrState::Missing,
+        merges: Mutex::default(),
+        merge_fails: AtomicBool::new(false),
+        probes: Mutex::default(),
+        url: Mutex::default(),
+    });
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
+        prs: prs.clone(),
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: 0,
+        quota: None,
+    };
+    let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
+    assert_eq!(
+        sessions.prompts.lock().unwrap().len(),
+        1,
+        "будильник доставлен"
+    );
+    assert_eq!(out.wakeups, 1);
+    assert_eq!(
+        out.held_cup, 1,
+        "слот занят доставленным ходом — кандидат ждёт следующего тика"
+    );
+    assert_eq!(out.spawns_done, 0);
+}
+
+#[tokio::test]
+async fn undelivered_comment_is_not_marked_seen() {
+    // #1206 (гонка доставки): коммент, созданный во время работы агента
+    // (активность новее коммента), не доставлен — и seen помечать нельзя:
+    // пометка навсегда прячет коммент от будильника (агент ждёт
+    // ревьювера, ревьювер — агента). После завершения хода коммент
+    // доставляется следующим тиком.
+    let mut t = task(60, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_60").unwrap(),
+    );
+    t.apply_fields(f);
+
+    // агент «работает»: активность новее коммента → fresh=false
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, _, sessions, _) = {
+        let board = Arc::new(FakeBoard {
+            rows: std::sync::Mutex::new(vec![t]),
+            log: Mutex::default(),
+            fields_fails: false,
+            set_session_fails: false,
+            set_pr_fails: AtomicBool::new(false),
+            clear_session_fails: AtomicBool::new(false),
+            status_fails: AtomicBool::new(false),
+            comments: vec![CommentRef {
+                id: "verdict".into(),
+                created_ms: 3000,
+                body: "вердикт".into(),
+            }],
+        });
+        let sess = Arc::new(FakeSessions {
+            switched: Mutex::default(),
+            prompts: Mutex::default(),
+            spawned: Mutex::default(),
+            activity_ms: Some(5000),
+            dead_sessions: Mutex::default(),
+            list_fails: false,
+            idle_reply: false,
+            specs: Mutex::default(),
+            live: Mutex::default(),
+            busy_ids: Mutex::default(),
+            extra: Mutex::default(),
+            prompt_fails: false,
+            prompt_lost: Mutex::default(),
+            prompt_lost_all: false,
+            deleted: Mutex::default(),
+            activity_fails_sessions: Mutex::default(),
+            liveness_unknown: false,
+            unknown_sessions: Mutex::default(),
+            usage_fails_sessions: Mutex::default(),
+            compact_fails: false,
+            compact_mark_probe: None,
+            compact_mark_at_post: Mutex::default(),
+            aborted: Mutex::default(),
+            abort_fails: AtomicBool::new(false),
+            switched_models: Mutex::default(),
+            wake_events: Mutex::default(),
+            switch_model_fails: AtomicBool::new(false),
+            switch_model_unchanged: false,
+            spawn_probe: AtomicBool::new(true),
+            usage: Mutex::default(),
+
+            compacted: Mutex::default(),
+            compaction_ms: Mutex::default(),
+            compaction_fails: AtomicBool::new(false),
+            compaction_calls: std::sync::atomic::AtomicUsize::new(0),
+            background_busy_age: None,
+            jobs_err_sessions: Mutex::default(),
+            jobs_calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let prs = Arc::new(FakePrs {
+            state: PrState::Missing,
+            merges: Mutex::default(),
+            merge_fails: AtomicBool::new(false),
+            probes: Mutex::default(),
+            url: Mutex::default(),
+        });
+        let uc = TickUseCase {
+            board: board.clone(),
+            sessions: Arc::new(SessionRouter::uniform(sess.clone())),
+            prs: prs.clone(),
+            clock: Arc::new(FixedClock),
+            state: state.clone(),
+            models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+            boot_ms: 0,
+            quota: None,
+        };
+        (uc, board, sess, prs)
+    };
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "коммент старее активности — доставка откладывается"
+    );
+    assert!(
+        state.0.lock().unwrap().comments.is_empty(),
+        "недоставленный коммент не помечается seen — иначе потерян навсегда"
+    );
+
+    // агент завершил ход ДО коммента (активность ниже времени коммента —
+    // fresh-путь), тот же seen-стейт: следующий тик доставляет коммент
+    let mut t2 = task(60, Status::InProgress);
+    let mut f2 = TaskFields::default();
+    f2.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_60").unwrap(),
+    );
+    t2.apply_fields(f2);
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![t2]),
+        log: Mutex::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments: vec![CommentRef {
+            id: "verdict".into(),
+            created_ms: 3000,
+            body: "вердикт".into(),
+        }],
+    });
+    let sess2 = Arc::new(FakeSessions {
+        switched: Mutex::default(),
+        prompts: Mutex::default(),
+        spawned: Mutex::default(),
+        activity_ms: Some(1000),
+        dead_sessions: Mutex::default(),
+        list_fails: false,
+        idle_reply: false,
+        specs: Mutex::default(),
+        live: Mutex::default(),
+        busy_ids: Mutex::default(),
+        extra: Mutex::default(),
+        prompt_fails: false,
+        prompt_lost: Mutex::default(),
+        prompt_lost_all: false,
+        deleted: Mutex::default(),
+        activity_fails_sessions: Mutex::default(),
+        liveness_unknown: false,
+        unknown_sessions: Mutex::default(),
+        usage_fails_sessions: Mutex::default(),
+        compact_fails: false,
+        compact_mark_probe: None,
+        compact_mark_at_post: Mutex::default(),
+        aborted: Mutex::default(),
+        abort_fails: AtomicBool::new(false),
+        switched_models: Mutex::default(),
+        wake_events: Mutex::default(),
+        switch_model_fails: AtomicBool::new(false),
+        switch_model_unchanged: false,
+        spawn_probe: AtomicBool::new(true),
+        usage: Mutex::default(),
+
+        compacted: Mutex::default(),
+        compaction_ms: Mutex::default(),
+        compaction_fails: AtomicBool::new(false),
+        compaction_calls: std::sync::atomic::AtomicUsize::new(0),
+        background_busy_age: None,
+        jobs_err_sessions: Mutex::default(),
+        jobs_calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let u2 = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sess2.clone())),
+        prs: Arc::new(FakePrs {
+            state: PrState::Missing,
+            merges: Mutex::default(),
+            merge_fails: AtomicBool::new(false),
+            probes: Mutex::default(),
+            url: Mutex::default(),
+        }),
+        clock: Arc::new(FixedClock),
+        state,
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: 0,
+        quota: None,
+    };
+    let out = u2.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "коммент доставлен после завершения хода");
+    assert!(!sess2.prompts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn multi_comment_tail_delivered_together() {
+    // #1206 Common-1: несколько комментов за один непрерывный ход агента
+    // (вердикт ревьювера + ответ владельца) доставляются одним промптом —
+    // доставка только последнего поглощала промежуточные навсегда
+    let mut t = task(61, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_61").unwrap(),
+    );
+    t.apply_fields(f);
+
+    // seen = агентский коммент "A": после него накопились два непрочитанных
+    let state = Arc::new(MemState(Mutex::default()));
+    state.0.lock().unwrap().comments.push("A".into());
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![t]),
+        log: Mutex::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments: vec![
+            CommentRef {
+                id: "A".into(),
+                created_ms: 900,
+                body: "агентский отчёт".into(),
+            },
+            CommentRef {
+                id: "c1".into(),
+                created_ms: 950,
+                body: "вердикт ревьювера".into(),
+            },
+            CommentRef {
+                id: "c2".into(),
+                created_ms: 980,
+                body: "ответ владельца".into(),
+            },
+        ],
+    });
+    let sess = Arc::new(FakeSessions {
+        switched: Mutex::default(),
+        prompts: Mutex::default(),
+        spawned: Mutex::default(),
+        activity_ms: Some(900),
+        dead_sessions: Mutex::default(),
+        list_fails: false,
+        idle_reply: false,
+        specs: Mutex::default(),
+        live: Mutex::default(),
+        busy_ids: Mutex::default(),
+        extra: Mutex::default(),
+        prompt_fails: false,
+        prompt_lost: Mutex::default(),
+        prompt_lost_all: false,
+        deleted: Mutex::default(),
+        activity_fails_sessions: Mutex::default(),
+        liveness_unknown: false,
+        unknown_sessions: Mutex::default(),
+        usage_fails_sessions: Mutex::default(),
+        compact_fails: false,
+        compact_mark_probe: None,
+        compact_mark_at_post: Mutex::default(),
+        aborted: Mutex::default(),
+        abort_fails: AtomicBool::new(false),
+        switched_models: Mutex::default(),
+        wake_events: Mutex::default(),
+        switch_model_fails: AtomicBool::new(false),
+        switch_model_unchanged: false,
+        spawn_probe: AtomicBool::new(true),
+        usage: Mutex::default(),
+
+        compacted: Mutex::default(),
+        compaction_ms: Mutex::default(),
+        compaction_fails: AtomicBool::new(false),
+        compaction_calls: std::sync::atomic::AtomicUsize::new(0),
+        background_busy_age: None,
+        jobs_err_sessions: Mutex::default(),
+        jobs_calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sess.clone())),
+        prs: Arc::new(FakePrs {
+            state: PrState::Missing,
+            merges: Mutex::default(),
+            merge_fails: AtomicBool::new(false),
+            probes: Mutex::default(),
+            url: Mutex::default(),
+        }),
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: 0,
+        quota: None,
+    };
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1);
+    let prompts = sess.prompts.lock().unwrap();
+    let sent = prompts.join("\n");
+    assert!(
+        sent.contains("вердикт ревьювера") && sent.contains("ответ владельца"),
+        "хвост доставлен целиком одним промптом: {prompts:?}"
+    );
+
+    // seen продвинулся на последний коммент хвоста
+    assert_eq!(
+        state.0.lock().unwrap().comments.last().map(String::as_str),
+        Some("c2")
+    );
+}
+
+#[tokio::test]
+async fn inflight_comment_delivered_after_agent_reply() {
+    // High-1 #1206: коммент создан ВО ВРЕМЯ хода агента (активность новее
+    // коммента — fresh=false навсегда, активность монотонна). После ответа
+    // агента (последнее сообщение — финальный ассистентский) хвост
+    // доставляется немедленно, без часового сталла
+    let mut t = task(62, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_62").unwrap(),
+    );
+    t.apply_fields(f);
+    let state = Arc::new(MemState(Mutex::default()));
+    state.0.lock().unwrap().comments.push("A".into());
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![t]),
+        log: Mutex::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments: vec![CommentRef {
+            id: "verdict".into(),
+            created_ms: 3000,
+            body: "вердикт ревьювера".into(),
+        }],
+    });
+
+    // агент ответил ПОСЛЕ коммента: activity 5000 > created 3000 — но ход
+    // завершён (idle_reply: последнее сообщение — финальный ответ)
+    let sess = Arc::new(FakeSessions {
+        activity_ms: Some(5000),
+        idle_reply: true,
+        prompt_fails: false,
+        prompt_lost: Mutex::default(),
+        prompt_lost_all: false,
+        deleted: Mutex::default(),
+        ..Default::default()
+    });
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sess.clone())),
+        prs: Arc::new(FakePrs {
+            state: PrState::Missing,
+            merges: Mutex::default(),
+            merge_fails: AtomicBool::new(false),
+            probes: Mutex::default(),
+            url: Mutex::default(),
+        }),
+        clock: Arc::new(FixedClock),
+        state,
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: 0,
+        quota: None,
+    };
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "in-flight коммент доставлен после ответа");
+    assert!(sess
+        .prompts
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|p| p.contains("вердикт ревьювера")));
+}

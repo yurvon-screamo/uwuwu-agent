@@ -20,6 +20,9 @@ pub mod incident;
 mod prompt_carrier_tests;
 #[cfg(test)]
 mod spawn_carrier_tests;
+mod stall_action;
+mod stall_gates;
+mod stall_pass;
 pub mod sweeper;
 #[cfg(test)]
 mod sweeper_tests;
