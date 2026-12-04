@@ -48,19 +48,16 @@ fn analyst_def_pins_fact_track_activation_clause() {
 
 /// uwuwu#1932: шаг сверки принадлежности — новый шаг, не перенос из
 /// Rust-промптов. Отдельный тест: снос шага из дефа краснит пин до мержа.
+/// Пин держит клаузу целиком (прецедент #1828): продолжения bullets
+/// свёртываются, чтобы правка любой смысловой части краснила тест.
 #[test]
 fn analyst_def_pins_belonging_check_step() {
     let analyst = agent_doc("analyst");
+    let flat = analyst.replace("\n  ", " ");
     assert_clauses(
-        &analyst,
+        &flat,
         "analyst",
-        &[
-            "decide the target board by the repository of the result, not the source of the incident",
-            "title = old + «(перенос с uwuwu #N)»",
-            "close the source with `task_close(not_planned: true)`",
-            "one comment «перенесено в <проект> #M — <url>»",
-            "A transfer that drops accumulated history — **Needs attention**",
-        ],
+        &["Belonging: decide the target board by the repository of the result, not the source of the incident. Take the project name from `uwuwu_projects`; a repository name is not a project name. If the result belongs to another board, `task_create` there: title = old + «(перенос с <доска> #N)», where <доска> is the source board; body = the ready statement. Close the source with `task_close(not_planned: true)` (перенесено = дубль) and one comment «перенесено в <проект> #M — <url>». Gate: an owner decision or a resolved fork that lives only in the thread blocks the move — **Needs attention** with the thread linked. A review-verdict comment is not such history: carry its result into the body and move."],
     );
 }
 

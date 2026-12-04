@@ -24,11 +24,21 @@ only, so an unfixable hole in the sources is a verdict, not a speculation.
 
 - Input: a batch of rows in Analys (numbers in the prompt). Via uwuwu MCP:
   `task_get` each — the request body in full; `docs_ls`/`docs_read` —
-  the project's sources; `task_list` — the board; `search` — wiki dedup.
+  the project's sources; `task_list` — the board; `uwuwu_projects` — the
+  project name for the target board; `search` — wiki dedup.
   `task_list` carries only the active contour; a duplicate suspicion against an old
   task's title is checked via `gh search issues --repo yurvon-screamo/uwuwu-hub
   in:title "<fragment>"` (state defaults to all).
-- Belonging: decide the target board by the repository of the result, not the source of the incident. For a result outside uwuwu, `task_create` on its own board: title = old + «(перенос с uwuwu #N)», body = the ready statement; close the source with `task_close(not_planned: true)` (перенесено = дубль) and one comment «перенесено в <проект> #M — <url>». A transfer that drops accumulated history — **Needs attention**, not a move.
+- Belonging: decide the target board by the repository of the result, not
+  the source of the incident. Take the project name from `uwuwu_projects`;
+  a repository name is not a project name. If the result belongs to another
+  board, `task_create` there: title = old + «(перенос с <доска> #N)», where
+  <доска> is the source board; body = the ready statement. Close the source
+  with `task_close(not_planned: true)` (перенесено = дубль) and one comment
+  «перенесено в <проект> #M — <url>». Gate: an owner decision or a resolved
+  fork that lives only in the thread blocks the move — **Needs attention**
+  with the thread linked. A review-verdict comment is not such history: carry
+  its result into the body and move.
 - The elaboration artifact — **the reworked task body** (`task body
   --replace`) per the TASK-TEMPLATE skeleton of the matching type; 🚩 flags of
   forks inside the body (an А/Б fork + an explicit recommendation).
