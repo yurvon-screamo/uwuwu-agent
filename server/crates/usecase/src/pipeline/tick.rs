@@ -1811,9 +1811,9 @@ impl TickUseCase {
         true
     }
 
-    /// Модель этапа по текущей карте — общий источник для смены модели
-    /// на wakeup и мягком пинге (#1923). Резолв живёт в
+    /// Модель этапа для мягкого пинга (#1923): резолв живёт в
     /// `SpawnModels::for_stage`, здесь только подставка сложности задачи.
+    /// Wakeup-пути зовут `for_stage` напрямую в `actions.rs`.
     fn stage_model(&self, slot: Slot, task: &Task) -> uwuwu_domain::SpawnModel {
         self.models.for_stage(slot, task.complexity())
     }
