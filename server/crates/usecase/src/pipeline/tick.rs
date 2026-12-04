@@ -1769,36 +1769,11 @@ impl TickUseCase {
         Ok(StallAct::Flagged)
     }
 
-    /// Хореография паркинга кап-точки: set_status → дайджест → сброс
-    /// раундов. false — set_status отказал: счётчик стоит на капе,
+    /// Паркинг кап-точки: кап достигнут (7-й подряд request_changes без
+    /// approve, #1311/#1884) — Needs attention с дайджестом, счётчик
+    /// раундов сброс. false — set_status отказал: счётчик стоит на капе,
     /// ретрай следующим count-переходом (раунд N+1 пройдёт —
     /// деградация benign).
-    async fn review_round_park(
-        &self,
-        board: &BoardPlan,
-        task: &Task,
-        digest: &str,
-        out: &mut TickOutcome,
-    ) -> bool {
-        if let Err(e) = self
-            .board
-            .set_status(&board.board, task.number(), Status::NeedsAttention)
-            .await
-        {
-            out.actions_failed += 1;
-            self.log_action_failed(task, e);
-            return false;
-        }
-        if let Err(e) = self.board.post_comment(task.number(), digest).await {
-            out.actions_failed += 1;
-            self.log_action_failed(task, e);
-        }
-        self.state.set_review_rounds(&board.board, task.number(), 0);
-        true
-    }
-
-    /// Автопаркинг кап-точки (старая механика): кап достигнут —
-    /// Needs attention + структурный дайджест, счётчик сброс.
     async fn review_round_force_park(
         &self,
         board: &BoardPlan,
@@ -1828,13 +1803,24 @@ impl TickUseCase {
              above; the last review session: {last}.",
             next + 1
         );
-        let parked = self.review_round_park(board, task, &digest, out).await;
-        // инкремент после set_status (Low раунда 3, класс verdict-ветки):
-        // отказ паркинга не насчитывает эскалацию, которой не было
-        if parked {
-            out.review_flagged += 1;
+        if let Err(e) = self
+            .board
+            .set_status(&board.board, task.number(), Status::NeedsAttention)
+            .await
+        {
+            out.actions_failed += 1;
+            self.log_action_failed(task, e);
+            return false;
         }
-        parked
+        if let Err(e) = self.board.post_comment(task.number(), &digest).await {
+            out.actions_failed += 1;
+            self.log_action_failed(task, e);
+        }
+        self.state.set_review_rounds(&board.board, task.number(), 0);
+        // инкремент после set_status: отказ паркинга не насчитывает
+        // эскалацию, которой не было
+        out.review_flagged += 1;
+        true
     }
 
     /// Один раунд пинга: мягкий — прямым промптом в сессию (мгновенное
