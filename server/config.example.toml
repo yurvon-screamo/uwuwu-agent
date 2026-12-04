@@ -90,23 +90,6 @@ peak = { enabled = true, start_min = 360, end_min = 600 }
 # login_window_min = 15
 # client_ttl_days = 30
 
-# Судья конвейера (#1364): decision-модель статусных решений на сталл- и
-# кап-точках — вместо автопингов/автопаркинга. Ключ: env GEMINI_API_KEY
-# (нет ключа при enabled=true — контур off с громким warn). Секция не
-# задана / enabled=false — off (opt-in владельца).
-# [judge]
-# enabled = true
-# model = "gemini-decision-1"
-# every_ms = 7200000        # интервал повторных вызовов на одной тишине
-#                           # (0 — решение на каждом сталл-тике: жжёт квоту)
-# escalate_after = 3        # гвард: вызовов без смены статуса до паркинга
-#                           # (0 — гвард выключен: судья решает бесконечно)
-# comments_tail = 4         # комментов в контексте
-# comment_max_chars = 1500
-# body_max_chars = 6000     # тела бывают 10–40k — TPM-дисциплина
-# msg_max_chars = 800       # трим ассистентского ответа в хвосте сессии
-# rpm_limit = 5             # полоса вызовов (в минуту) — квоты тира волны
-
 # Автокомпакт (#1221 + #1607 срез 4): тик супервизора при неактивности
 # ≥ idle_min и занятости окна контекста ≥ min_context_pct % лимита модели
 # стреляет нативным compact опенкода (doc-сессии ботов дозаправляют
@@ -192,7 +175,7 @@ env_gc_verdict_deadline_ms = 900000
 env_gc_bootstrap_delete_attempts = 3
 clean_batch_cap = 50
 slot_session_live_ms = 7200000
-review_round_cap = 4
+review_round_cap = 7
 clean_journal_cap = 100
 spawn_cooldown_ms = 900000
 stall_silence_ms = 3600000
@@ -223,7 +206,6 @@ verify_attempts = 3
 verify_pause_ms = 1000
 state_cap = 5000
 spawns_max_per_hour = 10
-judge_restart_recent_ms = 3600000
 spawn_budget_window_ms = 3600000
 memory_snapshot_period_ms = 1800000
 sidecar_timeout_ms = 120000

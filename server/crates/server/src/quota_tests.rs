@@ -158,7 +158,7 @@ async fn cache_expires_after_ttl_and_refetches() {
 }
 
 /// Таймаут HTTP-вызова (ревью High-1): медленный эндпоинт — Err за
-/// ограниченное время, тик не висит (прецедент judge.rs).
+/// ограниченное время, тик не висит.
 #[tokio::test]
 async fn slow_endpoint_times_out_as_err() {
     use std::io::{Read, Write};

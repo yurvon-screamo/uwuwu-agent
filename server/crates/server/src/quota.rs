@@ -15,7 +15,7 @@ use uwuwu_usecase::{QuotaProbe, QuotaSnapshot, UsecaseError, UsecaseResult};
 /// несколько строк за тик — один вызов на окно кэша, не на строку.
 const CACHE_TTL: Duration = Duration::from_secs(300);
 /// Таймаут одного вызова пробы (вызов идёт внутри тика: зависание — не
-/// Err, ограничиваем на клиенте и на вызове; прецедент judge.rs).
+/// Err, ограничиваем на клиенте и на вызове).
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn quota_probe_from_cfg(cfg: &QuotaCfg) -> UsecaseResult<Arc<dyn QuotaProbe>> {

@@ -69,8 +69,8 @@ pub use pipeline::{
 };
 pub use ports::{
     AgentSessionGateway, AssistantReply, Clock, CommentRef, CronRow, CronRunTrack, CronStateStore,
-    DecisionJudge, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueDigest,
-    IssueFieldStore, IssueIndexSource, IssueView, JudgeCfg, JudgeContext, JudgeSessionTail,
+    DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueDigest,
+    IssueFieldStore, IssueIndexSource, IssueView,
     Liveness, PostCheck, PrGateway, PrProbe, PrState, QuotaProbe, QuotaSnapshot, RowRef,
     SessionInfo, SessionSpec, StatusDelivery, TaskBoardRepo, TickStateStore, WikiRepo,
 };
