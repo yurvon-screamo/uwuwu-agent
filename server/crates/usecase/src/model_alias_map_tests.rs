@@ -30,7 +30,7 @@ fn canonical_assignment_raws() -> HashMap<String, String> {
         ("test-reviewer", "smart"),
         ("analyst", "common"),
         ("analyst-reviewer", "common"),
-        ("dreamer", "common"),
+        ("dreamer", "smart"),
     ])
 }
 
@@ -119,10 +119,10 @@ fn canonical_carries_owner_model_map() {
     for agent in [Agent::Developer, Agent::Tester] {
         assert_eq!(models.for_agent(agent), flash, "{agent:?} — flash");
     }
-    for agent in [Agent::Analyst, Agent::Dreamer] {
-        assert_eq!(models.for_agent(agent), common, "{agent:?} — common");
-    }
+    let analyst = Agent::Analyst;
+    assert_eq!(models.for_agent(analyst), common, "{analyst:?} — common");
     for agent in [
+        Agent::Dreamer,
         Agent::PlanReviewer,
         Agent::CodeQualityReviewer,
         Agent::TestReviewer,
