@@ -16,11 +16,38 @@ use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
-use uwuwu_domain::{Agent, PeakWindow, Slot, SpawnModel, Status, Task};
+use uwuwu_domain::{Agent, Complexity, PeakWindow, Slot, SpawnModel, Status, Task};
 
 /// Канон-карта владельца (единственный механизм моделей — #1154).
 fn models() -> Arc<SpawnModels> {
     Arc::new(SpawnModels::canonical())
+}
+
+/// Единственный резолв модели этапа (#1923 ревью раунд 2 Low-1):
+/// слот — модель своего агента со сдвигом сложности, нет агента — default.
+/// Один вызов на спавн/wakeup/пинг, копий в pipeline больше нет.
+#[test]
+fn stage_model_resolution_is_single_and_shifted() {
+    let models = models();
+    for complexity in [Complexity::Low, Complexity::Regular, Complexity::High] {
+        for slot in Slot::ALL {
+            let expected = Agent::of_slot(slot)
+                .map(|agent| models.for_agent_shifted(agent, complexity))
+                .unwrap_or_else(|| models.for_default());
+            assert_eq!(
+                models.for_stage(slot, complexity),
+                expected,
+                "{slot:?}/{complexity:?}"
+            );
+            // alias и model лога считаются из одного уровня карты (#1923
+            // ревью раунда 3): alias_for_stage указывает на ту же модель.
+            let alias = models.alias_for_stage(slot, complexity);
+            assert_eq!(
+                models.for_stage(slot, complexity),
+                *models.model_for_alias(alias)
+            );
+        }
+    }
 }
 
 /// Захватывающий шлюз: спеки create_session + выдача list_sessions.
@@ -436,7 +463,7 @@ async fn dreamer_spawn_carries_model_from_server_map() {
     // Assert
     assert_eq!(spawned, 1, "дример-спавн состоялся");
     let aliases = crate::runtime_cfg::executor::aliases();
-    assert_model(sessions.spec_of(), "дример-спавн", &aliases["common"]);
+    assert_model(sessions.spec_of(), "дример-спавн", &aliases["smart"]);
 }
 
 #[tokio::test]
@@ -477,21 +504,26 @@ async fn cron_run_carries_model_from_server_map() {
 #[test]
 fn peak_gate_applies_only_to_glm_provider_1680() {
     let models = SpawnModels::canonical();
-    // GLM-провайдер: peak держит их этапы (#1824: flash — тоже GLM).
+    // GLM-провайдер: peak держит их этапы (#1919: flash/common ушли на opencode-go,
+    // под peak остался только smart — ревьюверы и дример).
     for agent in [
-        Agent::Developer,
-        Agent::Tester,
         Agent::PlanReviewer,
         Agent::CodeQualityReviewer,
         Agent::TestReviewer,
+        Agent::Dreamer,
     ] {
         assert!(
             crate::spawn_models::peak_applies(&models.for_agent(agent)),
             "GLM-этап должен попадать под peak: {agent:?}"
         );
     }
-    // common — opencode-go (#1830: analyst, analyst-reviewer, dreamer): без отложек.
-    for agent in [Agent::Analyst, Agent::Dreamer, Agent::AnalystReviewer] {
+    // flash и common — opencode-go: без отложек.
+    for agent in [
+        Agent::Developer,
+        Agent::Tester,
+        Agent::Analyst,
+        Agent::AnalystReviewer,
+    ] {
         assert!(
             !crate::spawn_models::peak_applies(&models.for_agent(agent)),
             "не-GLM этап не должен попадать под peak: {agent:?}"

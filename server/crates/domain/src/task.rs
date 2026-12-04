@@ -52,8 +52,9 @@ impl Status {
     /// рёбра пайплайна + Needs attention из любой рабочей стадии; Done —
     /// только через close владельца (не task_edit); Done/Deleted/Empty —
     /// без исходящих рёбер (реопен/легаси — владелец в UI, мимо MCP).
-    /// Fast-track (#1135, развилка 6): Draft/Analys/Todo → In Progress —
-    /// владелец тащит простые задачи сразу в работу.
+    /// Fast-track (#1135, развилка 6): Analys/Todo → In Progress —
+    /// владелец тащит простые задачи сразу в работу. Драфт (#1922) входит
+    /// в пайплайн только со словом владельца — см. can_transition_with_answer.
     pub fn can_transition(from: Self, to: Self) -> bool {
         use Status as S;
         if from == to {
@@ -82,7 +83,7 @@ impl Status {
         }
         matches!(
             (from, to),
-            (S::Draft, S::Todo | S::Analys | S::InProgress | S::Deleted)
+            (S::Draft, S::Deleted)
                 | (
                     S::Analys,
                     S::ReviewAnalys | S::InProgress | S::NeedsAttention | S::Deleted
@@ -169,7 +170,14 @@ impl Status {
         owner_answer: Option<&str>,
     ) -> bool {
         let answered = owner_answer.is_some_and(|text| !text.trim().is_empty());
+        // #1922: драфт агента лежит вне пайплайна; слово владельца —
+        // единственный вход в Analys/Todo/ fast-track. Self-attested:
+        // актеры MCP неразличимы, ответ — дословная цитата слова владельца.
+        let draft_promotion = from == Self::Draft
+            && answered
+            && matches!(to, Self::Analys | Self::Todo | Self::InProgress);
         Self::can_transition_with(from, to, direct, fact_track)
+            || draft_promotion
             || (from == Self::NeedsAttention && answered && Self::can_resume_after_answer(to))
     }
 }
@@ -987,7 +995,6 @@ mod tests {
         use Status as S;
         // рёбра пайпа
         for (from, to) in [
-            (S::Draft, S::Todo),
             (S::Draft, S::Deleted),
             (S::Todo, S::Design),
             (S::Todo, S::InProgress),
@@ -1013,7 +1020,6 @@ mod tests {
             (S::UserReview, S::InProgress),
             (S::NeedsAttention, S::InProgress),
             // аналитика (#1135): вход потока и цикл с ревью
-            (S::Draft, S::Analys),
             (S::Analys, S::ReviewAnalys),
             (S::Analys, S::NeedsAttention),
             (S::Analys, S::Deleted),
@@ -1023,8 +1029,7 @@ mod tests {
             (S::Todo, S::Analys),
             (S::Wait, S::Analys),
             (S::NeedsAttention, S::Analys),
-            // fast-track (развилка 6): Draft/Analys/Todo → In Progress
-            (S::Draft, S::InProgress),
+            // fast-track (развилка 6): Analys/Todo → In Progress
             (S::Analys, S::InProgress),
         ] {
             assert!(
@@ -1168,6 +1173,55 @@ mod tests {
             );
         }
         assert!(!S::can_resume_after_answer(S::Wait), "Wait — не вопрос");
+    }
+
+    #[test]
+    fn owner_word_promotes_draft_into_pipeline() {
+        use Status as S;
+        for target in [S::Analys, S::Todo, S::InProgress] {
+            assert!(
+                !S::can_transition(S::Draft, target),
+                "без слова владельца драфт не входит в пайплайн: {target:?}"
+            );
+            assert!(
+                !S::can_transition_with_answer(S::Draft, target, false, false, None),
+                "пустое слово владельца не открывает {target:?}"
+            );
+            assert!(
+                !S::can_transition_with_answer(S::Draft, target, false, false, Some("   "),),
+                "пробелы не считаются словом владельца: {target:?}"
+            );
+            assert!(
+                S::can_transition_with_answer(
+                    S::Draft,
+                    target,
+                    false,
+                    false,
+                    Some("владелец: подними"),
+                ),
+                "слово владельца открывает {target:?}"
+            );
+        }
+        assert!(
+            S::can_transition(S::Draft, S::Deleted),
+            "снос драфта не требует подъёма"
+        );
+        assert!(
+            !S::can_transition(S::Draft, S::Wait),
+            "Draft → Wait по-прежнему вне канона"
+        );
+    }
+
+    #[test]
+    fn draft_has_no_stage_slot_or_cup_slot() {
+        let draft = Task::new(11, "черновик агента".into(), Status::Draft);
+        assert_eq!(draft.stage_slot(), None, "у драфта нет сессионного слота");
+        assert_eq!(
+            draft.stage_needs_spawn(),
+            None,
+            "фабрика не спавнит по драфту"
+        );
+        assert!(!draft.status().is_active(), "драфт не держит слот CUP");
     }
 
     #[test]

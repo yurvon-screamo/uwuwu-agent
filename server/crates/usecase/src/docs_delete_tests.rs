@@ -107,6 +107,17 @@ impl BlobStore for RecordingBlob {
         Ok(())
     }
 
+    async fn get(&self, _key: &uwuwu_domain::BlobKey) -> UsecaseResult<Vec<u8>> {
+        self.bytes
+            .lock()
+            .expect("bytes")
+            .last()
+            .cloned()
+            .ok_or_else(|| {
+                UsecaseError::Blob("no backup bytes were written by this store".to_string())
+            })
+    }
+
     fn presign_put_url(&self, _key: &uwuwu_domain::BlobKey, _ctype: &str) -> String {
         "https://blob.example/put".to_string()
     }

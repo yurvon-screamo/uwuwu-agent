@@ -23,6 +23,7 @@ pub const MOCK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/session/{id}/command"),
     ("POST", "/api/session/{id}/shell"),
     ("POST", "/api/session/{id}/agent"),
+    ("POST", "/api/session/{id}/model"),
     ("GET", "/api/session/{id}/message"),
     ("POST", "/api/session/{id}/compact"),
     ("GET", "/api/experimental/job"),

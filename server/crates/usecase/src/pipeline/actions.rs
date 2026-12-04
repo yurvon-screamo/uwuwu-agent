@@ -118,10 +118,7 @@ impl TickUseCase {
         // карты (раньше шла по default-ключу); переход пинен тестом
         // dev_spawn_pins_the_developer_agent, ключи канонически одинаковы
         let complexity = task.complexity();
-        let work_model = match Agent::of_slot(slot) {
-            Some(agent) => self.models.for_agent_shifted(agent, complexity),
-            None => self.models.for_default(),
-        };
+        let work_model = self.models.for_stage(slot, complexity);
         let model_label = format!("{}/{}", work_model.model.provider(), work_model.model.id());
         let work = sessions
             .create_session(&SessionSpec {
@@ -147,17 +144,7 @@ impl TickUseCase {
         // двойную доставку в новую сессию).
         self.state
             .clear_round_reentry_pending(&board.board, task.number());
-        let alias = Agent::of_slot(slot)
-            .map(|agent| {
-                self.models
-                    .alias_for_key_shifted(naming::agent_name(agent), complexity)
-                    .as_str()
-            })
-            .unwrap_or_else(|| {
-                self.models
-                    .alias_for_key_shifted("default", complexity)
-                    .as_str()
-            });
+        let alias = self.models.alias_for_stage(slot, complexity).as_str();
         tracing::info!(event = "spawn.done", number = task.number(), slot = ?slot,
             session = %work, env = %env_repo,
             complexity = crate::naming::complexity_name(complexity),
@@ -319,9 +306,7 @@ impl TickUseCase {
                 // будильник: пик держит не-high только у целевого провайдера
                 // (#1680); живой агент другого провайдера будится в окне.
                 let complexity = task.complexity();
-                let slot_model = Agent::of_slot(slot)
-                    .map(|agent| self.models.for_agent_shifted(agent, complexity))
-                    .unwrap_or_else(|| self.models.for_default());
+                let slot_model = self.models.for_stage(slot, complexity);
                 let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model);
                 if slot_policy.peak.holds(now) && task.priority() != Priority::High {
                     tracing::info!(
@@ -329,22 +314,20 @@ impl TickUseCase {
                         number = task.number(),
                         complexity = crate::naming::complexity_name(complexity),
                         shift = complexity.tier_delta(),
-                        alias = Agent::of_slot(slot)
-                            .map(|agent| {
-                                self.models
-                                    .alias_for_key_shifted(naming::agent_name(agent), complexity)
-                                    .as_str()
-                            })
-                            .unwrap_or_else(|| {
-                                self.models
-                                    .alias_for_key_shifted("default", complexity)
-                                    .as_str()
-                            }),
+                        alias = self.models.alias_for_stage(slot, complexity).as_str(),
                         model = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
                         "Wakeup deferred: peak window"
                     );
                     return Ok(WakeAct::Deferred);
                 }
+                // #1923: карта моделей сменилась (#1919) — живая сессия
+                // держит stale-модель с рождения. Актуализируем её по
+                // текущей карте ДО любого хода: раунд-промпта, re-entry
+                // тестера и wakeup по свежим комментам. Идемпотентность —
+                // в адаптере: совпадающая модель не шлёт POST. Отказ —
+                // Err без seen-маркера, доставка повторится тиком (#1288).
+                self.actualize_session_model(board, task.number(), session, &slot_model)
+                    .await?;
                 // Раунд-промпт мастер-сессии (#1626 срез 2) — та же политика
                 // запуска, что у будильника
                 if let Some(act) = self
@@ -426,9 +409,7 @@ impl TickUseCase {
                 // Пик фильтруется по сдвинутой модели слота (#1689/#1680).
                 let spawn = Action::Spawn { slot };
                 let complexity = task.complexity();
-                let slot_model = Agent::of_slot(slot)
-                    .map(|agent| self.models.for_agent_shifted(agent, complexity))
-                    .unwrap_or_else(|| self.models.for_default());
+                let slot_model = self.models.for_stage(slot, complexity);
                 let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model);
                 if gate(task, &spawn, slot_policy, global_active, now) != Gate::Allowed {
                     tracing::info!(
@@ -436,17 +417,7 @@ impl TickUseCase {
                         number = task.number(),
                         complexity = crate::naming::complexity_name(complexity),
                         shift = complexity.tier_delta(),
-                        alias = Agent::of_slot(slot)
-                            .map(|agent| {
-                                self.models
-                                    .alias_for_key_shifted(naming::agent_name(agent), complexity)
-                                    .as_str()
-                            })
-                            .unwrap_or_else(|| {
-                                self.models
-                                    .alias_for_key_shifted("default", complexity)
-                                    .as_str()
-                            }),
+                        alias = self.models.alias_for_stage(slot, complexity).as_str(),
                         model = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
                         "Respawn held: пик-окно/CUP"
                     );
@@ -665,6 +636,56 @@ impl TickUseCase {
         )
     }
 
+    /// Актуализация модели перед любым промптом в живую сессию (#1923):
+    /// wakeup по комментам, раунд-промпт, re-entry тестера, мягкий пинг —
+    /// один контракт и один event. Ok(false) означает, что
+    /// модель уже совпадала: действие в лог не пишем (ревью Low-1).
+    pub(crate) async fn actualize_session_model(
+        &self,
+        board: &BoardPlan,
+        number: u64,
+        session: &str,
+        model: &uwuwu_domain::SpawnModel,
+    ) -> UsecaseResult<bool> {
+        let target = format!("{}/{}", model.model.provider(), model.model.id());
+        match self
+            .sessions
+            .project(&board.project)
+            .switch_model(session, model.clone())
+            .await
+        {
+            Ok(changed) => {
+                if changed {
+                    tracing::info!(
+                        event = "wakeup.model_actualized",
+                        number,
+                        model = %target,
+                        variant = model.variant.as_deref().unwrap_or("default"),
+                        "Модель живой сессии приведена к текущей карте"
+                    );
+                } else {
+                    tracing::debug!(
+                        event = "wakeup.model_unchanged",
+                        number,
+                        model = %target,
+                        "Модель живой сессии уже соответствует карте"
+                    );
+                }
+                Ok(changed)
+            }
+            Err(e) => {
+                tracing::warn!(
+                    event = "wakeup.model_switch_failed",
+                    number,
+                    model = %target,
+                    error = %e,
+                    "Не удалось актуализировать модель живой сессии — доставка повторится тиком"
+                );
+                Err(e)
+            }
+        }
+    }
+
     /// Респавн мёртвой сессии стадии через луп-гвард (attention-механика:
     /// респавн = повтор слота при неизменном статусе; >2 → Needs attention).
     /// Политика запуска (пик/CUP) проверена вызывающим wakeup-путём.
@@ -805,9 +826,7 @@ impl TickUseCase {
         }
         let spawn = Action::Spawn { slot };
         let complexity = task.complexity();
-        let slot_model = Agent::of_slot(slot)
-            .map(|agent| self.models.for_agent_shifted(agent, complexity))
-            .unwrap_or_else(|| self.models.for_default());
+        let slot_model = self.models.for_stage(slot, complexity);
         let slot_policy = crate::spawn_models::peak_policy_for_model(plan.policy, &slot_model);
         if gate(
             task,
@@ -822,17 +841,7 @@ impl TickUseCase {
                 number = task.number(),
                 complexity = crate::naming::complexity_name(complexity),
                 shift = complexity.tier_delta(),
-                alias = Agent::of_slot(slot)
-                    .map(|agent| {
-                        self.models
-                            .alias_for_key_shifted(naming::agent_name(agent), complexity)
-                            .as_str()
-                    })
-                    .unwrap_or_else(|| {
-                        self.models
-                            .alias_for_key_shifted("default", complexity)
-                            .as_str()
-                    }),
+                alias = self.models.alias_for_stage(slot, complexity).as_str(),
                 model = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
                 "Respawn потерянной сессии held: пик/CUP"
             );

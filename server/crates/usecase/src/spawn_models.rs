@@ -8,7 +8,7 @@
 use crate::model_aliases::{ModelAlias, ModelAliases};
 use crate::naming;
 use std::collections::HashMap;
-use uwuwu_domain::{Agent, Complexity, SpawnModel, SpawnPolicy};
+use uwuwu_domain::{Agent, Complexity, Slot, SpawnModel, SpawnPolicy};
 
 /// Провайдер peak-окна живёт в `[pipeline] peak_provider` config.toml (uwuwu#1726).
 pub fn peak_provider() -> String {
@@ -36,6 +36,7 @@ pub fn peak_policy_for_model(policy: SpawnPolicy, model: &SpawnModel) -> SpawnPo
 /// Раскладка владельца: 26.11 (#1684) flash — default/developer/analyst,
 /// common — tester/dreamer, smart — ревьюверы; 27.11 (#1693) tester → flash;
 /// 01.12 (#1830) analyst/analyst-reviewer → common;
+/// 04.12 (#1919) dreamer → smart, flash → hy4-flash, common → deepseek-v4.1-flash;
 /// живой конфиг не менялся, канон и `config.example.toml` следуют за ним.
 pub fn canonical_assignments() -> HashMap<String, ModelAlias> {
     crate::runtime_cfg::executor::models()
@@ -142,6 +143,26 @@ impl SpawnModels {
     /// То же для агента конвейера: один вызов для всех стадийных спавнов.
     pub fn for_agent_shifted(&self, agent: Agent, complexity: Complexity) -> SpawnModel {
         self.for_key_shifted(naming::agent_name(agent), complexity)
+    }
+
+    /// Модель этапа конвейера: именованный слот берёт модель своего
+    /// агента со сдвигом сложности, безымянный — default (#1923 ревью
+    /// Low-1). Единственный резолв для спавна, wakeup, мягкого пинга —
+    /// копии в pipeline разъехались бы при правке пика.
+    pub fn for_stage(&self, slot: Slot, complexity: Complexity) -> SpawnModel {
+        Agent::of_slot(slot)
+            .map(|agent| self.for_agent_shifted(agent, complexity))
+            .unwrap_or_else(|| self.for_default())
+    }
+
+    /// Уровень алиаса той же модели этапа — для поля `alias` логов.
+    /// Рядом с `for_stage`, чтобы `alias` и `model` в одной записи лога
+    /// всегда считались по одному правилу слот → агент → ключ карты
+    /// (#1923 ревью раунда 3).
+    pub fn alias_for_stage(&self, slot: Slot, complexity: Complexity) -> ModelAlias {
+        Agent::of_slot(slot)
+            .map(|agent| self.alias_for_key_shifted(naming::agent_name(agent), complexity))
+            .unwrap_or_else(|| self.alias_for_key_shifted("default", complexity))
     }
 
     /// Модель агента конвейера (по имени из naming::agent_name).

@@ -1,6 +1,7 @@
 //! Реестр MCP-инструментов: дескрипторы + диспетчер. Тонкие обёртки
 //! юзкейсов (views) — никакой бизнес-логики в presentation.
 
+use super::text_input::{resolve_text, text_source_error};
 use base64::Engine as _;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -226,7 +227,7 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_create",
-            "Create a task on the project board (Analys; title unique; direct — straight to In Progress; an owner order «here and now»/«сделай сейчас» is a direct task — set direct, unsure → ask before create: a direct order born without the flag silently runs the full pipeline)",
+            "Create a task on the project board (Analys by default; draft — a Draft row outside the pipeline until the owner promotes it; title unique; direct — straight to In Progress; an owner order «here and now»/«сделай сейчас» is a direct task — set direct, unsure → ask before create: a direct order born without the flag silently runs the full pipeline)",
             object(json!({
                 "title": string("title (unique on the board)"),
                 "project": string("project; default uwuwu"),
@@ -236,7 +237,8 @@ pub fn tool_descriptors() -> Value {
                 "complexity": string("regular|high|low; default regular; shifts the model tier by 0/+1/-1"),
                 "automerge": json!({"type":"boolean","description":"automerge: merge the PR on entering Review, the row stays in Review; default true (direct — false)"}),
                 "direct": json!({"type":"boolean","description":"direct task (#1357): row goes straight to In Progress, the agent finalizes to Review itself bypassing factory stages. Set true when the owner's order is «here and now»/«сделай сейчас» — execution outside the full pipeline; unsure whether the order is direct → ask the owner BEFORE create: with the default false a direct order silently lands in Analys and runs the full pipeline. Only on the owner's direct order — verbatim quote of the order in the body; default false"}),
-                "fact_track": json!({"type":"boolean","description":"fact_track task (#1631): shortened pipe without Design and Testing — only In Progress → Result review → Review. Create-only, immutable, mutually exclusive with direct; default false"})
+                "fact_track": json!({"type":"boolean","description":"fact_track task (#1631): shortened pipe without Design and Testing — only In Progress → Result review → Review. Create-only, immutable, mutually exclusive with direct; default false"}),
+                "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys/Todo/In Progress with owner_answer on task_edit. Closing/deleting a draft keeps the existing contours (task_close or the Draft → Deleted edge) — no owner-word gate. Mutually exclusive with direct and fact_track; default false"})
             }))
         ),
         tool(
@@ -253,7 +255,7 @@ pub fn tool_descriptors() -> Value {
                 "title": string("new title"),
                 "type": string(&(type_enum_list() + "; empty — leave untouched")),
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
-                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage (fix the reply in the body/thread first). Ignored with a note when the row is not in Needs attention"),
+                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body/thread first. Ignored with a note when no owner word is needed"),
                 "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; approve resets the round streak, request_changes and verdict-less transitions count into the round cap")
             }))
         ),
@@ -267,10 +269,21 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_comment",
-            "Comment on a task (question/report to the owner; wakes agents)",
+            "Comment on a task (question/report to the owner; wakes agents). Short text — \
+             inline via text. Large text (a report of tens of KB) — via text_blob: upload the \
+             file to the blob channel with blob_put (omit data_base64 for the presigned PUT, \
+             then send the bytes from the shell with curl -X PUT -H 'Content-Type: <receipt \
+             content-type>' --data-binary @file '<put_url>') and pass the receipt key; the \
+             server reads the object as UTF-8 and posts it verbatim — no JSON/JS escaping \
+             in the agent session. Exactly one of text/text_blob: both or neither is refused. \
+             A missing object, non-UTF-8 bytes, an empty/whitespace-only object or an oversized \
+             object is refused without posting",
             object(json!({
                 "number": integer("task number"),
-                "text": string("comment text"),
+                "text": string("comment text (inline; for large reports use text_blob)"),
+                "text_blob": string("blob key holding the comment text as UTF-8 bytes \
+                                     (uploaded via blob_put; the server reads it — no manual \
+                                     escaping)"),
                 "reply_to": string("quote anchor for thread reply (optional)")
             }))
         ),
@@ -385,8 +398,13 @@ pub fn tool_descriptors() -> Value {
             "task_body",
             "Full replacement of the task body (fm is not written into the body — fields are \
              native; a copied task_get header and comments tail are stripped on write; edit \
-             large bodies sectionally via task_body_section). Write, not read: without the \
-             body parameter — loud refusal; explicit empty string clears the body",
+             large bodies sectionally via task_body_section). Write, not read: without body \
+             or body_blob — loud refusal; explicit empty string clears the body. For a large \
+             body, body_blob names a blob_put object with the UTF-8 markdown: the server reads \
+             it, so the agent never escapes a large literal (same channel as task_comment's \
+             text_blob). Exactly one of body/body_blob: both are refused. An empty or \
+             whitespace-only blob object is refused — it must never clear the body (only an \
+             explicit body: \"\" clears deliberately)",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -394,7 +412,9 @@ pub fn tool_descriptors() -> Value {
                               comments tail are stripped on write; ABSENT parameter is a loud \
                               refusal (read via task_get); empty or whitespace-only string — \
                               clear deliberately; fm/task_get-header-only input or a comments \
-                              tail without body is refused (no effective content)")
+                              tail without body is refused (no effective content)"),
+                "body_blob": string("blob key holding the full body as UTF-8 bytes (uploaded \
+                                    via blob_put; the server reads it — no manual escaping)")
             }))
         ),
         tool(
@@ -851,6 +871,10 @@ impl ToolHub {
             .get("fact_track")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        // draft-класс (#1922): агентский черновик вне пайплайна; подъём —
+        // только по слову владельца (owner_answer на task_edit). Взаимоисключён
+        // с direct/fact_track — отказ ниже, в юзкейсе.
+        let draft = args.get("draft").and_then(|v| v.as_bool()).unwrap_or(false);
         // direct-строке дефолт off (план #1357, развилка 5): мерж только по
         // явному мандату владельца (automerge: true в create-вызове), не по
         // умолчанию конвейера. Не-boolean значение (null не считается —
@@ -876,13 +900,16 @@ impl ToolHub {
             automerge,
             direct,
             fact_track,
+            draft,
         };
         let n = self
             .writer
             .create(project, spec)
             .await
             .map_err(|e| e.to_string())?;
-        ok_text(if direct {
+        ok_text(if draft {
+            format!("draft task #{n} created (Draft) on the {project} board — outside the pipeline until the owner promotes it")
+        } else if direct {
             format!("direct task #{n} created (In Progress) on the {project} board")
         } else if fact_track {
             format!("fact_track task #{n} created (Analys) on the {project} board")
@@ -900,7 +927,7 @@ impl ToolHub {
             .map(str::to_string);
         let status = str_arg(args, "status");
         if owner_answer.is_some() && status.is_none() {
-            return Err("owner_answer requires a status transition out of Needs attention".into());
+            return Err("owner_answer requires a status transition (Needs attention → source stage or Draft → pipeline stage)".into());
         }
         // Парность вердикта (#1837): вердикт описывает переход — легален
         // только в одном вызове со status, иначе громкий отказ (прецедент
@@ -969,7 +996,7 @@ impl ToolHub {
             None => format!("task #{number} updated"),
         };
         if receipt.owner_answer_ignored {
-            text.push_str("; owner_answer ignored: the row was not in Needs attention");
+            text.push_str("; owner_answer ignored: no owner-word transition was made (not Needs attention → source stage, not Draft → pipeline stage)");
         }
         ok_text(text)
     }
@@ -990,13 +1017,16 @@ impl ToolHub {
 
     async fn task_comment(&self, args: &Value) -> Result<Value, String> {
         let number = need_number(args)?;
-        let text = arg_str(args, "text");
+        let text = resolve_text(&self.blobs, args, "text", "text_blob")
+            .await?
+            .ok_or_else(|| text_source_error("text", "text_blob"))?;
         let reply = str_arg(args, "reply_to");
+        let size = text.len();
         self.writer
             .comment(number, &text, reply.as_deref())
             .await
             .map_err(|e| e.to_string())?;
-        ok_text(format!("comment posted to #{number}"))
+        ok_text(format!("comment posted to #{number} ({size} bytes)"))
     }
 
     async fn task_close(&self, args: &Value) -> Result<Value, String> {
@@ -1066,10 +1096,10 @@ impl ToolHub {
         let number = need_number(args)?;
         // «параметр отсутствует» ≠ «явно пустая строка» (#1572): Option-разбор
         // на границе; отказ с длиной носителя и рецептом строит юзкейс
-        let body = args.get("body").and_then(|v| v.as_str());
+        let body = resolve_text(&self.blobs, args, "body", "body_blob").await?;
         let receipt = self
             .writer
-            .set_body(project, number, body)
+            .set_body(project, number, body.as_deref())
             .await
             .map_err(|e| e.to_string())?;
         // явная очистка названа актом (ревью #1572 Low): секционный путь
