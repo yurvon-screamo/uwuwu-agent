@@ -1,0 +1,1112 @@
+//! Пик-окна: отложенные спавны и приоритеты (#1680).
+//!
+//! Сцены перенесены из tick_tests.rs без правок (#1864).
+
+use super::*;
+
+#[tokio::test]
+async fn glm_medium_spawn_defers_in_peak_1824() {
+    // #1824: peak-гейт держит medium-спавн этапа на GLM. После #1919 flash
+    // (developer) ушёл на opencode-go — тест использует явную glm-карту.
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, _, _, _) = fixture_usecase_with_models(
+        vec![medium_design(900)],
+        Vec::new(),
+        state,
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        glm_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.deferred_peak, 1, "GLM-этап откладывается окном");
+    assert_eq!(out.spawns_done, 0, "GLM-этап не спавнится в окне");
+}
+
+#[tokio::test]
+async fn medium_wakeup_deferred_in_peak() {
+    // UC-05/#1200: пик держит будильник не-high строки — prompt не уходит,
+    // коммент копится (last_comment_id не пишется), доставка после окна
+    let state = Arc::new(MemState(Mutex::default()));
+    let mut t = task(34, Status::InProgress);
+    t.set_priority(uwuwu_domain::Priority::Medium);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_live").unwrap(),
+    );
+    t.apply_fields(f);
+    let (u, _, sessions, _) = peak_usecase(
+        vec![t],
+        vec![CommentRef {
+            id: "c1".into(),
+            created_ms: 3000,
+            body: "свежий коммент".into(),
+        }],
+        state,
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "не-high в пике не будится"
+    );
+    assert_eq!(out.wakeups_deferred, 1);
+    assert_eq!(out.wakeups, 0);
+}
+
+#[tokio::test]
+async fn high_wakeup_passes_peak() {
+    // канон UC-05: high продолжают работать — будильник high в окне доставляется
+    let state = Arc::new(MemState(Mutex::default()));
+    let mut t = task(35, Status::InProgress);
+    t.set_priority(uwuwu_domain::Priority::High);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_high").unwrap(),
+    );
+    t.apply_fields(f);
+    let (u, _, sessions, _) = peak_usecase(
+        vec![t],
+        vec![CommentRef {
+            id: "c1".into(),
+            created_ms: 3000,
+            body: "свежий коммент".into(),
+        }],
+        state,
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "high будится в пике");
+    assert!(!sessions.prompts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn medium_respawn_deferred_in_peak() {
+    // #1161-класс: мёртвая stage-сессия не-high в окне — респавн отложен
+    let mut t = task(36, Status::InProgress);
+    t.set_priority(uwuwu_domain::Priority::Medium);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dead_36").unwrap(),
+    );
+    t.apply_fields(f);
+    // тот же раунд (статус не менялся) — путь чистого respawn, без kick-ветки
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((36, Status::InProgress));
+    let (u, _, sessions, _) = peak_usecase(vec![t], Vec::new(), state);
+    sessions
+        .dead_sessions
+        .lock()
+        .unwrap()
+        .push("ses_dead_36".into());
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert!(
+        sessions.spawned.lock().unwrap().is_empty(),
+        "не-high в пике не респавнится"
+    );
+    assert_eq!(out.wakeups_deferred, 1);
+}
+
+#[tokio::test]
+async fn high_respawn_passes_peak() {
+    // high в пике респавнится (байпас), CUP свободен
+    let mut t = task(38, Status::InProgress);
+    t.set_priority(uwuwu_domain::Priority::High);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dead_38").unwrap(),
+    );
+    t.apply_fields(f);
+    // тот же раунд — путь чистого respawn
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((38, Status::InProgress));
+    let (u, _, sessions, _) = peak_usecase(vec![t], Vec::new(), state);
+    sessions
+        .dead_sessions
+        .lock()
+        .unwrap()
+        .push("ses_dead_38".into());
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    // респавн — фактический спавн: счёт в spawns_done, сессия создана
+    assert_eq!(out.spawns_done, 1, "high-респавн в пике проходит");
+    assert_eq!(out.wakeups, 0);
+    assert!(!sessions.spawned.lock().unwrap().is_empty());
+}
+
+/// эскалация не выполняется, отказ фиксируется как probe_failed
+/// (повтор на следующем тике, когда проба вернётся к правде).
+#[tokio::test]
+async fn escalation_deferred_when_liveness_probe_unreliable() {
+    const NOW: u64 = 100_000_000;
+    struct BigClock;
+    impl Clock for BigClock {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            NOW
+        }
+    }
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        activity_ms: Some(NOW - 25 * 60_000),
+        idle_reply: true,
+        liveness_unknown: true,
+        ..Default::default()
+    });
+    // раунд, заработанный текущим процессом (boot давно): обычная
+    // эскалация заблокирована только недостоверной пробой
+    let seeded = MemState(Mutex::new(MemStateInner {
+        stalls: vec![
+            (64, Status::InProgress, NOW - 40 * 60_000),
+            (64, Status::InProgress, NOW - 35 * 60_000),
+        ],
+        ..Default::default()
+    }));
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sess.clone())),
+        prs: Arc::new(FakePrs {
+            state: PrState::Missing,
+            merges: Mutex::default(),
+            merge_fails: AtomicBool::new(false),
+            probes: Mutex::default(),
+            url: Mutex::default(),
+        }),
+        clock: Arc::new(BigClock),
+        state: Arc::new(seeded),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: NOW - 50 * 60_000,
+        quota: None,
+    };
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.stall_flagged, 0,
+        "эскалация не выполняется по недостоверной пробе"
+    );
+    assert_eq!(out.probe_failed, 1, "отказ пробы виден в outcome");
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("NeedsAttention")),
+        "строка не паркуется, пока проба недостоверна"
+    );
+}
+
+#[tokio::test]
+async fn analyst_compact_defers_in_peak_window_1661() {
+    // Пик откладывает привязку целевого провайдера (#1680, UC-05): ни
+    // адмиссии, ни метки коулдауна — ретрай возможен сразу после окна.
+    let state = Arc::new(MemState(Mutex::default()));
+    state.set_master_binding("analyst", "p", "ses_master", &peak_raw(), "/tmp/checkout");
+    let mut fake = FakeSessions::new();
+    fake.activity_ms = Some(0);
+    fake.usage.lock().unwrap().insert("ses_master".into(), 90.0);
+    let sessions = Arc::new(fake);
+    let u = AnalystUseCase {
+        board: Arc::new(FakeBoard {
+            rows: std::sync::Mutex::new(vec![]),
+            log: Mutex::default(),
+            comments: vec![],
+            fields_fails: false,
+            set_session_fails: false,
+            set_pr_fails: AtomicBool::new(false),
+            clear_session_fails: AtomicBool::new(false),
+            status_fails: AtomicBool::new(false),
+        }),
+        boards: vec![analyst_board()],
+        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
+        state: state.clone(),
+        clock: Arc::new(PeakCompactClock),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        cup: 7,
+        peak: PeakWindow {
+            enabled: true,
+            start_min: 360,
+            end_min: 600,
+        },
+        compact: Some(compact_policy_1607()),
+    };
+    u.tick().await.unwrap();
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "пик-окно — адмиссий нет"
+    );
+    assert_eq!(
+        state.master_compact_ms("analyst", "p"),
+        0,
+        "отложка метку не ставит"
+    );
+}
+
+#[tokio::test]
+async fn compact_pass_peak_defers_only_target_provider_1661() {
+    // Мерж master (#1680) перенёс пик-гейт в общее ядро: после разбора
+    // модели окно держит только zai-coding-plan, чужие провайдеры идут
+    // без отложки. Пин ловит снятие `peak_applies` в CompactPass::run().
+    let state = Arc::new(MemState(Mutex::default()));
+    state.set_master_binding("analyst", "a", "ses_glm", &peak_raw(), "/tmp/checkout");
+    state.set_master_binding("analyst", "b", "ses_common", &common_raw(), "/tmp/checkout");
+    let mut fake = FakeSessions::new();
+    fake.activity_ms = Some(0);
+    fake.usage.lock().unwrap().insert("ses_glm".into(), 90.0);
+    fake.usage.lock().unwrap().insert("ses_common".into(), 90.0);
+    let sessions = Arc::new(fake);
+    let board = |p: &str| AnalystBoard {
+        project: p.into(),
+        board: "B".into(),
+        checkout: "/tmp/checkout".into(),
+    };
+    let base = analyst_compact_uc(
+        state.clone(),
+        sessions.clone(),
+        Arc::new(PeakCompactClock),
+        Some(compact_policy_1607()),
+        7,
+    );
+    let u = AnalystUseCase {
+        boards: vec![board("a"), board("b")],
+        peak: PeakWindow {
+            enabled: true,
+            start_min: 360,
+            end_min: 600,
+        },
+        ..base
+    };
+    u.tick().await.unwrap();
+    assert_eq!(
+        sessions.compacted.lock().unwrap().as_slice(),
+        ["ses_common"],
+        "в пике отложена только GLM-привязка, common адмитится"
+    );
+    assert_eq!(state.master_compact_ms("analyst", "a"), 0, "метки GLM нет");
+    assert_eq!(
+        state.master_compact_ms("analyst", "b"),
+        20_000_000,
+        "метка common стоит"
+    );
+}
+
+#[tokio::test]
+async fn analyst_wave_orders_by_priority() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    let mut low = titled(1, "низкий", Status::Analys);
+    low.set_priority(uwuwu_domain::Priority::Low);
+    let mut high = titled(2, "высокий", Status::Analys);
+    high.set_priority(uwuwu_domain::Priority::High);
+    let (u, _) = analyst_uc(vec![low, high], state, sessions.clone());
+    u.tick().await.unwrap();
+    // порядок пачки: high раньше low в промпте
+    let specs = sessions.specs.lock().unwrap();
+    assert_eq!(specs.len(), 1);
+    let prompts = sessions.prompts.lock().unwrap();
+    let p = &prompts[0];
+    assert!(
+        p.find("#2").unwrap() < p.find("#1").unwrap(),
+        "high раньше low: {p}"
+    );
+}
+
+#[tokio::test]
+async fn reviewer_guard_pairs_survive_priority_sort() {
+    // R2-H1: сортировка волны до построения гвардов — счётчик пишется
+    // своей строке. Доска отдаёт [#2 (Empty, свежая), #1 (High, 1 повтор)]:
+    // после сортировки волна [#1, #2], счётчики — по 2 и 1 соответственно.
+    let inner = MemStateInner {
+        analys_review_loops: vec![(1, Status::ReviewAnalys, 1)],
+        ..Default::default()
+    };
+    let state = Arc::new(MemState(Mutex::new(inner)));
+    let mut low = titled(2, "пустой приоритет", Status::ReviewAnalys);
+    low.set_priority(uwuwu_domain::Priority::Empty);
+    let mut high = titled(1, "высокий", Status::ReviewAnalys);
+    high.set_priority(uwuwu_domain::Priority::High);
+    // порядок строк доски: low первым, high вторым — сортировка переставит
+    let (u, _) = review_uc(
+        vec![low, high],
+        state.clone(),
+        Arc::new(FakeSessions::new()),
+    );
+    assert_eq!(u.tick().await.unwrap(), 1);
+    let inner = state.0.lock().unwrap();
+    let got = |n: u64| {
+        inner
+            .analys_review_loops
+            .iter()
+            .find(|(num, _, _)| *num == n)
+            .map(|(_, _, r)| *r)
+    };
+    assert_eq!(got(1), Some(2), "своя пара: 1+1=2");
+    assert_eq!(got(2), Some(1), "своя пара: 0+1=1");
+}
+
+#[tokio::test]
+async fn low_complexity_moves_reviewer_out_of_peak_gate() {
+    // #1689: smart (GLM) → common (opencode-go) снимает peak-задержку,
+    // хотя приоритет Medium и окно GLM активны (#1680).
+    let mut row = task(7, Status::ReviewPlan);
+    row.set_priority(Priority::Medium);
+    row.set_complexity(uwuwu_domain::Complexity::Low);
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![row],
+        Vec::new(),
+        Arc::new(MemState::empty()),
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        explicit_models(),
+    );
+
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.deferred_peak, 0, "сдвинутый ревьювер не откладывается");
+    assert_eq!(out.spawns_done, 1, "спавн состоялся в окне");
+    let specs = sessions.specs.lock().unwrap();
+    let work = specs
+        .iter()
+        .find(|s| !s.bootstrap)
+        .expect("рабочая сессия в спеках");
+    let common = uwuwu_domain::SpawnModel::parse(&common_raw()).expect("common-алиас");
+    assert_eq!(work.model, common.model, "ревьювер на common (−1)");
+}
+
+#[tokio::test]
+async fn low_complexity_wakeup_passes_peak() {
+    // #1689: alive-wakeup ревьювера low (smart→common) не держится GLM-окном;
+    // High по-прежнему проходит.
+    for (number, priority, complexity) in [
+        (41, Priority::Medium, uwuwu_domain::Complexity::Low),
+        (42, Priority::High, uwuwu_domain::Complexity::Regular),
+    ] {
+        let mut row = plan_review_task(number, &format!("ses_rev_wake_{number}"));
+        row.set_priority(priority);
+        row.set_complexity(complexity);
+        let state = Arc::new(MemState::empty());
+        state
+            .0
+            .lock()
+            .unwrap()
+            .statuses
+            .push((number, Status::ReviewPlan));
+        state.mark_spawn("Задачи uwuwu", number, Slot::PlanReview, 500);
+        state.set_last_seen_status("Задачи uwuwu", number, Status::ReviewPlan);
+        let (u, _, sessions, _) = fixture_usecase_with_models(
+            vec![row],
+            vec![CommentRef {
+                id: "c1".into(),
+                created_ms: 3000,
+                body: "свежий коммент".into(),
+            }],
+            state,
+            Arc::new(PeakClock),
+            FakeSessions::new(),
+            explicit_models(),
+        );
+
+        let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+        assert_eq!(out.wakeups_deferred, 0, "{number}: будильник не отложен");
+        assert_eq!(out.wakeups, 1, "{number}: будильник доставлен");
+        assert!(!sessions.prompts.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn low_complexity_dead_respawn_passes_peak() {
+    // #1689: dead-respawn ревьювера low уходит на common в окне GLM.
+    for (number, priority, complexity) in [
+        (43, Priority::Medium, uwuwu_domain::Complexity::Low),
+        (44, Priority::High, uwuwu_domain::Complexity::Regular),
+    ] {
+        let session = format!("ses_rev_dead_{number}");
+        let mut row = plan_review_task(number, &session);
+        row.set_priority(priority);
+        row.set_complexity(complexity);
+        let state = Arc::new(MemState::empty());
+        state
+            .0
+            .lock()
+            .unwrap()
+            .statuses
+            .push((number, Status::ReviewPlan));
+        let sessions = FakeSessions::new();
+        sessions.dead_sessions.lock().unwrap().push(session.clone());
+        let (u, _, sessions, _) = fixture_usecase_with_models(
+            vec![row],
+            Vec::new(),
+            state,
+            Arc::new(PeakClock),
+            sessions,
+            explicit_models(),
+        );
+
+        let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+        assert_eq!(out.wakeups_deferred, 0, "{number}: респавн не отложен");
+        assert!(
+            !sessions.spawned.lock().unwrap().is_empty(),
+            "{number}: респавн состоялся"
+        );
+    }
+}
+
+/// V1 — гиркин сценария владельца (18.11): N medium в работе и high-задачи.
+/// Пик: medium-ходы в полёте дорабатывают (пик не абортит), medium-спавны
+/// отложены, high идут. После окна: medium выезжают штатно.
+#[tokio::test]
+async fn owner_scenario_peak_holds_medium_spawns_high_then_releases_medium_after_window() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let busy = row_with_session(300, "ses_dev_busy", Priority::Medium);
+    let (u, board, sessions, _, clock) = matrix_usecase(
+        vec![
+            busy,
+            medium_design(301),
+            medium_design(302),
+            high_design(303),
+            high_design(304),
+        ],
+        Vec::new(),
+        state,
+        false,
+    );
+    live_busy(&sessions, "ses_dev_busy");
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.deferred_peak, 2, "medium-спавны отложены пиком");
+    assert_eq!(out.spawns_done, 2, "high идут сквозь пик штатно");
+    assert!(
+        sessions.aborted.lock().unwrap().is_empty(),
+        "ходы в полёте пик не прерывает (гейтится только новый спавн)"
+    );
+    assert_eq!(out.stall_flagged, 0, "ложных эскалаций нет");
+
+    // Пик кончился; high-строки двинулись стадией (агент перевёл сам,
+    // ячейки живы), medium-кандидаты едут после окна.
+    clock.in_peak.store(false, Ordering::SeqCst);
+    *board.rows.lock().unwrap() = vec![
+        row_with_session(300, "ses_dev_busy", Priority::Medium),
+        row_with_session(303, "ses_dev_h303", Priority::High),
+        row_with_session(304, "ses_dev_h304", Priority::High),
+        medium_design(301),
+        medium_design(302),
+    ];
+    let out2 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out2.spawns_done, 2, "medium запущены штатно после окна");
+    assert_eq!(out2.deferred_peak, 0);
+    assert_eq!(out2.stall_flagged, 0);
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter().any(|l| l.starts_with("session#301="))
+            && log.iter().any(|l| l.starts_with("session#302=")),
+        "обе medium-строки заспавнены: {log:?}"
+    );
+}
+
+/// V2: ребут ноды убил ход high-сессии в пике. Респавн high проходит пик
+/// немедленно, роль слота не меняется (#1300: рестарт не подменяет
+/// stage-агента — спавн той же роли).
+#[tokio::test]
+async fn node_reboot_mid_high_turn_respawns_same_developer_role_in_peak() {
+    let state = Arc::new(MemState(Mutex::default()));
+    // тот же раунд (статус не менялся) — путь чистого respawn
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((310, Status::InProgress));
+    let (u, _, sessions, _, _) = matrix_usecase(
+        vec![row_with_session(310, "ses_dev_dead", Priority::High)],
+        Vec::new(),
+        state,
+        false,
+    );
+    sessions
+        .dead_sessions
+        .lock()
+        .unwrap()
+        .push("ses_dev_dead".into());
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.spawns_done, 1, "high-респавн в пике немедленный");
+    assert_eq!(out.wakeups_deferred, 0, "пик high-респавн не держит");
+    let specs = sessions.specs.lock().unwrap();
+    let work = specs.last().expect("рабочая сессия респавна");
+    assert!(
+        matches!(work.agent, uwuwu_domain::AgentSlot::Role(Agent::Developer)),
+        "#1300: спавн той же роли слота (developer), получено {:?}",
+        work.agent
+    );
+}
+
+/// V3: окно кончилось, пока нода была выключена. Гейт оценивается временем
+/// тика, не временем постановки — deferred исполняется на первом тике
+/// после окна (UC-05: отложено «до конца окна», не навсегда).
+#[tokio::test]
+async fn deferred_medium_spawn_executes_on_first_tick_after_window() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, _, sessions, _, clock) =
+        matrix_usecase(vec![medium_design(320)], Vec::new(), state, false);
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.deferred_peak, 1);
+    assert!(
+        sessions.spawned.lock().unwrap().is_empty(),
+        "в пике спавна нет"
+    );
+    clock.in_peak.store(false, Ordering::SeqCst);
+    let out2 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out2.spawns_done, 1,
+        "отложенное исполняется на первом тике после окна"
+    );
+    assert_eq!(out2.deferred_peak, 0);
+}
+
+/// V4 (ревизия развилки — факт кода): deferred-носителя нет — откладка
+/// пересчитывается гейтом от времени тика, `deferred_peak` — диагностический
+/// счётчик Out, TickStateStore deferred не держит. Рестарт uwuwu-server
+/// (пустой state) в пике ничего не теряет: после конца окна спавн
+/// исполняется. Бюджет in-memory (ADR-107) не применим: очередь не
+/// материализована вовсе.
+#[tokio::test]
+async fn server_restart_in_peak_loses_nothing_deferred_recomputed_from_clock() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, _, sessions, _, clock) =
+        matrix_usecase(vec![medium_design(330)], Vec::new(), state.clone(), false);
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.deferred_peak, 1, "в пике medium отложен");
+    // рестарт: state-носитель пуст (JSON пережил бы, но deferred в нём
+    // и не бывал), время идёт
+    *state.0.lock().unwrap() = MemStateInner::default();
+    clock.in_peak.store(false, Ordering::SeqCst);
+    let out2 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out2.spawns_done, 1,
+        "отложенный спавн не потерян рестартом — носителя и не требовалось"
+    );
+    assert!(
+        !sessions.spawned.lock().unwrap().is_empty(),
+        "сессия создана после рестарта"
+    );
+}
+
+/// V5: high завершается в пике — следующий спавн high-цепочки (ревьювер
+/// плана) немедленный (AGENTS: «high продолжают работать»).
+#[tokio::test]
+async fn high_chain_next_stage_spawn_is_immediate_in_peak() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let mut t = task(340, Status::ReviewPlan);
+    t.set_priority(Priority::High);
+    let (u, _, sessions, _, _) = matrix_usecase(vec![t], Vec::new(), state, false);
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.spawns_done, 1,
+        "следующий спавн high-цепочки не ждёт конца окна"
+    );
+    assert_eq!(out.deferred_peak, 0);
+    let specs = sessions.specs.lock().unwrap();
+    let work = specs.last().expect("сессия ревьювера");
+    assert!(
+        matches!(
+            work.agent,
+            uwuwu_domain::AgentSlot::Role(Agent::PlanReviewer)
+        ),
+        "стадия ревью-плана — агент plan-reviewer, получено {:?}",
+        work.agent
+    );
+}
+
+/// V7: накопленный deferred-backlog выезжает после окна батчами по капу,
+/// без потерь, в порядке очереди (ADR-107: пауза — не отмена).
+#[tokio::test]
+async fn deferred_backlog_drains_after_window_in_rank_order_within_cup() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, board, _, _, clock) = matrix_usecase(
+        vec![medium_design(360), medium_design(361), medium_design(362)],
+        Vec::new(),
+        state,
+        false,
+    );
+    let out = u.run(&peak_plan(Mode::Live, 2)).await.unwrap();
+    assert_eq!(out.deferred_peak, 3, "весь backlog отложен окном");
+    clock.in_peak.store(false, Ordering::SeqCst);
+    let out2 = u.run(&peak_plan(Mode::Live, 2)).await.unwrap();
+    assert_eq!(out2.spawns_done, 2, "первый батч — по капу");
+    assert_eq!(out2.held_cup, 1, "хвост backlog ждёт следующий тик");
+    // тик записал ячейки первой пары на носитель — строки в работе
+    *board.rows.lock().unwrap() = vec![
+        row_with_session(360, "ses_dev_h360", Priority::Medium),
+        row_with_session(361, "ses_dev_h361", Priority::Medium),
+        medium_design(362),
+    ];
+    let out3 = u.run(&peak_plan(Mode::Live, 2)).await.unwrap();
+    assert_eq!(out3.spawns_done, 1, "хвост выехал — потерь нет");
+    let log = board.log.lock().unwrap();
+    for n in [360, 361, 362] {
+        assert!(
+            log.iter().any(|l| l.starts_with(&format!("session#{n}="))),
+            "строка {n} исполнена (весь backlog довезён): {log:?}"
+        );
+    }
+}
+
+/// V8 (ревизия 2 — два вида deferred): только medium в пике.
+/// (а) орфан без сессии: спавн-ветка → DeferredPeak, до сталл-пасса не
+/// доходит; (б) живая idle-сессия (ход завершён до окна) с зависшим
+/// будильником: шорт-кат WakeAct::Deferred минует stall_pass. Ни одна
+/// строка не эскалируется (ADR-044/101: сталл — про живую сессию, не про
+/// отложенный спавн; страховка idle-сессии в окне).
+#[tokio::test]
+async fn peak_defers_medium_without_false_stalls_orphans_and_pending_wakeups() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let idle = row_with_session(371, "ses_dev_idle", Priority::Medium);
+    let (u, board, sessions, _, _) = matrix_usecase(
+        vec![medium_design(370), idle],
+        vec![CommentRef {
+            id: "c1".into(),
+            created_ms: 3000,
+            body: "свежий коммент — будильник pendинг до конца окна".into(),
+        }],
+        state,
+        true, // idle_reply: ход завершён (финал) — до сталл-пинга далеко
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.deferred_peak, 1, "орфан-спавн отложен пиком");
+    assert_eq!(
+        out.wakeups_deferred, 1,
+        "будильник живой сессии отложен пиком (шорт-кат мимо сталл-пасса)"
+    );
+    assert_eq!(out.stall_pings, 0, "deferred не пингается сталлом");
+    assert_eq!(out.stall_flagged, 0, "deferred не эскалируется сталлом");
+    assert_eq!(out.soft_pings, 0);
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "доставка будильника не ушла в пике"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.starts_with("status#")),
+        "статусы строк нетронуты (никаких Needs attention): {log:?}"
+    );
+}
+
+/// Ревизия 2 (находка Low ревью плана): гейт деферрит весь не-high
+/// (`priority != High`) — низкие ранги пинятся явно, дрейф рангов пойман.
+#[tokio::test]
+async fn low_and_empty_priorities_defer_in_peak_same_gate() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let mut low = task(380, Status::Design);
+    low.set_priority(Priority::Low);
+    let empty = task(381, Status::Design); // дефолт Empty — ниже low
+    let (u, board, sessions, _, _) = matrix_usecase(vec![low, empty], Vec::new(), state, false);
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.deferred_peak, 2,
+        "low и empty отложены тем же гейтом пика"
+    );
+    assert!(sessions.spawned.lock().unwrap().is_empty());
+    assert_eq!(out.stall_flagged, 0, "эскалаций нет");
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("status#")),
+        "статусы нетронуты"
+    );
+}
+
+/// Тест-раунд #1310 (допокрытие тестировщика): отложенный пиком будильник
+/// доставляется после окна — деферр не пишет seen-маркер, коммент не
+/// теряется и не дублируется (UC-05 «откладывается до конца окна»,
+/// семейство V4/V8 «не потерять отложенное»). Разрыв = молчаливая потеря
+/// коммента после окна при записи маркера на деферре — счётчиками
+/// (wakeups_deferred) этот класс не виден.
+#[tokio::test]
+async fn deferred_wakeup_delivered_after_window_without_loss_or_dup() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let idle = row_with_session(390, "ses_dev_idle", Priority::Medium);
+    let (u, _, sessions, _, clock) = matrix_usecase(
+        vec![idle],
+        vec![CommentRef {
+            id: "c1".into(),
+            created_ms: 3000,
+            body: "свежий коммент владельца".into(),
+        }],
+        state.clone(),
+        true, // idle_reply: ход завершён до окна — коммент свежее ответа
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups_deferred, 1, "в пике будильник отложен");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "доставки в окне нет"
+    );
+    assert!(
+        sessions.switched_models.lock().unwrap().is_empty(),
+        "#1923: в пике смена модели не шлётся — ход ещё не доставляется"
+    );
+    assert!(
+        state.0.lock().unwrap().comments.is_empty(),
+        "seen-маркер на деферре не пишется — иначе коммент потеряется после окна"
+    );
+
+    // Окно кончилось: тот же коммент доставляется, маркер поглощает его
+    clock.in_peak.store(false, Ordering::SeqCst);
+    let out2 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out2.wakeups, 1, "отложенный будильник доставлен после окна");
+    assert!(
+        sessions
+            .switched_models
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.starts_with("ses_dev_idle|")),
+        "#1923: после окна модель живой сессии приведена к карте до доставки"
+    );
+    {
+        let prompts = sessions.prompts.lock().unwrap();
+        assert_eq!(prompts.len(), 1, "ровно одна доставка: {prompts:?}");
+        assert!(
+            prompts[0].starts_with("ses_dev_idle|Wakeup"),
+            "промпт уходит в живую idle-сессию: {prompts:?}"
+        );
+    }
+    assert_eq!(
+        state.0.lock().unwrap().comments.as_slice(),
+        ["c1"],
+        "коммент поглощён маркером — ретрая не будет"
+    );
+
+    // Следующий тик не дублирует доставку (маркер уже стоит)
+    let out3 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out3.wakeups, 0, "повторной доставки нет");
+    let wake_prompts = sessions
+        .prompts
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|p| p.contains("Wakeup:"))
+        .count();
+    assert_eq!(wake_prompts, 1, "дублей wake-доставки нет");
+}
+
+// =========================================================================
+// Порядок кандидатов тика «продолжение начатой > новый кандидат» (#1586)
+// =========================================================================
+
+/// (а) #1586: слот достаётся продолжению начатой — wakeup ReviewResult
+/// на поздней доске — а не новому Design-кандидату high на первой доске.
+#[tokio::test]
+async fn continuation_wakeup_on_later_board_beats_new_design_on_first() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (mut newcomer, nf) = fresh_row(101, Status::Design);
+    let (mut cont, cf) = staged_row(201, Status::ReviewResult, Slot::ResultReview, "ses_201");
+    newcomer.set_priority(Priority::High);
+    cont.set_priority(Priority::Medium);
+    // тик уже видел строку в этом статусе — не переход (иначе fresh-eyes
+    // снял бы ревью-ячейку безусловно и строка пошла путём Spawn)
+    state.set_last_seen_status("B2", 201, Status::ReviewResult);
+    let board = order_board(
+        vec![newcomer],
+        vec![cont],
+        [(101u64, nf), (201u64, cf)].into_iter().collect(),
+        [(
+            201u64,
+            vec![CommentRef {
+                id: "c201".into(),
+                created_ms: 3000,
+                body: "владелец: продолжай".into(),
+            }],
+        )]
+        .into_iter()
+        .collect(),
+    );
+    let sessions = Arc::new(FakeSessions {
+        activity_ms: Some(1000), // коммент 3000 свежее — fresh
+        ..FakeSessions::new()
+    });
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(fake_session("ses_201", "", "succeeded", 0, false));
+    let u = multi_board_usecase_with(board, sessions.clone(), state);
+    let out = u.run(&order_plan(Mode::Live, 1)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "wakeup продолжения доставлен");
+    assert_eq!(out.spawns_done, 0, "новый кандидат слот не получил");
+    assert_eq!(out.held_cup, 1, "новичок удержан капом");
+    let prompts = sessions.prompts.lock().unwrap();
+    assert!(
+        prompts.iter().any(|p| p.starts_with("ses_201|Wakeup")),
+        "доставка в ревью-сессию: {prompts:?}"
+    );
+}
+
+/// (б) #1586: равный приоритет, порядок строк [новичок, продолжение] —
+/// продолжение (InProgress с пустой дев-ячейкой → Action::Spawn) бьёт
+/// Design medium того же приоритета.
+#[tokio::test]
+async fn continuation_in_progress_beats_same_priority_design_newcomer() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (mut newcomer, nf) = fresh_row(301, Status::Design);
+    let (mut cont, cf) = fresh_row(302, Status::InProgress);
+    newcomer.set_priority(Priority::Medium);
+    cont.set_priority(Priority::Medium);
+    let board = order_board(
+        vec![newcomer, cont],
+        vec![],
+        [(301u64, nf), (302u64, cf)].into_iter().collect(),
+        Default::default(),
+    );
+    let sessions = Arc::new(FakeSessions::new());
+    let u = multi_board_usecase_with(board, sessions.clone(), state);
+    let out = u.run(&order_plan(Mode::Live, 1)).await.unwrap();
+    assert_eq!(out.spawns_done, 1, "ровно один свободный слот");
+    let specs = sessions.specs.lock().unwrap();
+    let work = specs
+        .iter()
+        .find(|s| !s.bootstrap)
+        .expect("рабочая сессия спавнится");
+    assert!(
+        work.title.contains("#302"),
+        "продолжение 302 идёт раньше новичка 301, спавн: {}",
+        work.title
+    );
+    assert_eq!(out.held_cup, 1, "новичок 301 удержан капом");
+}
+
+/// (д) #1586: пин порядка компонентов ключа — внутри тира новичков
+/// приоритет раньше доски: high с поздней доски обгоняет medium первой.
+#[tokio::test]
+async fn within_tier_priority_beats_board_order() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (mut first_board, f1) = fresh_row(401, Status::Design);
+    let (mut late_board, f2) = fresh_row(402, Status::Design);
+    first_board.set_priority(Priority::Medium);
+    late_board.set_priority(Priority::High);
+    let board = order_board(
+        vec![first_board],
+        vec![late_board],
+        [(401u64, f1), (402u64, f2)].into_iter().collect(),
+        Default::default(),
+    );
+    let sessions = Arc::new(FakeSessions::new());
+    let u = multi_board_usecase_with(board, sessions.clone(), state);
+    let out = u.run(&order_plan(Mode::Live, 1)).await.unwrap();
+    assert_eq!(out.spawns_done, 1, "ровно один свободный слот");
+    let specs = sessions.specs.lock().unwrap();
+    let work = specs
+        .iter()
+        .find(|s| !s.bootstrap)
+        .expect("рабочая сессия спавнится");
+    assert!(
+        work.title.contains("#402"),
+        "high с поздней доски раньше medium с первой, спавн: {}",
+        work.title
+    );
+    assert_eq!(out.held_cup, 1);
+}
+
+/// (г) #1586: возврат ReviewPlan → Design с мёртвой ячейкой — тир
+/// продолжений на тике перехода: снапшот до round_transition несёт
+/// ячейку, классификация по нему. Design medium с мёртвой ячейкой на
+/// поздней доске бьёт нового Design high на первой доске.
+#[tokio::test]
+async fn design_return_with_dead_cell_is_continuation_on_transition_tick() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (mut newcomer, nf) = fresh_row(602, Status::Design);
+    let (mut returned, rf) = staged_row(601, Status::Design, Slot::Design, "ses_601");
+    newcomer.set_priority(Priority::High);
+    returned.set_priority(Priority::Medium);
+    // строка на тике перехода: prev-статус ревью плана, вердикт вернул
+    // её в Design с мёртвой design-ячейкой
+    state.set_last_seen_status("B2", 601, Status::ReviewPlan);
+    let board = order_board(
+        vec![newcomer],
+        vec![returned],
+        [(602u64, nf), (601u64, rf)].into_iter().collect(),
+        Default::default(),
+    );
+    let sessions = Arc::new(FakeSessions {
+        dead_sessions: Mutex::new(vec!["ses_601".into()]),
+        ..FakeSessions::new()
+    });
+    let u = multi_board_usecase_with(board, sessions.clone(), state);
+    let out = u.run(&order_plan(Mode::Live, 1)).await.unwrap();
+    assert_eq!(out.spawns_done, 1, "ровно один свободный слот");
+    let specs = sessions.specs.lock().unwrap();
+    let work = specs
+        .iter()
+        .find(|s| !s.bootstrap)
+        .expect("рабочая сессия спавнится");
+    assert!(
+        work.title.contains("#601"),
+        "возврат в Design с мёртвой ячейкой — продолжение: спавн {}",
+        work.title
+    );
+    assert_eq!(out.held_cup, 1, "новичок 602 удержан капом");
+}
+
+/// (е) #1586: путь мягкого пинга в конкурирующей геометрии — маркер
+/// живого случая #1521 именно `stall.soft_ping_held_cup`. Продолжение
+/// с уснувшей сессией (16 мин, idle) на поздней доске против новичка
+/// Design high на первой: свободный слот забирает пинг продолжения,
+/// спавн новичка — следующий слот. На прежнем порядке (доска →
+/// приоритет) тест красный: новичок первой доски спавнится раньше.
+#[tokio::test]
+async fn continuation_soft_ping_on_later_board_beats_new_design_on_first() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (mut newcomer, nf) = fresh_row(701, Status::Design);
+    let (mut cont, cf) = staged_row(702, Status::InProgress, Slot::Dev, "ses_702");
+    newcomer.set_priority(Priority::High);
+    cont.set_priority(Priority::Medium);
+    // строка уже видена тиком в этом статусе — не переход
+    state.set_last_seen_status("B2", 702, Status::InProgress);
+    let board = order_board(
+        vec![newcomer],
+        vec![cont],
+        [(701u64, nf), (702u64, cf)].into_iter().collect(),
+        Default::default(),
+    );
+    let sessions = Arc::new(FakeSessions {
+        // тишина 16 мин от клока — мягкий порог (15 мин) пройден
+        activity_ms: Some(100_000_000 - 16 * 60_000),
+        idle_reply: true, // ход завершён — класс мягкого пинга
+        ..FakeSessions::new()
+    });
+    {
+        let mut extra = sessions.extra.lock().unwrap();
+        extra.push(fake_session("ses_702", "", "succeeded", 0, false));
+        // кап полон: busy-филлер — не строка доски, пул жертв структурно
+        // пуст — руки преемпшена у новичка нет (граница пина (в))
+        extra.push(fake_session("ses_filler", "", "succeeded", 0, true));
+    }
+    let u = multi_board_usecase_with_clock(board, sessions.clone(), state, Arc::new(StallClock));
+    // тик 1 — кап полон: пинг продолжения держится, новичок тоже
+    let out = u.run(&order_plan(Mode::Live, 1)).await.unwrap();
+    assert_eq!(
+        out.soft_pings_deferred, 1,
+        "пинг продолжения держится полным капом"
+    );
+    assert_eq!(out.spawns_done, 0, "новичок не спавнится при полном капе");
+    assert_eq!(
+        out.held_cup, 1,
+        "новичок удержан: жертв нет (филлер — не строка)"
+    );
+    // слот освобождается (филлер погашен) — слот у пинга продолжения,
+    // не у спавна новичка
+    sessions.extra.lock().unwrap().retain(|s| !s.busy);
+    let out2 = u.run(&order_plan(Mode::Live, 1)).await.unwrap();
+    assert_eq!(
+        out2.soft_pings, 1,
+        "свободный слот — пинг продолжения доставлен"
+    );
+    assert_eq!(
+        out2.spawns_done, 0,
+        "спавн новичка не обогнал пинг продолжения"
+    );
+    assert_eq!(out2.held_cup, 1, "новичок ждёт следующего слота");
+    let prompts = sessions.prompts.lock().unwrap();
+    assert!(
+        prompts
+            .iter()
+            .any(|p| p.starts_with("ses_702|") && p.contains("Soft ping")),
+        "пинг доставлен в сессию продолжения: {prompts:?}"
+    );
+}
+
+/// После выноса очереди в хелпер порядок кандидатов (#1586) остаётся
+/// прежним: тир «продолжение» выше приоритета, внутри тира — приоритет,
+/// затем порядок досок.
+#[test]
+fn candidate_queue_keeps_continuation_tier_and_priority_order() {
+    fn plan(project: &str, board: &str) -> BoardPlan {
+        BoardPlan {
+            project: project.into(),
+            board: board.into(),
+            repo: "repo".into(),
+            checkout: "checkout".into(),
+            env_root: "env".into(),
+        }
+    }
+    let b1 = plan("p1", "B1");
+    let b2 = plan("p2", "B2");
+    let mut newcomer_low = task(101, Status::Design);
+    newcomer_low.set_priority(Priority::Low);
+    let mut continuation_medium = task(102, Status::InProgress);
+    continuation_medium.set_priority(Priority::Medium);
+    let mut newcomer_high = task(201, Status::Design);
+    newcomer_high.set_priority(Priority::High);
+    let mut continuation_high = task(202, Status::InProgress);
+    continuation_high.set_priority(Priority::High);
+    let continuation_empty_b1 = task(103, Status::InProgress);
+    let continuation_empty_b2 = task(203, Status::InProgress);
+    let mut boards = vec![
+        (
+            &b1,
+            vec![newcomer_low, continuation_medium, continuation_empty_b1],
+        ),
+        (
+            &b2,
+            vec![newcomer_high, continuation_high, continuation_empty_b2],
+        ),
+    ];
+
+    let rows = crate::pipeline::tick::collect_candidates(&mut boards, None);
+
+    assert_eq!(
+        rows.iter()
+            .map(|(_, _, _, t)| t.number())
+            .collect::<Vec<_>>(),
+        vec![202, 102, 103, 203, 201, 101],
+        "продолжения раньше новичков; внутри тира — приоритет, затем доска"
+    );
+}
+
+/// Дебаг-гейт одной строки (UWUWU_ONLY_TASK) после выноса очереди
+/// по-прежнему оставляет в обходе только выбранную строку.
+#[test]
+fn candidate_queue_only_filter_keeps_single_row() {
+    let board = BoardPlan {
+        project: "p".into(),
+        board: "B".into(),
+        repo: "repo".into(),
+        checkout: "checkout".into(),
+        env_root: "env".into(),
+    };
+    let mut boards = vec![(
+        &board,
+        vec![task(7, Status::Design), task(8, Status::Design)],
+    )];
+
+    let rows = crate::pipeline::tick::collect_candidates(&mut boards, Some(8));
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].3.number(), 8);
+}
