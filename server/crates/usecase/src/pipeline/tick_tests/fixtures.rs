@@ -1,0 +1,322 @@
+//! Фикстуры/билдеры юнит-тестов тика. Вынесены из корня tick_tests.rs (#1864).
+
+use super::kit::*;
+use crate::pipeline::tick::{BoardPlan, Mode, TickPlan, TickUseCase};
+use crate::ports::{AgentSessionGateway, Clock, CommentRef, PrState};
+use crate::router::SessionRouter;
+use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use uwuwu_domain::{PeakWindow, SpawnPolicy, Status, Task, UtcMinute};
+
+pub(super) fn board_plan() -> BoardPlan {
+    BoardPlan {
+        project: "p".into(),
+        board: "B".into(),
+        repo: "a/c".into(),
+        checkout: "/tmp/checkout".into(),
+        env_root: "/tmp/env".into(),
+    }
+}
+
+pub(super) fn plan(mode: Mode, cup: usize) -> TickPlan {
+    TickPlan {
+        mode,
+        policy: SpawnPolicy {
+            cup,
+            peak: PeakWindow {
+                enabled: false,
+                start_min: 0,
+                end_min: 0,
+            },
+        },
+        boards: vec![board_plan()],
+    }
+}
+
+pub(super) fn usecase(
+    rows: Vec<Task>,
+    pr: PrState,
+) -> (TickUseCase, Arc<FakeBoard>, Arc<FakeSessions>, Arc<FakePrs>) {
+    usecase_with_state(rows, pr, Arc::new(MemState(Mutex::default())))
+}
+
+pub(super) fn usecase_with_state(
+    rows: Vec<Task>,
+    pr: PrState,
+    state: Arc<MemState>,
+) -> (TickUseCase, Arc<FakeBoard>, Arc<FakeSessions>, Arc<FakePrs>) {
+    let board = Arc::new(FakeBoard {
+        rows: rows.into(),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sessions = Arc::new(FakeSessions::new());
+    let prs = Arc::new(FakePrs {
+        state: pr,
+        merges: Mutex::default(),
+        merge_fails: AtomicBool::new(false),
+        probes: Mutex::default(),
+        url: Mutex::default(),
+    });
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
+        prs: prs.clone(),
+        clock: Arc::new(FixedClock),
+        state,
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: 0,
+        quota: None,
+    };
+    (u, board, sessions, prs)
+}
+
+/// План с включённым пик-окном 06:00–10:00 UTC (PeakClock — внутри него).
+pub(super) fn peak_plan(mode: Mode, cup: usize) -> TickPlan {
+    TickPlan {
+        mode,
+        policy: SpawnPolicy {
+            cup,
+            peak: PeakWindow {
+                enabled: true,
+                start_min: 360,
+                end_min: 600,
+            },
+        },
+        boards: vec![board_plan()],
+    }
+}
+
+/// Общий билдер тик-фикстуры: fake-компоненты + юзкейс (дедуп семейства
+/// билдеров — ревью #1310 Low; в поле TickUseCase меняется одно место).
+pub(super) fn fixture_usecase_with_models(
+    rows: Vec<Task>,
+    comments: Vec<CommentRef>,
+    state: Arc<MemState>,
+    clock: Arc<dyn Clock>,
+    sessions: FakeSessions,
+    models: Arc<crate::spawn_models::SpawnModels>,
+) -> (TickUseCase, Arc<FakeBoard>, Arc<FakeSessions>, Arc<FakePrs>) {
+    let board = Arc::new(FakeBoard {
+        rows: rows.into(),
+        log: Mutex::default(),
+        comments,
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sessions = Arc::new(sessions);
+    let prs = Arc::new(FakePrs {
+        state: PrState::Missing,
+        merges: Mutex::default(),
+        merge_fails: AtomicBool::new(false),
+        probes: Mutex::default(),
+        url: Mutex::default(),
+    });
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
+        prs: prs.clone(),
+        clock,
+        state,
+        models,
+        boot_ms: 0,
+        quota: None,
+    };
+    (u, board, sessions, prs)
+}
+
+pub(super) fn fixture_usecase(
+    rows: Vec<Task>,
+    comments: Vec<CommentRef>,
+    state: Arc<MemState>,
+    clock: Arc<dyn Clock>,
+    sessions: FakeSessions,
+) -> (TickUseCase, Arc<FakeBoard>, Arc<FakeSessions>, Arc<FakePrs>) {
+    fixture_usecase_with_models(
+        rows,
+        comments,
+        state,
+        clock,
+        sessions,
+        Arc::new(crate::spawn_models::SpawnModels::canonical()),
+    )
+}
+
+/// Карта, где все этапы на GLM — пик-гейт (#1680) должен держать их как раньше.
+pub(super) fn glm_models() -> Arc<crate::spawn_models::SpawnModels> {
+    let glm = uwuwu_domain::SpawnModel::parse(&peak_raw()).expect("glm-модель");
+    let aliases = crate::model_aliases::ModelAliases::new(glm.clone(), glm.clone(), glm);
+    Arc::new(crate::spawn_models::SpawnModels::new(
+        aliases,
+        crate::spawn_models::canonical_assignments(),
+    ))
+}
+
+/// Явная карта через `from_config` — тесты сдвига не зависят от канон-
+/// конструктора, который удаляет #1726.
+pub(super) fn explicit_models() -> Arc<crate::spawn_models::SpawnModels> {
+    let raws: HashMap<String, String> = [
+        ("flash", &flash_raw()),
+        ("common", &common_raw()),
+        ("smart", &smart_raw()),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value.to_string()))
+    .collect();
+    let assignments = crate::spawn_models::canonical_assignments()
+        .into_iter()
+        .map(|(key, alias)| (key, alias.as_str().to_string()))
+        .collect();
+    Arc::new(
+        crate::spawn_models::SpawnModels::from_config(Some(&raws), Some(&assignments))
+            .expect("явная карта валидна"),
+    )
+}
+
+/// Юзкейс в пик-окне с настраиваемыми комментами (будильник-сценарии).
+pub(super) fn peak_usecase(
+    rows: Vec<Task>,
+    comments: Vec<CommentRef>,
+    state: Arc<MemState>,
+) -> (TickUseCase, Arc<FakeBoard>, Arc<FakeSessions>, Arc<FakePrs>) {
+    fixture_usecase_with_models(
+        rows,
+        comments,
+        state,
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        glm_models(),
+    )
+}
+
+/// Юзкейс с готовым моком сессий (сценарии list_fails и пр.).
+pub(super) fn usecase_with_sessions(
+    rows: Vec<Task>,
+    pr: PrState,
+    sessions: FakeSessions,
+    state: Arc<MemState>,
+) -> (TickUseCase, Arc<FakeBoard>, Arc<FakeSessions>, Arc<FakePrs>) {
+    let board = Arc::new(FakeBoard {
+        rows: rows.into(),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sessions = Arc::new(sessions);
+    let prs = Arc::new(FakePrs {
+        state: pr,
+        merges: Mutex::default(),
+        merge_fails: AtomicBool::new(false),
+        probes: Mutex::default(),
+        url: Mutex::default(),
+    });
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
+        prs: prs.clone(),
+        clock: Arc::new(FixedClock),
+        state,
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: 0,
+        quota: None,
+    };
+    (u, board, sessions, prs)
+}
+
+/// Часы внутри пик-окна (06:00–10:00 UTC, будни) — UC-05 тесты.
+pub(super) struct PeakClock;
+impl Clock for PeakClock {
+    fn utc_minute(&self) -> UtcMinute {
+        UtcMinute {
+            minute_of_day: 400,
+            weekday: 3,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        2000
+    }
+}
+
+pub(super) fn task(n: u64, status: Status) -> Task {
+    Task::new(n, format!("t{n}"), status)
+}
+
+/// Роутинг тика «проект → executor» (#1248): юзкейс на двух фейк-гейтвеях
+/// (дефолт kisa + named redmi), проект → named — как memory-multi конфиг.
+/// Возвращает юзкейс и оба гейтвея (default, named).
+pub(super) fn routed_usecase(
+    rows: Vec<Task>,
+    comments: Vec<CommentRef>,
+    clock: Arc<dyn Clock>,
+    default_gw: Arc<FakeSessions>,
+    named_gw: Arc<FakeSessions>,
+) -> TickUseCase {
+    TickUseCase {
+        board: Arc::new(FakeBoard {
+            rows: rows.into(),
+            log: Mutex::default(),
+            comments,
+            fields_fails: false,
+            set_session_fails: false,
+            set_pr_fails: AtomicBool::new(false),
+            clear_session_fails: AtomicBool::new(false),
+            status_fails: AtomicBool::new(false),
+        }),
+        sessions: Arc::new(SessionRouter::new(
+            "kisa",
+            default_gw.clone(),
+            Vec::new(),
+            std::collections::HashMap::from([(
+                "1xgames".to_string(),
+                named_gw.clone() as Arc<dyn AgentSessionGateway>,
+            )]),
+        )),
+        prs: Arc::new(FakePrs {
+            state: PrState::Missing,
+            merges: Mutex::default(),
+            merge_fails: AtomicBool::new(false),
+            probes: Mutex::default(),
+            url: Mutex::default(),
+        }),
+        clock,
+        state: Arc::new(MemState(Mutex::default())),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: 0,
+        quota: None,
+    }
+}
+
+/// План тика с routed-доской (проект 1xgames).
+pub(super) fn routed_plan(mode: Mode) -> TickPlan {
+    TickPlan {
+        mode,
+        policy: SpawnPolicy {
+            cup: 7,
+            peak: PeakWindow {
+                enabled: false,
+                start_min: 0,
+                end_min: 0,
+            },
+        },
+        boards: vec![BoardPlan {
+            project: "1xgames".into(),
+            board: "B".into(),
+            repo: "a/c".into(),
+            checkout: "/tmp/checkout".into(),
+            env_root: "/tmp/env".into(),
+        }],
+    }
+}
