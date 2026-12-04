@@ -267,10 +267,20 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_comment",
-            "Comment on a task (question/report to the owner; wakes agents)",
+            "Comment on a task (question/report to the owner; wakes agents). Short text — \
+             inline via text. Large text (a report of tens of KB) — via text_blob: upload the \
+             file to the blob channel with blob_put (omit data_base64 for the presigned PUT, \
+             then send the bytes from the shell with curl -X PUT -H 'Content-Type: <receipt \
+             content-type>' --data-binary @file '<put_url>') and pass the receipt key; the \
+             server reads the object as UTF-8 and posts it verbatim — no JSON/JS escaping \
+             in the agent session. Exactly one of text/text_blob: both or neither is refused. \
+             A missing object, non-UTF-8 bytes or an oversized object is refused without posting",
             object(json!({
                 "number": integer("task number"),
-                "text": string("comment text"),
+                "text": string("comment text (inline; for large reports use text_blob)"),
+                "text_blob": string("blob key holding the comment text as UTF-8 bytes \
+                                     (uploaded via blob_put; the server reads it — no manual \
+                                     escaping)"),
                 "reply_to": string("quote anchor for thread reply (optional)")
             }))
         ),
@@ -385,8 +395,11 @@ pub fn tool_descriptors() -> Value {
             "task_body",
             "Full replacement of the task body (fm is not written into the body — fields are \
              native; a copied task_get header and comments tail are stripped on write; edit \
-             large bodies sectionally via task_body_section). Write, not read: without the \
-             body parameter — loud refusal; explicit empty string clears the body",
+             large bodies sectionally via task_body_section). Write, not read: without body \
+             or body_blob — loud refusal; explicit empty string clears the body. For a large \
+             body, body_blob names a blob_put object with the UTF-8 markdown: the server reads \
+             it, so the agent never escapes a large literal (same channel as task_comment's \
+             text_blob). Exactly one of body/body_blob: both are refused",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -394,7 +407,9 @@ pub fn tool_descriptors() -> Value {
                               comments tail are stripped on write; ABSENT parameter is a loud \
                               refusal (read via task_get); empty or whitespace-only string — \
                               clear deliberately; fm/task_get-header-only input or a comments \
-                              tail without body is refused (no effective content)")
+                              tail without body is refused (no effective content)"),
+                "body_blob": string("blob key holding the full body as UTF-8 bytes (uploaded \
+                                    via blob_put; the server reads it — no manual escaping)")
             }))
         ),
         tool(
@@ -988,15 +1003,47 @@ impl ToolHub {
         ok_text(format!("task #{number}: dev slot claimed by {session}"))
     }
 
+    /// Приём текста для task_comment/task_body: инлайн-строка или blob-ключ.
+    /// Ровно один источник — обе формы одновременно не принимаются, чтобы
+    /// молча не потерять большой текст из-за опечатки в аргументе.
+    async fn resolve_text(
+        &self,
+        args: &Value,
+        inline_key: &str,
+        blob_key: &str,
+    ) -> Result<Option<String>, String> {
+        let inline = args.get(inline_key).and_then(|v| v.as_str());
+        let blob = arg_str(args, blob_key);
+        let blob = blob.trim();
+        if inline.is_some() && !blob.is_empty() {
+            return Err(format!(
+                "use either {inline_key} or {blob_key}, not both — the write is refused, the carrier is untouched"
+            ));
+        }
+        if !blob.is_empty() {
+            let text = self
+                .blobs
+                .read_text(blob)
+                .await
+                .map_err(|e| e.to_string())?;
+            return Ok(Some(text));
+        }
+        Ok(inline.map(str::to_string))
+    }
+
     async fn task_comment(&self, args: &Value) -> Result<Value, String> {
         let number = need_number(args)?;
-        let text = arg_str(args, "text");
+        let text = self
+            .resolve_text(args, "text", "text_blob")
+            .await?
+            .ok_or_else(|| text_source_error("text", "text_blob"))?;
         let reply = str_arg(args, "reply_to");
+        let size = text.len();
         self.writer
             .comment(number, &text, reply.as_deref())
             .await
             .map_err(|e| e.to_string())?;
-        ok_text(format!("comment posted to #{number}"))
+        ok_text(format!("comment posted to #{number} ({size} bytes)"))
     }
 
     async fn task_close(&self, args: &Value) -> Result<Value, String> {
@@ -1066,10 +1113,10 @@ impl ToolHub {
         let number = need_number(args)?;
         // «параметр отсутствует» ≠ «явно пустая строка» (#1572): Option-разбор
         // на границе; отказ с длиной носителя и рецептом строит юзкейс
-        let body = args.get("body").and_then(|v| v.as_str());
+        let body = self.resolve_text(args, "body", "body_blob").await?;
         let receipt = self
             .writer
-            .set_body(project, number, body)
+            .set_body(project, number, body.as_deref())
             .await
             .map_err(|e| e.to_string())?;
         // явная очистка названа актом (ревью #1572 Low): секционный путь
@@ -1409,6 +1456,14 @@ fn str_arg(args: &Value, key: &str) -> Option<String> {
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
         .filter(|s| !s.is_empty())
+}
+
+/// Отказ при отсутствии обоих форм текста: имена легальных ключей —
+/// в тексте ошибки, чтобы опечатка не превращалась в пустую мутацию.
+fn text_source_error(inline_key: &str, blob_key: &str) -> String {
+    format!(
+        "{inline_key} or {blob_key} is required (no content was passed); the write is REFUSED, the carrier is untouched"
+    )
 }
 
 fn need_number(args: &Value) -> Result<u64, String> {
