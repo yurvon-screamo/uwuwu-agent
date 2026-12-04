@@ -115,6 +115,7 @@ impl BotSupervisor {
         tick_state: Arc<dyn TickStateStore>,
         clock: Arc<dyn Clock>,
         make_tg: TgFactory,
+        model_aliases: ModelAliases,
     ) -> Self {
         Self {
             wiki,
@@ -147,7 +148,7 @@ impl BotSupervisor {
             },
             guard: GuardTiming::from_config(),
             compact: None,
-            model_aliases: ModelAliases::canonical(),
+            model_aliases,
             running: Mutex::new(HashMap::new()),
         }
     }

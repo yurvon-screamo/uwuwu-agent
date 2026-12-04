@@ -297,8 +297,9 @@ async fn run(
     // Два слоя карты моделей (#1684): алиасы несут raw, агенты ссылаются
     // на алиас. Ошибка любого слоя — отказ старта, не тихий фоллбэк.
     let spawn_models = Arc::new(uwuwu_usecase::SpawnModels::from_config(
-        Some(&cfg.executor.model_aliases),
-        Some(&cfg.executor.models),
+        &cfg.executor.model_aliases,
+        &cfg.executor.models,
+        &cfg.pipeline.peak_provider,
     )?);
     // Проба квоты подписки провайдера (#1477): opt-in владельца ([quota]).
     // Секция без ключа-env — громкий старт-отказ (прецедент [notify]:
@@ -687,6 +688,7 @@ async fn run(
                 Arc::new(tg::TelegramClient::new(token.to_string()))
                     as Arc<dyn uwuwu_usecase::bots::TelegramGateway>
             }),
+            spawn_models.aliases().clone(),
         );
         // Политика построена выше (общая для ботов и аналитики, #1607).
         bot_supervisor.compact = compact_policy;

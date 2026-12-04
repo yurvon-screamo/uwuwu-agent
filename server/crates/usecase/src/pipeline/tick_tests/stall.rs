@@ -260,7 +260,7 @@ async fn soft_ping_wakes_idle_session_without_transaction() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -356,7 +356,7 @@ async fn soft_ping_held_when_cup_full_then_delivered_on_free_slot() {
         }),
         clock: Arc::new(BigClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -442,7 +442,7 @@ async fn soft_ping_mass_stall_oversell_is_capped() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -522,7 +522,7 @@ async fn restored_counters_from_previous_process_do_not_escalate_on_first_tick()
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(seeded),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW,
         quota: None,
     };
@@ -600,7 +600,7 @@ async fn counters_earned_by_current_process_still_escalate() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(seeded),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
         quota: None,
     };
@@ -692,7 +692,7 @@ async fn design_phantom_stall_escalates_and_frees_cup_slot() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(seeded),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
         quota: None,
     };
@@ -759,7 +759,7 @@ async fn probe_failure_records_outcome_without_escalation_or_counters() {
         }),
         clock: Arc::new(BigClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -842,7 +842,7 @@ async fn probe_failure_isolated_per_row_other_rows_processed() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -930,7 +930,7 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
         }),
         clock: Arc::new(SettableClock(now.clone())),
         state: Arc::new(seeded),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: BOOT,
         quota: None,
     };
@@ -1030,7 +1030,7 @@ async fn escalation_deferred_when_liveness_probe_unreliable() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(seeded),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
         quota: None,
     };
@@ -1111,7 +1111,7 @@ async fn busy_session_not_pinged_early() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };

@@ -17,6 +17,35 @@ use uwuwu_usecase::{
     TaskWriteUseCase, TickStateStore, UsecaseResult, WikiRepo,
 };
 
+/// Именованный фикстур карт моделей (uwuwu#1798): явные карты, не второй
+/// источник из встроенного конфига и не канон-фолбэк.
+pub(crate) fn models_fixture() -> uwuwu_usecase::SpawnModels {
+    let aliases: HashMap<String, String> = [
+        ("flash", "opencode-go/hy4-flash#high"),
+        ("common", "opencode-go/deepseek-v4.1-flash#high"),
+        ("smart", "zai-coding-plan/glm-5.4#high"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    let assignments: HashMap<String, String> = [
+        ("default", "common"),
+        ("developer", "flash"),
+        ("plan-reviewer", "smart"),
+        ("code-quality-reviewer", "smart"),
+        ("tester", "flash"),
+        ("test-reviewer", "smart"),
+        ("analyst", "common"),
+        ("analyst-reviewer", "common"),
+        ("dreamer", "smart"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    uwuwu_usecase::SpawnModels::from_config(&aliases, &assignments, "zai-coding-plan")
+        .expect("fixture карт моделей валиден")
+}
+
 use crate::clock::SystemClock;
 use crate::mockhub::MemoryHub;
 
@@ -316,7 +345,7 @@ pub(crate) fn tool_hub_on_boards(
                 StubSessions,
             ))),
             Arc::new(SystemClock),
-            Arc::new(uwuwu_usecase::SpawnModels::canonical()),
+            Arc::new(models_fixture()),
             Default::default(),
             7,
             crons_state,

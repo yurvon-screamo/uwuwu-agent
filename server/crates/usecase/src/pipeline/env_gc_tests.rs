@@ -7,13 +7,13 @@ use super::env_gc::{
     env_gc_batch_cap, env_gc_bootstrap_title, sweep_envs, EnvGcCtx, EnvGcGone, EnvGcOutcome,
     EnvGcPolicy, TASK_ENV_GC_SCRIPT,
 };
+use crate::spawn_models::models_fixture;
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::ports::{
     AgentSessionGateway, AssistantReply, CommentRef, IssueView, Liveness, SessionInfo, SessionSpec,
     TaskBoardRepo,
 };
 use crate::router::SessionRouter;
-use crate::spawn_models::SpawnModels;
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -454,7 +454,7 @@ async fn run_pass_on_board(board_name: &str, pass: &Pass<'_>) -> EnvGcOutcome {
         env_root: ENV_ROOT,
         tasks: pass.tasks,
         sessions,
-        models: &SpawnModels::canonical(),
+        models: &models_fixture(),
         board: pass.board.as_ref(),
         gone: pass.gone,
     };

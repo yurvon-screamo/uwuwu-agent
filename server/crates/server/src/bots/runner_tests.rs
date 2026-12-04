@@ -2,6 +2,19 @@
 //! (private-only, greeting, реплай, чанки, сессии) и матрица жизненного
 //! цикла супервизора (spawn/stop/recreate/re-arm/hot/state/бэкофф).
 
+/// Фикстур алиасов бот-контура (uwuwu#1798) — явные raw-модели.
+fn test_aliases() -> ModelAliases {
+    let aliases: HashMap<String, String> = [
+        ("flash", "opencode-go/hy4-flash#high"),
+        ("common", "opencode-go/deepseek-v4.1-flash#high"),
+        ("smart", "zai-coding-plan/glm-5.4#high"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    ModelAliases::from_map(&aliases).expect("fixture")
+}
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -898,6 +911,7 @@ fn supervisor(
             let handle = tg.clone();
             Arc::new(TgHandle(handle)) as Arc<dyn TelegramGateway>
         }),
+        test_aliases(),
     );
     sup.token_of = Arc::new(move |env| tokens.get(env).cloned());
     sup.reply_cap_ms = 300;
@@ -1796,7 +1810,22 @@ async fn broken_spec_fails_loudly_without_spawn() {
 fn stop_reason_discriminates_the_three_cases() {
     use super::supervisor::stop_reason;
     use uwuwu_domain::BotSpec;
-    use uwuwu_usecase::bots::parse_bot_doc;
+    use uwuwu_usecase::bots::parse_bot_doc_with_aliases;
+    use uwuwu_usecase::ModelAliases;
+    fn test_aliases() -> ModelAliases {
+        let aliases: std::collections::HashMap<String, String> = [
+            ("flash", "opencode-go/hy4-flash#high"),
+            ("common", "opencode-go/deepseek-v4.1-flash#high"),
+            ("smart", "zai-coding-plan/glm-5.4#high"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        ModelAliases::from_map(&aliases).expect("fixture")
+    }
+    fn parse_bot_doc(slug: &str, md: &str) -> Result<BotSpec, String> {
+        parse_bot_doc_with_aliases(slug, md, &test_aliases())
+    }
     // регресс диагностики: одна причина на случай, не одна строка на три
     assert_eq!(stop_reason(None), Some("док снесён или переименован"));
     let broken: Result<BotSpec, String> = Err("нет fm model".into());

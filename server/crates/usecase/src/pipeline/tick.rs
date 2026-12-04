@@ -714,7 +714,11 @@ impl TickUseCase {
         // работают в окне. CUP и исключение High остаются в доменном gate.
         let complexity = task.complexity();
         let slot_model = self.models.for_stage(slot, complexity);
-        let policy = crate::spawn_models::peak_policy_for_model(view.plan.policy, &slot_model);
+        let policy = crate::spawn_models::peak_policy_for_model(
+            view.plan.policy,
+            &slot_model,
+            self.models.peak_provider(),
+        );
         let mut gated = gate(task, action, policy, *effects.active_now, view.now);
         if matches!(gated, Gate::HeldCup { .. })
             && view.plan.mode == Mode::Live

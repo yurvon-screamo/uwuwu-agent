@@ -307,7 +307,7 @@ impl TickUseCase {
                 // (#1680); живой агент другого провайдера будится в окне.
                 let complexity = task.complexity();
                 let slot_model = self.models.for_stage(slot, complexity);
-                let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model);
+                let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model, self.models.peak_provider());
                 if slot_policy.peak.holds(now) && task.priority() != Priority::High {
                     tracing::info!(
                         event = "wakeup.deferred_peak",
@@ -410,7 +410,7 @@ impl TickUseCase {
                 let spawn = Action::Spawn { slot };
                 let complexity = task.complexity();
                 let slot_model = self.models.for_stage(slot, complexity);
-                let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model);
+                let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model, self.models.peak_provider());
                 if gate(task, &spawn, slot_policy, global_active, now) != Gate::Allowed {
                     tracing::info!(
                         event = "respawn.held_by_policy",
@@ -827,7 +827,7 @@ impl TickUseCase {
         let spawn = Action::Spawn { slot };
         let complexity = task.complexity();
         let slot_model = self.models.for_stage(slot, complexity);
-        let slot_policy = crate::spawn_models::peak_policy_for_model(plan.policy, &slot_model);
+        let slot_policy = crate::spawn_models::peak_policy_for_model(plan.policy, &slot_model, self.models.peak_provider());
         if gate(
             task,
             &spawn,

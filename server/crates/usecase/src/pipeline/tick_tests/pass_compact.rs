@@ -247,7 +247,7 @@ async fn analyst_compact_probe_failure_aborts_whole_pass_1607() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: state.clone(),
         clock: Arc::new(LostClock),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         cup: 7,
         peak: PeakWindow {
             enabled: false,

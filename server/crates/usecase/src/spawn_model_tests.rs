@@ -3,6 +3,7 @@
 //! деф-файлы агентов моделей не несут. Тик-спавны покрыты в
 //! pipeline/tick_tests.rs.
 
+use crate::spawn_models::models_fixture;
 use crate::crons::CronUseCase;
 use crate::error::UsecaseResult;
 use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
@@ -20,7 +21,7 @@ use uwuwu_domain::{Agent, Complexity, PeakWindow, Slot, SpawnModel, Status, Task
 
 /// Канон-карта владельца (единственный механизм моделей — #1154).
 fn models() -> Arc<SpawnModels> {
-    Arc::new(SpawnModels::canonical())
+    Arc::new(models_fixture())
 }
 
 /// Единственный резолв модели этапа (#1923 ревью раунд 2 Low-1):
@@ -503,7 +504,7 @@ async fn cron_run_carries_model_from_server_map() {
 
 #[test]
 fn peak_gate_applies_only_to_glm_provider_1680() {
-    let models = SpawnModels::canonical();
+    let models = models_fixture();
     // GLM-провайдер: peak держит их этапы (#1919: flash/common ушли на opencode-go,
     // под peak остался только smart — ревьюверы и дример).
     for agent in [
@@ -513,7 +514,7 @@ fn peak_gate_applies_only_to_glm_provider_1680() {
         Agent::Dreamer,
     ] {
         assert!(
-            crate::spawn_models::peak_applies(&models.for_agent(agent)),
+            crate::spawn_models::peak_applies(&models.for_agent(agent), "zai-coding-plan"),
             "GLM-этап должен попадать под peak: {agent:?}"
         );
     }
@@ -525,10 +526,10 @@ fn peak_gate_applies_only_to_glm_provider_1680() {
         Agent::AnalystReviewer,
     ] {
         assert!(
-            !crate::spawn_models::peak_applies(&models.for_agent(agent)),
+            !crate::spawn_models::peak_applies(&models.for_agent(agent), "zai-coding-plan"),
             "не-GLM этап не должен попадать под peak: {agent:?}"
         );
     }
     // default — common (#1833): тоже не-GLM.
-    assert!(!crate::spawn_models::peak_applies(&models.for_default()));
+    assert!(!crate::spawn_models::peak_applies(&models.for_default(), "zai-coding-plan"));
 }

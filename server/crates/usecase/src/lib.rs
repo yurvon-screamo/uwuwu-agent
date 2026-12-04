@@ -38,7 +38,7 @@ pub use blobs::{
     BLOB_PRESIGN_PUT_TTL_SECS, BLOB_PRESIGN_TTL_SECS,
 };
 pub use bots::{
-    build_prompt, chunk_reply, classify_message, parse_bot_doc, parse_bot_doc_with_aliases,
+    build_prompt, chunk_reply, classify_message, parse_bot_doc_with_aliases,
     plan_action, BotStateStore, TelegramGateway, TgMessage, TgUpdate,
 };
 pub use crons::{

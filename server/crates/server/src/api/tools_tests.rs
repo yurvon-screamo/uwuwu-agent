@@ -4,7 +4,7 @@
 //! квитанция полного task_body. Мок-hub — в памяти, без GitHub.
 
 use super::test_support::{
-    blob_usecase, blob_usecase_missing, fm_hash, receipt_number, tool_hub, tool_hub_on_board,
+    blob_usecase, blob_usecase_missing, fm_hash, models_fixture, receipt_number, tool_hub, tool_hub_on_board,
     StubCronState, StubSessions, StubState, StubWiki,
 };
 use super::tools::{tool_descriptors, ToolHub};
@@ -712,7 +712,7 @@ async fn fast_track_from_draft_and_todo() {
                 StubSessions,
             ))),
             Arc::new(SystemClock),
-            Arc::new(uwuwu_usecase::SpawnModels::canonical()),
+            Arc::new(models_fixture()),
             Default::default(),
             7,
             Arc::new(StubCronState::default()),

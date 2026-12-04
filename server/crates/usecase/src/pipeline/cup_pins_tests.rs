@@ -5,6 +5,7 @@
 //! held-ран краснеет. Отказ-семантика reachable (#1450) здесь не пинится
 //! — её закрывают router/crons/tick-тесты #1450.
 
+use crate::spawn_models::models_fixture;
 use crate::pipeline::tick_tests::FixedClock;
 use crate::pipeline::tick_tests::{board_with_rows, empty_tick_state, gateway_with_busy_sessions};
 use crate::pipeline::{
@@ -13,7 +14,6 @@ use crate::pipeline::{
 };
 use crate::ports::Clock;
 use crate::router::SessionRouter;
-use crate::spawn_models::SpawnModels;
 use std::sync::Arc;
 use uwuwu_domain::{PeakWindow, Status, Task, UtcMinute};
 
@@ -54,7 +54,7 @@ fn dreamer(cup: usize) -> DreamerUseCase {
         ))),
         state: empty_tick_state(),
         clock: Arc::new(DreamerClock),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         checkout: "/tmp/checkout".into(),
         cup,
     }
@@ -70,7 +70,7 @@ fn analyst_wave(cup: usize) -> AnalystUseCase {
         ))),
         state: empty_tick_state(),
         clock: Arc::new(FixedClock),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         cup,
         peak: PeakWindow {
             enabled: false,
@@ -91,7 +91,7 @@ fn analyst_review_wave(cup: usize) -> AnalystReviewUseCase {
         ))),
         state: empty_tick_state(),
         clock: Arc::new(FixedClock),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         cup,
         compact: None,
     }
