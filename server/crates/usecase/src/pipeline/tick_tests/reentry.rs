@@ -1,5 +1,4 @@
 //! Реэнтри-маркеры и раунд-промпты стадий ревью.
-//!
 
 use super::*;
 
@@ -14,6 +13,7 @@ async fn multi_round_reentry_never_escalates() {
         // между кругами проходит время > кулдауна слота (фейк-часы заморожены —
         // кулдаун иначе держал бы спавн круга: прод-семантика, #1163)
         state.0.lock().unwrap().spawn_ms.clear();
+
         // круг: спавн dev → результат (ReviewResult) → вердикт на доработку
         let (u1, _, sessions, _) = usecase_with_state(
             vec![task(20, Status::InProgress)],
@@ -23,6 +23,7 @@ async fn multi_round_reentry_never_escalates() {
         let out = u1.run(&plan(Mode::Live, 7)).await.unwrap();
         assert_eq!(out.spawns_done, 1, "круг {round}: dev-спавн");
         assert_eq!(out.attention_flagged, 0, "круг {round}: без эскалации");
+
         // ревью результата (свой слот)
         let mut t = task(20, Status::ReviewResult);
         let mut f = TaskFields::default();
@@ -58,6 +59,7 @@ async fn stage_reentry_keeps_review_master_session_and_prompts_round() {
         uwuwu_domain::SessionRef::parse("ses_old_reviewer").unwrap(),
     );
     t.apply_fields(f);
+
     // прошлый тик видел In Progress → сейчас ReviewResult = переход
     state
         .0
@@ -65,6 +67,7 @@ async fn stage_reentry_keeps_review_master_session_and_prompts_round() {
         .unwrap()
         .statuses
         .push((30, Status::InProgress));
+
     // ход сессии завершён (idle) — доставка раунд-промпта в этом же тике
     let mut fake = FakeSessions::new();
     fake.idle_reply = true;
@@ -258,9 +261,11 @@ async fn test_slot_reentry_marker_open_skips_stall_pass() {
         state.0.lock().unwrap().statuses.push((n, prev));
         let mut fake = FakeSessions::new();
         fake.activity_ms = Some(0);
+
         // занята: ни re-entry, ни wakeup не доставляют — маркер/тишина
         fixture_usecase(vec![t], vec![], state.clone(), Arc::new(LostClock), fake)
     };
+
     // маркер взведён переходом In Progress → Testing
     let (u, board, _, _) = build(62, Status::InProgress);
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -276,6 +281,7 @@ async fn test_slot_reentry_marker_open_skips_stall_pass() {
             "пинг-комментов нет при открытом маркере: {log:?}"
         );
     }
+
     // контроль: та же тишина без перехода (маркера нет) — сталл стреляет
     let (u2, board2, _, _) = build(63, Status::Testing);
     let out2 = u2.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -318,6 +324,7 @@ async fn test_reentry_held_when_cup_full_marker_persists() {
     fake.idle_reply = true;
     let (u, board, sessions, _) =
         fixture_usecase(vec![t], vec![], state.clone(), Arc::new(FixedClock), fake);
+
     // чужой ход в полёте — единый кап занят
     sessions
         .extra
@@ -380,6 +387,7 @@ async fn test_reentry_delivered_on_empty_journal_with_marker() {
         fake.idle_reply = true;
         fixture_usecase(vec![t], vec![], state.clone(), Arc::new(FixedClock), fake)
     };
+
     // маркер открыт (переход In Progress → Testing прошлого тика) —
     // re-entry доставляется
     let (u, _, sessions, _) = build(65, Status::InProgress);
@@ -398,6 +406,7 @@ async fn test_reentry_delivered_on_empty_journal_with_marker() {
     }
     assert_eq!(out.wakeups, 1, "re-entry доставлен");
     assert_eq!(out.spawns_done, 0, "спавна нет — сессия та же");
+
     // контроль: тот же раунд без перехода (маркера нет) — пустой журнал
     // молчит (вход уже доставлен спавн-промптом, будить нечем)
     let (u2, _, sessions2, _) = build(66, Status::Testing);
@@ -614,6 +623,7 @@ async fn round_prompt_held_when_cup_full_marker_persists() {
     fake.idle_reply = true;
     let (u, board, sessions, _) =
         usecase_with_sessions(vec![t], PrState::Missing, fake, state.clone());
+
     // чужой ход в полёте — единый кап занят
     sessions
         .extra
@@ -729,6 +739,7 @@ async fn round_prompt_waits_for_idle_session_marker_persists() {
         .unwrap()
         .statuses
         .push((41, Status::InProgress));
+
     // idle_reply=false — ход в полёте (сессия не idle)
     let (u, board, sessions, _) = usecase_with_sessions(
         vec![t],

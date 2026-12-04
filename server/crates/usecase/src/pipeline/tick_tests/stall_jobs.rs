@@ -1,5 +1,4 @@
 //! Подавление сталла живыми фоновыми джобами (#1823).
-//!
 
 use super::*;
 
@@ -121,6 +120,7 @@ async fn suppression_releases_when_job_ends() {
             ..FakeSessions::new()
         })
     }
+
     // тик 1: молодой джоб — подавление, каунтеры раунда не пишутся
     let state = Arc::new(MemState(Mutex::default()));
     let board = board_with_dev();
@@ -137,6 +137,7 @@ async fn suppression_releases_when_job_ends() {
         state.0.lock().unwrap().stalls.is_empty(),
         "тик 1: метка раунда не пишется"
     );
+
     // тик 2: джоб завершился — тот же state, метки нет, мягкий пинг уходит
     let board2 = board_with_dev();
     let u2 = quota_stall_usecase(board2.clone(), sess_with_job(None), state.clone(), None);
@@ -152,6 +153,7 @@ async fn suppression_releases_when_job_ends() {
 #[tokio::test]
 async fn old_job_trajectory_ping_then_escalation() {
     const NOW: u64 = 100_000_000;
+
     // шаг 1: свежий раунд + старый джоб — мягкий пинг #1, метка пишется
     let board = Arc::new(FakeBoard {
         rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
@@ -180,6 +182,7 @@ async fn old_job_trajectory_ping_then_escalation() {
         1,
         "шаг 1: метка раунда пишется"
     );
+
     // шаг 2: исчерпанный раунд + старый джоб — эскалация, не тишина
     let (board2, _state2, u2) = jobs_stall_fixture(Some(61 * 60_000), false);
     let out2 = u2.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -219,6 +222,7 @@ async fn jobs_probe_skipped_while_silence_below_gate() {
         // тишина 5 минут — ниже мягкого гейта тишины
         activity_ms: Some(NOW - 5 * 60_000),
         idle_reply: true,
+
         // молодой джоб стоит: лишний вызов пробы виден даже на свежей строке
         background_busy_age: Some(4 * 60_000),
         ..FakeSessions::new()
@@ -264,6 +268,7 @@ async fn jobs_probe_skipped_within_round_interval() {
         background_busy_age: Some(20 * 60_000),
         ..FakeSessions::new()
     });
+
     // пинг раунда 2 минуты назад — интервал (30 мин) не вышел
     let state = Arc::new(MemState(Mutex::new(MemStateInner {
         stalls: vec![(64, Status::InProgress, NOW - 2 * 60_000)],

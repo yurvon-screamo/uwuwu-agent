@@ -1,5 +1,5 @@
 //! Сталл-проход строки: цепочка гейтов от reentry-маркера до действия.
-//! tick.rs остаётся оркестратором; тела методов перенесены без правок (#1864).
+//! tick.rs остаётся оркестратором.
 
 use super::stall_gates::{
     StallAct, STALL_JOB_HORIZON_MS, STALL_PING_EVERY_MS, STALL_SILENCE_MS, STALL_SOFT_EVERY_MS,

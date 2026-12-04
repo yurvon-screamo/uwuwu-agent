@@ -1,5 +1,4 @@
 //! Дример-волна: привязки и cleaned-хвосты.
-//!
 
 use super::*;
 
@@ -19,6 +18,7 @@ async fn dreamer_held_when_cup_full() {
         }
     }
     let sessions = Arc::new(FakeSessions::new());
+
     // готовая цель дримера (финал, токены, idle > 30 мин) + чужой ход
     sessions.extra.lock().unwrap().push(fake_session(
         "ses_target",
@@ -54,6 +54,7 @@ async fn dreamer_revival_of_dreamed_session_reprompts() {
     // хода → idle ≥ 30 мин) — дример обязан дообработать дополнение
     // повторным прогоном (ADR-005: инвариант 1:1, wakeup-модель).
     let state = Arc::new(MemState(Mutex::default()));
+
     // Дрим в T1; revival — активность T2 > T1 (дополнение после дрима).
     state.mark_dreamer("ses_target", DreamerMark::UpTo(DREAM_NOW - 40 * 60_000));
     let sessions = Arc::new(FakeSessions::new());
@@ -70,8 +71,6 @@ async fn dreamer_revival_of_dreamed_session_reprompts() {
     assert_eq!(spawned, 1, "revival отдрименной сессии — повторный прогон");
 }
 
-// ---- revival/wakeup контур (#1306, инвариант 1:1 — ADR-005) ----
-
 #[tokio::test]
 async fn dreamer_repeat_wakes_linked_session_without_new_spawn() {
     // ADR-005 1:1: revival отдрименной сессии — wakeup ТОЙ ЖЕ дример-сессии
@@ -81,6 +80,7 @@ async fn dreamer_repeat_wakes_linked_session_without_new_spawn() {
     state.link_dreamer_session("ses_target", "ses_dream");
     let sessions = Arc::new(FakeSessions::new());
     sessions.extra.lock().unwrap().push(revived_target());
+
     // живой носитель из реестра линков (дример-агент — вне кандидатов)
     sessions.extra.lock().unwrap().push(fake_session(
         "ses_dream",
@@ -229,6 +229,7 @@ async fn dreamer_prune_drops_dead_session_state() {
     state.link_dreamer_session("ses_live", "ses_l1");
     state.link_dreamer_session("ses_dead", "ses_d1");
     let sessions = Arc::new(FakeSessions::new());
+
     // живая сессия — сама в скане (кандидат); ses_target/ses_dead вне него
     sessions
         .extra

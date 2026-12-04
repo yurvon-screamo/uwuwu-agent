@@ -1,5 +1,4 @@
 //! Сцены сталл-детекта: тишина, мягкие пинги, эскалация.
-//!
 
 use super::*;
 
@@ -27,6 +26,7 @@ async fn soft_ping_prompt_routes_to_project_executor() {
     );
     t.apply_fields(f);
     let default_gw = Arc::new(FakeSessions::new());
+
     // молчание 16 мин, ход завершён (idle) — мягкий пинг прямым промптом
     let named_gw = Arc::new(FakeSessions {
         activity_ms: Some(100_000_000 - 16 * 60_000),
@@ -51,6 +51,7 @@ async fn soft_ping_prompt_routes_to_project_executor() {
         named_prompts.iter().any(|p| p.contains("owner_answer")),
         "#1619: мягкий пинг напоминает про ответ владельца: {named_prompts:?}"
     );
+
     // пин агента слота и на мягком пинге (#1300)
     let switched = named_gw.switched.lock().unwrap();
     assert!(
@@ -68,6 +69,7 @@ async fn escalation_digest_names_last_review_session() {
     // #1311 (допокрытие тестировщика): дайджест эскалации несёт id последней
     // ревью-сессии из слота строки — владелец видит, чей раунд сорвался
     let state = Arc::new(MemState(Mutex::default()));
+
     // баланс 6: шесть предыдущих request_changes; прошлый тик видел ревью
     state.0.lock().unwrap().review_rounds.push((50, 6));
     state
@@ -76,6 +78,7 @@ async fn escalation_digest_names_last_review_session() {
         .unwrap()
         .statuses
         .push((50, Status::ReviewResult));
+
     // ревью-сессия в слоте результата — её id попадает в дайджест
     let mut t = task(50, Status::InProgress);
     let mut f = TaskFields::default();
@@ -188,6 +191,7 @@ async fn escalation_set_status_failure_retries_next_transition() {
             );
             break;
         }
+
         // строка уезжает на ревью и возвращается: очередной request_changes
         let mut t = task(47, Status::ReviewResult);
         let mut f = TaskFields::default();
@@ -268,6 +272,7 @@ async fn soft_ping_wakes_idle_session_without_transaction() {
         .unwrap()
         .iter()
         .any(|p| p.contains("Soft ping")));
+
     // #1923 (ревью Common-2): мягкий пинг — тоже промпт в живую сессию
     // стадии; модель приводится к карте до хода, как на wakeup.
     let events = sess.wake_events.lock().unwrap();
@@ -326,6 +331,7 @@ async fn soft_ping_held_when_cup_full_then_delivered_on_free_slot() {
         idle_reply: true,
         ..FakeSessions::new()
     });
+
     // кап полон: чужая busy-сессия занимает единственный слот
     sess.extra.lock().unwrap().push(crate::ports::SessionInfo {
         id: "ses_cap_filler".into(),
@@ -370,6 +376,7 @@ async fn soft_ping_held_when_cup_full_then_delivered_on_free_slot() {
         state.0.lock().unwrap().stalls.is_empty(),
         "mark_stall_ping при холде не пишется — доставка ретраится"
     );
+
     // слот освободился — пинг уходит следующим тиком
     sess.extra.lock().unwrap().clear();
     let out2 = u.run(&plan(Mode::Live, 1)).await.unwrap();
@@ -493,6 +500,7 @@ async fn restored_counters_from_previous_process_do_not_escalate_on_first_tick()
         idle_reply: true,
         ..Default::default()
     });
+
     // persisted стейт из-под рестарта: два пинга раунда, последний 35 мин
     // назад — ДО старта текущего процесса (boot_ms = NOW)
     let seeded = MemState(Mutex::new(MemStateInner {
@@ -571,6 +579,7 @@ async fn counters_earned_by_current_process_still_escalate() {
         idle_reply: true,
         ..Default::default()
     });
+
     // процесс стартовал 50 мин назад; оба пинга раунда — после старта
     let seeded = MemState(Mutex::new(MemStateInner {
         stalls: vec![
@@ -600,6 +609,7 @@ async fn counters_earned_by_current_process_still_escalate() {
         out.stall_flagged, 1,
         "раунд, заработанный текущим процессом, эскалирует как раньше"
     );
+
     // Различение причин (#1281): подпись эскалации — действенный
     // diagnose-сигнал, а не «после двух автопингов» без вердикта пробы
     let log = board.log.lock().unwrap();
@@ -661,6 +671,7 @@ async fn design_phantom_stall_escalates_and_frees_cup_slot() {
         idle_reply: true,
         ..Default::default()
     });
+
     // раунд пингов Design-статуса, заработанный текущим процессом
     let seeded = MemState(Mutex::new(MemStateInner {
         stalls: vec![
@@ -809,6 +820,7 @@ async fn probe_failure_isolated_per_row_other_rows_processed() {
     let sess = Arc::new(FakeSessions {
         activity_ms: Some(NOW - 16 * 60_000),
         idle_reply: true,
+
         // четыре строки слепы — ниже порога деградации (5), изоляция чистая
         activity_fails_sessions: Mutex::new(vec![
             "ses_dev_61".into(),
@@ -897,6 +909,7 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
         idle_reply: true,
         ..Default::default()
     });
+
     // persisted стейт из-под рестарта: два пинга ДО старта процесса
     let seeded = MemState(Mutex::new(MemStateInner {
         stalls: vec![
@@ -921,6 +934,7 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
         boot_ms: BOOT,
         quota: None,
     };
+
     // тик 1 (сразу после рестарта): раунд переживает рестарт без сброса —
     // бутстрап-пинг доказывает доставку в этом процессе
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -933,12 +947,14 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
             "сброс сталого раунда снесён (#1585): {log:?}"
         );
     }
+
     // счётчик раунда персистится без сброса: 2 до рестарта + 1 бутстрап
     let (_, _, count) = u.state.stall_ping("B", 64).expect("раунд жив");
     assert_eq!(
         count, 3,
         "раунд продолжен из state: сталые пинги не вычеркнуты"
     );
+
     // тик 2 (+30 мин): доставка доказана (бутстрап в этом процессе) —
     // эскалация с честным счётчиком
     *now.lock().unwrap() = BOOT + 30 * 60_000;
@@ -957,6 +973,7 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
         "подпись несёт полный счётчик раунда (2 до рестарта + бутстрап): {comment}",
     );
 }
+
 /// Срез 4 (#1281): недостоверная проба живости в момент эскалации —
 /// эскалация не выполняется, отказ фиксируется как probe_failed
 /// (повтор на следующем тике, когда проба вернётся к правде).
@@ -991,6 +1008,7 @@ async fn escalation_deferred_when_liveness_probe_unreliable() {
         liveness_unknown: true,
         ..Default::default()
     });
+
     // раунд, заработанный текущим процессом (boot давно): обычная
     // эскалация заблокирована только недостоверной пробой
     let seeded = MemState(Mutex::new(MemStateInner {

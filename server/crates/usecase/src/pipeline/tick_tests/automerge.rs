@@ -1,5 +1,4 @@
 //! Автомерж строк: PR-ячейки, зелёный CI, конфликты.
-//!
 
 use super::*;
 
@@ -11,6 +10,7 @@ async fn automerge_merged_is_noop_row_stays_review() {
     let mut t = task(3, Status::UserReview);
     carrier(&mut t, 3, true);
     let (u, board, _, prs) = usecase(vec![t], PrState::Merged);
+
     // резолв совпадает с живой ячейкой — переписывания нет (ревью Low #1519)
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/3".into());
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -105,6 +105,7 @@ async fn automerge_green_open_without_url_bounces_defensively() {
             ci_green: true,
         },
     );
+
     // url: None — вердикт Open без конкретного PR
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.automerge_accepted, 0);

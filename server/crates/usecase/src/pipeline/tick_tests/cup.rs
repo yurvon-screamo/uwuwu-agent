@@ -1,5 +1,4 @@
 //! CUP/преемпшн: слоты, держи-паттерны, зрение исполнителя.
-//!
 
 use super::*;
 
@@ -37,6 +36,7 @@ async fn dead_stage_session_does_not_hold_cup() {
     );
     dead.apply_fields(f);
     let candidate = task(41, Status::InProgress);
+
     // тот же раунд (prev=In Progress) — dead40 идёт респавн-путём,
     // не кик-разморозкой
     let state = Arc::new(MemState(Mutex::default()));
@@ -52,6 +52,7 @@ async fn dead_stage_session_does_not_hold_cup() {
         .lock()
         .unwrap()
         .push("ses_dead_40".into());
+
     // cup=2, busy=0: мёртвая сессия не держит кап, кандидат — очередь;
     // респавн и кандидат оба проходят (active_now 0→2), никто не ждёт
     let out = u.run(&plan(Mode::Live, 2)).await.unwrap();
@@ -155,6 +156,7 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
         let mut redmi = FakeSessions::new();
         redmi.list_fails = true;
         let kisa = FakeSessions::new();
+
         // list и GET согласованы: сессии нет в list → она мёртва и в
         // liveness (контракт second source #1163)
         kisa.dead_sessions
@@ -172,6 +174,7 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
             vec![("kisa".to_string(), by_project["p"].clone())],
             by_project,
         );
+
         // prev = текущий статус: мёртвая сессия строки 66 идёт
         // респавн-путём (не кик-разморозкой)
         let state = Arc::new(MemState(Mutex::default()));
@@ -252,6 +255,7 @@ async fn foreign_executor_failure_does_not_blind_project_guard() {
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
     });
+
     // master-break #1155×#1263 (см. соседний тест): probes не догнали
     let prs = Arc::new(FakePrs {
         state: PrState::Missing,
@@ -378,6 +382,7 @@ async fn idle_sessions_do_not_hold_cup() {
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
     });
+
     // все спящие сессии — живые в API (spawned), но idle (ход завершён)
     let sessions = Arc::new(FakeSessions {
         idle_reply: true,
@@ -652,6 +657,7 @@ async fn cup_preempted_victim_defers_while_cap_full() {
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(out.preempts, 1, "жертва отдана кандидату");
     assert_eq!(out.spawns_done, 0, "слот всё ещё занят вторым busy-активом");
+
     // тик 2: v1 погашена (вне списка и 404 на пробе); кап держит v2 →
     // кандидат гасит v2 и занимает слот; v1 (dead) — Deferred: кап полон
     sessions.live.lock().unwrap().retain(|s| s.id != "ses_v1");
@@ -686,8 +692,6 @@ async fn cup_preempt_empty_victim_by_medium_waiter() {
         .collect();
     assert_eq!(victims, ["ses_v1"]);
 }
-
-// ---- преемпшен × луп-гвард: гашение не смерть (#1412) ----
 
 #[tokio::test]
 async fn cup_preempt_wave_does_not_escalate_victim_loop() {
@@ -756,6 +760,7 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
         );
         preempts_total += out.preempts;
         let victim_session = victim_cell(&board).expect("ячейка жертвы от спавна");
+
         // доска: кандидат получил свою ячейку (последний спавн исполнителя)
         let cand_session = sessions
             .spawned
@@ -772,6 +777,7 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
             .lock()
             .unwrap()
             .retain(|s| s.id != victim_session && s.id != "ses_a");
+
         // доска: гашение сняло ячейку жертвы (set_victim_cell(None))
         set_victim_cell(&board, None);
         advance_tick(&clock);
@@ -784,6 +790,7 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
             "волна {}: жертва возвращается штатным спавном",
             wave + 1
         );
+
         // доска: спавн вернул ячейку жертвы (последний спавн исполнителя)
         let returned = sessions
             .spawned
@@ -826,6 +833,7 @@ async fn cup_preempt_resets_victim_loop_guard_and_cooldown() {
     let state = Arc::new(MemState(Mutex::default()));
     {
         let mut g = state.0.lock().unwrap();
+
         // «прошлая жизнь» жертвы: счётчик петли и кулдаун от старых спавнов
         g.loops.push((1, Slot::Dev, Status::InProgress, 3));
         g.spawn_ms = vec![(1, Slot::Dev, 1000)];
@@ -909,6 +917,7 @@ async fn cup_idle_low_row_not_preempted_when_cap_held_by_others() {
     waiter.set_priority(Priority::High);
     let (u, _, sessions, _) = usecase(vec![idle, busy, waiter], PrState::Missing);
     live_busy(&sessions, "ses_m");
+
     // idle-сайтинг: сессия жива в скане (alive), busy не несёт —
     // между ходами, капа не держит (#1231)
     sessions.live.lock().unwrap().push(LiveSighting {
@@ -969,6 +978,7 @@ async fn cup_full_and_peak_coexist_high_exits_held_first_after_window() {
             "medium не перепрыгнул очередь капа"
         );
     }
+
     // тик записал ячейку high на носитель — строка двинулась стадией
     *board.rows.lock().unwrap() = vec![
         row_with_session(350, "ses_dev_busy", Priority::Medium),
@@ -1047,6 +1057,7 @@ async fn preempt_serves_spawn_newcomer_while_wakeup_continuation_holds() {
         "жертва погашена abort'ом"
     );
 }
+
 #[tokio::test]
 async fn cup_preempted_victim_respawns_when_slot_frees() {
     // Пин resume-пути: слот освободился (прочие активы ушли с исполнителя)
@@ -1060,6 +1071,7 @@ async fn cup_preempted_victim_respawns_when_slot_frees() {
     live_busy(&sessions, "ses_v2");
     let out = u.run(&plan(Mode::Live, 2)).await.unwrap();
     assert_eq!(out.preempts, 1);
+
     // слоты свободны: обе старые сессии вне списка исполнителя (v1 —
     // гашение, v2 — завершилась между тиками), busy=0
     sessions

@@ -191,6 +191,7 @@ impl TaskBoardRepo for CommentBoard {
     async fn row_status(&self, _b: &str, _n: u64) -> UsecaseResult<Option<Status>> {
         Ok(None)
     }
+
     // строк задач фейк не несёт — только комментарии (close на нём честно
     // отвечает «не на досках»)
     async fn row_exists(&self, _b: &str, _n: u64) -> UsecaseResult<bool> {
@@ -338,6 +339,7 @@ pub(super) fn quota_stall_fixture(
         idle_reply: true,
         ..FakeSessions::new()
     });
+
     // раунд пингов текущего процесса: сталл-точка достигнута
     let state = Arc::new(MemState(Mutex::new(MemStateInner {
         stalls: vec![
@@ -382,6 +384,7 @@ pub(super) fn compaction_stall_fixture(
         compaction_ms: Mutex::new(compaction_ms),
         ..FakeSessions::new()
     });
+
     // раунд пингов текущего процесса: сталл-точка достигнута
     let state = Arc::new(MemState(Mutex::new(MemStateInner {
         stalls: vec![

@@ -1,5 +1,4 @@
 //! Пик-окна: отложенные спавны и приоритеты (#1680).
-//!
 
 use super::*;
 
@@ -89,6 +88,7 @@ async fn medium_respawn_deferred_in_peak() {
         uwuwu_domain::SessionRef::parse("ses_dead_36").unwrap(),
     );
     t.apply_fields(f);
+
     // тот же раунд (статус не менялся) — путь чистого respawn, без kick-ветки
     let state = Arc::new(MemState(Mutex::default()));
     state
@@ -122,6 +122,7 @@ async fn high_respawn_passes_peak() {
         uwuwu_domain::SessionRef::parse("ses_dead_38").unwrap(),
     );
     t.apply_fields(f);
+
     // тот же раунд — путь чистого respawn
     let state = Arc::new(MemState(Mutex::default()));
     state
@@ -137,6 +138,7 @@ async fn high_respawn_passes_peak() {
         .unwrap()
         .push("ses_dead_38".into());
     let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
     // респавн — фактический спавн: счёт в spawns_done, сессия создана
     assert_eq!(out.spawns_done, 1, "high-респавн в пике проходит");
     assert_eq!(out.wakeups, 0);
@@ -403,6 +405,7 @@ async fn owner_scenario_peak_holds_medium_spawns_high_then_releases_medium_after
 #[tokio::test]
 async fn node_reboot_mid_high_turn_respawns_same_developer_role_in_peak() {
     let state = Arc::new(MemState(Mutex::default()));
+
     // тот же раунд (статус не менялся) — путь чистого respawn
     state
         .0
@@ -469,6 +472,7 @@ async fn server_restart_in_peak_loses_nothing_deferred_recomputed_from_clock() {
         matrix_usecase(vec![medium_design(330)], Vec::new(), state.clone(), false);
     let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.deferred_peak, 1, "в пике medium отложен");
+
     // рестарт: state-носитель пуст (JSON пережил бы, но deferred в нём
     // и не бывал), время идёт
     *state.0.lock().unwrap() = MemStateInner::default();
@@ -527,6 +531,7 @@ async fn deferred_backlog_drains_after_window_in_rank_order_within_cup() {
     let out2 = u.run(&peak_plan(Mode::Live, 2)).await.unwrap();
     assert_eq!(out2.spawns_done, 2, "первый батч — по капу");
     assert_eq!(out2.held_cup, 1, "хвост backlog ждёт следующий тик");
+
     // тик записал ячейки первой пары на носитель — строки в работе
     *board.rows.lock().unwrap() = vec![
         row_with_session(360, "ses_dev_h360", Priority::Medium),
@@ -686,10 +691,6 @@ async fn deferred_wakeup_delivered_after_window_without_loss_or_dup() {
     assert_eq!(wake_prompts, 1, "дублей wake-доставки нет");
 }
 
-// =========================================================================
-// Порядок кандидатов тика «продолжение начатой > новый кандидат» (#1586)
-// =========================================================================
-
 /// (а) #1586: слот достаётся продолжению начатой — wakeup ReviewResult
 /// на поздней доске — а не новому Design-кандидату high на первой доске.
 #[tokio::test]
@@ -699,6 +700,7 @@ async fn continuation_wakeup_on_later_board_beats_new_design_on_first() {
     let (mut cont, cf) = staged_row(201, Status::ReviewResult, Slot::ResultReview, "ses_201");
     newcomer.set_priority(Priority::High);
     cont.set_priority(Priority::Medium);
+
     // тик уже видел строку в этом статусе — не переход (иначе fresh-eyes
     // снял бы ревью-ячейку безусловно и строка пошла путём Spawn)
     state.set_last_seen_status("B2", 201, Status::ReviewResult);
@@ -814,6 +816,7 @@ async fn design_return_with_dead_cell_is_continuation_on_transition_tick() {
     let (mut returned, rf) = staged_row(601, Status::Design, Slot::Design, "ses_601");
     newcomer.set_priority(Priority::High);
     returned.set_priority(Priority::Medium);
+
     // строка на тике перехода: prev-статус ревью плана, вердикт вернул
     // её в Design с мёртвой design-ячейкой
     state.set_last_seen_status("B2", 601, Status::ReviewPlan);
@@ -856,6 +859,7 @@ async fn continuation_soft_ping_on_later_board_beats_new_design_on_first() {
     let (mut cont, cf) = staged_row(702, Status::InProgress, Slot::Dev, "ses_702");
     newcomer.set_priority(Priority::High);
     cont.set_priority(Priority::Medium);
+
     // строка уже видена тиком в этом статусе — не переход
     state.set_last_seen_status("B2", 702, Status::InProgress);
     let board = order_board(
@@ -873,11 +877,13 @@ async fn continuation_soft_ping_on_later_board_beats_new_design_on_first() {
     {
         let mut extra = sessions.extra.lock().unwrap();
         extra.push(fake_session("ses_702", "", "succeeded", 0, false));
+
         // кап полон: busy-филлер — не строка доски, пул жертв структурно
         // пуст — руки преемпшена у новичка нет (граница пина (в))
         extra.push(fake_session("ses_filler", "", "succeeded", 0, true));
     }
     let u = multi_board_usecase_with_clock(board, sessions.clone(), state, Arc::new(StallClock));
+
     // тик 1 — кап полон: пинг продолжения держится, новичок тоже
     let out = u.run(&order_plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(
@@ -889,6 +895,7 @@ async fn continuation_soft_ping_on_later_board_beats_new_design_on_first() {
         out.held_cup, 1,
         "новичок удержан: жертв нет (филлер — не строка)"
     );
+
     // слот освобождается (филлер погашен) — слот у пинга продолжения,
     // не у спавна новичка
     sessions.extra.lock().unwrap().retain(|s| !s.busy);

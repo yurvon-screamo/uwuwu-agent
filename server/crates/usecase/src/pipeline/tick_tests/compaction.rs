@@ -1,5 +1,4 @@
 //! Гейт незавершённой компакции (#1857) и сцены компакт-прохода.
-//!
 
 use super::*;
 
@@ -115,6 +114,7 @@ async fn compaction_probe_skipped_while_silence_below_gate() {
         // тишина 5 минут — ниже мягкого гейта тишины
         activity_ms: Some(NOW - 5 * 60_000),
         idle_reply: true,
+
         // маркер стоит: лишний вызов пробы виден даже на свежей строке
         compaction_ms: Mutex::new(Some(NOW - 5 * 60_000)),
         ..FakeSessions::new()
@@ -163,6 +163,7 @@ async fn compaction_probe_skipped_within_round_interval() {
         compaction_ms: Mutex::new(Some(NOW - 25 * 60_000)),
         ..FakeSessions::new()
     });
+
     // пинг раунда 2 минуты назад — интервал (30 мин) не вышел
     let state = Arc::new(MemState(Mutex::new(MemStateInner {
         stalls: vec![(64, Status::InProgress, NOW - 2 * 60_000)],
@@ -201,6 +202,7 @@ async fn compaction_gate_wins_over_live_job() {
     let sess = Arc::new(FakeSessions {
         activity_ms: Some(NOW - 25 * 60_000),
         idle_reply: true,
+
         // маркер компакции открыт + молодой джоб — оба супрессора
         compaction_ms: Mutex::new(Some(NOW - 10 * 60_000)),
         background_busy_age: Some(20 * 60_000),
@@ -459,6 +461,7 @@ async fn compact_pass_skips_bad_binding_and_admits_neighbor_1661() {
         );
     }
 }
+
 /// Маркер исчез (компакция завершилась) — старая механика возвращается:
 /// мягкий пинг уходит idle-сессии, гейт не держит строку вечно.
 #[tokio::test]

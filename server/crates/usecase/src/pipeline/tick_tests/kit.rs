@@ -11,24 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{Agent, Slot, Status, Task, TaskFields, UtcMinute};
 
-/// uwuwu#1726: ожидания моделей берутся из конфига, а не из литералов.
-pub(super) fn flash_raw() -> String {
-    crate::runtime_cfg::executor::aliases()["flash"].clone()
-}
-pub(super) fn smart_raw() -> String {
-    crate::runtime_cfg::executor::aliases()["smart"].clone()
-}
-pub(super) fn common_raw() -> String {
-    crate::runtime_cfg::executor::aliases()["common"].clone()
-}
-/// Модель целевого провайдера пика — из `[pipeline] peak_provider`,
-/// а не из алиаса `smart`: смена smart не должна ломать тесты пика.
-pub(super) fn peak_raw() -> String {
-    format!("{}/glm-test#high", crate::spawn_models::peak_provider())
-}
-pub(super) fn variant_of(raw: &str) -> String {
-    raw.rsplit('#').next().unwrap_or("high").to_string()
-}
 /// Читаемая метка модели для журналов фейка и пинов (#1923 ревью Low-4):
 /// `provider/id#variant`, вариант по умолчанию — "default", не Debug Option.
 pub(super) fn model_label(model: &uwuwu_domain::SpawnModel) -> String {
@@ -45,17 +27,23 @@ pub(super) struct FakeBoard {
     /// (кандидаты приходят волнами, как ночные волны конвейера).
     pub(super) rows: std::sync::Mutex<Vec<Task>>,
     pub(super) log: Mutex<Vec<String>>,
+
     /// Журнал комментов задач (будильник-сценарии: latest_comments).
     pub(super) comments: Vec<CommentRef>,
+
     /// Отказ enrichment (issue_fields) — skip-строка тика (#1163).
     pub(super) fields_fails: bool,
+
     /// Отказ set_session (записи ячейки) — сирота-зачистка (#1163).
     pub(super) set_session_fails: bool,
+
     /// Отказ set_pr (дозаполнения canonical PR-ячейки) — bounce без
     /// мержа (#1519).
     pub(super) set_pr_fails: AtomicBool,
+
     /// Отказ clear_session (снятия ячейки) — краш-окно гашения (#1412).
     pub(super) clear_session_fails: AtomicBool,
+
     /// Отказ set_status (эскалационный ретрай: счётчик стоит на капе —
     /// #1311, ревью L2).
     pub(super) status_fails: AtomicBool,
@@ -151,6 +139,7 @@ impl TaskBoardRepo for FakeBoard {
         if self.fields_fails {
             return Err(UsecaseError::Session("fields недоступны (мок)".into()));
         }
+
         // enrichment-фейк: поля несут строки (как настоящий hub из REST)
         Ok(self
             .rows
@@ -173,6 +162,7 @@ impl TaskBoardRepo for FakeBoard {
                     }
                 }
                 let mut f = f.clone();
+
                 // VCS тоже переносим (как настоящий hub: Branch/PR-поля issue)
                 if let Some(b) = t.branch().cloned() {
                     f.set_branch(b);
@@ -186,10 +176,12 @@ impl TaskBoardRepo for FakeBoard {
                         f.set_artifact(p);
                     }
                 }
+
                 // direct тоже переносим (#1616): apply_fields перезаписывает
                 // флаг безусловно — фейк без него молча сбрасывал бы
                 // set_direct снапшота на каждом enrichment
                 f.set_direct(t.direct());
+
                 // сложность (#1689): REST-носитель каноничен, как и у direct —
                 // без неё apply_fields сбрасывал бы сдвиг на каждом тике
                 f.set_complexity(t.complexity());
@@ -267,89 +259,122 @@ impl TaskBoardRepo for FakeBoard {
 pub(super) struct FakeSessions {
     pub(super) prompts: Mutex<Vec<String>>,
     pub(super) spawned: Mutex<Vec<String>>,
+
     /// ms последней активности любой сессии (сталл-детект/wake-тесты);
     /// None — активность недоступна (fail-open own-теста #1204).
     pub(super) activity_ms: Option<u64>,
+
     /// Id мёртвых сессий (liveness-сценарии кик-разморозки/респавна).
     pub(super) dead_sessions: Mutex<Vec<String>>,
+
     /// Недоступность list_sessions (fallback-сценарий CUP-подсчёта).
     pub(super) list_fails: bool,
+
     /// Последнее сообщение сессии — финальный ответ агента (idle).
     pub(super) idle_reply: bool,
+
     /// спеки созданных сессий (агент/директория — для ассертов)
     pub(super) specs: Mutex<Vec<SessionSpec>>,
+
     /// Живые сессии исполнителя — слепки для second source (#1163):
     /// синтетические роли аналитики и матрица гарда (директория/финал/след).
     pub(super) live: Mutex<Vec<LiveSighting>>,
+
     /// Сессии с ходом в полёте (busy по union-скану, #1231).
     pub(super) busy_ids: Mutex<Vec<String>>,
+
     /// Синтетические записи union-скана (регрессы busy-учёта: сессии 2+
     /// хода, непайплайн-агенты) — попадают в список как есть.
     pub(super) extra: Mutex<Vec<crate::ports::SessionInfo>>,
+
     /// Отказ prompt (сирота спавна #1163).
     pub(super) prompt_fails: bool,
+
     /// Сессии, доставка в которые отклоняется 404 (dead-session #1288).
     pub(super) prompt_lost: Mutex<Vec<String>>,
+
     /// 404 на доставку в ЛЮБУЮ сессию (T2: свежие сессии респавна тоже).
     pub(super) prompt_lost_all: bool,
+
     /// Журнал удалений сессий (ассерты сирота-зачистки).
     pub(super) deleted: Mutex<Vec<String>>,
+
     /// Сессии с недостоверной пробой активности (Err) — срез честности
     /// пробы #1281: изоляция построчная, вердикт тишины не выдаётся.
     pub(super) activity_fails_sessions: Mutex<Vec<String>>,
+
     /// Гейт недоступен целиком (окно заглушки/рестарт) — liveness Unknown
     /// на все сессии (#1281 срез 4: эскалация по недостоверной пробе).
     pub(super) liveness_unknown: bool,
+
     /// Unknown точечно по сессиям (#1661): соседняя привязка остаётся живой.
     pub(super) unknown_sessions: Mutex<Vec<String>>,
+
     /// Журнал абортов сессий (преемпшен #1259).
     pub(super) aborted: Mutex<Vec<String>>,
+
     /// Актуализации модели живой сессии (#1923): "session|provider/id#variant".
     pub(super) switched_models: Mutex<Vec<String>>,
+
     /// Единый журнал порядка wakeup-операций (#1923): switch-model до prompt.
     pub(super) wake_events: Mutex<Vec<String>>,
+
     /// Отказ смены модели (ревью Low-3): тик не шлёт промпт и не пишет seen.
     pub(super) switch_model_fails: AtomicBool,
+
     /// Модель уже совпадала (ревью раунд 2 Low-2): адаптер вернул Ok(false).
     pub(super) switch_model_unchanged: bool,
+
     /// Журнал пинов агента слота (#1300): `{session}|{agent}`.
     pub(super) switched: Mutex<Vec<String>>,
+
     /// Отказ abort_session (гашение не удалось — кандидат остаётся held).
     pub(super) abort_fails: AtomicBool,
+
     /// Бюджетная проба spawn_allowed (false — преемпшен не начинается).
     pub(super) spawn_probe: AtomicBool,
+
     /// Занятость окна контекста по сессиям (#1634): session -> pct.
     pub(super) usage: Mutex<std::collections::BTreeMap<String, f64>>,
+
     /// Сессии с отказом пробы занятости (#1661): Err вместо pct.
     pub(super) usage_fails_sessions: Mutex<Vec<String>>,
+
     /// Отказ нативной адмиссии compact_session (#1661): метка уже стоит,
     /// POST упал — ретрай гасится коулдауном.
     pub(super) compact_fails: bool,
+
     /// Замер «метка ДО POST» (#1661): в момент compact_session читаем
     /// коулдаун из состояния — иначе перенос метки после POST не виден.
     pub(super) compact_mark_probe: Option<(Arc<dyn TickStateStore>, &'static str, &'static str)>,
     pub(super) compact_mark_at_post: Mutex<Vec<u64>>,
+
     /// Журнал нативных компактов (#1626 re-entry + #1634 compact_pass).
     pub(super) compacted: Mutex<Vec<String>>,
+
     /// Маркер незавершённой компакции (#1857): ms создания running-
     /// compaction-сообщения журнала — проба сталл-гейта компакции.
     /// None — маркера нет (старая механика без изменений). Mutex —
     /// двухфазные сцены «маркер появился/исчез» (прецедент FakeQuota).
     pub(super) compaction_ms: Mutex<Option<u64>>,
+
     /// Отказ пробы маркера компакции (Err — срез честности #1281:
     /// вердикт тишины недостоверен, сталл-проход откладывается).
     /// AtomicBool — флип в двухфазных сценах (прецедент abort_fails).
     pub(super) compaction_fails: AtomicBool,
+
     /// Счётчик вызовов пробы маркера (#1857, ревью Common-1): контракт
     /// «проба живёт только на сталл-решении» — гейт за порогами тишины
     /// и интервалом раунда; лишний вызов = HTTP-зов на каждую строку
     /// каждый тик (прецедент FakeQuota.calls).
     pub(super) compaction_calls: std::sync::atomic::AtomicUsize,
+
     /// Возраст старейшего running-джоба сессии, мс (#1823): None —
     /// джобов нет; Some(age) — живой фон. jobs_err_sessions — точечный
     /// Err пробы (деградация к прежней механике).
     pub(super) background_busy_age: Option<u64>,
     pub(super) jobs_err_sessions: Mutex<Vec<String>>,
+
     /// Счётчик вызовов пробы живых джобов (#1823, ревью Common-1):
     /// контракт «проба живёт только на сталл-решении» — гейт за порогами
     /// тишины и интервалом раунда; лишний вызов = HTTP-зов на каждую
@@ -425,6 +450,7 @@ impl FakeSessions {
             ..Self::new()
         }
     }
+
     /// Живая сессия в env-директории строки — сценарий сироты/клейма (#1163).
     pub(super) fn with_env_session(
         id: &str,
@@ -445,6 +471,7 @@ impl FakeSessions {
             ..Self::new()
         }
     }
+
     /// Завершённая сессия с финалом и токенами — дример-кандидат.
     pub(super) fn with_finished(agent: &str, outcome: &str) -> Self {
         Self {
@@ -634,6 +661,7 @@ impl AgentSessionGateway for FakeSessions {
                 "list недоступен (мок)".into(),
             ));
         }
+
         // spawned = созданные тиком сессии (idle между ходами — кап не
         // держат, #1244), мёртвые вне списка: list и GET согласованы,
         // сессия, которую serve 404-ит, в list не попадает (контракт
@@ -683,10 +711,13 @@ impl AgentSessionGateway for FakeSessions {
 pub(super) struct FakePrs {
     pub(super) state: PrState,
     pub(super) merges: Mutex<Vec<String>>,
+
     /// Отказ merge-API — bounce «merge failed» (#1519, пин счётчика).
     pub(super) merge_fails: AtomicBool,
+
     /// URL-аргументы probe — фикс «артефакт доезжает до gateway» (#1155)
     pub(super) probes: Mutex<Vec<Option<String>>>,
+
     /// URL, который вердикт называет своей целью (#1519): None по умолчанию
     /// — зелёный Open без цели честно bounce-ит «no PR URL»; тесты
     /// веточной пробы ставят его после сборки фикстуры.
@@ -728,40 +759,56 @@ impl Clock for FixedClock {
 pub(super) struct MemStateInner {
     pub(super) comments: Vec<String>,
     pub(super) statuses: Vec<(u64, Status)>,
+
     /// Метки дример-обработки (dreamer-сценарии тиков).
     pub(super) dreamer_marks: BTreeMap<String, DreamerMark>,
+
     /// Связки «исходная → дример-сессия» (wakeup-сценарии, #1306).
     pub(super) dreamer_links: BTreeMap<String, String>,
+
     /// Дневной счётчик дримера: (дата JST, спавнов).
     pub(super) dreamer_day: Option<(String, u32)>,
+
     /// (number, slot) → (status, repeats)
     pub(super) loops: Vec<(u64, Slot, Status, u32)>,
+
     /// (number, rounds) — цикл-гвард ревью-контура (#1311)
     pub(super) review_rounds: Vec<(u64, u32)>,
+
     /// (number, verdict) — отложенный вердикт статусной записи (#1837)
     pub(super) review_verdicts: Vec<(u64, Option<uwuwu_domain::ReviewVerdict>)>,
+
     /// (number, status, rounds) — цикл-гвард аналитики (#1135)
     pub(super) analys_loops: Vec<(u64, Status, u32)>,
+
     /// (number, status, repeats) — цикл-гвард ревью-контура
     pub(super) analys_review_loops: Vec<(u64, Status, u32)>,
+
     /// (number, ts) — кулдауны волн аналитика/ревьювера
     /// (board, number, ts) — ключи борд-скоупные, как в реальном store
     /// ({board}:{number}:analys); number-only маскировал мультиборд-оверселл
     pub(super) analys_ms: Vec<(String, u64, u64)>,
     pub(super) analys_review_ms: Vec<(String, u64, u64)>,
     pub(super) resets: Vec<(u64, Status)>,
+
     /// сталл-детект: (number, статус раунда, ms пинга)
     pub(super) stalls: Vec<(u64, Status, u64)>,
+
     /// потерянные доставки: (number, статус раунда) — счёт по журналу (#1288)
     pub(super) lost: Vec<(u64, Status)>,
+
     /// mark_spawn-журнал: (number, slot, ms) — кулдаун-сценарии (#1163)
     pub(super) spawn_ms: Vec<(u64, Slot, u64)>,
+
     /// Pending раунд-промпт мастер-сессии (#1626): number-журнал
     pub(super) round_reentry: Vec<u64>,
+
     /// реестр серверных постов (own-тест self-эха #1204)
     pub(super) own: BTreeMap<String, u64>,
+
     /// мастер-привязки (#1634): (role, project, session, model_raw, checkout)
     pub(super) master: Vec<(String, String, String, String, String)>,
+
     /// метки компакта мастер-привязок: (role, project, ms)
     pub(super) master_compact: Vec<(String, String, u64)>,
 }
@@ -1148,6 +1195,7 @@ impl TickStateStore for MemState {
         Ok(())
     }
 }
+
 /// Фейк пробы квоты (#1477): состояние переключается тестом — Exhausted /
 /// Ok / Err (сцена спада окна = самовозобновление); счётчик вызовов
 /// пинит «проба — только на сталл-решении».

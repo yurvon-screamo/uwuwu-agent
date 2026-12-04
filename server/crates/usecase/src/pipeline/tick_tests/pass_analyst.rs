@@ -1,5 +1,4 @@
 //! Волна аналитика: мастер-сессии, адмиссия, каденс.
-//!
 
 use super::*;
 
@@ -152,6 +151,7 @@ async fn analyst_wave_one_session_for_all_rows() {
         specs[0].variant.as_deref(),
         Some(variant_of(&common_raw()).as_str())
     );
+
     // Todo-строка мимо волны; обе Analys-строки в пачке, счётчик первой попытки
     let inner = state.0.lock().unwrap();
     assert_eq!(inner.analys_loops.len(), 2, "только строки волны");
@@ -334,6 +334,7 @@ async fn analyst_alive_skip_and_parity() {
     );
     assert_eq!(u.tick().await.unwrap(), 0, "живой аналитик — спавна нет");
     assert!(sessions.spawned.lock().unwrap().is_empty());
+
     // живой ревьювер волну аналитика НЕ блокирует (парность ролей)
     let state2 = Arc::new(MemState(Mutex::default()));
     let sessions2 = Arc::new(FakeSessions::with_live("analyst-reviewer"));
@@ -492,6 +493,7 @@ async fn analyst_verdictless_waves_do_not_burn_cycles() {
         },
         compact: None,
     };
+
     // четыре волны подряд (сессия аналитика гибнет без вердикта, строка
     // не двигается) — старый код сжигал круг за кругом и эскалировал.
     // Мастер-сессия (#1607): ретраи едут в ту же сессию, спавн один.
@@ -617,10 +619,12 @@ async fn analyst_three_real_rounds_escalate_with_honest_message() {
             .find(|(n, _, _)| *n == 1)
             .map(|(_, st, r)| (*st, *r))
     };
+
     // захват волны: спавн, пара (Analys, 0), круг не сжигается
     u.tick().await.unwrap();
     assert_eq!(pair(&state), Some((Status::Analys, 0)), "захват без круга");
     let mut cur;
+
     // круг 1 и круг 2 — пинг-понг: волна на возврате ретраит строку
     for round in 1..=2u32 {
         cur = board(Status::ReviewAnalys);
@@ -646,6 +650,7 @@ async fn analyst_three_real_rounds_escalate_with_honest_message() {
         1,
         "захват — один спавн, возвраты едут в ту же мастер-сессию (#1607)"
     );
+
     // круг 3: возврат инкрементит до лимита — эскалация на том же тике
     cur = board(Status::ReviewAnalys);
     u.board = cur.clone();
@@ -699,14 +704,17 @@ async fn full_circle_wave_then_review() {
         sessions.clone(),
     );
     assert_eq!(a.tick().await.unwrap(), 1, "волна забрала заявку");
+
     // «аналитик» отработал: проработано → Review Analys
     aboard
         .set_status("B", 7, Status::ReviewAnalys)
         .await
         .unwrap();
     assert_eq!(sessions.spawned.lock().unwrap().len(), 1);
+
     // повторный тик аналитика: строка уже в Review Analys — волна пуста
     assert_eq!(a.tick().await.unwrap(), 0);
+
     // ревьювер забирает волну
     let (r, rboard) = review_uc(
         vec![titled(7, "заявка агента", Status::ReviewAnalys)],
@@ -714,6 +722,7 @@ async fn full_circle_wave_then_review() {
         sessions.clone(),
     );
     assert_eq!(r.tick().await.unwrap(), 1, "парная сессия ревьювера");
+
     // «ревьювер» approve → Todo
     rboard.set_status("B", 7, Status::Todo).await.unwrap();
     assert_eq!(
@@ -721,11 +730,10 @@ async fn full_circle_wave_then_review() {
         2,
         "аналитик + ревьювер: одна сессия на роль"
     );
+
     // следующий тик ревьювера: очередь пуста
     assert_eq!(r.tick().await.unwrap(), 0);
 }
-
-// ===== Дельта ревью PR #343: charge-after-spawn, гвард ревью-контура, мультиборд =====
 
 #[tokio::test]
 async fn analyst_failed_spawn_does_not_charge_cycle_or_cooldown() {
@@ -864,6 +872,7 @@ fn analyst_wave_prompts_teach_owner_answer() {
         );
     }
 }
+
 #[tokio::test]
 async fn analyst_wave_orders_by_priority() {
     let state = Arc::new(MemState(Mutex::default()));
@@ -874,6 +883,7 @@ async fn analyst_wave_orders_by_priority() {
     high.set_priority(uwuwu_domain::Priority::High);
     let (u, _) = analyst_uc(vec![low, high], state, sessions.clone());
     u.tick().await.unwrap();
+
     // порядок пачки: high раньше low в промпте
     let specs = sessions.specs.lock().unwrap();
     assert_eq!(specs.len(), 1);

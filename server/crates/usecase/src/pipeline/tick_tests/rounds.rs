@@ -1,5 +1,4 @@
 //! Ревью-раунды: кап, вердикты, стрик-счётчики.
-//!
 
 use super::*;
 
@@ -15,6 +14,7 @@ async fn verdict_in_review_window_is_not_consumed_and_wakes_next_holder() {
     let state = Arc::new(MemState(Mutex::default()));
     state.mark_own_comment("verdict", 10);
     state.set_last_comment_id("Задачи uwuwu", 61, "old-seen");
+
     // ревьюер заспавнен до вердикта (раунд открылся раньше поста);
     // seen-статус пре-сию — тик не считает строку входом в стадию
     // и не снимает PlanReview-сессию по fresh-eyes
@@ -56,6 +56,7 @@ async fn verdict_in_review_window_is_not_consumed_and_wakes_next_holder() {
     );
     let sent = sessions2.prompts.lock().unwrap().join("\n");
     assert!(sent.contains("request_changes ревьювера"), "{sent}");
+
     // seen двигается только фактом доставки
     assert_eq!(
         state2.0.lock().unwrap().comments.last().map(String::as_str),
@@ -170,6 +171,7 @@ async fn seventh_consecutive_request_changes_escalates() {
             out.spawns_done, 1,
             "раунд {round}: кап не достигнут, дев работает"
         );
+
         // строка уезжает на ревью: In Progress → Ревью результата
         let mut t = task(40, Status::ReviewResult);
         let mut f = TaskFields::default();
@@ -188,6 +190,7 @@ async fn review_rounds_approve_resets_counter() {
     // approve (ReviewResult → Testing) — цикл сошёлся: счётчик с нуля,
     // следующий цикл считает заново и не наследует старый баланс
     let state = Arc::new(MemState(Mutex::default()));
+
     // request_changes #1: ReviewResult → InProgress
     state
         .0
@@ -206,6 +209,7 @@ async fn review_rounds_approve_resets_counter() {
         1,
         "первый request_changes — счёт 1"
     );
+
     // approve: строка уехала в тестирование — сброс
     let (u2, _, _, _) = usecase_with_state(
         vec![task(42, Status::Testing)],
@@ -218,6 +222,7 @@ async fn review_rounds_approve_resets_counter() {
         0,
         "approve — цикл сошёлся, счётчик с нуля"
     );
+
     // новый цикл: снова на ревью и снова вернулся — счёт 1, не 2
     let (u3, _, _, _) = usecase_with_state(
         vec![task(42, Status::ReviewResult)],
@@ -243,6 +248,7 @@ async fn test_review_cycle_counts_and_escalates_with_test_review_digest() {
     // #1413: пара тест-ревью цикла (ReviewTesting → Testing) считается
     // тем же капом; дайджест эскалации называет сессию TestReview-слота
     let state = Arc::new(MemState(Mutex::default()));
+
     // счёт 1: первый возврат тест-ревьювера (ReviewTesting → Testing)
     state
         .0
@@ -261,6 +267,7 @@ async fn test_review_cycle_counts_and_escalates_with_test_review_digest() {
         1,
         "возврат тест-ревьювера — счёт 1"
     );
+
     // баланс 6 + ещё один возврат — кап: эскалация с TestReview-дайджестом
     state.0.lock().unwrap().review_rounds.push((53, 6));
     state
@@ -402,6 +409,7 @@ async fn plan_review_loop_escalates_by_same_cap() {
             out.spawns_done, 1,
             "круг {round}: кап не достигнут, дизайнер работает"
         );
+
         // дизайнер отправил план на ревью: Design → Ревью плана
         let mut t = task(45, Status::ReviewPlan);
         let mut f = TaskFields::default();
@@ -640,6 +648,7 @@ async fn invisible_turnaround_between_ticks_clears_stale_approve() {
         .unwrap()
         .statuses
         .push((42, Status::ReviewResult));
+
     // A → B: Low-only approve с вердиктом
     writer
         .edit(
@@ -653,6 +662,7 @@ async fn invisible_turnaround_between_ticks_clears_stale_approve() {
         )
         .await
         .unwrap();
+
     // B → A: дев сдал работу — возврат без вердикта стирает approve
     writer
         .edit(
@@ -670,6 +680,7 @@ async fn invisible_turnaround_between_ticks_clears_stale_approve() {
         None,
         "невидимый тику оборот стёр approve на стороне записи"
     );
+
     // Настоящий подсчитанный раунд: request_changes по каналу (тик — счёт 1)
     writer
         .edit(
@@ -694,6 +705,7 @@ async fn invisible_turnaround_between_ticks_clears_stale_approve() {
         1,
         "request_changes — счёт как раньше"
     );
+
     // Хвост — два безвердиктных перехода (дев сдал, владелец вернул в
     // работу): возврат — None-класс, счёт не трогает; счётная пара без
     // вердикта — счёт как раньше (2): счётчик живёт дальше без маскировки
@@ -880,6 +892,7 @@ async fn cap_budget_renews_after_approve_reset() {
     seed_review_series(&state, 43, 2, Status::ReviewResult);
     let writer = verdict_chain_writer(&state, 43, Status::ReviewResult);
     use crate::tasks::write::TaskWriter;
+
     // сброс: Low-only approve ревьювера
     writer
         .edit(
@@ -908,6 +921,7 @@ async fn cap_budget_renews_after_approve_reset() {
         out0.review_flagged, 0,
         "approve на серии не эскалирует: ветка капа молчала"
     );
+
     // гард лога держим в блоке — через awaits цикла ниже его тянуть нельзя
     // (clippy await_holding_lock)
     {
@@ -925,11 +939,13 @@ async fn cap_budget_renews_after_approve_reset() {
             "дайджест капа на сброс-переходе не постится: {log0:?}"
         );
     }
+
     // новая серия: 7 подряд request_changes по каналу
     for round in 0..7u32 {
         // между кругами проходит время > кулдауна слота (фейк-часы
         // заморожены — кулдаун иначе держал бы спавн круга, #1163)
         state.0.lock().unwrap().spawn_ms.clear();
+
         // дев сдал работу: возврат без вердикта — ре-энтри, счёт не трогает
         verdict_chain_writer(&state, 43, Status::InProgress)
             .edit(
@@ -948,6 +964,7 @@ async fn cap_budget_renews_after_approve_reset() {
             state.clone(),
         );
         let _ = u1.run(&plan(Mode::Live, 7)).await.unwrap();
+
         // ревьювер вернул строку: request_changes по каналу
         verdict_chain_writer(&state, 43, Status::ReviewResult)
             .edit(

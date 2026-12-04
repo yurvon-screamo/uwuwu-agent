@@ -1,5 +1,4 @@
 //! Спавн-ветки: роутинг, промпты, модель по сложности.
-//!
 
 use super::*;
 
@@ -19,6 +18,7 @@ async fn spawn_design_routes_create_and_initial_prompt_to_project_executor() {
     );
     let out = u.run(&routed_plan(Mode::Live)).await.unwrap();
     assert_eq!(out.spawns_done, 1, "Design-строка заспавнена");
+
     // bootstrap + рабочая сессия — на исполнителе проекта
     assert_eq!(
         named_gw.specs.lock().unwrap().len(),
@@ -29,6 +29,7 @@ async fn spawn_design_routes_create_and_initial_prompt_to_project_executor() {
         default_gw.specs.lock().unwrap().is_empty(),
         "дефолт не создаёт сессии routed-проекта"
     );
+
     // начальный prompt рабочей сессии — на исполнителе проекта
     let named_prompts = named_gw.prompts.lock().unwrap();
     assert_eq!(
@@ -427,6 +428,7 @@ async fn spawn_prompt_test_stage_marker_contract() {
         !tester_prompt.contains("stage=test-reviewer"),
         "tester-промпт без stage-маркера тест-ревьювера"
     );
+
     // чекпойнт pass тестировщика: развилка по (tester)-коммитам названа
     assert!(
         tester_prompt.contains("Testing review") && tester_prompt.contains("(tester) commits"),
@@ -484,8 +486,6 @@ async fn failed_spawn_does_not_charge_loop_or_cooldown() {
         "failed-спавны не заряжают луп-счётчик"
     );
 }
-
-use uwuwu_domain::AgentSlot;
 
 #[tokio::test]
 async fn spawn_held_when_live_session_in_env_dir() {
@@ -590,6 +590,7 @@ async fn high_complexity_shifts_stage_spawn_model_by_one_level() {
     let common = uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap();
     assert_eq!(boot.model, common.model, "bootstrap без сдвига");
 }
+
 // ===== Тайтлы вневых ролей — эмодзи-маркер (#1212): спавн-тайтл каждой
 // роли несёт маркер таблицы Agent::emoji; если маппинг отломают — тест падает.
 

@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{PeakWindow, Priority, Slot, SpawnPolicy, Status, Task, TaskFields, UtcMinute};
 
-use super::fixtures::dev_task;
 use super::fixtures::*;
 use super::harness::board_with_rows;
 use super::kit::*;
@@ -145,6 +144,8 @@ pub(super) fn fake_session(
 
 /// ms «сейчас» дример-сценариев (локальный FixedClock-эквивалент).
 pub(super) const DREAM_NOW: u64 = 100_000_000;
+
+// ---- revival/wakeup контур (#1306, инвариант 1:1 — ADR-005) ----
 
 /// DreamerUseCase с локальными часами (now = DREAM_NOW) и канон-моделями.
 pub(super) fn dreamer_uc(
@@ -298,6 +299,8 @@ pub(super) async fn analyst_pair_after_tick(
         .unwrap()
 }
 
+// ===== Дельта ревью PR #343: charge-after-spawn, гвард ревью-контура, мультиборд =====
+
 /// Гейтвей с падающим create_session (сбой спавна).
 pub(super) struct FailingCreate;
 
@@ -340,12 +343,15 @@ impl AgentSessionGateway for FailingCreate {
 /// Доски с раздельными строками (мультиборд-кейс C3).
 pub(super) struct FakeMultiBoard {
     pub(super) boards: Vec<(String, Vec<Task>)>,
+
     /// доски, чтение которых падает (кейс prune при частичном сбое)
     pub(super) fail_reads: Vec<String>,
     pub(super) log: Mutex<Vec<String>>,
+
     /// поля строк для enrichment (#1586): issue_fields возвращает
     /// сохранённое — apply_fields при enrichment не стирает ячейки стадий
     pub(super) fields: std::collections::HashMap<u64, uwuwu_domain::TaskFields>,
+
     /// хвост комментов по номерам строк (wakeup-сценарии #1586)
     pub(super) comments: std::collections::HashMap<u64, Vec<CommentRef>>,
 }
@@ -691,6 +697,8 @@ pub(super) fn live_busy(sessions: &Arc<FakeSessions>, id: &str) {
     sessions.busy_ids.lock().unwrap().push(id.into());
 }
 
+// ---- преемпшен × луп-гвард: гашение не смерть (#1412) ----
+
 /// Полная метка busy-хвоста исполнителя (union-скан тика).
 pub(super) fn busy_exactly(sessions: &FakeSessions, ids: &[String]) {
     *sessions.busy_ids.lock().unwrap() = ids.to_vec();
@@ -744,6 +752,8 @@ impl crate::ports::Clock for AdvancingClock {
         *self.0.lock().unwrap()
     }
 }
+
+// ===== Изоляция фейла чтения доски (#1503) =====
 
 /// Тик-юзкейс на мультиборде (#1503): per-board read_board (fail_reads).
 pub(super) fn multi_board_usecase(board: Arc<FakeMultiBoard>) -> TickUseCase {
@@ -997,6 +1007,10 @@ pub(super) fn high_design(n: u64) -> Task {
     t.set_priority(Priority::High);
     t
 }
+
+// =========================================================================
+// Порядок кандидатов тика «продолжение начатой > новый кандидат» (#1586)
+// =========================================================================
 
 /// План на две доски с настраиваемым капом (#1586). B1 — первая доска
 /// конфига, B2 — поздняя: до фикса обход шёл досками по очереди.

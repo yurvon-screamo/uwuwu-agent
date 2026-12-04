@@ -1,5 +1,4 @@
 //! Потерянные сессии: dead-детект, воскрешение, респавны.
-//!
 
 use super::*;
 
@@ -39,6 +38,7 @@ async fn direct_row_with_dead_session_is_never_respawned() {
     // ждёт владельца: ячейка не чистится, эскалаций нет
     let state = Arc::new(MemState(Mutex::default()));
     let mut t = task(50, Status::InProgress);
+
     // флаг едет в полях носителя (#1616): apply_fields перезаписывает
     // direct безусловно — set_direct до enrichment затёрся бы
     let mut f = TaskFields::default();
@@ -48,6 +48,7 @@ async fn direct_row_with_dead_session_is_never_respawned() {
     );
     f.set_direct(true);
     t.apply_fields(f);
+
     // тот же раунд (prev=In Progress) — респавн-путь, не кик-разморозка
     state
         .0
@@ -87,6 +88,7 @@ async fn direct_row_with_lost_session_is_never_resurrected() {
     f.set_direct(true);
     t.apply_fields(f);
     let mut sessions = FakeSessions::new();
+
     // исполнитель подтвердил потерю: доставка 404 при пустом списке —
     // маршрутизация уходит в lost-руку (не десинк, не blind)
     sessions.prompt_lost_all = true;
@@ -158,6 +160,7 @@ async fn respawn_held_under_cup() {
         uwuwu_domain::SessionRef::parse("ses_dead_37").unwrap(),
     );
     t.apply_fields(f);
+
     // тот же раунд — путь чистого respawn
     let state = Arc::new(MemState(Mutex::default()));
     state
@@ -172,6 +175,7 @@ async fn respawn_held_under_cup() {
         .lock()
         .unwrap()
         .push("ses_dead_37".into());
+
     // cup=0: даже одна кандидату-строка не влезает (active 0 >= 0)
     let out = u.run(&peak_plan(Mode::Live, 0)).await.unwrap();
     assert!(
@@ -200,6 +204,7 @@ async fn respawn_escalation_does_not_count_wakeups() {
         .unwrap()
         .statuses
         .push((38, Status::InProgress));
+
     // луп-гвард на эскалации: 5 повторов без прогресса статуса
     state
         .0
@@ -241,6 +246,7 @@ async fn respawns_within_tick_do_not_oversell_cup() {
         rows.push(t);
     }
     rows.push(task(52, Status::InProgress));
+
     // тот же раунд (prev=In Progress) — дед-строки идут респавн-путём,
     // не кик-разморозкой
     let state = Arc::new(MemState(Mutex::default()));
@@ -255,6 +261,7 @@ async fn respawns_within_tick_do_not_oversell_cup() {
         dead.push("ses_dead_50".into());
         dead.push("ses_dead_51".into());
     }
+
     // cup=2, busy=0: оба респавна проходят (active_now 0→2), кандидат
     // упирается в наполненный кап — оверселла нет
     let out = u.run(&plan(Mode::Live, 2)).await.unwrap();
@@ -808,6 +815,7 @@ async fn lost_session_desync_counts_and_parks_after_threshold_via_wakeup() {
         .push("ses_dev_16".into());
     listed_sighting(&sessions, "ses_dev_16");
     let (u, board, sess) = lost_usecase(foreign_comment(), sessions, Arc::new(FixedClock));
+
     // тики 1–2: счётчик растёт, статус не тронут, спавнов нет
     for _ in 0..2 {
         let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -818,6 +826,7 @@ async fn lost_session_desync_counts_and_parks_after_threshold_via_wakeup() {
         );
         assert!(!parked(&board), "до порога строка не паркуется");
     }
+
     // тик 3: порог достигнут — парковка с причиной
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.session_lost_flagged, 1, "парковка на пороге");
@@ -838,6 +847,7 @@ async fn lost_session_resurrects_then_respawn_loop_guard_parks() {
     let mut sessions = FakeSessions::new();
     sessions.prompt_lost_all = true;
     let (u, board, sess) = lost_usecase(foreign_comment(), sessions, Arc::new(FixedClock));
+
     // тик 1: resurrection предпринята (create ok, свежая сессия 404-ит —
     // сирота-делит), завершённого спавна нет
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -850,6 +860,7 @@ async fn lost_session_resurrects_then_respawn_loop_guard_parks() {
         !sess.deleted.lock().unwrap().is_empty(),
         "сирота-зачистка: недоставляемая свежая сессия гасится"
     );
+
     // тики 2–4: попытки продолжаются, парковки нет (луп-гвард ≤ 4)
     for _ in 0..3 {
         let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -859,6 +870,7 @@ async fn lost_session_resurrects_then_respawn_loop_guard_parks() {
         );
         assert!(!parked(&board), "луп-гвард ещё не на потолке");
     }
+
     // тик 5: луп-гвард >4 — «Респавн-петля» → Needs attention
     u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert!(parked(&board), "луп-гвард респавнов паркует на 5-м тике");
@@ -949,10 +961,12 @@ async fn dead_probe_with_fresh_404s_resurrects_once_per_tick_and_parks_on_fifth(
         .unwrap()
         .push("ses_dev_16".into());
     let (u, board, sess) = lost_usecase(Vec::new(), sessions, Arc::new(FixedClock));
+
     // тик 1: kick_unfreeze — мёртвая дев-сессия снимается (#397), plain
     // spawn предпринят и отклонён 404
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.actions_failed, 1, "plain spawn тика 1 отклонён 404");
+
     // тики 2–5: dead-respawn-попытки (ровно одна за тик), луп-гвард ≤ 4
     for tick in 2..=5 {
         let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -967,6 +981,7 @@ async fn dead_probe_with_fresh_404s_resurrects_once_per_tick_and_parks_on_fifth(
         );
         assert!(!parked(&board), "луп-гвард ≤ 4 — парковки нет (тик {tick})");
     }
+
     // тик 6: пятая respawn-попытка — луп-гвард >4 → «Респавн-петля»
     u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert!(parked(&board), "луп-гвард паркует после 5 respawn-попыток");

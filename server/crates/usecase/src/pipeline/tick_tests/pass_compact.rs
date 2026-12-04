@@ -1,5 +1,4 @@
 //! Компакт-проход аналитика и ревьювера: пины событий.
-//!
 
 use super::*;
 
@@ -195,6 +194,7 @@ async fn analyst_compact_probe_failure_aborts_whole_pass_1607() {
     // а не молча пропускает строку: остальные проекты не адмиссились
     // на этом тике (эталон — бот-супервизор, Unknown ≠ Dead).
     let state = Arc::new(MemState(Mutex::default()));
+
     // проекты в порядке прохода (sorted): первый — с отказывающей пробой
     state.set_master_binding(
         "analyst",

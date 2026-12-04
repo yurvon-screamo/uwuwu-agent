@@ -1,5 +1,4 @@
 //! Ревьюер-волна: привязки и каденс.
-//!
 
 use super::*;
 
@@ -43,6 +42,7 @@ async fn reviewer_alive_skip_and_cooldown() {
         .push("ses_live_analyst-reviewer".into());
     let (u, _) = review_uc(vec![titled(1, "x", Status::ReviewAnalys)], state, sessions);
     assert_eq!(u.tick().await.unwrap(), 0);
+
     // кулдаун по строке
     let inner = MemStateInner {
         analys_review_ms: vec![("B".into(), 1, 2000)],
@@ -632,6 +632,7 @@ async fn reviewer_env_session_does_not_hold_dev_spawn() {
     assert_eq!(out.spawns_done, 1, "чужая семья не держит дев-спавн");
     assert_eq!(out.held_live, 0);
 }
+
 // ===== Дельта ревью R2: пары гвардов не разъезжаются, сброс на выходе, prune обоих =====
 
 #[tokio::test]
@@ -648,6 +649,7 @@ async fn reviewer_guard_pairs_survive_priority_sort() {
     low.set_priority(uwuwu_domain::Priority::Empty);
     let mut high = titled(1, "высокий", Status::ReviewAnalys);
     high.set_priority(uwuwu_domain::Priority::High);
+
     // порядок строк доски: low первым, high вторым — сортировка переставит
     let (u, _) = review_uc(
         vec![low, high],

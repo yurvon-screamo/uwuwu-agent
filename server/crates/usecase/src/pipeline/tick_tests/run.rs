@@ -1,5 +1,5 @@
-//! Оркестрация тика: мульти-доски, сбои чтения, observe.
-//!
+//! Оркестрация тика: мульти-доски, сбои чтения, observe, PR-ячейка,
+//! луп-гварды и env-директория.
 
 use super::*;
 
@@ -127,6 +127,7 @@ async fn status_journey_resets_loop_counter() {
         .unwrap()
         .loops
         .push((12, Slot::Dev, Status::InProgress, 2));
+
     // тик, пока строка в Design: счётчик dev-слота устарел — сброс
     let (u, _, _, _) = usecase_with_state(
         vec![task(12, Status::Design)],
@@ -144,6 +145,7 @@ async fn status_journey_resets_loop_counter() {
             .any(|(n, slot, _, _)| *n == 12 && *slot == Slot::Dev),
         "счётчик dev-слота чужого статуса сброшен"
     );
+
     // возврат в In Progress: спавн чистый, без эскалации
     let (u2, board, _, _) = usecase_with_state(
         vec![task(12, Status::InProgress)],
@@ -477,8 +479,6 @@ async fn named_executor_failure_is_isolated_from_healthy_peer() {
         "здоровый пир не попадает в отказ-список"
     );
 }
-
-// ===== Изоляция фейла чтения доски (#1503) =====
 
 /// 502 одной доски не роняет тик (#1503): строки здоровой доски прочитаны
 /// и обработаны (decide по прочитанным), упавшая — warn-событие

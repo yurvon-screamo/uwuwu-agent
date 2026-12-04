@@ -1,5 +1,4 @@
 //! Будильники и доставка: коммент-хвосты, verdict-окна, self-эхо.
-//!
 
 use super::*;
 
@@ -15,6 +14,7 @@ async fn wakeup_prompt_routes_to_project_executor() {
     );
     t.apply_fields(f);
     let default_gw = Arc::new(FakeSessions::new());
+
     // активность сессии старше коммента — fresh-доставка
     let named_gw = Arc::new(FakeSessions {
         activity_ms: Some(1000),
@@ -54,6 +54,7 @@ async fn own_comment_of_holding_session_is_not_delivered_and_baseline_stays() {
     // (mixed_tail), свежий читатель следующего раунда поглотит его рождением.
     let state = Arc::new(MemState(Mutex::default()));
     state.mark_own_comment("own-echo", 10);
+
     // геометрия прод-эха: seen-бейзлайн стоит, хвост = свой коммент
     state.set_last_comment_id("Задачи uwuwu", 61, "old-seen");
     let (u, sessions, state) = wake_usecase(
@@ -440,6 +441,7 @@ async fn wakeup_held_when_cup_full() {
         activity_ms: Some(1000), // коммент свежее активности сессии → fresh
         ..Default::default()
     });
+
     // сама строка idle + чужой ход в полёте — единый кап занят
     for (id, busy) in [("ses_wake_170", false), ("ses_other", true)] {
         sessions
@@ -578,6 +580,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         uwuwu_domain::SessionRef::parse("ses_dev_60").unwrap(),
     );
     t.apply_fields(f);
+
     // агент «работает»: активность новее коммента → fresh=false
     let state = Arc::new(MemState(Mutex::default()));
     let (u, _, sessions, _) = {
@@ -760,6 +763,7 @@ async fn multi_comment_tail_delivered_together() {
         uwuwu_domain::SessionRef::parse("ses_dev_61").unwrap(),
     );
     t.apply_fields(f);
+
     // seen = агентский коммент "A": после него накопились два непрочитанных
     let state = Arc::new(MemState(Mutex::default()));
     state.0.lock().unwrap().comments.push("A".into());
@@ -853,6 +857,7 @@ async fn multi_comment_tail_delivered_together() {
         sent.contains("вердикт ревьювера") && sent.contains("ответ владельца"),
         "хвост доставлен целиком одним промптом: {prompts:?}"
     );
+
     // seen продвинулся на последний коммент хвоста
     assert_eq!(
         state.0.lock().unwrap().comments.last().map(String::as_str),
@@ -889,6 +894,7 @@ async fn inflight_comment_delivered_after_agent_reply() {
             body: "вердикт ревьювера".into(),
         }],
     });
+
     // агент ответил ПОСЛЕ коммента: activity 5000 > created 3000 — но ход
     // завершён (idle_reply: последнее сообщение — финальный ответ)
     let sess = Arc::new(FakeSessions {

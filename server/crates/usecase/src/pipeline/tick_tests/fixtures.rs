@@ -306,6 +306,7 @@ pub(super) fn routed_plan(mode: Mode) -> TickPlan {
         }],
     }
 }
+
 /// Задача In Progress с живой дев-сессией (wake-сценарии #1204).
 pub(super) fn dev_task(n: u64, session: &str) -> Task {
     let mut t = task(n, Status::InProgress);
@@ -325,4 +326,24 @@ pub(super) fn plan_review_task(n: u64, session: &str) -> Task {
     );
     t.apply_fields(f);
     t
+}
+
+/// uwuwu#1726: ожидания моделей берутся из конфига, а не из литералов.
+pub(super) fn flash_raw() -> String {
+    crate::runtime_cfg::executor::aliases()["flash"].clone()
+}
+pub(super) fn smart_raw() -> String {
+    crate::runtime_cfg::executor::aliases()["smart"].clone()
+}
+pub(super) fn common_raw() -> String {
+    crate::runtime_cfg::executor::aliases()["common"].clone()
+}
+
+/// Модель целевого провайдера пика — из `[pipeline] peak_provider`,
+/// а не из алиаса `smart`: смена smart не должна ломать тесты пика.
+pub(super) fn peak_raw() -> String {
+    format!("{}/glm-test#high", crate::spawn_models::peak_provider())
+}
+pub(super) fn variant_of(raw: &str) -> String {
+    raw.rsplit('#').next().unwrap_or("high").to_string()
 }
