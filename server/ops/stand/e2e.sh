@@ -39,6 +39,10 @@
 #   фаза 18 (#1837): вердикт-канал счётчика раундов — Low-only approve
 #     (status+verdict) не двигает счётчик, request_changes — инкремент,
 #     stale-вердикт стирается статусной записью без вердикта.
+#   фаза 19 (#1884): кап ревью-раундов 7 на живом тике — шесть request_changes
+#     считаются и назначают следующий раунд, седьмой паркует строку в Needs
+#     attention с дайджестом без восьмого раунда; легаси-секция [judge] и
+#     GEMINI_API_KEY в окружении не оживляют выпиленный контур.
 #
 # Запуск: server/ops/stand/e2e.sh   (из каталога server; cargo build сам)
 # Выход: 0 — ок; 1 — провал с диагнозом. Логи/state/config — mktemp-рандир
@@ -646,6 +650,14 @@ grep -q '"event":"cup.preempt","waiter":2050,"victim":2049' "$LOG_SRV_PRE" \
   || fail "третья волна: waiter/victim не 2050/2049"
 grep -q '"event":"spawn.done","number":2050,"slot":"Dev"' "$LOG_SRV_PRE" \
   || fail "кандидат 2050 не получил слот после третьей волны"
+# Сигнал IncidentLoudness пишется тем же тиком, что и третий преемпшен,
+# но строкой позже: прямая проба сразу после cup.preempt ловит окно между
+# записями лога и краснеет на зелёном контуре (проба тестера #1884).
+SEEN=0
+while [ $SEEN -lt 12 ]; do
+  SEEN=$((SEEN + 1)); sleep 1
+  grep -q '"event":"cup.preempt_unnotified"' "$LOG_SRV_PRE" && break
+done
 grep -q '"event":"cup.preempt_unnotified"' "$LOG_SRV_PRE" \
   || fail "IncidentLoudness не достиг порога 3 (cup.preempt_unnotified отсутствует)"
 grep -q 'loop_escalated' "$LOG_SRV_PRE" && fail "луп-гвард эскалировал на третьей волне (фикс сломан)"
@@ -1545,4 +1557,77 @@ SRV_PID=""; MOCK_PID=""
 sleep 1
 say "фаза 18 ок: approve не двигает счётчик, request_changes — инкремент, stale-вердикт стирается записью без вердикта"
 
-say "ИТОГ: E2E зелёный (observe-чистота + полный цикл с ре-энтри и семейство-непрерывностью сессий #1237 + мульти-экзекьютор + гард #1163 + self-эхо в прод-геометрии #1237 + слепой hold #1263 + преемпшен CUP #1259 + давка-волна #1412 + клин #1293 + дример #1306 + phantom-квитанции #1331 + lost-сессия #1288: десинк-парковка + lost-resurrection + env-gc #1431 + мастер-сессии и компакт #1607 + ответ владельца из NA #1619 + вердикт-канал счётчика #1837); логи: $RUN_DIR"
+# фаза 19 (#1884): кап ревью-раундов на живом тике и «судьи нет».
+# Шесть подряд request_changes считаются и назначают следующий раунд;
+# седьмой паркует строку в Needs attention с дайджестом, без восьмого
+# раунда и без вызова модели. Легаси-секция [judge] в конфиге и
+# GEMINI_API_KEY в окружении — регресс-проба: сервер стартует и работает
+# механически, судейский контур не оживает.
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+sleep 1
+rm -f "$STATE"
+LOG_SRV_1884="$RUN_DIR/server-1884.log"
+CONFIG_1884="$RUN_DIR/config-1884.toml"
+cp "$CONFIG" "$CONFIG_1884"
+cat >>"$CONFIG_1884" <<'TOML'
+
+# Легаси-секция после выпилки судьи (#1884): неизвестный ключ игнорируется.
+[judge]
+enabled = true
+model = "gemini-2.5-flash"
+TOML
+MOCK_MODE=plain MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
+  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 \
+  "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
+MOCK_PID=$!
+sleep 1
+UWUWU_SERVER_CONFIG=$CONFIG_1884 UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+  UWUWU_SERVER_MODE=live UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_MOCK_SEED="2065:Result review" GEMINI_API_KEY=stand-unused-judge-key \
+  RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_1884" 2>&1 &
+SRV_PID=$!
+sleep 5
+mcp task_get '{"number":2065}' | grep -q '"isError":false' \
+  || fail "сид 2065 не прочитан (фаза 19)"
+wait_new_tick "$LOG_SRV_1884" || fail "первый тик не пришёл (фаза 19)"
+grep -q '"event":"http.listening"' "$LOG_SRV_1884" \
+  || fail "сервер не стартовал с легаси-секцией [judge] (фаза 19)"
+
+for round in $(seq 1 7); do
+  # База спавнов — перед седьмым rc: раньше в контуре легально спавнятся
+  # ревьюер и дев, сравнение с их числом дало бы ложный «восьмой раунд».
+  if [ "$round" -eq 7 ]; then
+    SPAWNS_BEFORE=$(grep -c '"event":"spawn.done","number":2065' "$LOG_SRV_1884" || true)
+  fi
+  mcp task_edit '{"number":2065,"project":"uwuwu","status":"In Progress","verdict":"request_changes"}' \
+    | grep -q '"isError":false' || fail "rc-переход $round отклонён (фаза 19)"
+  wait_new_tick "$LOG_SRV_1884" || fail "тик после rc $round не пришёл (фаза 19)"
+  if [ "$round" -lt 7 ]; then
+    [ "$(state_int "$STATE" "sum(d.get('review_rounds', {}).values())")" = "$round" ] \
+      || fail "счётчик после rc $round ≠ $round (фаза 19)"
+    mcp task_edit '{"number":2065,"project":"uwuwu","status":"Result review"}' \
+      | grep -q '"isError":false' || fail "возврат в ревью $round отклонён (фаза 19)"
+    wait_new_tick "$LOG_SRV_1884" || fail "тик после возврата $round не пришёл (фаза 19)"
+  fi
+done
+[ "$(task_status 2065 2>/dev/null || true)" = "Needs attention" ] \
+  || fail "7-й rc не запарковал строку (фаза 19)"
+grep -q '"event":"review.rounds_escalated","number":2065,"rounds":7,"cap":7' "$LOG_SRV_1884" \
+  || fail "нет события капа 7 (фаза 19)"
+mcp task_get '{"number":2065}' | grep -q 'Review-round cap' \
+  || fail "дайджест капа не posted (фаза 19)"
+[ "$(state_int "$STATE" "sum(d.get('review_rounds', {}).values())")" = "0" ] \
+  || fail "счётчик не сброшен после паркинга (фаза 19)"
+[ "$(grep -c '"event":"spawn.done","number":2065' "$LOG_SRV_1884" || true)" = "$SPAWNS_BEFORE" ] \
+  || fail "после капа назначен восьмой раунд (фаза 19)"
+if grep -Eqi 'judge|GEMINI' "$LOG_SRV_1884"; then
+  fail "судейский контур активировался с легаси-конфигом (фаза 19)"
+fi
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+say "фаза 19 ок: 6 раундов считаются, 7-й паркует с дайджестом без 8-го раунда; [judge]+GEMINI_API_KEY не оживают"
+
+say "ИТОГ: E2E зелёный (observe-чистота + полный цикл с ре-энтри и семейство-непрерывностью сессий #1237 + мульти-экзекьютор + гард #1163 + self-эхо в прод-геометрии #1237 + слепой hold #1263 + преемпшен CUP #1259 + давка-волна #1412 + клин #1293 + дример #1306 + phantom-квитанции #1331 + lost-сессия #1288: десинк-парковка + lost-resurrection + env-gc #1431 + мастер-сессии и компакт #1607 + ответ владельца из NA #1619 + вердикт-канал счётчика #1837 + кап 7 и «судьи нет» #1884); логи: $RUN_DIR"
