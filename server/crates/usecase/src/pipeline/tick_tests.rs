@@ -6,8 +6,8 @@ use crate::pipeline::tick::{
     BoardPlan, Mode, TickOutcome, TickPlan, TickUseCase, PROBE_DEGRADE_MIN_ROWS,
 };
 use crate::ports::{
-    AgentSessionGateway, Clock, CommentRef, DreamerMark, Liveness,
-    PrGateway, PrProbe, PrState, QuotaProbe, SessionSpec, TaskBoardRepo, TickStateStore,
+    AgentSessionGateway, Clock, CommentRef, DreamerMark, Liveness, PrGateway, PrProbe, PrState,
+    QuotaProbe, SessionSpec, TaskBoardRepo, TickStateStore,
 };
 use crate::router::SessionRouter;
 use async_trait::async_trait;
@@ -13654,8 +13654,6 @@ async fn deferred_wakeup_delivered_after_window_without_loss_or_dup() {
         .count();
     assert_eq!(wake_prompts, 1, "дублей wake-доставки нет");
 }
-
-// —— Контур судьи (#1364): verdict-тесты на фейковом судье ——
 
 // =========================================================================
 // Порядок кандидатов тика «продолжение начатой > новый кандидат» (#1586)
