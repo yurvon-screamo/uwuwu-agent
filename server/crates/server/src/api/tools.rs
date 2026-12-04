@@ -237,7 +237,7 @@ pub fn tool_descriptors() -> Value {
                 "automerge": json!({"type":"boolean","description":"automerge: merge the PR on entering Review, the row stays in Review; default true (direct — false)"}),
                 "direct": json!({"type":"boolean","description":"direct task (#1357): row goes straight to In Progress, the agent finalizes to Review itself bypassing factory stages. Set true when the owner's order is «here and now»/«сделай сейчас» — execution outside the full pipeline; unsure whether the order is direct → ask the owner BEFORE create: with the default false a direct order silently lands in Analys and runs the full pipeline. Only on the owner's direct order — verbatim quote of the order in the body; default false"}),
                 "fact_track": json!({"type":"boolean","description":"fact_track task (#1631): shortened pipe without Design and Testing — only In Progress → Result review → Review. Create-only, immutable, mutually exclusive with direct; default false"}),
-                "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys/Todo/In Progress with owner_answer on task_edit. Mutually exclusive with direct and fact_track; default false"})
+                "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys/Todo/In Progress with owner_answer on task_edit. Closing/deleting a draft keeps the existing contours (task_close or the Draft → Deleted edge) — no owner-word gate. Mutually exclusive with direct and fact_track; default false"})
             }))
         ),
         tool(
@@ -908,7 +908,7 @@ impl ToolHub {
             .map(str::to_string);
         let status = str_arg(args, "status");
         if owner_answer.is_some() && status.is_none() {
-            return Err("owner_answer requires a status transition out of Needs attention".into());
+            return Err("owner_answer requires a status transition (Needs attention → source stage or Draft → pipeline stage)".into());
         }
         // Парность вердикта (#1837): вердикт описывает переход — легален
         // только в одном вызове со status, иначе громкий отказ (прецедент
@@ -977,7 +977,7 @@ impl ToolHub {
             None => format!("task #{number} updated"),
         };
         if receipt.owner_answer_ignored {
-            text.push_str("; owner_answer ignored: the row was not in Needs attention");
+            text.push_str("; owner_answer ignored: no owner-word transition was made (not Needs attention → source stage, not Draft → pipeline stage)");
         }
         ok_text(text)
     }

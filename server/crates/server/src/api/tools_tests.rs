@@ -834,6 +834,17 @@ async fn draft_promotion_requires_owner_word_on_mcp_surface() {
         board,
         memory.clone(),
     );
+    let pair_err = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": 1, "owner_answer": "владелец: подними" }),
+    )
+    .await
+    .expect_err("owner_answer без статуса — громкий отказ");
+    assert!(
+        pair_err.contains("Draft → pipeline stage"),
+        "парность называет и подъём драфта: {pair_err}"
+    );
     let err = call(
         &tools,
         "task_edit",
@@ -3616,6 +3627,10 @@ async fn task_edit_owner_answer_retry_outside_needs_attention_is_noted() {
     assert!(
         next.contains("owner_answer ignored"),
         "приписка вне NA: {next}"
+    );
+    assert!(
+        next.contains("not Draft → pipeline stage"),
+        "квитанция называет оба применения ключа: {next}"
     );
 }
 

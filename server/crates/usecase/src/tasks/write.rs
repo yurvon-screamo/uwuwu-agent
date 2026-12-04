@@ -408,8 +408,11 @@ impl TaskWriter for TaskWriteUseCase {
         let priority = if spec.priority.is_empty() {
             // direct-строке поля разбора пишет create (развилка 2 плана):
             // пустой priority → medium (дефолт владельца 13.11); обычная
-            // create-строка — None (гейт выхода из Analys требует явности)
-            if spec.direct {
+            // create-строка — None (гейт выхода из Analys требует явности).
+            // draft (#1922) тоже пишет medium: владелец может поднять его
+            // сразу в In Progress мимо выхода из Analys — пустой priority
+            // поставил бы строку последней в очереди CUP (review #585).
+            if spec.direct || spec.draft {
                 Some("medium")
             } else {
                 None
@@ -2284,6 +2287,34 @@ mod tests {
             "direct-строка не застревает в Analys"
         );
         assert!(carrier.direct);
+    }
+
+    /// draft-create (#1922): поля разбора пишутся с рождения — подъём
+    /// драфта сразу в In Progress минует гейт выхода из Analys, поэтому
+    /// пустой Priority ушёл бы в конец очереди CUP (ревью #585).
+    #[tokio::test]
+    async fn create_draft_writes_parse_fields_and_stays_in_draft() {
+        let fields = Arc::new(FakeFields::default());
+        let (u, board) = writecase(fields);
+        let mut s = spec("черновик агента");
+        s.draft = true;
+        u.create("uwuwu", s).await.unwrap();
+        assert_eq!(
+            board.cells.lock().expect("fake board").clone(),
+            vec![(
+                1,
+                Some("medium".into()),
+                Some(true),
+                Some(false),
+                Some(false)
+            )],
+            "draft: medium/on — поля разбора на носителе с рождения"
+        );
+        assert_eq!(
+            board.carrier.lock().expect("fake carrier").status,
+            Status::Draft,
+            "draft-строка вне пайплайна"
+        );
     }
 
     /// fact_track-create (#1631): флаг пишется на board-порт явно
