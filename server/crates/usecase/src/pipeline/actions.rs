@@ -351,25 +351,8 @@ impl TickUseCase {
                 // тестера и wakeup по свежим комментам. Идемпотентность —
                 // в адаптере: совпадающая модель не шлёт POST. Отказ —
                 // Err без seen-маркера, доставка повторится тиком (#1288).
-                let target = format!("{}/{}", slot_model.model.provider(), slot_model.model.id());
-                let gateway = self.sessions.project(&board.project);
-                if let Err(e) = gateway.switch_model(session, slot_model.clone()).await {
-                    tracing::warn!(
-                        event = "wakeup.model_switch_failed",
-                        number = task.number(),
-                        model = %target,
-                        error = %e,
-                        "Не удалось актуализировать модель живой сессии — доставка повторится тиком"
-                    );
-                    return Err(e);
-                }
-                tracing::info!(
-                    event = "wakeup.model_actualized",
-                    number = task.number(),
-                    model = %target,
-                    variant = slot_model.variant.as_deref().unwrap_or_default(),
-                    "Модель живой сессии приведена к текущей карте"
-                );
+                self.actualize_session_model(board, task.number(), session, &slot_model)
+                    .await?;
                 // Раунд-промпт мастер-сессии (#1626 срез 2) — та же политика
                 // запуска, что у будильника
                 if let Some(act) = self
@@ -688,6 +671,56 @@ impl TickUseCase {
                 .await,
             Ok(Some(reply)) if reply.is_latest && reply.finished
         )
+    }
+
+    /// Актуализация модели перед любым промптом в живую сессию (#1923):
+    /// wakeup по комментам, раунд-промпт, re-entry тестера, мягкий пинг и
+    /// промпт судьи — один контракт и один event. Ok(false) означает, что
+    /// модель уже совпадала: действие в лог не пишем (ревью Low-1).
+    pub(crate) async fn actualize_session_model(
+        &self,
+        board: &BoardPlan,
+        number: u64,
+        session: &str,
+        model: &uwuwu_domain::SpawnModel,
+    ) -> UsecaseResult<bool> {
+        let target = format!("{}/{}", model.model.provider(), model.model.id());
+        match self
+            .sessions
+            .project(&board.project)
+            .switch_model(session, model.clone())
+            .await
+        {
+            Ok(changed) => {
+                if changed {
+                    tracing::info!(
+                        event = "wakeup.model_actualized",
+                        number,
+                        model = %target,
+                        variant = model.variant.as_deref().unwrap_or("default"),
+                        "Модель живой сессии приведена к текущей карте"
+                    );
+                } else {
+                    tracing::debug!(
+                        event = "wakeup.model_unchanged",
+                        number,
+                        model = %target,
+                        "Модель живой сессии уже соответствует карте"
+                    );
+                }
+                Ok(changed)
+            }
+            Err(e) => {
+                tracing::warn!(
+                    event = "wakeup.model_switch_failed",
+                    number,
+                    model = %target,
+                    error = %e,
+                    "Не удалось актуализировать модель живой сессии — доставка повторится тиком"
+                );
+                Err(e)
+            }
+        }
     }
 
     /// Респавн мёртвой сессии стадии через луп-гвард (attention-механика:

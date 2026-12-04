@@ -4,7 +4,7 @@
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uwuwu_domain::ModelRef;
 use uwuwu_usecase::{AgentSessionGateway, AssistantReply, Liveness, SessionInfo, SessionSpec};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
@@ -22,7 +22,16 @@ pub struct OpencodeClient {
     /// (Err) не кэшируется — ретрай следующим тиком (фиксация ревью
     /// круга 1 ADR-082).
     model_limits: std::sync::Mutex<std::collections::HashMap<String, Option<u64>>>,
+    /// Тело GET /session от liveness-пробы (#1923 ревью Low-2): тот же
+    /// документ нужен switch_model для сверки модели. Короткий TTL — только
+    /// внутри одного тика: не шлём второй GET и не создаём лишнее окно 404
+    /// между liveness и сменой. Смена модели запись инвалидирует.
+    session_docs: std::sync::Mutex<std::collections::HashMap<String, (Instant, Value)>>,
 }
+
+/// Возраст документа liveness-пробы, в течение которого он годится для
+/// сверки модели в том же тике (poll_sec конфига — минуты).
+const SESSION_DOC_TTL: Duration = Duration::from_secs(2);
 
 /// Активность сообщения (ms): opencode 2.3 не несёт `time.updated` в
 /// message-ответе — живые поля created/firstToken/streamed/completed
@@ -235,6 +244,7 @@ impl OpencodeClient {
                 .build()
                 .expect("reqwest client"),
             model_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
+            session_docs: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -416,16 +426,32 @@ impl AgentSessionGateway for OpencodeClient {
         &self,
         session: &str,
         model: uwuwu_domain::SpawnModel,
-    ) -> UsecaseResult<()> {
-        let (status, resp) = self
-            .call(
-                None,
-                &format!("/session/{session}"),
-                reqwest::Method::GET,
-                None,
-            )
-            .await?;
-        Self::check_session(status, &format!("switch model probe {session}"))?;
+    ) -> UsecaseResult<bool> {
+        // Документ liveness-пробы этого тика уже содержит модель — второй
+        // GET не нужен (ревью Low-2). Кэш живёт SESSION_DOC_TTL и сбрасы-
+        // вается успешной сменой, поэтому сравнение всегда свежее.
+        let cached = self
+            .session_docs
+            .lock()
+            .expect("session_docs")
+            .get(session)
+            .filter(|(at, _)| at.elapsed() <= SESSION_DOC_TTL)
+            .map(|(_, doc)| doc.clone());
+        let resp = match cached {
+            Some(doc) => doc,
+            None => {
+                let (status, resp) = self
+                    .call(
+                        None,
+                        &format!("/session/{session}"),
+                        reqwest::Method::GET,
+                        None,
+                    )
+                    .await?;
+                Self::check_session(status, &format!("switch model probe {session}"))?;
+                resp
+            }
+        };
         // Обе формы ответа живы: прод кладёт сессию в data (openapi 2.4),
         // мок-харнесс отвечает голым объектом (как create_session).
         let current = if resp["data"]["model"].is_null() {
@@ -433,11 +459,16 @@ impl AgentSessionGateway for OpencodeClient {
         } else {
             &resp["data"]["model"]
         };
+        // Живая проба 2.4.4: модель без variant нормализуется opencode в
+        // "default" и в GET /session, и после POST без варианта. Сравниваем
+        // эффективные значения, иначе карта без #variant шлёт POST каждый
+        // тик и сдвигает активность ленты (ревью Common-1).
         let same = current["providerID"].as_str() == Some(model.model.provider())
             && current["id"].as_str() == Some(model.model.id())
-            && current["variant"].as_str() == model.variant.as_deref();
+            && current["variant"].as_str().unwrap_or("default")
+                == model.variant.as_deref().unwrap_or("default");
         if same {
-            return Ok(());
+            return Ok(false);
         }
         let (status, _) = self
             .call(
@@ -449,7 +480,12 @@ impl AgentSessionGateway for OpencodeClient {
             .await?;
         // 404 между liveness-пробой и сменой — честный SessionNotFound:
         // seen-маркер не пишется, доставка ретраится тиком (#1288).
-        Self::check_session(status, &format!("switch model {session}"))
+        Self::check_session(status, &format!("switch model {session}"))?;
+        self.session_docs
+            .lock()
+            .expect("session_docs")
+            .remove(session);
+        Ok(true)
     }
 
     /// Slash-команда сессии. POST /command синхронен (проба #1526): ответ
@@ -485,7 +521,15 @@ impl AgentSessionGateway for OpencodeClient {
             )
             .await
         {
-            Ok((status, _)) => liveness_of_status(status),
+            Ok((status, resp)) => {
+                if status.is_success() {
+                    self.session_docs
+                        .lock()
+                        .expect("session_docs")
+                        .insert(session.to_string(), (Instant::now(), resp));
+                }
+                liveness_of_status(status)
+            }
             Err(_) => Liveness::Unknown,
         }
     }
@@ -501,6 +545,10 @@ impl AgentSessionGateway for OpencodeClient {
             .await?;
         // 404 = уже нет — идемпотентно ок
         if status.is_success() || status.as_u16() == 404 {
+            self.session_docs
+                .lock()
+                .expect("session_docs")
+                .remove(session);
             Ok(())
         } else {
             Err(UsecaseError::Session(format!(
@@ -1031,14 +1079,60 @@ mod tests {
             r#"{"data":{"model":{"providerID":"p","id":"m","variant":"high"}}}"#.into(),
         )]);
         let client = OpencodeClient::new(base, "pw".into(), None);
-        client
+        let changed = client
             .switch_model("ses_x", SpawnModel::parse("p/m#high").unwrap())
             .await
             .expect("switch_model");
+        assert!(!changed, "совпадающая модель не менялась");
         assert_eq!(
             hits.lock().unwrap().as_slice(),
             ["GET /api/session/ses_x"],
             "совпадающая модель — без POST /model"
+        );
+    }
+
+    /// Живая форма 2.4.4 (ревью Common-1): модель карты без #variant
+    /// нормализуется исполнителем в "default" — сверка не должна слать
+    /// POST вечно и сдвигать активность ленты каждые poll_sec.
+    #[tokio::test]
+    async fn switch_model_skips_post_when_default_variant_matches() {
+        let (base, hits) = stub_multi(vec![(
+            "HTTP/1.1 200 OK",
+            r#"{"data":{"model":{"providerID":"p","id":"m","variant":"default"}}}"#.into(),
+        )]);
+        let client = OpencodeClient::new(base, "pw".into(), None);
+        let changed = client
+            .switch_model("ses_x", SpawnModel::parse("p/m").unwrap())
+            .await
+            .expect("switch_model");
+        assert!(!changed, "вариант без #variant = default — POST не нужен");
+        assert_eq!(
+            hits.lock().unwrap().as_slice(),
+            ["GET /api/session/ses_x"],
+            "модель без варианта: только GET пробы"
+        );
+    }
+
+    /// Расхождение — POST с моделью карты, результат честно сообщает,
+    /// что модель сменена (для лог-события с номером задачи).
+    #[tokio::test]
+    async fn switch_model_posts_and_reports_change_when_stale() {
+        let (base, hits) = stub_multi(vec![
+            (
+                "HTTP/1.1 200 OK",
+                r#"{"data":{"model":{"providerID":"p","id":"old","variant":"default"}}}"#.into(),
+            ),
+            ("HTTP/1.1 204 No Content", "".into()),
+        ]);
+        let client = OpencodeClient::new(base, "pw".into(), None);
+        let changed = client
+            .switch_model("ses_x", SpawnModel::parse("p/new").unwrap())
+            .await
+            .expect("switch_model");
+        assert!(changed, "расхождение модели — POST и факт смены");
+        assert_eq!(
+            hits.lock().unwrap().as_slice(),
+            ["GET /api/session/ses_x", "POST /api/session/ses_x/model"]
         );
     }
 

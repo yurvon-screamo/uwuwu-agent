@@ -75,7 +75,7 @@ impl AgentSessionGateway for BudgetedSessions {
         &self,
         session: &str,
         model: uwuwu_domain::SpawnModel,
-    ) -> UsecaseResult<()> {
+    ) -> UsecaseResult<bool> {
         self.inner.switch_model(session, model).await
     }
 

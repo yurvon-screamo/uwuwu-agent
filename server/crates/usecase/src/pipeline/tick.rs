@@ -2217,6 +2217,7 @@ impl TickUseCase {
             // пинга: судья считает, что агент должен продолжить
             self.judge_prompt(
                 board,
+                task,
                 slot,
                 session,
                 &format!(
@@ -2323,6 +2324,7 @@ impl TickUseCase {
         // будим агента: строка покидает активную стадию
         self.judge_prompt(
             board,
+            task,
             task.stage_slot().unwrap_or(Slot::Dev),
             session,
             "⚖︎ Pipeline judge: the row moved to Needs attention — the turn is \
@@ -2334,16 +2336,29 @@ impl TickUseCase {
         Ok(StallAct::Flagged)
     }
 
-    /// Промпт агенту слота от судьи: пин агента слота (#1300) + прямой
-    /// промпт — механика мягкого пинга. Ошибка доставки — Err вызывающему
-    /// (тик переживёт: вердикт применён до промпта).
+    /// Модель этапа по текущей карте — общий источник для смены модели
+    /// на wakeup, мягком пинге и промпте судьи (#1923).
+    fn stage_model(&self, slot: Slot, task: &Task) -> uwuwu_domain::SpawnModel {
+        Agent::of_slot(slot)
+            .map(|agent| self.models.for_agent_shifted(agent, task.complexity()))
+            .unwrap_or_else(|| self.models.for_default())
+    }
+
+    /// Промпт агенту слота от судьи: актуализация модели по карте (#1923),
+    /// пин агента слота (#1300) + прямой промпт — механика мягкого пинга.
+    /// Ошибка доставки — Err вызывающему (тик переживёт: вердикт применён
+    /// до промпта).
     async fn judge_prompt(
         &self,
         board: &BoardPlan,
+        task: &Task,
         slot: Slot,
         session: &str,
         text: &str,
     ) -> UsecaseResult<()> {
+        let model = self.stage_model(slot, task);
+        self.actualize_session_model(board, task.number(), session, &model)
+            .await?;
         let gw = self.sessions.project(&board.project);
         if let Some(agent) = Agent::of_slot(slot) {
             gw.switch_agent(session, agent).await?;
@@ -2487,6 +2502,11 @@ impl TickUseCase {
                 );
                 return Ok(StallAct::Deferred);
             }
+            // Та же актуализация модели, что на wakeup (#1923): мягкий
+            // пинг тоже запускает ход в живой сессии стадии.
+            let model = self.stage_model(slot, task);
+            self.actualize_session_model(board, task.number(), session, &model)
+                .await?;
             let gw = self.sessions.project(&board.project);
             // пин агента слота перед ходом (#1300) — как на будильнике
             if let Some(agent) = Agent::of_slot(slot) {

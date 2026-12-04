@@ -117,7 +117,6 @@ struct Store {
     /// Адмиссии нативного компакта (#1221): id сессий по порядку —
     /// наблюдаемость e2e-фазы компакта.
     compacts: Mutex<Vec<String>>,
-
     /// Окна фаз turn-хвоста (мс): MOCK_TURN_STREAM_MS / MOCK_TURN_TRAP_MS.
     /// Дефолты — под поллинг раннера 2с (reply_poll_ms); контракт-тест
     /// формы (#1254) растягивает окно стрима — проба детерминированно
@@ -897,10 +896,14 @@ fn session_json(s: &MockSession) -> Value {
     // для идемпотентного switch_model (совпадающая модель — без POST).
     if !s.model.is_empty() {
         let (provider, id) = s.model.split_once('/').unwrap_or((&s.model, ""));
-        let mut m = json!({ "providerID": provider, "id": id });
-        if let Some(variant) = &s.model_variant {
-            m["variant"] = json!(variant);
-        }
+        // Живая форма 2.4.4 (ревью Common-1): opencode нормализует
+        // отсутствующий вариант в "default" — мок обязан отдавать то же,
+        // иначе стенд не ловит вечный POST на карте без #variant.
+        let m = json!({
+            "providerID": provider,
+            "id": id,
+            "variant": s.model_variant.as_deref().unwrap_or("default")
+        });
         v["model"] = m;
     }
     v

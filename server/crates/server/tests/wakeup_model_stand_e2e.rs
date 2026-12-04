@@ -30,6 +30,25 @@ const EV_WAKE: &str = "wakeup.delivered";
 const TARGET: &str = "opencode-go/hy4-flash-free";
 const VARIANT: &str = "high";
 
+/// Карта без #variant (ревью Common-1): живой opencode нормализует
+/// вариант в "default" — стенд обязан ловить вечный POST по такому ключу.
+const MODELS_NO_VARIANT: &str = r#"
+[executor.model_aliases]
+flash = "opencode-go/hy4-flash-free"
+common = "opencode-go/hy4-flash-free"
+smart = "zai-coding-plan/glm-5.4"
+[executor.models]
+default = "flash"
+developer = "flash"
+plan-reviewer = "smart"
+code-quality-reviewer = "smart"
+tester = "flash"
+test-reviewer = "smart"
+analyst = "flash"
+analyst-reviewer = "smart"
+dreamer = "common"
+"#;
+
 /// Последнее событие JSON-лога сервера с данным event.
 fn last_event(log: &Path, event: &str) -> Option<Value> {
     std::fs::read_to_string(log)
@@ -256,6 +275,102 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
         captured(&stand.dir, "/model").len(),
         before_repeat,
         "совпадающая модель — без второго POST /model"
+    );
+
+    drop(stand);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Карта без варианта: живой opencode отдаёт `"variant":"default"`, поэтому
+/// совпадающая модель не должна вызывать POST /model ни на первом, ни на
+/// повторном wakeup (иначе лента сессии сдвигается каждый poll-тик).
+#[tokio::test]
+async fn wakeup_without_variant_does_not_loop_model_switch() {
+    if !e2e_enabled() {
+        println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
+        return;
+    }
+
+    let dir =
+        std::env::temp_dir().join(format!("wakeup-novariant-stand-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let stand = spawn_stand(
+        &dir,
+        StandOptions {
+            config_extra: MODELS_NO_VARIANT,
+            pre_state: None,
+            server_env: &[("UWUWU_MOCK_SEED", "stand:903:In Progress")],
+            capture_sessions: true,
+        },
+    )
+    .await;
+    let http = reqwest::Client::new();
+    let server_log = stand.dir.join("server.log");
+
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let session = loop {
+        if let Some(event) = last_event(&server_log, EV_SPAWN) {
+            if let Some(id) = event["fields"]["session"].as_str() {
+                break id.to_string();
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "дев-спавн строки 903 не дожил\n{}",
+            log_tail(&server_log)
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    let spawned = session_model(&http, stand.mock_port, &session).await;
+    assert_eq!(
+        spawned["variant"], "default",
+        "живая форма модели без #variant: {spawned}"
+    );
+
+    for text in ["первый коммент", "второй коммент"] {
+        let comment = mcp_call(
+            &http,
+            stand.port,
+            BEARER,
+            "task_comment",
+            json!({"number": 903, "text": text, "project": "stand"}),
+        )
+        .await;
+        assert!(
+            comment.contains("comment posted"),
+            "коммент не опубликован: {comment}"
+        );
+        let deadline = Instant::now() + Duration::from_secs(40);
+        loop {
+            if last_event(&server_log, EV_WAKE).is_some()
+                && captured(&stand.dir, "/prompt")
+                    .iter()
+                    .filter(|rec| {
+                        rec["body"]["text"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .contains("Wakeup: new comments")
+                    })
+                    .count()
+                    >= if text == "первый коммент" {
+                        1
+                    } else {
+                        2
+                    }
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "wakeup «{text}» не дошёл\n{}",
+                log_tail(&server_log)
+            );
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+    assert!(
+        captured(&stand.dir, "/model").is_empty(),
+        "карта без #variant не шлёт POST /model при совпадающей модели"
     );
 
     drop(stand);

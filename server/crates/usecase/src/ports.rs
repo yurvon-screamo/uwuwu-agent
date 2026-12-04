@@ -394,14 +394,15 @@ pub trait AgentSessionGateway: Send + Sync {
         Ok(())
     }
     /// Актуализация модели живой сессии по текущей карте (#1923) перед
-    /// доставкой wakeup-промпта: opencode `POST /session/:id/model`
+    /// доставкой промпта: opencode `POST /session/:id/model`
     /// (204, модель действует со следующего model call). Идемпотентна —
     /// совпадающая модель не отправляет запрос (лишний model-switched
-    /// сдвигал бы активность и забивал ленту). Дефолт no-op — гейтвеи без
-    /// ручки (фейки портов) не переопределяют; прод-клиент и бюджет-обёртка
+    /// сдвигал бы активность и забивал ленту). Ok(true) — модель сменена,
+    /// Ok(false) — уже совпадала. Дефолт Ok(false) — гейтвеи без ручки
+    /// (фейки портов) не переопределяют; прод-клиент и бюджет-обёртка
     /// несут настоящую механику (прецедент switch_agent).
-    async fn switch_model(&self, _session: &str, _model: SpawnModel) -> UsecaseResult<()> {
-        Ok(())
+    async fn switch_model(&self, _session: &str, _model: SpawnModel) -> UsecaseResult<bool> {
+        Ok(false)
     }
     /// Slash-команда сессии (детерминированные shell-блоки — env-подготовка,
     /// спавн стадий task-env #1431). Бюджет ожидания ответа: POST /command

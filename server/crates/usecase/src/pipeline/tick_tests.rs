@@ -37,6 +37,16 @@ fn peak_raw() -> String {
 fn variant_of(raw: &str) -> String {
     raw.rsplit('#').next().unwrap_or("high").to_string()
 }
+/// Читаемая метка модели для журналов фейка и пинов (#1923 ревью Low-4):
+/// `provider/id#variant`, вариант по умолчанию — "default", не Debug Option.
+fn model_label(model: &uwuwu_domain::SpawnModel) -> String {
+    format!(
+        "{}/{}#{}",
+        model.model.provider(),
+        model.model.id(),
+        model.variant.as_deref().unwrap_or("default")
+    )
+}
 
 struct FakeBoard {
     /// Mutex — тест-хореографии волн (#1412) добавляют строки между тиками
@@ -306,6 +316,8 @@ struct FakeSessions {
     switched_models: Mutex<Vec<String>>,
     /// Единый журнал порядка wakeup-операций (#1923): switch-model до prompt.
     wake_events: Mutex<Vec<String>>,
+    /// Отказ смены модели (ревью Low-3): тик не шлёт промпт и не пишет seen.
+    switch_model_fails: AtomicBool,
     /// Журнал пинов агента слота (#1300): `{session}|{agent}`.
     switched: Mutex<Vec<String>>,
     /// Отказ abort_session (гашение не удалось — кандидат остаётся held).
@@ -388,6 +400,7 @@ impl FakeSessions {
             abort_fails: AtomicBool::new(false),
             switched_models: Mutex::default(),
             wake_events: Mutex::default(),
+            switch_model_fails: AtomicBool::new(false),
             spawn_probe: AtomicBool::new(true),
             usage: Mutex::default(),
             usage_fails_sessions: Mutex::default(),
@@ -547,13 +560,13 @@ impl AgentSessionGateway for FakeSessions {
             .push(format!("{s}|{}", crate::agent_name(agent)));
         Ok(())
     }
-    async fn switch_model(&self, s: &str, model: uwuwu_domain::SpawnModel) -> UsecaseResult<()> {
-        let target = format!(
-            "{}/{}#{:?}",
-            model.model.provider(),
-            model.model.id(),
-            model.variant
-        );
+    async fn switch_model(&self, s: &str, model: uwuwu_domain::SpawnModel) -> UsecaseResult<bool> {
+        if self.switch_model_fails.load(Ordering::SeqCst) {
+            return Err(UsecaseError::Session(
+                "switch_model недоступен (мок)".into(),
+            ));
+        }
+        let target = model_label(&model);
         self.switched_models
             .lock()
             .unwrap()
@@ -562,7 +575,7 @@ impl AgentSessionGateway for FakeSessions {
             .lock()
             .unwrap()
             .push(format!("switch-model|{s}|{target}"));
-        Ok(())
+        Ok(true)
     }
     fn spawn_allowed(&self) -> bool {
         self.spawn_probe.load(Ordering::SeqCst)
@@ -1719,6 +1732,7 @@ fn wake_usecase(
         abort_fails: AtomicBool::new(false),
         switched_models: Mutex::default(),
         wake_events: Mutex::default(),
+        switch_model_fails: AtomicBool::new(false),
         spawn_probe: AtomicBool::new(true),
         usage: Mutex::default(),
 
@@ -4722,6 +4736,7 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
         abort_fails: AtomicBool::new(false),
         switched_models: Mutex::default(),
         wake_events: Mutex::default(),
+        switch_model_fails: AtomicBool::new(false),
         spawn_probe: AtomicBool::new(true),
         usage: Mutex::default(),
 
@@ -5003,12 +5018,7 @@ async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
     let task = dev_task(1, "ses_dev");
     let expected = crate::spawn_models::SpawnModels::canonical()
         .for_agent_shifted(Agent::Developer, task.complexity());
-    let expected_target = format!(
-        "ses_dev|{}/{}#{:?}",
-        expected.model.provider(),
-        expected.model.id(),
-        expected.variant
-    );
+    let expected_target = format!("ses_dev|{}", model_label(&expected));
     let (u, sessions, _) = wake_usecase(
         vec![task],
         vec![CommentRef {
@@ -5058,12 +5068,7 @@ async fn round_prompt_actualizes_live_session_model() {
     t.apply_fields(f);
     let expected = crate::spawn_models::SpawnModels::canonical()
         .for_agent_shifted(Agent::CodeQualityReviewer, t.complexity());
-    let expected_target = format!(
-        "ses_rev_cycle|{}/{}#{:?}",
-        expected.model.provider(),
-        expected.model.id(),
-        expected.variant
-    );
+    let expected_target = format!("ses_rev_cycle|{}", model_label(&expected));
     let mut fake = FakeSessions::new();
     fake.idle_reply = true;
     let (u, _, sessions, _) =
@@ -5088,6 +5093,45 @@ async fn round_prompt_actualizes_live_session_model() {
     assert!(
         switch_at < prompt_at,
         "сначала switch-model, потом prompt: {events:?}"
+    );
+}
+
+/// Отказ смены модели (ревью Low-3): промпт не шлётся, seen-маркер не
+/// пишется — тот же контракт, что у отказа switch_agent (#1288); следующий
+/// тик после восстановления доставляет коммент ровно один раз.
+#[tokio::test]
+async fn wakeup_model_switch_failure_holds_prompt_and_seen_marker() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(1, "ses_dev")],
+        vec![CommentRef {
+            id: "c1".into(),
+            created_ms: 3000,
+            body: "владелец: продолжай".into(),
+        }],
+        Some(1000),
+        true,
+        state,
+    );
+    sessions.switch_model_fails.store(true, Ordering::SeqCst);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "отказ смены — без промпта"
+    );
+    assert!(
+        state.0.lock().unwrap().comments.is_empty(),
+        "seen-маркер не пишется при отказе смены"
+    );
+    assert_eq!(out.wakeups, 0, "доставки не было");
+
+    sessions.switch_model_fails.store(false, Ordering::SeqCst);
+    let out2 = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out2.wakeups, 1, "после восстановления доставка повторилась");
+    assert_eq!(
+        sessions.prompts.lock().unwrap().len(),
+        1,
+        "ровно один промпт, без дубля"
     );
 }
 
@@ -5568,6 +5612,7 @@ async fn undelivered_comment_is_not_marked_seen() {
             abort_fails: AtomicBool::new(false),
             switched_models: Mutex::default(),
             wake_events: Mutex::default(),
+            switch_model_fails: AtomicBool::new(false),
             spawn_probe: AtomicBool::new(true),
             usage: Mutex::default(),
 
@@ -5660,6 +5705,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         abort_fails: AtomicBool::new(false),
         switched_models: Mutex::default(),
         wake_events: Mutex::default(),
+        switch_model_fails: AtomicBool::new(false),
         spawn_probe: AtomicBool::new(true),
         usage: Mutex::default(),
 
@@ -5762,6 +5808,7 @@ async fn multi_comment_tail_delivered_together() {
         abort_fails: AtomicBool::new(false),
         switched_models: Mutex::default(),
         wake_events: Mutex::default(),
+        switch_model_fails: AtomicBool::new(false),
         spawn_probe: AtomicBool::new(true),
         usage: Mutex::default(),
 
@@ -6018,6 +6065,21 @@ async fn soft_ping_wakes_idle_session_without_transaction() {
         .unwrap()
         .iter()
         .any(|p| p.contains("Soft ping")));
+    // #1923 (ревью Common-2): мягкий пинг — тоже промпт в живую сессию
+    // стадии; модель приводится к карте до хода, как на wakeup.
+    let events = sess.wake_events.lock().unwrap();
+    let switch_at = events
+        .iter()
+        .position(|e| e.starts_with("switch-model|ses_dev_64"))
+        .expect("мягкий пинг актуализирует модель живой сессии");
+    let prompt_at = events
+        .iter()
+        .position(|e| e.starts_with("prompt|ses_dev_64"))
+        .expect("мягкий пинг доставлен");
+    assert!(
+        switch_at < prompt_at,
+        "сначала switch-model, потом ping: {events:?}"
+    );
 }
 
 #[tokio::test]
@@ -14300,6 +14362,21 @@ async fn judge_noise_state_wakes_without_transition() {
             .iter()
             .any(|p| p.contains("Pipeline judge")),
         "агент разбужен промптом судьи"
+    );
+    // #1923 (ревью Common-2): промпт судьи — тот же вход в живую сессию,
+    // что и wakeup; модель актуализируется до доставки.
+    let events = sessions.wake_events.lock().unwrap();
+    let switch_at = events
+        .iter()
+        .position(|e| e.starts_with("switch-model|ses_dev"))
+        .expect("промпт судьи актуализирует модель живой сессии");
+    let prompt_at = events
+        .iter()
+        .position(|e| e.starts_with("prompt|ses_dev"))
+        .expect("промпт судьи доставлен");
+    assert!(
+        switch_at < prompt_at,
+        "сначала switch-model, потом judge prompt: {events:?}"
     );
     assert!(
         !board
