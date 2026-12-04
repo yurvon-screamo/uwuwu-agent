@@ -33,6 +33,15 @@ impl super::BlobStore for RecordingStore {
             .push((key.as_str().to_string(), bytes.to_vec()));
         Ok(())
     }
+    async fn get(&self, key: &BlobKey) -> crate::error::UsecaseResult<Vec<u8>> {
+        self.puts
+            .lock()
+            .expect("lock")
+            .iter()
+            .find(|(stored, _)| stored == key.as_str())
+            .map(|(_, bytes)| bytes.clone())
+            .ok_or_else(|| UsecaseError::Blob(format!("get {}: no such object", key.as_str())))
+    }
     fn presign_get_url(&self, key: &BlobKey) -> String {
         format!("presigned://{}", key.as_str())
     }
@@ -246,4 +255,55 @@ fn content_type_covers_screens_and_docs() {
     assert_eq!(content_type_for("runbook.md"), "text/plain");
     assert_eq!(content_type_for("chart.svg"), "image/svg+xml");
     assert_eq!(content_type_for("no-extension"), "application/octet-stream");
+}
+
+/// Приём текста по blob-ключу: байты читает сервер, агент не экранирует
+/// большой литерал. Кавычки, слеши, переносы строк и кириллица доезжают
+/// байт-в-байт — ровно тот случай, который ломал JS-строку в Code Mode.
+#[tokio::test]
+async fn read_text_returns_the_exact_uploaded_text() {
+    let case = ready_case();
+    let text = "## Итог\n\nкавычки \" и ' и ` и \\ и /;\nemoji 🎯; кириллица\n\n— хвост\n";
+    let receipt = case
+        .place(&place("report.md"), text.as_bytes())
+        .await
+        .expect("place ok");
+    assert_eq!(case.read_text(&receipt.key).await.expect("read ok"), text);
+}
+
+#[tokio::test]
+async fn read_text_refuses_non_utf8_invalid_key_and_missing_object() {
+    let case = ready_case();
+    let receipt = case
+        .place(&place("bytes.bin"), &[0xff, 0xfe, 0x00])
+        .await
+        .expect("place ok");
+    let err = case
+        .read_text(&receipt.key)
+        .await
+        .expect_err("не UTF-8 — отказ");
+    assert!(matches!(err, UsecaseError::Blob(_)), "{err}");
+    assert!(err.to_string().contains("not UTF-8"), "{err}");
+
+    for bad in ["../etc/passwd", "blobs/uwuwu/1292/../x", "assets/../etc"] {
+        let err = case.read_text(bad).await.expect_err("ключ не прошёл гард");
+        assert!(matches!(err, UsecaseError::BlobBadKey(_)), "{bad}: {err}");
+    }
+
+    let absent = "blobs/uwuwu/1292/a1b2c3d4-absent.md";
+    let err = case
+        .read_text(absent)
+        .await
+        .expect_err("объекта нет — отказ");
+    assert!(matches!(err, UsecaseError::Blob(_)), "{err}");
+}
+
+#[tokio::test]
+async fn read_text_without_config_is_a_loud_refusal() {
+    let case = BlobUseCase::missing(vec!["UWUWU_S3_ENDPOINT".to_string()]);
+    let err = case
+        .read_text("blobs/uwuwu/1292/a1b2c3d4-x.md")
+        .await
+        .expect_err("громкий отказ без конфига");
+    assert!(matches!(err, UsecaseError::BlobNotConfigured(_)), "{err}");
 }

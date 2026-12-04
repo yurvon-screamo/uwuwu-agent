@@ -96,6 +96,28 @@ impl BlobStore for TigrisBlobStore {
         Ok(())
     }
 
+    async fn get(&self, key: &BlobKey) -> UsecaseResult<Vec<u8>> {
+        // Серверное чтение той же подписью, что и put: короткий TTL —
+        // подпись тратится сразу, в подлинниках/кэшах не живёт.
+        let url = self
+            .bucket
+            .get_object(Some(&self.credentials), key.as_str())
+            .sign(Duration::from_secs(put_sign_ttl_secs()));
+        let response = self
+            .client
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| UsecaseError::Blob(format!("get {}: {e}", key.as_str())))?;
+        let bytes = response
+            .error_for_status()
+            .map_err(|e| UsecaseError::Blob(format!("get {}: {e}", key.as_str())))?
+            .bytes()
+            .await
+            .map_err(|e| UsecaseError::Blob(format!("get {}: {e}", key.as_str())))?;
+        Ok(bytes.to_vec())
+    }
+
     fn presign_get_url(&self, key: &BlobKey) -> String {
         self.bucket
             .get_object(Some(&self.credentials), key.as_str())
@@ -141,6 +163,16 @@ impl BlobStore for MemoryBlobStore {
             content_type.to_string(),
         ));
         Ok(())
+    }
+
+    async fn get(&self, key: &BlobKey) -> UsecaseResult<Vec<u8>> {
+        self.files
+            .lock()
+            .expect("blobs lock")
+            .iter()
+            .find(|(stored, _, _)| stored == key.as_str())
+            .map(|(_, bytes, _)| bytes.clone())
+            .ok_or_else(|| UsecaseError::Blob(format!("get {}: no such object", key.as_str())))
     }
 
     fn presign_get_url(&self, key: &BlobKey) -> String {
