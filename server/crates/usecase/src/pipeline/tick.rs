@@ -18,7 +18,6 @@ use uwuwu_domain::{
 
 /// Режим конвейера: observe — только решения в лог; live — исполнение.
 /// Кулдаун спавна слота строки: 15 минут (анти-шторм любого происхождения).
-pub const SPAWN_COOLDOWN_MS: u64 = 15 * 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -157,15 +156,8 @@ impl CupGate {
     }
 }
 
-/// Полоса отказов пробы за тик, при которой тик сигнализирует деградацию
-/// пробы одним громким событием (прецедент ограниченной деградации
-/// ADR-086); обработка остальных строк не останавливается — изоляция
-/// построчная (#1281).
-pub const PROBE_DEGRADE_MIN_ROWS: usize = 5;
-
-/// Порог потерянных доставок до парковки (#1288): тик ≈ 3–5 мин, три
-/// неудачи подряд ≈ 9–15 мин; один сбой не паркуем (урок #1281).
-pub const SESSION_LOST_ESCALATE_AFTER: u32 = 3;
+// Полоса отказов пробы и порог потерянных доставок читаются из `[pipeline]`
+// через runtime_values (uwuwu#1798); прежние константы сняты.
 
 /// Оркестратор тика: порты внедряются извне (композиция в uwuwu-server).
 pub struct TickUseCase {
@@ -562,7 +554,7 @@ impl TickUseCase {
         // Полоса отказов пробы за тик — одно громкое событие деградации
         // (массовый Err = класс гейт-окна #1160); обработка строк при этом
         // не останавливалась — изоляция построчная (#1281).
-        if out.probe_failed >= PROBE_DEGRADE_MIN_ROWS {
+        if out.probe_failed >= crate::runtime_values::probe_degrade_min_rows() {
             tracing::error!(
                 event = "stall.probe_degraded",
                 probe_failed = out.probe_failed,
@@ -783,7 +775,7 @@ impl TickUseCase {
             last.map(|ts| self.clock.now_ms().saturating_sub(ts))
                 .unwrap_or(u64::MAX)
         };
-        if cooldown_left < SPAWN_COOLDOWN_MS {
+        if cooldown_left < crate::runtime_values::spawn_cooldown_ms() {
             effects.out.observed += 1;
             return None;
         }

@@ -928,7 +928,7 @@ pub(super) fn parked(board: &FakeBoard) -> bool {
 
 /// Часы матрицы: фаза «пик / после окна» (тест переключает между тиками —
 /// «время вышло из окна») + монотонный now_ms с шагом 16 мин: реальный
-/// тик ≥ минута, шаг переступает кулдаун спавна 15 мин (`SPAWN_COOLDOWN_MS`).
+/// тик ≥ минута, шаг переступает кулдаун спавна 15 мин (`crate::runtime_values::spawn_cooldown_ms()`).
 pub(super) struct MatrixClock {
     pub(super) in_peak: AtomicBool,
     pub(super) now_ms: Mutex<u64>,

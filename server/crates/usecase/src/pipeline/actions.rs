@@ -5,7 +5,6 @@ use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
 use crate::pipeline::tick::{
     BoardPlan, CupGate, RowContext, SpawnHold, TickOutcome, TickPlan, TickUseCase,
-    SESSION_LOST_ESCALATE_AFTER,
 };
 use crate::ports::{CommentRef, Liveness, SessionSpec};
 use crate::router::Gateway;
@@ -898,7 +897,7 @@ impl TickUseCase {
         let next = count + 1;
         self.state
             .mark_lost_session(&board.board, task.number(), task.status());
-        if next < SESSION_LOST_ESCALATE_AFTER {
+        if next < crate::runtime_values::session_lost_escalate_after() {
             tracing::warn!(
                 event = "lost.desync_counted",
                 number = task.number(),
@@ -923,9 +922,10 @@ impl TickUseCase {
                 &format!(
                     "⚠︎ Session lost: delivery to the `{}` stage session is rejected \
                      by the executor (404) while the session list is alive — the \
-                     {SESSION_LOST_ESCALATE_AFTER} failure threshold is hit. The row is in \
+                     {} failure threshold is hit. The row is in \
                      Needs attention, owner's triage.",
-                    naming::slot_key(slot)
+                    naming::slot_key(slot),
+                    crate::runtime_values::session_lost_escalate_after()
                 ),
             )
             .await?;

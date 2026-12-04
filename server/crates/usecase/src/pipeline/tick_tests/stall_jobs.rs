@@ -70,7 +70,7 @@ async fn horizon_boundary_is_strict() {
     let sess = Arc::new(FakeSessions {
         activity_ms: Some(NOW - 25 * 60_000),
         idle_reply: true,
-        background_busy_age: Some(crate::pipeline::stall_gates::STALL_JOB_HORIZON_MS),
+        background_busy_age: Some(crate::runtime_values::stall_job_horizon_ms()),
         jobs_err_sessions: Mutex::default(),
         ..FakeSessions::new()
     });
