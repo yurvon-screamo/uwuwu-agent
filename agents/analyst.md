@@ -28,6 +28,7 @@ only, so an unfixable hole in the sources is a verdict, not a speculation.
   `task_list` carries only the active contour; a duplicate suspicion against an old
   task's title is checked via `gh search issues --repo yurvon-screamo/uwuwu-hub
   in:title "<fragment>"` (state defaults to all).
+- Belonging: decide the target board by the repository of the result, not the source of the incident. For a result outside uwuwu, `task_create` on its own board: title = old + «(перенос с uwuwu #N)», body = the ready statement; close the source with `task_close(not_planned: true)` (перенесено = дубль) and one comment «перенесено в <проект> #M — <url>». A transfer that drops accumulated history — **Needs attention**, not a move.
 - The elaboration artifact — **the reworked task body** (`task body
   --replace`) per the TASK-TEMPLATE skeleton of the matching type; 🚩 flags of
   forks inside the body (an А/Б fork + an explicit recommendation).
