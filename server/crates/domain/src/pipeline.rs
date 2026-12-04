@@ -163,11 +163,11 @@ pub fn is_continuation(task: &Task) -> bool {
     task.session_of(slot).is_some() || task.status() != Status::Design
 }
 
-/// Кап подряд request_changes ревью-контура (#1311): 4-й подряд без
-/// approve эскалирует строку владельцу вместо назначения следующего
-/// раунда. Калибровка семейства ADR-107 (порог 4, владелец 15.11:
-/// «Лупы в сложных задачах бываю это ок»).
-pub const REVIEW_ROUND_CAP: u32 = 4;
+/// Кап подряд request_changes ревью-контура (#1311; порог 7 — слово
+/// владельца 03.12, задача #1884: «пороги кол-ва ревью надо поднять
+/// с 3 до 7»): 7-й подряд без approve эскалирует строку владельцу
+/// вместо назначения следующего раунда.
+pub const REVIEW_ROUND_CAP: u32 = 7;
 
 /// Шаг цикл-гварда ревью-контура на статус-переходе строки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,8 +183,8 @@ pub enum ReviewRoundStep {
 }
 
 /// Структурированный вердикт ревьювера на статусном переходе (#1837):
-/// канал перехода читает структуру, не тексты (вторая узкая ревизия
-/// ADR-106 после Decision-судьи). Отсутствие вердикта (нет значения
+/// канал перехода читает структуру, не тексты (узкая ревизия ADR-106).
+/// Отсутствие вердикта (нет значения
 /// в `Option<ReviewVerdict>`) — ход не ревьювера (владелец, фабрика,
 /// дев): счёт как раньше.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,7 +216,7 @@ impl ReviewVerdict {
 /// Считаются переходы «ревьювер вернул строку в работу»: ReviewResult →
 /// InProgress, ReviewPlan → Design и ReviewTesting → Testing (#1413) —
 /// по статусам; вердикт приходит структурой канала перехода, тексты не
-/// интерпретируются (ADR-106, узкие ревизии: Decision-судья, #1837).
+/// интерпретируются (ADR-106, узкая ревизия #1837).
 /// Approve на счётной паре разрывает серию «подряд request_changes» —
 /// сброс; без вердикта или с request_changes — счёт как раньше. Выход
 /// из пары цикла в любой другой статус (approve, Needs attention,
@@ -425,7 +425,7 @@ mod tests {
 
     #[test]
     fn review_rounds_count_and_escalate_at_cap() {
-        // первый-третий request_changes — счёт без эскалации; 4-й — кап
+        // первый-шестой request_changes — счёт без эскалации; 7-й — кап
         let step = |prev, cur, rounds| review_round_step(prev, cur, rounds, None);
         assert_eq!(
             step(Some(Status::ReviewResult), Status::InProgress, 0),
@@ -436,13 +436,18 @@ mod tests {
             ReviewRoundStep::Count { escalate: false }
         );
         assert_eq!(
-            step(Some(Status::ReviewResult), Status::InProgress, 3),
+            step(Some(Status::ReviewResult), Status::InProgress, 5),
+            ReviewRoundStep::Count { escalate: false },
+            "6-й подряд request_changes — ещё раунд, строка в контуре"
+        );
+        assert_eq!(
+            step(Some(Status::ReviewResult), Status::InProgress, 6),
             ReviewRoundStep::Count { escalate: true },
-            "4-й подряд request_changes — эскалация вместо 5-го раунда"
+            "7-й подряд request_changes — эскалация вместо 8-го раунда"
         );
         // план-контур: тот же счёт и тот же кап
         assert_eq!(
-            step(Some(Status::ReviewPlan), Status::Design, 3),
+            step(Some(Status::ReviewPlan), Status::Design, 6),
             ReviewRoundStep::Count { escalate: true }
         );
         assert_eq!(
@@ -470,12 +475,12 @@ mod tests {
             ReviewRoundStep::Count { escalate: false }
         );
         assert_eq!(
-            review_round_step(Some(Status::ReviewResult), Status::InProgress, 3, approve),
+            review_round_step(Some(Status::ReviewResult), Status::InProgress, 6, approve),
             ReviewRoundStep::Reset,
-            "Low-only approve на 4-м переходе — сброс серии, не эскалация"
+            "Low-only approve на 7-м переходе — сброс серии, не эскалация"
         );
         assert_eq!(
-            review_round_step(Some(Status::ReviewTesting), Status::Testing, 3, approve),
+            review_round_step(Some(Status::ReviewTesting), Status::Testing, 6, approve),
             ReviewRoundStep::Reset,
             "та же пара цикла у тест-ревьювера (approve-with-notes → Testing) — сброс серии"
         );
@@ -487,12 +492,12 @@ mod tests {
         // считаются одинаково — калибровка капа не меняется
         for verdict in [None, Some(ReviewVerdict::RequestChanges)] {
             assert_eq!(
-                review_round_step(Some(Status::ReviewResult), Status::InProgress, 3, verdict),
+                review_round_step(Some(Status::ReviewResult), Status::InProgress, 6, verdict),
                 ReviewRoundStep::Count { escalate: true },
-                "verdict {verdict:?}: 4-й переход счётной пары — кап"
+                "verdict {verdict:?}: 7-й переход счётной пары — кап"
             );
             assert_eq!(
-                review_round_step(Some(Status::ReviewTesting), Status::Testing, 3, verdict),
+                review_round_step(Some(Status::ReviewTesting), Status::Testing, 6, verdict),
                 ReviewRoundStep::Count { escalate: true },
                 "verdict {verdict:?}: тест-контур — тот же кап"
             );
@@ -523,9 +528,9 @@ mod tests {
             ReviewRoundStep::Count { escalate: false }
         );
         assert_eq!(
-            step(Some(Status::ReviewTesting), Status::Testing, 3),
+            step(Some(Status::ReviewTesting), Status::Testing, 6),
             ReviewRoundStep::Count { escalate: true },
-            "кап ревью-семейства общий: 4-й возврат тест-ревьювера — эскалация"
+            "кап ревью-семейства общий: 7-й возврат тест-ревьювера — эскалация"
         );
         // approve: чисто → Review — цикл сошёлся
         assert_eq!(

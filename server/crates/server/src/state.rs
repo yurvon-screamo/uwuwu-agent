@@ -810,7 +810,7 @@ impl TickStateStore for JsonStateStore {
         let key = Self::key(board, number);
         let mut guard = self.state.lock().expect("state lock");
         match verdict {
-            // ключ значения — на типе домена (прецедент JudgeStatus):
+            // ключ значения — на типе домена:
             // новое значение вердикта — одна правка в крейте домена
             Some(v) => {
                 guard.review_verdicts.insert(key, v.key().to_string());

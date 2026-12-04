@@ -6,8 +6,8 @@ use crate::pipeline::tick::{
     BoardPlan, Mode, TickOutcome, TickPlan, TickUseCase, PROBE_DEGRADE_MIN_ROWS,
 };
 use crate::ports::{
-    AgentSessionGateway, Clock, CommentRef, DecisionJudge, DreamerMark, JudgeCfg, Liveness,
-    PrGateway, PrProbe, PrState, QuotaProbe, SessionSpec, TaskBoardRepo, TickStateStore,
+    AgentSessionGateway, Clock, CommentRef, DreamerMark, Liveness, PrGateway, PrProbe, PrState,
+    QuotaProbe, SessionSpec, TaskBoardRepo, TickStateStore,
 };
 use crate::router::SessionRouter;
 use async_trait::async_trait;
@@ -1220,8 +1220,6 @@ fn usecase_with_state(
         state,
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     (u, board, sessions, prs)
@@ -1279,8 +1277,6 @@ fn fixture_usecase_with_models(
         state,
         models,
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     (u, board, sessions, prs)
@@ -1383,8 +1379,6 @@ fn usecase_with_sessions(
         state,
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     (u, board, sessions, prs)
@@ -1449,8 +1443,6 @@ fn routed_usecase(
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     }
 }
@@ -1762,8 +1754,6 @@ fn wake_usecase(
         state: state.clone(),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     (u, sessions, state)
@@ -2395,8 +2385,6 @@ async fn dev_spawn_pins_the_developer_agent() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::new(aliases, assignments)),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -3229,14 +3217,15 @@ async fn multi_round_reentry_never_escalates() {
 }
 
 #[tokio::test]
-async fn fourth_consecutive_request_changes_escalates() {
-    // #1311: кап ревью-раундов. Переход ReviewResult → InProgress —
-    // констатация request_changes (ревьювер вернул строку в работу);
-    // 4-й подряд без approve эскалирует строку в Needs attention с
-    // дайджестом вместо назначения 5-го раунда. Баг (до фикса): attention-
-    // гвард слепа к смене статуса, цикл #1248 докрутился до раунда 12.
+async fn seventh_consecutive_request_changes_escalates() {
+    // #1311: кап ревью-раундов (порог 7 — слово владельца 03.12, #1884).
+    // Переход ReviewResult → InProgress — констатация request_changes
+    // (ревьювер вернул строку в работу); 7-й подряд без approve эскалирует
+    // строку в Needs attention с дайджестом вместо назначения 8-го раунда.
+    // Баг (до фикса): attention-гвард слепа к смене статуса, цикл #1248
+    // докрутился до раунда 12.
     let state = Arc::new(MemState(Mutex::default()));
-    for round in 0..5u32 {
+    for round in 0..8u32 {
         // между кругами проходит время > кулдауна слота (фейк-часы
         // заморожены — кулдаун иначе держал бы спавн круга, #1163)
         state.0.lock().unwrap().spawn_ms.clear();
@@ -3246,13 +3235,13 @@ async fn fourth_consecutive_request_changes_escalates() {
             state.clone(),
         );
         let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-        if round == 4 {
-            // 4-й подряд request_changes: эскалация вместо 5-го раунда
+        if round == 7 {
+            // 7-й подряд request_changes: эскалация вместо 8-го раунда
             let log = board.log.lock().unwrap();
             assert!(
                 log.iter()
                     .any(|l| l.starts_with("status#40=NeedsAttention")),
-                "4-й подряд request_changes — строка в Needs attention: {log:?}"
+                "7-й подряд request_changes — строка в Needs attention: {log:?}"
             );
             assert!(
                 log.iter()
@@ -3261,7 +3250,7 @@ async fn fourth_consecutive_request_changes_escalates() {
             );
             assert_eq!(
                 out.spawns_done, 0,
-                "5-й раунд не назначается — конвейер бросает строку"
+                "8-й раунд не назначается — конвейер бросает строку"
             );
             break;
         }
@@ -3342,8 +3331,8 @@ async fn escalation_digest_names_last_review_session() {
     // #1311 (допокрытие тестировщика): дайджест эскалации несёт id последней
     // ревью-сессии из слота строки — владелец видит, чей раунд сорвался
     let state = Arc::new(MemState(Mutex::default()));
-    // баланс 3: три предыдущих request_changes; прошлый тик видел ревью
-    state.0.lock().unwrap().review_rounds.push((50, 3));
+    // баланс 6: шесть предыдущих request_changes; прошлый тик видел ревью
+    state.0.lock().unwrap().review_rounds.push((50, 6));
     state
         .0
         .lock()
@@ -3377,7 +3366,7 @@ async fn escalation_digest_without_session_is_honest_dash() {
     // пустой слот ревью (сессия не дожила до эскалации) — честное «—»,
     // не выдуманный id
     let state = Arc::new(MemState(Mutex::default()));
-    state.0.lock().unwrap().review_rounds.push((51, 3));
+    state.0.lock().unwrap().review_rounds.push((51, 6));
     state
         .0
         .lock()
@@ -3421,8 +3410,8 @@ async fn test_review_cycle_counts_and_escalates_with_test_review_digest() {
         1,
         "возврат тест-ревьювера — счёт 1"
     );
-    // баланс 3 + ещё один возврат — кап: эскалация с TestReview-дайджестом
-    state.0.lock().unwrap().review_rounds.push((53, 3));
+    // баланс 6 + ещё один возврат — кап: эскалация с TestReview-дайджестом
+    state.0.lock().unwrap().review_rounds.push((53, 6));
     state
         .0
         .lock()
@@ -3536,25 +3525,25 @@ async fn escalation_set_status_failure_retries_next_transition() {
     // N+1-й count-переход эскалирует снова; случайный сброс при отказе
     // потерял бы стоп-кран навсегда.
     let state = Arc::new(MemState(Mutex::default()));
-    for round in 0..6u32 {
+    for round in 0..9u32 {
         state.0.lock().unwrap().spawn_ms.clear();
         let (u, board, _, _) = usecase_with_state(
             vec![task(47, Status::InProgress)],
             PrState::Missing,
             state.clone(),
         );
-        if round == 4 {
+        if round == 7 {
             board.status_fails.store(true, Ordering::Relaxed);
         }
         let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-        if round < 4 {
+        if round < 7 {
             assert_eq!(
                 out.spawns_done, 1,
                 "раунд {round}: кап не достигнут, дев работает"
             );
-        } else if round == 4 {
+        } else if round == 7 {
             // кап достигнут, но set_status отказал: эскалации нет —
-            // раунд 5 проходит (деградация), счётчик остаётся на капе
+            // раунд 8 проходит (деградация), счётчик остаётся на капе
             let log = board.log.lock().unwrap();
             assert!(
                 !log.iter()
@@ -3565,10 +3554,10 @@ async fn escalation_set_status_failure_retries_next_transition() {
                 !log.iter().any(|l| l.starts_with("comment#47=")),
                 "дайджест при отказе set_status не уходит: {log:?}"
             );
-            assert_eq!(out.spawns_done, 1, "раунд 5 проходит при деградации");
+            assert_eq!(out.spawns_done, 1, "раунд 8 проходит при деградации");
             assert_eq!(
                 state.review_rounds("B", 47),
-                4,
+                7,
                 "счётчик стоит на капе — ретрай на следующем переходе"
             );
             board.status_fails.store(false, Ordering::Relaxed);
@@ -3585,7 +3574,7 @@ async fn escalation_set_status_failure_retries_next_transition() {
                     .any(|l| l.starts_with("comment#47=⚠︎ Review-round cap")),
                 "дайджест уходит при успешном ретрае: {log:?}"
             );
-            assert_eq!(out.spawns_done, 0, "6-й раунд не назначается");
+            assert_eq!(out.spawns_done, 0, "9-й раунд не назначается");
             assert_eq!(
                 state.review_rounds("B", 47),
                 0,
@@ -3609,10 +3598,10 @@ async fn escalation_set_status_failure_retries_next_transition() {
 #[tokio::test]
 async fn plan_review_loop_escalates_by_same_cap() {
     // #1311 (план-контур): цикл Design ↔ Ревью плана дыряв так же —
-    // 4-й подряд request_changes плана (ReviewPlan → Design) эскалирует
-    // строку вместо назначения 5-го круга
+    // 7-й подряд request_changes плана (ReviewPlan → Design) эскалирует
+    // строку вместо назначения 8-го круга
     let state = Arc::new(MemState(Mutex::default()));
-    for round in 0..5u32 {
+    for round in 0..8u32 {
         state.0.lock().unwrap().spawn_ms.clear();
         let (u, board, _, _) = usecase_with_state(
             vec![task(45, Status::Design)],
@@ -3620,19 +3609,19 @@ async fn plan_review_loop_escalates_by_same_cap() {
             state.clone(),
         );
         let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-        if round == 4 {
+        if round == 7 {
             let log = board.log.lock().unwrap();
             assert!(
                 log.iter()
                     .any(|l| l.starts_with("status#45=NeedsAttention")),
-                "план-контур: 4-й подряд request_changes — Needs attention: {log:?}"
+                "план-контур: 7-й подряд request_changes — Needs attention: {log:?}"
             );
             assert!(
                 log.iter()
                     .any(|l| l.starts_with("comment#45=⚠︎ Review-round cap")),
                 "дайджест эскалации владельцу: {log:?}"
             );
-            assert_eq!(out.spawns_done, 0, "5-й круг плана не назначается");
+            assert_eq!(out.spawns_done, 0, "8-й круг плана не назначается");
             break;
         }
         assert_eq!(
@@ -4630,8 +4619,6 @@ async fn direct_row_with_lost_session_is_never_resurrected() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -4844,8 +4831,6 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
             state,
             models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
             boot_ms: 0,
-            judge: None,
-            judge_cfg: Default::default(),
             quota: None,
         }
     };
@@ -4908,8 +4893,6 @@ async fn foreign_executor_failure_does_not_blind_project_guard() {
         state,
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -5236,8 +5219,6 @@ async fn wakeup_held_when_cup_full() {
         state: state.clone(),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
@@ -5314,8 +5295,6 @@ async fn wakeup_delivery_occupies_cup_slot() {
         state: state.clone(),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
@@ -5674,8 +5653,6 @@ async fn undelivered_comment_is_not_marked_seen() {
             state: state.clone(),
             models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
             boot_ms: 0,
-            judge: None,
-            judge_cfg: Default::default(),
             quota: None,
         };
         (uc, board, sess, prs)
@@ -5767,8 +5744,6 @@ async fn undelivered_comment_is_not_marked_seen() {
         state,
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u2.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -5871,8 +5846,6 @@ async fn multi_comment_tail_delivered_together() {
         state: state.clone(),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -5944,8 +5917,6 @@ async fn inflight_comment_delivered_after_agent_reply() {
         state,
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -6020,8 +5991,6 @@ async fn busy_session_not_pinged_early() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -6090,8 +6059,6 @@ async fn soft_ping_wakes_idle_session_without_transaction() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -6186,8 +6153,6 @@ async fn soft_ping_held_when_cup_full_then_delivered_on_free_slot() {
         state: state.clone(),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
@@ -6273,8 +6238,6 @@ async fn soft_ping_mass_stall_oversell_is_capped() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
@@ -6354,8 +6317,6 @@ async fn restored_counters_from_previous_process_do_not_escalate_on_first_tick()
         state: Arc::new(seeded),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: NOW,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -6433,8 +6394,6 @@ async fn counters_earned_by_current_process_still_escalate() {
         state: Arc::new(seeded),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: NOW - 50 * 60_000,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -6520,8 +6479,6 @@ async fn escalation_deferred_when_liveness_probe_unreliable() {
         state: Arc::new(seeded),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: NOW - 50 * 60_000,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -6603,8 +6560,6 @@ async fn design_phantom_stall_escalates_and_frees_cup_slot() {
         state: Arc::new(seeded),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: NOW - 50 * 60_000,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -6672,8 +6627,6 @@ async fn probe_failure_records_outcome_without_escalation_or_counters() {
         state: state.clone(),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -6775,8 +6728,6 @@ fn quota_stall_usecase(
         state,
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: NOW - 50 * 60_000,
-        judge: None,
-        judge_cfg: Default::default(),
         quota,
     }
 }
@@ -6905,97 +6856,6 @@ async fn limit_pause_releases_when_window_drains() {
     assert_eq!(
         out.soft_pings, 1,
         "самовозобновление: обычный мягкий пинг после спада"
-    );
-}
-
-/// Гейт до судьи (#1477, ревью раунд 2 Common-1): сцена с ВКЛЮЧЁННЫМ
-/// контуром судьи (enabled=true, hard-гейт тишины, judge-стадия) —
-/// лимитная тишина не сжигает вызов decision-модели; контроль — та же
-/// сцена с живым окном: судья вызывается. Перенос гейта ниже судьи
-/// краснит первый прогон (вызов случится на лимитной тишине).
-#[tokio::test]
-async fn limit_pause_skips_judge_call() {
-    const NOW: u64 = 100_000_000;
-    struct FreezeClock;
-    impl Clock for FreezeClock {
-        fn utc_minute(&self) -> UtcMinute {
-            UtcMinute {
-                minute_of_day: 100,
-                weekday: 3,
-            }
-        }
-        fn now_ms(&self) -> u64 {
-            NOW
-        }
-    }
-    let board = Arc::new(FakeBoard {
-        rows: std::sync::Mutex::new(vec![judge_row(
-            64,
-            Status::InProgress,
-            "ses_dev_64",
-            Slot::Dev,
-        )]),
-        log: Mutex::default(),
-        comments: Vec::default(),
-        fields_fails: false,
-        set_session_fails: false,
-        set_pr_fails: AtomicBool::new(false),
-        clear_session_fails: AtomicBool::new(false),
-        status_fails: AtomicBool::new(false),
-    });
-    // тишина 70 мин, ход не завершён: hard-гейт (60 мин) звучит,
-    // In Progress — judge-стадия: старая механика зовёт судью
-    let sess = Arc::new(FakeSessions {
-        activity_ms: Some(NOW - 70 * 60_000),
-        idle_reply: false,
-        ..FakeSessions::new()
-    });
-    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::InProgress);
-    let state = Arc::new(MemState(Mutex::default()));
-    let quota = Arc::new(FakeQuota::new(FakeQuotaState::Exhausted));
-    let u = TickUseCase {
-        board: board.clone(),
-        sessions: Arc::new(SessionRouter::uniform(sess)),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            url: Mutex::default(),
-            probes: Mutex::default(),
-        }),
-        clock: Arc::new(FreezeClock),
-        state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
-        boot_ms: NOW - 50 * 60_000,
-        judge: Some(judge.clone()),
-        judge_cfg: JudgeCfg {
-            enabled: true,
-            ..JudgeCfg::default()
-        },
-        quota: Some(quota.clone()),
-    };
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(
-        out.limit_paused, 1,
-        "лимитная пауза сработала на judge-стадии"
-    );
-    assert_eq!(
-        out.judge_calls, 0,
-        "гейт до судьи: на лимитной тишине decision-модель не вызывается"
-    );
-    assert!(
-        judge.calls.lock().unwrap().is_empty(),
-        "судья не видел лимитной тишины"
-    );
-    // Контроль порядка: окно живо (проба Ok) — тот же сталл-тик зовёт
-    // судью; красный при переносе гейта ниже судьи, если лимитная сцена
-    // тоже начинала звать судью (заявленное свойство различает порядок)
-    *quota.state.lock().unwrap() = FakeQuotaState::Ok;
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.limit_paused, 0, "окно живо — паузы нет");
-    assert_eq!(
-        out.judge_calls, 1,
-        "контроль: при живом окне судья вызывается на том же тике"
     );
 }
 
@@ -7165,88 +7025,6 @@ async fn compaction_gate_releases_when_marker_clears() {
     assert_eq!(
         out.soft_pings, 1,
         "механика вернулась: мягкий пинг idle-сессии после компакции"
-    );
-}
-
-/// Гейт до судьи (#1857, зеркало limit_pause_skips_judge_call):
-/// компакция-тишина на judge-стадии не сжигает вызов decision-модели;
-/// контроль — маркер снят, тот же тик зовёт судью.
-#[tokio::test]
-async fn compaction_gate_skips_judge_call() {
-    const NOW: u64 = 100_000_000;
-    struct FreezeClock;
-    impl Clock for FreezeClock {
-        fn utc_minute(&self) -> UtcMinute {
-            UtcMinute {
-                minute_of_day: 100,
-                weekday: 3,
-            }
-        }
-        fn now_ms(&self) -> u64 {
-            NOW
-        }
-    }
-    let board = Arc::new(FakeBoard {
-        rows: std::sync::Mutex::new(vec![judge_row(
-            64,
-            Status::InProgress,
-            "ses_dev_64",
-            Slot::Dev,
-        )]),
-        log: Mutex::default(),
-        comments: Vec::default(),
-        fields_fails: false,
-        set_session_fails: false,
-        set_pr_fails: AtomicBool::new(false),
-        clear_session_fails: AtomicBool::new(false),
-        status_fails: AtomicBool::new(false),
-    });
-    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::InProgress);
-    let make_uc = |compaction: Option<u64>| {
-        let sessions = Arc::new(FakeSessions {
-            activity_ms: Some(NOW - 70 * 60_000),
-            idle_reply: false,
-            compaction_ms: Mutex::new(compaction),
-            ..FakeSessions::new()
-        });
-        TickUseCase {
-            board: board.clone(),
-            sessions: Arc::new(SessionRouter::uniform(sessions)),
-            prs: Arc::new(FakePrs {
-                state: PrState::Missing,
-                merges: Mutex::default(),
-                merge_fails: AtomicBool::new(false),
-                url: Mutex::default(),
-                probes: Mutex::default(),
-            }),
-            clock: Arc::new(FreezeClock),
-            state: Arc::new(MemState(Mutex::default())),
-            models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
-            boot_ms: NOW - 50 * 60_000,
-            judge: Some(judge.clone()),
-            judge_cfg: JudgeCfg {
-                enabled: true,
-                ..JudgeCfg::default()
-            },
-            quota: None,
-        }
-    };
-    let out = make_uc(Some(NOW - 70 * 60_000))
-        .run(&plan(Mode::Live, 7))
-        .await
-        .unwrap();
-    assert_eq!(
-        out.compaction_running, 1,
-        "компакция-тишина на judge-стадии классифицирована"
-    );
-    assert_eq!(
-        out.judge_calls, 0,
-        "гейт до судьи: на компакции decision-модель не вызывается"
-    );
-    let out = make_uc(None).run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(
-        out.judge_calls, 1,
-        "контроль: без маркера судья вызывается тем же тиком"
     );
 }
 
@@ -7613,78 +7391,6 @@ async fn old_job_trajectory_ping_then_escalation() {
     );
 }
 
-/// Судья не вызывается на живом молодом джобе (#1823): гейт стоит до
-/// судьи — decision-API не жжётся, гвард escalate_after не кормится.
-#[tokio::test]
-async fn judge_not_called_on_live_job() {
-    const NOW: u64 = 100_000_000;
-    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::NeedsAttention);
-    let cfg = JudgeCfg {
-        enabled: true,
-        ..JudgeCfg::default()
-    };
-    let board = Arc::new(FakeBoard {
-        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
-        log: Mutex::default(),
-        comments: Vec::default(),
-        fields_fails: false,
-        set_session_fails: false,
-        set_pr_fails: AtomicBool::new(false),
-        clear_session_fails: AtomicBool::new(false),
-        status_fails: AtomicBool::new(false),
-    });
-    let sessions = Arc::new(FakeSessions {
-        activity_ms: Some(NOW - 25 * 60_000),
-        idle_reply: true,
-        background_busy_age: Some(20 * 60_000),
-        jobs_err_sessions: Mutex::default(),
-        ..FakeSessions::new()
-    });
-    struct FreezeClock;
-    impl Clock for FreezeClock {
-        fn utc_minute(&self) -> UtcMinute {
-            UtcMinute {
-                minute_of_day: 100,
-                weekday: 3,
-            }
-        }
-        fn now_ms(&self) -> u64 {
-            100_000_000
-        }
-    }
-    let state = Arc::new(MemState(Mutex::default()));
-    let u = TickUseCase {
-        board: board.clone(),
-        sessions: Arc::new(SessionRouter::new(
-            "kisa",
-            sessions.clone(),
-            Vec::new(),
-            std::collections::HashMap::new(),
-        )),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-        }),
-        clock: Arc::new(FreezeClock),
-        state: state.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
-        boot_ms: 0,
-        judge: Some(judge.clone() as Arc<dyn DecisionJudge>),
-        judge_cfg: cfg,
-        quota: None,
-    };
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.live_job_suppressed, 1, "подавление сработало");
-    assert_eq!(out.judge_calls, 0, "гейт до судьи: модель не вызывается");
-    assert!(
-        judge.calls.lock().unwrap().is_empty(),
-        "судья не видел живой тишины"
-    );
-}
-
 /// Пин вызова пробы (#1823, ревью Common-1): свежая строка (тишина ниже
 /// гейтов) не дёргает пробу вовсе — даже при стоящем молодом джобе.
 /// Гейт, поднятый выше порогов тишины, красит тестом: лишний HTTP-зов
@@ -7877,8 +7583,6 @@ async fn probe_failure_isolated_per_row_other_rows_processed() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -7958,8 +7662,6 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -8136,8 +7838,6 @@ async fn idle_sessions_do_not_hold_cup() {
         state,
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -11647,8 +11347,6 @@ fn tick_with_clock(
         state,
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     (u, board, sessions, prs)
@@ -11850,8 +11548,6 @@ async fn enrichment_failure_skips_row() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -11895,8 +11591,6 @@ async fn orphan_deleted_when_set_session_fails() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -12271,8 +11965,6 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
         state: Arc::new(seeded),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: BOOT,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     // тик 1 (сразу после рестарта): раунд переживает рестарт без сброса —
@@ -12933,8 +12625,6 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     live_busy(&sessions, "ses_a");
@@ -13207,8 +12897,6 @@ async fn executor_failure_lands_in_outcome_by_name() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -13263,8 +12951,6 @@ async fn named_executor_failure_is_isolated_from_healthy_peer() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     let out = u.run(&routed_plan(Mode::Live)).await.unwrap();
@@ -13319,8 +13005,6 @@ fn multi_board_usecase_with_clock(
         state,
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     }
 }
@@ -13537,8 +13221,6 @@ fn lost_usecase(
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     };
     (u, board, sessions)
@@ -14234,783 +13916,6 @@ async fn deferred_wakeup_delivered_after_window_without_loss_or_dup() {
         .filter(|p| p.contains("Wakeup:"))
         .count();
     assert_eq!(wake_prompts, 1, "дублей wake-доставки нет");
-}
-
-// —— Контур судьи (#1364): verdict-тесты на фейковом судье ——
-
-struct FakeJudge {
-    verdict: Mutex<Option<uwuwu_domain::JudgeVerdict>>,
-    fail: AtomicBool,
-    calls: Mutex<Vec<crate::ports::JudgeContext>>,
-}
-
-impl FakeJudge {
-    fn says(status: uwuwu_domain::JudgeStatus) -> Arc<Self> {
-        Arc::new(Self {
-            verdict: Mutex::new(Some(uwuwu_domain::JudgeVerdict {
-                status,
-                owner_needed: 0.9,
-                confidence: 0.7,
-            })),
-            fail: AtomicBool::new(false),
-            calls: Mutex::default(),
-        })
-    }
-    fn down() -> Arc<Self> {
-        Arc::new(Self {
-            verdict: Mutex::new(None),
-            fail: AtomicBool::new(true),
-            calls: Mutex::default(),
-        })
-    }
-}
-
-#[async_trait]
-impl DecisionJudge for FakeJudge {
-    async fn decide(
-        &self,
-        ctx: &crate::ports::JudgeContext,
-    ) -> UsecaseResult<uwuwu_domain::JudgeVerdict> {
-        self.calls.lock().unwrap().push(ctx.clone());
-        if self.fail.load(Ordering::Relaxed) {
-            return Err(UsecaseError::Session("judge недоступна (мок)".into()));
-        }
-        self.verdict
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| UsecaseError::Session("вердики кончились (мок)".into()))
-    }
-}
-
-/// Судья с hook'ом — хореография внутри decide(): симуляция агентской
-/// транзакции, завершившейся за время сбора контекста и вызова модели
-/// (окно race-чека паркингов, ревью раунда 4 Low).
-struct HookJudge {
-    hook: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
-    verdict: uwuwu_domain::JudgeStatus,
-}
-
-#[async_trait]
-impl DecisionJudge for HookJudge {
-    async fn decide(
-        &self,
-        _ctx: &crate::ports::JudgeContext,
-    ) -> UsecaseResult<uwuwu_domain::JudgeVerdict> {
-        if let Some(h) = self.hook.lock().unwrap().as_ref() {
-            h();
-        }
-        Ok(uwuwu_domain::JudgeVerdict {
-            status: self.verdict,
-            owner_needed: 0.9,
-            confidence: 0.7,
-        })
-    }
-}
-
-/// Юзкейс с судьёй: rows на доске, judge-конфиг включён, тишина сессии
-/// управляется activity_ms (ms), idle-фаза — idle_reply.
-fn judge_usecase(
-    rows: Vec<Task>,
-    activity_ms: Option<u64>,
-    idle_reply: bool,
-    state: Arc<MemState>,
-    judge_cfg: (Option<Arc<dyn DecisionJudge>>, JudgeCfg),
-) -> (
-    TickUseCase,
-    Arc<FakeBoard>,
-    Arc<FakeSessions>,
-    Arc<MemState>,
-) {
-    let (judge, cfg) = judge_cfg;
-    let board = Arc::new(FakeBoard {
-        rows: rows.into(),
-        log: Mutex::default(),
-        comments: Vec::new(),
-        fields_fails: false,
-        set_session_fails: false,
-        set_pr_fails: AtomicBool::new(false),
-        clear_session_fails: AtomicBool::new(false),
-        status_fails: AtomicBool::new(false),
-    });
-    let sessions = Arc::new(FakeSessions {
-        activity_ms,
-        idle_reply,
-        ..FakeSessions::new()
-    });
-    struct FreezeClock;
-    impl Clock for FreezeClock {
-        fn utc_minute(&self) -> UtcMinute {
-            UtcMinute {
-                minute_of_day: 100,
-                weekday: 3,
-            }
-        }
-        fn now_ms(&self) -> u64 {
-            100_000_000
-        }
-    }
-    let u = TickUseCase {
-        board: board.clone(),
-        sessions: Arc::new(SessionRouter::new(
-            "kisa",
-            sessions.clone(),
-            Vec::new(),
-            std::collections::HashMap::new(),
-        )),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-        }),
-        clock: Arc::new(FreezeClock),
-        state: state.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
-        boot_ms: 0,
-        judge,
-        judge_cfg: cfg,
-        quota: None,
-    };
-    (u, board, sessions, state)
-}
-
-/// In Progress с дев-сессией + сессия-stage-slot = dev (сталл-точка).
-fn judge_row(n: u64, status: Status, session: &str, slot: Slot) -> Task {
-    let mut t = task(n, status);
-    let mut f = TaskFields::default();
-    f.set_session(slot, uwuwu_domain::SessionRef::parse(session).unwrap());
-    t.apply_fields(f);
-    t
-}
-
-#[tokio::test]
-async fn judge_noise_state_wakes_without_transition() {
-    // Спайковый кейс C2 (#1364): масс-аномалия/тишина ниже эскалационной —
-    // вердикт «текущий статус» = пробуждение без переноса: владельца нет,
-    // пингов старой механики нет.
-    const NOW: u64 = 100_000_000;
-    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::InProgress);
-    let cfg = JudgeCfg {
-        enabled: true,
-        ..JudgeCfg::default()
-    };
-    let (u, board, sessions, _) = judge_usecase(
-        vec![judge_row(41, Status::InProgress, "ses_dev", Slot::Dev)],
-        Some(NOW - 40 * 60_000), // тишина 40 мин, idle
-        true,
-        Arc::new(MemState(Mutex::default())),
-        (Some(judge.clone() as Arc<dyn DecisionJudge>), cfg),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.judge_calls, 1, "вызов судьи был");
-    assert_eq!(out.judge_wakeups, 1, "пробуждение без переноса");
-    assert_eq!(out.judge_transitions, 0, "переноса нет");
-    assert_eq!(out.stall_flagged, 0, "паркинга нет");
-    assert!(
-        sessions
-            .prompts
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|p| p.contains("Pipeline judge")),
-        "агент разбужен промптом судьи"
-    );
-    // #1923 (ревью Common-2): промпт судьи — тот же вход в живую сессию,
-    // что и wakeup; модель актуализируется до доставки.
-    let events = sessions.wake_events.lock().unwrap();
-    let switch_at = events
-        .iter()
-        .position(|e| e.starts_with("switch-model|ses_dev"))
-        .expect("промпт судьи актуализирует модель живой сессии");
-    let prompt_at = events
-        .iter()
-        .position(|e| e.starts_with("prompt|ses_dev"))
-        .expect("промпт судьи доставлен");
-    assert!(
-        switch_at < prompt_at,
-        "сначала switch-model, потом judge prompt: {events:?}"
-    );
-    assert!(
-        !board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.starts_with("status#41=")),
-        "статус не менялся"
-    );
-    // контекст судьи: тишина и статус на месте
-    let ctx = judge.calls.lock().unwrap().last().unwrap().clone();
-    assert_eq!(ctx.silence_min, 40);
-    assert!(ctx.idle, "ход завершён (idle)");
-}
-
-#[tokio::test]
-async fn judge_verdict_transitions_row_with_race_check_passing() {
-    // Вердикт Тестирование на ReviewResult-строке: перенос + дайджест +
-    // промпт агенту; носитель сталла сброшен (статус сменился).
-    const NOW: u64 = 100_000_000;
-    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::Testing);
-    let cfg = JudgeCfg {
-        enabled: true,
-        ..JudgeCfg::default()
-    };
-    let state = Arc::new(MemState(Mutex::default()));
-    state
-        .0
-        .lock()
-        .unwrap()
-        .statuses
-        .push((42, Status::ReviewResult));
-    state
-        .0
-        .lock()
-        .unwrap()
-        .stalls
-        .push((42, Status::ReviewResult, NOW - 3 * 60 * 60_000));
-    let (u, board, sessions, state) = judge_usecase(
-        vec![judge_row(
-            42,
-            Status::ReviewResult,
-            "ses_rev",
-            Slot::ResultReview,
-        )],
-        Some(NOW - 90 * 60_000),
-        true,
-        state,
-        (Some(judge), cfg),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.judge_transitions, 1);
-    assert!(
-        board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l == "status#42=Testing"),
-        "перенос в Тестирование: {log:?}",
-        log = board.log.lock().unwrap()
-    );
-    assert!(
-        board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.starts_with("comment#42=⚖︎ Judge:")),
-        "дайджест вердикта в ленте"
-    );
-    assert!(
-        state.0.lock().unwrap().stalls.is_empty(),
-        "носитель сталла сброшен"
-    );
-    let _ = sessions;
-}
-
-/// Перенос вердиктом не будит старую сессию — архитектура владельца
-/// «перенос = пинг» (C2 плана #1364): адресат промпта — агент прошлой
-/// стадии, контракту новой стадии он не отвечает; спавн новой стадии —
-/// штатный тик, не ветка судьи. Регрессия (возврат промпта в ветку
-/// переноса) = дубль-будж агенту, которого ни один тест не ловил.
-#[tokio::test]
-async fn judge_transition_prompts_nobody_verdict_move_is_the_ping() {
-    const NOW: u64 = 100_000_000;
-    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::Testing);
-    let cfg = JudgeCfg {
-        enabled: true,
-        ..JudgeCfg::default()
-    };
-    let state = Arc::new(MemState(Mutex::default()));
-    state
-        .0
-        .lock()
-        .unwrap()
-        .statuses
-        .push((44, Status::ReviewResult));
-    state
-        .0
-        .lock()
-        .unwrap()
-        .stalls
-        .push((44, Status::ReviewResult, NOW - 3 * 60 * 60_000));
-    let (u, board, sessions, _) = judge_usecase(
-        vec![judge_row(
-            44,
-            Status::ReviewResult,
-            "ses_rev44",
-            Slot::ResultReview,
-        )],
-        Some(NOW - 90 * 60_000),
-        true,
-        state,
-        (Some(judge), cfg),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.judge_transitions, 1, "перенос состоялся");
-    assert!(
-        board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l == "status#44=Testing"),
-        "строка перенесена в Тестирование"
-    );
-    assert!(
-        sessions.prompts.lock().unwrap().is_empty(),
-        "перенос не промптит старую сессию — перенос и есть пинг (C2)"
-    );
-    assert!(
-        sessions.spawned.lock().unwrap().is_empty(),
-        "спавн новой стадии делает штатный тик, не ветка судьи"
-    );
-}
-
-#[tokio::test]
-async fn judge_rejects_illegal_verdict_as_hold() {
-    // Вердикт Тестирование на Design-строке: прыжок через стадии канона —
-    // гард отклоняет, hold-эквивалент (мутаций нет, счётчик rejected).
-    const NOW: u64 = 100_000_000;
-    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::Testing);
-    let cfg = JudgeCfg {
-        enabled: true,
-        ..JudgeCfg::default()
-    };
-    let (u, board, sessions, _) = judge_usecase(
-        vec![judge_row(43, Status::Design, "ses_design", Slot::Design)],
-        Some(NOW - 20 * 60_000),
-        true,
-        Arc::new(MemState(Mutex::default())),
-        (Some(judge), cfg),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.judge_rejected, 1, "гард отклонил вердикт");
-    assert_eq!(out.judge_transitions, 0);
-    assert!(
-        !board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.starts_with("status#43=")),
-        "мутаций нет"
-    );
-    assert!(
-        sessions.prompts.lock().unwrap().is_empty(),
-        "hold-эквивалент не промптит"
-    );
-}
-
-#[tokio::test]
-async fn judge_err_falls_back_to_classic_soft_ping() {
-    // Судья недоступна (Err) — старая механика: мягкий пинг idle-сессии.
-    const NOW: u64 = 100_000_000;
-    let cfg = JudgeCfg {
-        enabled: true,
-        ..JudgeCfg::default()
-    };
-    let (u, _, sessions, _) = judge_usecase(
-        vec![judge_row(44, Status::InProgress, "ses_dev", Slot::Dev)],
-        Some(NOW - 16 * 60_000),
-        true,
-        Arc::new(MemState(Mutex::default())),
-        (Some(FakeJudge::down()), cfg),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.judge_calls, 0, "вызова судьи не было");
-    assert_eq!(out.soft_pings, 1, "fallback: мягкий пинг старой механики");
-    assert!(
-        sessions
-            .prompts
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|p| p.contains("Soft ping")),
-        "старый текст мягкого пинга (English-канон #1383)"
-    );
-}
-
-#[tokio::test]
-async fn judge_guard_forces_park_without_call() {
-    // Гвард сверху: 3 вызова без смены статуса — 4-я сталл-точка паркует
-    // строку БЕЗ нового вызова модели (слово владельца «порог 3»).
-    const NOW: u64 = 100_000_000;
-    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::Hold);
-    let cfg = JudgeCfg {
-        enabled: true,
-        every_ms: 0, // интервал повторов не держит — все точки за один тик-путь не нужны,
-        // сталл-проход один за тик: count сеем носителем
-        ..JudgeCfg::default()
-    };
-    let state = Arc::new(MemState(Mutex::default()));
-    // 3 вызова без смены статуса: три записи одного раунда
-    state
-        .0
-        .lock()
-        .unwrap()
-        .stalls
-        .push((45, Status::InProgress, NOW - 3 * 60 * 60_000));
-    state
-        .0
-        .lock()
-        .unwrap()
-        .stalls
-        .push((45, Status::InProgress, NOW - 3 * 60 * 60_000));
-    state
-        .0
-        .lock()
-        .unwrap()
-        .stalls
-        .push((45, Status::InProgress, NOW - 3 * 60 * 60_000));
-    let (u, board, sessions, _) = judge_usecase(
-        vec![judge_row(45, Status::InProgress, "ses_dev", Slot::Dev)],
-        Some(NOW - 61 * 60_000),
-        false, // не idle: классический гейт 60 мин
-        state,
-        (Some(judge.clone() as Arc<dyn DecisionJudge>), cfg),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.judge_forced, 1, "паркинг гвардом");
-    assert_eq!(judge.calls.lock().unwrap().len(), 0, "модель не вызывалась");
-    assert!(
-        board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l == "status#45=NeedsAttention"),
-        "паркинг выполнен"
-    );
-    let _ = sessions;
-}
-
-#[tokio::test]
-async fn judge_cap_verdict_parks_row_on_needs_attention() {
-    // Кап-точка с судьёй: 4-й подряд rc — вердикт Needs attention →
-    // паркинг с дайджестом, счётчик раундов сброшен.
-    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::NeedsAttention);
-    let cfg = JudgeCfg {
-        enabled: true,
-        ..JudgeCfg::default()
-    };
-    let state = Arc::new(MemState(Mutex::default()));
-    // кап-точка: тик видит смену ReviewResult → InProgress (4-й подряд rc)
-    state
-        .0
-        .lock()
-        .unwrap()
-        .statuses
-        .push((46, Status::ReviewResult));
-    state.0.lock().unwrap().review_rounds.push((46, 3));
-    let (u, board, _, _) = judge_usecase(
-        vec![judge_row(46, Status::InProgress, "ses_dev", Slot::Dev)],
-        Some(1000),
-        true,
-        state,
-        (Some(judge), cfg),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.judge_calls, 1, "судья вызван на кап-точке");
-    assert_eq!(out.judge_transitions, 1, "паркинг вердиктом — перенос");
-    assert!(
-        board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l == "status#46=NeedsAttention"),
-        "строка запаркована вердиктом"
-    );
-    assert_eq!(out.judge_forced, 0, "гвард не срабатывал (раунды 4 < 7)");
-}
-
-#[tokio::test]
-async fn judge_stage_guard_stall_on_review_testing_uses_legacy_pings() {
-    // Гард стадии, сталл-точка (#1413, раунд 3): ReviewTesting — вердикты
-    // тест-ревьювера, не судьи; любой вердикт там гард отклоняет, вызов
-    // сжёг бы API без легального ответа. Сталл тест-ревью-сессии при
-    // включённом судье идёт по пингам старой механики.
-    const NOW: u64 = 100_000_000;
-    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::NeedsAttention);
-    let cfg = JudgeCfg {
-        enabled: true,
-        ..JudgeCfg::default()
-    };
-    let state = Arc::new(MemState(Mutex::default()));
-    // статус уже виден тику (смены нет): иначе первое видение = вход в
-    // стадию — «свежие глаза» чистят тест-ревью-слот до сталл-контура
-    state
-        .0
-        .lock()
-        .unwrap()
-        .statuses
-        .push((52, Status::ReviewTesting));
-    let (u, board, _, _) = judge_usecase(
-        vec![judge_row(
-            52,
-            Status::ReviewTesting,
-            "ses_tr",
-            Slot::TestReview,
-        )],
-        Some(NOW - 90 * 60_000), // тишина 90 мин, ход идёт (idle=false)
-        false,
-        state,
-        (Some(judge.clone() as Arc<dyn DecisionJudge>), cfg),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert!(
-        judge.calls.lock().unwrap().is_empty(),
-        "модель не вызывается на стадии вне полномочий судьи"
-    );
-    assert_eq!(out.judge_calls, 0, "счётчик вызовов судьи пуст");
-    assert!(
-        board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.starts_with("comment#52=")),
-        "пинг старой механики доставлен комментом"
-    );
-    assert!(
-        !board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.starts_with("status#52=")),
-        "статус не менялся (пинг, не паркинг)"
-    );
-}
-
-#[tokio::test]
-async fn judge_stage_guard_test_cap_uses_legacy_force_park() {
-    // Гард стадии, кап-точка (#1413, раунд 3): цикл капа — стадия prev.
-    // Пара ReviewTesting→Testing — fail-возвраты тест-ревьювера, не
-    // request_changes; строка к тику уже в Testing (в матрице судьи),
-    // поэтому гард — по prev: кап тест-цикла паркует старая механика
-    // без вызова модели.
-    const NOW: u64 = 100_000_000;
-    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::NeedsAttention);
-    let cfg = JudgeCfg {
-        enabled: true,
-        ..JudgeCfg::default()
-    };
-    let state = Arc::new(MemState(Mutex::default()));
-    state
-        .0
-        .lock()
-        .unwrap()
-        .statuses
-        .push((53, Status::ReviewTesting));
-    state.0.lock().unwrap().review_rounds.push((53, 4));
-    let (u, board, _, _) = judge_usecase(
-        vec![judge_row(53, Status::Testing, "ses_test", Slot::Test)],
-        Some(NOW), // активность свежая — сталл-контур молчит
-        true,
-        state,
-        (Some(judge.clone() as Arc<dyn DecisionJudge>), cfg),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert!(
-        judge.calls.lock().unwrap().is_empty(),
-        "модель не вызывается на тест-капе"
-    );
-    assert_eq!(out.judge_calls, 0, "счётчик вызовов судьи пуст");
-    assert!(
-        board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l == "status#53=NeedsAttention"),
-        "кап тест-цикла паркует старая механика"
-    );
-    assert!(
-        board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.starts_with("comment#53=⚠︎ Review-round cap")),
-        "дайджест старой механики (не «⚖︎ Judge»)"
-    );
-    assert_eq!(
-        out.review_flagged, 1,
-        "эскалация посчитана после состоявшегося паркинга (Low раунда 3)"
-    );
-}
-
-#[tokio::test]
-async fn judge_cap_guard_forces_park_without_model_call() {
-    // Гвард кап-точки: раунды CAP + escalate_after → паркинг БЕЗ вызова
-    // модели (set_status + дайджест, счётчик сброс). Тик-уровень форс-ветки
-    // (ревью раунда 2, L: домен judge_step был покрыт, механика тика — нет).
-    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::InProgress);
-    let cfg = JudgeCfg {
-        enabled: true,
-        escalate_after: 3,
-        ..JudgeCfg::default()
-    };
-    let state = Arc::new(MemState(Mutex::default()));
-    // кап-переход: тик видит смену ReviewResult → InProgress при раундах 7
-    // (CAP 4 + escalate_after 3 — форс-зона)
-    state
-        .0
-        .lock()
-        .unwrap()
-        .statuses
-        .push((48, Status::ReviewResult));
-    state.0.lock().unwrap().review_rounds.push((48, 7));
-    let (u, board, sessions, _) = judge_usecase(
-        vec![judge_row(48, Status::InProgress, "ses_dev", Slot::Dev)],
-        Some(100_000_000), // активность свежая — сталл-контур молчит
-        true,
-        state,
-        (Some(judge.clone() as Arc<dyn DecisionJudge>), cfg),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.judge_forced, 1, "форс-паркинг гвардом кап-точки");
-    assert_eq!(
-        judge.calls.lock().unwrap().len(),
-        0,
-        "модель не вызывалась — паркинг без вызова"
-    );
-    assert!(
-        board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l == "status#48=NeedsAttention"),
-        "строка запаркована"
-    );
-    assert!(
-        board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.starts_with("comment#48=⚖︎ Judge: cap-point")),
-        "дайджест гварда в ленте"
-    );
-    assert!(
-        sessions.prompts.lock().unwrap().is_empty(),
-        "осиротевшая ревью-сессия не будится (ревью C3)"
-    );
-}
-
-#[tokio::test]
-async fn judge_cap_park_stale_race_check_aborts_mutations() {
-    // Race-чек кап-паркинга (ревью раунда 4, Low): агентская транзакция
-    // сменила статус строки за время контекста+вызова — вердикт-паркинг
-    // не перетирает свежий переход: мутаций нет, счётчики паркинга не
-    // насчитываются, раунды не сброшены (ретрай следующим count-переходом).
-    let judge = Arc::new(HookJudge {
-        hook: Mutex::new(None),
-        verdict: uwuwu_domain::JudgeStatus::NeedsAttention,
-    });
-    let cfg = JudgeCfg {
-        enabled: true,
-        ..JudgeCfg::default()
-    };
-    let state = Arc::new(MemState(Mutex::default()));
-    // кап-точка: тик видит смену ReviewResult → InProgress при раундах 3
-    state
-        .0
-        .lock()
-        .unwrap()
-        .statuses
-        .push((46, Status::ReviewResult));
-    state.0.lock().unwrap().review_rounds.push((46, 3));
-    let (u, board, sessions, state) = judge_usecase(
-        vec![judge_row(46, Status::InProgress, "ses_dev", Slot::Dev)],
-        Some(100_000_000), // активность свежая — сталл-контур молчит
-        true,
-        state,
-        (Some(judge.clone() as Arc<dyn DecisionJudge>), cfg),
-    );
-    // внутри decide(): статус строки уехал (агент успел перевести в Design)
-    let board2 = Arc::clone(&board);
-    *judge.hook.lock().unwrap() = Some(Box::new(move || {
-        let mut rows = board2.rows.lock().unwrap();
-        for t in rows.iter_mut() {
-            if t.number() == 46 {
-                *t = judge_row(46, Status::Design, "ses_dev", Slot::Dev);
-            }
-        }
-    }));
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.judge_calls, 1, "вызов судьи состоялся");
-    assert_eq!(
-        out.judge_transitions, 0,
-        "паркинг не состоялся — race-чек поймал stale"
-    );
-    assert_eq!(out.judge_forced, 0);
-    let log = board.log.lock().unwrap();
-    assert!(
-        !log.iter().any(|l| l.starts_with("status#46=")),
-        "статус не перетёрт: {log:?}"
-    );
-    assert!(
-        !log.iter().any(|l| l.starts_with("comment#46=")),
-        "дайджест паркинга не доставлен"
-    );
-    assert_eq!(
-        state.0.lock().unwrap().review_rounds.first().map(|r| r.1),
-        Some(4),
-        "счётчик стоит на капе: инкремент count-перехода сохранён, сброс — только у состоявшегося паркинга"
-    );
-    assert!(
-        sessions.prompts.lock().unwrap().is_empty(),
-        "промптов при stale нет"
-    );
-}
-
-#[tokio::test]
-async fn judge_cap_verdict_continues_row_without_park() {
-    // Кап-точка: вердикт «текущий статус» (пробуждение) — строка
-    // продолжает работу, паркинга нет, раунды считаются дальше.
-    let judge = FakeJudge::says(uwuwu_domain::JudgeStatus::InProgress);
-    let cfg = JudgeCfg {
-        enabled: true,
-        ..JudgeCfg::default()
-    };
-    let state = Arc::new(MemState(Mutex::default()));
-    // кап-точка: смена ReviewResult → InProgress при раундах 3 → 4-й подряд
-    state
-        .0
-        .lock()
-        .unwrap()
-        .statuses
-        .push((47, Status::ReviewResult));
-    state.0.lock().unwrap().review_rounds.push((47, 3));
-    let (u, board, sessions, _) = judge_usecase(
-        vec![judge_row(47, Status::InProgress, "ses_dev", Slot::Dev)],
-        Some(100_000_000), // активность свежая — сталл-контур молчит, тестируем кап
-        true,
-        state,
-        (Some(judge.clone() as Arc<dyn DecisionJudge>), cfg),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.judge_calls, 1, "судья вызван на кап-точке");
-    assert_eq!(out.judge_forced, 0);
-    assert!(
-        !board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l == "status#47=NeedsAttention"),
-        "паркинга нет — судья сказал «ещё раунд»"
-    );
-    assert!(
-        sessions.prompts.lock().unwrap().is_empty(),
-        "кап-продолжение без промптов: review-слот очищен до вызова, будить нечего (ревью C3)"
-    );
 }
 
 // =========================================================================
@@ -15711,15 +14616,15 @@ fn seed_review_series(state: &Arc<MemState>, n: u64, rounds: u32, last_seen: Sta
 
 #[tokio::test]
 async fn low_only_approve_at_cap_does_not_park_the_row() {
-    // #1837, главный сценарий постановки в сборе: серия 3 × request_changes,
-    // 4-й переход счётной пары — Low-only approve. Классификатор даёт Reset,
+    // #1837, главный сценарий постановки в сборе: серия 6 × request_changes,
+    // 7-й переход счётной пары — Low-only approve. Классификатор даёт Reset,
     // но эскалационная ветка тика живёт рядом — пиним её фактическое молчание:
     // парковки в Needs attention с дайджестом нет, конвейер живёт (дев-раунд
     // назначается). Сам по себе «счётчик 0» Reset от парковки не отличает
     // (ложный паркинг тоже обнуляет) — различают review_flagged, спавн и
     // журнал борда ниже; мутация «вердикт игнорируется» роняет тест на них.
     let state = Arc::new(MemState(Mutex::default()));
-    seed_review_series(&state, 42, 3, Status::ReviewResult);
+    seed_review_series(&state, 42, 6, Status::ReviewResult);
     let writer = verdict_chain_writer(&state, 42, Status::ReviewResult);
     use crate::tasks::write::TaskWriter;
     writer
@@ -15733,7 +14638,7 @@ async fn low_only_approve_at_cap_does_not_park_the_row() {
             },
         )
         .await
-        .expect("Low-only approve на 4-м переходе легален");
+        .expect("Low-only approve на 7-м переходе легален");
     let (u, board, _, _) = usecase_with_state(
         vec![task(42, Status::InProgress)],
         PrState::Missing,
@@ -15743,7 +14648,7 @@ async fn low_only_approve_at_cap_does_not_park_the_row() {
     assert_eq!(
         state.review_rounds("B", 42),
         0,
-        "счётчик в нуле после approve на серии 3 (Reset или парковка — различают ассерты ниже)"
+        "счётчик в нуле после approve на серии 6 (Reset или парковка — различают ассерты ниже)"
     );
     assert_eq!(
         out.review_flagged, 0,
@@ -15775,12 +14680,12 @@ async fn low_only_approve_at_cap_does_not_park_the_row() {
 async fn test_review_pair_low_only_approve_breaks_streak() {
     // Вторая дефектная пара постановки (#1837): ReviewTesting → Testing —
     // на ней едет Low-only approve тест-ревьювера (approve-with-notes
-    // возвращает строку в Testing). Цепочка edit → state → тик: серия 2,
+    // возвращает строку в Testing). Цепочка edit → state → тик: серия 6,
     // approve даёт Reset в 0; баг-путь (вердикт игнорируется) посчитал бы
-    // третий раунд без паркинга — ассерт «0» красный, соседние ассерты
-    // (review_flagged, журнал) ловят и вариант с паркингом на серии 3.
+    // седьмой раунд и запарковал строку — ассерт «0» красный, соседние
+    // ассерты (review_flagged, журнал) ловят и вариант с паркингом на серии 7.
     let state = Arc::new(MemState(Mutex::default()));
-    seed_review_series(&state, 44, 2, Status::ReviewTesting);
+    seed_review_series(&state, 44, 6, Status::ReviewTesting);
     let writer = verdict_chain_writer(&state, 44, Status::ReviewTesting);
     use crate::tasks::write::TaskWriter;
     writer
@@ -15836,12 +14741,11 @@ async fn test_review_pair_low_only_approve_breaks_streak() {
 #[tokio::test]
 async fn cap_budget_renews_after_approve_reset() {
     // Обратная сторона Reset: approve разрывает серию не навсегда — после
-    // сброса кап снова считает «подряд request_changes», 4-й после сброса
+    // сброса кап снова считает «подряд request_changes», 7-й после сброса
     // эскалирует строку. Пин калибровки против перегиба фиксa (approve
     // обязан рвать серию, а не выключать кап до конца жизни строки).
     // Предпосев 2: баг-путь на сброс-переходе дал бы 3-й счёт без паркинга
-    // — ассерт «0» красный; ложный паркинг (серия 3) ловят review_flagged
-    // и журнал борда u0.
+    // — ассерт «0» красный; ложный паркинг до капа исключён порогом.
     let state = Arc::new(MemState(Mutex::default()));
     seed_review_series(&state, 43, 2, Status::ReviewResult);
     let writer = verdict_chain_writer(&state, 43, Status::ReviewResult);
@@ -15891,8 +14795,8 @@ async fn cap_budget_renews_after_approve_reset() {
             "дайджест капа на сброс-переходе не постится: {log0:?}"
         );
     }
-    // новая серия: 4 подряд request_changes по каналу
-    for round in 0..4u32 {
+    // новая серия: 7 подряд request_changes по каналу
+    for round in 0..7u32 {
         // между кругами проходит время > кулдауна слота (фейк-часы
         // заморожены — кулдаун иначе держал бы спавн круга, #1163)
         state.0.lock().unwrap().spawn_ms.clear();
@@ -15933,21 +14837,21 @@ async fn cap_budget_renews_after_approve_reset() {
             state.clone(),
         );
         let out = u2.run(&plan(Mode::Live, 7)).await.unwrap();
-        if round == 3 {
-            // 4-й подряд request_changes после сброса — кап по новой серии
+        if round == 6 {
+            // 7-й подряд request_changes после сброса — кап по новой серии
             assert_eq!(
                 out.review_flagged, 1,
-                "4-й подряд после сброса — эскалация (кап жив)"
+                "7-й подряд после сброса — эскалация (кап жив)"
             );
             assert_eq!(
                 out.spawns_done, 0,
-                "5-й раунд не назначается — конвейер бросает строку"
+                "8-й раунд не назначается — конвейер бросает строку"
             );
             let log = board2.log.lock().unwrap();
             assert!(
                 log.iter()
                     .any(|l| l.starts_with("status#43=NeedsAttention")),
-                "4-й подряд request_changes после сброса — строка в Needs attention: {log:?}"
+                "7-й подряд request_changes после сброса — строка в Needs attention: {log:?}"
             );
             assert!(
                 log.iter()

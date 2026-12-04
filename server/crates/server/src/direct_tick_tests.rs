@@ -78,8 +78,6 @@ fn usecase(board: Arc<MemoryHub>) -> TickUseCase {
         state: Arc::new(StubState),
         models: Arc::new(SpawnModels::canonical()),
         boot_ms: 0,
-        judge: None,
-        judge_cfg: Default::default(),
         quota: None,
     }
 }

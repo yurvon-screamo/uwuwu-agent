@@ -147,8 +147,8 @@ impl SpawnModels {
 
     /// Модель этапа конвейера: именованный слот берёт модель своего
     /// агента со сдвигом сложности, безымянный — default (#1923 ревью
-    /// Low-1). Единственный резолв для спавна, wakeup, мягкого пинга
-    /// и промпта судьи — копии в pipeline разъехались бы при правке пика.
+    /// Low-1). Единственный резолв для спавна, wakeup, мягкого пинга —
+    /// копии в pipeline разъехались бы при правке пика.
     pub fn for_stage(&self, slot: Slot, complexity: Complexity) -> SpawnModel {
         Agent::of_slot(slot)
             .map(|agent| self.for_agent_shifted(agent, complexity))

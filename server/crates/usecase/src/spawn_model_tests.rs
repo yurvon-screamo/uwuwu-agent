@@ -25,7 +25,7 @@ fn models() -> Arc<SpawnModels> {
 
 /// Единственный резолв модели этапа (#1923 ревью раунд 2 Low-1):
 /// слот — модель своего агента со сдвигом сложности, нет агента — default.
-/// Один вызов на спавн/wakeup/пинг/судью, копий в pipeline больше нет.
+/// Один вызов на спавн/wakeup/пинг, копий в pipeline больше нет.
 #[test]
 fn stage_model_resolution_is_single_and_shifted() {
     let models = models();
