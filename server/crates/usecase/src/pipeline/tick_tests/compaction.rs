@@ -1,6 +1,5 @@
 //! Гейт незавершённой компакции (#1857) и сцены компакт-прохода.
 //!
-//! Сцены перенесены из tick_tests.rs без правок (#1864).
 
 use super::*;
 
@@ -182,6 +181,7 @@ async fn compaction_probe_skipped_within_round_interval() {
     );
 }
 
+/// Порядок гейтов на смерженном коде (#1857 + #1823): маркер компакции
 /// открыт И молодой джоб стоит — выигрывает компакция-гейт (он раньше),
 /// проба джобов не зовётся. Комбинация доказана тестом, а не порядком
 /// строк в коде.
@@ -458,4 +458,39 @@ async fn compact_pass_skips_bad_binding_and_admits_neighbor_1661() {
             "{kind}: метка соседа стоит"
         );
     }
+}
+/// Маркер исчез (компакция завершилась) — старая механика возвращается:
+/// мягкий пинг уходит idle-сессии, гейт не держит строку вечно.
+#[tokio::test]
+async fn compaction_gate_releases_when_marker_clears() {
+    const NOW: u64 = 100_000_000;
+    let (board, _state, sessions, _u) = compaction_stall_fixture(Some(NOW - 25 * 60_000), None);
+    let held = quota_stall_usecase(
+        board.clone(),
+        sessions.clone(),
+        Arc::new(MemState(Mutex::default())),
+        None,
+    );
+    let out = held.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.compaction_running, 1,
+        "маркер на месте — строка держится"
+    );
+    assert_eq!(out.soft_pings, 0, "пингов на компакции нет");
+    *sessions.compaction_ms.lock().unwrap() = None;
+    let released = quota_stall_usecase(
+        board.clone(),
+        sessions.clone(),
+        Arc::new(MemState(Mutex::default())),
+        None,
+    );
+    let out = released.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.compaction_running, 0,
+        "маркера нет — компакция-класс не применяется"
+    );
+    assert_eq!(
+        out.soft_pings, 1,
+        "механика вернулась: мягкий пинг idle-сессии после компакции"
+    );
 }

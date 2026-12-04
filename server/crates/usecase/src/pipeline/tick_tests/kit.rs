@@ -1,9 +1,9 @@
-//! Фейки портов тика и модельные хелперы. Вынесены из корня tick_tests.rs (#1864).
+//! Фейки портов тика и модельные хелперы.
 
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::ports::{
     AgentSessionGateway, Clock, CommentRef, DreamerMark, Liveness, PrGateway, PrProbe, PrState,
-    SessionSpec, TaskBoardRepo, TickStateStore,
+    QuotaProbe, SessionSpec, TaskBoardRepo, TickStateStore,
 };
 use async_trait::async_trait;
 use std::collections::BTreeMap;
@@ -1146,5 +1146,64 @@ impl TickStateStore for MemState {
     }
     fn save(&self) -> UsecaseResult<()> {
         Ok(())
+    }
+}
+/// Фейк пробы квоты (#1477): состояние переключается тестом — Exhausted /
+/// Ok / Err (сцена спада окна = самовозобновление); счётчик вызовов
+/// пинит «проба — только на сталл-решении».
+pub(super) struct FakeQuota {
+    pub(super) state: std::sync::Mutex<FakeQuotaState>,
+    pub(super) calls: std::sync::atomic::AtomicUsize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum FakeQuotaState {
+    Exhausted,
+    Ok,
+    Err,
+}
+
+impl FakeQuota {
+    pub(super) fn new(state: FakeQuotaState) -> Self {
+        Self {
+            state: std::sync::Mutex::new(state),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl QuotaProbe for FakeQuota {
+    async fn probe(&self) -> UsecaseResult<crate::ports::QuotaSnapshot> {
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match *self.state.lock().unwrap() {
+            FakeQuotaState::Exhausted => Ok(crate::ports::QuotaSnapshot {
+                exhausted: true,
+                window_pct: Some(100),
+                reset_at_ms: None,
+            }),
+            FakeQuotaState::Ok => Ok(crate::ports::QuotaSnapshot {
+                exhausted: false,
+                window_pct: Some(53),
+                reset_at_ms: None,
+            }),
+            FakeQuotaState::Err => Err(UsecaseError::Session("quota probe (мок)".into())),
+        }
+    }
+}
+
+/// Часы внутри пик-окна (06:00–10:00 UTC, будни) — UC-05 тесты.
+pub(super) struct PeakClock;
+
+impl Clock for PeakClock {
+    fn utc_minute(&self) -> UtcMinute {
+        UtcMinute {
+            minute_of_day: 400,
+            weekday: 3,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        2000
     }
 }

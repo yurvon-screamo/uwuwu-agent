@@ -1,6 +1,5 @@
 //! Потерянные сессии: dead-детект, воскрешение, респавны.
 //!
-//! Сцены перенесены из tick_tests.rs без правок (#1864).
 
 use super::*;
 
@@ -262,79 +261,6 @@ async fn respawns_within_tick_do_not_oversell_cup() {
     assert_eq!(out.spawns_done, 2, "два респавна заполняют кап");
     assert_eq!(out.held_cup, 1, "кандидат удержан наполненным капом");
     assert_eq!(out.wakeups_deferred, 0, "респавны не отложены — busy=0");
-}
-
-#[tokio::test]
-async fn busy_session_not_pinged_early() {
-    // ход идёт (последнее сообщение — не ответ агента): мягкий порог не
-    // срабатывает, классический сталл ждёт свой час (#161 — длинные
-    // операции не пингуем)
-    struct BigClock;
-    impl Clock for BigClock {
-        fn utc_minute(&self) -> UtcMinute {
-            UtcMinute {
-                minute_of_day: 100,
-                weekday: 3,
-            }
-        }
-        fn now_ms(&self) -> u64 {
-            100_000_000
-        }
-    }
-    let mut t = task(63, Status::InProgress);
-    let mut f = TaskFields::default();
-    f.set_session(
-        Slot::Dev,
-        uwuwu_domain::SessionRef::parse("ses_dev_63").unwrap(),
-    );
-    t.apply_fields(f);
-    let board = Arc::new(FakeBoard {
-        rows: std::sync::Mutex::new(vec![t]),
-        log: Mutex::default(),
-        comments: Vec::default(),
-        fields_fails: false,
-        set_session_fails: false,
-        set_pr_fails: AtomicBool::new(false),
-        clear_session_fails: AtomicBool::new(false),
-        status_fails: AtomicBool::new(false),
-    });
-    let sess = Arc::new(FakeSessions {
-        // молчание ~30 мин (tool-call висит), idle_reply = false
-        activity_ms: Some(100_000_000 - 30 * 60_000),
-        idle_reply: false,
-        specs: Mutex::default(),
-        live: Mutex::default(),
-        busy_ids: Mutex::default(),
-        extra: Mutex::default(),
-        prompt_fails: false,
-        prompt_lost: Mutex::default(),
-        prompt_lost_all: false,
-        deleted: Mutex::default(),
-        ..Default::default()
-    });
-    let u = TickUseCase {
-        board: board.clone(),
-        sessions: Arc::new(SessionRouter::uniform(sess.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-        }),
-        clock: Arc::new(BigClock),
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
-        boot_ms: 0,
-        quota: None,
-    };
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(
-        out.stall_pings + out.soft_pings,
-        0,
-        "busy-сессия не пингуется (ход идёт)"
-    );
-    assert!(sess.prompts.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -870,47 +796,6 @@ async fn low_complexity_lost_resurrection_passes_peak() {
 }
 
 #[tokio::test]
-async fn cup_preempted_victim_respawns_when_slot_frees() {
-    // Пин resume-пути: слот освободился (прочие активы ушли с исполнителя)
-    // — жертва возобновляется штатным respawn'ом в тот же task-env
-    let v1 = row_with_session(1, "ses_v1", Priority::Low);
-    let v2 = row_with_session(2, "ses_v2", Priority::Low);
-    let mut waiter = task(3, Status::InProgress);
-    waiter.set_priority(Priority::High);
-    let (u, board, sessions, _) = usecase(vec![v1, v2, waiter], PrState::Missing);
-    live_busy(&sessions, "ses_v1");
-    live_busy(&sessions, "ses_v2");
-    let out = u.run(&plan(Mode::Live, 2)).await.unwrap();
-    assert_eq!(out.preempts, 1);
-    // слоты свободны: обе старые сессии вне списка исполнителя (v1 —
-    // гашение, v2 — завершилась между тиками), busy=0
-    sessions
-        .live
-        .lock()
-        .unwrap()
-        .retain(|s| s.id != "ses_v1" && s.id != "ses_v2");
-    {
-        let mut dead = sessions.dead_sessions.lock().unwrap();
-        dead.push("ses_v1".into());
-        dead.push("ses_v2".into());
-    }
-    let out2 = u.run(&plan(Mode::Live, 2)).await.unwrap();
-    assert_eq!(
-        out2.spawns_done, 2,
-        "жертвы возобновились respawn'ом при свободных слотах"
-    );
-    assert!(
-        board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.starts_with("session#1=")),
-        "ячейка жертвы перезаписана новой сессией"
-    );
-}
-
-#[tokio::test]
 async fn lost_session_desync_counts_and_parks_after_threshold_via_wakeup() {
     // T1 (#1288): сессия в списке исполнителя (десинк «в списке, но
     // доставка 404»), wakeup-промпт отклонён — респавн запрещён анти-дублем;
@@ -1086,11 +971,3 @@ async fn dead_probe_with_fresh_404s_resurrects_once_per_tick_and_parks_on_fifth(
     u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert!(parked(&board), "луп-гвард паркует после 5 respawn-попыток");
 }
-
-// ——— Матрица e2e-семантики «peak × ребут × приоритеты» (#1310) ———
-// Сценарий владельца (18.11): пик-окно, ребут ноды и приоритеты сходятся
-// в одном контуре — конвейер переживает комбинацию без потери отложенных
-// спавнов и без ложных сталлов. Якоря семантики: Design Spec UC-05,
-// AGENTS peak-клауза, ADR-034/044/101/107, #1300, #1259. Факт кода
-// (ревизия развилки V4): deferred-носителя нет — гейт пересчитывается
-// временем каждого тика; персистентный TickStateStore deferred не держит.

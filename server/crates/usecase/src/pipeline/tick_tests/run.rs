@@ -1,10 +1,8 @@
 //! Оркестрация тика: мульти-доски, сбои чтения, observe.
 //!
-//! Сцены перенесены из tick_tests.rs без правок (#1864).
 
 use super::*;
 
-/// Срез 4 (#1281): недостоверная проба живости в момент эскалации —
 #[tokio::test]
 async fn observe_never_touches_ports() {
     let (u, board, sessions, _) = usecase(vec![task(1, Status::InProgress)], PrState::Missing);
@@ -332,9 +330,6 @@ async fn task_close_missing_row_is_a_loud_error_without_mutations() {
     );
 }
 
-// ===== Тайтлы вневых ролей — эмодзи-маркер (#1212): спавн-тайтл каждой
-// роли несёт маркер таблицы Agent::emoji; если маппинг отломают — тест падает.
-
 #[tokio::test]
 async fn enrichment_failure_skips_row() {
     // отказ enrichment (#1163): строка пропущена тиком — решение по
@@ -616,5 +611,3 @@ async fn empty_plan_is_legit_empty_tick_without_guard_trip() {
     );
     assert_eq!(out.rows_total, 0, "строк нет");
 }
-
-// ===== Dead-session доставка: маршрутизация потери сессии (#1288) =====

@@ -1,6 +1,5 @@
 //! Волна аналитика: мастер-сессии, адмиссия, каденс.
 //!
-//! Сцены перенесены из tick_tests.rs без правок (#1864).
 
 use super::*;
 
@@ -822,8 +821,6 @@ async fn analyst_prunes_loops_of_gone_rows() {
     );
 }
 
-// ===== Дельта ревью R2: пары гвардов не разъезжаются, сброс на выходе, prune обоих =====
-
 #[tokio::test]
 async fn analyst_prunes_review_loops_of_gone_rows() {
     // R2-L1: review-loop ключи ушедших строк вычищаются вместе с аналитическими
@@ -866,4 +863,24 @@ fn analyst_wave_prompts_teach_owner_answer() {
             "{name}: ответ должен быть дословным: {prompt}"
         );
     }
+}
+#[tokio::test]
+async fn analyst_wave_orders_by_priority() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    let mut low = titled(1, "низкий", Status::Analys);
+    low.set_priority(uwuwu_domain::Priority::Low);
+    let mut high = titled(2, "высокий", Status::Analys);
+    high.set_priority(uwuwu_domain::Priority::High);
+    let (u, _) = analyst_uc(vec![low, high], state, sessions.clone());
+    u.tick().await.unwrap();
+    // порядок пачки: high раньше low в промпте
+    let specs = sessions.specs.lock().unwrap();
+    assert_eq!(specs.len(), 1);
+    let prompts = sessions.prompts.lock().unwrap();
+    let p = &prompts[0];
+    assert!(
+        p.find("#2").unwrap() < p.find("#1").unwrap(),
+        "high раньше low: {p}"
+    );
 }

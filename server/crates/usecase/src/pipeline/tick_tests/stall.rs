@@ -1,6 +1,5 @@
 //! Сцены сталл-детекта: тишина, мягкие пинги, эскалация.
 //!
-//! Сцены перенесены из tick_tests.rs без правок (#1864).
 
 use super::*;
 
@@ -855,29 +854,6 @@ async fn probe_failure_isolated_per_row_other_rows_processed() {
     );
 }
 
-#[tokio::test]
-async fn stale_env_session_does_not_hold_spawn() {
-    // зомби-страховка: ход без финала и след протух за окно — спавн идёт
-    // (луп-гвард каппирует повтор, строка не зависает навсегда)
-    let sessions = FakeSessions::with_env_session(
-        "ses_zombie",
-        "/tmp/env/53",
-        "",
-        "",
-        1_000_000, // now 20_000_000 — след старше окна 2ч
-    );
-    let (u, _, sessions, _) = tick_with_clock(
-        vec![task(53, Status::InProgress)],
-        sessions,
-        Arc::new(MemState(Mutex::default())),
-        Arc::new(LateClock),
-    );
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.spawns_done, 1, "протухший след спавн не держит");
-    assert_eq!(out.held_live, 0);
-    assert_eq!(sessions.spawned.lock().unwrap().len(), 2);
-}
-
 /// Регресс-пин #1281 (тестировщик): сброс раунда из-под рестарта должен
 /// давать НАСТОЯЩИЙ свежий раунд — до двух пингов текущего процесса до
 /// любой эскалации, и подпись эскалации считает доставленные пинги
@@ -980,4 +956,152 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
         comment.contains("auto-pings in the round: 3"),
         "подпись несёт полный счётчик раунда (2 до рестарта + бутстрап): {comment}",
     );
+}
+/// Срез 4 (#1281): недостоверная проба живости в момент эскалации —
+/// эскалация не выполняется, отказ фиксируется как probe_failed
+/// (повтор на следующем тике, когда проба вернётся к правде).
+#[tokio::test]
+async fn escalation_deferred_when_liveness_probe_unreliable() {
+    const NOW: u64 = 100_000_000;
+    struct BigClock;
+    impl Clock for BigClock {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            NOW
+        }
+    }
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        activity_ms: Some(NOW - 25 * 60_000),
+        idle_reply: true,
+        liveness_unknown: true,
+        ..Default::default()
+    });
+    // раунд, заработанный текущим процессом (boot давно): обычная
+    // эскалация заблокирована только недостоверной пробой
+    let seeded = MemState(Mutex::new(MemStateInner {
+        stalls: vec![
+            (64, Status::InProgress, NOW - 40 * 60_000),
+            (64, Status::InProgress, NOW - 35 * 60_000),
+        ],
+        ..Default::default()
+    }));
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sess.clone())),
+        prs: Arc::new(FakePrs {
+            state: PrState::Missing,
+            merges: Mutex::default(),
+            merge_fails: AtomicBool::new(false),
+            probes: Mutex::default(),
+            url: Mutex::default(),
+        }),
+        clock: Arc::new(BigClock),
+        state: Arc::new(seeded),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: NOW - 50 * 60_000,
+        quota: None,
+    };
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.stall_flagged, 0,
+        "эскалация не выполняется по недостоверной пробе"
+    );
+    assert_eq!(out.probe_failed, 1, "отказ пробы виден в outcome");
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("NeedsAttention")),
+        "строка не паркуется, пока проба недостоверна"
+    );
+}
+
+#[tokio::test]
+async fn busy_session_not_pinged_early() {
+    // ход идёт (последнее сообщение — не ответ агента): мягкий порог не
+    // срабатывает, классический сталл ждёт свой час (#161 — длинные
+    // операции не пингуем)
+    struct BigClock;
+    impl Clock for BigClock {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            100_000_000
+        }
+    }
+    let mut t = task(63, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_63").unwrap(),
+    );
+    t.apply_fields(f);
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![t]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        // молчание ~30 мин (tool-call висит), idle_reply = false
+        activity_ms: Some(100_000_000 - 30 * 60_000),
+        idle_reply: false,
+        specs: Mutex::default(),
+        live: Mutex::default(),
+        busy_ids: Mutex::default(),
+        extra: Mutex::default(),
+        prompt_fails: false,
+        prompt_lost: Mutex::default(),
+        prompt_lost_all: false,
+        deleted: Mutex::default(),
+        ..Default::default()
+    });
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sess.clone())),
+        prs: Arc::new(FakePrs {
+            state: PrState::Missing,
+            merges: Mutex::default(),
+            merge_fails: AtomicBool::new(false),
+            probes: Mutex::default(),
+            url: Mutex::default(),
+        }),
+        clock: Arc::new(BigClock),
+        state: Arc::new(MemState(Mutex::default())),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: 0,
+        quota: None,
+    };
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.stall_pings + out.soft_pings,
+        0,
+        "busy-сессия не пингуется (ход идёт)"
+    );
+    assert!(sess.prompts.lock().unwrap().is_empty());
 }

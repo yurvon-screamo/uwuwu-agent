@@ -1,5 +1,4 @@
 //! Действие сталл-раунда: мягкий пинг/автопинг, эскалация владельцу.
-//! Тела методов перенесены без правок (#1864).
 
 use super::stall_gates::{StallAct, STALL_MAX_PINGS};
 use super::tick::{BoardPlan, CupGate, TickUseCase};

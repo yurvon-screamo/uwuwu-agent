@@ -1,6 +1,5 @@
 //! Пик-окна: отложенные спавны и приоритеты (#1680).
 //!
-//! Сцены перенесены из tick_tests.rs без правок (#1864).
 
 use super::*;
 
@@ -144,81 +143,6 @@ async fn high_respawn_passes_peak() {
     assert!(!sessions.spawned.lock().unwrap().is_empty());
 }
 
-/// эскалация не выполняется, отказ фиксируется как probe_failed
-/// (повтор на следующем тике, когда проба вернётся к правде).
-#[tokio::test]
-async fn escalation_deferred_when_liveness_probe_unreliable() {
-    const NOW: u64 = 100_000_000;
-    struct BigClock;
-    impl Clock for BigClock {
-        fn utc_minute(&self) -> UtcMinute {
-            UtcMinute {
-                minute_of_day: 100,
-                weekday: 3,
-            }
-        }
-        fn now_ms(&self) -> u64 {
-            NOW
-        }
-    }
-    let board = Arc::new(FakeBoard {
-        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
-        log: Mutex::default(),
-        comments: Vec::default(),
-        fields_fails: false,
-        set_session_fails: false,
-        set_pr_fails: AtomicBool::new(false),
-        clear_session_fails: AtomicBool::new(false),
-        status_fails: AtomicBool::new(false),
-    });
-    let sess = Arc::new(FakeSessions {
-        activity_ms: Some(NOW - 25 * 60_000),
-        idle_reply: true,
-        liveness_unknown: true,
-        ..Default::default()
-    });
-    // раунд, заработанный текущим процессом (boot давно): обычная
-    // эскалация заблокирована только недостоверной пробой
-    let seeded = MemState(Mutex::new(MemStateInner {
-        stalls: vec![
-            (64, Status::InProgress, NOW - 40 * 60_000),
-            (64, Status::InProgress, NOW - 35 * 60_000),
-        ],
-        ..Default::default()
-    }));
-    let u = TickUseCase {
-        board: board.clone(),
-        sessions: Arc::new(SessionRouter::uniform(sess.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-        }),
-        clock: Arc::new(BigClock),
-        state: Arc::new(seeded),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
-        boot_ms: NOW - 50 * 60_000,
-        quota: None,
-    };
-    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(
-        out.stall_flagged, 0,
-        "эскалация не выполняется по недостоверной пробе"
-    );
-    assert_eq!(out.probe_failed, 1, "отказ пробы виден в outcome");
-    assert!(
-        !board
-            .log
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.contains("NeedsAttention")),
-        "строка не паркуется, пока проба недостоверна"
-    );
-}
-
 #[tokio::test]
 async fn analyst_compact_defers_in_peak_window_1661() {
     // Пик откладывает привязку целевого провайдера (#1680, UC-05): ни
@@ -311,60 +235,6 @@ async fn compact_pass_peak_defers_only_target_provider_1661() {
         20_000_000,
         "метка common стоит"
     );
-}
-
-#[tokio::test]
-async fn analyst_wave_orders_by_priority() {
-    let state = Arc::new(MemState(Mutex::default()));
-    let sessions = Arc::new(FakeSessions::new());
-    let mut low = titled(1, "низкий", Status::Analys);
-    low.set_priority(uwuwu_domain::Priority::Low);
-    let mut high = titled(2, "высокий", Status::Analys);
-    high.set_priority(uwuwu_domain::Priority::High);
-    let (u, _) = analyst_uc(vec![low, high], state, sessions.clone());
-    u.tick().await.unwrap();
-    // порядок пачки: high раньше low в промпте
-    let specs = sessions.specs.lock().unwrap();
-    assert_eq!(specs.len(), 1);
-    let prompts = sessions.prompts.lock().unwrap();
-    let p = &prompts[0];
-    assert!(
-        p.find("#2").unwrap() < p.find("#1").unwrap(),
-        "high раньше low: {p}"
-    );
-}
-
-#[tokio::test]
-async fn reviewer_guard_pairs_survive_priority_sort() {
-    // R2-H1: сортировка волны до построения гвардов — счётчик пишется
-    // своей строке. Доска отдаёт [#2 (Empty, свежая), #1 (High, 1 повтор)]:
-    // после сортировки волна [#1, #2], счётчики — по 2 и 1 соответственно.
-    let inner = MemStateInner {
-        analys_review_loops: vec![(1, Status::ReviewAnalys, 1)],
-        ..Default::default()
-    };
-    let state = Arc::new(MemState(Mutex::new(inner)));
-    let mut low = titled(2, "пустой приоритет", Status::ReviewAnalys);
-    low.set_priority(uwuwu_domain::Priority::Empty);
-    let mut high = titled(1, "высокий", Status::ReviewAnalys);
-    high.set_priority(uwuwu_domain::Priority::High);
-    // порядок строк доски: low первым, high вторым — сортировка переставит
-    let (u, _) = review_uc(
-        vec![low, high],
-        state.clone(),
-        Arc::new(FakeSessions::new()),
-    );
-    assert_eq!(u.tick().await.unwrap(), 1);
-    let inner = state.0.lock().unwrap();
-    let got = |n: u64| {
-        inner
-            .analys_review_loops
-            .iter()
-            .find(|(num, _, _)| *num == n)
-            .map(|(_, _, r)| *r)
-    };
-    assert_eq!(got(1), Some(2), "своя пара: 1+1=2");
-    assert_eq!(got(2), Some(1), "своя пара: 0+1=1");
 }
 
 #[tokio::test]

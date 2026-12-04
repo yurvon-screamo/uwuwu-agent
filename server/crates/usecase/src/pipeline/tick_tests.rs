@@ -14,9 +14,9 @@ use crate::ports::{
 use crate::router::SessionRouter;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use uwuwu_domain::AgentSlot;
 use uwuwu_domain::{
-    Agent, BranchName, PeakWindow, PrUrl, Priority, Slot, Status, Task, TaskFields, UtcMinute,
+    Agent, AgentSlot, BranchName, PeakWindow, PrUrl, Priority, Slot, Status, Task, TaskFields,
+    UtcMinute,
 };
 
 mod automerge;

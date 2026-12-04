@@ -1,11 +1,11 @@
 //! Лимитный гейт сталла: окно подписки исчерпано (#1477).
 //!
-//! Сцены перенесены из tick_tests.rs без правок (#1864).
 
 use super::*;
 
 /// Лимитный гейт (#1477): окно исчерпано — тишина классифицирована как
 /// лимитная: ни пингов, ни эскалации, ни записи каунтеров раунда.
+
 #[tokio::test]
 async fn limit_exhaustion_holds_row_without_pings_escalation_or_counters() {
     let (board, state, u) =
@@ -32,6 +32,7 @@ async fn limit_exhaustion_holds_row_without_pings_escalation_or_counters() {
 }
 /// Окно живо (проба ok) — старая механика без изменений: раунд
 /// исчерпан, эскалация как раньше.
+
 #[tokio::test]
 async fn quota_probe_ok_keeps_old_mechanics() {
     let (board, _state, u) =
@@ -54,6 +55,7 @@ async fn quota_probe_ok_keeps_old_mechanics() {
 }
 /// Err пробы квоты — старая механика немедленно: отказ вспомогательной
 /// пробы не парализует эскалацию сталл-детекта.
+
 #[tokio::test]
 async fn quota_probe_err_keeps_old_mechanics() {
     let (_board, _state, u) =
@@ -68,6 +70,7 @@ async fn quota_probe_err_keeps_old_mechanics() {
 /// Самовозобновление (#1477): спад процента между тиками — строка снимает
 /// паузу и получает обычный мягкий пинг (idle-ход завершён без транзакции).
 /// Гейт не пишет каунтеры — пост-резетный (пост-спадный) пинг не задержан.
+
 #[tokio::test]
 async fn limit_pause_releases_when_window_drains() {
     let quota = Arc::new(FakeQuota::new(FakeQuotaState::Exhausted));
@@ -97,7 +100,6 @@ async fn limit_pause_releases_when_window_drains() {
     );
 }
 
-// —— Гейт незавершённой компакции (#1857) ——
 /// Проба квоты — только на сталл-решении (#1477, ревью L3): свежая
 /// строка (тишина ниже гейтов) не дёргает пробу вовсе.
 #[tokio::test]

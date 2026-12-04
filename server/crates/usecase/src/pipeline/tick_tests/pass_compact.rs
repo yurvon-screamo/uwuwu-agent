@@ -1,29 +1,7 @@
 //! Компакт-проход аналитика и ревьювера: пины событий.
 //!
-//! Сцены перенесены из tick_tests.rs без правок (#1864).
 
 use super::*;
-
-#[tokio::test]
-async fn analyst_review_held_when_cup_full() {
-    // Ревью-волна аналитики подчинена единому капу, как спавн стадии.
-    let state = Arc::new(MemState(Mutex::default()));
-    let sessions = Arc::new(FakeSessions::new());
-    sessions
-        .extra
-        .lock()
-        .unwrap()
-        .push(fake_session("ses_stage", "developer", "", 100, true));
-    let (u, _) = review_uc_with_cup(
-        vec![titled(302, "проработанная заявка", Status::ReviewAnalys)],
-        state,
-        sessions.clone(),
-        1,
-    );
-    let spawned = u.tick().await.unwrap();
-    assert_eq!(spawned, 0, "ревью-волна при полном капе не спавнится");
-    assert!(sessions.spawned.lock().unwrap().is_empty());
-}
 
 #[tokio::test]
 async fn analyst_compact_fires_on_idle_full_session_1607() {

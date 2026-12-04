@@ -1,6 +1,5 @@
 //! Ревьюер-волна: привязки и каденс.
 //!
-//! Сцены перенесены из tick_tests.rs без правок (#1864).
 
 use super::*;
 
@@ -632,4 +631,59 @@ async fn reviewer_env_session_does_not_hold_dev_spawn() {
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.spawns_done, 1, "чужая семья не держит дев-спавн");
     assert_eq!(out.held_live, 0);
+}
+// ===== Дельта ревью R2: пары гвардов не разъезжаются, сброс на выходе, prune обоих =====
+
+#[tokio::test]
+async fn reviewer_guard_pairs_survive_priority_sort() {
+    // R2-H1: сортировка волны до построения гвардов — счётчик пишется
+    // своей строке. Доска отдаёт [#2 (Empty, свежая), #1 (High, 1 повтор)]:
+    // после сортировки волна [#1, #2], счётчики — по 2 и 1 соответственно.
+    let inner = MemStateInner {
+        analys_review_loops: vec![(1, Status::ReviewAnalys, 1)],
+        ..Default::default()
+    };
+    let state = Arc::new(MemState(Mutex::new(inner)));
+    let mut low = titled(2, "пустой приоритет", Status::ReviewAnalys);
+    low.set_priority(uwuwu_domain::Priority::Empty);
+    let mut high = titled(1, "высокий", Status::ReviewAnalys);
+    high.set_priority(uwuwu_domain::Priority::High);
+    // порядок строк доски: low первым, high вторым — сортировка переставит
+    let (u, _) = review_uc(
+        vec![low, high],
+        state.clone(),
+        Arc::new(FakeSessions::new()),
+    );
+    assert_eq!(u.tick().await.unwrap(), 1);
+    let inner = state.0.lock().unwrap();
+    let got = |n: u64| {
+        inner
+            .analys_review_loops
+            .iter()
+            .find(|(num, _, _)| *num == n)
+            .map(|(_, _, r)| *r)
+    };
+    assert_eq!(got(1), Some(2), "своя пара: 1+1=2");
+    assert_eq!(got(2), Some(1), "своя пара: 0+1=1");
+}
+
+#[tokio::test]
+async fn analyst_review_held_when_cup_full() {
+    // Ревью-волна аналитики подчинена единому капу, как спавн стадии.
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(fake_session("ses_stage", "developer", "", 100, true));
+    let (u, _) = review_uc_with_cup(
+        vec![titled(302, "проработанная заявка", Status::ReviewAnalys)],
+        state,
+        sessions.clone(),
+        1,
+    );
+    let spawned = u.tick().await.unwrap();
+    assert_eq!(spawned, 0, "ревью-волна при полном капе не спавнится");
+    assert!(sessions.spawned.lock().unwrap().is_empty());
 }

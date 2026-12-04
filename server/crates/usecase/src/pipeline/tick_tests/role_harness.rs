@@ -11,12 +11,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{PeakWindow, Priority, Slot, SpawnPolicy, Status, Task, TaskFields, UtcMinute};
 
+use super::fixtures::dev_task;
 use super::fixtures::*;
-use super::harness::{board_with_rows, dev_task};
+use super::harness::board_with_rows;
 use super::kit::*;
 use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
 use crate::pipeline::analyst_review::AnalystReviewUseCase;
 use crate::pipeline::dreamer::DreamerUseCase;
+
+// ===== Аналитика (#1135): волновой сайдкар + парный ревьювер =====
 
 pub(super) fn analyst_board() -> AnalystBoard {
     AnalystBoard {
@@ -608,6 +611,8 @@ impl TaskBoardRepo for CloseBoard {
     }
 }
 
+// ===== Гард «одна живая сессия на строку» + зачистка спавн-путей (#1163) =====
+
 /// Часы с большим now_ms — сценарий протухшего следа (зомби-страховка).
 pub(super) struct LateClock;
 impl Clock for LateClock {
@@ -658,6 +663,8 @@ pub(super) fn tick_with_clock(
     };
     (u, board, sessions, prs)
 }
+
+// ---- преемпшен CUP: понижение приоритета отдаёт слот (#1259) ----
 
 /// Активная строка с привязанной dev-сессией (busy-актив при
 /// idle_reply=false).
@@ -815,6 +822,8 @@ pub(super) fn two_board_plan(mode: Mode) -> TickPlan {
     }
 }
 
+// ===== Dead-session доставка: маршрутизация потери сессии (#1288) =====
+
 /// Часы с большим now_ms — тишина сессии ≥ сталл-порогов (сталл-ветка T5).
 pub(super) struct LostClock;
 impl Clock for LostClock {
@@ -898,6 +907,14 @@ pub(super) fn parked(board: &FakeBoard) -> bool {
         .iter()
         .any(|l| l.contains("NeedsAttention"))
 }
+
+// ——— Матрица e2e-семантики «peak × ребут × приоритеты» (#1310) ———
+// Сценарий владельца (18.11): пик-окно, ребут ноды и приоритеты сходятся
+// в одном контуре — конвейер переживает комбинацию без потери отложенных
+// спавнов и без ложных сталлов. Якоря семантики: Design Spec UC-05,
+// AGENTS peak-клауза, ADR-034/044/101/107, #1300, #1259. Факт кода
+// (ревизия развилки V4): deferred-носителя нет — гейт пересчитывается
+// временем каждого тика; персистентный TickStateStore deferred не держит.
 
 /// Часы матрицы: фаза «пик / после окна» (тест переключает между тиками —
 /// «время вышло из окна») + монотонный now_ms с шагом 16 мин: реальный

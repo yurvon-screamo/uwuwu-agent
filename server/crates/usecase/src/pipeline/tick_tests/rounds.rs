@@ -1,6 +1,5 @@
 //! Ревью-раунды: кап, вердикты, стрик-счётчики.
 //!
-//! Сцены перенесены из tick_tests.rs без правок (#1864).
 
 use super::*;
 
@@ -514,37 +513,6 @@ async fn same_round_keeps_session_no_clear() {
         "внутри раунда сессию не трогаем: {log:?}"
     );
 }
-
-#[tokio::test]
-async fn review_and_test_spawns_carry_map_models_per_agent() {
-    // Low-пин ревью R5: for_agent-ветка spawn_stage_inner (PlanReview/
-    // ResultReview/Test) — модель каждой роли из карты, не дефолт.
-    // Arrange: по строке на стадию без сессии слота
-    let cases = [
-        (Status::ReviewPlan, "plan-reviewer", &smart_raw()),
-        (Status::ReviewResult, "code-quality-reviewer", &smart_raw()),
-        (Status::Testing, "tester", &flash_raw()),
-    ];
-    for (status, agent_name, raw) in cases {
-        let (u, _, sessions, _) = usecase(vec![task(5, status)], PrState::Missing);
-        let want = uwuwu_domain::SpawnModel::parse(raw).unwrap();
-
-        // Act
-        let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-
-        // Assert
-        assert_eq!(out.spawns_done, 1, "{agent_name}: спавн состоялся");
-        let specs = sessions.specs.lock().unwrap();
-        let work = specs
-            .iter()
-            .find(|s| !s.bootstrap)
-            .expect("рабочая сессия в спеках");
-        assert_eq!(work.model, want.model, "{agent_name}: модель из карты");
-        assert_eq!(work.variant, want.variant, "{agent_name}: вариант из карты");
-    }
-}
-
-// ---- преемпшен CUP: понижение приоритета отдаёт слот (#1259) ----
 
 #[tokio::test]
 async fn low_only_approve_edit_tick_chain_does_not_count() {

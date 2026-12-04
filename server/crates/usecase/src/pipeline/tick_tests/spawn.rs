@@ -1,6 +1,5 @@
 //! Спавн-ветки: роутинг, промпты, модель по сложности.
 //!
-//! Сцены перенесены из tick_tests.rs без правок (#1864).
 
 use super::*;
 
@@ -486,8 +485,6 @@ async fn failed_spawn_does_not_charge_loop_or_cooldown() {
     );
 }
 
-// ===== Аналитика (#1135): волновой сайдкар + парный ревьювер =====
-
 use uwuwu_domain::AgentSlot;
 
 #[tokio::test]
@@ -592,4 +589,131 @@ async fn high_complexity_shifts_stage_spawn_model_by_one_level() {
     let boot = specs.iter().find(|s| s.bootstrap).expect("bootstrap");
     let common = uwuwu_domain::SpawnModel::parse(&common_raw()).unwrap();
     assert_eq!(boot.model, common.model, "bootstrap без сдвига");
+}
+// ===== Тайтлы вневых ролей — эмодзи-маркер (#1212): спавн-тайтл каждой
+// роли несёт маркер таблицы Agent::emoji; если маппинг отломают — тест падает.
+
+#[tokio::test]
+async fn analyst_family_titles_carry_role_marker() {
+    // 🧠/⚖️ в тайтлах волновых сессий аналитика и ревью-аналитики
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    let (u, _) = analyst_uc(
+        vec![titled(1, "заявка", Status::Analys)],
+        state.clone(),
+        sessions.clone(),
+    );
+    assert_eq!(u.tick().await.unwrap(), 1);
+    let (r, _) = review_uc(
+        vec![titled(2, "заявка", Status::ReviewAnalys)],
+        state,
+        sessions.clone(),
+    );
+    assert_eq!(r.tick().await.unwrap(), 1);
+    let specs = sessions.specs.lock().unwrap();
+    let (a, rv) = (
+        specs
+            .iter()
+            .find(|s| matches!(s.agent, AgentSlot::Role(Agent::Analyst)))
+            .expect("волна"),
+        specs
+            .iter()
+            .find(|s| matches!(s.agent, AgentSlot::Role(Agent::AnalystReviewer)))
+            .expect("ревью-волна"),
+    );
+    assert_eq!(
+        a.title,
+        format!("{} аналитика волны", Agent::Analyst.emoji())
+    );
+    assert_eq!(
+        rv.title,
+        format!("{} ревью аналитики", Agent::AnalystReviewer.emoji())
+    );
+}
+
+#[tokio::test]
+async fn dreamer_title_carries_marker() {
+    // 🌙 в тайтле дример-сессии пост-обработки (кандидат: финал + токены + idle)
+    use std::sync::atomic::{AtomicU64, Ordering};
+    struct FarClock(AtomicU64);
+    impl crate::ports::Clock for FarClock {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+    let sessions = Arc::new(FakeSessions::with_finished("dev", "готово"));
+    let u = crate::pipeline::dreamer::DreamerUseCase {
+        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
+        state: Arc::new(MemState(Mutex::default())),
+        clock: Arc::new(FarClock(AtomicU64::new(2_000_000))), // > idle-порога 30 мин
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        checkout: "/tmp/checkout".into(),
+        cup: 7,
+    };
+    assert_eq!(u.tick().await.unwrap(), 1);
+    let specs = sessions.specs.lock().unwrap();
+    let spec = specs.last().expect("дример-сессия");
+    assert_eq!(
+        spec.title,
+        format!("{} дример ses_live_dev", Agent::Dreamer.emoji())
+    );
+    assert!(matches!(spec.agent, AgentSlot::Role(Agent::Dreamer)));
+}
+
+#[tokio::test]
+async fn review_and_test_spawns_carry_map_models_per_agent() {
+    // Low-пин ревью R5: for_agent-ветка spawn_stage_inner (PlanReview/
+    // ResultReview/Test) — модель каждой роли из карты, не дефолт.
+    // Arrange: по строке на стадию без сессии слота
+    let cases = [
+        (Status::ReviewPlan, "plan-reviewer", &smart_raw()),
+        (Status::ReviewResult, "code-quality-reviewer", &smart_raw()),
+        (Status::Testing, "tester", &flash_raw()),
+    ];
+    for (status, agent_name, raw) in cases {
+        let (u, _, sessions, _) = usecase(vec![task(5, status)], PrState::Missing);
+        let want = uwuwu_domain::SpawnModel::parse(raw).unwrap();
+
+        // Act
+        let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+        // Assert
+        assert_eq!(out.spawns_done, 1, "{agent_name}: спавн состоялся");
+        let specs = sessions.specs.lock().unwrap();
+        let work = specs
+            .iter()
+            .find(|s| !s.bootstrap)
+            .expect("рабочая сессия в спеках");
+        assert_eq!(work.model, want.model, "{agent_name}: модель из карты");
+        assert_eq!(work.variant, want.variant, "{agent_name}: вариант из карты");
+    }
+}
+
+#[tokio::test]
+async fn stale_env_session_does_not_hold_spawn() {
+    // зомби-страховка: ход без финала и след протух за окно — спавн идёт
+    // (луп-гвард каппирует повтор, строка не зависает навсегда)
+    let sessions = FakeSessions::with_env_session(
+        "ses_zombie",
+        "/tmp/env/53",
+        "",
+        "",
+        1_000_000, // now 20_000_000 — след старше окна 2ч
+    );
+    let (u, _, sessions, _) = tick_with_clock(
+        vec![task(53, Status::InProgress)],
+        sessions,
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(LateClock),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.spawns_done, 1, "протухший след спавн не держит");
+    assert_eq!(out.held_live, 0);
+    assert_eq!(sessions.spawned.lock().unwrap().len(), 2);
 }

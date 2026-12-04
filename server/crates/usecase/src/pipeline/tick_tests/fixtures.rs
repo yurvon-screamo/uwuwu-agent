@@ -1,4 +1,4 @@
-//! Фикстуры/билдеры юнит-тестов тика. Вынесены из корня tick_tests.rs (#1864).
+//! Фикстуры/билдеры юнит-тестов тика.
 
 use super::kit::*;
 use crate::pipeline::tick::{BoardPlan, Mode, TickPlan, TickUseCase};
@@ -7,7 +7,7 @@ use crate::router::SessionRouter;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use uwuwu_domain::{PeakWindow, SpawnPolicy, Status, Task, UtcMinute};
+use uwuwu_domain::{PeakWindow, Slot, SpawnPolicy, Status, Task, TaskFields};
 
 pub(super) fn board_plan() -> BoardPlan {
     BoardPlan {
@@ -236,20 +236,6 @@ pub(super) fn usecase_with_sessions(
     (u, board, sessions, prs)
 }
 
-/// Часы внутри пик-окна (06:00–10:00 UTC, будни) — UC-05 тесты.
-pub(super) struct PeakClock;
-impl Clock for PeakClock {
-    fn utc_minute(&self) -> UtcMinute {
-        UtcMinute {
-            minute_of_day: 400,
-            weekday: 3,
-        }
-    }
-    fn now_ms(&self) -> u64 {
-        2000
-    }
-}
-
 pub(super) fn task(n: u64, status: Status) -> Task {
     Task::new(n, format!("t{n}"), status)
 }
@@ -319,4 +305,24 @@ pub(super) fn routed_plan(mode: Mode) -> TickPlan {
             env_root: "/tmp/env".into(),
         }],
     }
+}
+/// Задача In Progress с живой дев-сессией (wake-сценарии #1204).
+pub(super) fn dev_task(n: u64, session: &str) -> Task {
+    let mut t = task(n, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(Slot::Dev, uwuwu_domain::SessionRef::parse(session).unwrap());
+    t.apply_fields(f);
+    t
+}
+
+/// Задача Plan review с живой сессией план-ревьюера (окно вердикта #1533).
+pub(super) fn plan_review_task(n: u64, session: &str) -> Task {
+    let mut t = task(n, Status::ReviewPlan);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::PlanReview,
+        uwuwu_domain::SessionRef::parse(session).unwrap(),
+    );
+    t.apply_fields(f);
+    t
 }

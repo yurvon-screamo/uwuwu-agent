@@ -1,6 +1,6 @@
 //! Харнесы тика: доски, сессии, часы и пробы общих сценариев (#1864).
 
-use crate::error::{UsecaseError, UsecaseResult};
+use crate::error::UsecaseResult;
 use crate::pipeline::tick::TickUseCase;
 use crate::ports::{
     AgentSessionGateway, Clock, CommentRef, PrState, QuotaProbe, TaskBoardRepo, TickStateStore,
@@ -13,27 +13,6 @@ use uwuwu_domain::{BranchName, PrUrl, Slot, Status, Task, TaskFields, UtcMinute}
 
 use super::fixtures::*;
 use super::kit::*;
-
-/// Задача In Progress с живой дев-сессией (wake-сценарии #1204).
-pub(super) fn dev_task(n: u64, session: &str) -> Task {
-    let mut t = task(n, Status::InProgress);
-    let mut f = TaskFields::default();
-    f.set_session(Slot::Dev, uwuwu_domain::SessionRef::parse(session).unwrap());
-    t.apply_fields(f);
-    t
-}
-
-/// Задача Plan review с живой сессией план-ревьюера (окно вердикта #1533).
-pub(super) fn plan_review_task(n: u64, session: &str) -> Task {
-    let mut t = task(n, Status::ReviewPlan);
-    let mut f = TaskFields::default();
-    f.set_session(
-        Slot::PlanReview,
-        uwuwu_domain::SessionRef::parse(session).unwrap(),
-    );
-    t.apply_fields(f);
-    t
-}
 
 /// Гейтвей с N busy-сессиями union-скана — харнес held_cup-пинов
 /// сайдкаров (#1313): dreamer/analyst/analyst_review решают по busy.
@@ -301,48 +280,6 @@ pub(super) fn carrier(t: &mut Task, n: u64, with_pr: bool) {
     t.set_automerge(true);
 }
 
-/// Фейк пробы квоты (#1477): состояние переключается тестом — Exhausted /
-/// Ok / Err (сцена спада окна = самовозобновление); счётчик вызовов
-/// пинит «проба — только на сталл-решении».
-pub(super) struct FakeQuota {
-    pub(super) state: std::sync::Mutex<FakeQuotaState>,
-    pub(super) calls: std::sync::atomic::AtomicUsize,
-}
-#[derive(Clone, Copy)]
-pub(super) enum FakeQuotaState {
-    Exhausted,
-    Ok,
-    Err,
-}
-impl FakeQuota {
-    pub(super) fn new(state: FakeQuotaState) -> Self {
-        Self {
-            state: std::sync::Mutex::new(state),
-            calls: std::sync::atomic::AtomicUsize::new(0),
-        }
-    }
-}
-#[async_trait::async_trait]
-impl QuotaProbe for FakeQuota {
-    async fn probe(&self) -> UsecaseResult<crate::ports::QuotaSnapshot> {
-        self.calls
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        match *self.state.lock().unwrap() {
-            FakeQuotaState::Exhausted => Ok(crate::ports::QuotaSnapshot {
-                exhausted: true,
-                window_pct: Some(100),
-                reset_at_ms: None,
-            }),
-            FakeQuotaState::Ok => Ok(crate::ports::QuotaSnapshot {
-                exhausted: false,
-                window_pct: Some(53),
-                reset_at_ms: None,
-            }),
-            FakeQuotaState::Err => Err(UsecaseError::Session("quota probe (мок)".into())),
-        }
-    }
-}
-
 /// Сталл-сцена с пробой квоты: In Progress-строка с дев-сессией в глубокой
 /// тишине и раундом пингов, заработанным текущим процессом.
 pub(super) fn quota_stall_usecase(
@@ -412,6 +349,8 @@ pub(super) fn quota_stall_fixture(
     let u = quota_stall_usecase(board.clone(), sess, state.clone(), quota);
     (board, state, u)
 }
+
+// —— Гейт незавершённой компакции (#1857) ——
 
 /// Компакция-сталл-сцена: строка в глубокой тишине с раундом пингов,
 /// свежайшая запись журнала сессии — running-компакция (нативный

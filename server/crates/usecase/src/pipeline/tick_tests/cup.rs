@@ -1,10 +1,8 @@
-//! CUP/преемпшн: слоты, держи-паттерны, зрение.executor.
+//! CUP/преемпшн: слоты, держи-паттерны, зрение исполнителя.
 //!
-//! Сцены перенесены из tick_tests.rs без правок (#1864).
 
 use super::*;
 
-/// Порядок гейтов на смерженном коде (#1857 + #1823): маркер компакции
 #[tokio::test]
 async fn cup_holds_spawn_in_live() {
     // #1244: кап держат фактические запуски (busy + состоявшиеся спавны
@@ -1047,5 +1045,45 @@ async fn preempt_serves_spawn_newcomer_while_wakeup_continuation_holds() {
             .iter()
             .any(|s| s == "ses_503"),
         "жертва погашена abort'ом"
+    );
+}
+#[tokio::test]
+async fn cup_preempted_victim_respawns_when_slot_frees() {
+    // Пин resume-пути: слот освободился (прочие активы ушли с исполнителя)
+    // — жертва возобновляется штатным respawn'ом в тот же task-env
+    let v1 = row_with_session(1, "ses_v1", Priority::Low);
+    let v2 = row_with_session(2, "ses_v2", Priority::Low);
+    let mut waiter = task(3, Status::InProgress);
+    waiter.set_priority(Priority::High);
+    let (u, board, sessions, _) = usecase(vec![v1, v2, waiter], PrState::Missing);
+    live_busy(&sessions, "ses_v1");
+    live_busy(&sessions, "ses_v2");
+    let out = u.run(&plan(Mode::Live, 2)).await.unwrap();
+    assert_eq!(out.preempts, 1);
+    // слоты свободны: обе старые сессии вне списка исполнителя (v1 —
+    // гашение, v2 — завершилась между тиками), busy=0
+    sessions
+        .live
+        .lock()
+        .unwrap()
+        .retain(|s| s.id != "ses_v1" && s.id != "ses_v2");
+    {
+        let mut dead = sessions.dead_sessions.lock().unwrap();
+        dead.push("ses_v1".into());
+        dead.push("ses_v2".into());
+    }
+    let out2 = u.run(&plan(Mode::Live, 2)).await.unwrap();
+    assert_eq!(
+        out2.spawns_done, 2,
+        "жертвы возобновились respawn'ом при свободных слотах"
+    );
+    assert!(
+        board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("session#1=")),
+        "ячейка жертвы перезаписана новой сессией"
     );
 }
