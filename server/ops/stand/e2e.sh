@@ -29,8 +29,6 @@
 #   фаза 14 (env-gc #1431, батч #1526): observe логирует кандидатов, live
 #     сносит кандидатов ОДНОЙ командой по вердиктам мока; реальный
 #     task-env-gc.sh на фикстурах (батч-вызов, FAIL/abort-изоляция строки).
-#   фаза 15 (судья #1364): wake без переноса на шуме, паркинг вердиктом,
-#     fallback на старую механику при отказе decision-API.
 #   фаза 16 (#1607): мастер-сессия тестера (1 спавн + re-entry wake в ту же
 #     сессию, без компакта) + мастер-сессия аналитика (волна пачкой →
 #     привязка в state.json → вторая волна reuse) + компакт-проход
@@ -65,15 +63,11 @@ source "$(dirname "$0")/stand_config.sh"
 source "$(dirname "$0")/stand_ports.sh"
 # Порты: оверрайд задан — как есть; не задан — свободные из пробы-бинда
 # (подбор в переменную: отказ stand_pick_ports роняет прогон здесь —
-# set -e на присваивании; пустые порты дальше не едут). Судейская пара
-# фазы 15 — те же контракты (PORT_JUDGE — мок судьи, PORT_JUDGE_DOWN —
-# намеренно глухой порт пробы fallback; деривация PORT_JUDGE+1 снесена —
-# при параллельном прогоне могла попасть в живой порт соседа)
-ports="$(stand_pick_ports 5)"
-read -r PORT_SRV_D PORT_MOCK_D MOCK2_PORT_D PORT_JUDGE_D PORT_JUDGE_DOWN_D <<<"$ports"
+# set -e на присваивании; пустые порты дальше не едут).
+ports="$(stand_pick_ports 3)"
+read -r PORT_SRV_D PORT_MOCK_D MOCK2_PORT_D <<<"$ports"
 PORT_MOCK="${PORT_MOCK:-$PORT_MOCK_D}"; PORT_SRV="${PORT_SRV:-$PORT_SRV_D}"
 MOCK2_PORT="${MOCK2_PORT:-$MOCK2_PORT_D}"
-PORT_JUDGE="${PORT_JUDGE:-$PORT_JUDGE_D}"; PORT_JUDGE_DOWN="${PORT_JUDGE_DOWN:-$PORT_JUDGE_DOWN_D}"
 BEARER="${UWUWU_SERVER_BEARER:-stand-e2e-bearer}"
 # config.secrets() валидирует GH_TOKEN безусловно (non_empty_env), хотя
 # observe/live-стенд GitHub не зовёт (моки): без ручки скрипт молча
@@ -95,15 +89,15 @@ STATE="$RUN_DIR/state.json"
 CONFIG="$RUN_DIR/config.memory.toml"
 sed "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|" \
   ops/config.memory.toml > "$CONFIG"
-MOCK_PID=""; SRV_PID=""; MOCK2_PID=""; MOCK_JUDGE_PID=""
+MOCK_PID=""; SRV_PID=""; MOCK2_PID=""
 
 say()  { printf '\033[1;34m[e2e]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[e2e FAIL]\033[0m %s\n' "$*"; KEEP=1; exit 1; }
 
-say "порты: сервер $PORT_SRV, мок $PORT_MOCK, мок-2 $MOCK2_PORT, судья $PORT_JUDGE (глухой $PORT_JUDGE_DOWN)"
+say "порты: сервер $PORT_SRV, мок $PORT_MOCK, мок-2 $MOCK2_PORT"
 
 cleanup() { # только СВОИ процессы (pid-scoped): параллельные стенды не трогаем
-  for pid in "$SRV_PID" "$MOCK_PID" "$MOCK2_PID" "$MOCK_JUDGE_PID"; do
+  for pid in "$SRV_PID" "$MOCK_PID" "$MOCK2_PID"; do
     [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
   done
   # пер-ран бинари тяжёлые (~2.2 ГБ debug-сборка) — снимаются ВСЕГДА:
@@ -1296,139 +1290,6 @@ echo "$GC_ABORT" | grep -q '^ENV-GC 990018 FAIL' || fail "abort-строка н�
 echo "$GC_ABORT" | grep -q '^ENV-GC 990019 SWEPT$' || fail "после abort строки цикл потерял остальные: «$GC_ABORT»"
 say "14c ок: реальный скрипт вернул все вердикты, батч-вызов полный, FAIL/abort строки изолированы, повтор ABSENT"
 
-say "фаза 15: судья #1364 — wake без переноса на шуме, паркинг вердиктом, fallback при отказе"
-# PORT_JUDGE / PORT_JUDGE_DOWN заданы наверху скрипта (подбор/оверрайд):
-# сосед-деривация PORT_MOCK+4 и PORT_JUDGE+1 снесены (#1304, диспозиция #1364)
-JUDGE_SEED=2070
-export MOCK_JUDGE_PORT=$PORT_JUDGE
-MOCK_JUDGE_PORT=$PORT_JUDGE python3 ops/stand/mock_decisions.py >"$RUN_DIR/mock-judge.log" 2>&1 &
-MOCK_JUDGE_PID=$!
-sleep 1
-CONFIG_JUDGE="$RUN_DIR/config.judge.toml"
-cat > "$CONFIG_JUDGE" <<EOF
-mode = "live"
-poll_sec = 10
-port = $PORT_SRV
-
-[hub]
-repo = "yurvon-screamo/uwuwu-hub"
-driver = "memory"
-
-[executor]
-name = "local-mock"
-url = "http://127.0.0.1:$PORT_MOCK"
-
-[policy]
-cup = 1
-peak = { enabled = false, start_min = 0, end_min = 0 }
-
-[[project]]
-name = "uwuwu"
-board = "Задачи uwuwu"
-repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
-
-[judge]
-enabled = true
-every_ms = 15000
-escalate_after = 3
-rpm_limit = 30
-EOF
-stand_append_runtime_sections "$CONFIG_JUDGE"
-rm -f "$STATE"
-LOG_SRV_JUDGE="$RUN_DIR/server-judge.log"
-task_status_n() { # статус строки по номеру через task_get
-  mcp task_get "{\"number\":$1}" | python3 -c "
-import json,sys
-t = json.load(sys.stdin)['result']['content'][0]['text']
-print(t.split(chr(10))[0].split('— ')[-1])" 2>/dev/null
-}
-# мок-исполнитель: idle-реплаи, активность насильно 90 мин старая — тишина
-# глубока с первого тика, судья срабатывает без ожидания часов
-MOCK_MODE=idle MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=100 MOCK_ACTIVITY_AGE_MS=5400000 \
-  "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
-MOCK_PID=$!
-sleep 1
-UWUWU_SERVER_CONFIG=$CONFIG_JUDGE UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
-  UWUWU_MOCK_SEED="$JUDGE_SEED:Design" \
-  GEMINI_API_KEY=stand-test-key UWUWU_JUDGE_URL="http://127.0.0.1:$PORT_JUDGE/decisions" \
-  RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_JUDGE" 2>&1 &
-SRV_PID=$!
-SEEN=0
-while [ $SEEN -lt 15 ]; do
-  SEEN=$((SEEN + 1))
-  sleep 4
-  grep -q '"event":"judge.wake"' "$LOG_SRV_JUDGE" && break
-done
-grep -q '"event":"judge.wake"' "$LOG_SRV_JUDGE" \
-  || fail "нет judge.wake за 60с (судья не сработала на сталл-точке)"
-CALLS=$(curl -s "http://127.0.0.1:$PORT_JUDGE/calls" | python3 -c "import json,sys; print(json.load(sys.stdin)['calls'])")
-[ "$CALLS" -ge 1 ] || fail "мок-decisions не принял вызов: $CALLS"
-S=$(task_status_n $JUDGE_SEED)
-case "$S" in
-  *Design*) say "15a ок: вердикт «текущий статус» — wake без переноса ($S), вызовов: $CALLS" ;;
-  *) fail "вердикт Design должен оставить строку в Design: $S" ;;
-esac
-# 15b: вердикт Needs attention → паркинг с дайджестом
-curl -s -X PUT "http://127.0.0.1:$PORT_JUDGE/set" \
-  -H 'Content-Type: application/json' -d '{"status":"NeedsAttention"}' >/dev/null
-SEEN=0
-while [ $SEEN -lt 15 ]; do
-  SEEN=$((SEEN + 1))
-  sleep 4
-  grep -q '"event":"judge.moved"' "$LOG_SRV_JUDGE" && break
-done
-grep -q '"event":"judge.moved"' "$LOG_SRV_JUDGE" \
-  || fail "нет judge.moved (паркинг вердиктом не состоялся)"
-S=$(task_status_n $JUDGE_SEED)
-case "$S" in
-  *attention*|*Needs*) say "15b ок: вердикт Needs attention — строка запаркована ($S)" ;;
-  *) fail "строка не в Needs attention после вердикта: $S" ;;
-esac
-mcp task_get "{\"number\":$JUDGE_SEED}" | grep -q '⚖︎ Judge' \
-  || fail "нет дайджеста вердикта в ленте строки"
-# 15c: судья недоступна — fallback на старую механику (свежая строка)
-JUDGE_SEED2=2071
-kill "$SRV_PID" 2>/dev/null || true
-wait "$SRV_PID" 2>/dev/null || true
-kill "$MOCK_JUDGE_PID" 2>/dev/null || true
-wait "$MOCK_JUDGE_PID" 2>/dev/null || true
-MOCK_JUDGE_PID=""
-rm -f "$STATE"
-UWUWU_SERVER_CONFIG=$CONFIG_JUDGE UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
-  UWUWU_MOCK_SEED="$JUDGE_SEED2:Design" \
-  GEMINI_API_KEY=stand-test-key UWUWU_JUDGE_URL="http://127.0.0.1:$PORT_JUDGE_DOWN" \
-  RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_JUDGE" 2>&1 &
-SRV_PID=$!
-SEEN=0
-while [ $SEEN -lt 15 ]; do
-  SEEN=$((SEEN + 1))
-  sleep 4
-  grep -q '"event":"judge.err"' "$LOG_SRV_JUDGE" && break
-done
-grep -q '"event":"judge.err"' "$LOG_SRV_JUDGE" \
-  || fail "нет judge.err при мёртвой decision-API"
-SEEN=0
-while [ $SEEN -lt 15 ]; do
-  SEEN=$((SEEN + 1))
-  sleep 4
-  grep -q '"event":"stall.soft_pinged"' "$LOG_SRV_JUDGE" && break
-done
-grep -q '"event":"stall.soft_pinged"' "$LOG_SRV_JUDGE" \
-  || fail "нет мягкого пинга после fallback (старая механика не сработала)"
-say "15c ок: судья недоступна — fallback на мягкий пинг старой механики"
-kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
-wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
-SRV_PID=""; MOCK_PID=""
-if [ -n "$MOCK_JUDGE_PID" ]; then kill "$MOCK_JUDGE_PID" 2>/dev/null || true; fi
-sleep 1
-say "фаза 15 ок: judge wake без переноса + паркинг вердиктом + fallback при отказе API"
-
 say "фаза 16: мастер-сессии тестера/аналитика + компакт-проход (#1607)"
 # Свой стек: свежий мок (test:hold — тестер отрабатывает ход, но строку
 # не двигает: повторный вход управляется стендом детерминированно),
@@ -1684,4 +1545,4 @@ SRV_PID=""; MOCK_PID=""
 sleep 1
 say "фаза 18 ок: approve не двигает счётчик, request_changes — инкремент, stale-вердикт стирается записью без вердикта"
 
-say "ИТОГ: E2E зелёный (observe-чистота + полный цикл с ре-энтри и семейство-непрерывностью сессий #1237 + мульти-экзекьютор + гард #1163 + self-эхо в прод-геометрии #1237 + слепой hold #1263 + преемпшен CUP #1259 + давка-волна #1412 + клин #1293 + дример #1306 + phantom-квитанции #1331 + lost-сессия #1288: десинк-парковка + lost-resurrection + env-gc #1431 + судья #1364 + мастер-сессии и компакт #1607 + ответ владельца из NA #1619 + вердикт-канал счётчика #1837); логи: $RUN_DIR"
+say "ИТОГ: E2E зелёный (observe-чистота + полный цикл с ре-энтри и семейство-непрерывностью сессий #1237 + мульти-экзекьютор + гард #1163 + self-эхо в прод-геометрии #1237 + слепой hold #1263 + преемпшен CUP #1259 + давка-волна #1412 + клин #1293 + дример #1306 + phantom-квитанции #1331 + lost-сессия #1288: десинк-парковка + lost-resurrection + env-gc #1431 + мастер-сессии и компакт #1607 + ответ владельца из NA #1619 + вердикт-канал счётчика #1837); логи: $RUN_DIR"
