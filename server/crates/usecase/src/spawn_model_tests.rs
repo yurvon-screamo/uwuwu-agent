@@ -39,6 +39,13 @@ fn stage_model_resolution_is_single_and_shifted() {
                 expected,
                 "{slot:?}/{complexity:?}"
             );
+            // alias и model лога считаются из одного уровня карты (#1923
+            // ревью раунда 3): alias_for_stage указывает на ту же модель.
+            let alias = models.alias_for_stage(slot, complexity);
+            assert_eq!(
+                models.for_stage(slot, complexity),
+                *models.model_for_alias(alias)
+            );
         }
     }
 }

@@ -144,17 +144,7 @@ impl TickUseCase {
         // двойную доставку в новую сессию).
         self.state
             .clear_round_reentry_pending(&board.board, task.number());
-        let alias = Agent::of_slot(slot)
-            .map(|agent| {
-                self.models
-                    .alias_for_key_shifted(naming::agent_name(agent), complexity)
-                    .as_str()
-            })
-            .unwrap_or_else(|| {
-                self.models
-                    .alias_for_key_shifted("default", complexity)
-                    .as_str()
-            });
+        let alias = self.models.alias_for_stage(slot, complexity).as_str();
         tracing::info!(event = "spawn.done", number = task.number(), slot = ?slot,
             session = %work, env = %env_repo,
             complexity = crate::naming::complexity_name(complexity),
@@ -324,17 +314,7 @@ impl TickUseCase {
                         number = task.number(),
                         complexity = crate::naming::complexity_name(complexity),
                         shift = complexity.tier_delta(),
-                        alias = Agent::of_slot(slot)
-                            .map(|agent| {
-                                self.models
-                                    .alias_for_key_shifted(naming::agent_name(agent), complexity)
-                                    .as_str()
-                            })
-                            .unwrap_or_else(|| {
-                                self.models
-                                    .alias_for_key_shifted("default", complexity)
-                                    .as_str()
-                            }),
+                        alias = self.models.alias_for_stage(slot, complexity).as_str(),
                         model = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
                         "Wakeup deferred: peak window"
                     );
@@ -437,17 +417,7 @@ impl TickUseCase {
                         number = task.number(),
                         complexity = crate::naming::complexity_name(complexity),
                         shift = complexity.tier_delta(),
-                        alias = Agent::of_slot(slot)
-                            .map(|agent| {
-                                self.models
-                                    .alias_for_key_shifted(naming::agent_name(agent), complexity)
-                                    .as_str()
-                            })
-                            .unwrap_or_else(|| {
-                                self.models
-                                    .alias_for_key_shifted("default", complexity)
-                                    .as_str()
-                            }),
+                        alias = self.models.alias_for_stage(slot, complexity).as_str(),
                         model = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
                         "Respawn held: пик-окно/CUP"
                     );
@@ -871,17 +841,7 @@ impl TickUseCase {
                 number = task.number(),
                 complexity = crate::naming::complexity_name(complexity),
                 shift = complexity.tier_delta(),
-                alias = Agent::of_slot(slot)
-                    .map(|agent| {
-                        self.models
-                            .alias_for_key_shifted(naming::agent_name(agent), complexity)
-                            .as_str()
-                    })
-                    .unwrap_or_else(|| {
-                        self.models
-                            .alias_for_key_shifted("default", complexity)
-                            .as_str()
-                    }),
+                alias = self.models.alias_for_stage(slot, complexity).as_str(),
                 model = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
                 "Respawn потерянной сессии held: пик/CUP"
             );

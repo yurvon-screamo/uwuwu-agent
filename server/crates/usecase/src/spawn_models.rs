@@ -155,6 +155,16 @@ impl SpawnModels {
             .unwrap_or_else(|| self.for_default())
     }
 
+    /// Уровень алиаса той же модели этапа — для поля `alias` логов.
+    /// Рядом с `for_stage`, чтобы `alias` и `model` в одной записи лога
+    /// всегда считались по одному правилу слот → агент → ключ карты
+    /// (#1923 ревью раунда 3).
+    pub fn alias_for_stage(&self, slot: Slot, complexity: Complexity) -> ModelAlias {
+        Agent::of_slot(slot)
+            .map(|agent| self.alias_for_key_shifted(naming::agent_name(agent), complexity))
+            .unwrap_or_else(|| self.alias_for_key_shifted("default", complexity))
+    }
+
     /// Модель агента конвейера (по имени из naming::agent_name).
     pub fn for_agent(&self, agent: Agent) -> SpawnModel {
         self.get(naming::agent_name(agent))
