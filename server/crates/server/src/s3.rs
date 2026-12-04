@@ -416,8 +416,10 @@ mod tests {
             assert_eq!(ctype, "image/png", "content-type дошёл до носителя");
         }
 
-        // Новый серверный путь чтения (#1915): тот же TigrisBlobStore,
-        // настоящий reqwest-транспорт, подпись SigV4 проверена фейком S3.
+        // Новый серверный путь чтения (#1915): тот же TigrisBlobStore и
+        // настоящий reqwest-транспорт. Фейк S3 требует наличия query
+        // `X-Amz-Signature`, но НЕ проверяет криптографию подписи — здесь
+        // проверяется проводка и разбор ответа, не корректность SigV4.
         let read = store.get(&key).await.expect("get через SigV4-транспорт");
         assert_eq!(
             read.as_slice(),

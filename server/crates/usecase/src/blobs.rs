@@ -172,8 +172,8 @@ impl BlobUseCase {
         })?;
         if text.trim().is_empty() {
             return Err(UsecaseError::Blob(format!(
-                "text blob {} is empty or whitespace-only — refusing: an empty blob must not \
-                 clear a task body (to clear deliberately use task_body with body: \"\")",
+                "text blob {} is empty or whitespace-only — refusing to publish empty \
+                 content: an empty blob must not count as an explicit clear",
                 key.as_str()
             )));
         }

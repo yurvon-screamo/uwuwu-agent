@@ -23,7 +23,10 @@ fn blob_get_budgets_are_pinned() {
 /// бюджета — на регрессии «клиент без timeout()» сработает первым.
 #[tokio::test(start_paused = true)]
 async fn hung_endpoint_times_out_at_blob_get_budget() {
-    let listener = std::net::TcpListener::bind("[::1]:0").expect("bind");
+    // Клиент ходит на `localhost` (virtual-host bucket.localhost): слушаем
+    // dual-stack, иначе на резолвере с localhost → только 127.0.0.1
+    // соединение будет отвергнуто до таймаута и пин ложно краснеет.
+    let listener = std::net::TcpListener::bind("[::]:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     std::thread::spawn(move || {
         let Ok((_held, _)) = listener.accept() else {
