@@ -4324,7 +4324,10 @@ async fn blob_put_null_data_base64_reserves_over_wire_and_wrong_type_refuses() {
         .unwrap_or_default();
     assert!(receipt.starts_with("key: blobs/uwuwu/1537/"), "{receipt}");
     assert!(receipt.contains("PUT URL (TTL 300 s"), "{receipt}");
-    assert!(receipt.contains("URL (TTL 604800 s): memory://"), "{receipt}");
+    assert!(
+        receipt.contains("URL (TTL 604800 s): memory://"),
+        "{receipt}"
+    );
 
     let (_, wrong) = call_tool_wire(
         &mcp,
