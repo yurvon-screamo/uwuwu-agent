@@ -3,7 +3,7 @@
 use super::*;
 
 /// Полоса отказов пробы достигает порога деградации (#1281): пять слепых
-/// строк — probe_failed на уровне PROBE_DEGRADE_MIN_ROWS, run() сигнализирует
+/// строк — probe_failed на уровне crate::runtime_values::probe_degrade_min_rows(), run() сигнализирует
 /// деградацию одним громким событием stall.probe_degraded; эскалаций и
 /// пингов по недостоверным вердиктам нет.
 #[tokio::test]
@@ -57,13 +57,14 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
-        out.probe_failed, PROBE_DEGRADE_MIN_ROWS,
+        out.probe_failed,
+        crate::runtime_values::probe_degrade_min_rows(),
         "полоса отказов = порогу деградации: громкое событие stall.probe_degraded"
     );
     assert_eq!(out.stall_flagged, 0, "эскалаций по слепым пробам нет");

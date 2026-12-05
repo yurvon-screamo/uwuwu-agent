@@ -95,7 +95,7 @@ impl TaskView {
             .comments
             .into_iter()
             .rev()
-            .take(crate::runtime_cfg::api::card_comments())
+            .take(crate::runtime_values::card_comments())
             .rev()
             .collect();
         Ok(CardView {
@@ -218,7 +218,7 @@ pub struct PersonView {
 /// Слаг персоны — `[api] person_slug` (uwuwu#1726). Именованный доступ,
 /// чтобы не держать копию значения в коде.
 fn person_slug() -> String {
-    crate::runtime_cfg::api::person_slug()
+    crate::runtime_values::person_slug()
 }
 
 impl PersonView {

@@ -16,13 +16,6 @@ fn field<'a>(fm: &'a std::collections::BTreeMap<String, String>, key: &str) -> O
         .filter(|v| !v.is_empty())
 }
 
-/// Парс док-спеки с канон-картой алиасов: точка входа для вызывающих без
-/// серверного конфига. Прод-супервизор использует
-/// [`parse_bot_doc_with_aliases`] — карту из `[executor.model_aliases]`.
-pub fn parse_bot_doc(slug: &str, md: &str) -> Result<BotSpec, String> {
-    parse_bot_doc_with_aliases(slug, md, &ModelAliases::canonical())
-}
-
 /// Парс док-спеки; Err — человекочитаемая причина (супервизор логирует
 /// warn раз на тик — bot.spec_invalid). Алиас `model` резолвится через
 /// переданную карту; legacy raw-id разбирается как раньше.
@@ -99,6 +92,11 @@ fn parse_raw_model(raw: &str) -> Result<BotModel, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Тестовый вход с явным фикстуром алиасов (uwuwu#1798).
+    fn parse_bot_doc(slug: &str, md: &str) -> Result<BotSpec, String> {
+        parse_bot_doc_with_aliases(slug, md, &ModelAliases::test_aliases())
+    }
 
     const DOC: &str = "---\ntitle: Помощник\nmodel: opencode-go/hy4-flash-free#low\n\
 token_env: UWUWU_BOT_TOKEN_HELPER\nowner: @yurvon\nworkspace: /home/yurvon/uwuwu-agent\n\

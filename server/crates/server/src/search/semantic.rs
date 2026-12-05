@@ -10,15 +10,15 @@ use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
 /// Модель с явным тегом: голого `embeddinggemma-2` в хранилище нет.
 pub fn embed_model() -> String {
-    uwuwu_usecase::runtime_cfg::search::model()
+    uwuwu_usecase::runtime_values::model()
 }
 /// Нативная размерность модели — из `[search] embed_dims` config.toml.
 pub fn search_dims() -> usize {
-    uwuwu_usecase::runtime_cfg::search::dims()
+    uwuwu_usecase::runtime_values::dims()
 }
 /// Текстов в одном /api/embed-вызове — из `[search] embed_batch`.
 pub fn embed_batch() -> usize {
-    uwuwu_usecase::runtime_cfg::search::batch()
+    uwuwu_usecase::runtime_values::batch()
 }
 const SERVICE: &str = "ollama-embeddings";
 
@@ -35,9 +35,9 @@ pub struct ClientTimeouts {
 impl Default for ClientTimeouts {
     fn default() -> Self {
         Self {
-            connect: Duration::from_secs(uwuwu_usecase::runtime_cfg::search::connect_secs()),
-            query_total: Duration::from_secs(uwuwu_usecase::runtime_cfg::search::query_total_secs()),
-            batch_total: Duration::from_secs(uwuwu_usecase::runtime_cfg::search::batch_total_secs()),
+            connect: Duration::from_secs(uwuwu_usecase::runtime_values::connect_secs()),
+            query_total: Duration::from_secs(uwuwu_usecase::runtime_values::query_total_secs()),
+            batch_total: Duration::from_secs(uwuwu_usecase::runtime_values::batch_total_secs()),
         }
     }
 }
@@ -217,19 +217,19 @@ mod tests {
         for (name, secs) in [
             (
                 "connect_secs",
-                uwuwu_usecase::runtime_cfg::search::connect_secs(),
+                uwuwu_usecase::runtime_values::connect_secs(),
             ),
             (
                 "query_total_secs",
-                uwuwu_usecase::runtime_cfg::search::query_total_secs(),
+                uwuwu_usecase::runtime_values::query_total_secs(),
             ),
             (
                 "batch_total_secs",
-                uwuwu_usecase::runtime_cfg::search::batch_total_secs(),
+                uwuwu_usecase::runtime_values::batch_total_secs(),
             ),
         ] {
             assert!(
-                (1..uwuwu_usecase::runtime_cfg::poll_sec()).contains(&secs),
+                (1..uwuwu_usecase::runtime_values::poll_sec()).contains(&secs),
                 "[search] {name} = {secs} вне коридора секунд 1..poll_sec (#1831)"
             );
         }

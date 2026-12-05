@@ -8,7 +8,7 @@
 use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
 use crate::pipeline::analyst_review::AnalystReviewUseCase;
 use crate::pipeline::dreamer::DreamerUseCase;
-use crate::pipeline::tick::{BoardPlan, Mode, TickOutcome, TickUseCase, PROBE_DEGRADE_MIN_ROWS};
+use crate::pipeline::tick::{BoardPlan, Mode, TickOutcome, TickUseCase};
 use crate::ports::{
     AgentSessionGateway, Clock, CommentRef, DreamerMark, PrState, TaskBoardRepo, TickStateStore,
 };

@@ -308,6 +308,7 @@ impl AnalystReviewUseCase {
             policy,
             cup: self.cup,
             peak: None,
+            peak_provider: self.models.peak_provider(),
         }
         .run()
         .await;

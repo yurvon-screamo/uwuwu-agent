@@ -1,6 +1,6 @@
 //! Действие сталл-раунда: мягкий пинг/автопинг, эскалация владельцу.
 
-use super::stall_gates::{StallAct, STALL_MAX_PINGS};
+use super::stall_gates::StallAct;
 use super::tick::{BoardPlan, CupGate, TickUseCase};
 use crate::error::UsecaseResult;
 use crate::naming;
@@ -25,7 +25,7 @@ impl TickUseCase {
         now: u64,
         cup: CupGate,
     ) -> UsecaseResult<StallAct> {
-        if count < STALL_MAX_PINGS {
+        if count < crate::runtime_values::stall_max_pings() {
             return self
                 .stall_ping_round(board, task, slot, session, soft, silence, now, cup)
                 .await;

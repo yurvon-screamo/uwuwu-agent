@@ -144,7 +144,7 @@ fn build_sessions(
     let spawn_cap: usize = std::env::var("UWUWU_SPAWNS_MAX_PER_HOUR")
         .ok()
         .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(uwuwu_usecase::runtime_cfg::pipeline::spawns_max_per_hour());
+        .unwrap_or(uwuwu_usecase::runtime_values::spawns_max_per_hour());
     let shared_budget = Arc::new(std::sync::Mutex::new(uwuwu_domain::SpawnBudget::new(
         spawn_cap,
     )));
@@ -215,14 +215,21 @@ fn build_sessions(
 /// Частично заданы — тулы дают громкий отказ с перечнем недостающих
 /// (ADR-010); кривые значения — громкая ошибка старта через Result
 /// (конвенция бута main → BootError, без panic в бут-пути).
-fn build_blob_usecase() -> Result<Arc<uwuwu_usecase::BlobUseCase>, String> {
+fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobUseCase>, String> {
     let missing: Vec<String> = s3::S3_ENV_NAMES
         .iter()
         .filter(|name| config::non_empty_env(name).is_none())
         .map(|name| (*name).to_string())
         .collect();
     if !missing.is_empty() {
-        return Ok(Arc::new(uwuwu_usecase::BlobUseCase::missing(missing)));
+        return Ok(Arc::new(uwuwu_usecase::BlobUseCase::missing(
+            missing,
+            uwuwu_usecase::BlobLimits {
+                max_bytes: blob.max_bytes,
+                presign_ttl_secs: blob.presign_ttl_secs,
+                presign_put_ttl_secs: blob.presign_put_ttl_secs,
+            },
+        )));
     }
     let config = s3::TigrisConfig {
         // Все пять проверены выше — env не меняется в рантайме.
@@ -231,9 +238,20 @@ fn build_blob_usecase() -> Result<Arc<uwuwu_usecase::BlobUseCase>, String> {
         bucket: config::non_empty_env("UWUWU_S3_BUCKET").unwrap_or_default(),
         access_key: config::non_empty_env("UWUWU_S3_ACCESS_KEY").unwrap_or_default(),
         secret: config::non_empty_env("UWUWU_S3_SECRET").unwrap_or_default(),
+        max_bytes: blob.max_bytes,
+        presign_ttl_secs: blob.presign_ttl_secs,
+        presign_put_ttl_secs: blob.presign_put_ttl_secs,
+        put_sign_ttl_secs: blob.put_sign_ttl_secs,
     };
     let store = s3::TigrisBlobStore::new(config)?;
-    Ok(Arc::new(uwuwu_usecase::BlobUseCase::ready(Arc::new(store))))
+    Ok(Arc::new(uwuwu_usecase::BlobUseCase::ready(
+        Arc::new(store),
+        uwuwu_usecase::BlobLimits {
+            max_bytes: blob.max_bytes,
+            presign_ttl_secs: blob.presign_ttl_secs,
+            presign_put_ttl_secs: blob.presign_put_ttl_secs,
+        },
+    )))
 }
 
 async fn run(
@@ -297,8 +315,9 @@ async fn run(
     // Два слоя карты моделей (#1684): алиасы несут raw, агенты ссылаются
     // на алиас. Ошибка любого слоя — отказ старта, не тихий фоллбэк.
     let spawn_models = Arc::new(uwuwu_usecase::SpawnModels::from_config(
-        cfg.executor.model_aliases.as_ref(),
-        cfg.executor.models.as_ref(),
+        &cfg.executor.model_aliases,
+        &cfg.executor.models,
+        &cfg.pipeline.peak_provider,
     )?);
     // Проба квоты подписки провайдера (#1477): opt-in владельца ([quota]).
     // Секция без ключа-env — громкий старт-отказ (прецедент [notify]:
@@ -417,7 +436,7 @@ async fn run(
     });
 
     // Blob-канал (#1292): сборка из env — см. build_blob_usecase.
-    let blobs_usecase = build_blob_usecase()?;
+    let blobs_usecase = build_blob_usecase(&cfg.blob)?;
 
     let tool_hub = Arc::new(api::ToolHub {
         blobs: blobs_usecase,
@@ -676,18 +695,19 @@ async fn run(
         // через raw-гейтвей дефолтного исполнителя (вне спавн-бюджета/CUP;
         // маршрутизация ботов по executor — вне скоупа #1203)
         let bot_sessions: Arc<dyn uwuwu_usecase::AgentSessionGateway> = raw_default.clone();
-        let mut bot_supervisor = bots::BotSupervisor::new(
-            wiki.clone(),
-            bot_sessions,
-            state.clone(),
-            asset_store.clone(),
-            state.clone() as Arc<dyn uwuwu_usecase::TickStateStore>,
-            clock.clone(),
-            Arc::new(|token| {
+        let mut bot_supervisor = bots::BotSupervisor::new(bots::supervisor::BotSupervisorDeps {
+            wiki: wiki.clone(),
+            sessions: bot_sessions,
+            state: state.clone(),
+            assets: asset_store.clone(),
+            tick_state: state.clone() as Arc<dyn uwuwu_usecase::TickStateStore>,
+            clock: clock.clone(),
+            make_tg: Arc::new(|token| {
                 Arc::new(tg::TelegramClient::new(token.to_string()))
                     as Arc<dyn uwuwu_usecase::bots::TelegramGateway>
             }),
-        );
+            model_aliases: spawn_models.aliases().clone(),
+        });
         // Политика построена выше (общая для ботов и аналитики, #1607).
         bot_supervisor.compact = compact_policy;
         // Алиасы fm ботов — та же карта [executor.model_aliases], что и у
@@ -750,6 +770,8 @@ async fn run(
                                     now_ms,
                                     age_days: cfg.sweep_days,
                                     observe: is_observe,
+                                    batch_cap: cfg.pipeline.sweep_batch_cap,
+                                    budget_floor: cfg.pipeline.budget_floor,
                                 },
                             )
                             .await?;
@@ -774,6 +796,7 @@ async fn run(
             hours: cfg.env_gc_hours,
             observe: gc_observe,
             poll_sec: cfg.poll_sec,
+            pipeline: cfg.pipeline.clone(),
         }));
         tracing::info!(
             event = "env.gc.enabled",
@@ -813,7 +836,7 @@ async fn run(
                     match b.sync_index(search::semantic_sync_budget()).await {
                         Ok(_) => Ok(()),
                         Err(e) => {
-                            let until = now + uwuwu_usecase::runtime_cfg::search::backoff_ms();
+                            let until = now + uwuwu_usecase::runtime_values::backoff_ms();
                             *backoff.lock().expect("backoff lock") = until;
                             tracing::warn!(event = "semantic.backoff",
                                 until_ms = until, error = %e,
@@ -862,6 +885,7 @@ struct EnvGcLoopArgs {
     hours: u32,
     observe: bool,
     poll_sec: u64,
+    pipeline: config::PipelineCfg,
 }
 
 /// env-gc (#1431): периодический снос env терминальных строк по доскам
@@ -876,6 +900,7 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
         hours,
         observe,
         poll_sec,
+        pipeline,
     } = args;
     let gone = uwuwu_usecase::env_gc::EnvGcGone::default();
     loop {
@@ -896,6 +921,10 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
                 now_ms: clock.now_ms(),
                 age_hours: hours,
                 observe,
+                batch_cap: pipeline.env_gc_batch_cap,
+                deadline_ms: pipeline.env_gc_verdict_deadline_ms,
+                delete_attempts: pipeline.env_gc_bootstrap_delete_attempts,
+                script: pipeline.task_env_gc_script.clone(),
             };
             let sessions = usecase.sessions.project(&b.project);
             let ctx = uwuwu_usecase::env_gc::EnvGcCtx {
@@ -990,7 +1019,7 @@ async fn serve(port: u16, app: axum::Router) {
 
 /// Сателлит тика: имя + замыкание-проход (мягкая изоляция отказов).
 fn sidecar_timeout() -> Duration {
-    Duration::from_millis(uwuwu_usecase::runtime_cfg::pipeline::sidecar_timeout_ms())
+    Duration::from_millis(uwuwu_usecase::runtime_values::sidecar_timeout_ms())
 }
 
 struct Sidecar {

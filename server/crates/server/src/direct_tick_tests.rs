@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 use uwuwu_domain::{PeakWindow, Slot, SpawnPolicy, Status, UtcMinute};
 use uwuwu_usecase::{
-    BoardPlan, Clock, Mode, PrGateway, PrProbe, PrState, SessionRouter, SpawnModels, TaskBoardRepo,
-    TickPlan, TickUseCase, UsecaseResult,
+    BoardPlan, Clock, Mode, PrGateway, PrProbe, PrState, SessionRouter, TaskBoardRepo, TickPlan,
+    TickUseCase, UsecaseResult,
 };
 
-use crate::api::test_support::{StubSessions, StubState};
+use crate::api::test_support::{models_fixture, StubSessions, StubState};
 use crate::mockhub::MemoryHub;
 
 struct FixedClock;
@@ -76,7 +76,7 @@ fn usecase(board: Arc<MemoryHub>) -> TickUseCase {
         prs: Arc::new(StubPrs),
         clock: Arc::new(FixedClock),
         state: Arc::new(StubState),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         boot_ms: 0,
         quota: None,
     }

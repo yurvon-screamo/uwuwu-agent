@@ -107,6 +107,16 @@ checkout = "/home/yurvon/uwuwu-agent"
 env_root = "/home/yurvon/agents-env"
 EOF
 stand_append_runtime_sections "$CONFIG"
+# uwuwu#1798: развязка от живых карт моделей и провайдера пика. Секции
+# дописаны полностью (частичная [pipeline] сервер не принял бы: у PipelineCfg
+# нет serde-дефолтов) — подменяем только значения, от которых зависит фаза 1.
+# medium-кандидат (developer → flash) обязан быть целевого провайдера,
+# иначе peak_applies его не держит и стенд зелёный по чужой причине.
+PEAK_PROVIDER_STAND="zai-coding-plan"
+FLASH_MODEL_STAND="$PEAK_PROVIDER_STAND/glm-peak-stand#high"
+sed -i "s/^peak_provider = .*/peak_provider = \"$PEAK_PROVIDER_STAND\"/" "$CONFIG"
+sed -i "s|^flash = .*|flash = \"$FLASH_MODEL_STAND\"|" "$CONFIG"
+sed -i "s/^developer = .*/developer = \"flash\"/" "$CONFIG"
 # Конец окна: peak off (V3/V4 — гейт оценивается временем тика после рестарта)
 sed 's/peak = { enabled = true.*}/peak = { enabled = false, start_min = 0, end_min = 0 }/' \
   "$CONFIG" > "$CONFIG_OFF"

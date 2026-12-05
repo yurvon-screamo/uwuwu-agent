@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use super::{EnvGcGone, EnvGcOutcome, TASK_ENV_GC_SCRIPT};
+use super::{EnvGcGone, EnvGcOutcome};
 use crate::router::Gateway;
 use uwuwu_domain::{sighting_is_live, SessionSighting, Task};
 
@@ -198,6 +198,9 @@ pub(super) struct VerdictCtx<'a> {
     pub targets: &'a [&'a Task],
     pub gone: &'a EnvGcGone,
     pub out: &'a mut EnvGcOutcome,
+    /// Бюджет POST и путь скрипта — из `[pipeline]` (uwuwu#1798).
+    pub deadline_ms: u64,
+    pub script: &'a str,
 }
 
 pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
@@ -207,14 +210,10 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
     let targets = ctx.targets;
     let gone = ctx.gone;
     let out = &mut *ctx.out;
-    let command = batch_command(targets);
+    let command = batch_command(ctx.script, targets);
     let started = Instant::now();
     let output = match sessions
-        .run_shell(
-            bootstrap,
-            &command,
-            crate::pipeline::env_gc::env_gc_verdict_deadline_ms(),
-        )
+        .run_shell(bootstrap, &command, ctx.deadline_ms)
         .await
     {
         Ok(output) => {
@@ -231,7 +230,7 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
                 event = "env.gc_fail",
                 board = board_name,
                 elapsed_ms = started.elapsed().as_millis() as u64,
-                budget_ms = crate::pipeline::env_gc::env_gc_verdict_deadline_ms(),
+                budget_ms = ctx.deadline_ms,
                 batch = targets.len(),
                 error = %e,
                 "Скрипт сноса не исполнен — батч переедет следующим проходом"
@@ -324,7 +323,7 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
 /// Путь абсолютный $HOME-формой — как был в шаблоне slash-команды:
 /// носитель скрипта не зависит от доски, cwd нужен только
 /// ownership-гарду worktree.
-fn batch_command(targets: &[&Task]) -> String {
+fn batch_command(script: &str, targets: &[&Task]) -> String {
     let rows: Vec<String> = targets.iter().map(|t| t.number().to_string()).collect();
-    format!("{} sweep {}", TASK_ENV_GC_SCRIPT, rows.join(" "))
+    format!("{script} sweep {}", rows.join(" "))
 }

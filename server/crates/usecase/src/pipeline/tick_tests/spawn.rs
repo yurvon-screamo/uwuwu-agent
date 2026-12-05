@@ -95,7 +95,7 @@ async fn dev_spawn_pins_the_developer_agent() {
         uwuwu_domain::SpawnModel::parse("p/dev").unwrap(),
         uwuwu_domain::SpawnModel::parse(&smart_raw()).unwrap(),
     );
-    let mut assignments = crate::spawn_models::canonical_assignments();
+    let mut assignments = crate::spawn_models::test_assignments();
     assignments.insert(
         "default".to_string(),
         crate::model_aliases::ModelAlias::Flash,
@@ -116,7 +116,11 @@ async fn dev_spawn_pins_the_developer_agent() {
         }),
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::new(aliases, assignments)),
+        models: Arc::new(crate::spawn_models::SpawnModels::new(
+            aliases,
+            assignments,
+            "zai-coding-plan".to_string(),
+        )),
         boot_ms: 0,
         quota: None,
     };
@@ -338,7 +342,7 @@ async fn actualize_session_model_honors_gateway_no_change() {
         Arc::new(FixedClock),
         fake,
     );
-    let model = crate::spawn_models::SpawnModels::canonical()
+    let model = crate::spawn_models::models_fixture()
         .for_stage(Slot::Dev, task(1, Status::InProgress).complexity());
     let changed = u
         .actualize_session_model(&board_plan(), 1, "ses_dev", &model)
@@ -653,7 +657,7 @@ async fn dreamer_title_carries_marker() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: Arc::new(MemState(Mutex::default())),
         clock: Arc::new(FarClock(AtomicU64::new(2_000_000))), // > idle-порога 30 мин
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         checkout: "/tmp/checkout".into(),
         cup: 7,
     };

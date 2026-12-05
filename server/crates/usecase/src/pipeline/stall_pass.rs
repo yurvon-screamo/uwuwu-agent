@@ -1,17 +1,14 @@
 //! Сталл-проход строки: цепочка гейтов от reentry-маркера до действия.
 //! tick.rs остаётся оркестратором.
 
-use super::stall_gates::{
-    StallAct, STALL_JOB_HORIZON_MS, STALL_PING_EVERY_MS, STALL_SILENCE_MS, STALL_SOFT_EVERY_MS,
-    STALL_SOFT_SILENCE_MS,
-};
+use super::stall_gates::StallAct;
 use super::tick::{BoardPlan, CupGate, TickOutcome, TickUseCase};
 use crate::error::UsecaseResult;
 use crate::naming;
 use uwuwu_domain::{Slot, Task};
 
 impl TickUseCase {
-    /// Сталл-детект: stage-сессия жива, но молчит дольше STALL_SILENCE_MS —
+    /// Сталл-детект: stage-сессия жива, но молчит дольше crate::runtime_values::stall_silence_ms() —
     /// ход завершён без статусного перевода (паттерн #1151/#1135/#384).
     /// Пинг агенту → повтор → Needs attention. Будит через механизм
     /// wakeup (пинг = коммент, следующий тик доставит его сессии).
@@ -76,14 +73,22 @@ impl TickUseCase {
                 return Ok(StallAct::ProbeFailed);
             }
         };
-        if silence < STALL_SOFT_SILENCE_MS {
+        if silence < crate::runtime_values::stall_soft_silence_ms() {
             return Ok(StallAct::None);
         }
         let idle = self.session_idle(board, &session).await;
         let (gate, every, soft) = if idle {
-            (STALL_SOFT_SILENCE_MS, STALL_SOFT_EVERY_MS, true)
+            (
+                crate::runtime_values::stall_soft_silence_ms(),
+                crate::runtime_values::stall_soft_every_ms(),
+                true,
+            )
         } else {
-            (STALL_SILENCE_MS, STALL_PING_EVERY_MS, false)
+            (
+                crate::runtime_values::stall_silence_ms(),
+                crate::runtime_values::stall_ping_every_ms(),
+                false,
+            )
         };
         if silence < gate {
             return Ok(StallAct::None);
@@ -124,7 +129,7 @@ impl TickUseCase {
         }
         // Живые фоновые джобы (#1823): running-джоб — сессия жива,
         // хотя сообщений нет (вид не фильтруется). Подавление только
-        // моложе горизонта (STALL_JOB_HORIZON_MS): вечный джоб идёт
+        // моложе горизонта (crate::runtime_values::stall_job_horizon_ms()): вечный джоб идёт
         // прежней механикой (страховка потерянного хода ADR-044). Err пробы —
         // прежняя механика немедленно (проба — улучшение, не зависимость,
         // прецедент quota_gate #1477).
@@ -134,7 +139,7 @@ impl TickUseCase {
             .background_busy(&session)
             .await
         {
-            Ok(Some(age_ms)) if age_ms < STALL_JOB_HORIZON_MS => {
+            Ok(Some(age_ms)) if age_ms < crate::runtime_values::stall_job_horizon_ms() => {
                 tracing::info!(
                     event = "stall.live_job_suppressed",
                     number = task.number(),
