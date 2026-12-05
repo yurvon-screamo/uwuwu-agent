@@ -119,8 +119,8 @@ pub trait TaskBoardRepo: Send + Sync {
     /// None — ячейку не трогаем. Ветка/PR/Тип живут мимо снапшота —
     /// идут через IssueFieldStore напрямую. direct (#1357) и fact_track
     /// (#1631) — как automerge: состояние на носителе явно, write-through
-    /// тот же; оба пишутся только create (create-only, immutable), edit
-    /// несёт None.
+    /// тот же; direct — create-only, а fact_track правится и на edit
+    /// (#1989): не тронутые ячейки приходят как None.
     // Семь параметров (без self) — принятый техдолг #1662: рефактор в value-объект
     // выходит за рамки введения сложности (#1689) и делается отдельно.
     #[allow(clippy::too_many_arguments)]

@@ -622,7 +622,7 @@ impl Task {
         self.direct
     }
 
-    /// Флаг fact_track (create-only, immutable, #1631): укороченный пайп.
+    /// Флаг fact_track (#1631, правится правкой #1989): укороченный пайп.
     pub fn fact_track(&self) -> bool {
         self.fact_track
     }

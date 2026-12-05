@@ -35,6 +35,18 @@ async fn call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String
     }
 }
 
+/// Номер из квитанции create с префиксом класса («direct task #N …»,
+/// «fact_track task #N …», «draft task #N …»).
+fn class_receipt_number(receipt: &str) -> u64 {
+    receipt
+        .trim()
+        .split('#')
+        .nth(1)
+        .and_then(|s| s.split(' ').next())
+        .and_then(|s| s.parse().ok())
+        .expect("номер в квитанции")
+}
+
 /// Большое тело кейса #1046: канон-структура с H3-нутром отчёта и
 /// наполнителем для массы (секционный путь бессилен только на пустых).
 fn big_body() -> String {
@@ -769,10 +781,10 @@ fn descriptors_expose_automerge() {
     );
 }
 
-/// fact_track на MCP-поверхности (#1631): create рекламит ключ,
-/// task_edit — нет (create-only, immutable; чужой ключ режет гард #1572).
+/// fact_track на MCP-поверхности: ключ рекламуют и create, и task_edit
+/// (#1631 create, #1989 правка существующей строки — без пересоздания).
 #[test]
-fn descriptors_expose_fact_track_create_only() {
+fn descriptors_expose_fact_track_on_create_and_edit() {
     let list = tool_descriptors();
     let find = |name: &str| {
         list.as_array()
@@ -789,8 +801,8 @@ fn descriptors_expose_fact_track_create_only() {
     );
     let edit = find("task_edit");
     assert!(
-        edit.get("fact_track").is_none(),
-        "edit не рекламит fact_track (create-only): {edit:?}"
+        edit.get("fact_track").is_some(),
+        "edit рекламит fact_track (правка класса на живой строке): {edit:?}"
     );
 }
 
@@ -1264,6 +1276,76 @@ async fn task_create_fact_track_short_pipe() {
     .expect("fact_track-ребро ReviewResult → Review открыто");
 }
 
+/// #1989: fact_track ставится на существующей строке одной правкой —
+/// без пересоздания и смены номера. Красный тест дефекта: до фикса
+/// task_edit режет ключ «unknown argument(s) fact_track».
+#[tokio::test]
+async fn task_edit_turns_an_existing_row_into_fact_track() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "обычная строка → фасттрек", "body": "б", "priority": "medium" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(card.contains("fact_track: false"), "ordinary row: {card}");
+
+    // та же строка уходит в Needs attention — сценарий владельца из #1933
+    for status in ["In Progress", "Needs attention"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": status }),
+        )
+        .await
+        .expect("ход {status} легален");
+    }
+
+    // дефект: этот вызов отклоняется как чужой ключ
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": true }),
+    )
+    .await
+    .expect("fact_track на существующей строке");
+
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(card.contains("fact_track: true"), "flag on carrier: {card}");
+
+    // возврат в работу и укороченный контур с текущей стадии
+    for status in ["In Progress", "Result review", "Review"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": status }),
+        )
+        .await
+        .expect("phase {status} считает флаг с носителя");
+    }
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
+    )
+    .await
+    .expect("возврат из Review в In Progress");
+    let res = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "Testing" }),
+    )
+    .await;
+    assert!(res.is_err(), "тест-контур закрыт после правки флага");
+}
+
 /// fact_track-строке оба входа в тест-контур закрыты (#1631, негативы).
 #[tokio::test]
 async fn task_edit_fact_track_cannot_enter_testing() {
@@ -1303,6 +1385,132 @@ async fn task_edit_fact_track_cannot_enter_testing() {
     )
     .await;
     assert!(res.is_err(), "прямая отправка на тест закрыта флагом");
+}
+
+/// #1989: классы остаются взаимоисключающими и на правке живой строки —
+/// direct-строку нельзя перевести в fact_track, флаг не пишется.
+#[tokio::test]
+async fn task_edit_fact_track_refused_on_direct_row() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "direct-строка", "body": "б", "direct": true }),
+    )
+    .await
+    .expect("direct create ок");
+    let n = class_receipt_number(&created);
+    let res = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": true }),
+    )
+    .await;
+    assert!(res.is_err(), "direct + fact_track: {res:?}");
+    assert!(
+        res.as_ref()
+            .err()
+            .is_some_and(|e| e.contains("mutually exclusive")),
+        "отказ называет причину: {res:?}"
+    );
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(
+        card.contains("fact_track: false"),
+        "флаг не записан: {card}"
+    );
+}
+
+/// #1989: draft — вне пайплайна, укороченный контур с ним несовместим.
+#[tokio::test]
+async fn task_edit_fact_track_refused_on_draft_row() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "draft-строка", "body": "б", "draft": true }),
+    )
+    .await
+    .expect("draft create ок");
+    let n = class_receipt_number(&created);
+    let res = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": true }),
+    )
+    .await;
+    assert!(res.is_err(), "draft + fact_track: {res:?}");
+    assert!(
+        res.as_ref().err().is_some_and(|e| e.contains("Draft row")),
+        "отказ называет причину: {res:?}"
+    );
+}
+
+/// #1989: не-boolean значение ключа класса не молча игнорируется.
+#[tokio::test]
+async fn task_edit_fact_track_rejects_non_boolean() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "stricly boolean", "body": "б" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    let res = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": "true" }),
+    )
+    .await;
+    assert!(
+        res.is_err(),
+        "строка вместо boolean не читается как true: {res:?}"
+    );
+}
+
+/// #1989: флаг снимается той же правкой — укороченный контур Closing обратно.
+#[tokio::test]
+async fn task_edit_clears_fact_track_and_reopens_testing() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "флаг снимается", "body": "б", "fact_track": true, "priority": "medium" }),
+    )
+    .await
+    .expect("create ок");
+    let n = class_receipt_number(&created);
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
+    )
+    .await
+    .expect("fast-track вход");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": false }),
+    )
+    .await
+    .expect("флаг снят правкой");
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(
+        card.contains("fact_track: false"),
+        "флаг снят на носителе: {card}"
+    );
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "Testing" }),
+    )
+    .await
+    .expect("обычный контур снова открыт");
 }
 
 /// direct + fact_track взаимоисключающи (#1631): create с обоими

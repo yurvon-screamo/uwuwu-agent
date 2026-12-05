@@ -31,9 +31,9 @@ pub struct NewTask {
     /// агентом в Review. Create-only: task_edit флаг не принимает.
     pub direct: bool,
     /// fact_track-класс (#1631): укороченный пайп без Design и без
-    /// тестирования. Create-only, immutable: task_edit флаг не принимает
-    /// (чужой ключ — громкий отказ гарда #1572 на границе MCP).
-    /// Взаимоисключающ с direct (оба true — громкий отказ create).
+    /// тестирования. На create — mutually exclusive с direct и draft.
+    /// На существующей строке класс правится task_edit (fact_track в
+    /// TaskPatch, #1989) — пересоздание строки не нужно.
     pub fact_track: bool,
     /// draft-класс (#1922): черновик агента; строка рождается в Draft —
     /// вне пайплайна, подъём в Analys/Todo/In Progress только со словом
@@ -214,6 +214,9 @@ pub struct TaskPatch {
     pub title: Option<String>,
     /// Автомерж on/off (#1232): до-пометка старых строк, выключение.
     pub automerge: Option<bool>,
+    /// fact_track on/off на существующей строке (#1989): перевод в
+    /// укороченный пайп или обратно без пересоздания. None — не трогать.
+    pub fact_track: Option<bool>,
     /// Тип задачи (#1271): нативный issue Type, PATCH {"type": имя}.
     /// None — не трогать (снос значения патчем не предусмотрен).
     pub kind: Option<TaskType>,
@@ -239,6 +242,7 @@ impl TaskPatch {
                 complexity: None,
                 title: None,
                 automerge: None,
+                fact_track: None,
                 kind: None,
                 owner_answer: None,
                 verdict: None,
@@ -465,15 +469,8 @@ impl TaskWriter for TaskWriteUseCase {
             )));
         }
         let need_rows = patch.title.is_some();
-        // Парность вердикта — контракт usecase, не только presentation
-        // (#1837): внутрипроцессный вызывающий с verdict без status
-        // получает громкий отказ, а не молчаливое отбрасывание вердикта.
-        if patch.verdict.is_some() && patch.status.is_none() {
-            return Err(UsecaseError::Board(
-                "verdict requires a status in the same patch — one write = transition + verdict"
-                    .into(),
-            ));
-        }
+        self.guard_patch_preconditions(&board, number, &patch)
+            .await?;
         let rows = if need_rows {
             self.board.read_board(&board).await?
         } else {
@@ -567,10 +564,16 @@ impl TaskWriter for TaskWriteUseCase {
         if !field_patch.is_empty() {
             self.fields.store(number, &field_patch).await?;
         }
-        // Приоритет/Complexity/Automerge — ячейки снапшота доски: единая точка записи
-        // board-адаптера с кеш-гигиеной (read-your-writes #1258); мимо неё
-        // значения протухали в снапшоте до TTL (проба на проде 18.11)
-        if patch.priority.is_some() || patch.automerge.is_some() || patch.complexity.is_some() {
+        // Приоритет/Automerge/FactTrack/Complexity — ячейки снапшота доски:
+        // единая точка записи board-адаптера с кеш-гигиеной (read-your-writes
+        // #1258); мимо неё значения протухали в снапшоте до TTL (проба на
+        // проде 18.11). fact_track на edit (#1989) пишется тем же портом,
+        // что и на create — нативный FactTrack и кеш снапшота не расходятся.
+        if patch.priority.is_some()
+            || patch.automerge.is_some()
+            || patch.fact_track.is_some()
+            || patch.complexity.is_some()
+        {
             self.board
                 .set_board_cells(
                     &board,
@@ -578,7 +581,7 @@ impl TaskWriter for TaskWriteUseCase {
                     patch.priority.as_deref(),
                     patch.automerge,
                     None,
-                    None,
+                    patch.fact_track,
                     patch.complexity.as_deref(),
                 )
                 .await?;
@@ -604,6 +607,7 @@ impl TaskWriter for TaskWriteUseCase {
                 pr: want_pr,
                 priority: want_priority,
                 automerge: want_automerge,
+                fact_track: patch.fact_track,
                 complexity: want_complexity,
                 kind: want_kind,
             },
@@ -1320,6 +1324,7 @@ struct EditExpectations {
     pr: Option<String>,
     priority: Option<String>,
     automerge: Option<bool>,
+    fact_track: Option<bool>,
     complexity: Option<String>,
     kind: Option<TaskType>,
 }
@@ -1333,10 +1338,11 @@ impl EditExpectations {
                 &self.pr,
                 &self.priority,
                 self.automerge,
+                self.fact_track,
                 &self.complexity,
                 self.kind,
             ),
-            (None, None, None, None, None, None, None)
+            (None, None, None, None, None, None, None, None)
         )
     }
 
@@ -1367,6 +1373,9 @@ impl EditExpectations {
             if view.task.automerge() != a {
                 out.push("automerge");
             }
+        }
+        if self.fact_track.is_some_and(|f| view.task.fact_track() != f) {
+            out.push("fact_track");
         }
         if let Some(c) = &self.complexity {
             if view.task.complexity() != naming::parse_complexity(c) {
@@ -1620,9 +1629,53 @@ impl TaskWriteUseCase {
         }
     }
 
+    /// Предусловия патча до любой мутации: парность вердикта (#1837) и
+    /// совместимость класса fact_track (#1989) — отказ отклоняет вызов
+    /// целиком, а не только одну ячейку.
+    async fn guard_patch_preconditions(
+        &self,
+        board: &str,
+        number: u64,
+        patch: &TaskPatch,
+    ) -> UsecaseResult<()> {
+        if patch.verdict.is_some() && patch.status.is_none() {
+            return Err(UsecaseError::Board(
+                "verdict requires a status in the same patch — one write = transition + verdict"
+                    .into(),
+            ));
+        }
+        if let Some(on) = patch.fact_track {
+            self.guard_fact_track_edit(board, number, on).await?;
+        }
+        Ok(())
+    }
+
+    /// Правка класса fact_track на живой строке (#1989): direct и draft —
+    /// взаимоисключающие классы, инвариант create повторяется на edit.
+    /// Чтение флагов и статуса — только когда ключ реально передан.
+    async fn guard_fact_track_edit(&self, board: &str, number: u64, on: bool) -> UsecaseResult<()> {
+        if !on {
+            return Ok(());
+        }
+        if self.board.row_status(board, number).await? == Some(Status::Draft) {
+            return Err(UsecaseError::Board(format!(
+                "edit #{number}: fact_track is refused on a Draft row — the draft is outside the pipeline (promote it first)"
+            )));
+        }
+        let fields = self.fields.load(number).await.map_err(|e| {
+            UsecaseError::Board(format!("edit #{number}: class flags unreadable — {e}"))
+        })?;
+        if fields.get(naming::F_DIRECT).is_some_and(|v| v == "on") {
+            return Err(UsecaseError::Board(format!(
+                "edit #{number}: direct and fact_track are mutually exclusive — the row already runs the direct pipe"
+            )));
+        }
+        Ok(())
+    }
+
     /// Контрольное чтение носителя после успешного edit (#1331): одно
     /// read_issue сверяет все записанные значения (тайтл/ветка/PR/приоритет/
-    /// automerge). Stale — громкая ошибка с перечнем несошедших; Blind —
+    /// automerge/fact_track). Stale — громкая ошибка с перечнем несошедших; Blind —
     /// warning (канон ADR-093: применённую мутацию не ретраят).
     async fn verify_edit_delivery(
         &self,
@@ -1671,7 +1724,7 @@ impl TaskWriteUseCase {
                 );
                 Err(UsecaseError::Board(format!(
                     "edit #{number}: the write was not confirmed by reading the carrier ({detail}\
-                     title/branch/PR/priority/automerge) — do not retry blindly, verify via task_get"
+                     title/branch/PR/priority/automerge/fact_track) — do not retry blindly, verify via task_get"
                 )))
             }
             Delivery::Blind => {
@@ -2467,6 +2520,54 @@ mod tests {
             board.cells.lock().expect("fake board").clone(),
             vec![(1, None, Some(false), None, None)],
             "edit direct не пишет — флаг create-only (#1357)"
+        );
+    }
+
+    /// #1989: fact_track правится на живой строке через board-порт
+    /// (read-your-writes #1258) и подтверждается чтением носителя.
+    #[tokio::test]
+    async fn edit_patches_fact_track_and_verifies_carrier() {
+        let fields = Arc::new(FakeFields::default());
+        let (u, board) = writecase(fields);
+        u.edit(
+            "uwuwu",
+            1,
+            TaskPatch {
+                fact_track: Some(true),
+                ..TaskPatch::default()
+            },
+        )
+        .await
+        .expect("edit fact_track");
+        assert_eq!(
+            board.cells.lock().expect("fake board").clone(),
+            vec![(1, None, None, None, Some(true))],
+            "класс строки пишется тем же портом, что direct на create"
+        );
+        assert!(board.carrier.lock().expect("fake carrier").fact_track);
+    }
+
+    /// #1989: фантомный edit(fact_track) — громкий отказ по контрольному
+    /// чтению, перечень называет новый ключ.
+    #[tokio::test]
+    async fn phantom_edit_fact_track_is_loud() {
+        let fields = Arc::new(FakeFields::default());
+        let u = writecase_carrier(fields, true, false);
+        let err = u
+            .edit(
+                "uwuwu",
+                1,
+                TaskPatch {
+                    fact_track: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect_err("фантомный edit fact_track — громкий отказ");
+        let text = err.to_string();
+        assert!(
+            text.contains("mismatched: fact_track"),
+            "перечень несошедших ключей: {text}"
         );
     }
 
