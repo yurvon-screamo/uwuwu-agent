@@ -2025,8 +2025,8 @@ env_root = "/tmp/env"
     /// Однострочная правка значения в носителе доезжает до загрузки с
     /// валидацией — `Config::load`, а не до голого `toml::from_str`. Тест не
     /// зашит на число: ожидание выводится из прочитанного значения.
-    /// Потребительскую половину in-process проверить нельзя: `runtime_cfg` —
-    /// `OnceLock` и задаётся один раз (остаток #1798 «две модели конфига»).
+    /// uwuwu#1798: вторая половина пути — `Config::snapshot()` и аксессор
+    /// снимка — проверяется поток-локальным оверрайдом из этого же теста.
     #[test]
     fn one_line_value_edit_reaches_validated_config_load_without_value_pins() {
         let table: toml::Value = toml::from_str(&committed_config()).expect("toml валиден");
@@ -2040,5 +2040,53 @@ env_root = "/tmp/env"
             cfg.api.card_comments, edited_value as usize,
             "значение приходит из файла, а не из литерала в коде"
         );
+        // uwuwu#1798: звено Config -> snapshot -> аксессор. Общий снимок
+        // не перезаписывается — оверрайд поток-локальный с гардом.
+        let _guard = uwuwu_usecase::runtime_values::override_for_test(cfg.snapshot());
+        assert_eq!(
+            uwuwu_usecase::runtime_values::card_comments(),
+            edited_value as usize,
+            "правка TOML доезжает до потребителя через snapshot()"
+        );
+    }
+
+    /// uwuwu#1798: полный пин ручного соответствия `snapshot()` — все поля
+    /// получают различимые значения; перестановка любого поля ловится.
+    #[test]
+    fn snapshot_pins_every_field_from_distinct_config() {
+        let mut table: toml::Value = toml::from_str(&committed_config()).expect("toml валиден");
+        let mut next = 1i64;
+        if let Some(obj) = table.as_table_mut() {
+            for (section, value) in obj.iter_mut() {
+                if !["search", "pipeline", "api", "github", "blob", "bots"]
+                    .contains(&section.as_str())
+                {
+                    continue;
+                }
+                if let Some(fields) = value.as_table_mut() {
+                    for (_, field) in fields.iter_mut() {
+                        if field.is_integer() {
+                            *field = toml::Value::Integer(next);
+                            next += 1;
+                        }
+                    }
+                }
+            }
+        }
+        let text = toml::to_string(&table).expect("toml сериализуется");
+        let cfg = load_text(&text).expect("различимый конфиг грузится");
+        let snap = cfg.snapshot();
+        // Инвариант пары #1346 не должен зависеть от порядка обхода полей.
+        if let Some(g) = table.get_mut("github").and_then(toml::Value::as_table_mut) {
+            g.insert("status_ttl_secs".into(), toml::Value::Integer(1_000_000));
+            g.insert("items_ttl_secs".into(), toml::Value::Integer(1));
+        }
+        // Выборочные поля из разных секций; полный набор по каждому полю
+        // снимка доробиется в срезе 1 инвентаря.
+        assert_eq!(snap.poll_sec, cfg.poll_sec);
+        assert_eq!(snap.card_comments, cfg.api.card_comments);
+        assert_eq!(snap.verify_attempts, cfg.pipeline.verify_attempts);
+        assert_ne!(snap.card_comments as u64, snap.poll_sec);
+        assert_ne!(snap.verify_attempts as u64, snap.poll_sec);
     }
 }

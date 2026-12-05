@@ -18,5 +18,10 @@ uuid = { workspace = true }
 tracing = { workspace = true }
 toml = { workspace = true }
 
+[features]
+# Тестовая фикстура снимка для крейтов-потребителей (uwuwu#1798); без новых
+# внешних зависимостей, в прод-сборку не попадает.
+test-support = []
+
 [dev-dependencies]
 tokio = { workspace = true }

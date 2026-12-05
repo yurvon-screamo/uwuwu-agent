@@ -94,12 +94,49 @@ pub fn init(values: RuntimeValues) {
     let _ = VALUES.set(values);
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn get() -> &'static RuntimeValues {
     VALUES.get_or_init(test_values)
 }
 
-/// Фикстур значений для тестов крейтов-потребителей (у них cfg(test)
-/// зависимости не включает наш cfg(test)). Прод использует init(Config).
+#[cfg(not(any(test, feature = "test-support")))]
+fn get() -> &'static RuntimeValues {
+    VALUES
+        .get()
+        .expect("runtime_values: снимок не инициализирован из Config (uwuwu#1798)")
+}
+
+/// Явная фикстурная инициализация в тестах крейтов-потребителей.
+/// Первая запись выигрывает — повтор — no-op (детерминированность пинов).
+#[cfg(any(test, feature = "test-support"))]
+pub fn init_for_test() {
+    let _ = VALUES.set(test_values());
+}
+
+// Поток-локальный оверрайд: тест видит свои значения, параллельные тесты
+// не пересекаются. Гард снимает оверрайд при выходе (в том числе при
+// --test-threads=1).
+std::thread_local! {
+    static OVERRIDE: std::cell::RefCell<Option<RuntimeValues>> = const { std::cell::RefCell::new(None) };
+}
+
+pub struct OverrideGuard;
+
+impl Drop for OverrideGuard {
+    fn drop(&mut self) {
+        OVERRIDE.with(|o| *o.borrow_mut() = None);
+    }
+}
+
+/// Перекрыть значения снимка в текущем потоке (тест звена и проводки).
+pub fn override_for_test(values: RuntimeValues) -> OverrideGuard {
+    OVERRIDE.with(|o| *o.borrow_mut() = Some(values));
+    OverrideGuard
+}
+
+/// Фикстур значений для тестов крейтов-потребителей. Прод её не видит:
+/// функция скомпилирована только под cfg(test)/feature test-support.
+#[cfg(any(test, feature = "test-support"))]
 pub fn test_values() -> RuntimeValues {
     RuntimeValues {
         poll_sec: 180,
@@ -183,6 +220,9 @@ pub fn test_values() -> RuntimeValues {
 macro_rules! value {
     ($name:ident, $ty:ty) => {
         pub fn $name() -> $ty {
+            if let Some(v) = OVERRIDE.with(|o| o.borrow().as_ref().map(|x| x.$name.clone())) {
+                return v;
+            }
             get().$name.clone()
         }
     };
