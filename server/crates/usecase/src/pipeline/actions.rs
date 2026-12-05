@@ -1148,6 +1148,14 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
     let agent = Agent::of_slot(slot)
         .map(naming::agent_name)
         .unwrap_or_default();
+    // Заявка дев-слота — только дев-семейству: ревью- и тест-сессии
+    // приписывает фабрика, и пример из шаблона не должен звать их туда.
+    let claim_hint = match slot {
+        Slot::Design | Slot::Dev => {
+            "\n- claim the dev slot: uwuwu_task_claim {session: your ses_…}"
+        }
+        _ => "",
+    };
     let finish = match slot {
         Slot::Design => "plan into the body → set the status to «Plan review»",
         Slot::Dev => "code/CI/PR/report ready → set the status to «Result review»",
@@ -1186,7 +1194,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
          - owner persona (read first): uwuwu_person_show\n\
          - project canon docs: uwuwu_docs_read {{slug: \"Projects/{project}/README\"}},\n\
            Design Spec (Projects/{project}/Design Spec; if absent — a normal skip), Deployment\n\
-         - run the task: uwuwu_task_edit / task_comment / task_claim {{session: your ses_…}}\n\
+         - run the task: uwuwu_task_edit / task_comment{claim_hint}\n\
          \n\
          Work per the AGENTS.md canon; reports and questions go in comments (uwuwu_task_comment).",
         number = task.number(),
