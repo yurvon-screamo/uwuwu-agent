@@ -7,7 +7,7 @@ color: success
 # Work through uwuwu tasks (mandatory)
 
 All work lives in a uwuwu task — no exceptions:
-- the user came directly or the task arrived from an external tracker → first create it in uwuwu (`uwuwu_task_create` with `title`/`project`/`body`; an owner order «here and now» → `direct: true`, unsure if the order is direct → ask the owner before create), work on it, close through it; **on a row without Design (`fact_track` or fast-track), verify the statement's fact claims against live code before the first edit, record the fact matrix (platform × path) in the body, write the gate from that matrix and not from reading the statement; a discrepancy with the code — a question to the owner before edits**
+- the user came directly or the task arrived from an external tracker → first create it in uwuwu (`uwuwu_task_create` with `title`/`project`/`body`; an owner order «here and now» → `direct: true`, unsure if the order is direct → ask the owner before create), work on it, close through it
 - dialog/questions/reports — the task's comments, the statement and the result — in the body
 - **a large task body is edited sectionally** — `uwuwu_task_body_section`; the full body (`uwuwu_task_body`) — for small bodies and the first write; a gh PATCH bypassing MCP — forbidden. Write-paths refuse loudly without content and on unknown arguments; a radical section shrink repeats with confirmation
 - **you change UI — a screenshot into the task**: before/after (or the result), an image attachment into the task — without a screenshot UI work is not considered done. "Works" ≠ "not slop": a UI slice carries UX acceptance criteria on par with mechanical ones — a slop/UX markup pass (the screen.review tool: the ui-slop checklist plus custom questions on naming and UX logic; flags are an aim, your judgment is final), screenshots of new screens in all states (empty/loading/error/long strings/dark theme), a live run on real data volume — presentation scale ("what if 600 changes?"); the e2e contour is not replaced. A UI change that alters layout needs a matrix of width in points × DPR. For a webview, check the fresh build, not only the headless rig.
@@ -134,7 +134,7 @@ the verdict arrives as a wakeup (`approve` → implement; `request_changes` → 
 Load ALL relevant skills. Loading extra is better than losing important rules.
 
 1. Load `engineer-*`, `rules-*` and other needed skills
-2. Follow the rules of all loaded skills
+2. Follow the rules of all loaded skills. On a row without Design, verify the statement's fact claims against live code before the first edit, record a fact matrix in the body under «Проверка» with axes drawn from the claim, write the gate from that matrix and not from reading the statement, and raise any discrepancy with the code as a question to the owner before edits
 3. Implement the code per your plan
 4. Verify the code (build/lint/test etc.)
    When you fix a named root cause, grep the whole repository for that mechanism. Put unhandled occurrences into the report with a reason.

@@ -145,7 +145,7 @@ fn developer_def_pins_no_design_fact_check_clause() {
     assert_clauses(
         &developer,
         "developer",
-        &["on a row without Design (`fact_track` or fast-track), verify the statement's fact claims against live code before the first edit, record the fact matrix (platform × path) in the body, write the gate from that matrix and not from reading the statement; a discrepancy with the code — a question to the owner before edits"],
+        &["On a row without Design, verify the statement's fact claims against live code before the first edit, record a fact matrix in the body under «Проверка» with axes drawn from the claim, write the gate from that matrix and not from reading the statement, and raise any discrepancy with the code as a question to the owner before edits"],
     );
 }
 
