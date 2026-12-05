@@ -255,7 +255,7 @@ pub fn tool_descriptors() -> Value {
                 "title": string("new title"),
                 "type": string(&(type_enum_list() + "; empty — leave untouched")),
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
-                "fact_track": json!({"type":"boolean","description":"fact_track on/off on an existing row (#1989): turn the shortened pipe on/off in one edit, no recreation, number/body/thread stay. Refused on a Draft row and on a row with Direct on (the classes are mutually exclusive). The flag is read by subsequent transitions, so a combined flag+status edit checks the status against the previous flag value"}),
+                "fact_track": json!({"type":"boolean","description":"fact_track on/off on an existing row (#1989): turn the shortened pipe on/off in one edit, no recreation, number/body/thread stay. Refused on a Draft row, on a row with Direct on (classes are mutually exclusive) and while the row sits in Testing/Testing review. In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
                 "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body/thread first. Ignored with a note when no owner word is needed"),
                 "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; approve resets the round streak, request_changes and verdict-less transitions count into the round cap")
             }))
@@ -931,15 +931,15 @@ impl ToolHub {
         if owner_answer.is_some() && status.is_none() {
             return Err("owner_answer requires a status transition (Needs attention → source stage or Draft → pipeline stage)".into());
         }
+        // fact_track на существующей строке (#1989): класс меняется правкой,
+        // без пересоздания (строгость разбора — в parse_fact_track_arg).
+        let fact_track = parse_fact_track_arg(args)?;
         // Парность вердикта (#1837): вердикт описывает переход — легален
         // только в одном вызове со status, иначе громкий отказ (прецедент
         // owner_answer). Значение — из фиксированного набора; не-стринговый
         // мусор (true/1/{}) не читается молча как «нет вердикта» — громкий
         // отказ (прецедент automerge: последствия ключа не интерпретируются
         // по умолчанию); null — «не задано» (конвенция строк).
-        // fact_track на существующей строке (#1989): класс меняется правкой,
-        // без пересоздания (строгость разбора — в parse_fact_track_arg).
-        let fact_track = parse_fact_track_arg(args)?;
         let verdict_arg = args.get("verdict");
         let verdict = match verdict_arg {
             Some(v) if v.is_string() => match uwuwu_domain::ReviewVerdict::parse(

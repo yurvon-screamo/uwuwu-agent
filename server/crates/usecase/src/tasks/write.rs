@@ -488,7 +488,9 @@ impl TaskWriter for TaskWriteUseCase {
         let mut owner_answer_ignored = false;
         if let Some(status) = patch.status {
             let answer = patch.owner_answer.as_deref();
-            let (current, answer_used) = self.guard_canon(&board, number, status, answer).await?;
+            let (current, answer_used) = self
+                .guard_canon(&board, number, status, answer, patch.fact_track)
+                .await?;
             owner_answer_ignored = answer.is_some() && !answer_used;
             // Гейт полноты полей на выходе из Analys (#1280): волна
             // аналитики обязана выпускать строки с явными Приоритетом
@@ -1448,14 +1450,21 @@ impl TaskWriteUseCase {
         number: u64,
         status: Status,
         owner_answer: Option<&str>,
+        patch_fact_track: Option<bool>,
     ) -> UsecaseResult<(Status, bool)> {
         // bool — ответ владельца реально понадобился для ребра; квитанция
         // обязана отличать его от ключа, переданного по привычке (#1619).
+        // Эффективный класс (#1989): патч, иначе носитель — как в
+        // ensure_analys_exit_complete. Иначе составная правка «флаг +
+        // статус» судилась бы по старому флагу и проводила строку в
+        // тест-контур, который новый флаг запрещает.
         match self.guard_current(board, number, status).await? {
             // Свежий носитель уже оплачен (рид #1437/нечитаемый кеш-вид):
             // повторной fresh-сверки нет — канон-проверка по нему
             GuardView::Fresh(current) => {
-                let (direct, fact_track) = self.carrier_flags(number, current, status).await;
+                let (direct, carrier_fact_track) =
+                    self.carrier_flags(number, current, status).await;
+                let fact_track = patch_fact_track.unwrap_or(carrier_fact_track);
                 if uwuwu_domain::Status::can_transition_with(current, status, direct, fact_track) {
                     return Ok((current, false));
                 }
@@ -1479,7 +1488,8 @@ impl TaskWriteUseCase {
                 ))
             }
             GuardView::Cached(cached) => {
-                let (direct, fact_track) = self.carrier_flags(number, cached, status).await;
+                let (direct, carrier_fact_track) = self.carrier_flags(number, cached, status).await;
+                let fact_track = patch_fact_track.unwrap_or(carrier_fact_track);
                 if uwuwu_domain::Status::can_transition_with(cached, status, direct, fact_track) {
                     return Ok((cached, false));
                 }
@@ -1497,7 +1507,8 @@ impl TaskWriteUseCase {
                     number,
                     self.board.fresh_row_status(board, number).await?,
                 )?;
-                let (direct, fact_track) = self.carrier_flags(number, fresh, status).await;
+                let (direct, carrier_fact_track) = self.carrier_flags(number, fresh, status).await;
+                let fact_track = patch_fact_track.unwrap_or(carrier_fact_track);
                 let answer_used =
                     !uwuwu_domain::Status::can_transition_with(fresh, status, direct, fact_track)
                         && uwuwu_domain::Status::can_transition_with_answer(
@@ -1651,15 +1662,32 @@ impl TaskWriteUseCase {
     }
 
     /// Правка класса fact_track на живой строке (#1989): direct и draft —
-    /// взаимоисключающие классы, инвариант create повторяется на edit.
-    /// Чтение флагов и статуса — только когда ключ реально передан.
+    /// взаимоисключающие классы, инвариант create повторяется на edit;
+    /// тест-контур фасттрек-строке закрыт по канону — включение флага на
+    /// строке в Testing/Testing review не проводится, даже отдельной
+    /// правкой. Статус и флаги читаются только при включении (`on`).
     async fn guard_fact_track_edit(&self, board: &str, number: u64, on: bool) -> UsecaseResult<()> {
         if !on {
             return Ok(());
         }
-        if self.board.row_status(board, number).await? == Some(Status::Draft) {
+        // Дисциплина guard_current (#1615): кеш-вид нечитаем — свежее
+        // чтение носителя, чтобы только что созданный драфт не проскочил.
+        let status = match self.board.row_status(board, number).await? {
+            Some(s) if s != Status::Empty => s,
+            _ => verifiable_current(
+                board,
+                number,
+                self.board.fresh_row_status(board, number).await?,
+            )?,
+        };
+        if status == Status::Draft {
             return Err(UsecaseError::Board(format!(
                 "edit #{number}: fact_track is refused on a Draft row — the draft is outside the pipeline (promote it first)"
+            )));
+        }
+        if matches!(status, Status::Testing | Status::ReviewTesting) {
+            return Err(UsecaseError::Board(format!(
+                "edit #{number}: fact_track cannot be turned on inside the testing contour (Testing / Testing review) — leave the test contour first"
             )));
         }
         let fields = self.fields.load(number).await.map_err(|e| {
@@ -1902,7 +1930,8 @@ mod tests {
     #[async_trait]
     impl TaskBoardRepo for FakeBoard {
         async fn row_status(&self, _board: &str, _number: u64) -> UsecaseResult<Option<Status>> {
-            Ok(None)
+            let status = self.carrier.lock().expect("fake carrier").status;
+            Ok((status != Status::Empty).then_some(status))
         }
 
         async fn row_exists(&self, _board: &str, _number: u64) -> UsecaseResult<bool> {
@@ -2109,6 +2138,12 @@ mod tests {
         let board = Arc::new(FakeBoard {
             cells: std::sync::Mutex::default(),
             complexity_cells: std::sync::Mutex::default(),
+            // правка класса читает статус строки (#1989) — мок несёт
+            // живую строку, а не пустой носитель create-тестов
+            carrier: std::sync::Mutex::new(Carrier {
+                status: Status::InProgress,
+                ..Default::default()
+            }),
             phantom,
             read_err,
             ..Default::default()
@@ -2529,6 +2564,7 @@ mod tests {
     async fn edit_patches_fact_track_and_verifies_carrier() {
         let fields = Arc::new(FakeFields::default());
         let (u, board) = writecase(fields);
+        board.carrier.lock().expect("fake carrier").status = Status::InProgress;
         u.edit(
             "uwuwu",
             1,
@@ -2569,6 +2605,58 @@ mod tests {
             text.contains("mismatched: fact_track"),
             "перечень несошедших ключей: {text}"
         );
+    }
+
+    /// #1989: отказ по классу Direct — на уровне юзкейса, до мутаций.
+    #[tokio::test]
+    async fn edit_fact_track_refused_on_direct_row() {
+        let fields = Arc::new(FakeFields::default());
+        fields
+            .stored
+            .lock()
+            .expect("fake fields")
+            .insert(naming::F_DIRECT.into(), "on".into());
+        let (u, board) = writecase(fields);
+        board.carrier.lock().expect("fake carrier").status = Status::InProgress;
+        let err = u
+            .edit(
+                "uwuwu",
+                1,
+                TaskPatch {
+                    fact_track: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect_err("direct + fact_track — отказ");
+        assert!(err.to_string().contains("mutually exclusive"), "{err}");
+        assert!(board.cells.lock().expect("fake board").is_empty());
+    }
+
+    /// #1989: отказ по классу Draft и по тест-контуру — тот же гард.
+    #[tokio::test]
+    async fn edit_fact_track_refused_on_draft_and_testing_rows() {
+        for (status, needle) in [
+            (Status::Draft, "Draft row"),
+            (Status::Testing, "testing contour"),
+            (Status::ReviewTesting, "testing contour"),
+        ] {
+            let (u, board) = writecase(Arc::new(FakeFields::default()));
+            board.carrier.lock().expect("fake carrier").status = status;
+            let err = u
+                .edit(
+                    "uwuwu",
+                    1,
+                    TaskPatch {
+                        fact_track: Some(true),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .expect_err("класс/стадия запрещают флаг");
+            assert!(err.to_string().contains(needle), "{status:?}: {err}");
+            assert!(board.cells.lock().expect("fake board").is_empty());
+        }
     }
 
     /// task_edit(priority) — тот же порт (#1258).

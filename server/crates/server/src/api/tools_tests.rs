@@ -1454,7 +1454,7 @@ async fn task_edit_fact_track_rejects_non_boolean() {
     let created = call(
         &tools,
         "task_create",
-        json!({ "project": "uwuwu", "title": "stricly boolean", "body": "б" }),
+        json!({ "project": "uwuwu", "title": "strictly boolean", "body": "б" }),
     )
     .await
     .expect("create ок");
@@ -1466,12 +1466,188 @@ async fn task_edit_fact_track_rejects_non_boolean() {
     )
     .await;
     assert!(
-        res.is_err(),
-        "строка вместо boolean не читается как true: {res:?}"
+        res.as_ref()
+            .err()
+            .is_some_and(|e| e.contains("expecting boolean")),
+        "отказ строгого разбора, а не прежний unknown-argument: {res:?}"
     );
 }
 
-/// #1989: флаг снимается той же правкой — укороченный контур Closing обратно.
+/// #1989, S2: составная правка «флаг на + статус Testing» не ведёт
+/// обычную строку в тест-контур — гард судит по эффективному флагу.
+#[tokio::test]
+async fn task_edit_fact_track_on_with_testing_status_is_refused() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "S2 on+testing", "body": "б", "priority": "medium" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
+    )
+    .await
+    .expect("In Progress");
+    let res = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": true, "status": "Testing" }),
+    )
+    .await;
+    assert!(
+        res.as_ref()
+            .err()
+            .is_some_and(|e| e.contains("outside the pipeline canon")),
+        "эффективный флаг закрыл Testing: {res:?}"
+    );
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(
+        card.contains("fact_track: false"),
+        "флаг не записан: {card}"
+    );
+    assert!(
+        card.lines()
+            .next()
+            .is_some_and(|l| l.contains("In Progress")),
+        "статус не сдвинут: {card}"
+    );
+}
+
+/// #1989, S4: обратное направление — «флаг снять + статус Testing»
+/// проходит: эффективный флаг уже обычный, причина отказа не нужна.
+#[tokio::test]
+async fn task_edit_fact_track_off_with_testing_status_is_allowed() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "S4 off+testing", "body": "б", "priority": "medium", "fact_track": true }),
+    )
+    .await
+    .expect("create ок");
+    let n = class_receipt_number(&created);
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
+    )
+    .await
+    .expect("fast-track вход");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": false, "status": "Testing" }),
+    )
+    .await
+    .expect("снятие флага открывает тест-контур");
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(card.contains("fact_track: false"), "флаг снят: {card}");
+    assert!(
+        card.lines().next().is_some_and(|l| l.contains("Testing")),
+        "статус Testing: {card}"
+    );
+}
+
+/// #1989, S3/S5: флаг нельзя включить на строке, уже стоящей в Testing
+/// или Testing review — иначе фасттрек внутри тест-контура заспавнит тестера.
+#[tokio::test]
+async fn task_edit_fact_track_cannot_turn_on_inside_testing_contour() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "S3/S5 inside testing", "body": "б", "priority": "medium" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    for status in ["In Progress", "Testing"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": status }),
+        )
+        .await
+        .expect("ход {status} легален");
+    }
+    for status in ["Testing", "Testing review"] {
+        let res = call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "fact_track": true }),
+        )
+        .await;
+        assert!(
+            res.as_ref()
+                .err()
+                .is_some_and(|e| e.contains("testing contour")),
+            "флаг в тест-контуре ({status}) отклонён: {res:?}"
+        );
+        if status == "Testing" {
+            call(
+                &tools,
+                "task_edit",
+                json!({ "project": "uwuwu", "number": n, "status": "Testing review" }),
+            )
+            .await
+            .expect("Testing → Testing review");
+        }
+    }
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(card.contains("fact_track: false"), "флаг не проник: {card}");
+}
+
+/// #1989, S6: составная правка считает переход по новому флагу —
+/// ReviewResult → Review открывается в том же вызове, что и флаг.
+#[tokio::test]
+async fn task_edit_fact_track_on_with_review_status_uses_new_flag() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "S6 on+review", "body": "б", "priority": "medium" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    for status in ["In Progress", "Result review"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": status }),
+        )
+        .await
+        .expect("ход {status} легален");
+    }
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": true, "status": "Review" }),
+    )
+    .await
+    .expect("новый флаг открыл ReviewResult → Review");
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(card.contains("fact_track: true"), "флаг записан: {card}");
+    assert!(
+        card.lines().next().is_some_and(|l| l.contains("Review")),
+        "статус Review: {card}"
+    );
+}
+
+/// #1989: флаг снимается той же правкой — тест-контур снова открыт.
 #[tokio::test]
 async fn task_edit_clears_fact_track_and_reopens_testing() {
     let (tools, _memory) = hub();
