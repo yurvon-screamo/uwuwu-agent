@@ -26,7 +26,7 @@ export type ReviewLevel = "note" | "low" | "medium" | "high"
 
 export interface ReviewInput {
   scope: ReviewScope
-  /** репо для прогона (cwd тула — сервер опенкода, не сессия агента) */
+  /** репо для прогона (дефолт — каталог сессии агента, см. qlty-review-directory) */
   directory: string
   /** дефолт origin/master */
   upstream?: string

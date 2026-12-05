@@ -9,6 +9,7 @@
 
 import { Plugin } from "@opencode/plugin"
 import { runReview, type ReviewInput } from "../lib/qlty-review"
+import { directoryHint, readSessionDirectory, resolveReviewDirectory } from "../lib/qlty-review-directory"
 
 interface ReviewToolInput {
   scope: "diff" | "commit"
@@ -44,7 +45,7 @@ export default Plugin.define({
             directory: {
               type: "string",
               description:
-                "Path to the qlty repo. Required if the opencode server's cwd is not the target repo (the tool's cwd is the server, not the agent's session).",
+                "Path to the qlty repo. Defaults to the calling agent session's directory (or its `repo/` child when the session dir is not a git root); pass this only to review a repo other than the session's.",
             },
             commit: {
               type: "string",
@@ -72,7 +73,9 @@ export default Plugin.define({
         options: { namespace: "qlty", codemode: true },
         execute: async (input, context) => {
           const i = input as ReviewToolInput
-          const dir = i.directory ?? process.cwd()
+          const sessionDir = i.directory ? null : await readSessionDirectory(context.sessionID)
+          const resolved = resolveReviewDirectory({ explicit: i.directory, sessionDir, cwd: process.cwd() })
+          const dir = resolved.directory
           await context.progress({ status: `qlty_review: git+check/smells in ${dir}` })
           try {
             const req: ReviewInput = {
@@ -90,7 +93,7 @@ export default Plugin.define({
             return { content: r.markdown }
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e)
-            return { content: `qlty_review: error — ${msg}` }
+            return { content: `qlty_review: error — ${msg}${directoryHint(resolved)}` }
           }
         },
       })
