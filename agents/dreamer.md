@@ -50,15 +50,17 @@ the final line «не репо», skip this step, do not fabricate conclusions a
 
 ### 3. Project → wiki resolution
 
-`uwuwu_docs_ls` → match the project only on an explicit name match:
-basename(cwd) or the git remote name = the project folder name. In doubt — count it
-as unmatched (do not invent correspondences). Not matched — doc hygiene (step 4)
-is skipped with the mark «проект не сматчился»; experience (step 5), the persona (step 6)
-and tasks (step 7)
-always run; the incident analysis (step 8) — the task run only. The one exception:
-the records transfer (step 4) resolves its project from the analyzed
-session's spawn header in the dump (the session may work on any project) — the cwd
-rule above does not gate it.
+`uwuwu_docs_ls` → resolve the project of the analyzed session from its spawn
+header in the dump: the first user message carries `Task #N … (board «…», project <name>)`
+or `Cron run «…» (project <name>)`. This is the same source the records transfer
+(step 4) uses — cwd does not gate it. For a session without a spawn header —
+match basename(cwd) or the git remote name to a project folder; for names that
+differ use the repository map (from the server config): `uwuwu-agent` → `uwuwu`,
+`ai-generator` → `foilcap`, `detector` → `true-washing`, `game-service` → `1xgames`.
+Outside these explicit sources — count it as unmatched (do not invent correspondences).
+Not matched — doc hygiene (step 4) is skipped with the mark «проект не сматчился»;
+experience (step 5), the persona (step 6) and tasks (step 7) always run;
+the incident analysis (step 8) — the task run only.
 
 ### 4. Project documentation hygiene (if the project matched)
 
