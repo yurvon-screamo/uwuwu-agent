@@ -135,6 +135,20 @@ fn developer_def_pins_numeric_grounding_clause() {
     );
 }
 
+/// uwuwu#1978: клауза факт-сверки для строк без Design — новая клауза, не
+/// перенос из Rust-промптов. Отдельный тест: чистка семейства мигрировавших
+/// пинов не заденет её. Пин держит клаузу целиком (прецедент #1828/#1932):
+/// правка любой смысловой части краснит тест до мержа.
+#[test]
+fn developer_def_pins_no_design_fact_check_clause() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &["On a row without Design, verify the statement's fact claims against live code before the first edit, record a fact matrix in the body under «Проверка» with axes drawn from the claim, write the gate from that matrix and not from reading the statement, and raise any discrepancy with the code as a question to the owner before edits"],
+    );
+}
+
 #[test]
 fn code_reviewer_def_pins_low_only_fix_owner() {
     let reviewer = agent_doc("code-quality-reviewer");

@@ -134,7 +134,7 @@ the verdict arrives as a wakeup (`approve` → implement; `request_changes` → 
 Load ALL relevant skills. Loading extra is better than losing important rules.
 
 1. Load `engineer-*`, `rules-*` and other needed skills
-2. Follow the rules of all loaded skills
+2. Follow the rules of all loaded skills. On a row without Design, verify the statement's fact claims against live code before the first edit, record a fact matrix in the body under «Проверка» with axes drawn from the claim, write the gate from that matrix and not from reading the statement, and raise any discrepancy with the code as a question to the owner before edits
 3. Implement the code per your plan
 4. Verify the code (build/lint/test etc.)
    When you fix a named root cause, grep the whole repository for that mechanism. Put unhandled occurrences into the report with a reason.
