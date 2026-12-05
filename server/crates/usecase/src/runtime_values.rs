@@ -84,6 +84,24 @@ pub struct RuntimeValues {
     pub title_max_chars: usize,
     pub goal_gist_glyphs: usize,
     pub post_retention_days: u64,
+    pub verify_gql_attempts: usize,
+    pub verify_gql_pause_ms: u64,
+    pub transport_retry_pause_ms: u64,
+    pub transport_retry_attempts: u32,
+    pub item_pages: usize,
+    pub items_ttl_secs: u64,
+    pub meta_ttl_secs: u64,
+    pub status_ttl_secs: u64,
+    pub snap_cache_ttl_secs: u64,
+    pub status_cache_ttl_secs: u64,
+    pub gql_backoff_secs: u64,
+    pub rest_per_page: usize,
+    pub asset_name_max_bytes: usize,
+    pub chunk_reply_chars: usize,
+    pub user_msg_poll_ms: u64,
+    pub stale_update_ms: u64,
+    pub poll_limit: usize,
+    pub list_limit: usize,
 }
 
 static VALUES: OnceLock<RuntimeValues> = OnceLock::new();
@@ -214,6 +232,24 @@ pub fn test_values() -> RuntimeValues {
         title_max_chars: 120,
         goal_gist_glyphs: 120,
         post_retention_days: 7,
+        verify_gql_attempts: 5,
+        verify_gql_pause_ms: 1000,
+        transport_retry_pause_ms: 3000,
+        transport_retry_attempts: 2,
+        item_pages: 10,
+        items_ttl_secs: 240,
+        meta_ttl_secs: 600,
+        status_ttl_secs: 240,
+        snap_cache_ttl_secs: 240,
+        status_cache_ttl_secs: 60,
+        gql_backoff_secs: 300,
+        rest_per_page: 100,
+        asset_name_max_bytes: 120,
+        chunk_reply_chars: 4000,
+        user_msg_poll_ms: 3000,
+        stale_update_ms: 1_800_000,
+        poll_limit: 5,
+        list_limit: 10,
     }
 }
 
@@ -303,6 +339,24 @@ value!(memory_snapshot_period_ms, u64);
 value!(title_max_chars, usize);
 value!(goal_gist_glyphs, usize);
 value!(post_retention_days, u64);
+value!(verify_gql_attempts, usize);
+value!(verify_gql_pause_ms, u64);
+value!(transport_retry_pause_ms, u64);
+value!(transport_retry_attempts, u32);
+value!(item_pages, usize);
+value!(items_ttl_secs, u64);
+value!(meta_ttl_secs, u64);
+value!(status_ttl_secs, u64);
+value!(snap_cache_ttl_secs, u64);
+value!(status_cache_ttl_secs, u64);
+value!(gql_backoff_secs, u64);
+value!(rest_per_page, usize);
+value!(asset_name_max_bytes, usize);
+value!(chunk_reply_chars, usize);
+value!(user_msg_poll_ms, u64);
+value!(stale_update_ms, u64);
+value!(poll_limit, usize);
+value!(list_limit, usize);
 
 /// Имена-алиасы для точек, читавших вложенные
 /// модули runtime_cfg::search (uwuwu#1798): те же типизированные значения.

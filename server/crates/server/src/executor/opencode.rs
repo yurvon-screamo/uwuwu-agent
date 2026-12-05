@@ -9,8 +9,7 @@ use uwuwu_domain::ModelRef;
 use uwuwu_usecase::{AgentSessionGateway, AssistantReply, Liveness, SessionInfo, SessionSpec};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
-/// Пауза опроса ленты сессии (канал вердиктов shell env-gc).
-const USER_MSG_POLL: Duration = Duration::from_millis(3_000);
+// Пауза опроса ленты сессии — [bots] user_msg_poll_ms (uwuwu#1798).
 
 pub struct OpencodeClient {
     base: String,
@@ -53,12 +52,13 @@ fn message_activity_ms(msg: &Value) -> Option<u64> {
 /// Возраст `time.busy` не доказывает оборванный ход: живой длинный ход
 /// продолжает писать сообщения, оборванный — молчит.
 fn session_busy(s: &serde_json::Value, now_ms: u64) -> bool {
-    const STALE_UPDATE_MS: u64 = 30 * 60_000;
     let busy_ms = s["time"]["busy"].as_u64();
     let idle_ms = s["time"]["idle"].as_u64();
     let updated_ms = s["time"]["updated"].as_u64();
     busy_ms.is_some_and(|b| idle_ms.is_none_or(|i| b > i))
-        && updated_ms.is_some_and(|u| now_ms.saturating_sub(u) < STALE_UPDATE_MS)
+        && updated_ms.is_some_and(|u| {
+            now_ms.saturating_sub(u) < uwuwu_usecase::runtime_values::stale_update_ms()
+        })
 }
 
 /// Тело ответа message-эндпоинта opencode: голый массив ИЛИ обёртка
@@ -785,7 +785,10 @@ impl AgentSessionGateway for OpencodeClient {
             if started.elapsed().as_millis() as u64 >= budget_ms {
                 return Ok(None);
             }
-            tokio::time::sleep(USER_MSG_POLL).await;
+            tokio::time::sleep(std::time::Duration::from_millis(
+                uwuwu_usecase::runtime_values::user_msg_poll_ms(),
+            ))
+            .await;
         }
     }
 

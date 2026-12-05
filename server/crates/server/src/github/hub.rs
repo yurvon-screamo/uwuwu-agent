@@ -159,13 +159,9 @@ enum VerifyOutcome {
     Mismatch,
 }
 
-/// Бюджет verify статусной записи (#1437): попыток и пауз между ними.
-/// Точечный GraphQL-рид (issue → projectItems → fieldValues) сходится
-/// ~2с (проба S1: 1.96–2.33с) — 5×1с покрывает измеренный разброс с
-/// запасом; цена квоты — один точечный рид на попытку (квотная
-/// дисциплина ADR-113 держится: полные снапшоты досок verify не тянет).
-const VERIFY_GQL_ATTEMPTS: usize = 5;
-const VERIFY_GQL_PAUSE_MS: u64 = 1000;
+// Verify статусной записи (#1437): попытки и паузы теперь из [github]
+// verify_gql_attempts / verify_gql_pause_ms (uwuwu#1798); квотная
+// дисциплина ADR-113 прежняя — один точечный рид на попытку.
 
 /// Единый тег классификации в тексте отказа gql-транспорта: kind —
 /// «RATE_LIMITED» (Core/Secondary и GraphQL-лимит) или «PERMISSION»
@@ -204,18 +200,19 @@ fn is_transport_flap(e: &UsecaseError) -> bool {
         .contains("gh graphql [transport]")
 }
 
-/// Политика короткого ретрая чтения (#1330): разовый транспортный флап —
-/// одна повторная попытка после паузы; rate limit/permission (ADR-110),
-/// graphql errors и исчерпание попыток — Err наверх как есть. Константы
-/// кода сознательно (прецедент #1281): всего 2 попытки, пауза 3 сек.
-const TRANSPORT_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(3);
-const TRANSPORT_RETRY_ATTEMPTS: u32 = 2;
+// Политика короткого ретрая чтения (#1330): разовый транспортный флап —
+// одна повторная попытка после паузы; rate limit/permission (ADR-110),
+// graphql errors и исчерпание попыток — Err наверх как есть. Число попыток
+// и пауза — [github] загруженного конфига (uwuwu#1798).
 
 fn retry_after_flap(e: &UsecaseError, attempt: u32) -> Option<std::time::Duration> {
-    if attempt >= TRANSPORT_RETRY_ATTEMPTS || !is_transport_flap(e) {
+    if attempt >= uwuwu_usecase::runtime_values::transport_retry_attempts() || !is_transport_flap(e)
+    {
         return None;
     }
-    Some(TRANSPORT_RETRY_PAUSE)
+    Some(std::time::Duration::from_millis(
+        uwuwu_usecase::runtime_values::transport_retry_pause_ms(),
+    ))
 }
 
 #[derive(Default, Clone)]
@@ -700,9 +697,12 @@ impl GitHubHub {
     /// опции при английском каноне — raw в Confirmed может быть
     /// легаси-русским, семантика равна.
     async fn verify_status(&self, board: &str, number: u64, expected: Status) -> VerifyOutcome {
-        for attempt in 0..VERIFY_GQL_ATTEMPTS {
+        for attempt in 0..uwuwu_usecase::runtime_values::verify_gql_attempts() {
             if attempt > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(VERIFY_GQL_PAUSE_MS)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    uwuwu_usecase::runtime_values::verify_gql_pause_ms(),
+                ))
+                .await;
             }
             match self.gql_issue_status(board, number).await {
                 Ok(Some((raw, _))) if uwuwu_usecase::parse_status(&raw) == expected => {
@@ -3264,7 +3264,9 @@ mod tests {
         let flap = gh_transport_tagged("не-JSON (HTTP 502): eof".into());
         assert_eq!(
             retry_after_flap(&flap, 1),
-            Some(std::time::Duration::from_secs(3)),
+            Some(std::time::Duration::from_millis(
+                uwuwu_usecase::runtime_values::transport_retry_pause_ms()
+            )),
             "флап на первой попытке → пауза перед повтором"
         );
         assert_eq!(
