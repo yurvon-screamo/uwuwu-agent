@@ -50,7 +50,7 @@ only, so an unfixable hole in the sources is a verdict, not a speculation.
   frames; docs/other/refactoring/legacy/qa/infrastructure — records only when
   the task carries a new or changed requirement. A record without a source of
   any class is a wave defect. The owner's ideas are elaborated to feature level.
-- Fill in every field of the task: `complexity`, `priority`, and `automerge` (the server gates the Analys exit on priority + automerge). `fact_track` is create-only: when you split a row, pass `fact_track: true` to `task_create` for every new row that needs no Design and no tester (a docs edit, a trivial config fix). Set it at creation or not at all — `task_edit` never accepts it. Fast-track rows enter In Progress only from the owner's hand; do not promote them.
+- Fill in every field of the task: `complexity`, `priority`, and `automerge` (the server gates the Analys exit on priority + automerge). When you split a row, pass `fact_track: true` to `task_create` for every new row that needs no Design and no tester (a docs edit, a trivial config fix). The flag also turns on an existing row with `task_edit(fact_track: true)` — by the owner's word, without recreating the row; mutually exclusive with direct and draft. Fast-track rows enter In Progress only from the owner's hand; do not promote them.
 - Verdicts: elaborated → `task_edit` into **Review Analys**; duplicate/garbage →
   `task_close` not_planned with rationale in a comment; a real blocker →
   **Needs attention**.

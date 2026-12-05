@@ -538,9 +538,9 @@ pub struct Task {
     /// (дыра дубль-спавна #1616).
     direct: bool,
     /// Укороченный пайп (#1631): строка без Design и без тестирования —
-    /// только In Progress → Result review → Review. Create-only, immutable
-    /// (как direct): пишется на носитель явно (create), task_edit его
-    /// не принимает.
+    /// только In Progress → Result review → Review. Пишется на носитель
+    /// явно (create или task_edit, #1989); в отличие от direct, флаг
+    /// меняется на живой строке, но не включает тест-контур.
     fact_track: bool,
     /// Тип задачи (нативный issue Type — единственный носитель, #1271):
     /// None — не задан (native-null строки, неизвестное имя, дефолт Task).
@@ -622,7 +622,7 @@ impl Task {
         self.direct
     }
 
-    /// Флаг fact_track (create-only, immutable, #1631): укороченный пайп.
+    /// Флаг fact_track (#1631, правится правкой #1989): укороченный пайп.
     pub fn fact_track(&self) -> bool {
         self.fact_track
     }
