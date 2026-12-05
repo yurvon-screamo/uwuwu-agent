@@ -9,6 +9,7 @@
 
 import { Plugin } from "@opencode/plugin"
 import { runReview, type ReviewInput } from "../lib/qlty-review"
+import { directoryHint, resolveToolDirectory, type DirectoryResolution } from "../lib/qlty-review-directory"
 
 interface ReviewToolInput {
   scope: "diff" | "commit"
@@ -22,6 +23,12 @@ interface ReviewToolInput {
 export default Plugin.define({
   id: "qlty-review",
   async setup(ctx) {
+    // The plugin session domain resolves the caller's directory through the
+    // platform's own discovery/auth — no service-registry path to drift.
+    const getSessionDirectory = async (sessionID: string): Promise<string> => {
+      const info = await ctx.session.get({ sessionID })
+      return info.location.directory
+    }
     await ctx.tool.transform((editor) => {
       editor.namespace({
         name: "qlty",
@@ -44,7 +51,7 @@ export default Plugin.define({
             directory: {
               type: "string",
               description:
-                "Path to the qlty repo. Required if the opencode server's cwd is not the target repo (the tool's cwd is the server, not the agent's session).",
+                "Path to the qlty repo. Defaults to the calling agent session's directory (or its `repo/` child when the session dir is not a git root, then the server cwd as a last resort); pass this to review a repo other than the session's or when the session runs in a repo subdirectory.",
             },
             commit: {
               type: "string",
@@ -72,9 +79,16 @@ export default Plugin.define({
         options: { namespace: "qlty", codemode: true },
         execute: async (input, context) => {
           const i = input as ReviewToolInput
-          const dir = i.directory ?? process.cwd()
-          await context.progress({ status: `qlty_review: git+check/smells in ${dir}` })
+          let resolved: DirectoryResolution | undefined
           try {
+            resolved = await resolveToolDirectory({
+              explicit: i.directory,
+              sessionID: context.sessionID,
+              sessionDirectory: getSessionDirectory,
+              cwd: process.cwd(),
+            })
+            const dir = resolved.directory
+            await context.progress({ status: `qlty_review: git+check/smells in ${dir}` })
             const req: ReviewInput = {
               scope: i.scope,
               directory: dir,
@@ -90,7 +104,7 @@ export default Plugin.define({
             return { content: r.markdown }
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e)
-            return { content: `qlty_review: error — ${msg}` }
+            return { content: `qlty_review: error — ${msg}${resolved ? directoryHint(resolved) : ""}` }
           }
         },
       })
