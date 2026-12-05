@@ -1,13 +1,13 @@
 // qlty-review-directory.test.ts — resolved directory of qlty_review: the
 // explicit argument wins, otherwise the session directory is used, with its
 // `repo/` child as the factory-worktree fallback and cwd as the last resort.
-// External dependencies (REST, git-root check) are injected — no live server.
+// The git-root check is injected — no live filesystem dependency in the tests.
 
 import { describe, expect, test } from "bun:test"
 import {
   directoryHint,
-  readSessionDirectory,
   resolveReviewDirectory,
+  resolveToolDirectory,
   type DirectoryResolution,
 } from "./qlty-review-directory"
 
@@ -89,52 +89,42 @@ describe("directoryHint — текст отказа", () => {
   })
 })
 
-describe("readSessionDirectory — живой REST-ответ", () => {
-  test("location.directory внутри data (формат opencode)", async () => {
-    const dir = await readSessionDirectory("ses_1", {
-      service: () => ({ url: "http://127.0.0.1:49374", password: "pw" }),
-      get: async () => ({ data: { location: { directory: "/env/1991" } } }),
-    })
-    expect(dir).toBe("/env/1991")
-  })
-
-  test("плоский location.directory тоже читается", async () => {
-    const dir = await readSessionDirectory("ses_1", {
-      service: () => ({ url: "http://127.0.0.1:49374", password: "pw" }),
-      get: async () => ({ location: { directory: "/worktree" } }),
-    })
-    expect(dir).toBe("/worktree")
-  })
-
-  test("адрес и авторизация: 0.0.0.0 → 127.0.0.1, Basic opencode:password", async () => {
-    let url = ""
-    let auth = ""
-    await readSessionDirectory("ses_1", {
-      service: () => ({ url: "http://0.0.0.0:49374", password: "pw" }),
-      get: async (u, a) => {
-        url = u
-        auth = a
-        return { data: { location: { directory: "/worktree" } } }
+describe("resolveToolDirectory — платформенный session.get", () => {
+  test("явный directory не вызывает session.get", async () => {
+    let called = false
+    const r = await resolveToolDirectory({
+      explicit: "/other/repo",
+      sessionID: "ses_1",
+      sessionDirectory: async () => {
+        called = true
+        return "/session"
       },
+      cwd: "/server",
     })
-    expect(url).toBe("http://127.0.0.1:49374/api/session/ses_1")
-    expect(auth).toBe(`Basic ${Buffer.from("opencode:pw").toString("base64")}`)
+    expect(r.directory).toBe("/other/repo")
+    expect(called).toBe(false)
   })
 
-  test("нет поля directory → null (фолбэк на cwd)", async () => {
-    const dir = await readSessionDirectory("ses_1", {
-      service: () => ({ url: "http://127.0.0.1:49374", password: "pw" }),
-      get: async () => ({ data: { location: {} } }),
+  test("каталог сессии из session.get проходит в резолвер", async () => {
+    const r = await resolveToolDirectory({
+      sessionID: "ses_1",
+      sessionDirectory: async () => "/env/1991",
+      cwd: "/server",
+      gitRoot: gitRoot(["/env/1991"]),
     })
-    expect(dir).toBeNull()
+    expect(r.directory).toBe("/env/1991")
+    expect(r.source).toBe("session")
   })
 
-  test("сбой чтения реестра → null, не исключение", async () => {
-    const dir = await readSessionDirectory("ses_1", {
-      service: () => {
-        throw new Error("service.json missing")
-      },
-    })
-    expect(dir).toBeNull()
+  test("сбой session.get — громкая ошибка, не тихий откат на cwd", async () => {
+    await expect(
+      resolveToolDirectory({
+        sessionID: "ses_1",
+        sessionDirectory: async () => {
+          throw new Error("no auth")
+        },
+        cwd: "/server",
+      }),
+    ).rejects.toThrow(/session lookup failed \(ses_1\).*pass directory=<path>/)
   })
 })

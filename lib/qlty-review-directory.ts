@@ -4,11 +4,8 @@
 // directory always wins; otherwise the session's own directory is used,
 // with its `repo/` child as the factory-worktree fallback.
 
-import { existsSync, readFileSync } from "node:fs"
-import { homedir } from "node:os"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
-
-const SERVICE_REG = join(homedir(), ".local/state/opencode/service.json")
 
 export type DirectorySource = "explicit" | "session" | "session-repo" | "cwd"
 
@@ -21,7 +18,7 @@ export interface DirectoryResolution {
 export interface ResolveParams {
   /** Explicit tool argument — highest priority. */
   explicit?: string
-  /** location.directory from the live session (REST /session/{id}). */
+  /** location.directory from the live session (plugin session.get). */
   sessionDir?: string | null
   /** Last-resort directory — the server process cwd. */
   cwd: string
@@ -51,41 +48,32 @@ export function directoryHint(resolution: DirectoryResolution): string {
   return ` — session directory: ${resolution.sessionDir ?? "unknown"}; pass directory=<path> explicitly to point at another repo`
 }
 
-interface ServiceReg {
-  url?: string
-  password?: string
+export interface ToolDirectoryParams {
+  /** Explicit tool argument — skips the session lookup entirely. */
+  explicit?: string
+  sessionID: string
+  /** Platform-native session lookup (plugin `ctx.session.get`); no manual REST. */
+  sessionDirectory: (sessionID: string) => Promise<string>
+  cwd: string
+  /** Injectable git-root check, forwarded to the resolver. */
+  gitRoot?: (dir: string) => boolean
 }
 
-interface SessionResponse {
-  data?: { location?: { directory?: unknown } }
-  location?: { directory?: unknown }
-}
-
-export interface SessionLookupDeps {
-  /** Read+parse the service registry; injectable in tests. */
-  service?: () => ServiceReg | null
-  /** GET JSON from the opencode REST API; injectable in tests. */
-  get?: (url: string, auth: string) => Promise<unknown>
-}
-
-/** Read the calling session's directory from the live opencode REST API. */
-export async function readSessionDirectory(sessionID: string, deps: SessionLookupDeps = {}): Promise<string | null> {
+/**
+ * Resolve the tool directory, failing loudly when the platform cannot report
+ * the session — a silent fallback to cwd would restore the original bug.
+ */
+export async function resolveToolDirectory(params: ToolDirectoryParams): Promise<DirectoryResolution> {
+  if (params.explicit) {
+    return { directory: params.explicit, source: "explicit", sessionDir: null }
+  }
   try {
-    const readService = deps.service ?? (() => JSON.parse(readFileSync(SERVICE_REG, "utf-8")) as ServiceReg)
-    const reg = readService()
-    if (!reg) return null
-    const base = `${(reg.url ?? "").replace("0.0.0.0", "127.0.0.1")}/api`
-    const auth = `Basic ${Buffer.from(`opencode:${reg.password ?? ""}`).toString("base64")}`
-    const get =
-      deps.get ??
-      (async (url: string, authorization: string) => {
-        const res = await fetch(url, { headers: { authorization } })
-        return await res.json()
-      })
-    const response = (await get(`${base}/session/${sessionID}`, auth)) as SessionResponse | null
-    const directory = response?.data?.location?.directory ?? response?.location?.directory
-    return typeof directory === "string" && directory !== "" ? directory : null
-  } catch {
-    return null
+    const sessionDir = await params.sessionDirectory(params.sessionID)
+    return resolveReviewDirectory({ sessionDir, cwd: params.cwd, gitRoot: params.gitRoot })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    throw new Error(
+      `session lookup failed (${params.sessionID}): ${msg}; pass directory=<path> explicitly to point at the target repo`,
+    )
   }
 }
