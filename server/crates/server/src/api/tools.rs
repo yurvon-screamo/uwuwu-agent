@@ -985,20 +985,7 @@ impl ToolHub {
             .edit(project, number, patch)
             .await
             .map_err(|e| e.to_string())?;
-        let mut text = match receipt.status {
-            Some(uwuwu_usecase::StatusDelivery::Confirmed { actual }) => {
-                format!("task #{number} updated, carrier confirms: \"{actual}\"")
-            }
-            Some(uwuwu_usecase::StatusDelivery::Unverified { reason }) => format!(
-                "task #{number}: status accepted by GitHub, carrier read did NOT confirm \
-                 ({reason}) — verify the CARRIER (gh, board) yourself, do not retry blindly"
-            ),
-            None => format!("task #{number} updated"),
-        };
-        if receipt.owner_answer_ignored {
-            text.push_str("; owner_answer ignored: no owner-word transition was made (not Needs attention → source stage, not Draft → pipeline stage)");
-        }
-        ok_text(text)
+        ok_text(edit_receipt_text(number, &receipt))
     }
 
     async fn task_claim(&self, args: &Value) -> Result<Value, String> {
@@ -1211,6 +1198,30 @@ impl ToolHub {
              the signature is local; replace the URL in the carrier with text tools)"
         ))
     }
+}
+
+/// Текст квитанции `task_edit`: подтверждение носителя честно, а
+/// вердикт без смены статуса не выдаётся за переход (#1967).
+fn edit_receipt_text(number: u64, receipt: &uwuwu_usecase::EditReceipt) -> String {
+    if receipt.verdict_without_transition {
+        return format!(
+            "task #{number}: status did not change — a verdict needs a status transition"
+        );
+    }
+    let mut text = match &receipt.status {
+        Some(uwuwu_usecase::StatusDelivery::Confirmed { actual }) => {
+            format!("task #{number} updated, carrier confirms: \"{actual}\"")
+        }
+        Some(uwuwu_usecase::StatusDelivery::Unverified { reason }) => format!(
+            "task #{number}: status accepted by GitHub, carrier read did NOT confirm \
+             ({reason}) — verify the CARRIER (gh, board) yourself, do not retry blindly"
+        ),
+        None => format!("task #{number} updated"),
+    };
+    if receipt.owner_answer_ignored {
+        text.push_str("; owner_answer ignored: no owner-word transition was made (not Needs attention → source stage, not Draft → pipeline stage)");
+    }
+    text
 }
 
 fn view_err(e: uwuwu_usecase::ViewError) -> String {
@@ -1912,6 +1923,33 @@ mod tests {
                 "имя {name} из списков вне каталога дескрипторов"
             );
         }
+    }
+
+    #[test]
+    fn verdict_without_transition_receipt_is_honest() {
+        let receipt = uwuwu_usecase::EditReceipt {
+            status: Some(uwuwu_usecase::StatusDelivery::Confirmed {
+                actual: "In Progress".into(),
+            }),
+            owner_answer_ignored: false,
+            verdict_without_transition: true,
+        };
+        let text = edit_receipt_text(42, &receipt);
+        assert!(text.contains("status did not change"), "{text}");
+        assert!(!text.contains("updated"), "{text}");
+    }
+
+    #[test]
+    fn confirmed_transition_receipt_keeps_the_confirmation() {
+        let receipt = uwuwu_usecase::EditReceipt {
+            status: Some(uwuwu_usecase::StatusDelivery::Confirmed {
+                actual: "Review".into(),
+            }),
+            owner_answer_ignored: false,
+            verdict_without_transition: false,
+        };
+        let text = edit_receipt_text(42, &receipt);
+        assert!(text.contains("updated, carrier confirms"), "{text}");
     }
 
     #[test]
