@@ -1203,20 +1203,19 @@ impl ToolHub {
 /// Текст квитанции `task_edit`: подтверждение носителя честно, а
 /// вердикт без смены статуса не выдаётся за переход (#1967).
 fn edit_receipt_text(number: u64, receipt: &uwuwu_usecase::EditReceipt) -> String {
-    if receipt.verdict_without_transition {
-        return format!(
-            "task #{number}: status did not change — a verdict needs a status transition"
-        );
-    }
-    let mut text = match &receipt.status {
-        Some(uwuwu_usecase::StatusDelivery::Confirmed { actual }) => {
-            format!("task #{number} updated, carrier confirms: \"{actual}\"")
+    let mut text = if receipt.verdict_without_transition {
+        format!("task #{number}: status did not change — a verdict needs a status transition")
+    } else {
+        match &receipt.status {
+            Some(uwuwu_usecase::StatusDelivery::Confirmed { actual }) => {
+                format!("task #{number} updated, carrier confirms: \"{actual}\"")
+            }
+            Some(uwuwu_usecase::StatusDelivery::Unverified { reason }) => format!(
+                "task #{number}: status accepted by GitHub, carrier read did NOT confirm \
+                 ({reason}) — verify the CARRIER (gh, board) yourself, do not retry blindly"
+            ),
+            None => format!("task #{number} updated"),
         }
-        Some(uwuwu_usecase::StatusDelivery::Unverified { reason }) => format!(
-            "task #{number}: status accepted by GitHub, carrier read did NOT confirm \
-             ({reason}) — verify the CARRIER (gh, board) yourself, do not retry blindly"
-        ),
-        None => format!("task #{number} updated"),
     };
     if receipt.owner_answer_ignored {
         text.push_str("; owner_answer ignored: no owner-word transition was made (not Needs attention → source stage, not Draft → pipeline stage)");
@@ -1931,12 +1930,13 @@ mod tests {
             status: Some(uwuwu_usecase::StatusDelivery::Confirmed {
                 actual: "In Progress".into(),
             }),
-            owner_answer_ignored: false,
+            owner_answer_ignored: true,
             verdict_without_transition: true,
         };
         let text = edit_receipt_text(42, &receipt);
         assert!(text.contains("status did not change"), "{text}");
         assert!(!text.contains("updated"), "{text}");
+        assert!(text.contains("owner_answer ignored"), "{text}");
     }
 
     #[test]
@@ -1950,6 +1950,7 @@ mod tests {
         };
         let text = edit_receipt_text(42, &receipt);
         assert!(text.contains("updated, carrier confirms"), "{text}");
+        assert!(!text.contains("status did not change"), "{text}");
     }
 
     #[test]
