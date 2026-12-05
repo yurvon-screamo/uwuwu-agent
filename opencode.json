@@ -53,6 +53,16 @@
           "limit": {
             "input": 572000
           }
+        },
+        "hy4-flash": {
+          "limit": {
+            "input": 572000
+          }
+        },
+        "deepseek-v4.1-flash": {
+          "limit": {
+            "input": 550000
+          }
         }
       }
     },
