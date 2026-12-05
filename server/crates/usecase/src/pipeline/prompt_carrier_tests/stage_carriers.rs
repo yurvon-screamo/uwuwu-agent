@@ -7,7 +7,7 @@ use crate::pipeline::actions::{spawn_prompt, STAGE_PROMPTS};
 use crate::pipeline::analyst::analyst_prompt;
 use crate::pipeline::analyst_review::analyst_review_prompt;
 use crate::pipeline::tick::BoardPlan;
-use uwuwu_domain::{Status, Task};
+use uwuwu_domain::{Slot, Status, Task};
 
 const BOARD: &str = "BOARD-1647";
 const PROJECT: &str = "proj-1647";
@@ -61,6 +61,30 @@ fn spawn_prompt_carries_data_marker_pointer_and_contract() {
     assert!(prompt.contains("Methodology: agents/developer.md"));
     assert!(prompt.contains("SLEEPS after the reply"));
     assert!(prompt.contains("uwuwu_person_show") && prompt.contains("uwuwu_docs_read"));
+}
+
+#[test]
+fn spawn_prompt_claim_hint_only_for_dev_family() {
+    let task = Task::new(7, "t".into(), Status::Design);
+    for slot in [Slot::Design, Slot::Dev] {
+        let prompt = spawn_prompt(&board(), &task, slot);
+        assert!(
+            prompt.contains("task_claim"),
+            "{slot:?}: дев-слот обязан уметь занять сессию"
+        );
+    }
+    for slot in [
+        Slot::PlanReview,
+        Slot::ResultReview,
+        Slot::Test,
+        Slot::TestReview,
+    ] {
+        let prompt = spawn_prompt(&board(), &task, slot);
+        assert!(
+            !prompt.contains("task_claim"),
+            "{slot:?}: ревью- и тест-слоту заявка дев-слота не нужна — сессию пишет фабрика"
+        );
+    }
 }
 
 #[test]

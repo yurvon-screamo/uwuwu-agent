@@ -136,6 +136,19 @@ fn developer_def_pins_numeric_grounding_clause() {
 }
 
 #[test]
+fn code_reviewer_def_pins_low_only_fix_owner() {
+    let reviewer = agent_doc("code-quality-reviewer");
+    assert_clauses(
+        &reviewer,
+        "code-quality-reviewer",
+        &[
+            "`fact_track` rows return to `Result review` with the fix mark — the developer makes this move after pushing the fix",
+            "`fact_track`-строки — обратно в `Result review` с пометкой о фиксе: это ход разработчика после пуша",
+        ],
+    );
+}
+
+#[test]
 fn tester_def_pins_reentry_delta_mode() {
     let tester = agent_doc("tester");
     assert_clauses(

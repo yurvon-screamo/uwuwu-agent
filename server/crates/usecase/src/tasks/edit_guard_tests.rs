@@ -1227,6 +1227,50 @@ async fn fresh_verdict_overwrites_the_stale_one() {
 }
 
 #[tokio::test]
+async fn real_verdict_transition_does_not_mark_missing_transition() {
+    let (_, _, writer) = verdict_fixture();
+    let receipt = writer
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("ReviewResult → In Progress легален");
+    assert!(
+        !receipt.verdict_without_transition,
+        "обычный вердикт-переход не помечается как отсутствие перехода"
+    );
+}
+
+#[tokio::test]
+async fn no_op_status_edit_with_verdict_marks_missing_transition() {
+    // #1967: ревьюер повторно шлёт approve на тот же статус — квитанция
+    // обязана назвать отсутствие перехода, а не «updated».
+    let (_, _, writer) = verdict_fixture();
+    let receipt = writer
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status: Some(Status::ReviewResult),
+                verdict: Some(ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("повторная запись того же статуса легальна");
+    assert!(
+        receipt.verdict_without_transition,
+        "вердикт без смены статуса помечен для честной квитанции"
+    );
+}
+
+#[tokio::test]
 async fn non_status_edit_leaves_the_pending_verdict() {
     let (_, state, writer) = verdict_fixture();
     edit_verdict_status(

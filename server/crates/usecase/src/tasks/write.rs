@@ -73,6 +73,9 @@ pub struct EditReceipt {
     /// #1619: ответ был передан, но строка уже не была в Needs attention —
     /// ключ проигнорирован, квитанция обязана сказать это явно.
     pub owner_answer_ignored: bool,
+    /// #1967: вердикт передан на статус, на котором строка уже была —
+    /// перехода не было, квитанция обязана назвать это, а не «updated».
+    pub verdict_without_transition: bool,
 }
 
 /// Квитанция секционной правки (#1152): исход + тело после записи.
@@ -489,10 +492,12 @@ impl TaskWriter for TaskWriteUseCase {
         let mut want_complexity: Option<String> = None;
         let mut status_delivery: Option<StatusDelivery> = None;
         let mut owner_answer_ignored = false;
+        let mut verdict_without_transition = false;
         if let Some(status) = patch.status {
             let answer = patch.owner_answer.as_deref();
             let (current, answer_used) = self.guard_canon(&board, number, status, answer).await?;
             owner_answer_ignored = answer.is_some() && !answer_used;
+            verdict_without_transition = patch.verdict.is_some() && current == status;
             // Гейт полноты полей на выходе из Analys (#1280): волна
             // аналитики обязана выпускать строки с явными Приоритетом
             // и Automerge — решение разбора, не пустота носителя.
@@ -612,6 +617,7 @@ impl TaskWriter for TaskWriteUseCase {
         Ok(EditReceipt {
             status: status_delivery,
             owner_answer_ignored,
+            verdict_without_transition,
         })
     }
 

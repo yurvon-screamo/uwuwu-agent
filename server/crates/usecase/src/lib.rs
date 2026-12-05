@@ -89,6 +89,6 @@ pub use tasks::clean::{
 };
 pub use tasks::views::{sanitize_slug, DocsView, PersonView, TaskView};
 pub use tasks::write::{
-    BodyWriteReceipt, NewTask, SectionAction, SectionEditReport, SectionWrite, TaskPatch,
-    TaskWriteUseCase, TaskWriter,
+    BodyWriteReceipt, EditReceipt, NewTask, SectionAction, SectionEditReport, SectionWrite,
+    TaskPatch, TaskWriteUseCase, TaskWriter,
 };
