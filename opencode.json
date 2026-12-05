@@ -49,11 +49,6 @@
   "providers": {
     "opencode-go": {
       "models": {
-        "hy4-flash-free": {
-          "limit": {
-            "input": 572000
-          }
-        },
         "hy4-flash": {
           "limit": {
             "input": 572000
