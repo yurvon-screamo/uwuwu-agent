@@ -54,8 +54,8 @@ impl SpawnModels {
     }
 
     /// Две карты из `[executor]` и провайдер пика из `[pipeline]`.
-    /// Неполная карта — отказ с именем ключа: серверBarrier-проверка
-    /// полноты карт делает неполное состояние невозможным.
+    /// Неполная карта — отказ с именем ключа: неполное состояние невозможно
+    /// и здесь, и на старте сервера (uwuwu#1798, контракт 4).
     pub fn from_config(
         alias_raw: &HashMap<String, String>,
         assignment_raw: &HashMap<String, String>,
@@ -70,6 +70,24 @@ impl SpawnModels {
                     .map_err(|error| format!("[executor.models].{key}: {error}"))
             })
             .collect::<Result<HashMap<String, ModelAlias>, String>>()?;
+        for agent in [
+            Agent::Developer,
+            Agent::PlanReviewer,
+            Agent::CodeQualityReviewer,
+            Agent::Tester,
+            Agent::TestReviewer,
+            Agent::Analyst,
+            Agent::AnalystReviewer,
+            Agent::Dreamer,
+        ] {
+            let key = naming::agent_name(agent);
+            if !assignments.contains_key(key) {
+                return Err(format!("[executor.models].{key}: нет назначения"));
+            }
+        }
+        if !assignments.contains_key("default") {
+            return Err("[executor.models].default: нет назначения".to_string());
+        }
         Ok(Self::new(aliases, assignments, peak_provider.to_string()))
     }
 

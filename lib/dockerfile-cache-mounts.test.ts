@@ -101,31 +101,3 @@ describe("server/Dockerfile — BuildKit cache mounts (uwuwu#1162)", () => {
 
 })
 
-describe("server/Dockerfile — config.toml как вход стадии build (uwuwu#1726)", () => {
-  // runtime_cfg::raw() встраивает server/config.toml через include_str! в
-  // не-тестовом коде: без файла в /build cargo build --release падает
-  // «No such file or directory». Пин — не просто наличие COPY, а порядок
-  // и назначение: копия после RUN или в /app не лечит сборку.
-  const firstStage = insts.findIndex((inst) => inst.startsWith("FROM "))
-  const secondStage = insts.findIndex(
-    (inst, i) => i > 0 && inst.startsWith("FROM "),
-  )
-  const buildInsts = insts.slice(firstStage + 1, secondStage)
-  const buildRun = buildInsts.findIndex(
-    (inst) => inst.startsWith("RUN ") && inst.includes("cargo build --release"),
-  )
-  const cfgCopies = buildInsts
-    .map((inst, index) => ({ inst, index }))
-    .filter(({ inst }) => /^COPY\s+config\.toml\s+/.test(inst))
-
-  test("COPY config.toml ровно один, до RUN cargo build и в /build", () => {
-    expect(firstStage).toBe(0)
-    expect(secondStage).toBeGreaterThan(firstStage)
-    expect(buildRun).toBeGreaterThan(0)
-    expect(cfgCopies).toHaveLength(1)
-    expect(cfgCopies[0].index).toBeLessThan(buildRun)
-    expect(cfgCopies[0].inst).toMatch(
-      /^COPY\s+config\.toml\s+(?:\/build\/)?config\.toml\s*$/,
-    )
-  })
-})

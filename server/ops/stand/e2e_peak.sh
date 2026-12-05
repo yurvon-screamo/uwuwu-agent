@@ -115,7 +115,7 @@ stand_append_runtime_sections "$CONFIG"
 PEAK_PROVIDER_STAND="zai-coding-plan"
 FLASH_MODEL_STAND="$PEAK_PROVIDER_STAND/glm-peak-stand#high"
 sed -i "s/^peak_provider = .*/peak_provider = \"$PEAK_PROVIDER_STAND\"/" "$CONFIG"
-sed -i "s/^flash = .*/flash = \"$FLASH_MODEL_STAND\"/" "$CONFIG"
+sed -i "s|^flash = .*|flash = \"$FLASH_MODEL_STAND\"|" "$CONFIG"
 sed -i "s/^developer = .*/developer = \"flash\"/" "$CONFIG"
 # Конец окна: peak off (V3/V4 — гейт оценивается временем тика после рестарта)
 sed 's/peak = { enabled = true.*}/peak = { enabled = false, start_min = 0, end_min = 0 }/' \

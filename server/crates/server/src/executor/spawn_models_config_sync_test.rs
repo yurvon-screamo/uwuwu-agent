@@ -25,6 +25,10 @@ fn alias_raw_from_toml_drives_whole_group_and_noncanonical_assignment() {
         analyst = "flash"
         tester = "common"
         plan-reviewer = "smart"
+        code-quality-reviewer = "smart"
+        test-reviewer = "smart"
+        analyst-reviewer = "common"
+        dreamer = "smart"
     "#;
     let cfg: crate::config::ExecutorCfg = toml::from_str(raw).expect("валидный toml");
     let models = SpawnModels::from_config(&cfg.model_aliases, &cfg.models, "zai-coding-plan")
