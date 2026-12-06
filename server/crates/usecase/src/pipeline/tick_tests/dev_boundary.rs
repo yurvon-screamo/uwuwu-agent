@@ -4,10 +4,7 @@
 use super::*;
 use crate::pipeline::stall_gates::StallAct;
 use crate::pipeline::tick::CupGate;
-use crate::ports::PrState;
-use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
-use std::sync::atomic::AtomicBool;
 
 fn boundary_usecase(
     rows: Vec<Task>,
@@ -15,36 +12,14 @@ fn boundary_usecase(
     sessions: FakeSessions,
     state: Arc<MemState>,
 ) -> (TickUseCase, Arc<FakeBoard>, Arc<FakeSessions>) {
-    let board = Arc::new(FakeBoard {
-        rows: rows.into(),
-        log: Mutex::default(),
+    let (usecase, board, sessions, _) = fixture_usecase_with_models(
+        rows,
         comments,
-        fields_fails: false,
-        set_session_fails: false,
-        set_pr_fails: AtomicBool::new(false),
-        clear_session_fails: AtomicBool::new(false),
-        status_fails: AtomicBool::new(false),
-        comments_fails: AtomicBool::new(false),
-        comment_fails: AtomicBool::new(false),
-    });
-    let sessions = Arc::new(sessions);
-    let prs = Arc::new(FakePrs {
-        state: PrState::Missing,
-        merges: Mutex::default(),
-        merge_fails: AtomicBool::new(false),
-        probes: Mutex::default(),
-        url: Mutex::default(),
-    });
-    let usecase = TickUseCase {
-        board: board.clone(),
-        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        prs,
-        clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(SpawnModels::canonical()),
-        boot_ms: 0,
-        quota: None,
-    };
+        Arc::new(FixedClock),
+        sessions,
+        Arc::new(SpawnModels::canonical()),
+    );
     (usecase, board, sessions)
 }
 
