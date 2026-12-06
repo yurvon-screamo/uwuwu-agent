@@ -15,4 +15,4 @@ Optimize for the reader. Code is read far more often than it is written.
 - DRY applies to knowledge, not to identical text. Extract on the third occurrence, when copies change together.
 - Add no abstraction without a real domain name.
 - Subtract before you add: remove what became redundant first.
-- Attack the premise: repeated failures on one gate mean the shared premise is wrong.
+- Attack the premise: two fixes failing the same check share a wrong premise. Write it in one sentence, find what holds the imbalance, fix it, and do not start a third fix.

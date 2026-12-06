@@ -7,7 +7,7 @@ description: Invoke this skill when you need to audit the codebase — find code
 
 Act as a senior engineer and architect — conduct a systematic codebase audit to identify code smells, technical debt, cumulative complexity, and information security vulnerabilities. The goal is to provide a **complete and objective picture of the codebase health** with prioritized issues. Remediation planning is outside this flow's scope — findings go into audit-tracker issues (uwuwu tasks) or a follow-up PR.
 
-> **Checklists live in `rules-*` skills.** This flow orchestrates them — do not duplicate the rules here.
+> **Checklists live in `rules-*` skills where available; this flow carries its own security red flags.** Do not duplicate the available checklists here.
 > - Code smells → `rules-clean-code`
 > - qlty commands → `rules-qlty`
 
@@ -46,7 +46,7 @@ qlty smells --all                                    # Code smells (duplication,
 
 ### Step 3: Expert Review
 
-Based on data from Step 2, conduct an in-depth analysis. **Apply the checklists from `rules-*` skills — do not restate them here.**
+Based on data from Step 2, conduct an in-depth analysis. **Apply the `rules-*` checklists where available and the security red flags below.**
 
 #### 3.1 Code Smells → apply `rules-clean-code`
 
@@ -103,7 +103,7 @@ If the project is large — split it into logical blocks and run sub-agents **in
 
 > Conduct a detailed audit of the following codebase block: [Block description, list of files/directories].
 >
-> Apply the code-smell criteria above and the security red flags from Step 3. Evaluate each issue using the impact matrix (change frequency, velocity impact, bug risk, accumulation effect).
+> Check code smells (SRP violations, naming, redundant comments, duplication, magic numbers, dead code) and security red flags (hardcoded credentials, injections, weak auth, IDOR, missing rate-limiting, insecure CORS, CVEs). Evaluate each issue using the impact matrix (change frequency, velocity impact, bug risk, accumulation effect).
 >
 > Check for cumulative complexity: pattern viruses, leaky abstractions, implicit business rules.
 >
@@ -131,8 +131,6 @@ Combine all data into a final report. Use the format below.
 | Total codebase size | [number of files / lines] |
 | Files with linting errors | [N of M] |
 | Code smells (qlty) | [N] |
-| Functions > 100 lines | [N] |
-| Files > 300 lines | [N] |
 | Code duplication | [X%] |
 | Top-5 most complex files | [list] |
 | 🛡 Security vulnerabilities found | [N] (critical: [N]) |

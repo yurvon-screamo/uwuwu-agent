@@ -53,6 +53,8 @@ Review every changed test. Each finding gets `file:line`.
   wall-clock time, random values, or execution order.
 - **Semantics (К4)**: the test rules live in `rules-test-rule`; check them against that skill, not
   against a local checklist. Verify the pyramid level: unit logic is not smuggled into e2e.
+  Mutation probe: flip the production condition in your head — at least one test must flip with it;
+  boundary values are covered on both sides.
 
 A production-code bug surfaced by the test delta → return the row to `Testing` with a bug report;
 the tester opens the regular fail loop. You do not set the row to `In Progress`: production code is

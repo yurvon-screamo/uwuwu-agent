@@ -57,7 +57,7 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
 **Delta mode (a re-entry after the bug loop)**: the developer fixed your bug report, the task
 came back. Verify the fix against your past report in the threads — do not re-review everything
 from scratch (code review of the fix was already done by the reviewer). The manual run — only the path
-touched by the fix; new coverage for the fix — per the auto-coverage methodology.
+touched by the fix; new coverage for the fix — per `rules-test-rule` and the pin rule in Phase 2.
 
 **The bug-loop deadlock**: a third `fail` round in a row on the same bug (fixes do not converge) —
 surface the deadlock to the user: a question-comment describing the divergence, the `Needs attention` status.
@@ -101,6 +101,10 @@ and do everything they would do.
 ## Phase 2 — auto-coverage
 
 Test rules live in `rules-test-rule`. Name in the report the layers you covered and the bugs you pinned.
+
+**Regression pins.** Every bug found by you or the user on this task and fit for automation is pinned by a test before the verdict — otherwise it will return. Red-green: the found bug first fails the new test, the developer's fix makes it green.
+
+**Configuration is not a test subject.** Do not blanket-cover application configuration with tests (field values, defaults, wiring). Check behavior at the boundaries; a config-only change is checked by the live run and the project's own config validation.
 
 ## What counts as a bug (fail)
 
