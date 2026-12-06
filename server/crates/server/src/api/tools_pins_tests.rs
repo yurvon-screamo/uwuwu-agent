@@ -82,6 +82,35 @@ async fn docs_append_keeps_body_of_existing_doc() {
     assert_eq!(stored, format!("{seeded}строка B\n"));
 }
 
+/// #1986: тул-путь `docs_append` отделяет заголовок пустой строкой.
+/// Проверка идёт через мок-хаб, но дубль делит с продом одну
+/// append-конкатенацию — старая семантика здесь больше не маскируется.
+#[tokio::test]
+async fn docs_append_separates_heading_from_previous_body() {
+    let tools = hub();
+    let slug = "Experience/devops/Опыт (append-separator)";
+    let seeded =
+        "---\ntitle: Опыт (append-separator)\ndate: 2026-11-19\n---\n\n## Старый раздел\n\n- пункт\n";
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": seeded }),
+    )
+    .await
+    .expect("write");
+    call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "## Новый раздел" }),
+    )
+    .await
+    .expect("append");
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, format!("{seeded}\n## Новый раздел\n"));
+}
+
 /// Слаг-гард (#1613, развилка Б): append на несуществующем доке —
 /// громкий отказ append-nonexistent со строкой-лекарством; файл не
 /// создаётся (класс «ловится только docs_ls после записи» умер).

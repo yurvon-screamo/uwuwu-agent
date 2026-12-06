@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 use uwuwu_usecase::{DocDeleteCommit, PostCheck, UsecaseError, UsecaseResult};
 
-use crate::wiki::encode_path;
+use crate::wiki::{append_to, encode_path};
 
 /// Снимок версии дока для проверки перед коммитом (#1697): путь и blob sha
 /// из живого чтения. Проверяется в дереве того же head, от которого строится
@@ -342,18 +342,6 @@ fn contents_url(repo: &str, path: &str) -> String {
     format!("/repos/{repo}/contents/{}", encode_path(path))
 }
 
-/// Append-конкатенация: тело дока сохраняется целиком, строка — в конец
-/// (гард «append не режет тело», инцидент #1353). Чистая функция —
-/// юнит-фикстура «док с fm и многострочным телом».
-fn append_to(mut current: String, line: &str) -> String {
-    if !current.ends_with('\n') {
-        current.push('\n');
-    }
-    current.push_str(line);
-    current.push('\n');
-    current
-}
-
 /// Стандартный base64-декодер (алфавит + /, с паддингом).
 pub fn base64_std(input: &str) -> Option<Vec<u8>> {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -433,25 +421,6 @@ mod tests {
             "/repos/o/r/contents/docs/cron/x/journal.md"
         );
         assert!(contents_url("o/r", "docs/cron/x/Журнал.md").contains("%D0%96"));
-    }
-
-    /// Гард «append не режет тело» (#1353): fm и многострочное тело
-    /// сохраняются, строка дописывается в конец.
-    #[test]
-    fn append_keeps_fm_and_body() {
-        let doc = "---\ntitle: Опыт\ndate: 2026-11-19\n---\n\n# Опыт\n\n## Форензика\nтело\n";
-        let next = append_to(doc.to_string(), "строка B");
-        assert!(next.starts_with("---\ntitle: Опыт"), "fm потерян: {next}");
-        assert!(next.contains("## Форензика\nтело"), "тело потеряно: {next}");
-        assert!(
-            next.ends_with("тело\nстрока B\n"),
-            "строка не в конце: {next}"
-        );
-    }
-
-    #[test]
-    fn append_joins_unterminated_tail_with_newline() {
-        assert_eq!(append_to("без переноса".into(), "B"), "без переноса\nB\n");
     }
 }
 

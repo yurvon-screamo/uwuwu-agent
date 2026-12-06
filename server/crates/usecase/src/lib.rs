@@ -81,7 +81,6 @@ pub use tasks::board_status::{
     verify_attempts, BoardStatusRenameUseCase, BoardStatusRepo, RenameReport, StatusFieldImage,
     StatusOption, StatusPreImage, StatusPreImageStore,
 };
-pub use tasks::body_hash;
 pub use tasks::clean::{
     clean_batch_cap, CleanBoardRepo, CleanExecReport, CleanJournal, CleanJournalStore, CleanRow,
     CleanRowReport, CleanVerdict, IssueProbe, RowBinding, TaskCleanUseCase, UndoOutcome,
@@ -92,3 +91,4 @@ pub use tasks::write::{
     BodyWriteReceipt, EditReceipt, NewTask, SectionAction, SectionEditReport, SectionWrite,
     TaskPatch, TaskWriteUseCase, TaskWriter,
 };
+pub use tasks::{atx_heading_level, body_hash};
