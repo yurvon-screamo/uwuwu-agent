@@ -109,7 +109,7 @@ fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
     // на КАЖДОМ сайте спавна, а не только в Design (деф их не дублирует).
     // Ассерты — фрагментами клауз, а не одиночными токенами: токен
     // «Needs attention» встречается и в абзаце про ответ владельца, токен
-    // «uwuwu_task_edit» — там же, и удаление целой опции их не краснило.
+    // «tools.uwuwu.task_edit» — там же, и удаление целой опции их не краснило.
     let board = board();
     for (i, slot) in all_slots().into_iter().enumerate() {
         let task = Task::new(200 + i as u64, "t".into(), Status::Design);
@@ -117,7 +117,7 @@ fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
 
         for clause in [
             "SLEEPS after the reply",
-            "a status transition (uwuwu_task_edit",
+            "a status transition (tools.uwuwu.task_edit",
             "+ status\n«Needs attention»",
             "owner_answer",
         ] {
@@ -126,7 +126,7 @@ fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
                 "слот {slot:?}: контракт хода потерял «{clause}»"
             );
         }
-        for hint in ["uwuwu_person_show", "uwuwu_docs_read"] {
+        for hint in ["tools.uwuwu.person_show()", "tools.uwuwu.docs_read({slug:"] {
             assert!(
                 prompt.contains(hint),
                 "слот {slot:?}: bootstrap-подсказка UC-05 потеряла «{hint}»"

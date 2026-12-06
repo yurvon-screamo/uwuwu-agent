@@ -32,7 +32,7 @@ remarks.
    one notification to the owner. The format — from the «Формат вывода» section; the verdict line
    `Статус: approve|request_changes` is mandatory (Low-only — `approve`, список Low в отчёте).
 4. **The status after the verdict** — `uwuwu_task_edit`:
-   approve → `Testing` · request_changes → `In Progress` · Low-only → `In Progress`
+   approve → `Testing` (a `fact_track` row — `Review`: its test contour is closed, the guard refuses `Testing`) · request_changes → `In Progress` · Low-only → `In Progress`
    (`fact_track` rows return to `Result review` with the fix mark — the developer makes this move after pushing the fix; see the Low-only section below):
    the developer fixes the Low items and moves the row forward themselves, without a second review.
    Both verdict status edits carry the structured verdict key `verdict` (#1837):

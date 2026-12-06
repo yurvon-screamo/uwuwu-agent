@@ -7,6 +7,20 @@ use crate::naming;
 use crate::ports::Liveness;
 use uwuwu_domain::{Agent, Slot, Status, Task};
 
+/// Мягкий пинг учит тому же вызову, что и спавн-промпт: проект доски и
+/// форма Code Mode — иначе агент чужой доски повторяет отказ по проекту.
+pub(crate) fn soft_ping_prompt(board: &BoardPlan, number: u64) -> String {
+    format!(
+        "⏰ Soft ping: the turn has finished without the status transition — \
+         row #{number} is stalled. Close the transaction per the turn contract: \
+         tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: <next stage>}}) \
+         or ask the owner in a comment + Needs attention. \
+         After an owner reply, fix it verbatim in the body/thread and pass \
+         owner_answer with the source status when clearing Needs attention.",
+        project = board.project,
+    )
+}
+
 impl TickUseCase {
     /// Действие сталл-раунда (сталые раунды сюда не доходят — бутстрап
     /// выше, #1585/#1281): эскалация владельцу (пинги исчерпаны),
@@ -130,20 +144,8 @@ impl TickUseCase {
             if let Some(agent) = Agent::of_slot(slot) {
                 gw.switch_agent(session, agent).await?;
             }
-            gw.prompt(
-                session,
-                &format!(
-                    "⏰ Soft ping: the turn has finished without the status transition — \
-                     row #{} is stalled. Close the transaction per the turn contract: \
-                     uwuwu_task_edit {{number: {}, status: <next stage>}} \
-                     or ask the owner in a comment + Needs attention. \
-                     After an owner reply, fix it verbatim in the body/thread and pass \
-                     owner_answer with the source status when clearing Needs attention.",
-                    task.number(),
-                    task.number()
-                ),
-            )
-            .await?;
+            gw.prompt(session, &soft_ping_prompt(board, task.number()))
+                .await?;
             self.state
                 .mark_stall_ping(&board.board, task.number(), task.status(), now);
             tracing::info!(

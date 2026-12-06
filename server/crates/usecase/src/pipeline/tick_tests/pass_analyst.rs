@@ -26,6 +26,7 @@ async fn analyst_multiboard_no_oversell_within_tick() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let u = AnalystUseCase {
         board: board.clone(),
@@ -476,6 +477,7 @@ async fn analyst_verdictless_waves_do_not_burn_cycles() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let clock = Arc::new(AdvClock(AtomicU64::new(2000)));
     let u = AnalystUseCase {
@@ -592,6 +594,7 @@ async fn analyst_three_real_rounds_escalate_with_honest_message() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         })
     };
     let mut u = AnalystUseCase {

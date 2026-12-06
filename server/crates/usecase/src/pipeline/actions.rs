@@ -223,7 +223,8 @@ impl TickUseCase {
     /// раундов — ценность мастер-сессии, линию держит нативный порог
     /// (срез 3). Гейты — как у будильника: CUP держит (маркер persists),
     /// ход в полёте — доставка на тике после ответа. Err — маркер открыт,
-    /// ретрай следующим тиком.
+    /// ретрай следующим тиком. Комменты свежее активности сессии (#2003)
+    /// едут в промпт, когда seen сдвинулся мимо вердикта само-эхом автора.
     async fn deliver_tester_reentry(
         &self,
         board: &BoardPlan,
@@ -247,27 +248,43 @@ impl TickUseCase {
             return Ok(WakeAct::None);
         }
         let sessions = self.sessions.project(&board.project);
+        let comments = self.board.latest_comments(task.number()).await?;
+        let activity = sessions.last_activity_ms(session).await?;
+        // Без пробы активности нет границы свежести: fail-closed, чтобы не
+        // совать в промпт весь журнал (деградация пробы — не повод засорять его).
+        let fresh: Vec<&CommentRef> = comments
+            .iter()
+            .filter(|c| activity.is_some_and(|at| c.created_ms > at))
+            .collect();
+        let mut prompt = format!(
+            "Repeat testing round for task #{}: run the delta per Delta mode (agents/tester.md) — verdict only after a real delta run. \
+             If the owner answered a Needs attention question, fix the reply verbatim in the body/thread and pass owner_answer when clearing it.",
+            task.number()
+        );
+        if !fresh.is_empty() {
+            let body = fresh
+                .iter()
+                .map(|c| c.body.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n---\n\n");
+            prompt.push_str(&format!(
+                "\n\nComments published after this session's last activity (read them before the delta):\n\n{}",
+                body
+            ));
+        }
         // Пин агента слота перед ходом (#1300) — как на будильнике.
         // Отказ — Err без гашения маркера: доставка повторится тиком.
         if let Some(agent) = Agent::of_slot(Slot::Test) {
             sessions.switch_agent(session, agent).await?;
         }
-        sessions
-            .prompt(
-                session,
-                &format!(
-                    "Repeat testing round for task #{}: run the delta per Delta mode (agents/tester.md) — verdict only after a real delta run. \
-                     If the owner answered a Needs attention question, fix the reply verbatim in the body/thread and pass owner_answer when clearing it.",
-                    task.number()
-                ),
-            )
-            .await?;
+        sessions.prompt(session, &prompt).await?;
         self.state
             .clear_round_reentry_pending(&board.board, task.number());
         tracing::info!(
             event = "wakeup.tester_reentry_delivered",
             number = task.number(),
             session = %session,
+            fresh = fresh.len(),
             "Re-entry wake тестера доставлен в мастер-сессию"
         );
         Ok(WakeAct::Woke)
@@ -1179,10 +1196,11 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
     // Заявка дев-слота — только дев-семейству: ревью- и тест-сессии
     // приписывает фабрика, и пример из шаблона не должен звать их туда.
     let claim_hint = match slot {
-        Slot::Design | Slot::Dev => {
-            "\n- claim the dev slot: uwuwu_task_claim {session: your ses_…}"
-        }
-        _ => "",
+        Slot::Design | Slot::Dev => format!(
+            "\n- claim the dev slot: tools.uwuwu.task_claim({{number: {number}, session: your ses_…}})",
+            number = task.number()
+        ),
+        _ => String::new(),
     };
     let finish = match slot {
         Slot::Design => "plan into the body → set the status to «Plan review»",
@@ -1207,24 +1225,24 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
          \n\
          ⚠ Turn contract: your session SLEEPS after the reply — the pipeline will not\n\
          continue until you close the transaction. Do not end the turn without one of:\n\
-         1) a status transition (uwuwu_task_edit {{number, status}}): {finish};\n\
-         2) a question to the owner in a comment (uwuwu_task_comment) + status\n\
+         1) a status transition (tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}})): {finish};\n\
+         2) a question to the owner in a comment (tools.uwuwu.task_comment) + status\n\
          «Needs attention».\n\
          «Worked and went silent» = the row hangs until the pipeline auto-ping\n\
          (15 min after a finished turn, up to 60 min while the turn is in progress).\n\
          \n\
          After the owner answers a question in Needs attention: fix the verbatim\n\
-         reply in the body or thread, then call uwuwu_task_edit with owner_answer\n\
+         reply in the body or thread, then call tools.uwuwu.task_edit with owner_answer\n\
          set to that reply and the source status — the gate requires it.\n\
          \n\
          The platform goes through the uwuwu server MCP tools (Code Mode: tools.uwuwu.*):\n\
-         - task body and comments: uwuwu_task_get {{number: {number}}}\n\
-         - owner persona (read first): uwuwu_person_show\n\
-         - project canon docs: uwuwu_docs_read {{slug: \"Projects/{project}/README\"}},\n\
+         - task body and comments: tools.uwuwu.task_get({{number: {number}, project: \"{project}\"}})\n\
+         - owner persona (read first): tools.uwuwu.person_show()\n\
+         - project canon docs: tools.uwuwu.docs_read({{slug: \"Projects/{project}/README\"}}),\n\
            Design Spec (Projects/{project}/Design Spec; if absent — a normal skip), Deployment\n\
-         - run the task: uwuwu_task_edit / task_comment{claim_hint}\n\
+         - run the task: tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}}) / tools.uwuwu.task_comment({{number: {number}, text: …}}) — the status call always names the board project; comment and claim are number-addressed{claim_hint}\n\
          \n\
-         Work per the AGENTS.md canon; reports and questions go in comments (uwuwu_task_comment).",
+         Work per the AGENTS.md canon; reports and questions go in comments (tools.uwuwu.task_comment).",
         number = task.number(),
         title = task.title(),
         board = board.board,

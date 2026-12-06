@@ -34,6 +34,7 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
         activity_fails_sessions: Mutex::new(vec![

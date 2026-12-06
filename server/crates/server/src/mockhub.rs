@@ -51,19 +51,31 @@ struct SeedRow {
     status: Status,
     priority: Priority,
     days_closed: u64,
+    /// Классовые флаги строки (#1933): пару `Direct`+`FactTrack` MCP
+    /// создать не даёт (инвариант записи), стенду она нужна как вход.
+    direct: bool,
+    fact_track: bool,
 }
 
 /// Парсинг UWUWU_MOCK_SEED: «;»-раздельные строки «board:number:status»
 /// или «number:status» (без тега — видна на всех досках стенда);
 /// хвост «:high|medium|low» задаёт приоритет (преемпшен #1259 e2e);
 /// пятая часть «:days» — возраст закрытия issue (клин #1293 e2e).
+/// Хвост «:classes=direct+ft» — классовые флаги строки (#1933).
 /// Трёхчастные сиды дискриминируются первой частью: число →
 /// «number:status:priority», иначе — «board:number:status» (доска
 /// нечисловая; «In Progress» номером быть не может — парсер отсечёт).
 fn parse_seeds(raw: &str) -> Vec<SeedRow> {
     raw.split(';')
         .filter_map(|entry| {
-            let parts: Vec<&str> = entry.split(':').collect();
+            let mut parts: Vec<&str> = entry.split(':').collect();
+            let (mut direct, mut fact_track) = (false, false);
+            if let Some(classes) = parts.last().and_then(|p| p.trim().strip_prefix("classes=")) {
+                let has = |name: &str| classes.split('+').any(|c| c.trim() == name);
+                direct = has("direct");
+                fact_track = has("fact_track") || has("ft");
+                parts.pop();
+            }
             let (board, number, status, prio, days) = match parts.as_slice() {
                 [board, n, s, p, d] => (
                     Some((*board).trim().to_string()),
@@ -86,6 +98,8 @@ fn parse_seeds(raw: &str) -> Vec<SeedRow> {
                 status: uwuwu_usecase::parse_status(status.trim()),
                 priority: uwuwu_usecase::parse_priority(prio),
                 days_closed: days,
+                direct,
+                fact_track,
             })
         })
         .collect()
@@ -169,6 +183,8 @@ impl MemoryHub {
             status,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }])
     }
 
@@ -183,6 +199,8 @@ impl MemoryHub {
                 status,
                 priority: Priority::Empty,
                 days_closed: 0,
+                direct: false,
+                fact_track: false,
             }],
             None => Vec::new(),
         })
@@ -322,6 +340,25 @@ impl MemoryHub {
                     .expect("system clock после эпохи")
                     .as_millis() as u64;
                 task.set_closed_at(now_ms - seed.days_closed * 86_400_000);
+            }
+            // классовые флаги (#1933): сид ставит пару, которую инвариант
+            // записи (create/edit) не пропускает — вход B-сценария стенда.
+            // Оба носителя, как set_board_cells: строка и state.fields.
+            if seed.direct {
+                task.set_direct(true);
+                state
+                    .fields
+                    .entry(seed.number)
+                    .or_default()
+                    .set_direct(true);
+            }
+            if seed.fact_track {
+                task.set_fact_track(true);
+                state
+                    .fields
+                    .entry(seed.number)
+                    .or_default()
+                    .set_fact_track(true);
             }
             state.tasks.insert(seed.number, task);
             if let Some(board) = &seed.board {
@@ -562,6 +599,10 @@ impl TaskBoardRepo for MemoryHub {
             }
             if let Some(f) = fact_track {
                 task.set_fact_track(f);
+                // carrier-истина и для флага (#1933): так же, как у direct —
+                // без записи в state.fields обогащение сбрасывало бы флаг
+                // на каждом чтении доски
+                state.fields.entry(number).or_default().set_fact_track(f);
             }
             if let Some(c) = complexity {
                 let parsed = uwuwu_usecase::parse_complexity(c);
@@ -1024,12 +1065,10 @@ impl uwuwu_usecase::WikiRepo for MemoryHub {
                     "doc does not exist: {slug}"
                 )));
             };
-            if !entry.is_empty() && !entry.ends_with('\n') {
-                entry.push('\n');
-            }
-            entry.push_str(line);
-            entry.push('\n');
-            Ok(entry.lines().count())
+            let next = crate::wiki::append_to(std::mem::take(entry), line);
+            let count = next.lines().count();
+            *entry = next;
+            Ok(count)
         })
     }
 }
@@ -1221,6 +1260,8 @@ mod tests {
             status: Status::ReviewResult,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }]);
         let url = uwuwu_domain::PrUrl::parse("https://github.com/a/c/pull/31").unwrap();
         // без ветки — инвариант open_pr: PR без ветки не существует
@@ -1250,6 +1291,8 @@ mod tests {
             status: Status::ReviewResult,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }]);
         // сид стенда ленивый (ensure_seed на чтениях) — прогрев до close
         assert!(
@@ -1310,6 +1353,8 @@ mod tests {
             status: Status::Analys,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }]);
         let own = hub
             .row_status("Задачи uwuwu", 11)
@@ -1343,6 +1388,8 @@ mod tests {
             status: Status::Analys,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }]);
         assert!(
             hub.row_exists("Задачи uwuwu", 11)
@@ -1498,6 +1545,104 @@ mod tests {
             "#1271: тип из POST create виден в read_board стенда"
         );
         assert!(!t.automerge());
+    }
+
+    #[test]
+    fn parse_seeds_reads_class_flags_tail() {
+        // #1933: пару `Direct`+`FactTrack` инвариант записи не пропускает
+        // (create и task_edit), стенду она нужна входом гарда — хвост
+        // сида. Оба написания флага (`ft` из доки, `fact_track`) — одно.
+        let rows = parse_seeds(
+            "stand:903:In Progress:high:0:classes=direct+ft;\
+             stand:904:In Progress:high:0:classes=fact_track;\
+             stand:905:In Progress:high:0:classes=direct",
+        );
+        let flags = |n: u64| {
+            rows.iter()
+                .find(|r| r.number == n)
+                .map(|r| (r.direct, r.fact_track))
+        };
+        assert_eq!(flags(903), Some((true, true)), "пара: direct + ft");
+        assert_eq!(flags(904), Some((false, true)), "одиночный факт-трек");
+        assert_eq!(flags(905), Some((true, false)), "одиночный direct");
+        // хвост классов не съедает приоритет и возраст закрытия
+        let pair = rows.iter().find(|r| r.number == 903).unwrap();
+        assert_eq!(pair.priority, Priority::High);
+        assert_eq!(pair.days_closed, 0);
+    }
+
+    /// #1933: пара классов — единственный вход сценария парковки на стенде
+    /// (инвариант записи пару не пропускает). Сид обязан положить флаги в
+    /// оба носителя тика: строку снапшота и REST-обогащение. Потеря любого
+    /// делает гард пары слепым и стендовый e2e — пустым.
+    #[tokio::test]
+    async fn seeded_class_pair_reaches_snapshot_and_enrichment() {
+        let hub = MemoryHub::with_seeds(parse_seeds(
+            "stand:903:In Progress:high:0:classes=direct+ft;\
+             stand:904:In Progress:high:0:classes=ft",
+        ));
+        let rows = hub.read_board("stand").await.expect("доска");
+        let flags = |n: u64| {
+            rows.iter()
+                .find(|t| t.number() == n)
+                .map(|t| (t.direct(), t.fact_track()))
+        };
+        assert_eq!(flags(903), Some((true, true)), "пара видна снапшоту");
+        assert_eq!(flags(904), Some((false, true)), "одиночный флаг");
+
+        let pair = hub.issue_fields(903).await.expect("обогащение");
+        assert!(
+            pair.direct() && pair.fact_track(),
+            "пара видна REST-обогащению — гард тика её увидит"
+        );
+        let single = hub.issue_fields(904).await.expect("обогащение");
+        assert!(
+            !single.direct() && single.fact_track(),
+            "обогащение не дорисовывает соседний флаг"
+        );
+    }
+
+    /// #1933: срез A — флаг `fact_track` едет путём `direct`. Запись ячейки
+    /// доски обязана попасть в оба носителя: иначе `apply_fields` сбросит
+    /// флаг на первом же чтении (прецеденты direct #1616, complexity #1689).
+    #[tokio::test]
+    async fn fact_track_cell_write_reaches_snapshot_and_enrichment() {
+        let hub = MemoryHub::with_seeds(parse_seeds("stand:905:In Progress:high:0"));
+        hub.read_board("stand").await.expect("материализация сида");
+        hub.set_board_cells("stand", 905, None, None, None, Some(true), None)
+            .await
+            .expect("запись fact_track");
+        let rows = hub.read_board("stand").await.expect("доска");
+        let row = rows.iter().find(|t| t.number() == 905).expect("строка");
+        assert!(row.fact_track(), "флаг виден снапшоту после записи");
+        assert!(!row.direct(), "соседний флаг не задет");
+        assert!(
+            hub.issue_fields(905)
+                .await
+                .expect("обогащение")
+                .fact_track(),
+            "флаг в REST-обогащении — apply_fields его не сбросит"
+        );
+
+        hub.set_board_cells("stand", 905, None, None, None, Some(false), None)
+            .await
+            .expect("снятие fact_track");
+        let rows = hub.read_board("stand").await.expect("доска");
+        assert!(
+            !rows
+                .iter()
+                .find(|t| t.number() == 905)
+                .expect("строка")
+                .fact_track(),
+            "снятый флаг не держится в снапшоте"
+        );
+        assert!(
+            !hub.issue_fields(905)
+                .await
+                .expect("обогащение")
+                .fact_track(),
+            "снятый флаг не держится в обогащении"
+        );
     }
 
     #[tokio::test]

@@ -101,6 +101,7 @@ async fn direct_row_with_lost_session_is_never_resurrected() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let prs = Arc::new(FakePrs {
         state: PrState::Missing,
@@ -488,6 +489,7 @@ async fn orphan_deleted_when_set_session_fails() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions::new());
     let u = TickUseCase {

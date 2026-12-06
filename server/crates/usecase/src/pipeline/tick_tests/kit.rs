@@ -47,6 +47,10 @@ pub(super) struct FakeBoard {
     /// Отказ set_status (эскалационный ретрай: счётчик стоит на капе —
     /// #1311, ревью L2).
     pub(super) status_fails: AtomicBool,
+
+    /// Отказ post_comment (#1933): гард пары не доставил объяснение —
+    /// строка не снимается с тика и обслуживается обычным путём.
+    pub(super) comment_fails: AtomicBool,
 }
 
 #[async_trait]
@@ -185,15 +189,19 @@ impl TaskBoardRepo for FakeBoard {
                 // сложность (#1689): REST-носитель каноничен, как и у direct —
                 // без неё apply_fields сбрасывал бы сдвиг на каждом тике
                 f.set_complexity(t.complexity());
+
+                // fact_track (#1933): тот же канонический путь, что у direct —
+                // фейк без переноса сбрасывал бы флаг пары на каждом тике
+                f.set_fact_track(t.fact_track());
                 f
             })
             .unwrap_or_default())
     }
     async fn post_comment(&self, n: u64, body: &str) -> UsecaseResult<String> {
-        // Точечная инъекция отказа запасного поста (#1993): тест кладёт
-        // коммент-маркер в хвост доски, без поля-флага в каждом билдере.
-        if self.comments.iter().any(|c| c.body == "post-fail") {
-            return Err(UsecaseError::Session("post недоступен (мок #1993)".into()));
+        if self.comment_fails.load(Ordering::Relaxed) {
+            return Err(UsecaseError::Session(
+                "post_comment недоступен (мок)".into(),
+            ));
         }
         let mut log = self.log.lock().unwrap();
         let id = format!("posted-{}", log.len() + 1);
@@ -812,6 +820,9 @@ pub(super) struct MemStateInner {
     /// потерянные доставки: (number, статус раунда) — счёт по журналу (#1288)
     pub(super) lost: Vec<(u64, Status)>,
 
+    /// объяснение классовой пары доставлено (#1933): number-журнал
+    pub(super) class_explained: Vec<u64>,
+
     /// mark_spawn-журнал: (number, slot, ms) — кулдаун-сценарии (#1163)
     pub(super) spawn_ms: Vec<(u64, Slot, u64)>,
 
@@ -1033,6 +1044,16 @@ impl TickStateStore for MemState {
     }
     fn clear_lost_session(&self, _b: &str, n: u64) {
         self.0.lock().unwrap().lost.retain(|(num, _)| *num != n);
+    }
+    fn class_conflict_explained(&self, _b: &str, n: u64) -> bool {
+        self.0.lock().unwrap().class_explained.contains(&n)
+    }
+    fn set_class_conflict_explained(&self, _b: &str, n: u64, explained: bool) {
+        let mut g = self.0.lock().unwrap();
+        g.class_explained.retain(|num| *num != n);
+        if explained {
+            g.class_explained.push(n);
+        }
     }
     fn analys_review_loop(&self, _b: &str, n: u64) -> Option<(Status, u32)> {
         self.0

@@ -194,6 +194,7 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         });
         let prs = Arc::new(FakePrs {
             state: PrState::Missing,
@@ -255,6 +256,7 @@ async fn foreign_executor_failure_does_not_blind_project_guard() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
 
     // master-break #1155×#1263 (см. соседний тест): probes не догнали
@@ -382,6 +384,7 @@ async fn idle_sessions_do_not_hold_cup() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
 
     // все спящие сессии — живые в API (spawned), но idle (ход завершён)
@@ -714,6 +717,7 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions::new());
     let clock = Arc::new(AdvancingClock(std::sync::Mutex::new(2000)));
