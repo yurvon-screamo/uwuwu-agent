@@ -18,8 +18,8 @@ pub const SLOT_SESSION_LIVE_MS: u64 = 2 * 60 * 60_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSighting {
     pub id: String,
-    /// Директория сессии (env-корень строки `<env_root>/<row>`);
-    /// пустая — ответ исполнителя
+    /// Директория сессии: env-корень строки `<env_root>/<row>` или его
+    /// ворктри `<env_root>/<row>/repo`; пустая — ответ исполнителя
     /// без location, сессия вне раскладки гарда (никогда не держит).
     pub directory: String,
     /// Имя агента; пустое — легаси-дев-сессия до пина #1300 (или ответ
@@ -45,13 +45,18 @@ pub fn sighting_is_live(s: &SessionSighting, now_ms: u64) -> bool {
     s.outcome.is_empty() && now_ms.saturating_sub(s.updated_ms) < SLOT_SESSION_LIVE_MS
 }
 
-/// Контракт матчинга директорий: точное равенство не-пустых значений.
-/// Пустая директория слепка (исполнитель не отдал location) — вне
-/// раскладки, не матчится никогда. Нормализации/симлинки не применяются:
-/// обе стороны строят путь из одного env_root конфига; расхождение
-/// форматов ловит e2e-фаза стенда («спавн при живой сессии env»).
-fn directory_matches(a: &str, b: &str) -> bool {
-    !a.is_empty() && a == b
+/// Directory matching: exact equality with the env root or its `repo/`
+/// worktree. An empty directory (executor returned no location) and a
+/// nested or neighbouring path never match. Both sides build the path
+/// from the same env root; format drift is caught by the stand e2e.
+fn directory_matches(directory: &str, env_dir: &str) -> bool {
+    if directory.is_empty() || env_dir.is_empty() {
+        return false;
+    }
+    directory == env_dir
+        || directory
+            .strip_prefix(env_dir)
+            .is_some_and(|tail| tail == "/repo")
 }
 
 /// Семья слота по имени агента. Дев-семья (Design/Dev) — две формы
@@ -81,18 +86,18 @@ pub fn slot_agent_name(slot: Slot) -> &'static str {
     }
 }
 
-/// Гард спавна слота: держит, если в env-директории строки (`<env_root>/<row>`) живёт сессия
-/// той же семьи с ходом в полёте. Сироты спавна, клеймы в гонке с тиком
-/// и невидимые ячейки не проходят мимо (#1163).
+/// Spawn guard: holds when a session of the same agent family with a live
+/// turn sits in the row's env root or in its `repo/` worktree. Orphans,
+/// claims racing the tick and invisible cells must not slip through.
 pub fn spawn_guard(
     sightings: &[SessionSighting],
-    env_repo: &str,
+    env_dir: &str,
     slot: Slot,
     now_ms: u64,
 ) -> SpawnGuard {
     let held = sightings.iter().any(|s| {
         slot_agent_matches(slot, &s.agent)
-            && directory_matches(&s.directory, env_repo)
+            && directory_matches(&s.directory, env_dir)
             && sighting_is_live(s, now_ms)
     });
     if held {
@@ -218,6 +223,35 @@ mod tests {
             spawn_guard(&[other, blank], ENV, Slot::Dev, NOW),
             SpawnGuard::Allow,
             "чужая строка и слепок без location не держат (ревью Common-1)"
+        );
+    }
+
+    #[test]
+    fn both_root_and_repo_layouts_hold() {
+        // Both layouts coexist during the rollout: legacy sessions in the env
+        // root and new sessions in repo/ must hold the same row's spawn.
+        let root = sighting("s_root", "/env/1", "", "", NOW - 60_000);
+        let repo = sighting("s_repo", "/env/1/repo", "developer", "", NOW - 60_000);
+        assert_eq!(
+            spawn_guard(&[root], "/env/1", Slot::Dev, NOW),
+            SpawnGuard::Hold,
+            "live legacy session in the env root holds the spawn"
+        );
+        assert_eq!(
+            spawn_guard(&[repo], "/env/1", Slot::Dev, NOW),
+            SpawnGuard::Hold,
+            "live session in repo/ holds the spawn"
+        );
+    }
+
+    #[test]
+    fn neighbouring_row_and_nested_repo_directory_never_hold() {
+        let neighbour = sighting("s1", "/env/10/repo", "", "", NOW - 60_000);
+        let nested = sighting("s2", "/env/1/repo/child", "", "", NOW - 60_000);
+        assert_eq!(
+            spawn_guard(&[neighbour, nested], "/env/1", Slot::Dev, NOW),
+            SpawnGuard::Allow,
+            "prefix match must not leak to a neighbouring row or nested path"
         );
     }
 
