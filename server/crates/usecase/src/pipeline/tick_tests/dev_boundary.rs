@@ -68,6 +68,7 @@ async fn boundary_compacts_and_delivers_verdict_to_same_session() {
         .statuses
         .push((70, Status::ReviewPlan));
     state.set_last_comment_id("B", 70, "old");
+    state.mark_own_comment("verdict", 3000);
     let comments = vec![
         CommentRef {
             id: "old".into(),
@@ -330,6 +331,239 @@ async fn unknown_liveness_keeps_boundary_record_without_compacting() {
     assert!(
         state.dev_boundary("B", 77).is_some(),
         "Unknown — ретрай доставки, запись открыта"
+    );
+}
+
+#[tokio::test]
+async fn respawn_clears_boundary_record_before_new_prompt() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((78, Status::ReviewPlan));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    sessions
+        .dead_sessions
+        .lock()
+        .unwrap()
+        .push("ses_dead".into());
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(78, "ses_dead")],
+        Vec::default(),
+        sessions,
+        state.clone(),
+    );
+
+    let outcome = usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(outcome.spawns_done, 1, "мёртвая ячейка зареспавнена");
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "свежая сессия не компактится"
+    );
+    assert_eq!(state.dev_boundary("B", 78), None, "запись снята спавном");
+}
+
+#[tokio::test]
+async fn post_failure_keeps_record_at_limit_and_retries_only_post() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((79, Status::InProgress));
+    state.set_dev_boundary("B", 79, Some((2, true)));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    sessions.prompt_fails = true;
+    let comments = vec![CommentRef {
+        id: "post-fail".into(),
+        created_ms: 3000,
+        body: "post-fail".into(),
+    }];
+    let (usecase, board, _) = boundary_usecase(
+        vec![boundary_task(79, "ses_post")],
+        comments,
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.dev_boundary("B", 79),
+        Some((3, true)),
+        "отказ пота держит запись на пределе"
+    );
+    assert!(
+        board.log.lock().unwrap().is_empty(),
+        "пост не опубликован — в логе нет коммента"
+    );
+}
+
+#[tokio::test]
+async fn boundary_record_suppresses_stall_ping_on_dev_slot() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((80, Status::InProgress));
+    state.set_dev_boundary("B", 80, Some((0, true)));
+    let sessions = FakeSessions {
+        activity_ms: Some(0),
+        ..FakeSessions::new()
+    };
+    let (usecase, _, _) = boundary_usecase(
+        vec![boundary_task(80, "ses_stall")],
+        Vec::default(),
+        sessions,
+        state,
+    );
+
+    let outcome = usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(outcome.stall_pings, 0, "пока запись открыта, пинг не идёт");
+}
+
+#[tokio::test]
+async fn session_not_found_routes_to_loss_instead_of_retry_counter() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((81, Status::InProgress));
+    state.set_dev_boundary("B", 81, Some((0, true)));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    sessions.prompt_lost_all = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(81, "ses_lost")],
+        Vec::default(),
+        sessions,
+        state.clone(),
+    );
+
+    let _outcome = usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert!(
+        !sessions.spawned.lock().unwrap().is_empty(),
+        "потеря сессии маршрутизирована resurrection-пути"
+    );
+}
+
+#[tokio::test]
+async fn approve_after_pause_marks_boundary_without_adjacent_phase() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((82, Status::NeedsAttention));
+    state.set_review_verdict("B", 82, Some(uwuwu_domain::ReviewVerdict::Approve));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(82, "ses_pause")],
+        Vec::default(),
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(
+        sessions.compacted.lock().unwrap().as_slice(),
+        ["ses_pause"],
+        "approve после Needs attention компактит — тик пропустил Plan review"
+    );
+}
+
+#[tokio::test]
+async fn approve_from_code_fix_round_does_not_compact() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((83, Status::ReviewResult));
+    state.set_review_verdict("B", 83, Some(uwuwu_domain::ReviewVerdict::Approve));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(83, "ses_fix")],
+        Vec::default(),
+        sessions,
+        state,
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "код-фикс раунда сохраняет историю реализации"
+    );
+}
+
+#[tokio::test]
+async fn needs_attention_transition_drops_boundary_record() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((84, Status::InProgress));
+    state.set_dev_boundary("B", 84, Some((1, true)));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let mut dropped = Task::new(84, "t84".into(), Status::NeedsAttention);
+    let mut fields = TaskFields::default();
+    fields.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_drop").unwrap(),
+    );
+    dropped.apply_fields(fields);
+    let (usecase, _, _) = boundary_usecase(vec![dropped], Vec::default(), sessions, state.clone());
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(state.dev_boundary("B", 84), None);
+}
+
+#[tokio::test]
+async fn no_comment_boundary_prompt_does_not_claim_approval() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((85, Status::ReviewPlan));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(85, "ses_neutral")],
+        Vec::default(),
+        sessions,
+        state,
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1);
+    assert!(
+        prompts[0].contains("Implementation phase") && !prompts[0].contains("approved"),
+        "переход без approve не утверждает одобрение: {prompts:?}"
     );
 }
 

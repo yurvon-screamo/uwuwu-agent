@@ -13,7 +13,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{
     decide, gate, spawn_guard, Action, Awaits, Gate, LoopOutcome, Priority, ReviewRoundStep,
-    SessionSighting, Slot, SpawnGuard, SpawnLoop, SpawnPolicy, Status, Task, REVIEW_ROUND_CAP,
+    ReviewVerdict, SessionSighting, Slot, SpawnGuard, SpawnLoop, SpawnPolicy, Status, Task,
+    REVIEW_ROUND_CAP,
 };
 
 /// Режим конвейера: observe — только решения в лог; live — исполнение.
@@ -628,6 +629,26 @@ impl TickUseCase {
         Ok(())
     }
 
+    /// Approve плана на входе в реализацию. Соседняя пара статусов —
+    /// основной путь; отложенный вердикт (#1837) закрывает пропущенный
+    /// план-ревью и возврат из Needs attention. Код-фикс раунда
+    /// (ResultReview→InProgress) исключён: там нужна история реализации.
+    fn plan_approve(&self, board: &BoardPlan, task: &Task, prev: Option<Status>) -> bool {
+        if task.status() != Status::InProgress {
+            return false;
+        }
+        if prev == Some(Status::ReviewPlan) {
+            return true;
+        }
+        if matches!(
+            prev,
+            Some(Status::ReviewResult) | Some(Status::ReviewTesting) | Some(Status::Testing)
+        ) {
+            return false;
+        }
+        self.state.review_verdict(&board.board, task.number()) == Some(ReviewVerdict::Approve)
+    }
+
     /// Подготовка строки: enrichment-гард (#1163), раунд слота и кап
     /// ревью-циклов (#1311). Порядок записей сохранён: reset_stale →
     /// round_transition → last_seen → review_round_pass.
@@ -671,14 +692,15 @@ impl TickUseCase {
         // Граница дева: запись живёт только внутри одного перехода. У Needs
         // attention и Wait нет слота, поэтому снятие внутри round_transition
         // не сработало бы — чистим здесь, до раннего выхода хелпера.
-        let dev_boundary =
-            prev == Some(Status::ReviewPlan) && view.task_ref.status() == Status::InProgress;
-        if !dev_boundary {
+        // Признак approve (#1837) ловит пару, которую тик пропустил: пауза
+        // Needs attention или план-ревью короче периода наблюдения.
+        let boundary = self.plan_approve(view.board, view.task_ref, prev);
+        if !boundary {
             self.state
                 .set_dev_boundary(&view.board.board, view.task_ref.number(), None);
         }
         let cleared = self
-            .round_transition(view.board, view.task_ref, effects.out, dev_boundary)
+            .round_transition(view.board, view.task_ref, effects.out, prev)
             .await;
         self.state.set_last_seen_status(
             &view.board.board,
@@ -1296,13 +1318,10 @@ impl TickUseCase {
         board: &BoardPlan,
         task: &Task,
         out: &mut TickOutcome,
-        dev_boundary: bool,
+        prev: Option<Status>,
     ) -> Option<Task> {
         let slot = task.stage_slot()?;
-        match self
-            .transition_clear_slot(board, task, slot, dev_boundary)
-            .await
-        {
+        match self.transition_clear_slot(board, task, slot, prev).await {
             Ok(cleared) => cleared,
             Err(e) => {
                 out.actions_failed += 1;
@@ -1337,7 +1356,7 @@ impl TickUseCase {
         board: &BoardPlan,
         task: &Task,
         slot: Slot,
-        dev_boundary: bool,
+        prev: Option<Status>,
     ) -> UsecaseResult<Option<Task>> {
         let Some(session) = task.session_of(slot) else {
             // первое вхождение в стадию: ячейки нет — спавн понесёт промпт
@@ -1382,7 +1401,7 @@ impl TickUseCase {
                     session = %session,
                     "Re-entry в Testing: сессия тестера сохранена — дельта-промпт доставляется в неё же"
                 );
-            } else if slot == Slot::Dev && dev_boundary {
+            } else if slot == Slot::Dev && self.plan_approve(board, task, prev) {
                 // Компакт на границе плана: отдельная запись, не общий
                 // маркер — чужой ре-entry маркер не должен компактить дева.
                 self.state

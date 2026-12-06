@@ -190,6 +190,11 @@ impl TaskBoardRepo for FakeBoard {
             .unwrap_or_default())
     }
     async fn post_comment(&self, n: u64, body: &str) -> UsecaseResult<String> {
+        // Точечная инъекция отказа запасного поста (#1993): тест кладёт
+        // коммент-маркер в хвост доски, без поля-флага в каждом билдере.
+        if self.comments.iter().any(|c| c.body == "post-fail") {
+            return Err(UsecaseError::Session("post недоступен (мок #1993)".into()));
+        }
         let mut log = self.log.lock().unwrap();
         let id = format!("posted-{}", log.len() + 1);
         log.push(format!("comment#{n}={body}"));

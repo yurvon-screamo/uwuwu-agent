@@ -144,6 +144,10 @@ impl TickUseCase {
         // двойную доставку в новую сессию).
         self.state
             .clear_round_reentry_pending(&board.board, task.number());
+        // Граница дева (#1993): респавн унёс свежий промпт — запись от
+        // прошлой сессии не должна компактить только что созданную.
+        self.state
+            .set_dev_boundary(&board.board, task.number(), None);
         let alias = self.models.alias_for_stage(slot, complexity).as_str();
         tracing::info!(event = "spawn.done", number = task.number(), slot = ?slot,
             session = %work, env = %env_repo,
@@ -459,24 +463,12 @@ impl TickUseCase {
             }
         }
         let comments = self.board.latest_comments(task.number()).await?;
-        // Хвост непрочитанных: всё после последнего доставленного (seen).
-        // За один непрерывный ход агента копятся несколько комментов
-        // (вердикт ревьювера + ответ владельца) — доставка только
-        // последнего поглощала промежуточные навсегда (#1206 Common-1).
-        let tail: Vec<CommentRef> = match self
-            .state
-            .last_comment_id(&board.board, task.number())
-            .as_deref()
-        {
-            Some(seen_id) => match comments.iter().position(|c| c.id == seen_id) {
-                Some(i) => comments.into_iter().skip(i + 1).collect(),
-                // seen вымылся из журнала — доставляем последний
-                None => comments.into_iter().next_back().into_iter().collect(),
-            },
-            // seen ещё нет — доставляем последний (журнал целиком не
-            // спамим: у старых задач он длинный)
-            None => comments.into_iter().next_back().into_iter().collect(),
-        };
+        let tail = tail_after_seen(
+            comments,
+            self.state
+                .last_comment_id(&board.board, task.number())
+                .as_deref(),
+        );
         let Some(last) = tail.last().cloned() else {
             // Журнал пуст при открытом маркере тестера (#1607): будить
             // нечем — вход доставляет re-entry wake; иначе тихий пропуск.
@@ -1135,6 +1127,23 @@ impl TickUseCase {
         );
         out.automerge_bounced += 1;
         Ok(())
+    }
+}
+
+/// Хвост непрочитанных: всё после последнего доставленного (seen). За один
+/// непрерывный ход агента копятся несколько комментов (вердикт ревьювера +
+/// ответ владельца) — доставка только последнего поглощала промежуточные
+/// навсегда (#1206). Единое правило для будильника и границы дева (#1993).
+pub(crate) fn tail_after_seen(comments: Vec<CommentRef>, seen: Option<&str>) -> Vec<CommentRef> {
+    match seen {
+        Some(seen_id) => match comments.iter().position(|c| c.id == seen_id) {
+            Some(i) => comments.into_iter().skip(i + 1).collect(),
+            // seen вымылся из журнала — доставляем последний
+            None => comments.into_iter().next_back().into_iter().collect(),
+        },
+        // seen ещё нет — доставляем последний (журнал целиком не спамим:
+        // у старых задач он длинный)
+        None => comments.into_iter().next_back().into_iter().collect(),
     }
 }
 

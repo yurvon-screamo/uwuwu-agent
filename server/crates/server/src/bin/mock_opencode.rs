@@ -1532,7 +1532,18 @@ async fn message_tail(store: Arc<Store>, id: String) -> Resp {
                     "time": { "created": s.updated_ms },
                 })
             };
-            tail.push(msg);
+            // Активность хвоста — свежайшее сообщение: ответ ассистента
+            // после компакции должен стоять перед compaction-записью,
+            // иначе активность сессии застывает на времени компакции.
+            let reply_after_compaction = s
+                .reply
+                .as_ref()
+                .is_some_and(|(created, _)| s.compacted_ms.is_none_or(|c| *created > c));
+            if reply_after_compaction {
+                tail.insert(0, msg);
+            } else {
+                tail.push(msg);
+            }
             (StatusCode::OK, Json(json!({ "data": tail })))
         }
         None => (StatusCode::NOT_FOUND, Json(json!({ "status": "404" }))),

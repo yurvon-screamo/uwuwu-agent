@@ -5,9 +5,8 @@
 //! текст берётся из сырого хвоста после seen без own-среза.
 
 use crate::error::{UsecaseError, UsecaseResult};
-use crate::pipeline::actions::{spawn_prompt, WakeAct};
+use crate::pipeline::actions::{spawn_prompt, tail_after_seen, WakeAct};
 use crate::pipeline::tick::{BoardPlan, CupGate};
-use crate::ports::CommentRef;
 use uwuwu_domain::{Agent, Slot, Task};
 
 /// Предел отказов шагов доставки: компакт, пин агента, промпт.
@@ -30,10 +29,8 @@ impl super::tick::TickUseCase {
         };
         if cup.full() {
             tracing::info!(
-                event = "dev_boundary.held_cup",
+                event = "stage.dev_boundary_held_cup",
                 number = task.number(),
-                active = cup.active_now,
-                cap = cup.policy.cup,
                 "Доставка границы дева отложена: CUP cap"
             );
             return Ok(Some(WakeAct::Deferred));
@@ -44,10 +41,20 @@ impl super::tick::TickUseCase {
         if !self.session_idle(board, session).await {
             return Ok(Some(WakeAct::None));
         }
-        let tail = self.raw_tail(board, task.number()).await?;
         let sessions = self.sessions.project(&board.project);
         let mut admitted_now = admitted;
         if !admitted_now {
+            // Вторая заявка на компактирующую сессию не нужна: живой
+            // running-ход уже пишет compaction-сообщение (#1857).
+            if let Some(age) = sessions.compaction_running_ms(session).await? {
+                tracing::debug!(
+                    event = "stage.dev_boundary_compaction_running",
+                    number = task.number(),
+                    age_ms = age,
+                    "Компакция уже идёт — повторной заявки нет"
+                );
+                return Ok(Some(WakeAct::None));
+            }
             if let Err(e) = sessions.compact_session(session).await {
                 return self.fail_dev_step(board, task, attempts, false, e).await;
             }
@@ -58,7 +65,7 @@ impl super::tick::TickUseCase {
                 Some((attempts, admitted_now)),
             );
             if let Err(e) = self.state.save() {
-                tracing::warn!(event = "dev_boundary.save_failed", error = %e, "Метка адмиссии не персистится");
+                tracing::warn!(event = "stage.dev_boundary_save_failed", error = %e, "Метка адмиссии не персистится");
             }
             tracing::info!(
                 event = "stage.dev_boundary_compact_admitted",
@@ -74,8 +81,9 @@ impl super::tick::TickUseCase {
                     .await;
             }
         }
+        let tail = self.raw_tail(board, task.number()).await?;
         let prompt = format!(
-            "{}\n\nImplementation phase. The approved plan is in the task body.\n{}",
+            "{}\n\nImplementation phase. The plan is in the task body.\n{}",
             spawn_prompt(board, task, Slot::Dev),
             tail.text
         );
@@ -94,7 +102,7 @@ impl super::tick::TickUseCase {
             event = "stage.dev_boundary_prompt_delivered",
             number = task.number(),
             session = %session,
-            admitted,
+            admitted = admitted_now,
             "Промпт реализации доставлен в компактнутую сессию дева"
         );
         Ok(Some(WakeAct::Woke))
@@ -105,13 +113,7 @@ impl super::tick::TickUseCase {
     async fn raw_tail(&self, board: &BoardPlan, number: u64) -> UsecaseResult<Tail> {
         let comments = self.board.latest_comments(number).await?;
         let seen = self.state.last_comment_id(&board.board, number);
-        let tail: Vec<CommentRef> = match seen.as_deref() {
-            Some(id) => match comments.iter().position(|c| c.id == id) {
-                Some(i) => comments.into_iter().skip(i + 1).collect(),
-                None => comments.into_iter().next_back().into_iter().collect(),
-            },
-            None => comments.into_iter().next_back().into_iter().collect(),
-        };
+        let tail = tail_after_seen(comments, seen.as_deref());
         let last_id = tail.last().map(|c| c.id.clone());
         Ok(Tail {
             text: tail
@@ -123,8 +125,8 @@ impl super::tick::TickUseCase {
         })
     }
 
-    /// Отказ шага: счётчик в записи; по пределе — запасной пост до снятия
-    /// записи и внутренний None (обычная доставка в том же вызове).
+    /// Отказ шага: потеря сессии идёт в штатную маршрутизацию; прочие
+    /// отказы считаются до предела, затем запасной пост до снятия записи.
     async fn fail_dev_step(
         &self,
         board: &BoardPlan,
@@ -133,9 +135,12 @@ impl super::tick::TickUseCase {
         admitted: bool,
         error: UsecaseError,
     ) -> UsecaseResult<Option<WakeAct>> {
+        if matches!(error, UsecaseError::SessionNotFound(_)) {
+            return Err(error);
+        }
         let next = attempts + 1;
         tracing::warn!(
-            event = "stage.dev_boundary_compact_failed",
+            event = "stage.dev_boundary_step_failed",
             number = task.number(),
             admitted,
             attempts = next,
@@ -151,7 +156,7 @@ impl super::tick::TickUseCase {
     }
 
     /// Запасной носитель: свежий пост до снятия записи. Err поста держит
-    /// запись открытой — следующий тик повторит только пост.
+    /// запись на пределе — следующий тик повторит только пост.
     async fn give_up_dev_boundary(
         &self,
         board: &BoardPlan,
@@ -161,22 +166,27 @@ impl super::tick::TickUseCase {
         let tail = self.raw_tail(board, task.number()).await?;
         let body = if admitted && !tail.text.is_empty() {
             format!(
-                "Implementation phase for task #{}: approved plan is in the task body.\n{}",
+                "Implementation phase for task #{}: the plan is in the task body.\n{}",
                 task.number(),
                 tail.text
             )
         } else {
             format!(
-                "Implementation phase for task #{}: approved plan is in the task body.",
+                "Implementation phase for task #{}: the plan is in the task body.",
                 task.number()
             )
         };
         if let Err(e) = self.board.post_comment(task.number(), &body).await {
             tracing::warn!(
-                event = "dev_boundary.post_failed",
+                event = "stage.dev_boundary_post_failed",
                 number = task.number(),
                 error = %e,
-                "Запасной пост не опубликован — запись остаётся открытой"
+                "Запасной пост не опубликован — запись остаётся на пределе"
+            );
+            self.state.set_dev_boundary(
+                &board.board,
+                task.number(),
+                Some((DELIVERY_LIMIT, admitted)),
             );
             return Ok(Some(WakeAct::None));
         }
