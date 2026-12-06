@@ -219,3 +219,41 @@ fn applies_needs_pair_on_active_stage() {
     assert!(!applies(&pair_task(Status::NeedsAttention)));
     assert!(!applies(&pair_task(Status::UserReview)));
 }
+
+#[test]
+fn pair_is_guarded_only_on_active_stages() {
+    // Контракт условия гарда — «активная стадия» (реестр #1933), а не
+    // конкретный In Progress: пару можно выставить на любой строке, где
+    // тик ведёт работу. Таблица всей шкалы статусов: сужение условия до
+    // одного статуса иначе прошло бы мимо всех тестов.
+    for status in [
+        Status::Design,
+        Status::ReviewPlan,
+        Status::InProgress,
+        Status::ReviewResult,
+        Status::Testing,
+        Status::ReviewTesting,
+    ] {
+        assert!(
+            applies(&pair_task(status)),
+            "активная стадия {status:?}: пара гардится"
+        );
+    }
+    for status in [
+        Status::Draft,
+        Status::Analys,
+        Status::ReviewAnalys,
+        Status::Todo,
+        Status::UserReview,
+        Status::NeedsAttention,
+        Status::Wait,
+        Status::Done,
+        Status::Deleted,
+        Status::Empty,
+    ] {
+        assert!(
+            !applies(&pair_task(status)),
+            "вне активной стадии {status:?}: тик строку не трогает"
+        );
+    }
+}
