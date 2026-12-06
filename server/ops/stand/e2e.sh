@@ -199,9 +199,16 @@ DEV_SPAWNS=$(grep -oE '"event":"spawn.done","number":'$SEED_N',"slot":"Dev"' "$L
 DESIGN_SPAWNS=$(grep -oE '"event":"spawn.done","number":'$SEED_N',"slot":"Design"' "$LOG_SRV_LIVE" | wc -l || true)
 [ "$DEV_SPAWNS" -eq 1 ] || fail "семейство-непрерывность сломана (дев-спавнов: $DEV_SPAWNS, ожидается 1 — respawn после +die)"
 [ "$DESIGN_SPAWNS" -eq 1 ] || fail "design-спавнов: $DESIGN_SPAWNS (ожидается 1)"
-DELIVERED=$(grep -c '"event":"wakeup.delivered"' "$LOG_SRV_LIVE" || true)
+DELIVERED=$(grep -cE '"event":"(wakeup\.delivered|stage\.dev_boundary_prompt_delivered)"' "$LOG_SRV_LIVE" || true)
 [ "$DELIVERED" -ge 1 ] || fail "чужой вердикт не разбудил продолжающуюся сессию (delivered: $DELIVERED)"
-say "фаза 2 ок: ре-энтри + семейство-непрерывность (design: $DESIGN_SPAWNS, dev-respawn: $DEV_SPAWNS, wake: $DELIVERED), эскалаций нет"
+# #1993: на approve плана дев получает вердикт в том же вызове, что и
+# компакция — событие своей ветки, не wakeup.delivered; мок пишет
+# compaction-сообщение в хвост (геометрия саммари).
+BOUNDARY=$(grep -c '"event":"stage.dev_boundary_prompt_delivered"' "$LOG_SRV_LIVE" || true)
+[ "$BOUNDARY" -ge 1 ] || fail "доставка границы дева не зафиксирована (stage.dev_boundary_prompt_delivered: $BOUNDARY)"
+COMPACTS=$(grep -c '"event":"mock.session_compacted"' "$LOG_MOCK" || true)
+[ "$COMPACTS" -ge 1 ] || fail "компакция дева не дошла до исполнителя (mock.session_compacted: $COMPACTS)"
+say "фаза 2 ок: ре-энтри + семейство-непрерывность (design: $DESIGN_SPAWNS, dev-respawn: $DEV_SPAWNS, wake: $DELIVERED, boundary: $BOUNDARY, compact: $COMPACTS), эскалаций нет"
 
 say "фаза 3: мульти-экзекьютор — маршрутизация проект → executor + отказ исполнителя (#1203)"
 # фаза 2 оставила свой стек — чистим ЯВНО по pid (чужие прогоны не трогаем)

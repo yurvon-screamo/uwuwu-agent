@@ -23,8 +23,8 @@ use uwuwu_domain::{
 mod automerge;
 mod compaction;
 mod cup;
-mod dev_boundary;
 mod degraded;
+mod dev_boundary;
 mod fixtures;
 mod harness;
 mod kit;

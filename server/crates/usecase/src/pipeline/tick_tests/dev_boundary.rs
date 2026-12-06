@@ -47,10 +47,7 @@ fn boundary_usecase(
 fn boundary_task(number: u64, session: &str) -> Task {
     let mut task = task(number, Status::InProgress);
     let mut fields = TaskFields::default();
-    fields.set_session(
-        Slot::Dev,
-        uwuwu_domain::SessionRef::parse(session).unwrap(),
-    );
+    fields.set_session(Slot::Dev, uwuwu_domain::SessionRef::parse(session).unwrap());
     task.apply_fields(fields);
     task
 }
@@ -124,12 +121,7 @@ async fn boundary_compacts_and_delivers_verdict_to_same_session() {
 #[tokio::test]
 async fn fasttrack_entry_does_not_compact_dev_session() {
     let state = Arc::new(MemState(Mutex::default()));
-    state
-        .0
-        .lock()
-        .unwrap()
-        .statuses
-        .push((71, Status::Design));
+    state.0.lock().unwrap().statuses.push((71, Status::Design));
     let mut sessions = FakeSessions::new();
     sessions.idle_reply = true;
     let (usecase, _, sessions) = boundary_usecase(
@@ -257,7 +249,11 @@ async fn admission_give_up_posts_without_duplicating_verdict() {
         !verdict_body(post),
         "до адмиссии обычный wakeup доставит вердикт сам — без дубля"
     );
-    assert_eq!(state.dev_boundary("B", 73), None, "запись снята после поста");
+    assert_eq!(
+        state.dev_boundary("B", 73),
+        None,
+        "запись снята после поста"
+    );
 }
 
 #[tokio::test]
