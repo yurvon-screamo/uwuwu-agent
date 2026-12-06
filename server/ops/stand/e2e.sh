@@ -207,8 +207,69 @@ DELIVERED=$(grep -cE '"event":"(wakeup\.delivered|stage\.dev_boundary_prompt_del
 BOUNDARY=$(grep -c '"event":"stage.dev_boundary_prompt_delivered"' "$LOG_SRV_LIVE" || true)
 [ "$BOUNDARY" -ge 1 ] || fail "доставка границы дева не зафиксирована (stage.dev_boundary_prompt_delivered: $BOUNDARY)"
 COMPACTS=$(grep -c '"event":"mock.session_compacted"' "$LOG_MOCK" || true)
-[ "$COMPACTS" -ge 1 ] || fail "компакция дева не дошла до исполнителя (mock.session_compacted: $COMPACTS)"
+[ "$COMPACTS" -eq 1 ] || fail "фаза 2: компакций $COMPACTS, ожидается ровно одна на основном пути"
 say "фаза 2 ок: ре-энтри + семейство-непрерывность (design: $DESIGN_SPAWNS, dev-respawn: $DEV_SPAWNS, wake: $DELIVERED, boundary: $BOUNDARY, compact: $COMPACTS), эскалаций нет"
+
+say "фаза 2b: граница дева при CUP=1 — одна компакция, без лишнего спавна (#1993)"
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+sleep 1
+rm -f "$STATE"
+CONFIG_BOUND="$RUN_DIR/config.boundary.toml"
+cat > "$CONFIG_BOUND" <<EOF
+mode = "live"
+poll_sec = 10
+port = $PORT_SRV
+
+[hub]
+repo = "yurvon-screamo/uwuwu-hub"
+driver = "memory"
+
+[executor]
+name = "local-mock"
+url = "http://127.0.0.1:$PORT_MOCK"
+
+[policy]
+cup = 1
+peak = { enabled = false, start_min = 0, end_min = 0 }
+EOF
+stand_append_runtime_sections "$CONFIG_BOUND"
+LOG_MOCK_BOUND="$RUN_DIR/mock-boundary.log"
+LOG_SRV_BOUND="$RUN_DIR/server-boundary.log"
+MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
+  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 MOCK_VERDICTS="plan:approve" \
+  "$BIN_MOCK" >"$LOG_MOCK_BOUND" 2>&1 &
+MOCK_PID=$!
+sleep 1
+UWUWU_SERVER_CONFIG=$CONFIG_BOUND UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+  UWUWU_SERVER_MODE=live \
+  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_MOCK_SEED="2100:Design" RUST_LOG=info \
+  "$BIN_SRV" >"$LOG_SRV_BOUND" 2>&1 &
+SRV_PID=$!
+SEEN=0
+while [ $SEEN -lt 40 ]; do
+  SEEN=$((SEEN + 1))
+  sleep 5
+  grep -q '"event":"stage.dev_boundary_prompt_delivered","number":2100' "$LOG_SRV_BOUND" && break
+done
+grep -q '"event":"stage.dev_boundary_prompt_delivered","number":2100' "$LOG_SRV_BOUND" \
+  || fail "фаза 2b: доставка границы при CUP=1 не случилась (лог: $LOG_SRV_BOUND)"
+COMPACTS=$(grep -c '"event":"mock.session_compacted"' "$LOG_MOCK_BOUND" || true)
+[ "$COMPACTS" -eq 1 ] || fail "фаза 2b: компакций $COMPACTS, ожидается ровно одна"
+DEV_SPAWNS=$(grep -c '"event":"spawn.done","number":2100,"slot":"Dev"' "$LOG_SRV_BOUND" || true)
+[ "$DEV_SPAWNS" -eq 0 ] || fail "фаза 2b: лишний спавн дева ($DEV_SPAWNS)"
+DESIGN_SPAWNS=$(grep -c '"event":"spawn.done","number":2100,"slot":"Design"' "$LOG_SRV_BOUND" || true)
+[ "$DESIGN_SPAWNS" -eq 1 ] || fail "фаза 2b: design-спавнов $DESIGN_SPAWNS (ожидается 1)"
+grep -q '"event":"stage.dev_boundary_compact_admitted","number":2100' "$LOG_SRV_BOUND" \
+  || fail "фаза 2b: нет адмиссии компакции"
+say "фаза 2b ок: CUP=1, компакция 1, спавнов дева 0, design 1, адмиссия зафиксирована"
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+sleep 1
+rm -f "$STATE"
 
 say "фаза 3: мульти-экзекьютор — маршрутизация проект → executor + отказ исполнителя (#1203)"
 # фаза 2 оставила свой стек — чистим ЯВНО по pid (чужие прогоны не трогаем)
