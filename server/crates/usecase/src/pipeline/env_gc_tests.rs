@@ -559,8 +559,8 @@ async fn live_session_in_env_holds_the_row() {
 
 #[tokio::test]
 async fn live_session_in_repo_subdir_holds_the_row() {
-    // Сессии стартуют в env-корне, агенты могут жить в repo — гард
-    // закрывает оба пути
+    // Stage sessions start in repo/; legacy sessions in the env root
+    // still hold the guard during the rollout
     let gw = fake(vec![session(
         "ses_live",
         "/env/1431/repo",

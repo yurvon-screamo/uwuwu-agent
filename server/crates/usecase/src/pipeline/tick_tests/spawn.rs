@@ -71,6 +71,28 @@ async fn live_spawns_and_claims_session() {
         .any(|l| l.starts_with("session#1")));
 }
 
+#[tokio::test]
+async fn spawn_work_session_starts_in_repo_worktree() {
+    // Arrange
+    let (u, _board, sessions, _) = usecase(vec![task(1, Status::InProgress)], PrState::Missing);
+
+    // Act
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    // Assert
+    assert_eq!(out.spawns_done, 1);
+    let specs = sessions.specs.lock().unwrap();
+    assert_eq!(specs.len(), 2, "bootstrap + work");
+    assert_eq!(
+        specs[0].directory, "/tmp/checkout",
+        "bootstrap stays in the master checkout"
+    );
+    assert_eq!(
+        specs[1].directory, "/tmp/env/1/repo",
+        "work session starts in the task worktree"
+    );
+}
+
 /// Пин агента слота в спавн-конверте (#1300): дев-сессия рождается с
 /// явным `agent=developer` и моделью из developer-ключа карты моделей
 /// (ключ "default" остаётся bootstrap-сессиям) — опора на ambient-дефолт
@@ -503,6 +525,36 @@ async fn spawn_held_when_live_session_in_env_dir() {
     assert!(
         sessions.spawned.lock().unwrap().is_empty(),
         "спавн поверх живой сессии env не состоялся"
+    );
+    assert_eq!(out.held_live, 1, "гард держит и считает hold");
+    assert_eq!(out.spawns_done, 0);
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("session#50")),
+        "ячейка не перезаписана"
+    );
+}
+
+#[tokio::test]
+async fn spawn_held_when_live_session_in_repo_worktree() {
+    // The rollout layout: a live pinned developer session in repo/ holds
+    // the spawn through the tick guard, not only in the domain unit test.
+    let sessions =
+        FakeSessions::with_env_session("ses_live_repo", "/tmp/env/50/repo", "developer", "", 2000);
+    let (u, board, sessions, _) = usecase_with_sessions(
+        vec![task(50, Status::InProgress)],
+        PrState::Missing,
+        sessions,
+        Arc::new(MemState(Mutex::default())),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert!(
+        sessions.spawned.lock().unwrap().is_empty(),
+        "спавн поверх живой сессии в repo/ не состоялся"
     );
     assert_eq!(out.held_live, 1, "гард держит и считает hold");
     assert_eq!(out.spawns_done, 0);
