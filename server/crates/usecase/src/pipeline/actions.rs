@@ -1192,8 +1192,9 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
          The platform goes through the uwuwu server MCP tools (Code Mode: tools.uwuwu.*):\n\
          - task body and comments: uwuwu_task_get {{number: {number}}}\n\
          - owner persona (read first): uwuwu_person_show\n\
-         - project canon docs: uwuwu_docs_read {{slug: \"Projects/{project}/README\"}},\n\
-           Design Spec (Projects/{project}/Design Spec; if absent — a normal skip), Deployment\n\
+         - project canon docs: uwuwu_docs_ls {{path: \"Projects/{project}\"}}, then uwuwu_docs_read\n\
+           by the listed names — README, Design Spec, the deployment doc (name from the listing),\n\
+           runbooks on the task topic. Never guess a slug: a doc absent from the folder is a normal skip\n\
          - run the task: uwuwu_task_edit / task_comment{claim_hint}\n\
          \n\
          Work per the AGENTS.md canon; reports and questions go in comments (uwuwu_task_comment).",
