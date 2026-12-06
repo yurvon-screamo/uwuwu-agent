@@ -30,3 +30,35 @@ fn assert_clauses(doc: &str, agent: &str, clauses: &[&str]) {
         assert!(doc.contains(clause), "{agent}: клауза «{clause}» потеряна");
     }
 }
+
+/// uwuwu#2013: файл пина живёт, только пока родитель его подключил. Снятая
+/// строка `mod` оставляет файл тестов на диске, но тест не исполняется:
+/// семейство зелёное, а гарантия клаузы мертва. Гард сканирует каталог
+/// носителей и требует `mod <stem>;` для каждого файла.
+#[test]
+fn every_carrier_module_file_is_declared_in_parent() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/pipeline/prompt_carrier_tests");
+    let parent = root.with_extension("rs");
+    let parent_src = std::fs::read_to_string(&parent)
+        .unwrap_or_else(|e| panic!("{} unreadable: {e}", parent.display()));
+    let mut files: Vec<String> = std::fs::read_dir(&root)
+        .unwrap_or_else(|e| panic!("{} unreadable: {e}", root.display()))
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".rs"))
+        .collect();
+    files.sort();
+    assert!(
+        !files.is_empty(),
+        "каталог носителей пуст: {}",
+        root.display()
+    );
+    for name in files {
+        let stem = name.trim_end_matches(".rs");
+        assert!(
+            parent_src.contains(&format!("mod {stem};")),
+            "{name}: файл не подключён строкой `mod {stem};` — его тесты не исполняются"
+        );
+    }
+}
