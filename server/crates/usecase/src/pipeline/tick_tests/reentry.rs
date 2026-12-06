@@ -898,3 +898,121 @@ async fn wakeup_model_switch_failure_holds_prompt_and_seen_marker() {
         "ровно один промпт, без дубля"
     );
 }
+
+/// #2003: вердикт, «прочитанный» сессией автора (само-эхо сдвинуло seen
+/// мимо вердикта), доезжает тестеру в re-entry промпте — держатель не
+/// тратит вызовы на поиск вердикта в теле задачи.
+#[tokio::test]
+async fn tester_reentry_carries_verdict_after_self_echo_advanced_seen() {
+    // Arrange: ревьюер опубликовал вердикт и перевёл строку в Testing; его же
+    // wakeup сдвинул seen мимо вердикта — хвост пуст, маркер входа открыт
+    let state = Arc::new(MemState(Mutex::default()));
+    state.set_last_comment_id("B", 69, "verdict-1871");
+    let mut t = task(69, Status::Testing);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Test,
+        uwuwu_domain::SessionRef::parse("ses_tester_after_echo").unwrap(),
+    );
+    t.apply_fields(f);
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((69, Status::InProgress));
+    let mut fake = FakeSessions::new();
+    fake.idle_reply = true;
+    fake.activity_ms = Some(1000);
+    let (u, _, sessions, _) = fixture_usecase(
+        vec![t],
+        vec![CommentRef {
+            id: "verdict-1871".into(),
+            created_ms: 3000,
+            body: "Вердикт test-reviewer: request_changes — 1 High, 4 Common, 6 Low".into(),
+        }],
+        state.clone(),
+        Arc::new(FixedClock),
+        fake,
+    );
+
+    // Act
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    // Assert
+    assert_eq!(out.wakeups, 1, "re-entry wake доставлен");
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1, "одна доставка за вход: {prompts:?}");
+    assert!(
+        prompts[0].starts_with("ses_tester_after_echo|"),
+        "wake уходит в ту же сессию: {prompts:?}"
+    );
+    assert!(
+        prompts[0].contains("Repeat testing round"),
+        "дельта-промпт сохранён: {prompts:?}"
+    );
+    assert!(
+        prompts[0].contains("1 High, 4 Common"),
+        "вердикт из коммента после активности тестера едет в промпте: {prompts:?}"
+    );
+    assert!(
+        !state.round_reentry_pending("B", 69),
+        "маркер погашен доставкой"
+    );
+}
+
+/// #2003 (Low-1): без пробы активности границы свежести нет — весь журнал
+/// в промпт не едет; re-entry остаётся дельта-промптом, как до фикса.
+#[tokio::test]
+async fn tester_reentry_holds_journal_when_activity_probe_unavailable() {
+    // Arrange: те же условия, что и в инциденте, но проба активности молчит
+    let state = Arc::new(MemState(Mutex::default()));
+    state.set_last_comment_id("B", 70, "verdict-1871");
+    let mut t = task(70, Status::Testing);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Test,
+        uwuwu_domain::SessionRef::parse("ses_tester_no_probe").unwrap(),
+    );
+    t.apply_fields(f);
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((70, Status::InProgress));
+    let mut fake = FakeSessions::new();
+    fake.idle_reply = true;
+    fake.activity_ms = None;
+    let (u, _, sessions, _) = fixture_usecase(
+        vec![t],
+        vec![CommentRef {
+            id: "verdict-1871".into(),
+            created_ms: 3000,
+            body: "Вердикт: request_changes — 1 High".into(),
+        }],
+        state.clone(),
+        Arc::new(FixedClock),
+        fake,
+    );
+
+    // Act
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    // Assert
+    assert_eq!(out.wakeups, 1, "re-entry wake доставлен");
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1, "одна доставка за вход: {prompts:?}");
+    assert!(
+        prompts[0].contains("Repeat testing round"),
+        "дельта-промпт на месте: {prompts:?}"
+    );
+    assert!(
+        !prompts[0].contains("1 High"),
+        "журнал без пробы активности в промпт не едет: {prompts:?}"
+    );
+    assert!(
+        !state.round_reentry_pending("B", 70),
+        "маркер погашен доставкой"
+    );
+}
