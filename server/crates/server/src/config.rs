@@ -301,6 +301,7 @@ pub struct PipelineCfg {
     pub stall_max_pings: u32,
     pub stall_soft_silence_ms: u64,
     pub stall_soft_every_ms: u64,
+    pub stall_job_horizon_ms: u64,
     pub probe_degrade_min_rows: usize,
     pub session_lost_escalate_after: u32,
     pub limit_signal_threshold: usize,
@@ -538,7 +539,7 @@ impl Config {
             stall_max_pings: self.pipeline.stall_max_pings,
             stall_soft_silence_ms: self.pipeline.stall_soft_silence_ms,
             stall_soft_every_ms: self.pipeline.stall_soft_every_ms,
-            stall_job_horizon_ms: 60 * 60_000,
+            stall_job_horizon_ms: self.pipeline.stall_job_horizon_ms,
             probe_degrade_min_rows: self.pipeline.probe_degrade_min_rows,
             session_lost_escalate_after: self.pipeline.session_lost_escalate_after,
             limit_signal_threshold: self.pipeline.limit_signal_threshold,
@@ -785,6 +786,7 @@ impl Config {
             ("stall_max_pings", p.stall_max_pings > 0),
             ("stall_soft_silence_ms", p.stall_soft_silence_ms > 0),
             ("stall_soft_every_ms", p.stall_soft_every_ms > 0),
+            ("stall_job_horizon_ms", p.stall_job_horizon_ms > 0),
             ("probe_degrade_min_rows", p.probe_degrade_min_rows > 0),
             (
                 "session_lost_escalate_after",
@@ -1887,6 +1889,50 @@ env_root = "/tmp/env"
         load_text(&toml::to_string(&table).expect("toml сериализуется"))
     }
 
+    /// uwuwu#1798: лишний ключ секции или карты — отказ старта с именем
+    /// ключа (deny_unknown_fields), тихого дефолта нет.
+    #[test]
+    fn extra_keys_in_sections_and_model_maps_are_named_on_load() {
+        let base = committed_config();
+        for section in ["search", "pipeline", "api", "github", "blob", "bots"] {
+            let mut table: toml::Value = toml::from_str(&base).expect("toml валиден");
+            table[section]
+                .as_table_mut()
+                .expect("секция")
+                .insert("uwuwu_probe_extra_key".into(), toml::Value::Integer(1));
+            let err = load_text(&toml::to_string(&table).expect("toml"))
+                .expect_err("лишний ключ секции отклоняет загрузку");
+            assert!(
+                err.to_string().contains("uwuwu_probe_extra_key"),
+                "[{section}]: {err}"
+            );
+        }
+        for map in ["models", "model_aliases"] {
+            let mut table: toml::Value = toml::from_str(&base).expect("toml валиден");
+            table["executor"][map]
+                .as_table_mut()
+                .expect("карта")
+                .insert(
+                    "uwuwu_probe_extra_key".into(),
+                    toml::Value::String("flash".into()),
+                );
+            let err = load_text(&toml::to_string(&table).expect("toml"))
+                .expect_err("лишний ключ карты отклоняет загрузку");
+            assert!(
+                err.to_string().contains("uwuwu_probe_extra_key"),
+                "[executor.{map}]: {err}"
+            );
+        }
+    }
+
+    /// Нуль в spawns_max_per_hour — легальный kill-switch, не старт-отказ.
+    #[test]
+    fn zero_spawns_max_per_hour_is_a_legal_kill_switch() {
+        let cfg = load_with_override("spawns_max_per_hour", "pipeline", toml::Value::Integer(0))
+            .expect("kill-switch грузится");
+        assert_eq!(cfg.pipeline.spawns_max_per_hour, 0);
+    }
+
     /// uwuwu#1726: старт-проверка обязана называть ключ и секцию.
     #[test]
     fn zero_runtime_keys_are_rejected_on_load_with_key_and_section() {
@@ -2101,10 +2147,375 @@ env_root = "/tmp/env"
         }
         // Выборочные поля из разных секций; полный набор по каждому полю
         // снимка доробиется в срезе 1 инвентаря.
-        assert_eq!(snap.poll_sec, cfg.poll_sec);
-        assert_eq!(snap.card_comments, cfg.api.card_comments);
-        assert_eq!(snap.verify_attempts, cfg.pipeline.verify_attempts);
-        assert_ne!(snap.card_comments as u64, snap.poll_sec);
-        assert_ne!(snap.verify_attempts as u64, snap.poll_sec);
+        assert_eq!(snap.poll_sec, cfg.poll_sec, "поле poll_sec ← self.poll_sec");
+        assert_eq!(
+            snap.verify_attempts, cfg.pipeline.verify_attempts,
+            "поле verify_attempts ← self.pipeline.verify_attempts"
+        );
+        assert_eq!(
+            snap.verify_pause_ms, cfg.pipeline.verify_pause_ms,
+            "поле verify_pause_ms ← self.pipeline.verify_pause_ms"
+        );
+        assert_eq!(
+            snap.clean_cap, cfg.pipeline.clean_batch_cap,
+            "поле clean_cap ← self.pipeline.clean_batch_cap"
+        );
+        assert_eq!(
+            snap.spawns_max_per_hour, cfg.pipeline.spawns_max_per_hour,
+            "поле spawns_max_per_hour ← self.pipeline.spawns_max_per_hour"
+        );
+        assert_eq!(
+            snap.sidecar_timeout_ms, cfg.pipeline.sidecar_timeout_ms,
+            "поле sidecar_timeout_ms ← self.pipeline.sidecar_timeout_ms"
+        );
+        assert_eq!(
+            snap.default_project,
+            cfg.api.default_project.clone(),
+            "поле default_project ← self.api.default_project.clone()"
+        );
+        assert_eq!(
+            snap.card_comments, cfg.api.card_comments,
+            "поле card_comments ← self.api.card_comments"
+        );
+        assert_eq!(
+            snap.section_guard_floor, cfg.api.section_guard_floor,
+            "поле section_guard_floor ← self.api.section_guard_floor"
+        );
+        assert_eq!(
+            snap.person_slug,
+            cfg.api.person_slug.clone(),
+            "поле person_slug ← self.api.person_slug.clone()"
+        );
+        assert_eq!(
+            snap.http_timeout_secs, cfg.github.http_timeout_secs,
+            "поле http_timeout_secs ← self.github.http_timeout_secs"
+        );
+        assert_eq!(
+            snap.page_size, cfg.github.page_size,
+            "поле page_size ← self.github.page_size"
+        );
+        assert_eq!(
+            snap.max_pages, cfg.github.max_pages,
+            "поле max_pages ← self.github.max_pages"
+        );
+        assert_eq!(
+            snap.gql_budget_low, cfg.github.gql_budget_low,
+            "поле gql_budget_low ← self.github.gql_budget_low"
+        );
+        assert_eq!(
+            snap.wiki_cache_ttl_secs, cfg.github.wiki_cache_ttl_secs,
+            "поле wiki_cache_ttl_secs ← self.github.wiki_cache_ttl_secs"
+        );
+        assert_eq!(
+            snap.session_page_limit, cfg.bots.session_page_limit,
+            "поле session_page_limit ← self.bots.session_page_limit"
+        );
+        assert_eq!(
+            snap.session_max_pages, cfg.bots.session_max_pages,
+            "поле session_max_pages ← self.bots.session_max_pages"
+        );
+        assert_eq!(
+            snap.gate_http_timeout_secs, cfg.bots.gate_http_timeout_secs,
+            "поле gate_http_timeout_secs ← self.bots.gate_http_timeout_secs"
+        );
+        assert_eq!(
+            snap.tg_poll_sec, cfg.bots.tg_poll_sec,
+            "поле tg_poll_sec ← self.bots.tg_poll_sec"
+        );
+        assert_eq!(
+            snap.retry_pause_ms, cfg.bots.retry_pause_ms,
+            "поле retry_pause_ms ← self.bots.retry_pause_ms"
+        );
+        assert_eq!(
+            snap.tg_http_timeout_secs, cfg.bots.tg_http_timeout_secs,
+            "поле tg_http_timeout_secs ← self.bots.tg_http_timeout_secs"
+        );
+        assert_eq!(
+            snap.guard_backoff_base_ms, cfg.bots.guard_backoff_base_ms,
+            "поле guard_backoff_base_ms ← self.bots.guard_backoff_base_ms"
+        );
+        assert_eq!(
+            snap.guard_backoff_cap_ms, cfg.bots.guard_backoff_cap_ms,
+            "поле guard_backoff_cap_ms ← self.bots.guard_backoff_cap_ms"
+        );
+        assert_eq!(
+            snap.guard_healthy_ms, cfg.bots.guard_healthy_ms,
+            "поле guard_healthy_ms ← self.bots.guard_healthy_ms"
+        );
+        assert_eq!(
+            snap.reply_cap_ms, cfg.bots.reply_cap_ms,
+            "поле reply_cap_ms ← self.bots.reply_cap_ms"
+        );
+        assert_eq!(
+            snap.reply_poll_ms, cfg.bots.reply_poll_ms,
+            "поле reply_poll_ms ← self.bots.reply_poll_ms"
+        );
+        assert_eq!(
+            snap.bot_debounce_ms, cfg.bots.bot_debounce_ms,
+            "поле bot_debounce_ms ← self.bots.bot_debounce_ms"
+        );
+        assert_eq!(
+            snap.semantic_sync_budget, cfg.search.semantic_sync_budget,
+            "поле semantic_sync_budget ← self.search.semantic_sync_budget"
+        );
+        assert_eq!(
+            snap.embed_model,
+            cfg.search.embed_model.clone(),
+            "поле embed_model ← self.search.embed_model.clone()"
+        );
+        assert_eq!(
+            snap.embed_dims, cfg.search.embed_dims,
+            "поле embed_dims ← self.search.embed_dims"
+        );
+        assert_eq!(
+            snap.embed_batch, cfg.search.embed_batch,
+            "поле embed_batch ← self.search.embed_batch"
+        );
+        assert_eq!(
+            snap.connect_secs, cfg.search.connect_secs,
+            "поле connect_secs ← self.search.connect_secs"
+        );
+        assert_eq!(
+            snap.query_total_secs, cfg.search.query_total_secs,
+            "поле query_total_secs ← self.search.query_total_secs"
+        );
+        assert_eq!(
+            snap.batch_total_secs, cfg.search.batch_total_secs,
+            "поле batch_total_secs ← self.search.batch_total_secs"
+        );
+        assert_eq!(
+            snap.sync_backoff_ms, cfg.search.sync_backoff_ms,
+            "поле sync_backoff_ms ← self.search.sync_backoff_ms"
+        );
+        assert_eq!(
+            snap.chunk_chars, cfg.search.chunk_chars,
+            "поле chunk_chars ← self.search.chunk_chars"
+        );
+        assert_eq!(
+            snap.digest_chars, cfg.search.digest_chars,
+            "поле digest_chars ← self.search.digest_chars"
+        );
+        assert_eq!(
+            snap.recent_issues_cap, cfg.search.recent_issues_cap,
+            "поле recent_issues_cap ← self.search.recent_issues_cap"
+        );
+        assert_eq!(
+            snap.query_overfetch_factor, cfg.search.query_overfetch_factor,
+            "поле query_overfetch_factor ← self.search.query_overfetch_factor"
+        );
+        assert_eq!(
+            snap.retention_secs, cfg.search.retention_secs,
+            "поле retention_secs ← self.search.retention_secs"
+        );
+        assert_eq!(
+            snap.slot_session_live_ms, cfg.pipeline.slot_session_live_ms,
+            "поле slot_session_live_ms ← self.pipeline.slot_session_live_ms"
+        );
+        assert_eq!(
+            snap.review_round_cap, cfg.pipeline.review_round_cap,
+            "поле review_round_cap ← self.pipeline.review_round_cap"
+        );
+        assert_eq!(
+            snap.clean_journal_cap, cfg.pipeline.clean_journal_cap,
+            "поле clean_journal_cap ← self.pipeline.clean_journal_cap"
+        );
+        assert_eq!(
+            snap.spawn_cooldown_ms, cfg.pipeline.spawn_cooldown_ms,
+            "поле spawn_cooldown_ms ← self.pipeline.spawn_cooldown_ms"
+        );
+        assert_eq!(
+            snap.stall_silence_ms, cfg.pipeline.stall_silence_ms,
+            "поле stall_silence_ms ← self.pipeline.stall_silence_ms"
+        );
+        assert_eq!(
+            snap.stall_ping_every_ms, cfg.pipeline.stall_ping_every_ms,
+            "поле stall_ping_every_ms ← self.pipeline.stall_ping_every_ms"
+        );
+        assert_eq!(
+            snap.stall_max_pings, cfg.pipeline.stall_max_pings,
+            "поле stall_max_pings ← self.pipeline.stall_max_pings"
+        );
+        assert_eq!(
+            snap.stall_soft_silence_ms, cfg.pipeline.stall_soft_silence_ms,
+            "поле stall_soft_silence_ms ← self.pipeline.stall_soft_silence_ms"
+        );
+        assert_eq!(
+            snap.stall_soft_every_ms, cfg.pipeline.stall_soft_every_ms,
+            "поле stall_soft_every_ms ← self.pipeline.stall_soft_every_ms"
+        );
+        assert_eq!(
+            snap.stall_job_horizon_ms, cfg.pipeline.stall_job_horizon_ms,
+            "поле stall_job_horizon_ms ← self.pipeline.stall_job_horizon_ms"
+        );
+        assert_eq!(
+            snap.probe_degrade_min_rows, cfg.pipeline.probe_degrade_min_rows,
+            "поле probe_degrade_min_rows ← self.pipeline.probe_degrade_min_rows"
+        );
+        assert_eq!(
+            snap.session_lost_escalate_after, cfg.pipeline.session_lost_escalate_after,
+            "поле session_lost_escalate_after ← self.pipeline.session_lost_escalate_after"
+        );
+        assert_eq!(
+            snap.limit_signal_threshold, cfg.pipeline.limit_signal_threshold,
+            "поле limit_signal_threshold ← self.pipeline.limit_signal_threshold"
+        );
+        assert_eq!(
+            snap.limit_signal_cooldown_ms, cfg.pipeline.limit_signal_cooldown_ms,
+            "поле limit_signal_cooldown_ms ← self.pipeline.limit_signal_cooldown_ms"
+        );
+        assert_eq!(
+            snap.analyst_wave_cooldown_ms, cfg.pipeline.analyst_wave_cooldown_ms,
+            "поле analyst_wave_cooldown_ms ← self.pipeline.analyst_wave_cooldown_ms"
+        );
+        assert_eq!(
+            snap.analyst_cycle_limit, cfg.pipeline.analyst_cycle_limit,
+            "поле analyst_cycle_limit ← self.pipeline.analyst_cycle_limit"
+        );
+        assert_eq!(
+            snap.analyst_review_cooldown_ms, cfg.pipeline.analyst_review_cooldown_ms,
+            "поле analyst_review_cooldown_ms ← self.pipeline.analyst_review_cooldown_ms"
+        );
+        assert_eq!(
+            snap.dreamer_idle_ms, cfg.pipeline.dreamer_idle_ms,
+            "поле dreamer_idle_ms ← self.pipeline.dreamer_idle_ms"
+        );
+        assert_eq!(
+            snap.dreamer_day_cap, cfg.pipeline.dreamer_day_cap,
+            "поле dreamer_day_cap ← self.pipeline.dreamer_day_cap"
+        );
+        assert_eq!(
+            snap.cron_dir,
+            cfg.pipeline.cron_dir.clone(),
+            "поле cron_dir ← self.pipeline.cron_dir.clone()"
+        );
+        assert_eq!(
+            snap.cron_run_silence_ms, cfg.pipeline.cron_run_silence_ms,
+            "поле cron_run_silence_ms ← self.pipeline.cron_run_silence_ms"
+        );
+        assert_eq!(
+            snap.cron_late_fire_window_ms, cfg.pipeline.cron_late_fire_window_ms,
+            "поле cron_late_fire_window_ms ← self.pipeline.cron_late_fire_window_ms"
+        );
+        assert_eq!(
+            snap.incident_threshold, cfg.pipeline.incident_threshold,
+            "поле incident_threshold ← self.pipeline.incident_threshold"
+        );
+        assert_eq!(
+            snap.incident_window_ms, cfg.pipeline.incident_window_ms,
+            "поле incident_window_ms ← self.pipeline.incident_window_ms"
+        );
+        assert_eq!(
+            snap.incident_cooldown_ms, cfg.pipeline.incident_cooldown_ms,
+            "поле incident_cooldown_ms ← self.pipeline.incident_cooldown_ms"
+        );
+        assert_eq!(
+            snap.executor_unavailable_threshold, cfg.pipeline.executor_unavailable_threshold,
+            "поле executor_unavailable_threshold ← self.pipeline.executor_unavailable_threshold"
+        );
+        assert_eq!(
+            snap.executor_unavailable_window_ms, cfg.pipeline.executor_unavailable_window_ms,
+            "поле executor_unavailable_window_ms ← self.pipeline.executor_unavailable_window_ms"
+        );
+        assert_eq!(snap.executor_unavailable_cooldown_ms, cfg.pipeline.executor_unavailable_cooldown_ms, "поле executor_unavailable_cooldown_ms ← self.pipeline.executor_unavailable_cooldown_ms");
+        assert_eq!(
+            snap.task_env_command_budget_ms, cfg.pipeline.task_env_command_budget_ms,
+            "поле task_env_command_budget_ms ← self.pipeline.task_env_command_budget_ms"
+        );
+        assert_eq!(
+            snap.state_cap, cfg.pipeline.state_cap,
+            "поле state_cap ← self.pipeline.state_cap"
+        );
+        assert_eq!(
+            snap.spawn_budget_window_ms, cfg.pipeline.spawn_budget_window_ms,
+            "поле spawn_budget_window_ms ← self.pipeline.spawn_budget_window_ms"
+        );
+        assert_eq!(
+            snap.memory_snapshot_period_ms, cfg.pipeline.memory_snapshot_period_ms,
+            "поле memory_snapshot_period_ms ← self.pipeline.memory_snapshot_period_ms"
+        );
+        assert_eq!(
+            snap.title_max_chars, cfg.api.title_max_chars,
+            "поле title_max_chars ← self.api.title_max_chars"
+        );
+        assert_eq!(
+            snap.goal_gist_glyphs, cfg.api.goal_gist_glyphs,
+            "поле goal_gist_glyphs ← self.api.goal_gist_glyphs"
+        );
+        assert_eq!(
+            snap.post_retention_days, cfg.api.post_retention_days,
+            "поле post_retention_days ← self.api.post_retention_days"
+        );
+        assert_eq!(
+            snap.verify_gql_attempts, cfg.github.verify_gql_attempts,
+            "поле verify_gql_attempts ← self.github.verify_gql_attempts"
+        );
+        assert_eq!(
+            snap.verify_gql_pause_ms, cfg.github.verify_gql_pause_ms,
+            "поле verify_gql_pause_ms ← self.github.verify_gql_pause_ms"
+        );
+        assert_eq!(
+            snap.transport_retry_pause_ms, cfg.github.transport_retry_pause_ms,
+            "поле transport_retry_pause_ms ← self.github.transport_retry_pause_ms"
+        );
+        assert_eq!(
+            snap.transport_retry_attempts, cfg.github.transport_retry_attempts,
+            "поле transport_retry_attempts ← self.github.transport_retry_attempts"
+        );
+        assert_eq!(
+            snap.item_pages, cfg.github.item_pages,
+            "поле item_pages ← self.github.item_pages"
+        );
+        assert_eq!(
+            snap.items_ttl_secs, cfg.github.items_ttl_secs,
+            "поле items_ttl_secs ← self.github.items_ttl_secs"
+        );
+        assert_eq!(
+            snap.meta_ttl_secs, cfg.github.meta_ttl_secs,
+            "поле meta_ttl_secs ← self.github.meta_ttl_secs"
+        );
+        assert_eq!(
+            snap.status_ttl_secs, cfg.github.status_ttl_secs,
+            "поле status_ttl_secs ← self.github.status_ttl_secs"
+        );
+        assert_eq!(
+            snap.snap_cache_ttl_secs, cfg.github.snap_cache_ttl_secs,
+            "поле snap_cache_ttl_secs ← self.github.snap_cache_ttl_secs"
+        );
+        assert_eq!(
+            snap.status_cache_ttl_secs, cfg.github.status_cache_ttl_secs,
+            "поле status_cache_ttl_secs ← self.github.status_cache_ttl_secs"
+        );
+        assert_eq!(
+            snap.gql_backoff_secs, cfg.github.gql_backoff_secs,
+            "поле gql_backoff_secs ← self.github.gql_backoff_secs"
+        );
+        assert_eq!(
+            snap.rest_per_page, cfg.github.rest_per_page,
+            "поле rest_per_page ← self.github.rest_per_page"
+        );
+        assert_eq!(
+            snap.asset_name_max_bytes, cfg.bots.asset_name_max_bytes,
+            "поле asset_name_max_bytes ← self.bots.asset_name_max_bytes"
+        );
+        assert_eq!(
+            snap.chunk_reply_chars, cfg.bots.chunk_reply_chars,
+            "поле chunk_reply_chars ← self.bots.chunk_reply_chars"
+        );
+        assert_eq!(
+            snap.user_msg_poll_ms, cfg.bots.user_msg_poll_ms,
+            "поле user_msg_poll_ms ← self.bots.user_msg_poll_ms"
+        );
+        assert_eq!(
+            snap.stale_update_ms, cfg.bots.stale_update_ms,
+            "поле stale_update_ms ← self.bots.stale_update_ms"
+        );
+        assert_eq!(
+            snap.poll_limit, cfg.bots.poll_limit,
+            "поле poll_limit ← self.bots.poll_limit"
+        );
+        assert_eq!(
+            snap.list_limit, cfg.bots.list_limit,
+            "поле list_limit ← self.bots.list_limit"
+        );
     }
 }

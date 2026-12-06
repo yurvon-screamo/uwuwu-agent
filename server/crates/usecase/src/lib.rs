@@ -22,6 +22,8 @@ mod router;
 #[cfg(test)]
 mod router_tests;
 pub mod runtime_values;
+#[cfg(test)]
+mod runtime_values_tests;
 pub use runtime_values::RuntimeValues;
 mod search;
 #[cfg(test)]

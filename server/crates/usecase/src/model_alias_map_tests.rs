@@ -63,7 +63,19 @@ fn complexity_shift_moves_alias_before_raw_model_selection() {
     );
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::Low),
-        flash
+        flash,
+        "низкая на нижней границе — flash остаётся flash"
+    );
+    let smart = SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap();
+    assert_eq!(
+        models.for_agent_shifted(Agent::PlanReviewer, Complexity::Low),
+        common,
+        "низкая — smart→common"
+    );
+    assert_eq!(
+        models.for_agent_shifted(Agent::PlanReviewer, Complexity::High),
+        smart,
+        "высокая на верхней границе — smart остаётся smart"
     );
 }
 
@@ -141,7 +153,17 @@ fn unknown_alias_in_assignment_is_loud() {
 fn incomplete_alias_section_names_missing_key() {
     let aliases = strings(&[("flash", "p/flash#high"), ("common", "p/common#high")]);
     let error = from_parts(Some(&aliases), None).expect_err("нет smart");
-    assert!(error.contains("smart"), "{error}");
+    // Имя ключа в кавычках: счётчик «получено ключей 2» и безымённый
+    // «нет алиаса smart» этот пин не проходят.
+    assert_eq!(error, "[executor.model_aliases]: нет алиаса 'smart'");
+}
+
+#[test]
+fn two_missing_aliases_name_each() {
+    let aliases = strings(&[("flash", "p/flash#high")]);
+    let error = from_parts(Some(&aliases), None).expect_err("нет common и smart");
+    assert!(error.contains("'common'"), "{error}");
+    assert!(error.contains("'smart'"), "{error}");
 }
 
 #[test]
@@ -199,7 +221,10 @@ fn model_string_parses_with_variant() {
     assert_eq!(sm.model.provider(), "opencode-go");
     assert_eq!(sm.model.id(), "hy4-flash-free");
     assert_eq!(sm.variant.as_deref(), Some("max"));
+    let plain = SpawnModel::parse("p/id").unwrap();
+    assert_eq!(plain.variant, None);
     assert!(SpawnModel::parse("без-слэша").is_err());
+    assert!(SpawnModel::parse("/id").is_err());
 }
 
 #[test]
@@ -220,4 +245,45 @@ fn fixture_assignments_cover_every_agent() {
     }
     assert!(assignments.contains_key("default"));
     let _ = ModelAliases::test_aliases();
+}
+
+#[test]
+fn peak_filter_follows_shifted_model_including_synthetic_map() {
+    let provider = "zai-coding-plan";
+    let policy = SpawnPolicy {
+        cup: 10,
+        peak: PeakWindow {
+            enabled: true,
+            start_min: 360,
+            end_min: 600,
+        },
+    };
+    let models = from_parts(None, None).expect("фикстур валиден");
+    let shifted = models.for_agent_shifted(Agent::PlanReviewer, Complexity::Low);
+    assert!(!peak_applies(&shifted, provider));
+    assert!(
+        !peak_policy_for_model(policy, &shifted, provider)
+            .peak
+            .enabled
+    );
+
+    // Синтетическая карта: tester→common даёт присутствие под peak GLM.
+    let assignments = fixture_assignment_raws();
+    let mut shifted_assignments = assignments.clone();
+    shifted_assignments.insert("tester".into(), "common".into());
+    let synthetic =
+        from_parts(None, Some(&shifted_assignments)).expect("синтетическая карта валидна");
+    let tester = synthetic.for_agent_shifted(Agent::Tester, Complexity::High);
+    assert_eq!(
+        tester,
+        SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap()
+    );
+    assert!(peak_applies(&tester, provider));
+    // Провайдер пика из конфига: сдвинутая модель common под peak.
+    let common_under_peak = SpawnModel::parse("zai-coding-plan/glm-peak#high").unwrap();
+    assert!(peak_applies(&common_under_peak, provider));
+    assert_eq!(
+        peak_policy_for_model(policy, &common_under_peak, provider),
+        policy
+    );
 }
