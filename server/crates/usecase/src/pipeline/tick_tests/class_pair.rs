@@ -9,10 +9,17 @@ use super::*;
 use std::sync::atomic::AtomicBool;
 
 fn board_with(task: Task) -> Arc<FakeBoard> {
+    board_with_comments(task, Vec::new())
+}
+
+/// Доска с комментами строки: будильник — наблюдаемый эффект обычного
+/// пути. Различает «строка снята с тика» и «строка обслужена» — то, что
+/// счётчики гарда не различают.
+fn board_with_comments(task: Task, comments: Vec<CommentRef>) -> Arc<FakeBoard> {
     Arc::new(FakeBoard {
         rows: std::sync::Mutex::new(vec![task]),
         log: Mutex::default(),
-        comments: Vec::default(),
+        comments,
         fields_fails: false,
         set_session_fails: false,
         set_pr_fails: AtomicBool::new(false),
@@ -196,5 +203,75 @@ async fn single_fact_track_row_is_not_guarded() {
     assert!(
         !log.iter().any(|l| l == "status#46=NeedsAttention"),
         "одиночный fact_track не паркуется: {log:?}"
+    );
+}
+
+/// Свежий комментарий владельца — вход будильника (как в wake-сценах).
+fn owner_comment() -> Vec<CommentRef> {
+    vec![CommentRef {
+        id: "c-pair".into(),
+        created_ms: 3000,
+        body: "владелец: продолжай".into(),
+    }]
+}
+
+/// Припаркованная строка тиком не ведётся: будильник не доставлен.
+/// Мутация «потерять `return Skip`» этот тест роняет — счётчики гарда
+/// и отсутствие спавна её не различают.
+#[tokio::test]
+async fn parked_row_is_not_served_by_the_tick() {
+    let board = board_with_comments(pair(dev_task(47, "ses_parked_wake")), owner_comment());
+    let sessions = Arc::new(fake_sessions(Some(1000), true));
+    let u = tick_over(board.clone(), sessions.clone(), Arc::new(MemState::empty()));
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.classes_conflict, 1, "строка припаркована");
+    assert_eq!(out.wakeups, 0, "припаркованная строка снята с тика");
+    let prompts = sessions.prompts.lock().unwrap();
+    assert!(
+        prompts.is_empty(),
+        "будильник по припаркованной строке не доставлен: {prompts:?}"
+    );
+}
+
+/// Отказ объяснения строку не снимает: обычный путь обслуживает её —
+/// будильник доставляется (фриза нет). Мутация `ExplainFailed → true`
+/// этот тест роняет.
+#[tokio::test]
+async fn comment_failure_leaves_the_row_to_the_normal_path() {
+    let board = board_with_comments(pair(dev_task(48, "ses_explain_fail")), owner_comment());
+    board.comment_fails.store(true, Ordering::Relaxed);
+    let sessions = Arc::new(fake_sessions(Some(1000), true));
+    let u = tick_over(board.clone(), sessions.clone(), Arc::new(MemState::empty()));
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.actions_failed, 1, "отказ объяснения посчитан");
+    assert_eq!(out.wakeups, 1, "строка обслужена обычным путём");
+    let prompts = sessions.prompts.lock().unwrap();
+    assert!(
+        prompts.iter().any(|p| p.starts_with("ses_explain_fail|")),
+        "будильник доставлен: {prompts:?}"
+    );
+}
+
+/// Отказ парковки строку снимает до успеха записи: тик её не ведёт.
+/// Мутация `ParkFailed → false` этот тест роняет.
+#[tokio::test]
+async fn park_failure_keeps_the_row_off_the_tick() {
+    let board = board_with_comments(pair(dev_task(49, "ses_park_fail_wake")), owner_comment());
+    board.status_fails.store(true, Ordering::Relaxed);
+    let sessions = Arc::new(fake_sessions(Some(1000), true));
+    let u = tick_over(board.clone(), sessions.clone(), Arc::new(MemState::empty()));
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.actions_failed, 1, "отказ парковки посчитан");
+    assert_eq!(out.wakeups, 0, "строка снята с тика до успеха парковки");
+    let prompts = sessions.prompts.lock().unwrap();
+    assert!(
+        prompts.is_empty(),
+        "будильника по неприпаркованной строке нет: {prompts:?}"
     );
 }
