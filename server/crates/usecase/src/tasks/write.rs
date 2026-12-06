@@ -1473,6 +1473,7 @@ impl TaskWriteUseCase {
                     None,
                     status,
                     owner_answer,
+                    (direct, fact_track),
                 ))
             }
             GuardView::Cached(cached) => {
@@ -1517,6 +1518,7 @@ impl TaskWriteUseCase {
                         Some(cached),
                         status,
                         owner_answer,
+                        (direct, fact_track),
                     ));
                 }
                 tracing::warn!(
@@ -1541,6 +1543,7 @@ impl TaskWriteUseCase {
         cached: Option<Status>,
         to: Status,
         owner_answer: Option<&str>,
+        classes: (bool, bool),
     ) -> UsecaseError {
         match cached {
             Some(cached) => tracing::warn!(
@@ -1560,7 +1563,19 @@ impl TaskWriteUseCase {
             ),
         }
         let no_owner_word = owner_answer.is_none_or(|answer| answer.trim().is_empty());
-        let hint = if fresh == Status::NeedsAttention
+        let (_, fact_track) = classes;
+        let hint = if fact_track
+            && to == Status::Testing
+            && matches!(fresh, Status::InProgress | Status::ReviewResult)
+        {
+            // #1933: у fact_track-строки тест-контур закрыт, рецепт у
+            // каждого ребра свой — иначе agent пробует то же ребро снова.
+            if fresh == Status::ReviewResult {
+                "; fact_track row: the test contour is closed — a clean approve goes to Review (Result review → Review)"
+            } else {
+                "; fact_track row: the test contour is closed — the next stage is Result review; the jump to Review is direct-only"
+            }
+        } else if fresh == Status::NeedsAttention
             && !uwuwu_domain::Status::can_transition(fresh, to)
             && no_owner_word
         {

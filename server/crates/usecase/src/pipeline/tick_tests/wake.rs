@@ -406,6 +406,44 @@ async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
     );
 }
 
+/// #1933: ось сложности. Смена `Complexity` строки доезжает до живой
+/// сессии: тик считает модель по текущей сложности (сдвиг алиаса
+/// flash → common), а не по спавн-модели сессии. Пин держит путь
+/// «сложность → for_stage → switch_model», которого не было до #1933.
+#[tokio::test]
+async fn complexity_change_actualizes_live_session_model() {
+    let mut task = dev_task(1, "ses_dev");
+    task.set_complexity(uwuwu_domain::Complexity::High);
+    let models = crate::spawn_models::SpawnModels::canonical();
+    let expected = models.for_agent_shifted(Agent::Developer, uwuwu_domain::Complexity::High);
+    let expected_target = format!("ses_dev|{}", model_label(&expected));
+    let regular = models.for_agent_shifted(Agent::Developer, uwuwu_domain::Complexity::Regular);
+    assert_ne!(
+        model_label(&expected),
+        model_label(&regular),
+        "высокая сложность сдвигает алиас — иначе пин ничего не проверяет"
+    );
+    let (u, sessions, _) = wake_usecase(
+        vec![task],
+        vec![CommentRef {
+            id: "c1".into(),
+            created_ms: 3000,
+            body: "владелец: продолжай".into(),
+        }],
+        Some(1000),
+        true,
+        Arc::new(MemState(Mutex::default())),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.wakeups, 1, "wakeup доставлен");
+    let switched = sessions.switched_models.lock().unwrap();
+    assert!(
+        switched.iter().any(|s| s == &expected_target),
+        "модель живой сессии пересчитана по новой сложности: {switched:?}"
+    );
+}
+
 /// CUP-гвард будильника (#1231): доставка промпта в idle-сессию — новый
 /// ход, тот же LLM-слот. При полном капе будильник откладывается;
 /// seen-маркер не пишется — доставка повторится на свободном тике
