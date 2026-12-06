@@ -414,7 +414,7 @@ async fn post_failure_keeps_record_at_limit_and_retries_only_post() {
     assert_eq!(
         state.dev_boundary("B", 79),
         Some((3, true)),
-        "отказ пота держит запись на пределе"
+        "отказ поста держит запись на пределе"
     );
     assert!(
         board.log.lock().unwrap().is_empty(),
@@ -550,7 +550,7 @@ async fn approve_after_pause_marks_boundary_without_adjacent_phase() {
     task.apply_fields(fields);
     let mut sessions = FakeSessions::new();
     sessions.idle_reply = true;
-    sessions.activity_ms = Some(1000);
+    sessions.activity_ms = Some(5000);
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
@@ -601,6 +601,16 @@ async fn approve_with_same_previous_status_does_not_compact_dev() {
 }
 
 #[tokio::test]
+async fn approve_from_test_review_round_does_not_compact() {
+    assert_no_boundary_compaction(101, Status::ReviewTesting, true).await;
+}
+
+#[tokio::test]
+async fn approve_from_testing_round_does_not_compact() {
+    assert_no_boundary_compaction(102, Status::Testing, true).await;
+}
+
+#[tokio::test]
 async fn result_review_approve_after_pause_does_not_compact_dev() {
     let state = Arc::new(MemState(Mutex::default()));
     state
@@ -619,6 +629,10 @@ async fn result_review_approve_after_pause_does_not_compact_dev() {
     fields.set_session(
         Slot::Dev,
         uwuwu_domain::SessionRef::parse("ses_dev").unwrap(),
+    );
+    fields.set_session(
+        Slot::PlanReview,
+        uwuwu_domain::SessionRef::parse("ses_plan").unwrap(),
     );
     task.apply_fields(fields);
     let mut sessions = FakeSessions::new();
@@ -759,9 +773,9 @@ async fn unreadable_reviewer_probe_does_not_compact_dev() {
     task.apply_fields(fields);
     let mut sessions = FakeSessions::new();
     sessions.idle_reply = true;
-    sessions.activity_ms = Some(1000);
-    // План-ревью моложе вердикта: без fail-closed пробы результат-ревью
-    // детектор принял бы этот approve как approve плана.
+    sessions.activity_ms = Some(5000);
+    // Активность план-ревьювера позже вердикта (прод-порядок): без
+    // fail-closed пробы результат-ревью детектор принял бы approve как план.
     sessions
         .activity_fails_sessions
         .lock()
@@ -795,6 +809,7 @@ async fn pause_without_comments_does_not_compact_dev() {
     let task = pause_task(91, "ses_dev", Slot::PlanReview, "ses_plan");
     let mut sessions = FakeSessions::new();
     sessions.idle_reply = true;
+    sessions.activity_ms = Some(5000);
     let (usecase, _, sessions) = boundary_usecase(vec![task], Vec::default(), sessions, state);
 
     usecase.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -806,7 +821,7 @@ async fn pause_without_comments_does_not_compact_dev() {
 }
 
 #[tokio::test]
-async fn plan_reviewer_after_verdict_does_not_compact_dev() {
+async fn stale_plan_reviewer_does_not_compact_dev() {
     let state = Arc::new(MemState(Mutex::default()));
     state
         .0
@@ -818,7 +833,7 @@ async fn plan_reviewer_after_verdict_does_not_compact_dev() {
     let task = pause_task(92, "ses_dev", Slot::PlanReview, "ses_plan");
     let mut sessions = FakeSessions::new();
     sessions.idle_reply = true;
-    sessions.activity_ms = Some(5000);
+    sessions.activity_ms = Some(1000);
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
@@ -830,7 +845,7 @@ async fn plan_reviewer_after_verdict_does_not_compact_dev() {
 
     assert!(
         sessions.compacted.lock().unwrap().is_empty(),
-        "вердикт старше активности план-ревьювера — признак границы недостоверен"
+        "устаревшая сессия план-ревьювера — активность раньше вердикта"
     );
 }
 
