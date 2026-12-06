@@ -659,40 +659,14 @@ impl TickUseCase {
         // пара, выставленная при неизменном статусе, иначе не замечается.
         // Сначала объяснение владельцу, потом парковка; исход — строка
         // снимается с тика, укороченный контур не стартует.
-        let number = view.task_ref.number();
         let class_sink = class_guard::BoardSink {
             board: self.board.as_ref(),
             name: &view.board.board,
         };
-        match class_guard::run(
-            &class_sink,
-            self.state.as_ref(),
-            &view.board.board,
-            view.task_ref,
-        )
-        .await
+        if class_guard::guard_row(&class_sink, self.state.as_ref(), view.task_ref, effects.out)
+            .await
         {
-            Ok(class_guard::ClassGuard::Clear) => {}
-            Ok(class_guard::ClassGuard::Parked) => {
-                effects.out.classes_conflict += 1;
-                return RowPreparation::Skip;
-            }
-            Ok(class_guard::ClassGuard::ParkedUnverified) => {
-                effects.out.classes_conflict += 1;
-                return RowPreparation::Skip;
-            }
-            Ok(class_guard::ClassGuard::ParkFailed) => {
-                effects.out.actions_failed += 1;
-                return RowPreparation::Skip;
-            }
-            Ok(class_guard::ClassGuard::ExplainFailed) => {
-                effects.out.actions_failed += 1;
-            }
-            Err(e) => {
-                effects.out.actions_failed += 1;
-                tracing::warn!(event = "row.classes_conflict_failed", number, error = %e,
-                    "Гард пары классов отказал — строка обслужена обычным путём");
-            }
+            return RowPreparation::Skip;
         }
         self.state.reset_stale_spawn_loops(
             &view.board.board,

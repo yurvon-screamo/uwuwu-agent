@@ -720,8 +720,10 @@ pub trait TickStateStore: Send + Sync {
     fn mark_lost_session(&self, board: &str, number: u64, status: Status);
     fn clear_lost_session(&self, board: &str, number: u64);
     /// Объяснение классовой пары (#1933): владельцу уже отправлен
-    /// комментарий-причина пары `Direct`+`FactTrack` — повторный не
-    /// пишется, пока пара стоит. Ключ — строка доски.
+    /// комментарий-причина пары `Direct`+`FactTrack` — на этом эпизоде
+    /// второй не пишется. Маркер снимается на любом тике, где строка вне
+    /// активной стадии (в том числе после парковки): возврат строки с той
+    /// же парой — новый эпизод и новое объяснение. Ключ — строка доски.
     fn class_conflict_explained(&self, board: &str, number: u64) -> bool;
     fn set_class_conflict_explained(&self, board: &str, number: u64, explained: bool);
     /// Сброс кулдауна спавна слота: ячейка снята переходом — новый спавн

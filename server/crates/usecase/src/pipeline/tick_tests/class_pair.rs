@@ -18,6 +18,7 @@ fn board_with(task: Task) -> Arc<FakeBoard> {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     })
 }
 
@@ -104,5 +105,96 @@ async fn observe_mode_does_not_touch_the_pair_row() {
     assert!(
         !log.iter().any(|l| l == "status#43=NeedsAttention"),
         "observe не паркует: {log:?}"
+    );
+}
+
+/// Отказ объяснения на уровне тика: строка НЕ снимается с тика (иначе
+/// пара замерзала бы без объяснения), парковки нет, отказ посчитан.
+/// Следующий тик с живым комментом объясняет и паркует — ретрай.
+#[tokio::test]
+async fn comment_failure_does_not_freeze_the_pair_row() {
+    let board = board_with(pair(dev_task(44, "ses_comment_fail")));
+    board.comment_fails.store(true, Ordering::Relaxed);
+    let sessions = Arc::new(fake_sessions(Some(1000), true));
+    let u = tick_over(board.clone(), sessions.clone(), Arc::new(MemState::empty()));
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.classes_conflict, 0, "парковки не было");
+    assert_eq!(out.actions_failed, 1, "отказ объяснения посчитан");
+    {
+        let log = board.log.lock().unwrap();
+        assert!(
+            !log.iter().any(|l| l.starts_with("comment#44=")),
+            "коммент не доставлен: {log:?}"
+        );
+        assert!(
+            !log.iter().any(|l| l == "status#44=NeedsAttention"),
+            "без объяснения не паркуем: {log:?}"
+        );
+    }
+
+    // Ретрай: коммент ожил — следующий тик объясняет и паркует.
+    board.comment_fails.store(false, Ordering::Relaxed);
+    let retry = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(retry.classes_conflict, 1, "ретрай объяснения и парковки");
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter().any(|l| l.starts_with("comment#44=")),
+        "объяснение доставлено: {log:?}"
+    );
+}
+
+/// Отказ статус-записи на уровне тика: строка снята с тика до успеха
+/// парковки, объяснение одно (маркер держит), следующий тик только
+/// повторяет парковку.
+#[tokio::test]
+async fn park_failure_skips_the_row_and_keeps_one_explanation() {
+    let board = board_with(pair(dev_task(45, "ses_park_fail")));
+    board.status_fails.store(true, Ordering::Relaxed);
+    let sessions = Arc::new(fake_sessions(Some(1000), true));
+    let u = tick_over(board.clone(), sessions.clone(), Arc::new(MemState::empty()));
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!((out.classes_conflict, out.actions_failed), (0, 1));
+
+    let retry = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        (retry.classes_conflict, retry.actions_failed),
+        (0, 1),
+        "второй тик повторяет парковку и снова считает отказ"
+    );
+
+    let log = board.log.lock().unwrap();
+    let comments = log.iter().filter(|l| l.starts_with("comment#45=")).count();
+    assert_eq!(comments, 1, "второго объяснения нет: {log:?}");
+    assert!(
+        !log.iter().any(|l| l == "status#45=NeedsAttention"),
+        "статус не записан: {log:?}"
+    );
+    assert!(sessions.spawned.lock().unwrap().is_empty(), "спавна нет");
+}
+
+/// Одиночный `FactTrack` — легальная форма после среза A: тик её не
+/// гардит (ни объяснения, ни парковки), строка обслуживается обычным путём.
+#[tokio::test]
+async fn single_fact_track_row_is_not_guarded() {
+    let mut row = dev_task(46, "ses_fact_only");
+    row.set_fact_track(true);
+    let board = board_with(row);
+    let sessions = Arc::new(fake_sessions(Some(1000), true));
+    let u = tick_over(board.clone(), sessions.clone(), Arc::new(MemState::empty()));
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!((out.classes_conflict, out.actions_failed), (0, 0));
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.starts_with("comment#46=")),
+        "одиночный fact_track не объясняется: {log:?}"
+    );
+    assert!(
+        !log.iter().any(|l| l == "status#46=NeedsAttention"),
+        "одиночный fact_track не паркуется: {log:?}"
     );
 }

@@ -51,6 +51,7 @@ pub(crate) fn board_with_rows(rows: Vec<Task>) -> Arc<dyn TaskBoardRepo> {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     })
 }
 
@@ -77,6 +78,7 @@ pub(super) fn wake_usecase(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(fake_sessions(activity_ms, idle_reply));
     (
@@ -351,6 +353,7 @@ pub(super) fn quota_stall_fixture(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
         activity_ms: Some(NOW - 25 * 60_000),
@@ -395,6 +398,7 @@ pub(super) fn compaction_stall_fixture(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions {
         activity_ms: Some(NOW - 25 * 60_000),
@@ -434,6 +438,7 @@ pub(super) fn jobs_stall_fixture(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let mut err_sessions = Vec::new();
     if jobs_err {

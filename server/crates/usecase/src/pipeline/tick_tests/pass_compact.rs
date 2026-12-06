@@ -231,6 +231,7 @@ async fn analyst_compact_probe_failure_aborts_whole_pass_1607() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         }),
         boards: vec![
             AnalystBoard {

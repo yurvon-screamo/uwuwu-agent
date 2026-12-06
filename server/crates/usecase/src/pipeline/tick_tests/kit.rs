@@ -47,6 +47,10 @@ pub(super) struct FakeBoard {
     /// Отказ set_status (эскалационный ретрай: счётчик стоит на капе —
     /// #1311, ревью L2).
     pub(super) status_fails: AtomicBool,
+
+    /// Отказ post_comment (#1933): гард пары не доставил объяснение —
+    /// строка не снимается с тика и обслуживается обычным путём.
+    pub(super) comment_fails: AtomicBool,
 }
 
 #[async_trait]
@@ -194,6 +198,11 @@ impl TaskBoardRepo for FakeBoard {
             .unwrap_or_default())
     }
     async fn post_comment(&self, n: u64, body: &str) -> UsecaseResult<String> {
+        if self.comment_fails.load(Ordering::Relaxed) {
+            return Err(UsecaseError::Session(
+                "post_comment недоступен (мок)".into(),
+            ));
+        }
         let mut log = self.log.lock().unwrap();
         let id = format!("posted-{}", log.len() + 1);
         log.push(format!("comment#{n}={body}"));
