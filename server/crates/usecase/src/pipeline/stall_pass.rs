@@ -39,7 +39,9 @@ impl TickUseCase {
         // давил бы чужой сталл-детект после ухода строки из стадии входа.
         // Граница дева (#1993) — отдельная запись и только на слоте Dev.
         let waiting = if slot == Slot::Dev {
-            self.state.dev_boundary(&board.board, task.number()).is_some()
+            self.state
+                .dev_boundary(&board.board, task.number())
+                .is_some()
         } else {
             (slot == Slot::Test || slot.is_review())
                 && self

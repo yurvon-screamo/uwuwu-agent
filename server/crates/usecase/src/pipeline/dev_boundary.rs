@@ -49,13 +49,14 @@ impl super::tick::TickUseCase {
         let mut admitted_now = admitted;
         if !admitted_now {
             if let Err(e) = sessions.compact_session(session).await {
-                return self
-                    .fail_dev_step(board, task, attempts, false, e)
-                    .await;
+                return self.fail_dev_step(board, task, attempts, false, e).await;
             }
             admitted_now = true;
-            self.state
-                .set_dev_boundary(&board.board, task.number(), Some((attempts, admitted_now)));
+            self.state.set_dev_boundary(
+                &board.board,
+                task.number(),
+                Some((attempts, admitted_now)),
+            );
             if let Err(e) = self.state.save() {
                 tracing::warn!(event = "dev_boundary.save_failed", error = %e, "Метка адмиссии не персистится");
             }

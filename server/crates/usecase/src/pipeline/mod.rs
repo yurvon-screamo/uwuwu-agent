@@ -4,13 +4,13 @@ pub mod actions;
 pub mod analyst;
 pub mod analyst_review;
 mod compact_pass;
-mod dev_boundary;
 #[cfg(test)]
 mod cup_pins_tests;
 #[cfg(test)]
 pub(crate) mod degraded_list_support;
 #[cfg(test)]
 mod degraded_list_tests;
+mod dev_boundary;
 pub mod dreamer;
 pub mod env_gc;
 #[cfg(test)]

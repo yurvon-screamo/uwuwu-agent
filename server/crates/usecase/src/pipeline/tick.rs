@@ -671,8 +671,8 @@ impl TickUseCase {
         // Граница дева: запись живёт только внутри одного перехода. У Needs
         // attention и Wait нет слота, поэтому снятие внутри round_transition
         // не сработало бы — чистим здесь, до раннего выхода хелпера.
-        let dev_boundary = prev == Some(Status::ReviewPlan)
-            && view.task_ref.status() == Status::InProgress;
+        let dev_boundary =
+            prev == Some(Status::ReviewPlan) && view.task_ref.status() == Status::InProgress;
         if !dev_boundary {
             self.state
                 .set_dev_boundary(&view.board.board, view.task_ref.number(), None);
