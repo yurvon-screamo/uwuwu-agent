@@ -668,8 +668,17 @@ impl TickUseCase {
         if prev.as_ref() == Some(&view.task_ref.status()) {
             return RowPreparation::Snapshot;
         }
+        // Граница дева: запись живёт только внутри одного перехода. У Needs
+        // attention и Wait нет слота, поэтому снятие внутри round_transition
+        // не сработало бы — чистим здесь, до раннего выхода хелпера.
+        let dev_boundary = prev == Some(Status::ReviewPlan)
+            && view.task_ref.status() == Status::InProgress;
+        if !dev_boundary {
+            self.state
+                .set_dev_boundary(&view.board.board, view.task_ref.number(), None);
+        }
         let cleared = self
-            .round_transition(view.board, view.task_ref, effects.out)
+            .round_transition(view.board, view.task_ref, effects.out, dev_boundary)
             .await;
         self.state.set_last_seen_status(
             &view.board.board,
@@ -1287,9 +1296,13 @@ impl TickUseCase {
         board: &BoardPlan,
         task: &Task,
         out: &mut TickOutcome,
+        dev_boundary: bool,
     ) -> Option<Task> {
         let slot = task.stage_slot()?;
-        match self.transition_clear_slot(board, task, slot).await {
+        match self
+            .transition_clear_slot(board, task, slot, dev_boundary)
+            .await
+        {
             Ok(cleared) => cleared,
             Err(e) => {
                 out.actions_failed += 1;
@@ -1324,6 +1337,7 @@ impl TickUseCase {
         board: &BoardPlan,
         task: &Task,
         slot: Slot,
+        dev_boundary: bool,
     ) -> UsecaseResult<Option<Task>> {
         let Some(session) = task.session_of(slot) else {
             // первое вхождение в стадию: ячейки нет — спавн понесёт промпт
@@ -1367,6 +1381,18 @@ impl TickUseCase {
                     slot = naming::slot_key(slot),
                     session = %session,
                     "Re-entry в Testing: сессия тестера сохранена — дельта-промпт доставляется в неё же"
+                );
+            } else if slot == Slot::Dev && dev_boundary {
+                // Компакт на границе плана: отдельная запись, не общий
+                // маркер — чужой ре-entry маркер не должен компактить дева.
+                self.state
+                    .set_dev_boundary(&board.board, task.number(), Some((0, false)));
+                tracing::info!(
+                    event = "stage.dev_boundary_marked",
+                    number = task.number(),
+                    slot = naming::slot_key(slot),
+                    session = %session,
+                    "Граница дева: компакт и вердикт доставляются в ту же сессию"
                 );
             }
             return Ok(None);
