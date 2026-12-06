@@ -240,6 +240,13 @@ url = "http://127.0.0.1:$PORT_MOCK"
 [policy]
 cup = 1
 peak = { enabled = false, start_min = 0, end_min = 0 }
+
+[[project]]
+name = "uwuwu"
+board = "Задачи uwuwu"
+repo = "yurvon-screamo/uwuwu-agent"
+checkout = "/home/yurvon/uwuwu-agent"
+env_root = "/home/yurvon/agents-env"
 EOF
 stand_append_runtime_sections "$CONFIG_BOUND"
 LOG_MOCK_BOUND="$RUN_DIR/mock-boundary.log"
