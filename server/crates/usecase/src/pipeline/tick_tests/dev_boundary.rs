@@ -257,6 +257,83 @@ async fn admission_give_up_posts_without_duplicating_verdict() {
 }
 
 #[tokio::test]
+async fn full_cup_defers_boundary_delivery_and_keeps_record() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((76, Status::ReviewPlan));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(crate::ports::SessionInfo {
+            id: "ses_other_busy".into(),
+            title: String::new(),
+            agent: String::new(),
+            directory: String::new(),
+            updated_ms: 0,
+            outcome: String::new(),
+            total_tokens: 0,
+            busy: true,
+        });
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(76, "ses_cup")],
+        Vec::default(),
+        sessions,
+        state.clone(),
+    );
+
+    let outcome = usecase.run(&plan(Mode::Live, 1)).await.unwrap();
+
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "при полном капе компакта нет"
+    );
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+    assert_eq!(
+        outcome.wakeups_deferred, 1,
+        "доставка отложена, не потеряна"
+    );
+    assert!(
+        state.dev_boundary("B", 76).is_some(),
+        "запись открыта — ретрай на свободном тике"
+    );
+}
+
+#[tokio::test]
+async fn unknown_liveness_keeps_boundary_record_without_compacting() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((77, Status::ReviewPlan));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    sessions.liveness_unknown = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(77, "ses_unknown")],
+        Vec::default(),
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert!(sessions.compacted.lock().unwrap().is_empty());
+    assert!(
+        state.dev_boundary("B", 77).is_some(),
+        "Unknown — ретрай доставки, запись открыта"
+    );
+}
+
+#[tokio::test]
 async fn foreign_reentry_marker_does_not_compact_dev_session() {
     let state = Arc::new(MemState(Mutex::default()));
     state
