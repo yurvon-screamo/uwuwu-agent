@@ -7,7 +7,7 @@ use crate::ports::{
 };
 use async_trait::async_trait;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{Agent, Slot, Status, Task, TaskFields, UtcMinute};
 
@@ -264,6 +264,10 @@ pub(super) struct FakeSessions {
     /// None — активность недоступна (fail-open own-теста #1204).
     pub(super) activity_ms: Option<u64>,
 
+    /// компакция двигает активность сессии мимо свежего вердикта —
+    /// геометрия реального исполнителя (ход саммари), #1993
+    pub(super) compacted_activity_ms: AtomicU64,
+
     /// Id мёртвых сессий (liveness-сценарии кик-разморозки/респавна).
     pub(super) dead_sessions: Mutex<Vec<String>>,
 
@@ -402,6 +406,7 @@ impl FakeSessions {
             specs: Mutex::default(),
             live: Mutex::default(),
             activity_ms: Some(1000),
+            compacted_activity_ms: AtomicU64::new(0),
             dead_sessions: Mutex::default(),
             list_fails: false,
             idle_reply: false,
@@ -534,6 +539,7 @@ impl AgentSessionGateway for FakeSessions {
             ));
         }
         self.compacted.lock().unwrap().push(session.to_string());
+        self.compacted_activity_ms.fetch_max(5000, Ordering::SeqCst);
         Ok(())
     }
     async fn background_busy(&self, s: &str) -> UsecaseResult<Option<u64>> {
@@ -614,7 +620,11 @@ impl AgentSessionGateway for FakeSessions {
                 "activity probe недоступен (мок #1281)".into(),
             ));
         }
-        Ok(self.activity_ms)
+        let compacted = self.compacted_activity_ms.load(Ordering::SeqCst);
+        Ok(match self.activity_ms {
+            Some(ms) if compacted > ms => Some(compacted),
+            other => other,
+        })
     }
     async fn compaction_running_ms(&self, _s: &str) -> UsecaseResult<Option<u64>> {
         self.compaction_calls.fetch_add(1, Ordering::SeqCst);
@@ -803,6 +813,9 @@ pub(super) struct MemStateInner {
     /// Pending раунд-промпт мастер-сессии (#1626): number-журнал
     pub(super) round_reentry: Vec<u64>,
 
+    /// компакция дева на границе: (number, attempts, admitted)
+    pub(super) dev_boundary: Vec<(u64, u32, bool)>,
+
     /// реестр серверных постов (own-тест self-эха #1204)
     pub(super) own: BTreeMap<String, u64>,
 
@@ -912,6 +925,22 @@ impl TickStateStore for MemState {
     }
     fn clear_round_reentry_pending(&self, _b: &str, n: u64) {
         self.0.lock().unwrap().round_reentry.retain(|num| *num != n);
+    }
+    fn dev_boundary(&self, _b: &str, n: u64) -> Option<(u32, bool)> {
+        self.0
+            .lock()
+            .unwrap()
+            .dev_boundary
+            .iter()
+            .find(|(number, _, _)| *number == n)
+            .map(|(_, attempts, admitted)| (*attempts, *admitted))
+    }
+    fn set_dev_boundary(&self, _b: &str, n: u64, value: Option<(u32, bool)>) {
+        let mut g = self.0.lock().unwrap();
+        g.dev_boundary.retain(|(number, _, _)| *number != n);
+        if let Some((attempts, admitted)) = value {
+            g.dev_boundary.push((n, attempts, admitted));
+        }
     }
     fn last_analys_ms(&self, b: &str, n: u64) -> Option<u64> {
         self.0

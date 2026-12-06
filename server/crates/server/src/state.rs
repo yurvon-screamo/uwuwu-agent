@@ -38,6 +38,10 @@ struct RowState {
     /// ревью-стадию с живой сессией ждёт доставки (компакт + промпт).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     round_reentry: bool,
+    /// Компакция дева на границе плана: (attempts, admitted); presence —
+    /// открытая доставка, снимается на любом другом переходе строки.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dev_boundary: Option<(u32, bool)>,
 }
 
 /// Состояние бота (секция `bots`): вечная сессия + offset апдейтов ТГ.
@@ -632,6 +636,25 @@ impl TickStateStore for JsonStateStore {
         if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
             row.round_reentry = false;
         }
+    }
+
+    fn dev_boundary(&self, board: &str, number: u64) -> Option<(u32, bool)> {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .get(&Self::key(board, number))
+            .and_then(|r| r.dev_boundary)
+    }
+
+    fn set_dev_boundary(&self, board: &str, number: u64, value: Option<(u32, bool)>) {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .entry(Self::key(board, number))
+            .or_default()
+            .dev_boundary = value;
     }
 
     fn last_analys_ms(&self, board: &str, number: u64) -> Option<u64> {
