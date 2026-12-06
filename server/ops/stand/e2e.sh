@@ -418,7 +418,9 @@ SRV_PID=$!
 # Цикл Design → … → Review на дефолтных approve с лагом актов: дев-сессия
 # продолжается в In Progress (семейная ячейка), собственные комменты
 # срезаются на wake-тиках (wakeup.self_echo_sliced), чужой вердикт
-# план-ревью доезжает до продолжающейся сессии (wakeup.delivered).
+# план-ревью доезжает до продолжающейся сессии: на границе дева — событием
+# своей ветки stage.dev_boundary_prompt_delivered, в остальных раундах —
+# wakeup.delivered (#1993).
 SEEN_OK=0
 while [ $SEEN_OK -lt 72 ]; do
   SEEN_OK=$((SEEN_OK + 1))
@@ -436,10 +438,10 @@ sleep 12   # окно эха: тик после idle-фазы последних
 # sliced >= 3 (свой план-коммент в первом wake-тике продолжающейся сессии +
 # хвосты свежих result/тест-сессий). Иное число — разбор причины, не правка
 # ассерта.
-DELIVERED=$(grep -c '"event":"wakeup.delivered"' "$LOG_SRV_ECHO" || true)
+DELIVERED=$(grep -cE '"event":"(wakeup\.delivered|stage\.dev_boundary_prompt_delivered)"' "$LOG_SRV_ECHO" || true)
 SLICED=$(grep -c '"event":"wakeup.self_echo_sliced"' "$LOG_SRV_ECHO" || true)
 [ "$SLICED" -ge 3 ] || fail "own-срезов: $SLICED (ожидалось >=3 — план-коммент + хвосты свежих result/тест-сессий)"
-[ "$DELIVERED" -eq 1 ] || fail "wake-доставок: $DELIVERED (ожидается ровно 1 — вердикт план-ревью продолжающейся сессии; 0 = per-slot-регресс, >1 = эхо)"
+[ "$DELIVERED" -eq 1 ] || fail "доставок: $DELIVERED (ожидается ровно 1 — вердикт план-ревью продолжающейся сессии; 0 = per-slot-регресс, >1 = эхо)"
 say "фаза 5 ок: sliced=$SLICED, delivered=$DELIVERED — свой хвост срезается, чужой вердикт будит держащую сессию"
 
 # #1710: изоляция ревью-стадий на живом цикле — три независимых поля-носителя
