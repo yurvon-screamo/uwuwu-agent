@@ -343,15 +343,34 @@ fn contents_url(repo: &str, path: &str) -> String {
 }
 
 /// Append-конкатенация: тело дока сохраняется целиком, строка — в конец
-/// (гард «append не режет тело», инцидент #1353). Чистая функция —
-/// юнит-фикстура «док с fm и многострочным телом».
+/// (гард «append не режет тело», инцидент #1353). Блок с ведущим
+/// ATX-заголовком отделяется ровно одной пустой строкой, иначе заголовок
+/// слипается с последней строкой дока. Списки, таблицы и обычные строки
+/// разделителя не получают. Чистая функция — юнит-фикстура «док с fm и
+/// многострочным телом».
 fn append_to(mut current: String, line: &str) -> String {
     if !current.ends_with('\n') {
+        current.push('\n');
+    }
+    if starts_with_atx_heading(line) && !current.ends_with("\n\n") && !line.starts_with('\n') {
         current.push('\n');
     }
     current.push_str(line);
     current.push('\n');
     current
+}
+
+/// Начало блока — ATX-заголовок: от одного до шести `#`, за которыми пробел,
+/// таб или конец строки. Ведущие переносы не считаются частью заголовка —
+/// они уже разделитель, который `append_to` не должен задваивать.
+fn starts_with_atx_heading(line: &str) -> bool {
+    let head = line.trim_start_matches('\n');
+    let hashes = head.bytes().take_while(|&b| b == b'#').count();
+    (1..=6).contains(&hashes)
+        && head
+            .as_bytes()
+            .get(hashes)
+            .is_none_or(|&b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
 /// Стандартный base64-декодер (алфавит + /, с паддингом).
@@ -452,6 +471,41 @@ mod tests {
     #[test]
     fn append_joins_unterminated_tail_with_newline() {
         assert_eq!(append_to("без переноса".into(), "B"), "без переноса\nB\n");
+    }
+
+    /// Инцидент 05.12.2026: заголовок, дописанный после пункта списка,
+    /// стоял вплотную к списку и не начинал новый раздел.
+    #[test]
+    fn append_separates_heading_from_previous_list_item() {
+        let doc = "## Старый раздел\n\n- пункт\n";
+        let next = append_to(doc.to_string(), "## Новый раздел");
+        assert_eq!(next, "## Старый раздел\n\n- пункт\n\n## Новый раздел\n");
+    }
+
+    #[test]
+    fn append_keeps_list_items_contiguous() {
+        let next = append_to("- первый\n".into(), "- второй");
+        assert_eq!(next, "- первый\n- второй\n");
+    }
+
+    #[test]
+    fn append_keeps_table_rows_contiguous() {
+        let next = append_to("| a | b |\n".into(), "| c | d |");
+        assert_eq!(next, "| a | b |\n| c | d |\n");
+    }
+
+    #[test]
+    fn append_does_not_double_blank_line_before_heading() {
+        let next = append_to("текст\n\n".into(), "## Раздел");
+        assert_eq!(next, "текст\n\n## Раздел\n");
+    }
+
+    /// Обход, которым пользовались до фикса: ведущий перенос в аргументе
+    /// уже даёт разделитель — фикс не должен задваивать его.
+    #[test]
+    fn append_keeps_single_blank_when_block_starts_with_newline() {
+        let next = append_to("текст\n".into(), "\n## Раздел");
+        assert_eq!(next, "текст\n\n## Раздел\n");
     }
 }
 
