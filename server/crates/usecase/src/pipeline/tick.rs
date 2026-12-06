@@ -6,7 +6,7 @@ use super::class_guard;
 use super::stall_gates::StallAct;
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
-use crate::ports::{Clock, Liveness, PrGateway, QuotaProbe, TaskBoardRepo, TickStateStore};
+use crate::ports::{Clock, PrGateway, QuotaProbe, TaskBoardRepo, TickStateStore};
 use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
 use serde::Serialize;
@@ -14,8 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{
     decide, gate, spawn_guard, Action, Awaits, Gate, LoopOutcome, Priority, ReviewRoundStep,
-    ReviewVerdict, SessionSighting, Slot, SpawnGuard, SpawnLoop, SpawnPolicy, Status, Task,
-    REVIEW_ROUND_CAP,
+    SessionSighting, Slot, SpawnGuard, SpawnLoop, SpawnPolicy, Status, Task, REVIEW_ROUND_CAP,
 };
 
 /// Режим конвейера: observe — только решения в лог; live — исполнение.
@@ -305,10 +304,10 @@ pub(crate) struct RowContext<'a> {
 /// Ход строки тика: свёртка восьми параметров process_row (qlty
 /// function-parameters). Неизменный срез и мутируемые счётчики разделены:
 /// хелперы работают с тенью строки без лишнего клона задачи.
-struct RowView<'a> {
-    plan: &'a TickPlan,
-    board: &'a BoardPlan,
-    task_ref: &'a Task,
+pub(crate) struct RowView<'a> {
+    pub(crate) plan: &'a TickPlan,
+    pub(crate) board: &'a BoardPlan,
+    pub(crate) task_ref: &'a Task,
     now: uwuwu_domain::UtcMinute,
     now_ms: u64,
     ctx: &'a RowContext<'a>,
@@ -635,49 +634,6 @@ impl TickUseCase {
         Ok(())
     }
 
-    /// Approve плана на входе в реализацию. Соседняя пара статусов —
-    /// основной путь; отложенный вердикт (#1837) закрывает пропущенный
-    /// план-ревью и возврат из Needs attention. Код-фикс раунда
-    /// (ResultReview→InProgress) исключён: там нужна история реализации.
-    async fn plan_approve(&self, board: &BoardPlan, task: &Task, prev: Option<Status>) -> bool {
-        if task.status() != Status::InProgress {
-            return false;
-        }
-        if prev == Some(Status::ReviewPlan) {
-            return true;
-        }
-        // Вердикт #1837 не несёт стадию: approve код-ревью после паузы
-        // или при пропущенном тике не должен компактить историю реализации.
-        if matches!(
-            prev,
-            Some(Status::ReviewResult)
-                | Some(Status::ReviewTesting)
-                | Some(Status::Testing)
-                | Some(Status::InProgress)
-        ) || self.state.review_verdict(&board.board, task.number())
-            != Some(ReviewVerdict::Approve)
-        {
-            return false;
-        }
-        // Пауза из код-ревью: сессия результат-ревьювателя живее вердикта.
-        if let Some(session) = task.session_of(Slot::ResultReview) {
-            if let Ok(Some(activity)) = self
-                .sessions
-                .project(&board.project)
-                .last_activity_ms(session)
-                .await
-            {
-                let comments = self.board.latest_comments(task.number()).await.ok();
-                if let Some(newest) = comments.and_then(|c| c.last().cloned()) {
-                    if activity >= newest.created_ms {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
-    }
-
     /// Подготовка строки: enrichment-гард (#1163), раунд слота и кап
     /// ревью-циклов (#1311). Порядок записей сохранён: reset_stale →
     /// round_transition → last_seen → review_round_pass.
@@ -733,18 +689,11 @@ impl TickUseCase {
         if prev.as_ref() == Some(&view.task_ref.status()) {
             return RowPreparation::Snapshot;
         }
-        // Граница дева: запись живёт только внутри одного перехода. У Needs
-        // attention и Wait нет слота, поэтому снятие внутри round_transition
-        // не сработало бы — чистим здесь, до раннего выхода хелпера.
-        // Признак approve (#1837) ловит пару, которую тик пропустил: пауза
-        // Needs attention или план-ревью короче периода наблюдения.
-        let boundary = self.plan_approve(view.board, view.task_ref, prev).await;
-        if !boundary {
-            self.state
-                .set_dev_boundary(&view.board.board, view.task_ref.number(), None);
-        }
+        // Граница дева: детект считается один раз до стирания вердикта в
+        // review_round_pass; хелпер перехода получает готовый признак.
+        let boundary = self.sync_dev_boundary(view, prev).await;
         let cleared = self
-            .round_transition(view.board, view.task_ref, effects.out, prev)
+            .round_transition(view.board, view.task_ref, effects.out, boundary)
             .await;
         self.state.set_last_seen_status(
             &view.board.board,
@@ -1362,10 +1311,13 @@ impl TickUseCase {
         board: &BoardPlan,
         task: &Task,
         out: &mut TickOutcome,
-        prev: Option<Status>,
+        boundary: bool,
     ) -> Option<Task> {
         let slot = task.stage_slot()?;
-        match self.transition_clear_slot(board, task, slot, prev).await {
+        match self
+            .transition_clear_slot(board, task, slot, boundary)
+            .await
+        {
             Ok(cleared) => cleared,
             Err(e) => {
                 out.actions_failed += 1;
@@ -1373,108 +1325,6 @@ impl TickUseCase {
                 None
             }
         }
-    }
-
-    /// Вход строки в стадию = раунд слота. Канон мастер-сессий (#1626,
-    /// владелец 25.11.2026 дословно: «1 задача = 1 сессия на каждый этап
-    /// ревью и между циклами мы их не меняем»): живая сессия ревьювера
-    /// (PlanReview/ResultReview/TestReview) сохраняется между циклами
-    /// задачи в пределах своей стадии — риск замыленности обыгран
-    /// детерминированным компактом перед каждым новым циклом (п.2
-    /// постановки: «автокомпактом этой сессии перед тем как делать к ней
-    /// новый цикл»). Дев-семья (Design/Dev) — как раньше: живая едина
-    /// между этапами и откатами (требование владельца). Тест-слот —
-    /// мастер-сессия тестера (#1607, владелец 24.11: «Сессия тестера
-    /// должна быть едина на задачу»): живая ячейка переживает вход
-    /// в Testing, повторный вход доставляет re-entry wake с
-    /// дельта-промптом wakeup-путём. Снимается только мёртвая ячейка
-    /// (любого слота — она блокирует разворот кика навсегда, #397);
-    /// спавн/респавн несёт свежий промпт. Изоляция этапов и задач сохранена: план/код/
-    /// тест-ревью — три разные сессии (п.1 постановки дословно), чужая
-    /// задача — чужая строка. Unknown (serve недоступен) мёртвой не
-    /// считается — консервативно, dead-детект wakeup-пути подхватит
-    /// строку на следующем тике.
-    /// Возвращает очищенный клон строки (тик работает с ним как с тенью).
-    async fn transition_clear_slot(
-        &self,
-        board: &BoardPlan,
-        task: &Task,
-        slot: Slot,
-        prev: Option<Status>,
-    ) -> UsecaseResult<Option<Task>> {
-        let Some(session) = task.session_of(slot) else {
-            // первое вхождение в стадию: ячейки нет — спавн понесёт промпт
-            return Ok(None);
-        };
-        // Канон мастер-сессий (#1626 + #1607): живая ячейка переживает
-        // вход в стадию — снимается только мёртвая (она блокирует
-        // разворот кика навсегда, #397). Ревьюверы — компакт + раунд-промпт
-        // в неё же; тестер (#1607) — re-entry wake с дельта-промптом.
-        let keep = self
-            .sessions
-            .project(&board.project)
-            .liveness(session)
-            .await
-            != Liveness::Dead;
-        if keep {
-            if slot.is_review() {
-                // Мастер-сессия ревьювера живёт: новый цикл = компакт +
-                // раунд-промпт в неё же (срез 2 #1626). Доставка —
-                // wakeup-путём (пик/CUP-гейты, ретрай, lost-маршрутизация):
-                // pending-маркер в state.
-                self.state
-                    .set_round_reentry_pending(&board.board, task.number());
-                tracing::info!(
-                    event = "stage.reentry_keep",
-                    number = task.number(),
-                    slot = naming::slot_key(slot),
-                    session = %session,
-                    "Re-entry в ревью-стадию: сессия сохранена — компакт и раунд-промпт доставляются в неё же"
-                );
-            } else if slot == Slot::Test {
-                // Мастер-сессия тестера живёт: повторный вход в Testing —
-                // re-entry wake с дельта-промптом в неё же (#1607).
-                // Доставка — wakeup-путём, тот же pending-маркер (#1626):
-                // пустой хвост → re-entry wake, чужой хвост → wakeup.
-                self.state
-                    .set_round_reentry_pending(&board.board, task.number());
-                tracing::info!(
-                    event = "stage.reentry_keep",
-                    number = task.number(),
-                    slot = naming::slot_key(slot),
-                    session = %session,
-                    "Re-entry в Testing: сессия тестера сохранена — дельта-промпт доставляется в неё же"
-                );
-            } else if slot == Slot::Dev && self.plan_approve(board, task, prev).await {
-                // Компакт на границе плана: отдельная запись, не общий
-                // маркер — чужой ре-entry маркер не должен компактить дева.
-                self.state
-                    .set_dev_boundary(&board.board, task.number(), Some((0, false)));
-                tracing::info!(
-                    event = "stage.dev_boundary_marked",
-                    number = task.number(),
-                    slot = naming::slot_key(slot),
-                    session = %session,
-                    "Граница дева: компакт и вердикт доставляются в ту же сессию"
-                );
-            }
-            return Ok(None);
-        }
-        self.board
-            .clear_session(&board.board, task.number(), slot)
-            .await?;
-        let mut cleared = task.clone();
-        cleared.clear_slot_session(slot);
-        // новый раунд: кулдаун прошлого не переносится
-        self.state.clear_spawn_ms(&board.board, task.number(), slot);
-        tracing::info!(
-            event = "stage.dead_cell_cleared",
-            number = task.number(),
-            slot = naming::slot_key(slot),
-            session = %session,
-            "Переход стадии: ячейка снята (мёртвая сессия) — спавн с новым промптом"
-        );
-        Ok(Some(cleared))
     }
 
     /// Паркинг кап-точки: кап достигнут (7-й подряд request_changes без

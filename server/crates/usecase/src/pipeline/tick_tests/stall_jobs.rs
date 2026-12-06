@@ -66,6 +66,7 @@ async fn horizon_boundary_is_strict() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
@@ -110,6 +111,7 @@ async fn suppression_releases_when_job_ends() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
             comment_fails: AtomicBool::new(false),
         })
     }
@@ -166,6 +168,7 @@ async fn old_job_trajectory_ping_then_escalation() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
@@ -220,6 +223,7 @@ async fn jobs_probe_skipped_while_silence_below_gate() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
@@ -264,6 +268,7 @@ async fn jobs_probe_skipped_within_round_interval() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {

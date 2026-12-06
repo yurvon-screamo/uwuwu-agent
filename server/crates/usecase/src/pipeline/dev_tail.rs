@@ -35,6 +35,30 @@ pub(super) async fn raw_tail(
     })
 }
 
+/// Отказ чтения хвоста не сбрасывает предел: запись остаётся на границе,
+/// следующий тик повторит только запасной пост.
+pub(super) async fn tail_or_hold(
+    board_repo: &dyn TaskBoardRepo,
+    state: &dyn TickStateStore,
+    plan: &BoardPlan,
+    number: u64,
+    admitted: bool,
+) -> UsecaseResult<Option<Tail>> {
+    match raw_tail(board_repo, state, plan, number).await {
+        Ok(tail) => Ok(Some(tail)),
+        Err(e) => {
+            tracing::warn!(
+                event = "stage.dev_boundary_tail_failed",
+                number,
+                error = %e,
+                "Хвост недоступен — запись держится на пределе"
+            );
+            state.set_dev_boundary(&plan.board, number, Some((DELIVERY_LIMIT, admitted)));
+            Ok(None)
+        }
+    }
+}
+
 /// Запасной носитель: свежий пост до снятия записи. Отказ хвоста или
 /// поста держит запись на пределе — следующий тик повторит только пост.
 pub(super) async fn give_up(
@@ -44,18 +68,8 @@ pub(super) async fn give_up(
     number: u64,
     admitted: bool,
 ) -> UsecaseResult<Option<WakeAct>> {
-    let tail = match raw_tail(board_repo, state, plan, number).await {
-        Ok(tail) => tail,
-        Err(e) => {
-            tracing::warn!(
-                event = "stage.dev_boundary_tail_failed",
-                number,
-                error = %e,
-                "Хвост недоступен — запись держится на пределе"
-            );
-            state.set_dev_boundary(&plan.board, number, Some((DELIVERY_LIMIT, admitted)));
-            return Ok(Some(WakeAct::None));
-        }
+    let Some(tail) = tail_or_hold(board_repo, state, plan, number, admitted).await? else {
+        return Ok(Some(WakeAct::None));
     };
     let body = if admitted && !tail.text.is_empty() {
         format!(

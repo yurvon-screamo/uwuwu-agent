@@ -77,6 +77,7 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
     dead.apply_fields(f);
     let candidate = task(43, Status::InProgress);
     let sessions = FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         switched: Mutex::default(),
         prompts: Mutex::default(),
         spawned: Mutex::default(),
@@ -194,6 +195,7 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
             comment_fails: AtomicBool::new(false),
         });
         let prs = Arc::new(FakePrs {
@@ -256,6 +258,7 @@ async fn foreign_executor_failure_does_not_blind_project_guard() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
 
@@ -384,11 +387,13 @@ async fn idle_sessions_do_not_hold_cup() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
 
     // все спящие сессии — живые в API (spawned), но idle (ход завершён)
     let sessions = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         idle_reply: true,
         prompt_fails: false,
         prompt_lost: Mutex::default(),
@@ -717,6 +722,7 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions::new());

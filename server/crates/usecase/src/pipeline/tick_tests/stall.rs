@@ -237,9 +237,11 @@ async fn soft_ping_wakes_idle_session_without_transaction() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         // молчание 16 мин, ход завершён (idle)
         activity_ms: Some(100_000_000 - 16 * 60_000),
         idle_reply: true,
@@ -325,6 +327,7 @@ async fn soft_ping_held_when_cup_full_then_delivered_on_free_slot() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
@@ -426,6 +429,7 @@ async fn soft_ping_mass_stall_oversell_is_capped() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
@@ -496,9 +500,11 @@ async fn restored_counters_from_previous_process_do_not_escalate_on_first_tick()
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         // silence 25 мин (≥ soft gate 15), ход завершён (idle)
         activity_ms: Some(NOW - 25 * 60_000),
         idle_reply: true,
@@ -577,9 +583,11 @@ async fn counters_earned_by_current_process_still_escalate() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(NOW - 25 * 60_000),
         idle_reply: true,
         ..Default::default()
@@ -670,9 +678,11 @@ async fn design_phantom_stall_escalates_and_frees_cup_slot() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(NOW - 25 * 60_000),
         idle_reply: true,
         ..Default::default()
@@ -745,9 +755,11 @@ async fn probe_failure_records_outcome_without_escalation_or_counters() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(NOW - 25 * 60_000),
         idle_reply: true,
         activity_fails_sessions: Mutex::new(vec!["ses_dev_64".into()]),
@@ -823,9 +835,11 @@ async fn probe_failure_isolated_per_row_other_rows_processed() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(NOW - 16 * 60_000),
         idle_reply: true,
 
@@ -910,9 +924,11 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         // сессия молчит весь сценарий (25 мин до первого тика, дальше — тишина)
         activity_ms: Some(BOOT - 25 * 60_000),
         idle_reply: true,
@@ -1010,9 +1026,11 @@ async fn escalation_deferred_when_liveness_probe_unreliable() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(NOW - 25 * 60_000),
         idle_reply: true,
         liveness_unknown: true,
@@ -1094,9 +1112,11 @@ async fn busy_session_not_pinged_early() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         // молчание ~30 мин (tool-call висит), idle_reply = false
         activity_ms: Some(100_000_000 - 30 * 60_000),
         idle_reply: false,

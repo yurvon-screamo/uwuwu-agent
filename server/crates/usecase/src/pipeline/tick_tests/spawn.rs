@@ -88,6 +88,7 @@ async fn dev_spawn_pins_the_developer_agent() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions::new());
@@ -329,6 +330,7 @@ async fn one_tick_keeps_all_branch_outcomes_and_carrier_writes() {
 #[tokio::test]
 async fn actualize_session_model_honors_gateway_no_change() {
     let fake = FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         switch_model_unchanged: true,
         ..Default::default()
     };

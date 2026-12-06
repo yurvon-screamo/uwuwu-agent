@@ -25,6 +25,7 @@ fn board_with_comments(task: Task, comments: Vec<CommentRef>) -> Arc<FakeBoard> 
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     })
 }
