@@ -1024,12 +1024,10 @@ impl uwuwu_usecase::WikiRepo for MemoryHub {
                     "doc does not exist: {slug}"
                 )));
             };
-            if !entry.is_empty() && !entry.ends_with('\n') {
-                entry.push('\n');
-            }
-            entry.push_str(line);
-            entry.push('\n');
-            Ok(entry.lines().count())
+            let next = crate::wiki::append_to(std::mem::take(entry), line);
+            let count = next.lines().count();
+            *entry = next;
+            Ok(count)
         })
     }
 }

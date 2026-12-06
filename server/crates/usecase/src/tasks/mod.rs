@@ -15,4 +15,4 @@ pub mod views;
 mod views_tests;
 pub mod write;
 
-pub use md_section::body_hash;
+pub use md_section::{atx_heading_level, body_hash};
