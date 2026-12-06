@@ -88,7 +88,7 @@ fn main() -> Result<(), BootError> {
         mode = ?cfg.mode(),
         executor = %cfg.executor.name,
         projects = plan.boards.len(),
-        poll_sec = cfg.poll_sec,
+        poll_sec = uwuwu_usecase::runtime_values::poll_sec(),
         config = %config_path.display(),
         "Server started"
     );
@@ -790,7 +790,7 @@ async fn run(
             clock: clock.clone(),
             hours: cfg.env_gc_hours,
             observe: gc_observe,
-            poll_sec: cfg.poll_sec,
+            poll_sec: uwuwu_usecase::runtime_values::poll_sec(),
             pipeline: cfg.pipeline.clone(),
         }));
         tracing::info!(
@@ -846,7 +846,7 @@ async fn run(
 
     let http_task = tokio::spawn(serve(cfg.port(), app));
     let tick_task = tokio::spawn(tick_loop(TickLoopArgs {
-        poll_sec: cfg.poll_sec,
+        poll_sec: uwuwu_usecase::runtime_values::poll_sec(),
         plan,
         usecase,
         shared,

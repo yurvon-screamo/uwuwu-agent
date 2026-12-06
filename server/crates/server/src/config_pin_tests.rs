@@ -1,5 +1,5 @@
 //! uwuwu#1798: компактные пины по всем полям снимка и тестовой фикстуры.
-//! Один вызов макроса на поле: перестановка или расхождение ловится без
+//! Один `assert_eq!` на поле: перестановка или расхождение ловится без
 //! многострочных дублей ассертов в основном файле конфига.
 
 use super::Config;
@@ -25,8 +25,8 @@ fn snapshot_pins_every_field() {
         }
     }
     if let Some(g) = table.get_mut("github").and_then(toml::Value::as_table_mut) {
-        g.insert("status_ttl_secs".into(), toml::Value::Integer(1_000_000));
-        g.insert("items_ttl_secs".into(), toml::Value::Integer(1));
+        g.insert("status_ttl_secs".into(), toml::Value::Integer(1_000_013));
+        g.insert("items_ttl_secs".into(), toml::Value::Integer(1_000_007));
     }
     let cfg = super::tests::load_text(&toml::to_string(&table).expect("toml")).expect("конфиг");
     let snap = cfg.snapshot();

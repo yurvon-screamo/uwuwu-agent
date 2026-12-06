@@ -17,13 +17,14 @@ use uwuwu_usecase::{
     TaskWriteUseCase, TickStateStore, UsecaseResult, WikiRepo,
 };
 
-/// Фикстур лимитов blob — значения `[blob]` живого носителя (uwuwu#1798).
+/// [blob] presign_ttl_secs живого носителя (uwuwu#1798).
 pub(crate) const PRESIGN_TTL_SECS: u64 = 7 * 24 * 60 * 60;
 
+/// Фикстур лимитов blob — значения `[blob]` живого носителя (uwuwu#1798).
 pub(crate) fn blob_limits() -> uwuwu_usecase::BlobLimits {
     uwuwu_usecase::BlobLimits {
         max_bytes: 20 * 1024 * 1024,
-        presign_ttl_secs: 7 * 24 * 60 * 60,
+        presign_ttl_secs: PRESIGN_TTL_SECS,
         presign_put_ttl_secs: 5 * 60,
     }
 }

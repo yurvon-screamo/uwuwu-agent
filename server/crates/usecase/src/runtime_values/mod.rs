@@ -7,6 +7,7 @@
 mod accessors;
 use std::sync::OnceLock;
 
+#[cfg(any(test, feature = "test-support"))]
 mod fixture;
 mod schema;
 
