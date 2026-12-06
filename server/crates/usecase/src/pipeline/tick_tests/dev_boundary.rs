@@ -567,20 +567,16 @@ async fn approve_after_pause_marks_boundary_without_adjacent_phase() {
     );
 }
 
-#[tokio::test]
-async fn approve_from_code_fix_round_does_not_compact() {
+async fn assert_no_boundary_compaction(number: u64, prev: Status, with_verdict: bool) {
     let state = Arc::new(MemState(Mutex::default()));
-    state
-        .0
-        .lock()
-        .unwrap()
-        .statuses
-        .push((83, Status::ReviewResult));
-    state.set_review_verdict("B", 83, Some(uwuwu_domain::ReviewVerdict::Approve));
+    state.0.lock().unwrap().statuses.push((number, prev));
+    if with_verdict {
+        state.set_review_verdict("B", number, Some(uwuwu_domain::ReviewVerdict::Approve));
+    }
     let mut sessions = FakeSessions::new();
     sessions.idle_reply = true;
     let (usecase, _, sessions) = boundary_usecase(
-        vec![boundary_task(83, "ses_fix")],
+        vec![boundary_task(number, "ses_fix")],
         Vec::default(),
         sessions,
         state,
@@ -592,6 +588,16 @@ async fn approve_from_code_fix_round_does_not_compact() {
         sessions.compacted.lock().unwrap().is_empty(),
         "код-фикс раунда сохраняет историю реализации"
     );
+}
+
+#[tokio::test]
+async fn approve_from_code_fix_round_does_not_compact() {
+    assert_no_boundary_compaction(83, Status::ReviewResult, true).await;
+}
+
+#[tokio::test]
+async fn approve_with_same_previous_status_does_not_compact_dev() {
+    assert_no_boundary_compaction(87, Status::InProgress, true).await;
 }
 
 #[tokio::test]
@@ -630,33 +636,6 @@ async fn result_review_approve_after_pause_does_not_compact_dev() {
     assert!(
         sessions.compacted.lock().unwrap().is_empty(),
         "Low-only approve результат-ревью не компактит историю реализации"
-    );
-}
-
-#[tokio::test]
-async fn approve_with_same_previous_status_does_not_compact_dev() {
-    let state = Arc::new(MemState(Mutex::default()));
-    state
-        .0
-        .lock()
-        .unwrap()
-        .statuses
-        .push((87, Status::InProgress));
-    state.set_review_verdict("B", 87, Some(uwuwu_domain::ReviewVerdict::Approve));
-    let mut sessions = FakeSessions::new();
-    sessions.idle_reply = true;
-    let (usecase, _, sessions) = boundary_usecase(
-        vec![boundary_task(87, "ses_same")],
-        Vec::default(),
-        sessions,
-        state,
-    );
-
-    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
-
-    assert!(
-        sessions.compacted.lock().unwrap().is_empty(),
-        "пропущенный тик не превращает код-фикс в границу плана"
     );
 }
 
