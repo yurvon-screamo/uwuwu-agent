@@ -22,7 +22,7 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
 
 1. **Context**: `uwuwu_task_get` — the task body (the statement, the plan/solution, the use cases,
    the «Проверка» section, the report checklist) and the comment threads (your past bug reports,
-   reviewer verdicts, user replies). Before the live run and on every environment error, run `uwuwu_search` by symptom. A missing project doc — `uwuwu_docs_ls Projects/<project>`, not a silent skip.
+   reviewer verdicts, user replies). Before the live run, run `uwuwu_search` by the stand and task topic. On every environment error, run `uwuwu_search` by symptom. A missing project doc — `uwuwu_docs_ls Projects/<project>`, not a silent skip.
 2. **The object of verification** — the branch's changes against the repository's main branch in the
    task's worktree (`git diff --name-status <main>...HEAD` + untracked, `<main>` = the repository's
    main branch per the repo doc). The PR (`gh pr view/diff`) —

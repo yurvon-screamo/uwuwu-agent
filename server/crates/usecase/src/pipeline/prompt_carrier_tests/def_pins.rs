@@ -168,7 +168,7 @@ fn tester_def_pins_environment_error_search_rule() {
     assert_clauses(
         &tester,
         "tester",
-        &["Before the live run and on every environment error, run `uwuwu_search` by symptom. A missing project doc — `uwuwu_docs_ls Projects/<project>`, not a silent skip."],
+        &["Before the live run, run `uwuwu_search` by the stand and task topic. On every environment error, run `uwuwu_search` by symptom. A missing project doc — `uwuwu_docs_ls Projects/<project>`, not a silent skip."],
     );
 }
 
