@@ -37,7 +37,10 @@ fn pair(row: Task) -> Task {
 }
 
 /// Пара на живой строке In Progress: объяснение одним комментом,
-/// парковка в Needs attention, спавна нет.
+/// парковка в Needs attention. «Строку не ведёт тик» здесь не
+/// утверждается: direct-строку тик не спавнит никогда (`decide`),
+/// ассерт спавна был бы мёртвым — эффект доказан будильниковыми
+/// тестами ниже.
 #[tokio::test]
 async fn pair_rows_are_parked_with_one_explanation() {
     let board = board_with(pair(dev_task(41, "ses_pair")));
@@ -62,7 +65,6 @@ async fn pair_rows_are_parked_with_one_explanation() {
         "объяснение называет флаги и рецепт: {}",
         comments[0]
     );
-    assert!(sessions.spawned.lock().unwrap().is_empty(), "спавна нет");
 }
 
 /// Точка вставки: гард стоит до выхода «статус не менялся». Первый тик
@@ -179,7 +181,6 @@ async fn park_failure_skips_the_row_and_keeps_one_explanation() {
         !log.iter().any(|l| l == "status#45=NeedsAttention"),
         "статус не записан: {log:?}"
     );
-    assert!(sessions.spawned.lock().unwrap().is_empty(), "спавна нет");
 }
 
 /// Одиночный `FactTrack` — легальная форма после среза A: тик её не

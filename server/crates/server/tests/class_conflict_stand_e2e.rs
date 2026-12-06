@@ -1,6 +1,6 @@
 //! E2E среза B (#1933): пара классов `Direct`+`FactTrack` на живой
 //! строке — тик объясняет причину одним комментом и паркует строку в
-//! Needs attention; укороченный контур не стартует, спавна нет.
+//! Needs attention; строка снимается с тика.
 //! Пара приходит сидом стенда (`classes=direct+ft`): инвариант записи
 //! (create и `task_edit`) её не пропускает — владелец ставит её в UI доски.
 //!
@@ -68,13 +68,14 @@ async fn class_pair_is_explained_once_and_parked() {
     );
     let log = std::fs::read_to_string(&server_log).unwrap_or_default();
     assert!(
-        !log.contains("\"event\":\"spawn.done\""),
-        "спавна по припаркованной строке нет\n{}",
-        log_tail(&server_log)
-    );
-    assert!(
         log.contains("\"event\":\"row.classes_conflict\""),
         "событие парковки пары в журнале\n{}",
         log_tail(&server_log)
     );
+
+    // Стенд не удаляет каталог сам — тест убирает свой стенд (прецедент
+    // wakeup_model_stand_e2e): иначе каждый прогон оставляет логи и
+    // state.json в /tmp.
+    drop(stand);
+    let _ = std::fs::remove_dir_all(&dir);
 }

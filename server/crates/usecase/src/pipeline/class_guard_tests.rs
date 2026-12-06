@@ -188,6 +188,29 @@ async fn guard_row_maps_outcomes_to_counters() {
     let mut out = TickOutcome::default();
     assert!(guard_row(&broken, &state(), &pair_task(Status::Design), &mut out).await);
     assert_eq!((out.classes_conflict, out.actions_failed), (0, 1));
+
+    // Неподтверждённая парковка (read-лаг) — своё плечо: строка тоже
+    // снимается с тика и считается парковкой. Без этого случая развод
+    // общего плеча `Parked | ParkedUnverified` тихо пустил бы read-лаг
+    // в обычный путь.
+    let unverified = Sink::new(StatusDelivery::Unverified {
+        reason: "read lag".into(),
+    });
+    let mut out = TickOutcome::default();
+    assert!(
+        guard_row(
+            &unverified,
+            &state(),
+            &pair_task(Status::InProgress),
+            &mut out
+        )
+        .await
+    );
+    assert_eq!(
+        (out.classes_conflict, out.actions_failed),
+        (1, 0),
+        "неподтверждённая парковка — счётчик классов, не отказ"
+    );
 }
 
 #[test]

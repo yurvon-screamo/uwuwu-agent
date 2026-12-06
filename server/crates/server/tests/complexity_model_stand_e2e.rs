@@ -137,4 +137,9 @@ async fn complexity_edit_switches_the_live_session_model() {
         format!("opencode-go/{COMMON}"),
         "event несёт сдвинутую модель: {actualized}"
     );
+
+    // Тест убирает свой стенд (прецедент wakeup_model_stand_e2e): иначе
+    // каждый прогон оставляет конфиг, state.json и логи в /tmp.
+    drop(stand);
+    let _ = std::fs::remove_dir_all(&dir);
 }
