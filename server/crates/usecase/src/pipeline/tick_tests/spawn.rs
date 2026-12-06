@@ -88,6 +88,7 @@ async fn dev_spawn_pins_the_developer_agent() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions::new());
     let aliases = crate::model_aliases::ModelAliases::new(

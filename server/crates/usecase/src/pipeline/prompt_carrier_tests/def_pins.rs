@@ -173,6 +173,19 @@ fn tester_def_pins_environment_error_search_rule() {
 }
 
 #[test]
+fn code_reviewer_def_pins_fact_track_approve_route() {
+    // #1933: у fact_track-строки тест-контур закрыт — чистый approve
+    // уходит в Review. Без клаузы ревьювер пробует Testing, получает
+    // отказ гарда и парковку вместо вердикта.
+    let reviewer = agent_doc("code-quality-reviewer");
+    assert_clauses(
+        &reviewer,
+        "code-quality-reviewer",
+        &["a `fact_track` row — `Review`: its test contour is closed, the guard refuses `Testing`"],
+    );
+}
+
+#[test]
 fn tester_def_pins_reentry_delta_mode() {
     let tester = agent_doc("tester");
     assert_clauses(

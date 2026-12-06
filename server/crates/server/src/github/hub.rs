@@ -1109,6 +1109,14 @@ fn map_task_fields(raw: &Fields) -> uwuwu_domain::TaskFields {
         .unwrap_or(uwuwu_domain::Complexity::Regular);
     let mut fields = TaskFields::new(assignments, vcs, priority, direct);
     fields.set_complexity(complexity);
+    // fact_track (#1933): тот же канонический источник, что у direct.
+    // До этого флаг жил только в Pv2-скане: на доске без колонки тик
+    // его не видел, а `task_edit` видел — расходились два зрения.
+    fields.set_fact_track(
+        raw.get(uwuwu_usecase::F_FACT_TRACK)
+            .map(|v| v == "on")
+            .unwrap_or(false),
+    );
     fields
 }
 
@@ -1366,15 +1374,6 @@ impl TaskBoardRepo for GitHubHub {
             .unwrap_or(false);
         task.set_automerge(automerge);
         task.set_automerge(automerge);
-        // fact_track с носителя (#1631) — симметрично automerge: REST-путь
-        // MCP честен, тик-путь читает item_values. direct (#1616) сюда не
-        // дублируется: apply_fields(map_task_fields) уже несёт его из
-        // того же raw — один механизм, один источник
-        let fact_track = raw
-            .get(uwuwu_usecase::F_FACT_TRACK)
-            .map(|v| v == "on")
-            .unwrap_or(false);
-        task.set_fact_track(fact_track);
         // тип — нативный issue Type (верхний уровень GET issue, не
         // issue_field_values; #1271) — REST-путь MCP честен, как тик-путь
         task.set_kind(uwuwu_usecase::parse_task_type(
@@ -3509,6 +3508,23 @@ mod tests {
         assert!(
             !map_task_fields(&Fields::new()).direct(),
             "нет поля — не direct (дефолт false)"
+        );
+    }
+
+    /// Флаг fact_track через enrichment (#1933): тот же канонический
+    /// путь, что у direct — иначе тик слеп на доске без колонки, а
+    /// `task_edit` флаг видит: два зрения расходятся.
+    #[test]
+    fn map_task_fields_carries_fact_track_from_rest_carrier() {
+        let mut on = Fields::new();
+        on.insert(uwuwu_usecase::F_FACT_TRACK.to_string(), "on".into());
+        assert!(
+            map_task_fields(&on).fact_track(),
+            "REST FactTrack=on → TaskFields.fact_track"
+        );
+        assert!(
+            !map_task_fields(&Fields::new()).fact_track(),
+            "нет поля — не fact_track (дефолт false)"
         );
     }
 

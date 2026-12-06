@@ -59,6 +59,7 @@ pub(super) fn analyst_uc_with_cup(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let u = AnalystUseCase {
         board: board.clone(),
@@ -92,6 +93,7 @@ pub(super) fn review_uc_with_cup(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let u = AnalystReviewUseCase {
         board: board.clone(),
@@ -202,6 +204,7 @@ pub(super) fn analyst_compact_uc(
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         }),
         boards: vec![analyst_board()],
         sessions: Arc::new(SessionRouter::uniform(sessions)),
@@ -237,6 +240,7 @@ pub(super) fn review_compact_uc(
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         }),
         boards: vec![analyst_board()],
         sessions: Arc::new(SessionRouter::uniform(sessions)),
@@ -648,6 +652,7 @@ pub(super) fn tick_with_clock(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(sessions);
     let prs = Arc::new(FakePrs {
@@ -864,6 +869,7 @@ pub(super) fn lost_usecase(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(sessions);
     let prs = Arc::new(FakePrs {

@@ -155,6 +155,10 @@ impl TickStateStore for NoopState {
     }
     fn mark_lost_session(&self, _: &str, _: u64, _: Status) {}
     fn clear_lost_session(&self, _: &str, _: u64) {}
+    fn class_conflict_explained(&self, _: &str, _: u64) -> bool {
+        false
+    }
+    fn set_class_conflict_explained(&self, _: &str, _: u64, _: bool) {}
     fn clear_spawn_ms(&self, _b: &str, _n: u64, _s: Slot) {}
     fn round_reentry_pending(&self, _b: &str, _n: u64) -> bool {
         false

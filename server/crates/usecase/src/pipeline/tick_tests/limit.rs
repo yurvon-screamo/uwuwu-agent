@@ -113,6 +113,7 @@ async fn limit_probe_runs_only_at_stall_decision() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
         // активность 5 минут назад (300_000 ms) — ниже мягкого гейта тишины

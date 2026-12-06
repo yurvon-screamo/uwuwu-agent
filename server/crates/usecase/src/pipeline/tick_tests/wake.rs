@@ -406,6 +406,51 @@ async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
     );
 }
 
+/// #1933: ось сложности. Смена `Complexity` строки доезжает до живой
+/// сессии: тик считает модель по текущей сложности (сдвиг алиаса
+/// flash → common), а не по спавн-модели сессии. Пин держит путь
+/// «сложность → for_stage → switch_model» в обе стороны оси: Regular и
+/// High на одной и той же строке дают разные модели — сдвиг не односторонний.
+#[tokio::test]
+async fn complexity_change_actualizes_live_session_model() {
+    use uwuwu_domain::Complexity;
+
+    let models = crate::spawn_models::SpawnModels::canonical();
+    let regular = models.for_agent_shifted(Agent::Developer, Complexity::Regular);
+    let high = models.for_agent_shifted(Agent::Developer, Complexity::High);
+    assert_ne!(
+        model_label(&regular),
+        model_label(&high),
+        "сложность сдвигает алиас — иначе пин ничего не проверяет"
+    );
+
+    // Направление оси: каждая сложность — своя модель живой сессии.
+    for (complexity, expected) in [(Complexity::Regular, &regular), (Complexity::High, &high)] {
+        let mut task = dev_task(1, "ses_dev");
+        task.set_complexity(complexity);
+        let (u, sessions, _) = wake_usecase(
+            vec![task],
+            vec![CommentRef {
+                id: "c1".into(),
+                created_ms: 3000,
+                body: "владелец: продолжай".into(),
+            }],
+            Some(1000),
+            true,
+            Arc::new(MemState(Mutex::default())),
+        );
+        let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+        assert_eq!(out.wakeups, 1, "wakeup доставлен ({complexity:?})");
+        let target = format!("ses_dev|{}", model_label(expected));
+        let switched = sessions.switched_models.lock().unwrap();
+        assert!(
+            switched.iter().any(|s| s == &target),
+            "модель живой сессии пересчитана по сложности {complexity:?}: {switched:?}"
+        );
+    }
+}
+
 /// CUP-гвард будильника (#1231): доставка промпта в idle-сессию — новый
 /// ход, тот же LLM-слот. При полном капе будильник откладывается;
 /// seen-маркер не пишется — доставка повторится на свободном тике
@@ -436,6 +481,7 @@ async fn wakeup_held_when_cup_full() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions {
         activity_ms: Some(1000), // коммент свежее активности сессии → fresh
@@ -516,6 +562,7 @@ async fn wakeup_delivery_occupies_cup_slot() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions {
         activity_ms: Some(1000),
@@ -592,6 +639,7 @@ async fn undelivered_comment_is_not_marked_seen() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
             comments: vec![CommentRef {
                 id: "verdict".into(),
                 created_ms: 3000,
@@ -684,6 +732,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
         comments: vec![CommentRef {
             id: "verdict".into(),
             created_ms: 3000,
@@ -775,6 +824,7 @@ async fn multi_comment_tail_delivered_together() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
         comments: vec![
             CommentRef {
                 id: "A".into(),
@@ -888,6 +938,7 @@ async fn inflight_comment_delivered_after_agent_reply() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
         comments: vec![CommentRef {
             id: "verdict".into(),
             created_ms: 3000,
