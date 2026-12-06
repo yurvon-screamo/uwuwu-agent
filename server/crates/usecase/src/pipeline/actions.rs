@@ -328,6 +328,25 @@ impl TickUseCase {
                 // Err без seen-маркера, доставка повторится тиком (#1288).
                 self.actualize_session_model(board, task.number(), session, &slot_model)
                     .await?;
+                // Граница дева (#1993): компакт и вердикт идут в ту же
+                // сессию до разбора комментов — после компакции вердикт
+                // перестаёт быть свежим по ADR-050.
+                if slot == Slot::Dev {
+                    if let Some(act) = self
+                        .deliver_dev_boundary(
+                            board,
+                            task,
+                            session,
+                            CupGate {
+                                policy,
+                                active_now: global_active,
+                            },
+                        )
+                        .await?
+                    {
+                        return Ok(act);
+                    }
+                }
                 // Раунд-промпт мастер-сессии (#1626 срез 2) — та же политика
                 // запуска, что у будильника
                 if let Some(act) = self

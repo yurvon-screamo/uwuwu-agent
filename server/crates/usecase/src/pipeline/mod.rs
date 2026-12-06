@@ -4,6 +4,7 @@ pub mod actions;
 pub mod analyst;
 pub mod analyst_review;
 mod compact_pass;
+mod dev_boundary;
 #[cfg(test)]
 mod cup_pins_tests;
 #[cfg(test)]

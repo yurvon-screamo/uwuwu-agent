@@ -34,20 +34,24 @@ impl TickUseCase {
         // Re-entry маркер открыт (#1607, #1626): вход ждёт доставки
         // wakeup-путём (раунд-промпт/дельта) — мягкий пинг «переведи
         // статус» сюда не ходит: инструкция ложна для держателя входа.
-        // Маркер ставят только Test/ревью-слоты — на чужой стадии
+        // Общий маркер ставят только Test/ревью-слоты — на чужой стадии
         // (Dev/Design) пропуск не действует, иначе открытый маркер
         // давил бы чужой сталл-детект после ухода строки из стадии входа.
-        let marker_stage = slot == Slot::Test || slot.is_review();
-        if marker_stage
-            && self
-                .state
-                .round_reentry_pending(&board.board, task.number())
-        {
+        // Граница дева (#1993) — отдельная запись и только на слоте Dev.
+        let waiting = if slot == Slot::Dev {
+            self.state.dev_boundary(&board.board, task.number()).is_some()
+        } else {
+            (slot == Slot::Test || slot.is_review())
+                && self
+                    .state
+                    .round_reentry_pending(&board.board, task.number())
+        };
+        if waiting {
             tracing::debug!(
                 event = "stall.reentry_open",
                 number = task.number(),
                 slot = naming::slot_key(slot),
-                "Сталл-пасс пропущен: re-entry маркер открыт — вход доставляется wakeup-путём"
+                "Сталл-пасс пропущен: вход доставляется wakeup-путём"
             );
             return Ok(StallAct::None);
         }
