@@ -146,8 +146,12 @@ impl CronUseCase {
             if let Some(run) = row.run.take() {
                 if now.saturating_sub(run.fired_ms) > crate::runtime_values::cron_run_silence_ms() {
                     row.fails += 1;
-                    self.signal(&master.slug, "ран не завершился дольше 6 ч (тишина рана)")
-                        .await;
+                    let hours = crate::runtime_values::cron_run_silence_ms() / 3_600_000;
+                    self.signal(
+                        &master.slug,
+                        &format!("ран не завершился дольше {hours} ч (тишина рана)"),
+                    )
+                    .await;
                 } else {
                     row.run = Some(run);
                 }
@@ -178,9 +182,12 @@ impl CronUseCase {
                     {
                         row.fails += 1;
                         row.deferred_since_ms = None;
+                        let hours = crate::runtime_values::cron_run_silence_ms() / 3_600_000;
                         self.signal(
                             &master.slug,
-                            "файр по расписанию не состоялся дольше 6 ч (отложение)",
+                            &format!(
+                                "файр по расписанию не состоялся дольше {hours} ч (отложение)"
+                            ),
                         )
                         .await;
                     }

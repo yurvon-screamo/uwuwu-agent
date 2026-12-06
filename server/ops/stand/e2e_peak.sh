@@ -52,6 +52,8 @@ SEED_BUSY=2060   # medium In Progress: ход «в полёте» (сессия 
 SEED_M=2061      # medium Design: спавн-кандидат — deferred_peak
 SEED_H=2062      # high Design: спавн сквозь пик
 CONFIG="$RUN_DIR/config.peak.toml"
+PEAK_PROVIDER_STAND="zai-coding-plan"
+FLASH_MODEL_STAND="$PEAK_PROVIDER_STAND/glm-peak-stand#high"
 CONFIG_OFF="$RUN_DIR/config.nopeak.toml"
 MOCK_PID=""; SRV_PID=""
 
@@ -112,8 +114,6 @@ stand_append_runtime_sections "$CONFIG"
 # нет serde-дефолтов) — подменяем только значения, от которых зависит фаза 1.
 # medium-кандидат (developer → flash) обязан быть целевого провайдера,
 # иначе peak_applies его не держит и стенд зелёный по чужой причине.
-PEAK_PROVIDER_STAND="zai-coding-plan"
-FLASH_MODEL_STAND="$PEAK_PROVIDER_STAND/glm-peak-stand#high"
 sed -i "s/^peak_provider = .*/peak_provider = \"$PEAK_PROVIDER_STAND\"/" "$CONFIG"
 sed -i "s|^flash = .*|flash = \"$FLASH_MODEL_STAND\"|" "$CONFIG"
 sed -i "s/^developer = .*/developer = \"flash\"/" "$CONFIG"

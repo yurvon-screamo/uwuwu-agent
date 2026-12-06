@@ -244,7 +244,6 @@ fn fixture_assignments_cover_every_agent() {
         assert!(assignments.contains_key(key), "{key}: нет назначения");
     }
     assert!(assignments.contains_key("default"));
-    let _ = ModelAliases::test_aliases();
 }
 
 #[test]

@@ -311,7 +311,7 @@ async fn bot_doc_alias_reaches_live_session() {
     let stand = spawn_stand(
         &dir.0,
         StandOptions {
-            config_extra: ALIASES_V2,
+            config_extra: &format!("{ALIASES_V2}{ASSIGNMENTS}"),
             pre_state: None,
             server_env: &[
                 ("UWUWU_MOCK_DOCS", docs.as_str()),

@@ -313,18 +313,17 @@ impl GitHubHub {
         if let Some(errors) = body.get("errors") {
             // rate limit: детект — одна точка gherr (оба формата GitHub:
             // легаси RATE_LIMITED и новый RATE_LIMIT — #1243/#1156).
-            // Классифицированный отказ громкий; бэкофф-блок 5 мин поверх —
-            // окно rolling, лобовые ретраи каждые poll_sec только шумят
+            // Классифицированный отказ громкий; окно rolling, лобовые
+            // ретраи каждые poll_sec только шумят.
             if let Some(fail) = crate::gherr::classify_gql_errors(&body) {
-                let until = now
-                    + std::time::Duration::from_secs(
-                        uwuwu_usecase::runtime_values::gql_backoff_secs(),
-                    );
+                let backoff = uwuwu_usecase::runtime_values::gql_backoff_secs();
+                let until = now + std::time::Duration::from_secs(backoff);
                 self.block_gql_until(until);
                 tracing::warn!(
                     event = "gql.rate_limited",
                     until = ?until,
-                    "GraphQL rate limit: бэкофф 5 мин (снапшоты без кеша выжигали бюджет — #1243)"
+                    "GraphQL rate limit: бэкофф {} мин (снапшоты без кеша выжигали бюджет — #1243)",
+                    backoff / 60
                 );
                 return Err(gh_tagged(&fail));
             }

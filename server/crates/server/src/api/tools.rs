@@ -374,7 +374,7 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "cron_list",
-            "Cron inventory (masters /cron/<name>/README.md: schedule + machine accounting — last fire, fail counter)",
+            "Cron inventory (masters under [pipeline] cron_dir: schedule + machine accounting — last fire, fail counter)",
             object(json!({
                 "project": string("filter by project (master fm project); without it — all crons")
             }))
@@ -1358,7 +1358,7 @@ fn append_missing_error(slug: &str, candidates: &[String]) -> String {
 /// таргета — файл в корне вики, корень держит только папки; для
 /// много-сегментного — вне канонического набора) + кандидаты суффикса.
 fn root_prefix_error(slug: &str, candidates: &[String]) -> String {
-    let roots = slug_guard::ROOT_FOLDERS.join(", ");
+    let roots = slug_guard::root_folders().join(", ");
     let fact = if slug.contains('/') {
         format!("refused: root-prefix — «{slug}» is outside the wiki root ({roots})")
     } else {

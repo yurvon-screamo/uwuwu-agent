@@ -589,8 +589,18 @@ impl Config {
     /// Обязательность секций рантайма (uwuwu#1798): секции — не `Option`,
     /// отсутствие поля ловит serde с именем, лишний ключ — deny_unknown_fields.
     /// Здесь проверяются состав карт, нуль-семантика и коридоры.
+    /// Все старт-проверки по секциям; отказ называет ключ и секцию.
     fn validate_runtime(&self) -> Result<(), ConfigError> {
-        let p = &self.pipeline;
+        self.validate_model_maps()?;
+        self.validate_blob_api_search()?;
+        self.validate_github()?;
+        self.validate_bots()?;
+        self.validate_inventory()?;
+        Ok(())
+    }
+
+    /// Старт-проверка секции: validate_model_maps (uwuwu#1798).
+    fn validate_model_maps(&self) -> Result<(), ConfigError> {
         // Карты моделей: единственный носитель — [executor]. Полнота по
         // алиасам/агентам и отказ на лишние ключи — здесь, с именем ключа.
         let aliases = &self.executor.model_aliases;
@@ -662,6 +672,11 @@ impl Config {
                 "[executor.models].default: нет назначения".into(),
             ));
         }
+        Ok(())
+    }
+
+    /// Старт-проверка секции: validate_blob_api_search (uwuwu#1798).
+    fn validate_blob_api_search(&self) -> Result<(), ConfigError> {
         let b = &self.blob;
         if b.presign_ttl_secs > 7 * 24 * 60 * 60 {
             return Err(ConfigError::Validation(
@@ -689,6 +704,11 @@ impl Config {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// Старт-проверка секции: validate_github (uwuwu#1798).
+    fn validate_github(&self) -> Result<(), ConfigError> {
         let g = &self.github;
         // Аргумент `first` GraphQL GitHub обязан лежать в 1..100 — страницу
         // больше 100 шлюз не вернёт (документация «Using pagination in the
@@ -696,6 +716,11 @@ impl Config {
         if g.page_size > 100 {
             return Err(ConfigError::Validation(
                 "[github] page_size > 100: GraphQL GitHub принимает first в 1..100".into(),
+            ));
+        }
+        if g.rest_per_page > 100 {
+            return Err(ConfigError::Validation(
+                "[github] rest_per_page > 100: GitHub молча обрежет per_page до 100".into(),
             ));
         }
         for (name, ok) in [
@@ -711,6 +736,15 @@ impl Config {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// Старт-проверка секции: validate_bots (uwuwu#1798).
+    fn validate_bots(&self) -> Result<(), ConfigError> {
+        let p = &self.pipeline;
+        let s = &self.search;
+        let a = &self.api;
+        let b = &self.blob;
         let bots = &self.bots;
         for (name, ok) in [
             ("tg_poll_sec", bots.tg_poll_sec > 0),
@@ -757,6 +791,17 @@ impl Config {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// Старт-проверка секции: validate_inventory (uwuwu#1798).
+    fn validate_inventory(&self) -> Result<(), ConfigError> {
+        let p = &self.pipeline;
+        let s = &self.search;
+        let a = &self.api;
+        let b = &self.blob;
+        let g = &self.github;
+        let bots = &self.bots;
         // uwuwu#1798: старт-проверки на все подключаемые ключи инвентаря.
         // Нуль-легальный spawns_max_per_hour (kill-switch) намеренно absent.
         for (name, ok) in [
@@ -833,21 +878,32 @@ impl Config {
                 )));
             }
         }
-        for (name, ok) in [
-            ("default_project", !a.default_project.trim().is_empty()),
-            ("embed_model", !s.embed_model.trim().is_empty()),
-            ("cron_dir", !p.cron_dir.trim().is_empty()),
+        for (section, name, ok) in [
             (
+                "api",
+                "default_project",
+                !a.default_project.trim().is_empty(),
+            ),
+            ("search", "embed_model", !s.embed_model.trim().is_empty()),
+            ("pipeline", "cron_dir", !p.cron_dir.trim().is_empty()),
+            (
+                "pipeline",
                 "task_env_gc_script",
                 !p.task_env_gc_script.trim().is_empty(),
             ),
-            ("peak_provider", !p.peak_provider.trim().is_empty()),
-            ("title_max_chars", a.title_max_chars > 0),
-            ("goal_gist_glyphs", a.goal_gist_glyphs > 0),
-            ("post_retention_days", a.post_retention_days > 0),
+            (
+                "pipeline",
+                "peak_provider",
+                !p.peak_provider.trim().is_empty(),
+            ),
+            ("api", "title_max_chars", a.title_max_chars > 0),
+            ("api", "goal_gist_glyphs", a.goal_gist_glyphs > 0),
+            ("api", "post_retention_days", a.post_retention_days > 0),
         ] {
             if !ok {
-                return Err(ConfigError::Validation(format!("{name}: пусто или ноль")));
+                return Err(ConfigError::Validation(format!(
+                    "[{section}] {name}: пусто или ноль"
+                )));
             }
         }
         for (name, ok) in [
@@ -1258,7 +1314,11 @@ fn parse_gitea_tokens(raw: &str) -> Result<HashMap<String, String>, ConfigError>
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "config_pin_tests.rs"]
+mod config_pin_tests;
+
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
 
     /// uwuwu#1798: единый тестовый билдер. Inline-каркас теста не несёт
@@ -1851,14 +1911,14 @@ env_root = "/tmp/env"
     }
 
     /// Коммитнутый носитель — один источник для всех тестов загрузки.
-    fn committed_config() -> String {
+    pub(crate) fn committed_config() -> String {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         std::fs::read_to_string(root.join("config.toml")).expect("config.toml")
     }
 
     /// Загрузка из произвольного текста тем же путём, что и старт сервера.
     /// Временный каталог убирается до возврата результата, при любом исходе.
-    fn load_text(src: &str) -> Result<Config, ConfigError> {
+    pub(crate) fn load_text(src: &str) -> Result<Config, ConfigError> {
         static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!(
             "uwu-cfg-text-test-{}-{}",
@@ -1937,19 +1997,93 @@ env_root = "/tmp/env"
     #[test]
     fn zero_runtime_keys_are_rejected_on_load_with_key_and_section() {
         for (key, section) in [
-            ("http_timeout_secs", "github"),
-            ("tg_poll_sec", "bots"),
+            ("analyst_cycle_limit", "pipeline"),
+            ("analyst_review_cooldown_ms", "pipeline"),
+            ("analyst_wave_cooldown_ms", "pipeline"),
+            ("asset_name_max_bytes", "bots"),
+            ("batch_total_secs", "search"),
             ("bot_debounce_ms", "bots"),
-            ("sidecar_timeout_ms", "pipeline"),
-            ("sync_backoff_ms", "search"),
-            ("session_page_limit", "bots"),
-            ("session_max_pages", "bots"),
-            ("verify_attempts", "pipeline"),
-            ("verify_pause_ms", "pipeline"),
             ("card_comments", "api"),
+            ("chunk_chars", "search"),
+            ("chunk_reply_chars", "bots"),
+            ("clean_batch_cap", "pipeline"),
+            ("clean_journal_cap", "pipeline"),
+            ("connect_secs", "search"),
+            ("cron_late_fire_window_ms", "pipeline"),
+            ("cron_run_silence_ms", "pipeline"),
+            ("digest_chars", "search"),
+            ("dreamer_day_cap", "pipeline"),
+            ("dreamer_idle_ms", "pipeline"),
+            ("embed_batch", "search"),
+            ("embed_dims", "search"),
+            ("executor_unavailable_cooldown_ms", "pipeline"),
+            ("executor_unavailable_threshold", "pipeline"),
+            ("executor_unavailable_window_ms", "pipeline"),
+            ("gate_http_timeout_secs", "bots"),
+            ("goal_gist_glyphs", "api"),
+            ("gql_backoff_secs", "github"),
+            ("gql_budget_low", "github"),
+            ("guard_backoff_base_ms", "bots"),
+            ("guard_backoff_cap_ms", "bots"),
+            ("guard_healthy_ms", "bots"),
+            ("http_timeout_secs", "github"),
+            ("incident_cooldown_ms", "pipeline"),
+            ("incident_threshold", "pipeline"),
+            ("incident_window_ms", "pipeline"),
+            ("item_pages", "github"),
+            ("items_ttl_secs", "github"),
+            ("limit_signal_cooldown_ms", "pipeline"),
+            ("limit_signal_threshold", "pipeline"),
+            ("list_limit", "bots"),
+            ("max_pages", "github"),
+            ("memory_snapshot_period_ms", "pipeline"),
+            ("meta_ttl_secs", "github"),
+            ("page_size", "github"),
+            ("poll_limit", "bots"),
+            ("post_retention_days", "api"),
+            ("probe_degrade_min_rows", "pipeline"),
+            ("query_overfetch_factor", "search"),
+            ("query_total_secs", "search"),
+            ("recent_issues_cap", "search"),
+            ("reply_cap_ms", "bots"),
+            ("reply_poll_ms", "bots"),
+            ("rest_per_page", "github"),
+            ("retention_secs", "search"),
+            ("retry_pause_ms", "bots"),
+            ("review_round_cap", "pipeline"),
             ("section_guard_floor", "api"),
-            ("max_bytes", "blob"),
-            ("put_sign_ttl_secs", "blob"),
+            ("semantic_sync_budget", "search"),
+            ("session_lost_escalate_after", "pipeline"),
+            ("session_max_pages", "bots"),
+            ("session_page_limit", "bots"),
+            ("sidecar_timeout_ms", "pipeline"),
+            ("slot_session_live_ms", "pipeline"),
+            ("snap_cache_ttl_secs", "github"),
+            ("spawn_budget_window_ms", "pipeline"),
+            ("spawn_cooldown_ms", "pipeline"),
+            ("stale_update_ms", "bots"),
+            ("stall_job_horizon_ms", "pipeline"),
+            ("stall_max_pings", "pipeline"),
+            ("stall_ping_every_ms", "pipeline"),
+            ("stall_silence_ms", "pipeline"),
+            ("stall_soft_every_ms", "pipeline"),
+            ("stall_soft_silence_ms", "pipeline"),
+            ("state_cap", "pipeline"),
+            ("status_cache_ttl_secs", "github"),
+            ("status_ttl_secs", "github"),
+            ("sync_backoff_ms", "search"),
+            ("task_env_command_budget_ms", "pipeline"),
+            ("tg_http_timeout_secs", "bots"),
+            ("tg_poll_sec", "bots"),
+            ("title_max_chars", "api"),
+            ("transport_retry_attempts", "github"),
+            ("transport_retry_pause_ms", "github"),
+            ("user_msg_poll_ms", "bots"),
+            ("verify_attempts", "pipeline"),
+            ("verify_gql_attempts", "github"),
+            ("verify_gql_pause_ms", "github"),
+            ("verify_pause_ms", "pipeline"),
+            ("wiki_cache_ttl_secs", "github"),
         ] {
             let err = load_with_override(key, section, toml::Value::Integer(0))
                 .expect_err("нуль ключа отклонён на загрузке");

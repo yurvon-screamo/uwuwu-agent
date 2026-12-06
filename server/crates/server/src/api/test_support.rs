@@ -18,6 +18,8 @@ use uwuwu_usecase::{
 };
 
 /// Фикстур лимитов blob — значения `[blob]` живого носителя (uwuwu#1798).
+pub(crate) const PRESIGN_TTL_SECS: u64 = 7 * 24 * 60 * 60;
+
 pub(crate) fn blob_limits() -> uwuwu_usecase::BlobLimits {
     uwuwu_usecase::BlobLimits {
         max_bytes: 20 * 1024 * 1024,
