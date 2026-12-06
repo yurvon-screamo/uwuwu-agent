@@ -82,12 +82,12 @@ or the impossibility of writing it — the plan is not self-sufficient: a High f
   fully)? Verify against the code (Step 1 item 4), not by file names: similar code may
   model another concept — then there is no reuse. A reuse claim by analogy —
   «the same mechanism as X» — is verified by the call, not by the name (Step 1 item 4).
-- **Statement depth — a class of failures, not an instance**: a leading specialist does not
-  patch the one refusal named in the statement. They find the common mechanism that produces
-  the whole class of refusals and remove the source. Ask: what generates this failure again and
-  again; which primary data (production telemetry, logs, the git history of incidents) shows the
-  class rather than a single case; what independent evidence would prove the source is gone.
-  A plan that fixes only the visible instance and leaves the mechanism alive — Common at minimum.
+- **Statement depth — a class of failures, not an instance**: a leading specialist looks past
+  the named failure to the source of the whole class — primary data (production telemetry, logs,
+  incident history) and independent evidence show it. YAGNI has priority: a simpler point fix
+  beats a mechanism for hypothetical scenarios. If the statement consciously sets a point-fix
+  ceiling (`agents/developer.md`, «Depth, not scale»), the plan records it as an accepted
+  constraint; a missing class fix alone is not a finding.
 
 **Optic 3 — Implementation readiness** (the «Implementation readiness» slot): are all the contracts fixed in the plan,
 without which the implementer would start making design decisions themselves?
