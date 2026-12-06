@@ -163,6 +163,16 @@ fn code_reviewer_def_pins_low_only_fix_owner() {
 }
 
 #[test]
+fn tester_def_pins_environment_error_search_rule() {
+    let tester = agent_doc("tester");
+    assert_clauses(
+        &tester,
+        "tester",
+        &["Before the live run and on every environment error, run `uwuwu_search` by symptom. A missing project doc — `uwuwu_docs_ls Projects/<project>`, not a silent skip."],
+    );
+}
+
+#[test]
 fn tester_def_pins_reentry_delta_mode() {
     let tester = agent_doc("tester");
     assert_clauses(
