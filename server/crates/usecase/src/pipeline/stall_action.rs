@@ -1,6 +1,6 @@
 //! Действие сталл-раунда: мягкий пинг/автопинг, эскалация владельцу.
 
-use super::stall_gates::{StallAct, STALL_MAX_PINGS};
+use super::stall_gates::{StallAct, STALL_MAX_PINGS, STALL_SOFT_SILENCE_MS};
 use super::tick::{BoardPlan, CupGate, TickUseCase};
 use crate::error::UsecaseResult;
 use crate::naming;
@@ -9,10 +9,16 @@ use uwuwu_domain::{Agent, Slot, Status, Task};
 
 /// Мягкий пинг учит тому же вызову, что и спавн-промпт: проект доски и
 /// форма Code Mode — иначе агент чужой доски повторяет отказ по проекту.
-pub(crate) fn soft_ping_prompt(board: &BoardPlan, number: u64) -> String {
+pub(crate) fn soft_ping_prompt(board: &BoardPlan, number: u64, no_holder_turn: bool) -> String {
+    // #2016: после окна ожидания пинг всё равно уходит, но не обвиняет
+    // держателя в незавершённом ходе, которого в этом раунде не было.
+    let lead = if no_holder_turn {
+        "the status changed before this stage's first turn — read the task feed before the transition"
+    } else {
+        "the turn has finished without the status transition"
+    };
     format!(
-        "⏰ Soft ping: the turn has finished without the status transition — \
-         row #{number} is stalled. Close the transaction per the turn contract: \
+        "⏰ Soft ping: {lead} — row #{number} is stalled. Close the transaction per the turn contract: \
          tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: <next stage>}}) \
          or ask the owner in a comment + Needs attention. \
          After an owner reply, fix it verbatim in the body/thread and pass \
@@ -38,10 +44,21 @@ impl TickUseCase {
         count: u32,
         now: u64,
         cup: CupGate,
+        last_activity: Option<u64>,
     ) -> UsecaseResult<StallAct> {
         if count < STALL_MAX_PINGS {
             return self
-                .stall_ping_round(board, task, slot, session, soft, silence, now, cup)
+                .stall_ping_round(
+                    board,
+                    task,
+                    slot,
+                    session,
+                    soft,
+                    silence,
+                    now,
+                    cup,
+                    last_activity,
+                )
                 .await;
         }
         // Проба живости В МОМЕНТ эскалации (#1281, различение причин):
@@ -119,8 +136,32 @@ impl TickUseCase {
         silence: u64,
         now: u64,
         cup: CupGate,
+        last_activity: Option<u64>,
     ) -> UsecaseResult<StallAct> {
         if soft {
+            // #2016: раунд мог открыться сменой статуса другой стадией, а не
+            // ходом держателя — активность старше входа в статус означает,
+            // что держателю в нём ещё ничего не доставлялось. Окно ожидания
+            // ограничено порогом мягкого пинга: сторож не отключается
+            // бессрочно, а после окна пинг уходит с честной формулировкой.
+            let mut no_holder_turn = false;
+            if let (Some(entered), Some(active)) = (
+                self.state.status_entry_ms(&board.board, task.number()),
+                last_activity,
+            ) {
+                if active < entered {
+                    if now.saturating_sub(entered) < STALL_SOFT_SILENCE_MS {
+                        tracing::info!(
+                            event = "stall.soft_ping_held_no_turn",
+                            number = task.number(),
+                            slot = naming::slot_key(slot),
+                            "Мягкий пинг отложен: в раунде держателю ещё не было доставки"
+                        );
+                        return Ok(StallAct::None);
+                    }
+                    no_holder_turn = true;
+                }
+            }
             if cup.full() {
                 tracing::info!(
                     event = "stall.soft_ping_held_cup",
@@ -144,8 +185,11 @@ impl TickUseCase {
             if let Some(agent) = Agent::of_slot(slot) {
                 gw.switch_agent(session, agent).await?;
             }
-            gw.prompt(session, &soft_ping_prompt(board, task.number()))
-                .await?;
+            gw.prompt(
+                session,
+                &soft_ping_prompt(board, task.number(), no_holder_turn),
+            )
+            .await?;
             self.state
                 .mark_stall_ping(&board.board, task.number(), task.status(), now);
             tracing::info!(

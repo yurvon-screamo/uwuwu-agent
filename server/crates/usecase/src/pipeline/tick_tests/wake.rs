@@ -56,7 +56,7 @@ async fn own_comment_of_holding_session_is_not_delivered_and_baseline_stays() {
     state.mark_own_comment("own-echo", 10);
 
     // геометрия прод-эха: seen-бейзлайн стоит, хвост = свой коммент
-    state.set_last_comment_id("Задачи uwuwu", 61, "old-seen");
+    state.set_last_comment_id_for("Задачи uwuwu", 61, Slot::Dev, "ses_dev_61", "old-seen");
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![
@@ -79,7 +79,7 @@ async fn own_comment_of_holding_session_is_not_delivered_and_baseline_stays() {
     assert_eq!(out.wakeups, 0, "свой коммент не будит");
     assert!(sessions.prompts.lock().unwrap().is_empty());
     assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
+        state.last_seen_id().as_deref(),
         Some("old-seen"),
         "читатель родился до коммента — хвост ждёт следующего держателя (#1533)"
     );
@@ -112,9 +112,42 @@ async fn own_comment_older_than_reader_birth_is_sliced_and_baseline_moves() {
     assert_eq!(out.wakeups, 0, "коммент до спавна не будит свежую сессию");
     assert!(sessions.prompts.lock().unwrap().is_empty());
     assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
+        state.last_seen_id().as_deref(),
         Some("triage-echo"),
         "бейзлайн тихо встал на последний — эхо не вернётся следующим тиком"
+    );
+}
+
+/// #2016 (ревью r2, Low-4): коммент юзера, изданный до рождения сессии,
+/// покрыт спавн-промптом и не приходит wakeup'ом — член рождения работает
+/// для всех комментов, а не только для реестровых постов сервера.
+#[tokio::test]
+async fn pre_birth_user_comment_is_not_delivered_as_wakeup() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_spawn("Задачи uwuwu", 65, Slot::Dev, 2000);
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(65, "ses_dev_65")],
+        vec![CommentRef {
+            id: "older-user".into(),
+            created_ms: 1500,
+            body: "ответ владельца до рождения сессии".into(),
+        }],
+        Some(1000),
+        true,
+        state,
+    );
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.wakeups, 0, "дородовой коммент не будит новую сессию");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "спавн-промпт уже покрыл коммент"
+    );
+    assert_eq!(
+        state.last_seen_id().as_deref(),
+        Some("older-user"),
+        "курсор сдвигается поглощением — ретрая не будет"
     );
 }
 
@@ -124,7 +157,7 @@ async fn mixed_tail_delivers_foreign_comments_only() {
     // seen двигается на фактический последний (здесь — чужой).
     let state = Arc::new(MemState(Mutex::default()));
     state.mark_own_comment("own-echo", 10);
-    state.set_last_comment_id("Задачи uwuwu", 61, "old-seen");
+    state.set_last_comment_id_for("Задачи uwuwu", 61, Slot::Dev, "ses_dev_61", "old-seen");
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![
@@ -154,7 +187,7 @@ async fn mixed_tail_delivers_foreign_comments_only() {
     assert!(sent.contains("ответ владельца"), "чужой в доставке: {sent}");
     assert!(!sent.contains("мой отчёт"), "свой срезан: {sent}");
     assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
+        state.last_seen_id().as_deref(),
         Some("owner-reply"),
         "seen на фактическом последнем"
     );
@@ -227,7 +260,7 @@ async fn own_comment_mid_turn_with_live_journal_is_not_delivered() {
     assert_eq!(out.wakeups, 0);
     assert!(sessions.prompts.lock().unwrap().is_empty());
     assert!(
-        state.0.lock().unwrap().comments.is_empty(),
+        state.last_seen_id().is_none(),
         "seen не двигается при работающем агенте — доставка повторится"
     );
 }
@@ -257,7 +290,7 @@ async fn fresh_reader_consumes_stale_registry_tail_without_delivery() {
     assert_eq!(out.wakeups, 0, "коммент до рождения читателя не будит");
     assert!(sessions.prompts.lock().unwrap().is_empty());
     assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
+        state.last_seen_id().as_deref(),
         Some("triage-echo"),
         "поглощено: читатель родился после коммента — хвост недостижим"
     );
@@ -284,10 +317,7 @@ async fn unknown_activity_fails_open_and_delivers_tail() {
     assert_eq!(out.wakeups, 1, "без активности — доставляем всё");
     let sent = sessions.prompts.lock().unwrap().join("\n");
     assert!(sent.contains("мой отчёт"));
-    assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
-        Some("own-echo")
-    );
+    assert_eq!(state.last_seen_id().as_deref(), Some("own-echo"));
 }
 
 #[tokio::test]
@@ -530,7 +560,7 @@ async fn wakeup_held_when_cup_full() {
     assert_eq!(out.wakeups, 0);
     assert_eq!(out.wakeups_deferred, 1);
     assert!(
-        state.0.lock().unwrap().comments.is_empty(),
+        state.last_seen_id().is_none(),
         "seen не пишется — доставка повторится на свободном тике"
     );
 }
@@ -711,7 +741,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         "коммент старее активности — доставка откладывается"
     );
     assert!(
-        state.0.lock().unwrap().comments.is_empty(),
+        state.last_seen_id().is_none(),
         "недоставленный коммент не помечается seen — иначе потерян навсегда"
     );
 
@@ -815,7 +845,7 @@ async fn multi_comment_tail_delivered_together() {
 
     // seen = агентский коммент "A": после него накопились два непрочитанных
     let state = Arc::new(MemState(Mutex::default()));
-    state.0.lock().unwrap().comments.push("A".into());
+    state.set_last_comment_id_for("B", 61, Slot::Dev, "ses_dev_61", "A");
     let board = Arc::new(FakeBoard {
         rows: std::sync::Mutex::new(vec![t]),
         log: Mutex::default(),
@@ -909,10 +939,7 @@ async fn multi_comment_tail_delivered_together() {
     );
 
     // seen продвинулся на последний коммент хвоста
-    assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
-        Some("c2")
-    );
+    assert_eq!(state.last_seen_id().as_deref(), Some("c2"));
 }
 
 #[tokio::test]
@@ -929,7 +956,7 @@ async fn inflight_comment_delivered_after_agent_reply() {
     );
     t.apply_fields(f);
     let state = Arc::new(MemState(Mutex::default()));
-    state.0.lock().unwrap().comments.push("A".into());
+    state.set_last_comment_id_for("B", 62, Slot::Dev, "ses_dev_62", "A");
     let board = Arc::new(FakeBoard {
         rows: std::sync::Mutex::new(vec![t]),
         log: Mutex::default(),

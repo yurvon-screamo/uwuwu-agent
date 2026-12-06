@@ -770,7 +770,10 @@ impl Clock for FixedClock {
 
 #[derive(Default)]
 pub(super) struct MemStateInner {
-    pub(super) comments: Vec<String>,
+    /// (number, слот, сессия, id) — seen-курсор держателя (#2016).
+    pub(super) seen: Vec<(u64, Slot, String, String)>,
+    /// (number, ms входа в статус) — начало раунда сталла (#2016).
+    pub(super) status_entries: Vec<(u64, u64)>,
     pub(super) statuses: Vec<(u64, Status)>,
 
     /// Метки дример-обработки (dreamer-сценарии тиков).
@@ -835,13 +838,51 @@ impl MemState {
     pub(crate) fn empty() -> Self {
         Self(Mutex::default())
     }
+    /// Последняя парная запись курсора — для сцен, проверяющих сдвиг seen.
+    /// Боевой стор хранит тот же факт в `StateFile.seen`.
+    pub(super) fn last_seen_id(&self) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .seen
+            .last()
+            .map(|(_, _, _, id)| id.clone())
+    }
 }
 impl TickStateStore for MemState {
-    fn last_comment_id(&self, _b: &str, _n: u64) -> Option<String> {
-        self.0.lock().unwrap().comments.last().cloned()
+    fn last_comment_id_for(&self, _b: &str, n: u64, slot: Slot, session: &str) -> Option<String> {
+        // Как и в JsonStateStore: только парная запись. Row-wide курсор
+        // не подменяет держателя — сцены обязаны задавать слот и сессию.
+        let g = self.0.lock().unwrap();
+        if g.seen.iter().any(|(num, s, _, _)| *num == n && *s == slot) {
+            return g
+                .seen
+                .iter()
+                .rev()
+                .find(|(num, s, se, _)| *num == n && *s == slot && se == session)
+                .map(|(_, _, _, id)| id.clone());
+        }
+        None
     }
-    fn set_last_comment_id(&self, _b: &str, _n: u64, id: &str) {
-        self.0.lock().unwrap().comments.push(id.into());
+    fn set_last_comment_id_for(&self, _b: &str, n: u64, slot: Slot, session: &str, id: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .seen
+            .push((n, slot, session.into(), id.into()));
+    }
+    fn mark_status_entry(&self, _b: &str, n: u64, at_ms: u64) {
+        self.0.lock().unwrap().status_entries.push((n, at_ms));
+    }
+    fn status_entry_ms(&self, _b: &str, n: u64) -> Option<u64> {
+        self.0
+            .lock()
+            .unwrap()
+            .status_entries
+            .iter()
+            .rev()
+            .find(|(num, _)| *num == n)
+            .map(|(_, ms)| *ms)
     }
     fn last_seen_status(&self, _b: &str, n: u64) -> Option<Status> {
         self.0
