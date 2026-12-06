@@ -163,6 +163,16 @@ fn code_reviewer_def_pins_low_only_fix_owner() {
 }
 
 #[test]
+fn tester_def_pins_environment_error_search_rule() {
+    let tester = agent_doc("tester");
+    assert_clauses(
+        &tester,
+        "tester",
+        &["Before the live run, run `uwuwu_search` by the stand and task topic. On every environment error, run `uwuwu_search` by symptom. A missing project doc — `uwuwu_docs_ls Projects/<project>`, not a silent skip."],
+    );
+}
+
+#[test]
 fn code_reviewer_def_pins_fact_track_approve_route() {
     // #1933: у fact_track-строки тест-контур закрыт — чистый approve
     // уходит в Review. Без клаузы ревьювер пробует Testing, получает
