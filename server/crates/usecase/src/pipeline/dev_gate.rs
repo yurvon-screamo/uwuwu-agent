@@ -2,7 +2,7 @@
 //! Отложенный вердикт #1837 не несёт стадию, поэтому для паузы нужны
 //! дополнительные признаки. Недостоверная проба не даёт хода.
 
-use super::tick::{BoardPlan, RowView, TickUseCase};
+use super::tick::{RowView, TickUseCase};
 use uwuwu_domain::{ReviewVerdict, Slot, Status};
 
 impl TickUseCase {
@@ -23,7 +23,6 @@ impl TickUseCase {
     /// ход позже комментария — активность не раньше вердикта. Граница ставится,
     /// когда это сессия план-ревьювера; код-ревью сохраняет историю реализации.
     async fn is_plan_approve(&self, view: &RowView<'_>, prev: Option<Status>) -> bool {
-        let plan: &BoardPlan = view.board;
         let task = view.task_ref;
         if task.status() != Status::InProgress {
             return false;
@@ -34,7 +33,7 @@ impl TickUseCase {
         if matches!(
             prev,
             Some(Status::ReviewResult) | Some(Status::ReviewTesting) | Some(Status::Testing)
-        ) || self.state.review_verdict(&plan.board, task.number())
+        ) || self.state.review_verdict(&view.board.board, task.number())
             != Some(ReviewVerdict::Approve)
         {
             return false;
@@ -45,7 +44,7 @@ impl TickUseCase {
         let Some(verdict_ms) = comments.last().map(|comment| comment.created_ms) else {
             return false;
         };
-        let gateway = self.sessions.project(&plan.project);
+        let gateway = self.sessions.project(&view.board.project);
         if let Some(session) = task.session_of(Slot::ResultReview) {
             match gateway.last_activity_ms(session).await {
                 Ok(Some(activity)) if activity > verdict_ms => return false,

@@ -567,20 +567,74 @@ async fn approve_after_pause_marks_boundary_without_adjacent_phase() {
     );
 }
 
+#[tokio::test]
+async fn plan_reviewer_activity_at_verdict_time_marks_boundary() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((89, Status::NeedsAttention));
+    state.set_review_verdict("B", 89, Some(uwuwu_domain::ReviewVerdict::Approve));
+    let mut task = boundary_task(89, "ses_equal");
+    let mut fields = TaskFields::default();
+    fields.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_equal").unwrap(),
+    );
+    fields.set_session(
+        Slot::PlanReview,
+        uwuwu_domain::SessionRef::parse("ses_plan").unwrap(),
+    );
+    task.apply_fields(fields);
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    sessions.activity_ms = Some(3000);
+    let comments = vec![CommentRef {
+        id: "verdict".into(),
+        created_ms: 3000,
+        body: "approve: план ок".into(),
+    }];
+    let (usecase, _, sessions) = boundary_usecase(vec![task], comments, sessions, state);
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(
+        sessions.compacted.lock().unwrap().as_slice(),
+        ["ses_equal"],
+        "активность ровно во время вердикта — включённый край границы"
+    );
+}
+
 async fn assert_no_boundary_compaction(number: u64, prev: Status, with_verdict: bool) {
     let state = Arc::new(MemState(Mutex::default()));
     state.0.lock().unwrap().statuses.push((number, prev));
     if with_verdict {
         state.set_review_verdict("B", number, Some(uwuwu_domain::ReviewVerdict::Approve));
     }
+    // Все доказательства границы на месте: вердикт, коммент и активная
+    // план-сессия. Отказ обязан прийти только из проверяемой строки детекта.
+    let mut task = boundary_task(number, "ses_fix");
+    let mut fields = TaskFields::default();
+    fields.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_fix").unwrap(),
+    );
+    fields.set_session(
+        Slot::PlanReview,
+        uwuwu_domain::SessionRef::parse("ses_plan").unwrap(),
+    );
+    task.apply_fields(fields);
     let mut sessions = FakeSessions::new();
     sessions.idle_reply = true;
-    let (usecase, _, sessions) = boundary_usecase(
-        vec![boundary_task(number, "ses_fix")],
-        Vec::default(),
-        sessions,
-        state,
-    );
+    sessions.activity_ms = Some(5000);
+    let comments = vec![CommentRef {
+        id: "verdict".into(),
+        created_ms: 3000,
+        body: "approve: план ок".into(),
+    }];
+    let (usecase, _, sessions) = boundary_usecase(vec![task], comments, sessions, state);
 
     usecase.run(&plan(Mode::Live, 7)).await.unwrap();
 
@@ -596,8 +650,8 @@ async fn approve_from_code_fix_round_does_not_compact() {
 }
 
 #[tokio::test]
-async fn approve_with_same_previous_status_does_not_compact_dev() {
-    assert_no_boundary_compaction(87, Status::InProgress, true).await;
+async fn needs_attention_return_without_verdict_does_not_compact_dev() {
+    assert_no_boundary_compaction(88, Status::NeedsAttention, false).await;
 }
 
 #[tokio::test]
