@@ -121,6 +121,21 @@ fn spawn_prompt_examples_use_code_mode_call_form() {
 }
 
 #[test]
+fn spawn_prompt_lists_project_docs_folder() {
+    let task = Task::new(7, "t".into(), Status::Design);
+    let prompt = spawn_prompt(&board(), &task, Slot::Design);
+
+    assert!(
+        prompt.contains("tools.uwuwu.docs_ls({path: \"Projects/proj-1647\"})"),
+        "spawn prompt must point to the project docs folder"
+    );
+    assert!(
+        !prompt.contains("Deployment"),
+        "spawn prompt must not pin a doc name absent from the wiki"
+    );
+}
+
+#[test]
 fn spawn_prompt_claim_hint_only_for_dev_family() {
     let task = Task::new(7, "t".into(), Status::Design);
     for slot in [Slot::Design, Slot::Dev] {
