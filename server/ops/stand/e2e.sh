@@ -1165,7 +1165,7 @@ grep -q '"event":"spawn.done","number":'$SEED_N "$LOG_SRV_LRES" \
   || fail "спавна нет в lost-resurrection-фазе: лог $LOG_SRV_LRES"
 curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/lost" \
   -H 'Content-Type: application/json' \
-  -d "{\"directory\": \"/home/yurvon/agents-env/$SEED_N\"}" >/dev/null
+  -d "{\"directory\": \"/home/yurvon/agents-env/$SEED_N/repo\"}" >/dev/null
 LOST_SESSION=$(grep -oE '"session":"ses_mock[0-9a-f]+"' "$LOG_SRV_LRES" | head -1 | cut -d'"' -f4)
 curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session/$LOST_SESSION/age" \
   -H 'Content-Type: application/json' -d '{"ms": 1900000}' >/dev/null

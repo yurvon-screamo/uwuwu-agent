@@ -41,11 +41,16 @@ pub struct BoardPlan {
 }
 
 impl BoardPlan {
-    /// Env-директория строки: `<env_root>/<row>` — единственная формула
-    /// для спавна и env-гарда (ревью Low #1163: расхождение копий =
-    /// тихая слепота гарда).
-    pub fn env_repo_dir(&self, number: u64) -> String {
+    /// Env root of a row. The spawn guard accepts sessions in this root
+    /// and in its repo/ worktree during the rollout.
+    pub fn env_dir(&self, number: u64) -> String {
         format!("{}/{}", self.env_root, number)
+    }
+
+    /// Worktree of a row: the starting directory of a stage session, so
+    /// the project's AGENTS.md and pinned toolchain load at session start.
+    pub fn env_repo_dir(&self, number: u64) -> String {
+        format!("{}/repo", self.env_dir(number))
     }
 }
 
@@ -351,7 +356,7 @@ impl TickUseCase {
         let Some(list) = ctx.sightings else {
             return Some(SpawnHold::BlindScan);
         };
-        if spawn_guard(list, &board.env_repo_dir(task.number()), slot, now_ms) == SpawnGuard::Hold {
+        if spawn_guard(list, &board.env_dir(task.number()), slot, now_ms) == SpawnGuard::Hold {
             Some(SpawnHold::Live)
         } else {
             None
