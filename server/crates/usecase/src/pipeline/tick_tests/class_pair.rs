@@ -277,46 +277,64 @@ async fn park_failure_keeps_the_row_off_the_tick() {
     );
 }
 
-/// UC-1 (#1933): владелец ставит факт-трек строке, которая лежит в
-/// Needs attention, и возвращает её в In Progress. Пока строка — мяч
-/// владельца, тик её не трогает (ни коммента, ни парковки); возврат в
-/// активную стадию пары — объяснение и парковка. Это живой путь владельца:
-/// пару он выставляет в UI доски именно на такой строке.
+/// Путь владельца для пары (срез B, #1933): эпизод объяснения живёт ровно
+/// до ухода строки из активной стадии. Пара на живой строке → парковка и
+/// одно объяснение; тик вне активной стадии закрывает эпизод (маркер снят,
+/// строка — мяч владельца, тик её не трогает); возврат строки в работу с
+/// той же парой — новый эпизод и новое объяснение: без этого владелец
+/// получил бы повторную парковку без причины. Мутация «сброс маркера только
+/// когда снята пара, а не когда строка вне стадии» роняет этот тест.
 #[tokio::test]
-async fn owner_pair_row_is_untouched_until_returned_to_work() {
-    let mut row = pair(dev_task(50, "ses_owner_return"));
-    row.override_status(Status::NeedsAttention);
-    let board = board_with(row);
+async fn pair_episode_reopens_after_the_row_leaves_and_returns() {
+    let board = board_with(pair(dev_task(50, "ses_owner_return")));
     let sessions = Arc::new(fake_sessions(Some(1000), true));
-    let u = tick_over(board.clone(), sessions.clone(), Arc::new(MemState::empty()));
+    let state = Arc::new(MemState::empty());
+    let u = tick_over(board.clone(), sessions.clone(), state.clone());
 
+    // Эпизод 1: пара на живой строке — объяснение и парковка.
+    let first = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(first.classes_conflict, 1, "первый эпизод — парковка пары");
+    assert!(
+        state.class_conflict_explained("stand", 50),
+        "объяснение эпизода записано"
+    );
+
+    // Строка ушла из активной стадии (парковка доехала до доски) — эпизод
+    // закрыт: маркер снят, тик строку не трогает.
+    board.rows.lock().unwrap()[0].override_status(Status::NeedsAttention);
     let owner = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(owner.classes_conflict, 0, "мяч владельца — не гардится");
+    assert!(
+        !state.class_conflict_explained("stand", 50),
+        "уход из активной стадии закрыл эпизод"
+    );
     {
         let log = board.log.lock().unwrap();
-        assert!(
-            !log.iter().any(|l| l.starts_with("comment#50=")),
-            "пару в Needs attention тик не объясняет: {log:?}"
-        );
-        assert!(
-            !log.iter().any(|l| l == "status#50=NeedsAttention"),
-            "пару в Needs attention тик не паркует повторно: {log:?}"
-        );
+        let comments = log.iter().filter(|l| l.starts_with("comment#50=")).count();
+        assert_eq!(comments, 1, "второго комментария на уходе нет: {log:?}");
     }
 
-    // Владелец вернул строку в работу — пара в активной стадии.
+    // Владелец вернул строку в работу с той же парой — новый эпизод.
     board.rows.lock().unwrap()[0].override_status(Status::InProgress);
     let back = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        back.classes_conflict, 1,
+        "возврат — парковка нового эпизода"
+    );
 
-    assert_eq!(back.classes_conflict, 1, "возврат в работу — парковка пары");
     let log = board.log.lock().unwrap();
     let comments: Vec<&String> = log
         .iter()
         .filter(|l| l.starts_with("comment#50="))
         .collect();
-    assert_eq!(comments.len(), 1, "одно объяснение: {log:?}");
-    assert!(
-        log.iter().any(|l| l == "status#50=NeedsAttention"),
-        "строка припаркована обратно: {log:?}"
+    assert_eq!(
+        comments.len(),
+        2,
+        "новый эпизод объяснён: оставлять повторную парковку без причины нельзя: {log:?}"
     );
+    let parks = log
+        .iter()
+        .filter(|l| *l == "status#50=NeedsAttention")
+        .count();
+    assert_eq!(parks, 2, "парковка каждого эпизода: {log:?}");
 }
