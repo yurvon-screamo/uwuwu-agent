@@ -276,3 +276,47 @@ async fn park_failure_keeps_the_row_off_the_tick() {
         "будильника по неприпаркованной строке нет: {prompts:?}"
     );
 }
+
+/// UC-1 (#1933): владелец ставит факт-трек строке, которая лежит в
+/// Needs attention, и возвращает её в In Progress. Пока строка — мяч
+/// владельца, тик её не трогает (ни коммента, ни парковки); возврат в
+/// активную стадию пары — объяснение и парковка. Это живой путь владельца:
+/// пару он выставляет в UI доски именно на такой строке.
+#[tokio::test]
+async fn owner_pair_row_is_untouched_until_returned_to_work() {
+    let mut row = pair(dev_task(50, "ses_owner_return"));
+    row.override_status(Status::NeedsAttention);
+    let board = board_with(row);
+    let sessions = Arc::new(fake_sessions(Some(1000), true));
+    let u = tick_over(board.clone(), sessions.clone(), Arc::new(MemState::empty()));
+
+    let owner = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(owner.classes_conflict, 0, "мяч владельца — не гардится");
+    {
+        let log = board.log.lock().unwrap();
+        assert!(
+            !log.iter().any(|l| l.starts_with("comment#50=")),
+            "пару в Needs attention тик не объясняет: {log:?}"
+        );
+        assert!(
+            !log.iter().any(|l| l == "status#50=NeedsAttention"),
+            "пару в Needs attention тик не паркует повторно: {log:?}"
+        );
+    }
+
+    // Владелец вернул строку в работу — пара в активной стадии.
+    board.rows.lock().unwrap()[0].override_status(Status::InProgress);
+    let back = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(back.classes_conflict, 1, "возврат в работу — парковка пары");
+    let log = board.log.lock().unwrap();
+    let comments: Vec<&String> = log
+        .iter()
+        .filter(|l| l.starts_with("comment#50="))
+        .collect();
+    assert_eq!(comments.len(), 1, "одно объяснение: {log:?}");
+    assert!(
+        log.iter().any(|l| l == "status#50=NeedsAttention"),
+        "строка припаркована обратно: {log:?}"
+    );
+}
