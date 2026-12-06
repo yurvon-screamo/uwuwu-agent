@@ -540,6 +540,36 @@ async fn spawn_held_when_live_session_in_env_dir() {
 }
 
 #[tokio::test]
+async fn spawn_held_when_live_session_in_repo_worktree() {
+    // The rollout layout: a live pinned developer session in repo/ holds
+    // the spawn through the tick guard, not only in the domain unit test.
+    let sessions =
+        FakeSessions::with_env_session("ses_live_repo", "/tmp/env/50/repo", "developer", "", 2000);
+    let (u, board, sessions, _) = usecase_with_sessions(
+        vec![task(50, Status::InProgress)],
+        PrState::Missing,
+        sessions,
+        Arc::new(MemState(Mutex::default())),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert!(
+        sessions.spawned.lock().unwrap().is_empty(),
+        "спавн поверх живой сессии в repo/ не состоялся"
+    );
+    assert_eq!(out.held_live, 1, "гард держит и считает hold");
+    assert_eq!(out.spawns_done, 0);
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("session#50")),
+        "ячейка не перезаписана"
+    );
+}
+
+#[tokio::test]
 async fn spawn_allowed_when_env_session_finished() {
     // финал хода (outcome succeeded) — спавн нового раунда не держится
     let sessions = FakeSessions::with_env_session("ses_done", "/tmp/env/51", "", "succeeded", 2000);

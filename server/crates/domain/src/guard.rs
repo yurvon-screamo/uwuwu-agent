@@ -48,7 +48,8 @@ pub fn sighting_is_live(s: &SessionSighting, now_ms: u64) -> bool {
 /// Directory matching: exact equality with the env root or its `repo/`
 /// worktree. An empty directory (executor returned no location) and a
 /// nested or neighbouring path never match. Both sides build the path
-/// from the same env root; format drift is caught by the stand e2e.
+/// from the same env root; the stand replays its own path format and
+/// cannot detect drift in a real executor's `location.directory`.
 fn directory_matches(directory: &str, env_dir: &str) -> bool {
     if directory.is_empty() || env_dir.is_empty() {
         return false;

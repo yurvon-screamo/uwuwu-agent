@@ -81,9 +81,10 @@ fn row_from_directory_accepts_root_and_repo_worktree() {
     assert_eq!(row_from_directory("/tmp/env/50/repo/child"), None);
 }
 
-/// (номер строки, агент) → model из перехваченных POST /api/session.
-/// Номер берётся из `location.directory` (`env_root/<number>`) — ключ по
-/// одному агенту был бы чувствителен к транзиентному спавну той же строки.
+/// (row number, agent) → model from captured POST /api/session calls.
+/// The row comes from `location.directory`: `env_root/<number>` for legacy
+/// sessions, `env_root/<number>/repo` for stage sessions. A single-agent
+/// key would be sensitive to a transient spawn of the same row.
 fn captured_models(dir: &Path) -> HashMap<(u64, String), String> {
     let text = std::fs::read_to_string(dir.join("capture.jsonl")).unwrap_or_default();
     let mut seen = HashMap::new();
