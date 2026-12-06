@@ -90,7 +90,7 @@ describe("ci.yml — контракт автодеплоя uwuwu-server (uwuwu#1
     // потребует allowed-семантики) — регресс контракта ADR-063.
     // stand-shell (#1304) — тест-контур стенда, в деплой-гейт не входит.
     expect(lastMapping(aggregator, "needs")).toBe(
-      "[changes, fmt, rust, plugins, stand-shell, qlty]",
+      "[changes, fmt, rust, plugins, stand-shell, scripts-shell, qlty]",
     )
   })
 
