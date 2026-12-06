@@ -51,19 +51,31 @@ struct SeedRow {
     status: Status,
     priority: Priority,
     days_closed: u64,
+    /// Классовые флаги строки (#1933): пару `Direct`+`FactTrack` MCP
+    /// создать не даёт (инвариант записи), стенду она нужна как вход.
+    direct: bool,
+    fact_track: bool,
 }
 
 /// Парсинг UWUWU_MOCK_SEED: «;»-раздельные строки «board:number:status»
 /// или «number:status» (без тега — видна на всех досках стенда);
 /// хвост «:high|medium|low» задаёт приоритет (преемпшен #1259 e2e);
 /// пятая часть «:days» — возраст закрытия issue (клин #1293 e2e).
+/// Хвост «:classes=direct+ft» — классовые флаги строки (#1933).
 /// Трёхчастные сиды дискриминируются первой частью: число →
 /// «number:status:priority», иначе — «board:number:status» (доска
 /// нечисловая; «In Progress» номером быть не может — парсер отсечёт).
 fn parse_seeds(raw: &str) -> Vec<SeedRow> {
     raw.split(';')
         .filter_map(|entry| {
-            let parts: Vec<&str> = entry.split(':').collect();
+            let mut parts: Vec<&str> = entry.split(':').collect();
+            let (mut direct, mut fact_track) = (false, false);
+            if let Some(classes) = parts.last().and_then(|p| p.trim().strip_prefix("classes=")) {
+                let has = |name: &str| classes.split('+').any(|c| c.trim() == name);
+                direct = has("direct");
+                fact_track = has("fact_track") || has("ft");
+                parts.pop();
+            }
             let (board, number, status, prio, days) = match parts.as_slice() {
                 [board, n, s, p, d] => (
                     Some((*board).trim().to_string()),
@@ -86,6 +98,8 @@ fn parse_seeds(raw: &str) -> Vec<SeedRow> {
                 status: uwuwu_usecase::parse_status(status.trim()),
                 priority: uwuwu_usecase::parse_priority(prio),
                 days_closed: days,
+                direct,
+                fact_track,
             })
         })
         .collect()
@@ -169,6 +183,8 @@ impl MemoryHub {
             status,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }])
     }
 
@@ -183,6 +199,8 @@ impl MemoryHub {
                 status,
                 priority: Priority::Empty,
                 days_closed: 0,
+                direct: false,
+                fact_track: false,
             }],
             None => Vec::new(),
         })
@@ -322,6 +340,25 @@ impl MemoryHub {
                     .expect("system clock после эпохи")
                     .as_millis() as u64;
                 task.set_closed_at(now_ms - seed.days_closed * 86_400_000);
+            }
+            // классовые флаги (#1933): сид ставит пару, которую инвариант
+            // записи (create/edit) не пропускает — вход B-сценария стенда.
+            // Оба носителя, как set_board_cells: строка и state.fields.
+            if seed.direct {
+                task.set_direct(true);
+                state
+                    .fields
+                    .entry(seed.number)
+                    .or_default()
+                    .set_direct(true);
+            }
+            if seed.fact_track {
+                task.set_fact_track(true);
+                state
+                    .fields
+                    .entry(seed.number)
+                    .or_default()
+                    .set_fact_track(true);
             }
             state.tasks.insert(seed.number, task);
             if let Some(board) = &seed.board {
@@ -562,6 +599,10 @@ impl TaskBoardRepo for MemoryHub {
             }
             if let Some(f) = fact_track {
                 task.set_fact_track(f);
+                // carrier-истина и для флага (#1933): так же, как у direct —
+                // без записи в state.fields обогащение сбрасывало бы флаг
+                // на каждом чтении доски
+                state.fields.entry(number).or_default().set_fact_track(f);
             }
             if let Some(c) = complexity {
                 let parsed = uwuwu_usecase::parse_complexity(c);
@@ -1221,6 +1262,8 @@ mod tests {
             status: Status::ReviewResult,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }]);
         let url = uwuwu_domain::PrUrl::parse("https://github.com/a/c/pull/31").unwrap();
         // без ветки — инвариант open_pr: PR без ветки не существует
@@ -1250,6 +1293,8 @@ mod tests {
             status: Status::ReviewResult,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }]);
         // сид стенда ленивый (ensure_seed на чтениях) — прогрев до close
         assert!(
@@ -1310,6 +1355,8 @@ mod tests {
             status: Status::Analys,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }]);
         let own = hub
             .row_status("Задачи uwuwu", 11)
@@ -1343,6 +1390,8 @@ mod tests {
             status: Status::Analys,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }]);
         assert!(
             hub.row_exists("Задачи uwuwu", 11)

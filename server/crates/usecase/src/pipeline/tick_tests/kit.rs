@@ -185,6 +185,10 @@ impl TaskBoardRepo for FakeBoard {
                 // сложность (#1689): REST-носитель каноничен, как и у direct —
                 // без неё apply_fields сбрасывал бы сдвиг на каждом тике
                 f.set_complexity(t.complexity());
+
+                // fact_track (#1933): тот же канонический путь, что у direct —
+                // фейк без переноса сбрасывал бы флаг пары на каждом тике
+                f.set_fact_track(t.fact_track());
                 f
             })
             .unwrap_or_default())
@@ -797,6 +801,9 @@ pub(super) struct MemStateInner {
     /// потерянные доставки: (number, статус раунда) — счёт по журналу (#1288)
     pub(super) lost: Vec<(u64, Status)>,
 
+    /// объяснение классовой пары доставлено (#1933): number-журнал
+    pub(super) class_explained: Vec<u64>,
+
     /// mark_spawn-журнал: (number, slot, ms) — кулдаун-сценарии (#1163)
     pub(super) spawn_ms: Vec<(u64, Slot, u64)>,
 
@@ -999,6 +1006,16 @@ impl TickStateStore for MemState {
     }
     fn clear_lost_session(&self, _b: &str, n: u64) {
         self.0.lock().unwrap().lost.retain(|(num, _)| *num != n);
+    }
+    fn class_conflict_explained(&self, _b: &str, n: u64) -> bool {
+        self.0.lock().unwrap().class_explained.contains(&n)
+    }
+    fn set_class_conflict_explained(&self, _b: &str, n: u64, explained: bool) {
+        let mut g = self.0.lock().unwrap();
+        g.class_explained.retain(|num| *num != n);
+        if explained {
+            g.class_explained.push(n);
+        }
     }
     fn analys_review_loop(&self, _b: &str, n: u64) -> Option<(Status, u32)> {
         self.0
