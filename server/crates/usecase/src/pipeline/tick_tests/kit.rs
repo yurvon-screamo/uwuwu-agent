@@ -770,10 +770,9 @@ impl Clock for FixedClock {
 
 #[derive(Default)]
 pub(super) struct MemStateInner {
+    /// Журнал парных курсоров для сцен, читающих хвост напрямую;
+    /// боевой стор его не хранит — чтение идёт только через seen.
     pub(super) comments: Vec<String>,
-    /// Легаси-курсор: пишется только прямым set_last_comment_id; слоты
-    /// без парной записи падают на него (#2016).
-    pub(super) legacy_comments: Vec<String>,
     /// (number, слот, сессия, id) — seen-курсор держателя (#2016).
     pub(super) seen: Vec<(u64, Slot, String, String)>,
     /// (number, ms входа в статус) — начало раунда сталла (#2016).
@@ -848,30 +847,21 @@ impl TickStateStore for MemState {
         self.0.lock().unwrap().comments.last().cloned()
     }
     fn set_last_comment_id(&self, _b: &str, _n: u64, id: &str) {
-        let mut g = self.0.lock().unwrap();
-        g.comments.push(id.into());
-        g.legacy_comments.push(id.into());
+        self.0.lock().unwrap().comments.push(id.into());
     }
     fn last_comment_id_for(&self, _b: &str, n: u64, slot: Slot, session: &str) -> Option<String> {
+        // Как и в JsonStateStore: только парная запись. Row-wide курсор
+        // не подменяет держателя — сцены обязаны задавать слот и сессию.
         let g = self.0.lock().unwrap();
-        if let Some((_, _, _, id)) = g
-            .seen
-            .iter()
-            .rev()
-            .find(|(num, s, se, _)| *num == n && *s == slot && se == session)
-        {
-            return Some(id.clone());
-        }
-        // Курсор слота есть, но у другой сессии — новый держатель
-        // получает хвост заново, а не наследует прочитанное предшественником.
         if g.seen.iter().any(|(num, s, _, _)| *num == n && *s == slot) {
-            return None;
+            return g
+                .seen
+                .iter()
+                .rev()
+                .find(|(num, s, se, _)| *num == n && *s == slot && se == session)
+                .map(|(_, _, _, id)| id.clone());
         }
-        // Сцены без явного legacy-курсора пишут в comments напрямую.
-        g.legacy_comments
-            .last()
-            .or_else(|| g.comments.last())
-            .cloned()
+        None
     }
     fn set_last_comment_id_for(&self, _b: &str, n: u64, slot: Slot, session: &str, id: &str) {
         let mut g = self.0.lock().unwrap();

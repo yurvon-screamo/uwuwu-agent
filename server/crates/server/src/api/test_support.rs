@@ -558,6 +558,10 @@ impl TickStateStore for StubState {
     fn last_comment_id(&self, _: &str, _: u64) -> Option<String> {
         None
     }
+    fn last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str) -> Option<String> {
+        None
+    }
+    fn set_last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str, _: &str) {}
     fn last_seen_status(&self, _: &str, _: u64) -> Option<Status> {
         None
     }

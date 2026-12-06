@@ -56,7 +56,7 @@ async fn own_comment_of_holding_session_is_not_delivered_and_baseline_stays() {
     state.mark_own_comment("own-echo", 10);
 
     // геометрия прод-эха: seen-бейзлайн стоит, хвост = свой коммент
-    state.set_last_comment_id("Задачи uwuwu", 61, "old-seen");
+    state.set_last_comment_id_for("Задачи uwuwu", 61, Slot::Dev, "ses_dev_61", "old-seen");
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![
@@ -124,7 +124,7 @@ async fn mixed_tail_delivers_foreign_comments_only() {
     // seen двигается на фактический последний (здесь — чужой).
     let state = Arc::new(MemState(Mutex::default()));
     state.mark_own_comment("own-echo", 10);
-    state.set_last_comment_id("Задачи uwuwu", 61, "old-seen");
+    state.set_last_comment_id_for("Задачи uwuwu", 61, Slot::Dev, "ses_dev_61", "old-seen");
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![
@@ -815,7 +815,7 @@ async fn multi_comment_tail_delivered_together() {
 
     // seen = агентский коммент "A": после него накопились два непрочитанных
     let state = Arc::new(MemState(Mutex::default()));
-    state.0.lock().unwrap().comments.push("A".into());
+    state.set_last_comment_id_for("B", 61, Slot::Dev, "ses_dev_61", "A");
     let board = Arc::new(FakeBoard {
         rows: std::sync::Mutex::new(vec![t]),
         log: Mutex::default(),

@@ -113,6 +113,102 @@ async fn soft_ping_skips_round_opened_by_status_change() {
     );
 }
 
+/// #2016 (ревью Common): истинная ветка гейта — ход держателя после входа
+/// в статус — обязана проходить мягкий пинг в штатном режиме.
+#[tokio::test]
+async fn soft_ping_fires_after_holder_turn_in_the_round() {
+    struct BigClock;
+    impl Clock for BigClock {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            100_000_000
+        }
+    }
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_status_entry("B", 443, 100_000_000 - 25 * 60_000);
+    let mut t = task(443, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_after_turn").unwrap(),
+    );
+    t.apply_fields(f);
+    let sessions = FakeSessions {
+        activity_ms: Some(100_000_000 - 16 * 60_000),
+        idle_reply: true,
+        ..FakeSessions::new()
+    };
+    let (u, _, sessions, _) =
+        fixture_usecase(vec![t], Vec::new(), state, Arc::new(BigClock), sessions);
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.soft_pings, 1, "ход в раунде был — пинг проходит");
+    let sent = sessions.prompts.lock().unwrap().join("\n");
+    assert!(
+        sent.contains("the turn has finished without the status transition"),
+        "обычная формулировка сохранена: {sent}"
+    );
+}
+
+/// #2016 (ревью High): окно ожидания ограничено — сторож не выключается
+/// бессрочно. После окна пинг уходит с честной формулировкой и запускает
+/// счётчик раунда, ведущий к эскалации.
+#[tokio::test]
+async fn soft_ping_resumes_after_entry_window_with_honest_reason() {
+    struct BigClock;
+    impl Clock for BigClock {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            100_000_000
+        }
+    }
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_status_entry("B", 444, 100_000_000 - 20 * 60_000);
+    let mut t = task(444, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_no_turn_long").unwrap(),
+    );
+    t.apply_fields(f);
+    let sessions = FakeSessions {
+        activity_ms: Some(100_000_000 - 25 * 60_000),
+        idle_reply: true,
+        ..FakeSessions::new()
+    };
+    let (u, _, sessions, _) = fixture_usecase(
+        vec![t],
+        Vec::new(),
+        state.clone(),
+        Arc::new(BigClock),
+        sessions,
+    );
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.soft_pings, 1, "сторож работает и без хода держателя");
+    let sent = sessions.prompts.lock().unwrap().join("\n");
+    assert!(
+        sent.contains("read the task feed before the transition"),
+        "пинг не обвиняет держателя в отсутствовавшем ходе: {sent}"
+    );
+    assert!(
+        !state.0.lock().unwrap().stalls.is_empty(),
+        "счётчик раунда запущен — эскалация достижима"
+    );
+}
+
 #[tokio::test]
 async fn escalation_digest_names_last_review_session() {
     // #1311 (допокрытие тестировщика): дайджест эскалации несёт id последней

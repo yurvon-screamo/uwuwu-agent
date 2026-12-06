@@ -13,7 +13,13 @@ async fn verdict_in_review_window_is_not_consumed_and_wakes_next_holder() {
     // получил ложный мягкий сталл-пинг и откатил вердикт.
     let state = Arc::new(MemState(Mutex::default()));
     state.mark_own_comment("verdict", 10);
-    state.set_last_comment_id("Задачи uwuwu", 61, "old-seen");
+    state.set_last_comment_id_for(
+        "Задачи uwuwu",
+        61,
+        Slot::PlanReview,
+        "ses_rev_61",
+        "old-seen",
+    );
 
     // ревьюер заспавнен до вердикта (раунд открылся раньше поста);
     // seen-статус пре-сию — тик не считает строку входом в стадию
@@ -73,7 +79,13 @@ async fn verdict_delivered_to_author_still_reaches_next_holder() {
     // вердикта → own-срез не режет коммент, wakeup уходит автору
     let state = Arc::new(MemState(Mutex::default()));
     state.mark_own_comment("verdict", 10);
-    state.set_last_comment_id("Задачи uwuwu", 64, "old-seen");
+    state.set_last_comment_id_for(
+        "Задачи uwuwu",
+        64,
+        Slot::ResultReview,
+        "ses_rev_64",
+        "old-seen",
+    );
     state.set_last_seen_status("Задачи uwuwu", 64, Status::ReviewResult);
     let mut reviewer = task(64, Status::ReviewResult);
     let mut f = TaskFields::default();
@@ -143,7 +155,7 @@ async fn verdict_wakes_marked_holder_born_before_it() {
     ] {
         let state = Arc::new(MemState(Mutex::default()));
         state.mark_own_comment("verdict", 10);
-        state.set_last_comment_id("Задачи uwuwu", number, "old-seen");
+        state.set_last_comment_id_for("Задачи uwuwu", number, slot, &session, "old-seen");
         state.mark_spawn("Задачи uwuwu", number, slot, 1000);
         let mut holder = task(number, status);
         let mut f = TaskFields::default();

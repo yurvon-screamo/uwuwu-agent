@@ -57,6 +57,8 @@ struct RowState {
 struct SeenEntry {
     session: String,
     id: String,
+    /// Момент записи курсора — основа возрастного GC реестра.
+    at_ms: u64,
 }
 
 /// Состояние бота (секция `bots`): вечная сессия + offset апдейтов ТГ.
@@ -375,19 +377,27 @@ impl JsonStateStore {
                     guard.review_verdicts.remove(&k);
                 }
             }
+            // Возрастной GC реестров постов и курсоров: неделя — горизонт
+            // журнала комментов задачи.
+            let week_ago = self.clock.now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
+            guard.seen.retain(|_, entry| entry.at_ms >= week_ago);
             if guard.seen.len() > 5000 {
-                let keys: Vec<String> = guard.seen.keys().cloned().collect();
-                let cut = guard.seen.len() - 5000;
-                for k in keys.into_iter().take(cut) {
-                    guard.seen.remove(&k);
+                // Вытесняем самые старые записи, а не первые по ключу:
+                // иначе живая строка теряет курсор по алфавиту ключа.
+                let mut oldest: Vec<(String, u64)> = guard
+                    .seen
+                    .iter()
+                    .map(|(key, entry)| (key.clone(), entry.at_ms))
+                    .collect();
+                oldest.sort_by_key(|(_, at)| *at);
+                for (key, _) in oldest.into_iter().take(guard.seen.len() - 5000) {
+                    guard.seen.remove(&key);
                 }
             }
             // legacy-ключи триажа (эпоха до #1135) — вечный мёртвый груз
             guard.spawns.retain(|k, _| !k.ends_with(":triage"));
-            // Реестр серверных постов (#1204): записи старше недели мертвы
-            // (журнал комментов задачи держит последнюю сотню) — возрастной
-            // GC; кап — страховка от аномального роста.
-            let week_ago = self.clock.now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
+            // Реестр серверных постов (#1204): кап — страховка от
+            // аномального роста после возрастного GC.
             guard.own_comments.retain(|_, posted| *posted >= week_ago);
             if guard.own_comments.len() > 5000 {
                 let keys: Vec<String> = guard.own_comments.keys().cloned().collect();
@@ -584,11 +594,11 @@ impl TickStateStore for JsonStateStore {
             // Курсор другого держателя не действует на этого: вердикт,
             // сдвинувший seen автора, остаётся в хвосте следующей стадии.
             Some(entry) => (entry.session == session).then(|| entry.id.clone()),
-            // Легаси-state и слоты без доставки — прежняя семантика.
-            None => guard
-                .rows
-                .get(&Self::key(board, number))
-                .and_then(|r| r.last_comment_id.clone()),
+            // Row-wide курсор из старого state НЕ читаем: он мог указывать
+            // на вердикт, адресованный следующему держателю. Пустой хвост
+            // тогда не самоизлечивался. Цена — один повтор последнего
+            // коммента на выкате, доставка at-least-once.
+            None => None,
         }
     }
 
@@ -606,11 +616,11 @@ impl TickStateStore for JsonStateStore {
             SeenEntry {
                 session: session.to_string(),
                 id: id.to_string(),
+                at_ms: self.clock.now_ms(),
             },
         );
         // Legacy-поле НЕ трогаем: иначе слот без своей записи унаследует
-        // курсор автора и хвост вердикта снова пропадёт. Оно читается
-        // только как запас для state, записанного до парного курсора.
+        // курсор автора и хвост вердикта снова пропадёт.
     }
 
     fn mark_status_entry(&self, board: &str, number: u64, at_ms: u64) {
@@ -1592,6 +1602,14 @@ mod tests {
         let path = dir.join("state.json");
         {
             let s = store(path.clone());
+            // Легаси-курсор из state до выката: дев-слот не должен его
+            // унаследовать — иначе вердикт снова пропадёт при пустом хвосте.
+            s.set_last_comment_id("Задачи uwuwu", 7, "verdict");
+            assert!(
+                s.last_comment_id_for("Задачи uwuwu", 7, Slot::Dev, "ses_dev")
+                    .is_none(),
+                "row-wide курсор не serve-курсор для нового слота"
+            );
             s.set_last_comment_id_for("Задачи uwuwu", 7, Slot::ResultReview, "ses_rev", "verdict");
             s.mark_status_entry("Задачи uwuwu", 7, 1500);
             TickStateStore::save(&s).unwrap();
@@ -1623,10 +1641,10 @@ mod tests {
             Some(1500),
             "вход в статус — факт носителя"
         );
-        let raw = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            !raw.contains("last_comment_id"),
-            "row-wide курсор не пишется парной записью — иначе хвост снова потерян"
+        assert_eq!(
+            s.last_comment_id("Задачи uwuwu", 7).as_deref(),
+            Some("verdict"),
+            "парная запись не перетирает легаси-курсор, но и не читает его"
         );
         std::fs::remove_dir_all(&dir).ok();
     }
