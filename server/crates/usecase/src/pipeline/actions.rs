@@ -1151,10 +1151,11 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
     // Заявка дев-слота — только дев-семейству: ревью- и тест-сессии
     // приписывает фабрика, и пример из шаблона не должен звать их туда.
     let claim_hint = match slot {
-        Slot::Design | Slot::Dev => {
-            "\n- claim the dev slot: tools.uwuwu.task_claim({session: your ses_…})"
-        }
-        _ => "",
+        Slot::Design | Slot::Dev => format!(
+            "\n- claim the dev slot: tools.uwuwu.task_claim({{number: {number}, session: your ses_…}})",
+            number = task.number()
+        ),
+        _ => String::new(),
     };
     let finish = match slot {
         Slot::Design => "plan into the body → set the status to «Plan review»",
@@ -1194,9 +1195,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
          - owner persona (read first): tools.uwuwu.person_show()\n\
          - project canon docs: tools.uwuwu.docs_read({{slug: \"Projects/{project}/README\"}}),\n\
            Design Spec (Projects/{project}/Design Spec; if absent — a normal skip), Deployment\n\
-         - run the task: tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}})\n\
-           / tools.uwuwu.task_comment({{number: {number}, text: …}}) — the status call always names\n\
-           the board project; comment and claim are number-addressed{claim_hint}\n\
+         - run the task: tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}}) / tools.uwuwu.task_comment({{number: {number}, text: …}}) — the status call always names the board project; comment and claim are number-addressed{claim_hint}\n\
          \n\
          Work per the AGENTS.md canon; reports and questions go in comments (tools.uwuwu.task_comment).",
         number = task.number(),

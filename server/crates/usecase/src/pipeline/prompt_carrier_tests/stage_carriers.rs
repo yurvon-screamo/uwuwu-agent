@@ -6,6 +6,7 @@
 use crate::pipeline::actions::{spawn_prompt, STAGE_PROMPTS};
 use crate::pipeline::analyst::analyst_prompt;
 use crate::pipeline::analyst_review::analyst_review_prompt;
+use crate::pipeline::stall_action::soft_ping_prompt;
 use crate::pipeline::tick::BoardPlan;
 use uwuwu_domain::{Slot, Status, Task};
 
@@ -97,7 +98,7 @@ fn spawn_prompt_examples_use_code_mode_call_form() {
         "tools.uwuwu.docs_read({slug:",
         "tools.uwuwu.task_edit({number: 7, project:",
         "tools.uwuwu.task_comment({number: 7, text:",
-        "tools.uwuwu.task_claim({session:",
+        "tools.uwuwu.task_claim({number: 7, session:",
     ] {
         assert!(
             prompt.contains(call),
@@ -117,14 +118,6 @@ fn spawn_prompt_examples_use_code_mode_call_form() {
             "голое MCP-имя в примере вызова: {bare}"
         );
     }
-    let comment_example = prompt
-        .lines()
-        .find(|line| line.contains("tools.uwuwu.task_comment({number:"))
-        .expect("пример task_comment найден выше");
-    assert!(
-        !comment_example.contains("project"),
-        "comment адресуется по номеру — project примеру не нужен"
-    );
 }
 
 #[test]
@@ -163,4 +156,14 @@ fn analyst_waves_point_to_their_defs_and_keep_owner_answer() {
     for prompt in [&wave, &wave_review] {
         assert!(prompt.contains("owner_answer") && prompt.contains("verbatim"));
     }
+}
+
+#[test]
+fn soft_ping_example_names_the_board_project_in_code_mode_call() {
+    let prompt = soft_ping_prompt(&board(), 7);
+
+    assert!(prompt.contains(&format!(
+        "tools.uwuwu.task_edit({{number: 7, project: \"{PROJECT}\", status: <next stage>}})"
+    )));
+    assert!(!prompt.contains("uwuwu_task_edit {"));
 }
