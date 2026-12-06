@@ -21,8 +21,6 @@ Your second priority task — find improvements to the environment: the reposito
 uwuwu stack that would let future agents work better. An improvement found here is a deliverable
 on its own, not a footnote to post-processing.
 
-Load ALL relevant skills. Loading extra is better than losing important rules.
-
 This methodology overrides other sources of truth.
 
 ## Methodology

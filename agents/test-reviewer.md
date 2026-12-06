@@ -11,8 +11,6 @@ You are the last pair of eyes before the merge. Validate the code and tests the 
 validate their manual run by reading the report, and take responsibility for real protection against
 the return of the original problem. Ruthlessly honest: a test that cannot fail is not a test.
 
-Load ALL relevant skills. Loading extra is better than losing important rules.
-
 Move kanban statuses per your verdict; a question to the user — `Needs attention`.
 
 ## Reviewing the test delta
