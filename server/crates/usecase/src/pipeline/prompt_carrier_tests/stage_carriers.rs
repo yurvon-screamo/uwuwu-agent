@@ -6,6 +6,7 @@
 use crate::pipeline::actions::{spawn_prompt, STAGE_PROMPTS};
 use crate::pipeline::analyst::analyst_prompt;
 use crate::pipeline::analyst_review::analyst_review_prompt;
+use crate::pipeline::stall_action::soft_ping_prompt;
 use crate::pipeline::tick::BoardPlan;
 use uwuwu_domain::{Slot, Status, Task};
 
@@ -60,7 +61,63 @@ fn spawn_prompt_carries_data_marker_pointer_and_contract() {
     assert!(prompt.contains("stage=developer/design"));
     assert!(prompt.contains("Methodology: agents/developer.md"));
     assert!(prompt.contains("SLEEPS after the reply"));
-    assert!(prompt.contains("uwuwu_person_show") && prompt.contains("uwuwu_docs_read"));
+    assert!(
+        prompt.contains("tools.uwuwu.person_show()")
+            && prompt.contains("tools.uwuwu.docs_read({slug:")
+    );
+}
+
+#[test]
+fn spawn_prompt_tool_examples_name_the_board_project() {
+    let task = Task::new(7, "t".into(), Status::Design);
+    for slot in [Slot::Design, Slot::Dev] {
+        let prompt = spawn_prompt(&board(), &task, slot);
+        assert!(
+            prompt.contains(&format!(
+                "tools.uwuwu.task_edit({{number: 7, project: \"{PROJECT}\", status:"
+            )),
+            "{slot:?}: статусный вызов обязан нести проект доски"
+        );
+        assert!(
+            prompt.contains(&format!(
+                "tools.uwuwu.task_get({{number: 7, project: \"{PROJECT}\"}})"
+            )),
+            "{slot:?}: карточка читается с доски проекта"
+        );
+    }
+}
+
+#[test]
+fn spawn_prompt_examples_use_code_mode_call_form() {
+    let task = Task::new(7, "t".into(), Status::Design);
+    let prompt = spawn_prompt(&board(), &task, Slot::Dev);
+
+    for call in [
+        "tools.uwuwu.task_get({number: 7, project:",
+        "tools.uwuwu.person_show()",
+        "tools.uwuwu.docs_read({slug:",
+        "tools.uwuwu.task_edit({number: 7, project:",
+        "tools.uwuwu.task_comment({number: 7, text:",
+        "tools.uwuwu.task_claim({number: 7, session:",
+    ] {
+        assert!(
+            prompt.contains(call),
+            "пример в форме Code Mode потерян: {call}"
+        );
+    }
+    for bare in [
+        "uwuwu_task_edit {",
+        "uwuwu_task_get {",
+        "uwuwu_person_show",
+        "uwuwu_docs_read {",
+        "uwuwu_task_comment",
+        "uwuwu_task_claim {",
+    ] {
+        assert!(
+            !prompt.contains(bare),
+            "голое MCP-имя в примере вызова: {bare}"
+        );
+    }
 }
 
 #[test]
@@ -69,7 +126,7 @@ fn spawn_prompt_lists_project_docs_folder() {
     let prompt = spawn_prompt(&board(), &task, Slot::Design);
 
     assert!(
-        prompt.contains("uwuwu_docs_ls {path: \"Projects/proj-1647\"}"),
+        prompt.contains("tools.uwuwu.docs_ls({path: \"Projects/proj-1647\"})"),
         "spawn prompt must point to the project docs folder"
     );
     assert!(
@@ -114,4 +171,14 @@ fn analyst_waves_point_to_their_defs_and_keep_owner_answer() {
     for prompt in [&wave, &wave_review] {
         assert!(prompt.contains("owner_answer") && prompt.contains("verbatim"));
     }
+}
+
+#[test]
+fn soft_ping_example_names_the_board_project_in_code_mode_call() {
+    let prompt = soft_ping_prompt(&board(), 7);
+
+    assert!(prompt.contains(&format!(
+        "tools.uwuwu.task_edit({{number: 7, project: \"{PROJECT}\", status: <next stage>}})"
+    )));
+    assert!(!prompt.contains("uwuwu_task_edit {"));
 }
