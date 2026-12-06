@@ -71,6 +71,28 @@ async fn live_spawns_and_claims_session() {
         .any(|l| l.starts_with("session#1")));
 }
 
+#[tokio::test]
+async fn spawn_work_session_starts_in_repo_worktree() {
+    // Arrange
+    let (u, _board, sessions, _) = usecase(vec![task(1, Status::InProgress)], PrState::Missing);
+
+    // Act
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    // Assert
+    assert_eq!(out.spawns_done, 1);
+    let specs = sessions.specs.lock().unwrap();
+    assert_eq!(specs.len(), 2, "bootstrap + work");
+    assert_eq!(
+        specs[0].directory, "/tmp/checkout",
+        "bootstrap stays in the master checkout"
+    );
+    assert_eq!(
+        specs[1].directory, "/tmp/env/1/repo",
+        "work session starts in the task worktree"
+    );
+}
+
 /// Пин агента слота в спавн-конверте (#1300): дев-сессия рождается с
 /// явным `agent=developer` и моделью из developer-ключа карты моделей
 /// (ключ "default" остаётся bootstrap-сессиям) — опора на ambient-дефолт

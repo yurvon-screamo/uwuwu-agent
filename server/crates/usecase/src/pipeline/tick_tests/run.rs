@@ -378,10 +378,12 @@ async fn enrichment_failure_skips_row() {
 
 #[test]
 fn env_repo_dir_formula_is_pinned() {
-    // ревью Low: формула env-директории одна — спавн и гард строят путь
-    // одной функцией; формат пинится тестом (расхождение = тихая слепота)
-    assert_eq!(board_plan().env_repo_dir(50), "/tmp/env/50");
-    assert_eq!(board_plan().env_repo_dir(1), "/tmp/env/1");
+    // Both path forms come from one place: the guard takes the env root,
+    // the work session starts in the repo worktree.
+    assert_eq!(board_plan().env_dir(50), "/tmp/env/50");
+    assert_eq!(board_plan().env_repo_dir(50), "/tmp/env/50/repo");
+    assert_eq!(board_plan().env_dir(1), "/tmp/env/1");
+    assert_eq!(board_plan().env_repo_dir(1), "/tmp/env/1/repo");
 }
 
 /// Транспортный отказ executor'а — факт тика поимённо (#1312): громкость
