@@ -788,8 +788,16 @@ async fn unreadable_reviewer_probe_does_not_compact_dev() {
         .statuses
         .push((90, Status::NeedsAttention));
     state.set_review_verdict("B", 90, Some(uwuwu_domain::ReviewVerdict::Approve));
-    let mut task = pause_task(90, "ses_dev", Slot::ResultReview, "ses_result");
+    let mut task = boundary_task(90, "ses_dev");
     let mut fields = TaskFields::default();
+    fields.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev").unwrap(),
+    );
+    fields.set_session(
+        Slot::ResultReview,
+        uwuwu_domain::SessionRef::parse("ses_result").unwrap(),
+    );
     fields.set_session(
         Slot::PlanReview,
         uwuwu_domain::SessionRef::parse("ses_plan").unwrap(),
