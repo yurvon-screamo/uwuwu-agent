@@ -21,6 +21,7 @@ use uwuwu_domain::{
 };
 
 mod automerge;
+mod class_pair;
 mod compaction;
 mod cup;
 mod degraded;

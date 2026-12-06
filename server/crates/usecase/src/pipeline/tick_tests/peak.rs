@@ -165,6 +165,7 @@ async fn analyst_compact_defers_in_peak_window_1661() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         }),
         boards: vec![analyst_board()],
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
