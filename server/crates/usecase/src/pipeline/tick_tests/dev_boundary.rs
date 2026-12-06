@@ -1,0 +1,288 @@
+//! Компакт дева на границе плана (#1993): доставка вердикта в ту же
+//! сессию, геометрия саммари, ретраи и границы.
+
+use super::*;
+use crate::ports::PrState;
+use crate::router::SessionRouter;
+use crate::spawn_models::SpawnModels;
+use std::sync::atomic::AtomicBool;
+
+fn boundary_usecase(
+    rows: Vec<Task>,
+    comments: Vec<CommentRef>,
+    sessions: FakeSessions,
+    state: Arc<MemState>,
+) -> (TickUseCase, Arc<FakeBoard>, Arc<FakeSessions>) {
+    let board = Arc::new(FakeBoard {
+        rows: rows.into(),
+        log: Mutex::default(),
+        comments,
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+    });
+    let sessions = Arc::new(sessions);
+    let prs = Arc::new(FakePrs {
+        state: PrState::Missing,
+        merges: Mutex::default(),
+        merge_fails: AtomicBool::new(false),
+        probes: Mutex::default(),
+        url: Mutex::default(),
+    });
+    let usecase = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
+        prs,
+        clock: Arc::new(FixedClock),
+        state,
+        models: Arc::new(SpawnModels::canonical()),
+        boot_ms: 0,
+        quota: None,
+    };
+    (usecase, board, sessions)
+}
+
+fn boundary_task(number: u64, session: &str) -> Task {
+    let mut task = task(number, Status::InProgress);
+    let mut fields = TaskFields::default();
+    fields.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse(session).unwrap(),
+    );
+    task.apply_fields(fields);
+    task
+}
+
+fn verdict_body(prompt: &str) -> bool {
+    prompt.contains("approve: план ок")
+}
+
+#[tokio::test]
+async fn boundary_compacts_and_delivers_verdict_to_same_session() {
+    // Ход саммари уводит активность вперёд вердикта (5000 > 3000): обычный
+    // wakeup отбросил бы коммент по own-срезу ADR-050.
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((70, Status::ReviewPlan));
+    state.set_last_comment_id("B", 70, "old");
+    let comments = vec![
+        CommentRef {
+            id: "old".into(),
+            created_ms: 1000,
+            body: "старое".into(),
+        },
+        CommentRef {
+            id: "verdict".into(),
+            created_ms: 3000,
+            body: "approve: план ок".into(),
+        },
+    ];
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(70, "ses_boundary")],
+        comments,
+        sessions,
+        state.clone(),
+    );
+
+    let outcome = usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(
+        sessions.compacted.lock().unwrap().as_slice(),
+        ["ses_boundary"],
+        "ровно одна компакция сессии дева"
+    );
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1, "один промпт в ту же сессию: {prompts:?}");
+    assert!(
+        prompts[0].starts_with("ses_boundary|"),
+        "промпт адресован компактнутой сессии"
+    );
+    assert!(
+        prompts[0].contains("stage=developer/dev"),
+        "штатный спавн-промпт дева — фаза реализации, не design"
+    );
+    assert!(
+        verdict_body(&prompts[0]),
+        "текст вердикта доставлен с промптом: {prompts:?}"
+    );
+    assert_eq!(outcome.spawns_done, 0, "новая сессия не спавнится");
+    assert_eq!(
+        state.dev_boundary("B", 70),
+        None,
+        "запись снята успешной доставкой"
+    );
+}
+
+#[tokio::test]
+async fn fasttrack_entry_does_not_compact_dev_session() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((71, Status::Design));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(71, "ses_fast")],
+        Vec::default(),
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "фасттрек без approve не компактит"
+    );
+    assert_eq!(state.dev_boundary("B", 71), None);
+}
+
+#[tokio::test]
+async fn prompt_failure_counts_step_and_keeps_admission() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((72, Status::InProgress));
+    state.set_dev_boundary("B", 72, Some((0, true)));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    sessions.prompt_fails = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(72, "ses_retry")],
+        Vec::default(),
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        state.dev_boundary("B", 72),
+        Some((1, true)),
+        "отказ промпта увеличивает счётчик, адмиссия сохранена"
+    );
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "после адмиссии компакция не повторяется"
+    );
+}
+
+#[tokio::test]
+async fn admitted_retry_delivers_verdict_without_second_compact() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((75, Status::InProgress));
+    state.set_dev_boundary("B", 75, Some((1, true)));
+    let comments = vec![CommentRef {
+        id: "verdict".into(),
+        created_ms: 3000,
+        body: "approve: план ок".into(),
+    }];
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(75, "ses_retry")],
+        comments,
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+    let prompts = sessions.prompts.lock().unwrap();
+    assert!(
+        prompts.iter().any(|p| verdict_body(p)),
+        "повторный промпт несёт текст вердикта: {prompts:?}"
+    );
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "вторая компакция не идёт"
+    );
+    assert_eq!(state.dev_boundary("B", 75), None);
+}
+
+#[tokio::test]
+async fn admission_give_up_posts_without_duplicating_verdict() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((73, Status::InProgress));
+    state.set_dev_boundary("B", 73, Some((2, false)));
+    let comments = vec![CommentRef {
+        id: "verdict".into(),
+        created_ms: 3000,
+        body: "approve: план ок".into(),
+    }];
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    sessions.compact_fails = true;
+    let (usecase, board, _) = boundary_usecase(
+        vec![boundary_task(73, "ses_giveup")],
+        comments,
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    let log = board.log.lock().unwrap();
+    let post = log
+        .iter()
+        .find(|line| line.starts_with("comment#73="))
+        .expect("запасной пост опубликован");
+    assert!(
+        post.contains("Implementation phase"),
+        "пост даёт свежий носитель: {post}"
+    );
+    assert!(
+        !verdict_body(post),
+        "до адмиссии обычный wakeup доставит вердикт сам — без дубля"
+    );
+    assert_eq!(state.dev_boundary("B", 73), None, "запись снята после поста");
+}
+
+#[tokio::test]
+async fn foreign_reentry_marker_does_not_compact_dev_session() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((74, Status::InProgress));
+    state.set_round_reentry_pending("B", 74);
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(74, "ses_foreign")],
+        Vec::default(),
+        sessions,
+        state,
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "чужой маркер тестера не компактит дева"
+    );
+}

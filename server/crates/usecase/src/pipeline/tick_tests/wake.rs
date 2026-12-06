@@ -1,6 +1,7 @@
 //! Будильники и доставка: коммент-хвосты, verdict-окна, self-эхо.
 
 use super::*;
+use std::sync::atomic::AtomicU64;
 
 /// Пин lifecycle-роутинга (#1248): будильник живой stage-сессии routed-проекта
 /// ходит в гейтвей проекта; дефолтный prompt не получил.
@@ -603,6 +604,7 @@ async fn undelivered_comment_is_not_marked_seen() {
             prompts: Mutex::default(),
             spawned: Mutex::default(),
             activity_ms: Some(5000),
+            compacted_activity_ms: AtomicU64::new(0),
             dead_sessions: Mutex::default(),
             list_fails: false,
             idle_reply: false,
@@ -695,6 +697,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         prompts: Mutex::default(),
         spawned: Mutex::default(),
         activity_ms: Some(1000),
+        compacted_activity_ms: AtomicU64::new(0),
         dead_sessions: Mutex::default(),
         list_fails: false,
         idle_reply: false,
@@ -798,6 +801,7 @@ async fn multi_comment_tail_delivered_together() {
         prompts: Mutex::default(),
         spawned: Mutex::default(),
         activity_ms: Some(900),
+        compacted_activity_ms: AtomicU64::new(0),
         dead_sessions: Mutex::default(),
         list_fails: false,
         idle_reply: false,

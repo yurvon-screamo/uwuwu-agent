@@ -7,7 +7,7 @@ use crate::ports::{
 };
 use crate::router::SessionRouter;
 use async_trait::async_trait;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{BranchName, PrUrl, Slot, Status, Task, TaskFields, UtcMinute};
 
@@ -83,6 +83,7 @@ pub(super) fn wake_usecase(
         prompts: Mutex::default(),
         spawned: Mutex::default(),
         activity_ms,
+        compacted_activity_ms: AtomicU64::new(0),
         dead_sessions: Mutex::default(),
         list_fails: false,
         idle_reply,
