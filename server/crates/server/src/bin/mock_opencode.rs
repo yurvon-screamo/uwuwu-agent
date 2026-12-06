@@ -96,6 +96,9 @@ struct MockSession {
     /// running-компакции — свежайшее сообщение хвоста (сталл-гейт
     /// компакции видит маркер). None — компакции нет.
     compaction_ms: Option<u64>,
+    /// Завершённая компакция (#1993): сообщение type compaction в хвосте
+    /// уводит активность сессии вперёд вердикта (геометрия саммари).
+    compacted_ms: Option<u64>,
 }
 
 #[derive(Default)]
@@ -798,6 +801,7 @@ async fn create_session(
         turn_ms: None,
         shell_messages: Vec::new(),
         compaction_ms: None,
+        compacted_ms: None,
     };
     tracing::info!(event = "mock.session_created", id = %id,
         agent = %session.agent, title = %session.title, "POST /session");
@@ -953,6 +957,7 @@ async fn compact_session(store: Arc<Store>, id: String) -> Resp {
     match sessions.get_mut(&id) {
         Some(s) => {
             s.updated_ms = now_ms();
+            s.compacted_ms = Some(s.updated_ms);
             store.compacts.lock().expect("compacts").push(id.clone());
             tracing::info!(event = "mock.session_compacted", %id, "POST /session/{id}/compact");
             (StatusCode::OK, Json(json!({})))
@@ -1474,6 +1479,21 @@ async fn message_tail(store: Arc<Store>, id: String) -> Resp {
                     })
                 })
                 .collect();
+            // Завершённая компакция (#1993): ход саммари пишет сообщение
+            // в хвост и уводит активность вперёд вердикта — wakeup-срез
+            // считает старый вердикт своим. Порядок desc: свежее первым.
+            if let Some(created_ms) = s.compacted_ms {
+                tail.insert(
+                    0,
+                    json!({
+                        "id": "msg_compacted",
+                        "type": "compaction",
+                        "status": "completed",
+                        "reason": "manual",
+                        "time": { "created": created_ms, "completed": created_ms },
+                    }),
+                );
+            }
             // Незавершённая компакция (#1857): свежайшее сообщение хвоста
             // (desc — первым) — running-компакция; форма — живая схема
             // исполнителя 2.4.3 (Session.Message.Compaction.Running)
