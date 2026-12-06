@@ -12,6 +12,7 @@
 //!   контракт спавна, волны аналитика.
 
 mod def_pins;
+mod def_pins_dedup;
 mod gate_pins;
 mod stage_carriers;
 

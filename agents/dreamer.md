@@ -162,7 +162,13 @@ Extract transferable knowledge: what worked/did not, gotchas, patterns,
 tooling findings. Before creating — a **mandatory dedup**: a server
 `uwuwu_search "<тема>"` (a fresh index). Full-text search
 **does not search substrings** — verify an exact repeat of a formulation by reading the found
-docs (`uwuwu_docs_read`), not by trusting a snippet. A close article exists —
+docs (`uwuwu_docs_read`), not by trusting a snippet. In Code Mode, read only the `^## ` and `^### `
+headings. If a heading contains the planned title (ignore case and punctuation), read those sections
+alone. Otherwise read the last 8000 characters of the last section and mark the cut. Return these
+slices, not the whole doc. Read the whole article only to create a new article.
+Write a new article per mechanism; keep observations as dated sections.
+Write each observation date with its zone: UTC for dumps, logs and `opencode.db`;
+JST only with the `JST` mark. A close article exists —
 extend it (a live read + `uwuwu_docs_write` pointwise — rich docs append only); none — create one
 in a suitable Experience subfolder (see the subfolder composition via
 `uwuwu_docs_ls`; do not create a new topic folder
