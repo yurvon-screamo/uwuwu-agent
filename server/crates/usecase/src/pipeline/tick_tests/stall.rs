@@ -64,6 +64,55 @@ async fn soft_ping_prompt_routes_to_project_executor() {
     );
 }
 
+/// #2016: мягкий пинг не судит ход, которого не было. Раунд открылся
+/// сменой статуса ревьюером; дев-сессия молчит с прошлого раунда, ей
+/// ничего не доставляли — «turn finished without transition» было бы ложью.
+#[tokio::test]
+async fn soft_ping_skips_round_opened_by_status_change() {
+    struct BigClock;
+    impl Clock for BigClock {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            100_000_000
+        }
+    }
+    let state = Arc::new(MemState(Mutex::default()));
+    // пре-сию: тик зафиксирует вход в In Progress в этом раунде
+    state.set_last_seen_status("B", 442, Status::ReviewResult);
+    let mut t = task(442, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_new_round").unwrap(),
+    );
+    t.apply_fields(f);
+    let sessions = FakeSessions {
+        activity_ms: Some(100_000_000 - 16 * 60_000),
+        idle_reply: true,
+        ..FakeSessions::new()
+    };
+    let (u, _, sessions, _) =
+        fixture_usecase(vec![t], Vec::new(), state, Arc::new(BigClock), sessions);
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.soft_pings, 0, "раунд без хода держателя не пингуется");
+    assert!(
+        !sessions
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.contains("Soft ping")),
+        "мягкий пинг не ушёл в сессию"
+    );
+}
+
 #[tokio::test]
 async fn escalation_digest_names_last_review_session() {
     // #1311 (допокрытие тестировщика): дайджест эскалации несёт id последней

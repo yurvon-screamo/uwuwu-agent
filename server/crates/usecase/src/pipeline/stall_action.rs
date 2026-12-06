@@ -121,6 +121,32 @@ impl TickUseCase {
         cup: CupGate,
     ) -> UsecaseResult<StallAct> {
         if soft {
+            // #2016: раунд мог открыться сменой статуса другой стадией, а не
+            // ходом держателя — активность старше входа в статус означает,
+            // что держателю в нём ещё ничего не доставлялось. «Ход завершён
+            // без перевода» в такой момент неправда и подталкивает к слепому
+            // повтору статуса вместо чтения ленты. Классический пинг и
+            // эскалация не задеваются: строка без коммента не висит вечно.
+            let holder_turn = match (
+                self.state.status_entry_ms(&board.board, task.number()),
+                self.sessions
+                    .project(&board.project)
+                    .last_activity_ms(session)
+                    .await,
+            ) {
+                (Some(entered), Ok(Some(active))) => active >= entered,
+                // нет метки входа или пробы активности — прежняя семантика
+                _ => true,
+            };
+            if !holder_turn {
+                tracing::info!(
+                    event = "stall.soft_ping_held_no_turn",
+                    number = task.number(),
+                    slot = naming::slot_key(slot),
+                    "Мягкий пинг отложен: в раунде держателю ещё не было доставки"
+                );
+                return Ok(StallAct::None);
+            }
             if cup.full() {
                 tracing::info!(
                     event = "stall.soft_ping_held_cup",

@@ -771,6 +771,13 @@ impl Clock for FixedClock {
 #[derive(Default)]
 pub(super) struct MemStateInner {
     pub(super) comments: Vec<String>,
+    /// Легаси-курсор: пишется только прямым set_last_comment_id; слоты
+    /// без парной записи падают на него (#2016).
+    pub(super) legacy_comments: Vec<String>,
+    /// (number, слот, сессия, id) — seen-курсор держателя (#2016).
+    pub(super) seen: Vec<(u64, Slot, String, String)>,
+    /// (number, ms входа в статус) — начало раунда сталла (#2016).
+    pub(super) status_entries: Vec<(u64, u64)>,
     pub(super) statuses: Vec<(u64, Status)>,
 
     /// Метки дример-обработки (dreamer-сценарии тиков).
@@ -841,7 +848,49 @@ impl TickStateStore for MemState {
         self.0.lock().unwrap().comments.last().cloned()
     }
     fn set_last_comment_id(&self, _b: &str, _n: u64, id: &str) {
-        self.0.lock().unwrap().comments.push(id.into());
+        let mut g = self.0.lock().unwrap();
+        g.comments.push(id.into());
+        g.legacy_comments.push(id.into());
+    }
+    fn last_comment_id_for(&self, _b: &str, n: u64, slot: Slot, session: &str) -> Option<String> {
+        let g = self.0.lock().unwrap();
+        if let Some((_, _, _, id)) = g
+            .seen
+            .iter()
+            .rev()
+            .find(|(num, s, se, _)| *num == n && *s == slot && se == session)
+        {
+            return Some(id.clone());
+        }
+        // Курсор слота есть, но у другой сессии — новый держатель
+        // получает хвост заново, а не наследует прочитанное предшественником.
+        if g.seen.iter().any(|(num, s, _, _)| *num == n && *s == slot) {
+            return None;
+        }
+        // Сцены без явного legacy-курсора пишут в comments напрямую.
+        g.legacy_comments
+            .last()
+            .or_else(|| g.comments.last())
+            .cloned()
+    }
+    fn set_last_comment_id_for(&self, _b: &str, n: u64, slot: Slot, session: &str, id: &str) {
+        let mut g = self.0.lock().unwrap();
+        g.seen.push((n, slot, session.into(), id.into()));
+        // Зеркало для старых сцен, читающих comments напрямую.
+        g.comments.push(id.into());
+    }
+    fn mark_status_entry(&self, _b: &str, n: u64, at_ms: u64) {
+        self.0.lock().unwrap().status_entries.push((n, at_ms));
+    }
+    fn status_entry_ms(&self, _b: &str, n: u64) -> Option<u64> {
+        self.0
+            .lock()
+            .unwrap()
+            .status_entries
+            .iter()
+            .rev()
+            .find(|(num, _)| *num == n)
+            .map(|(_, ms)| *ms)
     }
     fn last_seen_status(&self, _b: &str, n: u64) -> Option<Status> {
         self.0

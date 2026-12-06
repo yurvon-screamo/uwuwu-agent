@@ -64,6 +64,59 @@ async fn verdict_in_review_window_is_not_consumed_and_wakes_next_holder() {
     );
 }
 
+/// #2016: вердикт, доставленный самому автору в окне «пост → перевод»,
+/// не должен съедать хвост следующего держателя. Курсор принадлежит
+/// паре «строка × слот», а не строке: дев получает вердикт текстом.
+#[tokio::test]
+async fn verdict_delivered_to_author_still_reaches_next_holder() {
+    // Arrange — фаза 1: ревьюер ещё в ResultReview, активность старше
+    // вердикта → own-срез не режет коммент, wakeup уходит автору
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_own_comment("verdict", 10);
+    state.set_last_comment_id("Задачи uwuwu", 64, "old-seen");
+    state.set_last_seen_status("Задачи uwuwu", 64, Status::ReviewResult);
+    let mut reviewer = task(64, Status::ReviewResult);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::ResultReview,
+        uwuwu_domain::SessionRef::parse("ses_rev_64").unwrap(),
+    );
+    reviewer.apply_fields(f);
+    let (u1, sessions1, state) = wake_usecase(
+        vec![reviewer],
+        review_window_comments(),
+        Some(2000),
+        true,
+        state,
+    );
+
+    // Act — тик в окне ещё видит старый статус
+    let out1 = u1.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    // Assert — автор получил свой вердикт wakeup'ом
+    assert_eq!(out1.wakeups, 1, "вердикт доставлен ревьюеру");
+    let sent1 = sessions1.prompts.lock().unwrap().join("\n");
+    assert!(sent1.contains("request_changes ревьювера"), "{sent1}");
+
+    // Act — фаза 2: статус переведён, заступила дев-сессия
+    let (u2, sessions2, _) = wake_usecase(
+        vec![dev_task(64, "ses_dev_64")],
+        review_window_comments(),
+        Some(2000),
+        true,
+        state,
+    );
+    let out2 = u2.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    // Assert — вердикт доезжает держателю следующей стадии текстом
+    assert_eq!(out2.wakeups, 1, "дев-сессия получила вердикт");
+    let sent2 = sessions2.prompts.lock().unwrap().join("\n");
+    assert!(
+        sent2.contains("request_changes ревьювера"),
+        "курсор ревьюера не должен съедать хвост дева: {sent2}"
+    );
+}
+
 #[tokio::test]
 async fn verdict_wakes_marked_holder_born_before_it() {
     // #1533 Common (ревью PR#504, мутация-инверсия члена рождения проходила
