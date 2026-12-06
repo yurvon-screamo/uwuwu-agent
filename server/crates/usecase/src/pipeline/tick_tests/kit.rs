@@ -770,9 +770,6 @@ impl Clock for FixedClock {
 
 #[derive(Default)]
 pub(super) struct MemStateInner {
-    /// Журнал парных курсоров для сцен, читающих хвост напрямую;
-    /// боевой стор его не хранит — чтение идёт только через seen.
-    pub(super) comments: Vec<String>,
     /// (number, слот, сессия, id) — seen-курсор держателя (#2016).
     pub(super) seen: Vec<(u64, Slot, String, String)>,
     /// (number, ms входа в статус) — начало раунда сталла (#2016).
@@ -841,14 +838,18 @@ impl MemState {
     pub(crate) fn empty() -> Self {
         Self(Mutex::default())
     }
+    /// Последняя парная запись курсора — для сцен, проверяющих сдвиг seen.
+    /// Боевой стор хранит тот же факт в `StateFile.seen`.
+    pub(super) fn last_seen_id(&self) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .seen
+            .last()
+            .map(|(_, _, _, id)| id.clone())
+    }
 }
 impl TickStateStore for MemState {
-    fn last_comment_id(&self, _b: &str, _n: u64) -> Option<String> {
-        self.0.lock().unwrap().comments.last().cloned()
-    }
-    fn set_last_comment_id(&self, _b: &str, _n: u64, id: &str) {
-        self.0.lock().unwrap().comments.push(id.into());
-    }
     fn last_comment_id_for(&self, _b: &str, n: u64, slot: Slot, session: &str) -> Option<String> {
         // Как и в JsonStateStore: только парная запись. Row-wide курсор
         // не подменяет держателя — сцены обязаны задавать слот и сессию.
@@ -864,10 +865,11 @@ impl TickStateStore for MemState {
         None
     }
     fn set_last_comment_id_for(&self, _b: &str, n: u64, slot: Slot, session: &str, id: &str) {
-        let mut g = self.0.lock().unwrap();
-        g.seen.push((n, slot, session.into(), id.into()));
-        // Зеркало для старых сцен, читающих comments напрямую.
-        g.comments.push(id.into());
+        self.0
+            .lock()
+            .unwrap()
+            .seen
+            .push((n, slot, session.into(), id.into()));
     }
     fn mark_status_entry(&self, _b: &str, n: u64, at_ms: u64) {
         self.0.lock().unwrap().status_entries.push((n, at_ms));

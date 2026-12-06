@@ -555,9 +555,6 @@ impl AgentSessionGateway for StubSessions {
 pub(crate) struct StubState;
 
 impl TickStateStore for StubState {
-    fn last_comment_id(&self, _: &str, _: u64) -> Option<String> {
-        None
-    }
     fn last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str) -> Option<String> {
         None
     }
@@ -566,7 +563,6 @@ impl TickStateStore for StubState {
         None
     }
     fn set_last_seen_status(&self, _: &str, _: u64, _: Status) {}
-    fn set_last_comment_id(&self, _: &str, _: u64, _: &str) {}
     fn dreamer_mark(&self, _: &str) -> Option<DreamerMark> {
         None
     }

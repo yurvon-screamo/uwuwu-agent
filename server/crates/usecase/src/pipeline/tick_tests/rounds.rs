@@ -41,7 +41,7 @@ async fn verdict_in_review_window_is_not_consumed_and_wakes_next_holder() {
         "фаза 1 без доставок: {sent1}"
     );
     assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
+        state.last_seen_id().as_deref(),
         Some("old-seen"),
         "seen не двигается через вердикт — он адресован следующему держателю"
     );
@@ -64,10 +64,7 @@ async fn verdict_in_review_window_is_not_consumed_and_wakes_next_holder() {
     assert!(sent.contains("request_changes ревьювера"), "{sent}");
 
     // seen двигается только фактом доставки
-    assert_eq!(
-        state2.0.lock().unwrap().comments.last().map(String::as_str),
-        Some("verdict")
-    );
+    assert_eq!(state2.last_seen_id().as_deref(), Some("verdict"));
 }
 
 /// #2016: вердикт, доставленный самому автору в окне «пост → перевод»,
@@ -187,7 +184,7 @@ async fn verdict_wakes_marked_holder_born_before_it() {
         let sent = sessions.prompts.lock().unwrap().join("\n");
         assert!(sent.contains("request_changes ревьювера"), "{sent}");
         assert_eq!(
-            state.0.lock().unwrap().comments.last().map(String::as_str),
+            state.last_seen_id().as_deref(),
             Some("verdict"),
             "seen двигается фактом доставки"
         );

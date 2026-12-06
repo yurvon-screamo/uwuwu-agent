@@ -19,8 +19,6 @@ use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct RowState {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    last_comment_id: Option<String>,
     /// Вход строки в текущий статус (ms) — факт носителя: раунд сталла
     /// стартует со смены статуса, а не с хода держателя (#2016).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -469,14 +467,6 @@ fn preserve_corrupt_state(path: &std::path::Path, now_ms: u64) {
 }
 
 impl TickStateStore for JsonStateStore {
-    fn last_comment_id(&self, board: &str, number: u64) -> Option<String> {
-        let guard = self.state.lock().expect("state lock");
-        guard
-            .rows
-            .get(&Self::key(board, number))
-            .and_then(|r| r.last_comment_id.clone())
-    }
-
     fn last_seen_status(&self, board: &str, number: u64) -> Option<Status> {
         let guard = self.state.lock().expect("state lock");
         guard
@@ -570,15 +560,6 @@ impl TickStateStore for JsonStateStore {
         } else if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
             row.class_conflict = false;
         }
-    }
-
-    fn set_last_comment_id(&self, board: &str, number: u64, id: &str) {
-        let mut guard = self.state.lock().expect("state lock");
-        guard
-            .rows
-            .entry(Self::key(board, number))
-            .or_default()
-            .last_comment_id = Some(id.to_string());
     }
 
     fn last_comment_id_for(
@@ -1211,7 +1192,7 @@ mod tests {
         let path = dir.join("state.json");
         {
             let s = store(path.clone());
-            s.set_last_comment_id("Задачи uwuwu", 7, "c1");
+            s.set_last_comment_id_for("Задачи uwuwu", 7, Slot::Dev, "ses_dev", "c1");
             // бот: сессия + offset переживают рестарт (секция bots)
             s.set_bot_session("bot/x", Some("ses_abc"));
             s.set_bot_offset("bot/x", 42);
@@ -1233,7 +1214,11 @@ mod tests {
             TickStateStore::save(&s).unwrap();
         }
         let s = store(path.clone());
-        assert_eq!(s.last_comment_id("Задачи uwuwu", 7).as_deref(), Some("c1"));
+        assert_eq!(
+            s.last_comment_id_for("Задачи uwuwu", 7, Slot::Dev, "ses_dev")
+                .as_deref(),
+            Some("c1")
+        );
         assert_eq!(
             s.bot_session("bot/x").as_deref(),
             Some("ses_abc"),
@@ -1602,13 +1587,12 @@ mod tests {
         let path = dir.join("state.json");
         {
             let s = store(path.clone());
-            // Легаси-курсор из state до выката: дев-слот не должен его
-            // унаследовать — иначе вердикт снова пропадёт при пустом хвосте.
-            s.set_last_comment_id("Задачи uwuwu", 7, "verdict");
+            // Слот без парной записи не наследует курсор другого слота —
+            // иначе вердикт снова пропадёт при пустом хвосте.
             assert!(
                 s.last_comment_id_for("Задачи uwuwu", 7, Slot::Dev, "ses_dev")
                     .is_none(),
-                "row-wide курсор не serve-курсор для нового слота"
+                "курсор нового слота пуст до первой доставки"
             );
             s.set_last_comment_id_for("Задачи uwuwu", 7, Slot::ResultReview, "ses_rev", "verdict");
             s.mark_status_entry("Задачи uwuwu", 7, 1500);
@@ -1641,18 +1625,13 @@ mod tests {
             Some(1500),
             "вход в статус — факт носителя"
         );
-        assert_eq!(
-            s.last_comment_id("Задачи uwuwu", 7).as_deref(),
-            Some("verdict"),
-            "парная запись не перетирает легаси-курсор, но и не читает его"
-        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn missing_file_is_fresh_state() {
         let s = store(PathBuf::from("/nonexistent/uwuwu/x.json"));
-        assert!(s.last_comment_id("b", 1).is_none());
+        assert!(s.last_comment_id_for("b", 1, Slot::Dev, "ses_x").is_none());
         assert!(s.bot_session("slug").is_none());
         assert!(s.bot_offset("slug").is_none());
     }

@@ -479,7 +479,7 @@ async fn test_reentry_delivered_when_tail_fully_own_echo() {
         "маркер погашен доставкой"
     );
     assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
+        state.last_seen_id().as_deref(),
         Some("old-seen"),
         "seen не двигается — хвост ждёт следующего держателя (#1533)"
     );
@@ -884,7 +884,7 @@ async fn wakeup_model_switch_failure_holds_prompt_and_seen_marker() {
         "отказ смены — без промпта"
     );
     assert!(
-        state.0.lock().unwrap().comments.is_empty(),
+        state.last_seen_id().is_none(),
         "seen-маркер не пишется при отказе смены"
     );
     assert_eq!(out.wakeups, 0, "доставки не было");
