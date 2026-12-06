@@ -960,3 +960,59 @@ async fn tester_reentry_carries_verdict_after_self_echo_advanced_seen() {
         "маркер погашен доставкой"
     );
 }
+
+/// #2003 (Low-1): без пробы активности границы свежести нет — весь журнал
+/// в промпт не едет; re-entry остаётся дельта-промптом, как до фикса.
+#[tokio::test]
+async fn tester_reentry_holds_journal_when_activity_probe_unavailable() {
+    // Arrange: те же условия, что и в инциденте, но проба активности молчит
+    let state = Arc::new(MemState(Mutex::default()));
+    state.set_last_comment_id("B", 70, "verdict-1871");
+    let mut t = task(70, Status::Testing);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Test,
+        uwuwu_domain::SessionRef::parse("ses_tester_no_probe").unwrap(),
+    );
+    t.apply_fields(f);
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((70, Status::InProgress));
+    let mut fake = FakeSessions::new();
+    fake.idle_reply = true;
+    fake.activity_ms = None;
+    let (u, _, sessions, _) = fixture_usecase(
+        vec![t],
+        vec![CommentRef {
+            id: "verdict-1871".into(),
+            created_ms: 3000,
+            body: "Вердикт: request_changes — 1 High".into(),
+        }],
+        state.clone(),
+        Arc::new(FixedClock),
+        fake,
+    );
+
+    // Act
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    // Assert
+    assert_eq!(out.wakeups, 1, "re-entry wake доставлен");
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1, "одна доставка за вход: {prompts:?}");
+    assert!(
+        prompts[0].contains("Repeat testing round"),
+        "дельта-промпт на месте: {prompts:?}"
+    );
+    assert!(
+        !prompts[0].contains("1 High"),
+        "журнал без пробы активности в промпт не едет: {prompts:?}"
+    );
+    assert!(
+        !state.round_reentry_pending("B", 70),
+        "маркер погашен доставкой"
+    );
+}
