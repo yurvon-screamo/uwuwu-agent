@@ -119,7 +119,7 @@ Project docs are the source of truth, not furniture. Sections: README (a machine
 
 Visuals — two layers (the `visual-diagrams` skill): one-off diagrams in tasks/experience (static SVG/mermaid/vesper) vs the project's living model (LikeC4).
 
-The factory is only an alarm clock: it wakes on new comments/body edits; a task's Done cleans up the task env. Legacy worktrees of merged PRs (wt/, .worktrees/ under the master checkout) — the factory removes them itself — a start pass and hourly; guards: clean, the branch is an ancestor of the main branch, no open PR, not an active task, a 24h grace after merge; a gh failure stops the pass without decisions.
+The factory is only an alarm clock: it wakes on new comments and status changes; a body edit alone is not a wakeup signal; a task's Done cleans up the task env. Legacy worktrees of merged PRs (wt/, .worktrees/ under the master checkout) — the factory removes them itself — a start pass and hourly; guards: clean, the branch is an ancestor of the main branch, no open PR, not an active task, a 24h grace after merge; a gh failure stops the pass without decisions.
 
 ### Channels: body vs comments
 
