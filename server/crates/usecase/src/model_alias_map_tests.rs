@@ -2,7 +2,7 @@
 //! контракта `SpawnModels`: раскладка, матрица секций, громкие отказы.
 //! uwuwu#1798: канон-фолбэков нет — все карты явные (фикстур).
 
-use crate::model_aliases::{ModelAlias, ModelAliases};
+use crate::model_aliases::ModelAlias;
 use crate::spawn_models::{models_fixture, peak_applies, peak_policy_for_model, SpawnModels};
 use std::collections::HashMap;
 use uwuwu_domain::{Agent, Complexity, PeakWindow, SpawnModel, SpawnPolicy};
