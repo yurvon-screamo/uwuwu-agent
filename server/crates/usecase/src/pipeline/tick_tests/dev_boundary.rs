@@ -1199,3 +1199,46 @@ async fn second_tick_does_not_recompact_same_transition() {
     );
     assert_eq!(sessions.prompts.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn second_plan_cycle_compacts_dev_once_per_cycle() {
+    // Проектный кейс из таблицы плана: строка прошла Design → Plan review
+    // и получила approve второй раз. Успешная доставка обязана снять запись,
+    // иначе второй цикл увидит admitted=true и компакции не будет.
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((72, Status::ReviewPlan));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(72, "ses_cycle2")],
+        Vec::default(),
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    state.set_last_seen_status("B", 72, Status::ReviewPlan);
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(
+        sessions.compacted.lock().unwrap().as_slice(),
+        ["ses_cycle2", "ses_cycle2"],
+        "каждый цикл плана компактит дев-сессию ровно один раз"
+    );
+    assert_eq!(
+        sessions.prompts.lock().unwrap().len(),
+        2,
+        "каждый цикл доставляет промпт реализации"
+    );
+    assert_eq!(
+        state.dev_boundary("B", 72),
+        None,
+        "второй цикл тоже снял запись границы"
+    );
+}
