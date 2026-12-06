@@ -207,7 +207,14 @@ DELIVERED=$(grep -cE '"event":"(wakeup\.delivered|stage\.dev_boundary_prompt_del
 BOUNDARY=$(grep -c '"event":"stage.dev_boundary_prompt_delivered"' "$LOG_SRV_LIVE" || true)
 [ "$BOUNDARY" -ge 1 ] || fail "доставка границы дева не зафиксирована (stage.dev_boundary_prompt_delivered: $BOUNDARY)"
 COMPACTS=$(grep -c '"event":"mock.session_compacted"' "$LOG_MOCK" || true)
-[ "$COMPACTS" -eq 1 ] || fail "фаза 2: компакций $COMPACTS, ожидается ровно одна на основном пути"
+[ "$COMPACTS" -ge 1 ] || fail "компакция дева не дошла до исполнителя (mock.session_compacted: $COMPACTS)"
+# Ровно одна компакция сессии границы: стенд также компактит респавненную
+# сессию в фазе 16-geometry, поэтому считаем по id из события адмиссии.
+BOUND_SESSION=$(grep -o '"event":"stage.dev_boundary_compact_admitted","number":'$SEED_N',"session":"[^"]*"' \
+  "$LOG_SRV_LIVE" | sed -E 's/.*"session":"([^"]*)".*/\1/' | head -1 || true)
+[ -n "$BOUND_SESSION" ] || fail "фаза 2: нет сессии адмиссии границы"
+BOUND_COMPACTS=$(grep -c '"event":"mock.session_compacted","id":"'$BOUND_SESSION'"' "$LOG_MOCK" || true)
+[ "$BOUND_COMPACTS" -eq 1 ] || fail "фаза 2: компакций сессии границы $BOUND_COMPACTS, ожидается ровно одна"
 say "фаза 2 ок: ре-энтри + семейство-непрерывность (design: $DESIGN_SPAWNS, dev-respawn: $DEV_SPAWNS, wake: $DELIVERED, boundary: $BOUNDARY, compact: $COMPACTS), эскалаций нет"
 
 say "фаза 2b: граница дева при CUP=1 — одна компакция, без лишнего спавна (#1993)"
