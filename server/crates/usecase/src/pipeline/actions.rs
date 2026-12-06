@@ -219,7 +219,9 @@ impl TickUseCase {
     /// раундов — ценность мастер-сессии, линию держит нативный порог
     /// (срез 3). Гейты — как у будильника: CUP держит (маркер persists),
     /// ход в полёте — доставка на тике после ответа. Err — маркер открыт,
-    /// ретрай следующим тиком.
+    /// ретрай следующим тиком. Комменты, созданные после последней
+    /// активности сессии (#2003), едут в промпте: seen мог сдвинуться
+    /// мимо вердикта само-эхом его автора.
     async fn deliver_tester_reentry(
         &self,
         board: &BoardPlan,
@@ -243,27 +245,44 @@ impl TickUseCase {
             return Ok(WakeAct::None);
         }
         let sessions = self.sessions.project(&board.project);
+        // #2003: хвост пуст не потому, что комментов нет, — само-эхо автора
+        // вердикта могло сдвинуть seen мимо него. Берём комменты, созданные
+        // после активности держателя: вердикт доезжает независимо от курсора.
+        let comments = self.board.latest_comments(task.number()).await?;
+        let activity = sessions.last_activity_ms(session).await?;
+        let fresh: Vec<&CommentRef> = comments
+            .iter()
+            .filter(|c| c.created_ms > activity.unwrap_or(0))
+            .collect();
+        let mut prompt = format!(
+            "Repeat testing round for task #{}: run the delta per Delta mode (agents/tester.md) — verdict only after a real delta run. \
+             If the owner answered a Needs attention question, fix the reply verbatim in the body/thread and pass owner_answer when clearing it.",
+            task.number()
+        );
+        if !fresh.is_empty() {
+            let body = fresh
+                .iter()
+                .map(|c| c.body.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n---\n\n");
+            prompt.push_str(&format!(
+                "\n\nComments published after this session's last activity (read them before the delta):\n\n{}",
+                body
+            ));
+        }
         // Пин агента слота перед ходом (#1300) — как на будильнике.
         // Отказ — Err без гашения маркера: доставка повторится тиком.
         if let Some(agent) = Agent::of_slot(Slot::Test) {
             sessions.switch_agent(session, agent).await?;
         }
-        sessions
-            .prompt(
-                session,
-                &format!(
-                    "Repeat testing round for task #{}: run the delta per Delta mode (agents/tester.md) — verdict only after a real delta run. \
-                     If the owner answered a Needs attention question, fix the reply verbatim in the body/thread and pass owner_answer when clearing it.",
-                    task.number()
-                ),
-            )
-            .await?;
+        sessions.prompt(session, &prompt).await?;
         self.state
             .clear_round_reentry_pending(&board.board, task.number());
         tracing::info!(
             event = "wakeup.tester_reentry_delivered",
             number = task.number(),
             session = %session,
+            fresh = fresh.len(),
             "Re-entry wake тестера доставлен в мастер-сессию"
         );
         Ok(WakeAct::Woke)
