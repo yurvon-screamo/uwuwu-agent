@@ -1374,9 +1374,6 @@ impl TaskBoardRepo for GitHubHub {
             .unwrap_or(false);
         task.set_automerge(automerge);
         task.set_automerge(automerge);
-        // факт-трек (#1631) приезжает тем же маппингом, что direct (#1933):
-        // apply_fields(map_task_fields) несёт флаг из того же raw — второй
-        // механизм не нужен; тип (ниже) — нативный issue Type, не поле.
         // тип — нативный issue Type (верхний уровень GET issue, не
         // issue_field_values; #1271) — REST-путь MCP честен, как тик-путь
         task.set_kind(uwuwu_usecase::parse_task_type(

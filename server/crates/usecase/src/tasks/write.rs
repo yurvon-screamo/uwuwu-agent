@@ -262,6 +262,18 @@ pub struct TaskWriteUseCase {
     pub state: Arc<dyn TickStateStore>,
 }
 
+/// Вход отказа канона (#1933): свежий носитель, кеш-вид, целевой статус и
+/// класс строки. Value-объект вместо шести параметров — qlty-порог.
+struct CanonReject<'a> {
+    number: u64,
+    fresh: Status,
+    cached: Option<Status>,
+    to: Status,
+    owner_answer: Option<&'a str>,
+    /// fact_track-строка: тест-контур закрыт, отказ называет рецепт ребра.
+    fact_track: bool,
+}
+
 impl TaskWriteUseCase {
     fn board_of(&self, project: &str) -> String {
         self.boards
@@ -1467,14 +1479,14 @@ impl TaskWriteUseCase {
                 }
                 // отказ: кеш-вида как источника здесь нет (рид был свежим
                 // или кеш нечитаем) — расхождению докладывать нечего
-                Err(Self::reject_canon(
+                Err(Self::reject_canon(CanonReject {
                     number,
-                    current,
-                    None,
-                    status,
+                    fresh: current,
+                    cached: None,
+                    to: status,
                     owner_answer,
-                    (direct, fact_track),
-                ))
+                    fact_track,
+                }))
             }
             GuardView::Cached(cached) => {
                 let (direct, fact_track) = self.carrier_flags(number, cached, status).await;
@@ -1512,14 +1524,14 @@ impl TaskWriteUseCase {
                     fact_track,
                     owner_answer,
                 ) {
-                    return Err(Self::reject_canon(
+                    return Err(Self::reject_canon(CanonReject {
                         number,
                         fresh,
-                        Some(cached),
-                        status,
+                        cached: Some(cached),
+                        to: status,
                         owner_answer,
-                        (direct, fact_track),
-                    ));
+                        fact_track,
+                    }));
                 }
                 tracing::warn!(
                     event = "board.guard_stale_cache",
@@ -1537,14 +1549,15 @@ impl TaskWriteUseCase {
     /// кеш-виду; расхождение кеш-вида — в событие лога (догфуд, Low
     /// дельта-раунда #1615: в квадранте «расходятся, носитель тоже
     /// запрещает» кеш-видимое значение было невидимо).
-    fn reject_canon(
-        number: u64,
-        fresh: Status,
-        cached: Option<Status>,
-        to: Status,
-        owner_answer: Option<&str>,
-        classes: (bool, bool),
-    ) -> UsecaseError {
+    fn reject_canon(reject: CanonReject<'_>) -> UsecaseError {
+        let CanonReject {
+            number,
+            fresh,
+            cached,
+            to,
+            owner_answer,
+            fact_track,
+        } = reject;
         match cached {
             Some(cached) => tracing::warn!(
                 event = "board.guard_rejected",
@@ -1563,7 +1576,6 @@ impl TaskWriteUseCase {
             ),
         }
         let no_owner_word = owner_answer.is_none_or(|answer| answer.trim().is_empty());
-        let (_, fact_track) = classes;
         let hint = if fact_track
             && to == Status::Testing
             && matches!(fresh, Status::InProgress | Status::ReviewResult)
