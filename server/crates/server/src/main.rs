@@ -141,6 +141,7 @@ fn build_sessions(
         .unwrap_or(uwuwu_usecase::runtime_values::spawns_max_per_hour());
     let shared_budget = Arc::new(std::sync::Mutex::new(uwuwu_domain::SpawnBudget::new(
         spawn_cap,
+        uwuwu_usecase::runtime_values::spawn_budget_window_ms(),
     )));
     let budgeted_default: Arc<dyn uwuwu_usecase::AgentSessionGateway> =
         Arc::new(executor::BudgetedSessions::with_shared(
@@ -830,7 +831,7 @@ async fn run(
                     match b.sync_index(search::semantic_sync_budget()).await {
                         Ok(_) => Ok(()),
                         Err(e) => {
-                            let until = now + uwuwu_usecase::runtime_values::backoff_ms();
+                            let until = now + uwuwu_usecase::runtime_values::sync_backoff_ms();
                             *backoff.lock().expect("backoff lock") = until;
                             tracing::warn!(event = "semantic.backoff",
                                 until_ms = until, error = %e,
@@ -948,7 +949,9 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
 /// RSS процесса против cgroup-счётчика (Railway-метрика = cgroup current;
 /// page cache от mmap LanceDB прогревается работой, не куча).
 async fn memory_loop() {
-    let mut iv = tokio::time::interval(std::time::Duration::from_secs(1800));
+    let mut iv = tokio::time::interval(std::time::Duration::from_millis(
+        uwuwu_usecase::runtime_values::memory_snapshot_period_ms(),
+    ));
     iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         iv.tick().await;

@@ -1692,7 +1692,11 @@ impl TaskWriteUseCase {
 /// вырезаем из любого входа — тело не несёт fm независимо от дисциплины
 /// вызывающего (инцидент #1151: дример завёл задачу с fm в теле).
 fn render_create_body(spec: &NewTask) -> String {
-    let safe_title: String = spec.title.chars().take(120).collect();
+    let safe_title: String = spec
+        .title
+        .chars()
+        .take(crate::runtime_values::title_max_chars())
+        .collect();
     let content = if spec.body_md.is_empty() {
         safe_title
     } else {

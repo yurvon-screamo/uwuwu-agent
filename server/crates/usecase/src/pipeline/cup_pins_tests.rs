@@ -18,7 +18,7 @@ use std::sync::Arc;
 use uwuwu_domain::{PeakWindow, Status, Task, UtcMinute};
 
 /// Часы с большим now_ms — филлеры updated_ms=0 дозревают до idle-кандидатов
-/// дримера (IDLE_MS 30 мин) при фиксированном времени.
+/// дримера ([pipeline] dreamer_idle_ms) при фиксированном времени.
 pub(crate) struct DreamerClock;
 impl Clock for DreamerClock {
     fn utc_minute(&self) -> UtcMinute {

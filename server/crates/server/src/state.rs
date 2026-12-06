@@ -323,30 +323,30 @@ impl JsonStateStore {
         let _writer = self.save_lock.lock().expect("save lock");
         {
             let mut guard = self.state.lock().expect("state lock");
-            if guard.spawns.len() > 5000 {
+            if guard.spawns.len() > uwuwu_usecase::runtime_values::state_cap() {
                 let keys: Vec<String> = guard.spawns.keys().cloned().collect();
-                let cut = guard.spawns.len() - 5000;
+                let cut = guard.spawns.len() - uwuwu_usecase::runtime_values::state_cap();
                 for k in keys.into_iter().take(cut) {
                     guard.spawns.remove(&k);
                 }
             }
-            if guard.spawn_loops.len() > 5000 {
+            if guard.spawn_loops.len() > uwuwu_usecase::runtime_values::state_cap() {
                 let keys: Vec<String> = guard.spawn_loops.keys().cloned().collect();
-                let cut = guard.spawn_loops.len() - 5000;
+                let cut = guard.spawn_loops.len() - uwuwu_usecase::runtime_values::state_cap();
                 for k in keys.into_iter().take(cut) {
                     guard.spawn_loops.remove(&k);
                 }
             }
-            if guard.review_rounds.len() > 5000 {
+            if guard.review_rounds.len() > uwuwu_usecase::runtime_values::state_cap() {
                 let keys: Vec<String> = guard.review_rounds.keys().cloned().collect();
-                let cut = guard.review_rounds.len() - 5000;
+                let cut = guard.review_rounds.len() - uwuwu_usecase::runtime_values::state_cap();
                 for k in keys.into_iter().take(cut) {
                     guard.review_rounds.remove(&k);
                 }
             }
-            if guard.review_verdicts.len() > 5000 {
+            if guard.review_verdicts.len() > uwuwu_usecase::runtime_values::state_cap() {
                 let keys: Vec<String> = guard.review_verdicts.keys().cloned().collect();
-                let cut = guard.review_verdicts.len() - 5000;
+                let cut = guard.review_verdicts.len() - uwuwu_usecase::runtime_values::state_cap();
                 for k in keys.into_iter().take(cut) {
                     guard.review_verdicts.remove(&k);
                 }
@@ -356,11 +356,13 @@ impl JsonStateStore {
             // Реестр серверных постов (#1204): записи старше недели мертвы
             // (журнал комментов задачи держит последнюю сотню) — возрастной
             // GC; кап — страховка от аномального роста.
-            let week_ago = self.clock.now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
+            let week_ago = self.clock.now_ms().saturating_sub(
+                uwuwu_usecase::runtime_values::post_retention_days() * 24 * 60 * 60 * 1000,
+            );
             guard.own_comments.retain(|_, posted| *posted >= week_ago);
-            if guard.own_comments.len() > 5000 {
+            if guard.own_comments.len() > uwuwu_usecase::runtime_values::state_cap() {
                 let keys: Vec<String> = guard.own_comments.keys().cloned().collect();
-                let cut = guard.own_comments.len() - 5000;
+                let cut = guard.own_comments.len() - uwuwu_usecase::runtime_values::state_cap();
                 for k in keys.into_iter().take(cut) {
                     guard.own_comments.remove(&k);
                 }
@@ -1215,7 +1217,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("uwuwu-state-own-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");
-        let week_ms = 7 * 24 * 60 * 60 * 1000;
+        let week_ms = uwuwu_usecase::runtime_values::post_retention_days() * 24 * 60 * 60 * 1000;
         {
             let s = store_at(path.clone(), 10 * week_ms);
             s.mark_own_comment("MAC_own1", 10 * week_ms - 1000);
@@ -1241,7 +1243,7 @@ mod tests {
             r#"{"rows":{},"dreamer_done":[],"spawns":{},"spawn_loops":{},"bots":{}}"#,
         )
         .unwrap();
-        let week_ms = 7 * 24 * 60 * 60 * 1000;
+        let week_ms = uwuwu_usecase::runtime_values::post_retention_days() * 24 * 60 * 60 * 1000;
         let s = store_at(path.clone(), 10 * week_ms);
         assert!(!s.own_comment("anything"), "легаси-файл — реестр пуст");
         s.mark_own_comment("MAC_new", 10 * week_ms - 500);
@@ -1296,7 +1298,7 @@ mod tests {
             r#"{"rows":{},"dreamer_done":["ses_old1","ses_old2"],"spawns":{}}"#,
         )
         .unwrap();
-        let week_ms = 7 * 24 * 60 * 60 * 1000;
+        let week_ms = uwuwu_usecase::runtime_values::post_retention_days() * 24 * 60 * 60 * 1000;
         let s = store_at(path.clone(), 10 * week_ms);
         assert_eq!(
             s.dreamer_mark("ses_old1"),
@@ -1385,7 +1387,7 @@ mod tests {
                 "bots":{"Projects/uwuwu/Боты/Помощник":{"session":"ses_bot_alive","offset":5}}}"#,
         )
         .unwrap();
-        let week_ms = 7 * 24 * 60 * 60 * 1000;
+        let week_ms = uwuwu_usecase::runtime_values::post_retention_days() * 24 * 60 * 60 * 1000;
         let s = store_at(path.clone(), 10 * week_ms);
         assert_eq!(
             s.dreamer_mark("ses_bot_alive"),
@@ -1407,7 +1409,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("uwuwu-state-gc-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");
-        let week_ms = 7 * 24 * 60 * 60 * 1000;
+        let week_ms = uwuwu_usecase::runtime_values::post_retention_days() * 24 * 60 * 60 * 1000;
         let s = store_at(path.clone(), 10 * week_ms);
         s.mark_own_comment("MAC_fresh", 10 * week_ms - 1000);
         s.mark_own_comment("MAC_stale", week_ms - 1000);

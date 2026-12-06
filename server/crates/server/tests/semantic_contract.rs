@@ -228,7 +228,7 @@ async fn batch_size_and_timeouts_follow_config() {
         Duration::from_secs(runtime_values::batch_total_secs())
     );
 
-    let batch = runtime_values::batch();
+    let batch = runtime_values::embed_batch();
     let mock = MockEmbed::spawn(2);
     let client = OllamaEmbeddings::new(mock.url.clone(), embed_model());
     let docs: Vec<_> = (0..batch + 2)

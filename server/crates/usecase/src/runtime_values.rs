@@ -357,21 +357,3 @@ value!(user_msg_poll_ms, u64);
 value!(stale_update_ms, u64);
 value!(poll_limit, usize);
 value!(list_limit, usize);
-
-/// Имена-алиасы для точек, читавших вложенные
-/// модули runtime_cfg::search (uwuwu#1798): те же типизированные значения.
-pub fn budget() -> usize {
-    semantic_sync_budget()
-}
-pub fn model() -> String {
-    embed_model()
-}
-pub fn dims() -> usize {
-    embed_dims()
-}
-pub fn batch() -> usize {
-    embed_batch()
-}
-pub fn backoff_ms() -> u64 {
-    sync_backoff_ms()
-}

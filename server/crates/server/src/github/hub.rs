@@ -246,8 +246,12 @@ impl GitHubHub {
             // рефреш раз в два тика (−50% GraphQL-трафика; доска 746 строк
             // выжигала часовой бюджет, инцидент 18.11), мутации шарят
             // снимок. Свежесть статусов для decide — ≤ двух тиков.
-            snap_cache: TtlCache::new(std::time::Duration::from_secs(240)),
-            status_cache: TtlCache::new(std::time::Duration::from_secs(60)),
+            snap_cache: TtlCache::new(std::time::Duration::from_secs(
+                uwuwu_usecase::runtime_values::snap_cache_ttl_secs(),
+            )),
+            status_cache: TtlCache::new(std::time::Duration::from_secs(
+                uwuwu_usecase::runtime_values::status_cache_ttl_secs(),
+            )),
             gql_block: std::sync::RwLock::new(None),
             last_rate_limit: std::sync::RwLock::new(None),
         }
@@ -312,7 +316,10 @@ impl GitHubHub {
             // Классифицированный отказ громкий; бэкофф-блок 5 мин поверх —
             // окно rolling, лобовые ретраи каждые poll_sec только шумят
             if let Some(fail) = crate::gherr::classify_gql_errors(&body) {
-                let until = now + std::time::Duration::from_secs(5 * 60);
+                let until = now
+                    + std::time::Duration::from_secs(
+                        uwuwu_usecase::runtime_values::gql_backoff_secs(),
+                    );
                 self.block_gql_until(until);
                 tracing::warn!(
                     event = "gql.rate_limited",
@@ -781,8 +788,9 @@ impl GitHubHub {
             .rest(
                 reqwest::Method::GET,
                 &format!(
-                    "/repos/{}/issues/{number}/comments?per_page=100&direction=desc",
-                    self.repo
+                    "/repos/{}/issues/{number}/comments?per_page={}&direction=desc",
+                    self.repo,
+                    uwuwu_usecase::runtime_values::rest_per_page()
                 ),
                 None,
             )
@@ -1573,8 +1581,9 @@ impl TaskBoardRepo for GitHubHub {
             .rest(
                 reqwest::Method::GET,
                 &format!(
-                    "/search/issues?q={}&per_page=100",
-                    crate::wiki::encode_path(&query)
+                    "/search/issues?q={}&per_page={}",
+                    crate::wiki::encode_path(&query),
+                    uwuwu_usecase::runtime_values::rest_per_page()
                 ),
                 None,
             )
@@ -1703,8 +1712,9 @@ impl GoalsRepo for GitHubHub {
             .rest(
                 reqwest::Method::GET,
                 &format!(
-                    "/repos/{}/milestones?state=open&per_page=100",
-                    crate::wiki::encode_path(&self.repo)
+                    "/repos/{}/milestones?state=open&per_page={}",
+                    crate::wiki::encode_path(&self.repo),
+                    uwuwu_usecase::runtime_values::rest_per_page()
                 ),
                 None,
             )
@@ -2132,8 +2142,9 @@ impl uwuwu_usecase::IssueIndexSource for GitHubHub {
                 .rest(
                     reqwest::Method::GET,
                     &format!(
-                        "/repos/{}/issues?state=all&per_page=100&page={page}",
-                        self.repo
+                        "/repos/{}/issues?state=all&per_page={}&page={page}",
+                        self.repo,
+                        uwuwu_usecase::runtime_values::rest_per_page()
                     ),
                     None,
                 )
@@ -2998,7 +3009,7 @@ mod tests {
     ///
     /// Граница гарантии (Low дельта-раунда #1615): стейл-ветка гарда
     /// срабатывает только если лаг REST-листа длиннее паузы
-    /// (STATUS_TTL + запас) — принудить лаг пин не может; при
+    /// ([github] status_ttl_secs + запас) — принудить лаг пин не может; при
     /// сошедшемся кеш-виде гард идёт fast path и пин зелёный так же
     /// без фикса. Детерминированный регресс класса несёт юнит
     /// (edit_guard_tests на расщеплённой правде); этот пин — смоук
@@ -3101,13 +3112,13 @@ mod tests {
                     uwuwu_domain::Status::ReviewAnalys,
                     "#{n}: носитель несёт Review Analys после ребра 1"
                 );
-                // Пауза переживает wt-окно щита #1346: STATUS_TTL + запас —
+                // Пауза переживает wt-окно щита #1346: [github] status_ttl_secs + запас —
                 // у следующего гарда запись давняя, тот самый режим
                 // инстанса #1612. Привязка к константе (Low дельта-раунда
                 // #1615): рост TTL сам сдвигает пин за окно, молчаливой
                 // деградации в зелёный нет
                 std::thread::sleep(
-                    crate::github::pv2::STATUS_TTL + std::time::Duration::from_secs(5),
+                    crate::github::pv2::status_ttl() + std::time::Duration::from_secs(5),
                 );
                 // Ребро 2 (пин #1615): Review Analys → Todo — легальное
                 // ребро UC-01 проходит без ложного «вне канона» при любом

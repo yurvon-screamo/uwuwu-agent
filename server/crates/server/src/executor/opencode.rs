@@ -710,7 +710,10 @@ impl AgentSessionGateway for OpencodeClient {
         let (status, resp) = self
             .call(
                 None,
-                &format!("/session/{session}/message?limit=5&order=desc"),
+                &format!(
+                    "/session/{session}/message?limit={}&order=desc",
+                    uwuwu_usecase::runtime_values::poll_limit()
+                ),
                 reqwest::Method::GET,
                 None,
             )
@@ -804,7 +807,10 @@ impl AgentSessionGateway for OpencodeClient {
         let (status, resp) = self
             .call(
                 None,
-                &format!("/session/{session}/message?limit=10&order=desc"),
+                &format!(
+                    "/session/{session}/message?limit={}&order=desc",
+                    uwuwu_usecase::runtime_values::list_limit()
+                ),
                 reqwest::Method::GET,
                 None,
             )
@@ -902,7 +908,10 @@ impl OpencodeClient {
         let (status, resp) = self
             .call(
                 None,
-                &format!("/session/{session}/message?limit=10&order=desc"),
+                &format!(
+                    "/session/{session}/message?limit={}&order=desc",
+                    uwuwu_usecase::runtime_values::list_limit()
+                ),
                 reqwest::Method::GET,
                 None,
             )
