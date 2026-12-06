@@ -837,7 +837,7 @@ Dual-mode by default. Never assume light-only unless the brief is print-emulatin
 
 ### Core Web Vitals
 
-See `rules-performance` for the full Core Web Vitals targets (LCP/INP/CLS), optimization process, and frontend/backend performance rules. For UI specifically: hero images must be `next/image priority` or preloaded; reserve space for images, fonts, and embeds to prevent CLS.
+For UI specifically: hero images must be `next/image priority` or preloaded; reserve space for images, fonts, and embeds to prevent CLS.
 
 ### Z-Index Restraint
 - Use z-index strictly for systemic layer contexts (sticky navbars, modals, overlays, grain)
@@ -973,7 +973,6 @@ If a single checkbox cannot be honestly ticked, the page is not done. Fix it bef
 ## References
 
 - `rules-text-writing` — copywriting rules, anti-AI-cliché dictionary
-- `rules-performance` — full Core Web Vitals targets and optimization process (UI-specific slice lives in Performance & Accessibility above)
 
 ## Credits
 

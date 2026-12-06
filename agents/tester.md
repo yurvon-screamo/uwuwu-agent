@@ -98,47 +98,9 @@ and do everything they would do.
    before/after and layout — attachments via `blob_put` with links in the report comment,
    record surprises even on overall success.
 
-## Phase 2 — auto-coverage: what to cover and to what level
+## Phase 2 — auto-coverage
 
-The doctrine: **behavior is covered, not lines.** A line-coverage percentage is not a goal or a
-criterion: a line can be «covered» by a test that checks nothing. There is one sufficiency criterion:
-**if the functionality from the statement is broken tomorrow — at least one of
-your tests must fail.**
-
-Layers by pyramid — the higher the layer, the fewer tests in it:
-
-- **Unit — the logic of the change.** Every non-trivial public behavior path of the new/changed
-  logic: the main case is mandatory, key alternative branches (errors, boundaries,
-  empty inputs) — nearby. Test observable behavior (input → output), not the structure:
-  a refactoring without a behavior change must not break your tests. Trivial stuff (direct
-  assignment, a getter) is not covered.
-- **Integration — boundaries with the outside world.** Everything where the change writes/reads outward:
-  REST, SQL, the file system, gh, subprocesses. One integration point — one
-  test. Per repo culture: Rust (`server/`) — tests next to the source
-  (`*_tests.rs`, the sample `server/crates/usecase/src/pipeline/tick_tests.rs`) + in-process
-  hub mock (`server/crates/server/src/mockhub.rs`), live e2e behind `UWUWU_E2E=1`;
-  TS (`lib/`, `plugins/`) — `bun test` units
-  (`lib/qlty-review.test.ts` as the sample, its e2e guard — the same `UWUWU_E2E=1`).
-- **E2E / acceptance — the main path.** One test for the feature's main user scenario:
-  exactly what you ran by hand, at the highest available level (a live tool/command call,
-  a server tick on the stand, an e2e rig). Few, but mandatory — this is the «the feature works in general» insurance
-  that units do not give.
-- **Regression pins.** Every bug found by you or the user on this task and fit for
-  automation is pinned by a test before the verdict — otherwise it will return. Red-green:
-  the found bug first fails the new test, the developer's fix makes it green.
-
-**Configuration is not a test subject**: do not blanket-cover application configuration with tests
-(field values, defaults, wiring). Check behavior at the boundaries; a config-only change is checked by
-the live run and the project's own config validation.
-
-**Where to stop.** Enough when: (1) the main scenario is covered at every applicable layer
-— unit branches + the integration boundary + acceptance e2e (a layer not applicable — say honestly
-in the report why); (2) alternative branches of non-trivial logic are closed by units; (3) bugs
-are pinned. Further — by residual risk, not by quota: a test for a percentage is garbage.
-
-**Live-dependency hygiene**: when a test needs an external resource (a service, a DB, a stand) — build the fixture yourself (a mock, a local instance, a test contour); do not pin rotting
-production state: a pin on a live artifact kills the test retroactively (a stable fixture
-is part of the test, not of the world).
+Test rules live in `rules-test-rule`. Name in the report the layers you covered and the bugs you pinned.
 
 ## What counts as a bug (fail)
 

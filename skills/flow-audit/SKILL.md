@@ -9,7 +9,6 @@ Act as a senior engineer and architect — conduct a systematic codebase audit t
 
 > **Checklists live in `rules-*` skills.** This flow orchestrates them — do not duplicate the rules here.
 > - Code smells → `rules-clean-code`
-> - Security → `rules-security`
 > - qlty commands → `rules-qlty`
 
 ## Audit Philosophy
@@ -51,11 +50,11 @@ Based on data from Step 2, conduct an in-depth analysis. **Apply the checklists 
 
 #### 3.1 Code Smells → apply `rules-clean-code`
 
-SRP violations, size limits exceeded, naming quality, redundant comments, duplication, magic numbers, deep nesting, dead code, tight coupling. (Full checklist in `rules-clean-code`.)
+SRP violations, naming quality, redundant comments, duplication, magic numbers, deep nesting, dead code, tight coupling. (Criteria in `rules-clean-code`.)
 
-#### 3.2 Security → apply `rules-security`
+#### 3.2 Security
 
-Hardcoded credentials, SQL/XSS/Command injections, weak authentication, insecure configs, outdated dependencies with CVEs, IDOR, missing rate-limiting, insecure CORS. (Full checklist in `rules-security`.)
+Hardcoded credentials, SQL/XSS/Command injections, weak authentication, insecure configs, outdated dependencies with CVEs, IDOR, missing rate-limiting, insecure CORS.
 
 Grep patterns to start with: `password`, `secret`, `api_key`, `token`, `eval()`, `innerHTML`, SQL concatenation, `exec`/`system` calls with variables.
 
@@ -104,7 +103,7 @@ If the project is large — split it into logical blocks and run sub-agents **in
 
 > Conduct a detailed audit of the following codebase block: [Block description, list of files/directories].
 >
-> Apply checklists from `rules-clean-code` (code smells) and `rules-security` (vulnerabilities). Evaluate each issue using the impact matrix (change frequency, velocity impact, bug risk, accumulation effect).
+> Apply the code-smell criteria above and the security red flags from Step 3. Evaluate each issue using the impact matrix (change frequency, velocity impact, bug risk, accumulation effect).
 >
 > Check for cumulative complexity: pattern viruses, leaky abstractions, implicit business rules.
 >
@@ -211,6 +210,5 @@ Zones of the codebase where problems reinforce each other.
 
 ## References
 
-- `rules-clean-code` — code smell checklist, size limits, naming
-- `rules-security` — OWASP/CWE checklist, security red flags
+- `rules-clean-code` — code smell criteria, naming
 - `rules-qlty` — qlty command reference
