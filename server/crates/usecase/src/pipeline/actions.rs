@@ -95,7 +95,7 @@ impl TickUseCase {
                 bootstrap,
                 "task-env",
                 &task.number().to_string(),
-                TASK_ENV_COMMAND_BUDGET_MS,
+                crate::runtime_values::task_env_command_budget_ms(),
             )
             .await?;
         // Фабрика пишет Branch-ячейку: env готов, ветка work/task-N
@@ -1209,7 +1209,5 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
     )
 }
 
-/// Бюджет команды task-env (мс): подготовка env одного спавна укладывается —
-/// носитель числа, бывший общий таймаут клиента адаптера (opencode.rs);
-/// батч env-gc носит свой бюджет прохода (env_gc.rs). #1526.
-pub const TASK_ENV_COMMAND_BUDGET_MS: u64 = 20_000;
+// Бюджет команды task-env — [pipeline] task_env_command_budget_ms (uwuwu#1798);
+// батч env-gc носит свой бюджет прохода (env_gc.rs). #1526.

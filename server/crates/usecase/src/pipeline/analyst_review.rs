@@ -13,8 +13,7 @@ use uwuwu_domain::{Agent, AgentSlot, LoopOutcome, SpawnLoop, SpawnModel, Status,
 
 use crate::pipeline::analyst::AnalystBoard;
 
-/// Кулдаун ревью-волны по строке (ретрай умершей сессии - не чаще 15 мин).
-const REVIEW_COOLDOWN_MS: u64 = 15 * 60_000;
+// Кулдаун ревью-волны — [pipeline] analyst_review_cooldown_ms (uwuwu#1798).
 
 /// Роль мастер-привязки ревьювера (ключ привязки - роль:проект).
 fn reviewer_role() -> &'static str {
@@ -126,7 +125,10 @@ impl AnalystReviewUseCase {
                 let fresh = self
                     .state
                     .last_analys_review_ms(&tb.board, t.number())
-                    .map(|ts| now.saturating_sub(ts) >= REVIEW_COOLDOWN_MS)
+                    .map(|ts| {
+                        now.saturating_sub(ts)
+                            >= crate::runtime_values::analyst_review_cooldown_ms()
+                    })
                     .unwrap_or(true);
                 if !fresh {
                     continue;

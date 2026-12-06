@@ -91,22 +91,21 @@ pub fn normalize_lessons(raw: &str) -> String {
     fm_lite::strip(raw).trim().to_string()
 }
 
-/// Чанки ≤4000 символов (лимит ТГ 4096, запас); разрыв — по границе
+/// Чанки по `[bots] chunk_reply_chars` (лимит ТГ 4096, запас); разрыв — по границе
 /// символов, предпочитая перевод строки в хвосте чанка.
 pub fn chunk_reply(text: &str) -> Vec<String> {
-    const LIMIT: usize = 4000;
     let mut out = Vec::new();
     let mut rest = text;
-    while rest.chars().count() > LIMIT {
+    while rest.chars().count() > crate::runtime_values::chunk_reply_chars() {
         let cut = rest
             .char_indices()
-            .nth(LIMIT)
+            .nth(crate::runtime_values::chunk_reply_chars())
             .map(|(i, _)| i)
             .unwrap_or(rest.len());
         let head = &rest[..cut];
         let split = head
             .rfind('\n')
-            .filter(|i| cut - i > LIMIT / 4)
+            .filter(|i| cut - i > crate::runtime_values::chunk_reply_chars() / 4)
             .map_or(cut, |i| i + 1);
         out.push(head[..split].trim_end().to_string());
         rest = &rest[split..];
