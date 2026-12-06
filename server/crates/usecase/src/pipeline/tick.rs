@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{
     decide, gate, spawn_guard, Action, Awaits, Gate, LoopOutcome, Priority, ReviewRoundStep,
-    SessionSighting, Slot, SpawnGuard, SpawnLoop, SpawnPolicy, Status, Task, REVIEW_ROUND_CAP,
+    SessionSighting, Slot, SpawnGuard, SpawnLoop, SpawnPolicy, Status, Task,
 };
 
 /// Режим конвейера: observe — только решения в лог; live — исполнение.
@@ -338,7 +338,14 @@ impl TickUseCase {
         let Some(list) = ctx.sightings else {
             return Some(SpawnHold::BlindScan);
         };
-        if spawn_guard(list, &board.env_repo_dir(task.number()), slot, now_ms) == SpawnGuard::Hold {
+        if spawn_guard(
+            list,
+            &board.env_repo_dir(task.number()),
+            slot,
+            now_ms,
+            crate::runtime_values::slot_session_live_ms(),
+        ) == SpawnGuard::Hold
+        {
             Some(SpawnHold::Live)
         } else {
             None
@@ -1228,7 +1235,7 @@ impl TickUseCase {
     /// домен, счётчик — персистентный state тика. Считаются переходы
     /// «ревьювер вернул строку в работу» (ReviewResult→InProgress /
     /// ReviewPlan→Design — констатация request_changes без парсинга
-    /// вердиктов, ADR-106); кап — REVIEW_ROUND_CAP. Кап достигнут —
+    /// вердиктов, ADR-106); кап — [pipeline] review_round_cap. Кап достигнут —
     /// эскалация: Needs attention + структурный дайджест вместо раунда
     /// N+1, конвейер бросает строку. Возвращает true — строка снята
     /// с тика (вызывающему: continue).
@@ -1256,7 +1263,13 @@ impl TickUseCase {
         } else {
             Slot::ResultReview
         };
-        match uwuwu_domain::review_round_step(prev, task.status(), rounds, verdict) {
+        match uwuwu_domain::review_round_step(
+            prev,
+            task.status(),
+            rounds,
+            verdict,
+            crate::runtime_values::review_round_cap(),
+        ) {
             ReviewRoundStep::Count { escalate } => {
                 let next = rounds + 1;
                 self.state
@@ -1401,7 +1414,7 @@ impl TickUseCase {
             event = "review.rounds_escalated",
             number = task.number(),
             rounds = next,
-            cap = REVIEW_ROUND_CAP,
+            cap = crate::runtime_values::review_round_cap(),
             "Кап ревью-раундов: подряд request_changes без approve"
         );
         // дайджест: id последней ревью-сессии из слота строки
@@ -1413,9 +1426,10 @@ impl TickUseCase {
             .unwrap_or_else(|| "—".into());
         let digest = format!(
             "⚠︎ Review-round cap: the {next}th request_changes in a row without an approve \
-             (the {REVIEW_ROUND_CAP} threshold) — round {} is not assigned, the row is in \
+             (the {} threshold) — round {} is not assigned, the row is in \
              Needs attention, owner's triage. The findings and verdicts — in the thread \
              above; the last review session: {last}.",
+            crate::runtime_values::review_round_cap(),
             next + 1
         );
         if let Err(e) = self

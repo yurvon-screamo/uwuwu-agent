@@ -164,7 +164,11 @@ impl CronUseCase {
                 self.state.set_cron_row(&name, row);
                 continue;
             }
-            let due = master.schedule.is_due(now, effective);
+            let due = master.schedule.is_due(
+                now,
+                effective,
+                crate::runtime_values::cron_late_fire_window_ms(),
+            );
             // 3. Пропущенный файр: due держится, файр отложен > порога.
             if due {
                 match row.deferred_since_ms {

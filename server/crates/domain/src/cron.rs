@@ -52,7 +52,7 @@ impl Schedule {
     /// встречи). `last_run` — epoch ms; None — факта нет: файра нет
     /// (#1517: догон на None — класс масс-файра на потере state, якорит
     /// юзкейс). Исключение — Once: его None должен дожить до момента.
-    pub fn is_due(&self, now_ms: u64, last_run: Option<u64>) -> bool {
+    pub fn is_due(&self, now_ms: u64, last_run: Option<u64>, late_fire_window_ms: u64) -> bool {
         let now = now_ms;
         let last = last_run;
         match &self.kind {
@@ -99,7 +99,7 @@ impl Schedule {
                     return false;
                 };
                 let step = 60_000;
-                let horizon = now.saturating_sub(24 * 3_600_000);
+                let horizon = now.saturating_sub(late_fire_window_ms);
                 let mut probe = now;
                 while probe >= horizon {
                     if cron.matches_ms(probe) {
@@ -278,6 +278,8 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 #[cfg(test)]
 mod tests {
+
+    const LATE_MS: u64 = 24 * 3_600_000;
     use super::*;
 
     /// Мс эпохи из UTC-полей.
@@ -294,19 +296,34 @@ mod tests {
     fn interval_due_by_elapsed() {
         let s = Schedule::new(ScheduleKind::Interval(IntervalMinutes::new(5).unwrap()));
         let last = ms(20771, 17, 29);
-        assert!(s.is_due(ms(20771, 18, 0), Some(last)), "5 минут истекли");
-        assert!(!s.is_due(ms(20771, 17, 31), Some(last)), "ещё рано");
+        assert!(
+            s.is_due(ms(20771, 18, 0), Some(last), LATE_MS),
+            "5 минут истекли"
+        );
+        assert!(
+            !s.is_due(ms(20771, 17, 31), Some(last), LATE_MS),
+            "ещё рано"
+        );
         // None — нет факта: файра нет (якорь первой встречи пишет юзкейс,
         // #1517: догон на None — класс масс-файра на потере state)
-        assert!(!s.is_due(nov14_1630_utc(), None), "нет факта — не файрит");
+        assert!(
+            !s.is_due(nov14_1630_utc(), None, LATE_MS),
+            "нет факта — не файрит"
+        );
     }
 
     #[test]
     fn daily_due_next_day() {
         let s = Schedule::new(ScheduleKind::Daily(JstTime::new(6, 0).unwrap()));
         let last = ms(20771, 21, 0);
-        assert!(s.is_due(ms(20772, 21, 0), Some(last)), "сутки прошли");
-        assert!(!s.is_due(ms(20772, 18, 0), Some(last)), "03:00 JST < 06:00");
+        assert!(
+            s.is_due(ms(20772, 21, 0), Some(last), LATE_MS),
+            "сутки прошли"
+        );
+        assert!(
+            !s.is_due(ms(20772, 18, 0), Some(last), LATE_MS),
+            "03:00 JST < 06:00"
+        );
     }
 
     #[test]
@@ -315,8 +332,11 @@ mod tests {
             at: JstTime::new(6, 0).unwrap(),
             on: JstDate::new(15, 11).unwrap(),
         });
-        assert!(s.is_due(ms(20771, 21, 0), None), "день настал");
-        assert!(!s.is_due(ms(20771, 21, 0), Some(1)), "уже запускался");
+        assert!(s.is_due(ms(20771, 21, 0), None, LATE_MS), "день настал");
+        assert!(
+            !s.is_due(ms(20771, 21, 0), Some(1), LATE_MS),
+            "уже запускался"
+        );
     }
 
     #[test]
@@ -333,20 +353,20 @@ mod tests {
         let now = ms(20771, 16, 33);
         let yesterday = now - 24 * 3_600_000;
         // None — нет факта: файра нет (якорь первой встречи — юзкейс, #1517)
-        assert!(!s.is_due(now, None), "нет факта — не файрит");
+        assert!(!s.is_due(now, None, LATE_MS), "нет факта — не файрит");
         assert!(
-            s.is_due(now, Some(yesterday)),
+            s.is_due(now, Some(yesterday), LATE_MS),
             "вчерашний запуск — файрим сегодня"
         );
         assert!(
-            !s.is_due(now, Some(ms(20771, 16, 31))),
+            !s.is_due(now, Some(ms(20771, 16, 31)), LATE_MS),
             "01:31 JST — после матча"
         );
         assert!(
-            !s.is_due(now, Some(ms(20771, 16, 30))),
+            !s.is_due(now, Some(ms(20771, 16, 30)), LATE_MS),
             "01:30 JST — сам матч"
         );
-        assert!(!s.is_due(ms(20771, 16, 29), Some(yesterday)));
+        assert!(!s.is_due(ms(20771, 16, 29), Some(yesterday), LATE_MS));
     }
 
     #[test]
@@ -366,7 +386,7 @@ mod tests {
         let fire = ms(20771, 16, 30) + 10_500; // 01:30:10.500 JST
         let next_tick = ms(20771, 16, 33) + 27_200; // 01:33:27.200 JST
         assert!(
-            !s.is_due(next_tick, Some(fire)),
+            !s.is_due(next_tick, Some(fire), LATE_MS),
             "та же плановая минута — остатки тиков не файрят"
         );
     }
@@ -387,16 +407,22 @@ mod tests {
         // матча: файра нет (Loop-факт постановки)
         let now = ms(20779, 20, 37) + 12_000;
         let reanchored = ms(20779, 13, 21);
-        assert!(!s.is_due(now, Some(reanchored)), "матч старше факта");
+        assert!(
+            !s.is_due(now, Some(reanchored), LATE_MS),
+            "матч старше факта"
+        );
         // факт вчера — файрим последнюю пропущенную минуту
         let old_fact = ms(20776, 11, 0); // 19.11 20:00 JST — старше матч-минуты 22.11 08:30
-        assert!(s.is_due(now, Some(old_fact)), "догон последней пропущенной");
+        assert!(
+            s.is_due(now, Some(old_fact), LATE_MS),
+            "догон последней пропущенной"
+        );
         // матч старше факта в пределах окна — нет: файр 23.11 09:00 JST
         // уже покрыл минуту 08:30 этого дня
         let late_fact = ms(20779, 0, 0); // 23.11 09:00 JST
         let far_now = ms(20779, 0, 30); // 23.11 09:30 JST
         assert!(
-            !s.is_due(far_now, Some(late_fact)),
+            !s.is_due(far_now, Some(late_fact), LATE_MS),
             "матч старше факта — нет"
         );
     }
@@ -413,19 +439,19 @@ mod tests {
         let fact = ms(20817, 16, 30);
         let new_year_minute = ms(20818, 16, 30);
         assert!(
-            s.is_due(new_year_minute, Some(fact)),
+            s.is_due(new_year_minute, Some(fact), LATE_MS),
             "1.01 — следующий день после 31.12"
         );
         // якорь того же дня до таргета: файр в таргет этого же дня
         let anchor_morning = ms(20817, 16, 0); // 31.12 01:00 JST
         let target_minute = ms(20817, 16, 30); // 31.12 01:30 JST
         assert!(
-            s.is_due(target_minute, Some(anchor_morning)),
+            s.is_due(target_minute, Some(anchor_morning), LATE_MS),
             "якорь до таргета — файр в плановую минуту этого дня"
         );
         // в тот же день после факта — тихо (один файр в сутки)
         assert!(
-            !s.is_due(ms(20817, 19, 0), Some(fact)),
+            !s.is_due(ms(20817, 19, 0), Some(fact), LATE_MS),
             "тот же jst-день — повтора нет"
         );
     }

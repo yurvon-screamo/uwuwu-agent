@@ -46,19 +46,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
-use uwuwu_usecase::{
-    Clock as _, ExecutorLoudness, IncidentLoudness, TickOutcome, TickUseCase,
-    EXECUTOR_UNAVAILABLE_COOLDOWN_MS, EXECUTOR_UNAVAILABLE_THRESHOLD,
-    EXECUTOR_UNAVAILABLE_WINDOW_MS, INCIDENT_COOLDOWN_MS, INCIDENT_THRESHOLD, INCIDENT_WINDOW_MS,
-};
+use uwuwu_usecase::{Clock as _, ExecutorLoudness, IncidentLoudness, TickOutcome, TickUseCase};
 
 /// Сигнал лимитного окна (#1477): пауза — норма контура, владельцу нужен
 /// факт начала окна. Threshold 1 — один строковый факт достаточен;
 /// cooldown ≥ самого длинного окна подписки (~5 ч) — один сигнал на окно
 /// (L2 ревью плана). Провайдер-специфичное окно живёт на уровне
 /// композиции, не в ядре (привязка не жёсткая — требование владельца).
-const LIMIT_SIGNAL_THRESHOLD: usize = 1;
-const LIMIT_SIGNAL_COOLDOWN_MS: u64 = 6 * 60 * 60_000;
 
 #[derive(Debug, thiserror::Error)]
 enum BootError {
@@ -1091,7 +1085,7 @@ async fn incident_signal(
          ({} мин): массовая парковка stage-сессий в Needs attention. \
          Разбор — на доске.",
         loudness.escalations_in_window(),
-        INCIDENT_WINDOW_MS / 60_000,
+        uwuwu_usecase::runtime_values::incident_window_ms() / 60_000,
     );
     match notify {
         Some((tg, chat)) => match tg.send_message(*chat, &text).await {
@@ -1169,7 +1163,7 @@ async fn executor_unavailable_signal(
          дример/CUP деградированы, спавны в hold. Лечение: рестарт rathole-клиента на ноде.",
         incident.executor,
         incident.failures_in_window,
-        EXECUTOR_UNAVAILABLE_WINDOW_MS / 60_000,
+        uwuwu_usecase::runtime_values::executor_unavailable_window_ms() / 60_000,
     );
     match notify {
         Some((tg, chat)) => match tg.send_message(*chat, &text).await {
@@ -1213,7 +1207,7 @@ async fn preempt_pressure_signal(
          очереди кандидатов гасят волной, строки возвращаются в очередь. \
          Проверить ёмкость капа и приоритеты строк.",
         loudness.escalations_in_window(),
-        INCIDENT_WINDOW_MS / 60_000,
+        uwuwu_usecase::runtime_values::incident_window_ms() / 60_000,
     );
     match notify {
         Some((tg, chat)) => match tg.send_message(*chat, &text).await {
@@ -1251,29 +1245,35 @@ async fn tick_loop(args: TickLoopArgs) {
     // осознанно: волна эскалаций, разнесённая через рестарт, одного сигнала
     // не даст — «рестарт = свежее окно» (философия ADR-107), персистентность
     // планом не требовалась.
-    let mut loudness =
-        IncidentLoudness::new(INCIDENT_THRESHOLD, INCIDENT_WINDOW_MS, INCIDENT_COOLDOWN_MS);
+    let mut loudness = IncidentLoudness::new(
+        uwuwu_usecase::runtime_values::incident_threshold(),
+        uwuwu_usecase::runtime_values::incident_window_ms(),
+        uwuwu_usecase::runtime_values::incident_cooldown_ms(),
+    );
     // Громкость деградации executor'ов (#1312): per-executor инциденты —
     // те же параметры окна, что у сталла; окно неперсистентно осознанно
     // («рестарт = свежее окно», философия ADR-107).
     let mut executor_incidents = ExecutorLoudness::new(
-        EXECUTOR_UNAVAILABLE_THRESHOLD,
-        EXECUTOR_UNAVAILABLE_WINDOW_MS,
-        EXECUTOR_UNAVAILABLE_COOLDOWN_MS,
+        uwuwu_usecase::runtime_values::executor_unavailable_threshold(),
+        uwuwu_usecase::runtime_values::executor_unavailable_window_ms(),
+        uwuwu_usecase::runtime_values::executor_unavailable_cooldown_ms(),
     );
     // Громкость давки CUP (#1412): глобальная размерность (давка — явление
     // всех исполнителей сразу, per-executor не подходит) — отдельный
     // инстанс того же IncidentLoudness; окно неперсистентно — философия
     // ADR-107.
-    let mut preempt_loudness =
-        IncidentLoudness::new(INCIDENT_THRESHOLD, INCIDENT_WINDOW_MS, INCIDENT_COOLDOWN_MS);
+    let mut preempt_loudness = IncidentLoudness::new(
+        uwuwu_usecase::runtime_values::incident_threshold(),
+        uwuwu_usecase::runtime_values::incident_window_ms(),
+        uwuwu_usecase::runtime_values::incident_cooldown_ms(),
+    );
     // Громкость лимитного окна (#1477): threshold 1 + cooldown ≥ окна —
     // один сигнал на окно исчерпания подписки; окно неперсистентно —
     // философия ADR-107.
     let mut limit_loudness = IncidentLoudness::new(
-        LIMIT_SIGNAL_THRESHOLD,
-        INCIDENT_WINDOW_MS,
-        LIMIT_SIGNAL_COOLDOWN_MS,
+        uwuwu_usecase::runtime_values::limit_signal_threshold(),
+        uwuwu_usecase::runtime_values::incident_window_ms(),
+        uwuwu_usecase::runtime_values::limit_signal_cooldown_ms(),
     );
     loop {
         let started = std::time::Instant::now();

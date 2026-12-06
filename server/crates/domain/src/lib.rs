@@ -23,10 +23,7 @@ pub use cron::{
     civil_from_days, jst_fields, CronField, CronMaster, CronSchedule, CronValues, IntervalMinutes,
     JstDate, JstTime, Schedule,
 };
-pub use guard::{
-    sighting_is_live, sighting_known, spawn_guard, SessionSighting, SpawnGuard,
-    SLOT_SESSION_LIVE_MS,
-};
+pub use guard::{sighting_is_live, sighting_known, spawn_guard, SessionSighting, SpawnGuard};
 pub use project::{Goal, Persona, Project, ProjectName};
 pub use task::{BranchName, PrUrl, SessionRef, Slot, Status, Task, TaskFields, Vcs};
 pub use task::{Complexity, Priority};
@@ -37,5 +34,4 @@ pub use cron::ScheduleKind;
 pub use pipeline::{
     awaits, can_preempt, decide, gate, is_continuation, review_round_step, Action, Awaits, Gate,
     LoopOutcome, PeakWindow, ReviewRoundStep, ReviewVerdict, SpawnLoop, SpawnPolicy, UtcMinute,
-    REVIEW_ROUND_CAP,
 };

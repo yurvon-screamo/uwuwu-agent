@@ -7,15 +7,6 @@ use std::collections::HashMap;
 
 use super::incident::IncidentLoudness;
 
-/// Порог: столько отказов executor'а за окно сигналят. Тик 180 c: живой
-/// стейл-туннель сигналит за ~3 тика (≈9 мин); моргающие деградации ловит
-/// окно — «за окно» вместо строго «подряд» (ревью плана #1312).
-pub const EXECUTOR_UNAVAILABLE_THRESHOLD: usize = 3;
-/// Окно скользящего счёта отказов.
-pub const EXECUTOR_UNAVAILABLE_WINDOW_MS: u64 = 60 * 60_000;
-/// Анти-повтор: повторный сигнал executor'а не раньше cooldown.
-pub const EXECUTOR_UNAVAILABLE_COOLDOWN_MS: u64 = 60 * 60_000;
-
 /// Один инцидент: executor + масштаб (отказы в окне) — поля текста сигнала.
 pub struct ExecutorIncident {
     pub executor: String,

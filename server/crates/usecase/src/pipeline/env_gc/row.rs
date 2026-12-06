@@ -112,7 +112,10 @@ pub(super) async fn preflight_row<'a>(
     }
     let env_sessions = sessions_in_env(ctx.sightings, ctx.env_root, number);
     // Гард 2: живая сессия в env — строка переедет следующим проходом.
-    if env_sessions.iter().any(|s| sighting_is_live(s, ctx.now_ms)) {
+    if env_sessions
+        .iter()
+        .any(|s| sighting_is_live(s, ctx.now_ms, crate::runtime_values::slot_session_live_ms()))
+    {
         out.held_live += 1;
         tracing::info!(
             event = "env.gc.held",
@@ -126,7 +129,7 @@ pub(super) async fn preflight_row<'a>(
     // (ADR-041 «терминируются сессии»; 404 — идемпотентно ок).
     for s in env_sessions
         .iter()
-        .filter(|s| !sighting_is_live(s, ctx.now_ms))
+        .filter(|s| !sighting_is_live(s, ctx.now_ms, crate::runtime_values::slot_session_live_ms()))
     {
         if let Err(e) = ctx.sessions.delete_session(&s.id).await {
             tracing::warn!(
