@@ -1573,6 +1573,80 @@ mod tests {
         assert_eq!(pair.days_closed, 0);
     }
 
+    /// #1933: пара классов — единственный вход сценария парковки на стенде
+    /// (инвариант записи пару не пропускает). Сид обязан положить флаги в
+    /// оба носителя тика: строку снапшота и REST-обогащение. Потеря любого
+    /// делает гард пары слепым и стендовый e2e — пустым.
+    #[tokio::test]
+    async fn seeded_class_pair_reaches_snapshot_and_enrichment() {
+        let hub = MemoryHub::with_seeds(parse_seeds(
+            "stand:903:In Progress:high:0:classes=direct+ft;\
+             stand:904:In Progress:high:0:classes=ft",
+        ));
+        let rows = hub.read_board("stand").await.expect("доска");
+        let flags = |n: u64| {
+            rows.iter()
+                .find(|t| t.number() == n)
+                .map(|t| (t.direct(), t.fact_track()))
+        };
+        assert_eq!(flags(903), Some((true, true)), "пара видна снапшоту");
+        assert_eq!(flags(904), Some((false, true)), "одиночный флаг");
+
+        let pair = hub.issue_fields(903).await.expect("обогащение");
+        assert!(
+            pair.direct() && pair.fact_track(),
+            "пара видна REST-обогащению — гард тика её увидит"
+        );
+        let single = hub.issue_fields(904).await.expect("обогащение");
+        assert!(
+            !single.direct() && single.fact_track(),
+            "обогащение не дорисовывает соседний флаг"
+        );
+    }
+
+    /// #1933: срез A — флаг `fact_track` едет путём `direct`. Запись ячейки
+    /// доски обязана попасть в оба носителя: иначе `apply_fields` сбросит
+    /// флаг на первом же чтении (прецеденты direct #1616, complexity #1689).
+    #[tokio::test]
+    async fn fact_track_cell_write_reaches_snapshot_and_enrichment() {
+        let hub = MemoryHub::with_seeds(parse_seeds("stand:905:In Progress:high:0"));
+        hub.read_board("stand").await.expect("материализация сида");
+        hub.set_board_cells("stand", 905, None, None, None, Some(true), None)
+            .await
+            .expect("запись fact_track");
+        let rows = hub.read_board("stand").await.expect("доска");
+        let row = rows.iter().find(|t| t.number() == 905).expect("строка");
+        assert!(row.fact_track(), "флаг виден снапшоту после записи");
+        assert!(!row.direct(), "соседний флаг не задет");
+        assert!(
+            hub.issue_fields(905)
+                .await
+                .expect("обогащение")
+                .fact_track(),
+            "флаг в REST-обогащении — apply_fields его не сбросит"
+        );
+
+        hub.set_board_cells("stand", 905, None, None, None, Some(false), None)
+            .await
+            .expect("снятие fact_track");
+        let rows = hub.read_board("stand").await.expect("доска");
+        assert!(
+            !rows
+                .iter()
+                .find(|t| t.number() == 905)
+                .expect("строка")
+                .fact_track(),
+            "снятый флаг не держится в снапшоте"
+        );
+        assert!(
+            !hub.issue_fields(905)
+                .await
+                .expect("обогащение")
+                .fact_track(),
+            "снятый флаг не держится в обогащении"
+        );
+    }
+
     #[tokio::test]
     async fn seeded_priority_reaches_read_board() {
         // Носитель приоритета на стенде (преемпшен CUP #1259): сид с
