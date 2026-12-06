@@ -78,7 +78,42 @@ pub(super) fn wake_usecase(
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
     });
-    let sessions = Arc::new(FakeSessions {
+    let sessions = Arc::new(fake_sessions(activity_ms, idle_reply));
+    (
+        tick_over(board, sessions.clone(), state.clone()),
+        sessions,
+        state,
+    )
+}
+
+/// Тик над уже собранной доской: строки меняются между тиками
+/// (гард пары классов #1933 — точка вставки и повтор).
+pub(super) fn tick_over(
+    board: Arc<FakeBoard>,
+    sessions: Arc<FakeSessions>,
+    state: Arc<MemState>,
+) -> TickUseCase {
+    TickUseCase {
+        board,
+        sessions: Arc::new(SessionRouter::uniform(sessions)),
+        prs: Arc::new(FakePrs {
+            state: PrState::Missing,
+            merges: Mutex::default(),
+            merge_fails: AtomicBool::new(false),
+            probes: Mutex::default(),
+            url: Mutex::default(),
+        }),
+        clock: Arc::new(FixedClock),
+        state,
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: 0,
+        quota: None,
+    }
+}
+
+/// Фейк сессий с настройками будильника (общий для харнесов, #1933).
+pub(super) fn fake_sessions(activity_ms: Option<u64>, idle_reply: bool) -> FakeSessions {
+    FakeSessions {
         switched: Mutex::default(),
         prompts: Mutex::default(),
         spawned: Mutex::default(),
@@ -117,24 +152,7 @@ pub(super) fn wake_usecase(
         background_busy_age: None,
         jobs_err_sessions: Mutex::default(),
         jobs_calls: std::sync::atomic::AtomicUsize::new(0),
-    });
-    let u = TickUseCase {
-        board,
-        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-        }),
-        clock: Arc::new(FixedClock),
-        state: state.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
-        boot_ms: 0,
-        quota: None,
-    };
-    (u, sessions, state)
+    }
 }
 
 pub(super) fn review_window_comments() -> Vec<CommentRef> {

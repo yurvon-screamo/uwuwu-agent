@@ -2,6 +2,7 @@
 //! через порты. Оркестрация знает слова (логи/промпты) — домен нет.
 
 use super::actions::{LostAct, WakeAct};
+use super::class_guard;
 use super::stall_gates::StallAct;
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
@@ -83,6 +84,10 @@ pub struct TickOutcome {
     pub automerge_bounced: usize,
     /// Строк, переведённых в Needs attention спавн-петлёй.
     pub attention_flagged: usize,
+    /// Строк, запаркованных гардом классовой пары `Direct`+`FactTrack`
+    /// (#1933): пара объяснена владельцу комментом, укороченный контур
+    /// не стартует. Read-лаг подтверждения тоже считается.
+    pub classes_conflict: usize,
     /// Автопингов сталл-детекта (ход завершён, статус не переведён).
     pub stall_pings: usize,
     /// Мягких пингов (idle-сессия, прямой промпт — санкция владельца 16.11).
@@ -591,6 +596,7 @@ impl TickUseCase {
             limit_paused = out.limit_paused,
             live_job_suppressed = out.live_job_suppressed,
             review_flagged = out.review_flagged,
+            classes_conflict = out.classes_conflict,
             session_lost_flagged = out.session_lost_flagged,
             observed = out.observed,
             spawns_allowed = out.spawns_allowed,
@@ -648,6 +654,45 @@ impl TickUseCase {
         // Live-only: observe стейт не пишет.
         if view.plan.mode != Mode::Live {
             return RowPreparation::Snapshot;
+        }
+        // Гард классовой пары (#1933) — до выхода «статус не менялся»:
+        // пара, выставленная при неизменном статусе, иначе не замечается.
+        // Сначала объяснение владельцу, потом парковка; исход — строка
+        // снимается с тика, укороченный контур не стартует.
+        let number = view.task_ref.number();
+        let class_sink = class_guard::BoardSink {
+            board: self.board.as_ref(),
+            name: &view.board.board,
+        };
+        match class_guard::run(
+            &class_sink,
+            self.state.as_ref(),
+            &view.board.board,
+            view.task_ref,
+        )
+        .await
+        {
+            Ok(class_guard::ClassGuard::Clear) => {}
+            Ok(class_guard::ClassGuard::Parked) => {
+                effects.out.classes_conflict += 1;
+                return RowPreparation::Skip;
+            }
+            Ok(class_guard::ClassGuard::ParkedUnverified) => {
+                effects.out.classes_conflict += 1;
+                return RowPreparation::Skip;
+            }
+            Ok(class_guard::ClassGuard::ParkFailed) => {
+                effects.out.actions_failed += 1;
+                return RowPreparation::Skip;
+            }
+            Ok(class_guard::ClassGuard::ExplainFailed) => {
+                effects.out.actions_failed += 1;
+            }
+            Err(e) => {
+                effects.out.actions_failed += 1;
+                tracing::warn!(event = "row.classes_conflict_failed", number, error = %e,
+                    "Гард пары классов отказал — строка обслужена обычным путём");
+            }
         }
         self.state.reset_stale_spawn_loops(
             &view.board.board,

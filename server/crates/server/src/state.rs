@@ -38,6 +38,11 @@ struct RowState {
     /// ревью-стадию с живой сессией ждёт доставки (компакт + промпт).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     round_reentry: bool,
+    /// Пара классов объяснена владельцу (#1933): комментарий-причина
+    /// `Direct`+`FactTrack` доставлен — повторный не пишется, пока пара
+    /// стоит. Снимается, когда пара снята с носителя.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    class_conflict: bool,
 }
 
 /// Состояние бота (секция `bots`): вечная сессия + offset апдейтов ТГ.
@@ -506,6 +511,28 @@ impl TickStateStore for JsonStateStore {
         let mut guard = self.state.lock().expect("state lock");
         if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
             row.lost = None;
+        }
+    }
+
+    fn class_conflict_explained(&self, board: &str, number: u64) -> bool {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .get(&Self::key(board, number))
+            .is_some_and(|row| row.class_conflict)
+    }
+
+    fn set_class_conflict_explained(&self, board: &str, number: u64, explained: bool) {
+        let mut guard = self.state.lock().expect("state lock");
+        if explained {
+            guard
+                .rows
+                .entry(Self::key(board, number))
+                .or_default()
+                .class_conflict = true;
+        } else if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
+            row.class_conflict = false;
         }
     }
 

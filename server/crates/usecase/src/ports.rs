@@ -719,6 +719,11 @@ pub trait TickStateStore: Send + Sync {
     fn lost_session(&self, board: &str, number: u64) -> Option<(Status, u32)>;
     fn mark_lost_session(&self, board: &str, number: u64, status: Status);
     fn clear_lost_session(&self, board: &str, number: u64);
+    /// Объяснение классовой пары (#1933): владельцу уже отправлен
+    /// комментарий-причина пары `Direct`+`FactTrack` — повторный не
+    /// пишется, пока пара стоит. Ключ — строка доски.
+    fn class_conflict_explained(&self, board: &str, number: u64) -> bool;
+    fn set_class_conflict_explained(&self, board: &str, number: u64, explained: bool);
     /// Сброс кулдауна спавна слота: ячейка снята переходом — новый спавн
     /// раунда не ждёт кулдаун прошлого.
     fn clear_spawn_ms(&self, board: &str, number: u64, slot: Slot);
