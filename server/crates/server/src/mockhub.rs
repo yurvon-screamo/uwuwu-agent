@@ -1549,6 +1549,30 @@ mod tests {
         assert!(!t.automerge());
     }
 
+    #[test]
+    fn parse_seeds_reads_class_flags_tail() {
+        // #1933: пару `Direct`+`FactTrack` инвариант записи не пропускает
+        // (create и task_edit), стенду она нужна входом гарда — хвост
+        // сида. Оба написания флага (`ft` из доки, `fact_track`) — одно.
+        let rows = parse_seeds(
+            "stand:903:In Progress:high:0:classes=direct+ft;\
+             stand:904:In Progress:high:0:classes=fact_track;\
+             stand:905:In Progress:high:0:classes=direct",
+        );
+        let flags = |n: u64| {
+            rows.iter()
+                .find(|r| r.number == n)
+                .map(|r| (r.direct, r.fact_track))
+        };
+        assert_eq!(flags(903), Some((true, true)), "пара: direct + ft");
+        assert_eq!(flags(904), Some((false, true)), "одиночный факт-трек");
+        assert_eq!(flags(905), Some((true, false)), "одиночный direct");
+        // хвост классов не съедает приоритет и возраст закрытия
+        let pair = rows.iter().find(|r| r.number == 903).unwrap();
+        assert_eq!(pair.priority, Priority::High);
+        assert_eq!(pair.days_closed, 0);
+    }
+
     #[tokio::test]
     async fn seeded_priority_reaches_read_board() {
         // Носитель приоритета на стенде (преемпшен CUP #1259): сид с

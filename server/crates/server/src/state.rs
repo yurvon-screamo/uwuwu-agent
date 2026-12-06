@@ -39,8 +39,9 @@ struct RowState {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     round_reentry: bool,
     /// Пара классов объяснена владельцу (#1933): комментарий-причина
-    /// `Direct`+`FactTrack` доставлен — повторный не пишется, пока пара
-    /// стоит. Снимается, когда пара снята с носителя.
+    /// `Direct`+`FactTrack` доставлен — на этом эпизоде второй не пишется.
+    /// Снимается на любом тике, где строка вне активной стадии (в том
+    /// числе после парковки): возврат строки с той же парой — новый эпизод.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     class_conflict: bool,
 }
@@ -1157,6 +1158,44 @@ mod tests {
         );
         assert_eq!(row.fails, 2, "счётчик отказов переживает рестарт");
         assert_eq!(s.cron_row("нет-такого").fails, 0, "нет записи — дефолт");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// #1933: маркер эпизода пары классов — факт носителя, не процесса:
+    /// переживает рестарт, иначе повтор тика объяснил бы пару второй раз.
+    /// Снятие — отдельный вызов (пара ушла или строка ушла из стадии).
+    #[test]
+    fn class_conflict_marker_persists_across_restart() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-state-class-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        {
+            let s = store(path.clone());
+            assert!(!TickStateStore::class_conflict_explained(
+                &s,
+                "Задачи uwuwu",
+                7
+            ));
+            TickStateStore::set_class_conflict_explained(&s, "Задачи uwuwu", 7, true);
+            TickStateStore::save(&s).unwrap();
+        }
+        let s = store(path.clone());
+        assert!(
+            TickStateStore::class_conflict_explained(&s, "Задачи uwuwu", 7),
+            "рестарт не теряет объяснение — второго комментария не будет"
+        );
+        TickStateStore::set_class_conflict_explained(&s, "Задачи uwuwu", 7, false);
+        assert!(!TickStateStore::class_conflict_explained(
+            &s,
+            "Задачи uwuwu",
+            7
+        ));
+        // другой номер и другая доска маркер не задевают
+        assert!(!TickStateStore::class_conflict_explained(
+            &s,
+            "Задачи origa",
+            7
+        ));
         std::fs::remove_dir_all(&dir).ok();
     }
 
