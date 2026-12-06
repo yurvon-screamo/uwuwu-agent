@@ -60,7 +60,71 @@ fn spawn_prompt_carries_data_marker_pointer_and_contract() {
     assert!(prompt.contains("stage=developer/design"));
     assert!(prompt.contains("Methodology: agents/developer.md"));
     assert!(prompt.contains("SLEEPS after the reply"));
-    assert!(prompt.contains("uwuwu_person_show") && prompt.contains("uwuwu_docs_read"));
+    assert!(
+        prompt.contains("tools.uwuwu.person_show()")
+            && prompt.contains("tools.uwuwu.docs_read({slug:")
+    );
+}
+
+#[test]
+fn spawn_prompt_tool_examples_name_the_board_project() {
+    let task = Task::new(7, "t".into(), Status::Design);
+    for slot in [Slot::Design, Slot::Dev] {
+        let prompt = spawn_prompt(&board(), &task, slot);
+        assert!(
+            prompt.contains(&format!(
+                "tools.uwuwu.task_edit({{number: 7, project: \"{PROJECT}\", status:"
+            )),
+            "{slot:?}: статусный вызов обязан нести проект доски"
+        );
+        assert!(
+            prompt.contains(&format!(
+                "tools.uwuwu.task_get({{number: 7, project: \"{PROJECT}\"}})"
+            )),
+            "{slot:?}: карточка читается с доски проекта"
+        );
+    }
+}
+
+#[test]
+fn spawn_prompt_examples_use_code_mode_call_form() {
+    let task = Task::new(7, "t".into(), Status::Design);
+    let prompt = spawn_prompt(&board(), &task, Slot::Dev);
+
+    for call in [
+        "tools.uwuwu.task_get({number: 7, project:",
+        "tools.uwuwu.person_show()",
+        "tools.uwuwu.docs_read({slug:",
+        "tools.uwuwu.task_edit({number: 7, project:",
+        "tools.uwuwu.task_comment({number: 7, text:",
+        "tools.uwuwu.task_claim({session:",
+    ] {
+        assert!(
+            prompt.contains(call),
+            "пример в форме Code Mode потерян: {call}"
+        );
+    }
+    for bare in [
+        "uwuwu_task_edit {",
+        "uwuwu_task_get {",
+        "uwuwu_person_show",
+        "uwuwu_docs_read {",
+        "uwuwu_task_comment",
+        "uwuwu_task_claim {",
+    ] {
+        assert!(
+            !prompt.contains(bare),
+            "голое MCP-имя в примере вызова: {bare}"
+        );
+    }
+    let comment_example = prompt
+        .lines()
+        .find(|line| line.contains("tools.uwuwu.task_comment({number:"))
+        .expect("пример task_comment найден выше");
+    assert!(
+        !comment_example.contains("project"),
+        "comment адресуется по номеру — project примеру не нужен"
+    );
 }
 
 #[test]

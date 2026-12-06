@@ -1152,7 +1152,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
     // приписывает фабрика, и пример из шаблона не должен звать их туда.
     let claim_hint = match slot {
         Slot::Design | Slot::Dev => {
-            "\n- claim the dev slot: uwuwu_task_claim {session: your ses_…}"
+            "\n- claim the dev slot: tools.uwuwu.task_claim({session: your ses_…})"
         }
         _ => "",
     };
@@ -1179,24 +1179,26 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
          \n\
          ⚠ Turn contract: your session SLEEPS after the reply — the pipeline will not\n\
          continue until you close the transaction. Do not end the turn without one of:\n\
-         1) a status transition (uwuwu_task_edit {{number, status}}): {finish};\n\
-         2) a question to the owner in a comment (uwuwu_task_comment) + status\n\
+         1) a status transition (tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}})): {finish};\n\
+         2) a question to the owner in a comment (tools.uwuwu.task_comment) + status\n\
          «Needs attention».\n\
          «Worked and went silent» = the row hangs until the pipeline auto-ping\n\
          (15 min after a finished turn, up to 60 min while the turn is in progress).\n\
          \n\
          After the owner answers a question in Needs attention: fix the verbatim\n\
-         reply in the body or thread, then call uwuwu_task_edit with owner_answer\n\
+         reply in the body or thread, then call tools.uwuwu.task_edit with owner_answer\n\
          set to that reply and the source status — the gate requires it.\n\
          \n\
          The platform goes through the uwuwu server MCP tools (Code Mode: tools.uwuwu.*):\n\
-         - task body and comments: uwuwu_task_get {{number: {number}}}\n\
-         - owner persona (read first): uwuwu_person_show\n\
-         - project canon docs: uwuwu_docs_read {{slug: \"Projects/{project}/README\"}},\n\
+         - task body and comments: tools.uwuwu.task_get({{number: {number}, project: \"{project}\"}})\n\
+         - owner persona (read first): tools.uwuwu.person_show()\n\
+         - project canon docs: tools.uwuwu.docs_read({{slug: \"Projects/{project}/README\"}}),\n\
            Design Spec (Projects/{project}/Design Spec; if absent — a normal skip), Deployment\n\
-         - run the task: uwuwu_task_edit / task_comment{claim_hint}\n\
+         - run the task: tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}})\n\
+           / tools.uwuwu.task_comment({{number: {number}, text: …}}) — the status call always names\n\
+           the board project; comment and claim are number-addressed{claim_hint}\n\
          \n\
-         Work per the AGENTS.md canon; reports and questions go in comments (uwuwu_task_comment).",
+         Work per the AGENTS.md canon; reports and questions go in comments (tools.uwuwu.task_comment).",
         number = task.number(),
         title = task.title(),
         board = board.board,
