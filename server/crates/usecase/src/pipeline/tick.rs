@@ -639,20 +639,43 @@ impl TickUseCase {
     /// основной путь; отложенный вердикт (#1837) закрывает пропущенный
     /// план-ревью и возврат из Needs attention. Код-фикс раунда
     /// (ResultReview→InProgress) исключён: там нужна история реализации.
-    fn plan_approve(&self, board: &BoardPlan, task: &Task, prev: Option<Status>) -> bool {
+    async fn plan_approve(&self, board: &BoardPlan, task: &Task, prev: Option<Status>) -> bool {
         if task.status() != Status::InProgress {
             return false;
         }
         if prev == Some(Status::ReviewPlan) {
             return true;
         }
+        // Вердикт #1837 не несёт стадию: approve код-ревью после паузы
+        // или при пропущенном тике не должен компактить историю реализации.
         if matches!(
             prev,
-            Some(Status::ReviewResult) | Some(Status::ReviewTesting) | Some(Status::Testing)
-        ) {
+            Some(Status::ReviewResult)
+                | Some(Status::ReviewTesting)
+                | Some(Status::Testing)
+                | Some(Status::InProgress)
+        ) || self.state.review_verdict(&board.board, task.number())
+            != Some(ReviewVerdict::Approve)
+        {
             return false;
         }
-        self.state.review_verdict(&board.board, task.number()) == Some(ReviewVerdict::Approve)
+        // Пауза из код-ревью: сессия результат-ревьювателя живее вердикта.
+        if let Some(session) = task.session_of(Slot::ResultReview) {
+            if let Ok(Some(activity)) = self
+                .sessions
+                .project(&board.project)
+                .last_activity_ms(session)
+                .await
+            {
+                let comments = self.board.latest_comments(task.number()).await.ok();
+                if let Some(newest) = comments.and_then(|c| c.last().cloned()) {
+                    if activity >= newest.created_ms {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Подготовка строки: enrichment-гард (#1163), раунд слота и кап
@@ -715,7 +738,7 @@ impl TickUseCase {
         // не сработало бы — чистим здесь, до раннего выхода хелпера.
         // Признак approve (#1837) ловит пару, которую тик пропустил: пауза
         // Needs attention или план-ревью короче периода наблюдения.
-        let boundary = self.plan_approve(view.board, view.task_ref, prev);
+        let boundary = self.plan_approve(view.board, view.task_ref, prev).await;
         if !boundary {
             self.state
                 .set_dev_boundary(&view.board.board, view.task_ref.number(), None);
@@ -1422,7 +1445,7 @@ impl TickUseCase {
                     session = %session,
                     "Re-entry в Testing: сессия тестера сохранена — дельта-промпт доставляется в неё же"
                 );
-            } else if slot == Slot::Dev && self.plan_approve(board, task, prev) {
+            } else if slot == Slot::Dev && self.plan_approve(board, task, prev).await {
                 // Компакт на границе плана: отдельная запись, не общий
                 // маркер — чужой ре-entry маркер не должен компактить дева.
                 self.state

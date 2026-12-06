@@ -14,6 +14,7 @@ pub(crate) mod degraded_list_support;
 #[cfg(test)]
 mod degraded_list_tests;
 mod dev_boundary;
+mod dev_tail;
 pub mod dreamer;
 pub mod env_gc;
 #[cfg(test)]

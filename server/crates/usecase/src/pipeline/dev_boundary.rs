@@ -5,12 +5,10 @@
 //! текст берётся из сырого хвоста после seen без own-среза.
 
 use crate::error::{UsecaseError, UsecaseResult};
-use crate::pipeline::actions::{spawn_prompt, tail_after_seen, WakeAct};
+use crate::pipeline::actions::{spawn_prompt, WakeAct};
+use crate::pipeline::dev_tail::{give_up, raw_tail, DELIVERY_LIMIT};
 use crate::pipeline::tick::{BoardPlan, CupGate};
 use uwuwu_domain::{Agent, Slot, Task};
-
-/// Предел отказов шагов доставки: компакт, пин агента, промпт.
-const DELIVERY_LIMIT: u32 = 3;
 
 impl super::tick::TickUseCase {
     /// Доставка границы перед обычным разбором комментов. `Some` — ход
@@ -36,7 +34,14 @@ impl super::tick::TickUseCase {
             return Ok(Some(WakeAct::Deferred));
         }
         if attempts >= DELIVERY_LIMIT {
-            return self.give_up_dev_boundary(board, task, admitted).await;
+            return give_up(
+                self.board.as_ref(),
+                self.state.as_ref(),
+                board,
+                task.number(),
+                admitted,
+            )
+            .await;
         }
         if !self.session_idle(board, session).await {
             return Ok(Some(WakeAct::None));
@@ -81,7 +86,13 @@ impl super::tick::TickUseCase {
                     .await;
             }
         }
-        let tail = self.raw_tail(board, task.number()).await?;
+        let tail = raw_tail(
+            self.board.as_ref(),
+            self.state.as_ref(),
+            board,
+            task.number(),
+        )
+        .await?;
         let prompt = format!(
             "{}\n\nImplementation phase. The plan is in the task body.\n{}",
             spawn_prompt(board, task, Slot::Dev),
@@ -106,23 +117,6 @@ impl super::tick::TickUseCase {
             "Промпт реализации доставлен в компактнутую сессию дева"
         );
         Ok(Some(WakeAct::Woke))
-    }
-
-    /// Хвост комментов после seen без own-среза: вердикт старше активности
-    /// после компакции, но остаётся доступным для блока промпта и поста.
-    async fn raw_tail(&self, board: &BoardPlan, number: u64) -> UsecaseResult<Tail> {
-        let comments = self.board.latest_comments(number).await?;
-        let seen = self.state.last_comment_id(&board.board, number);
-        let tail = tail_after_seen(comments, seen.as_deref());
-        let last_id = tail.last().map(|c| c.id.clone());
-        Ok(Tail {
-            text: tail
-                .iter()
-                .map(|c| c.body.as_str())
-                .collect::<Vec<_>>()
-                .join("\n\n---\n\n"),
-            last_id,
-        })
     }
 
     /// Отказ шага: потеря сессии идёт в штатную маршрутизацию; прочие
@@ -152,57 +146,13 @@ impl super::tick::TickUseCase {
                 .set_dev_boundary(&board.board, task.number(), Some((next, admitted)));
             return Ok(Some(WakeAct::None));
         }
-        self.give_up_dev_boundary(board, task, admitted).await
-    }
-
-    /// Запасной носитель: свежий пост до снятия записи. Err поста держит
-    /// запись на пределе — следующий тик повторит только пост.
-    async fn give_up_dev_boundary(
-        &self,
-        board: &BoardPlan,
-        task: &Task,
-        admitted: bool,
-    ) -> UsecaseResult<Option<WakeAct>> {
-        let tail = self.raw_tail(board, task.number()).await?;
-        let body = if admitted && !tail.text.is_empty() {
-            format!(
-                "Implementation phase for task #{}: the plan is in the task body.\n{}",
-                task.number(),
-                tail.text
-            )
-        } else {
-            format!(
-                "Implementation phase for task #{}: the plan is in the task body.",
-                task.number()
-            )
-        };
-        if let Err(e) = self.board.post_comment(task.number(), &body).await {
-            tracing::warn!(
-                event = "stage.dev_boundary_post_failed",
-                number = task.number(),
-                error = %e,
-                "Запасной пост не опубликован — запись остаётся на пределе"
-            );
-            self.state.set_dev_boundary(
-                &board.board,
-                task.number(),
-                Some((DELIVERY_LIMIT, admitted)),
-            );
-            return Ok(Some(WakeAct::None));
-        }
-        self.state
-            .set_dev_boundary(&board.board, task.number(), None);
-        tracing::warn!(
-            event = "stage.dev_boundary_delivery_gave_up",
-            number = task.number(),
+        give_up(
+            self.board.as_ref(),
+            self.state.as_ref(),
+            board,
+            task.number(),
             admitted,
-            "Доставка границы дева прекращена: вердикт перенесён в свежий пост"
-        );
-        Ok(None)
+        )
+        .await
     }
-}
-
-struct Tail {
-    text: String,
-    last_id: Option<String>,
 }

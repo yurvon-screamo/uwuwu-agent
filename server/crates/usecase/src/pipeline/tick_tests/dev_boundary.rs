@@ -22,6 +22,7 @@ fn boundary_usecase(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(sessions);
     let prs = Arc::new(FakePrs {
@@ -54,6 +55,21 @@ fn boundary_task(number: u64, session: &str) -> Task {
 
 fn verdict_body(prompt: &str) -> bool {
     prompt.contains("approve: план ок")
+}
+
+struct LongClock;
+
+impl crate::ports::Clock for LongClock {
+    fn utc_minute(&self) -> uwuwu_domain::UtcMinute {
+        uwuwu_domain::UtcMinute {
+            minute_of_day: 100,
+            weekday: 3,
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        20 * 60_000
+    }
 }
 
 #[tokio::test]
@@ -343,6 +359,9 @@ async fn respawn_clears_boundary_record_before_new_prompt() {
         .unwrap()
         .statuses
         .push((78, Status::ReviewPlan));
+    // Запись уже открыта (CUP держал доставку) — именно тут спавн обязан
+    // её снять, иначе следующий тик компактит только что созданную сессию.
+    state.set_dev_boundary("B", 78, Some((0, false)));
     let mut sessions = FakeSessions::new();
     sessions.idle_reply = true;
     sessions
@@ -365,6 +384,11 @@ async fn respawn_clears_boundary_record_before_new_prompt() {
         "свежая сессия не компактится"
     );
     assert_eq!(state.dev_boundary("B", 78), None, "запись снята спавном");
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "второй тик не компактит свежую сессию"
+    );
 }
 
 #[tokio::test]
@@ -381,16 +405,17 @@ async fn post_failure_keeps_record_at_limit_and_retries_only_post() {
     sessions.idle_reply = true;
     sessions.prompt_fails = true;
     let comments = vec![CommentRef {
-        id: "post-fail".into(),
+        id: "verdict".into(),
         created_ms: 3000,
-        body: "post-fail".into(),
+        body: "approve: план ок".into(),
     }];
-    let (usecase, board, _) = boundary_usecase(
+    let (mut usecase, board, sessions) = boundary_usecase(
         vec![boundary_task(79, "ses_post")],
         comments,
         sessions,
         state.clone(),
     );
+    board.comment_fails.store(true, Ordering::Relaxed);
 
     usecase.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -402,6 +427,25 @@ async fn post_failure_keeps_record_at_limit_and_retries_only_post() {
         board.log.lock().unwrap().is_empty(),
         "пост не опубликован — в логе нет коммента"
     );
+
+    // Второй тик: пост проходит, компакция и промпт не повторяются.
+    board.comment_fails.store(false, Ordering::Relaxed);
+    usecase.clock = Arc::new(LongClock);
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+    let posts = board
+        .log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|l| l.starts_with("comment#79="))
+        .count();
+    assert_eq!(posts, 1, "второй тик публикует только пост");
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "после адмиссии компакция не повторяется"
+    );
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+    assert_eq!(state.dev_boundary("B", 79), None);
 }
 
 #[tokio::test]
@@ -418,12 +462,15 @@ async fn boundary_record_suppresses_stall_ping_on_dev_slot() {
         activity_ms: Some(0),
         ..FakeSessions::new()
     };
-    let (usecase, _, _) = boundary_usecase(
+    let (mut usecase, _, _) = boundary_usecase(
         vec![boundary_task(80, "ses_stall")],
         Vec::default(),
         sessions,
         state,
     );
+    // Тишина 20 минут — за пределами мягкого порога 15 минут; без подавления
+    // сталл-пасс отправил бы ложный пинг «переведи статус».
+    usecase.clock = Arc::new(LongClock);
 
     let outcome = usecase.run(&plan(Mode::Live, 7)).await.unwrap();
 
@@ -510,6 +557,72 @@ async fn approve_from_code_fix_round_does_not_compact() {
     assert!(
         sessions.compacted.lock().unwrap().is_empty(),
         "код-фикс раунда сохраняет историю реализации"
+    );
+}
+
+#[tokio::test]
+async fn result_review_approve_after_pause_does_not_compact_dev() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((86, Status::NeedsAttention));
+    state.set_review_verdict("B", 86, Some(uwuwu_domain::ReviewVerdict::Approve));
+    let mut task = boundary_task(86, "ses_dev");
+    let mut fields = TaskFields::default();
+    fields.set_session(
+        Slot::ResultReview,
+        uwuwu_domain::SessionRef::parse("ses_result").unwrap(),
+    );
+    fields.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev").unwrap(),
+    );
+    task.apply_fields(fields);
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    sessions.activity_ms = Some(5000);
+    let comments = vec![CommentRef {
+        id: "verdict".into(),
+        created_ms: 3000,
+        body: "approve: код ок".into(),
+    }];
+    let (usecase, _, sessions) = boundary_usecase(vec![task], comments, sessions, state);
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "Low-only approve результат-ревью не компактит историю реализации"
+    );
+}
+
+#[tokio::test]
+async fn approve_with_same_previous_status_does_not_compact_dev() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((87, Status::InProgress));
+    state.set_review_verdict("B", 87, Some(uwuwu_domain::ReviewVerdict::Approve));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(87, "ses_same")],
+        Vec::default(),
+        sessions,
+        state,
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "пропущенный тик не превращает код-фикс в границу плана"
     );
 }
 
