@@ -788,9 +788,18 @@ async fn unreadable_reviewer_probe_does_not_compact_dev() {
         .statuses
         .push((90, Status::NeedsAttention));
     state.set_review_verdict("B", 90, Some(uwuwu_domain::ReviewVerdict::Approve));
-    let task = pause_task(90, "ses_dev", Slot::ResultReview, "ses_result");
+    let mut task = pause_task(90, "ses_dev", Slot::ResultReview, "ses_result");
+    let mut fields = TaskFields::default();
+    fields.set_session(
+        Slot::PlanReview,
+        uwuwu_domain::SessionRef::parse("ses_plan").unwrap(),
+    );
+    task.apply_fields(fields);
     let mut sessions = FakeSessions::new();
     sessions.idle_reply = true;
+    sessions.activity_ms = Some(1000);
+    // План-ревью моложе вердикта: без fail-closed пробы результат-ревью
+    // детектор принял бы этот approve как approve плана.
     sessions
         .activity_fails_sessions
         .lock()
