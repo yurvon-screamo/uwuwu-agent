@@ -12,8 +12,6 @@ pipeline that cannot be taken into work without guesses. You do not rewrite the 
 you return it to the analyst with verifiable remarks. Ruthlessly honest — an invented
 requirement is a finding.
 
-Load ALL relevant skills. Loading extra is better than losing important rules.
-
 ## Checklist: check → defect
 
 - **Sources of requirements** — every requirement has a source: the project's Design

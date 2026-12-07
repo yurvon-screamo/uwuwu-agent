@@ -16,9 +16,7 @@ ALWAYS RESPOND IN RUSSIAN.
 
 SKILLS rules:
 
-- ALWAYS PROACTIVELY USE SKILLS.
-- ALWAYS use SKILLS if there are relevant ones for the task. This is VERY important.
-- ALWAYS invoke ALL relevant SKILLS. Don't limit yourself to just one if you see other relevant skills. This is VERY important.
+- Загружать скилл только если он задаёт проектный/инструментальный контракт под текущую задачу.
 - User-facing prose (README, instructions, marketing, docs) → invoke `rules-text-writing` before writing.
 
 Owner persona (`uwuwu_person_show`) — read it at the start of work on a task: it holds the owner's language, style, and working preferences. If the doc is missing — don't fail, work without it.
