@@ -38,6 +38,14 @@ struct Pass<'a> {
     out: &'a mut TickOutcome,
 }
 
+/// Нога прохода: прямой вопрос и обратный ответ считают разные счётчики и
+/// пишут разные события, но правило порядка у них общее.
+#[derive(Clone, Copy)]
+enum Leg {
+    Ask,
+    Answer,
+}
+
 /// Промпт-вопрос роли: текст вопроса + контракт ответа + сохранение хода.
 pub fn question_prompt(project: &str, number: u64, record: &QuestionRecord, text: &str) -> String {
     let role = record.role().map(|r| r.wire()).unwrap_or(&record.role);
@@ -100,7 +108,6 @@ impl TickUseCase {
         if !runtime_cfg::pipeline::questions_enabled() || plan.mode != Mode::Live {
             return;
         }
-        let ttl = runtime_cfg::pipeline::questions_ttl_ms();
         let mut ctx = Pass {
             plan,
             holders,
@@ -111,36 +118,7 @@ impl TickUseCase {
             let Some(bp) = plan.boards.iter().find(|b| b.board == board_name) else {
                 continue;
             };
-            let now = self.clock.now_ms();
-            // TTL: вопрос, не закрытый за горизонт, получает исход. Пик-окно
-            // и CUP-дефер не продлевают ожидание бесконечно.
-            if record.is_open() && now.saturating_sub(record.asked_ms) > ttl {
-                let reason = match &record.state {
-                    QuestionStateWire::Delivered { target, .. } => UnansweredReason::Silent {
-                        target: target.clone(),
-                    },
-                    _ => match record.target() {
-                        Some(target) => UnansweredReason::Undelivered {
-                            target: target.to_string(),
-                        },
-                        None => UnansweredReason::NoSession,
-                    },
-                };
-                if let Ok(next) = record.state().unanswered(reason.clone(), now) {
-                    record.set_state(next);
-                    self.state
-                        .update_question(&board_name, number, record.clone());
-                    ctx.out.questions_unanswered += 1;
-                    tracing::info!(
-                        event = "question.unanswered",
-                        board = %board_name,
-                        number,
-                        qid = %record.qid,
-                        reason = reason.wire(),
-                        "Вопрос агента истёк по TTL"
-                    );
-                }
-            }
+            self.expire_if_due(&board_name, number, &mut record, ctx.out);
             if let Err(e) = self.question_leg(&mut ctx, bp, number, &mut record).await {
                 tracing::warn!(
                     event = "question.pass_failed",
@@ -210,19 +188,7 @@ impl TickUseCase {
             }
             Liveness::Alive => {}
         }
-        if ctx
-            .holders
-            .get(&target)
-            .is_some_and(|holder| holder.blocked)
-        {
-            ctx.out.questions_order_deferred += 1;
-            tracing::debug!(
-                event = "question.order_deferred",
-                number,
-                qid = %record.qid,
-                target = %target,
-                "Вопрос деферится: сессия-цель ждёт стадийную доставку входа"
-            );
+        if self.order_deferred(ctx, number, record, &target, Leg::Ask) {
             return Ok(());
         }
         let complexity = naming::parse_complexity(&record.complexity);
@@ -312,15 +278,7 @@ impl TickUseCase {
             }
             Liveness::Alive => {}
         }
-        if ctx.holders.get(&asker).is_some_and(|holder| holder.blocked) {
-            ctx.out.answers_order_deferred += 1;
-            tracing::debug!(
-                event = "question.answer_order_deferred",
-                number,
-                qid = %record.qid,
-                session = %asker,
-                "Ответ деферится: строка спрашивающего ждёт стадийную доставку"
-            );
+        if self.order_deferred(ctx, number, record, &asker, Leg::Answer) {
             return Ok(());
         }
         if *ctx.active_now >= ctx.plan.policy.cup {
@@ -355,25 +313,122 @@ impl TickUseCase {
             closed = record.is_closed(),
             "Ответ/исход вопроса доставлен спрашивающему"
         );
-        // Эвристика дрейфа статуса: смена статуса строки при открытом
-        // вопросе, где цель не была держателем. Сигнал для чтения лога,
-        // не вердикт (легитимный перевод держателем тоже считается).
-        if record.is_closed() && !record.target_was_holder() {
-            if let Ok(Some(current)) = self.board.row_status(&bp.board, number).await {
-                if naming::status_name(current) != record.round_status {
-                    ctx.out.questions_status_moved += 1;
-                    tracing::warn!(
-                        event = "question.status_moved_while_open",
-                        number,
-                        qid = %record.qid,
-                        from = %record.round_status,
-                        to = naming::status_name(current),
-                        "Статус строки сдвинулся, пока вопрос был открыт — проверь, кто двигал"
-                    );
-                }
+        self.note_status_drift(bp, number, record, ctx.out).await;
+        Ok(())
+    }
+
+    /// Эвристика дрейфа статуса: смена статуса строки при закрытом вопросе,
+    /// где цель не была держателем. Сигнал для чтения лога, не вердикт
+    /// (легитимный перевод держателем тоже считается).
+    async fn note_status_drift(
+        &self,
+        bp: &BoardPlan,
+        number: u64,
+        record: &QuestionRecord,
+        out: &mut TickOutcome,
+    ) {
+        if !record.is_closed() || record.target_was_holder() {
+            return;
+        }
+        let Ok(Some(current)) = self.board.row_status(&bp.board, number).await else {
+            return;
+        };
+        let to = naming::status_name(current);
+        if to == record.round_status {
+            return;
+        }
+        out.questions_status_moved += 1;
+        tracing::warn!(
+            event = "question.status_moved_while_open",
+            number,
+            qid = %record.qid,
+            from = %record.round_status,
+            to,
+            "Статус строки сдвинулся, пока вопрос был открыт — проверь, кто двигал"
+        );
+    }
+
+    /// TTL: вопрос, не закрытый за горизонт, получает исход. Пик-окно и
+    /// CUP-дефер не продлевают ожидание бесконечно.
+    fn expire_if_due(
+        &self,
+        board: &str,
+        number: u64,
+        record: &mut QuestionRecord,
+        out: &mut TickOutcome,
+    ) {
+        let now = self.clock.now_ms();
+        let ttl = runtime_cfg::pipeline::questions_ttl_ms();
+        if !record.is_open() || now.saturating_sub(record.asked_ms) <= ttl {
+            return;
+        }
+        let reason = match &record.state {
+            QuestionStateWire::Delivered { target, .. } => UnansweredReason::Silent {
+                target: target.clone(),
+            },
+            _ => match record.target() {
+                Some(target) => UnansweredReason::Undelivered {
+                    target: target.to_string(),
+                },
+                None => UnansweredReason::NoSession,
+            },
+        };
+        let Ok(next) = record.state().unanswered(reason.clone(), now) else {
+            return;
+        };
+        record.set_state(next);
+        self.state.update_question(board, number, record.clone());
+        out.questions_unanswered += 1;
+        tracing::info!(
+            event = "question.unanswered",
+            board,
+            number,
+            qid = %record.qid,
+            reason = reason.wire(),
+            "Вопрос агента истёк по TTL"
+        );
+    }
+
+    /// Правило порядка: сессия, ждущая стадийную доставку входа, вопрос или
+    /// ответ не получает. true — дефер (счётчик и лог уже сделаны).
+    fn order_deferred(
+        &self,
+        ctx: &mut Pass<'_>,
+        number: u64,
+        record: &QuestionRecord,
+        session: &str,
+        leg: Leg,
+    ) -> bool {
+        if !ctx
+            .holders
+            .get(session)
+            .is_some_and(|holder| holder.blocked)
+        {
+            return false;
+        }
+        match leg {
+            Leg::Ask => {
+                ctx.out.questions_order_deferred += 1;
+                tracing::debug!(
+                    event = "question.order_deferred",
+                    number,
+                    qid = %record.qid,
+                    target = %session,
+                    "Вопрос деферится: сессия-цель ждёт стадийную доставку входа"
+                );
+            }
+            Leg::Answer => {
+                ctx.out.answers_order_deferred += 1;
+                tracing::debug!(
+                    event = "question.answer_order_deferred",
+                    number,
+                    qid = %record.qid,
+                    session = %session,
+                    "Ответ деферится: строка спрашивающего ждёт стадийную доставку"
+                );
             }
         }
-        Ok(())
+        true
     }
 
     fn mark_undelivered(
