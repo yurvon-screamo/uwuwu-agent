@@ -41,7 +41,18 @@ impl TickUseCase {
         let Ok(comments) = self.board.latest_comments(task.number()).await else {
             return false;
         };
-        let Some(verdict_ms) = comments.last().map(|comment| comment.created_ms) else {
+        // Время вердикта — последний НЕадресованный коммент (#2007): Q&A
+        // роли сдвигал бы границу дева (класс #1993).
+        let Some(verdict_ms) = comments
+            .iter()
+            .rev()
+            .find(|comment| {
+                !self
+                    .state
+                    .addressed_comment(&view.board.board, task.number(), &comment.id)
+            })
+            .map(|comment| comment.created_ms)
+        else {
             return false;
         };
         let gateway = self.sessions.project(&view.board.project);

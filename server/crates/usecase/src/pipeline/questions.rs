@@ -1,0 +1,427 @@
+//! Проход вопросов агентов (#2007): обе ноги доставки — вопрос в сессию
+//! роли и ответ/исход спрашивающему. Гейты и шаги повторяют будильник:
+//! актуализация модели по слоту и сложности, пин агента, пик-политика,
+//! CUP, idle-проба. Порядок доставки — по маркерам входа стадии-владельца
+//! (как `stall_pass`): вопрос не опережает стадийную доставку.
+
+use std::collections::HashMap;
+
+use super::tick::{BoardPlan, Mode, TickOutcome, TickPlan, TickUseCase};
+use crate::error::{UsecaseError, UsecaseResult};
+use crate::naming;
+use crate::ports::{AgentSessionGateway, Liveness};
+use crate::runtime_cfg;
+use crate::spawn_models::peak_policy_for_model;
+use crate::tasks::questions::{QuestionRecord, QuestionStateWire};
+use uwuwu_domain::{Priority, Slot, UnansweredReason};
+
+/// Маркер промпта-вопроса: по нему мок-стенд отвечает `task_answer`.
+/// Не содержит маркеров стадий (пин `stage_markers_are_unambiguous`).
+pub const QUESTION_PROMPT_MARKER: &str = "Question q-";
+
+/// Строка-держатель стадии: кто ведёт строку и ждёт ли она стадийной
+/// доставки входа (маркер открыт) или необработанного перехода.
+#[derive(Debug, Clone)]
+pub(crate) struct StageHolder {
+    pub(crate) slot: Slot,
+    /// Доставка входа/переход ещё не отработаны: вопрос/ответ этой сессии
+    /// деферится до следующего тика.
+    pub(crate) blocked: bool,
+}
+
+/// Контекст прохода: план тика, карта держателей, общий счётчик слота и
+/// outcome. Один вход обеих ног — порог параметров и общий счётчик.
+struct Pass<'a> {
+    plan: &'a TickPlan,
+    holders: &'a HashMap<String, StageHolder>,
+    active_now: &'a mut usize,
+    out: &'a mut TickOutcome,
+}
+
+/// Промпт-вопрос роли: текст вопроса + контракт ответа + сохранение хода.
+pub fn question_prompt(project: &str, number: u64, record: &QuestionRecord, text: &str) -> String {
+    let role = record.role().map(|r| r.wire()).unwrap_or(&record.role);
+    format!(
+        "Question {qid} to your role {role} on task #{number} (project {project}):\n\n\
+         {text}\n\n\
+         Answer with tools.uwuwu.task_answer({{number: {number}, project: \"{project}\", \
+         qid: \"{qid}\", text: …}}). Your stage contract is unchanged: if you hold this row's \
+         stage, close your transaction as usual; if you do not, do not transition the row.",
+        qid = record.qid
+    )
+}
+
+/// Промпт возврата ответа спрашивающему.
+pub fn answer_prompt(project: &str, number: u64, record: &QuestionRecord, text: &str) -> String {
+    let role = record.role().map(|r| r.wire()).unwrap_or(&record.role);
+    format!(
+        "Answer to your question {qid} on #{number} from role {role} (project {project}):\n\n\
+         {text}\n\n\
+         The question is closed. Your stage contract is unchanged.",
+        qid = record.qid
+    )
+}
+
+/// Промпт исхода «ответа нет»: причина + рецепт (свежее прочтение/владелец).
+pub fn unanswered_prompt(
+    project: &str,
+    number: u64,
+    record: &QuestionRecord,
+    reason: &str,
+) -> String {
+    format!(
+        "No answer for {qid} on #{number} ({reason}). Answer it with a fresh read \
+         (tools.uwuwu.task_answer({{number: {number}, project: \"{project}\", qid: \"{qid}\", \
+         by: \"fresh-read\", text: …}})) or escalate to the owner (Needs attention).",
+        qid = record.qid
+    )
+}
+
+/// Текст вопроса из тела коммента-носителя: инструкция ответа — не часть
+/// вопроса, промпт несёт свой контракт.
+fn question_body(body: &str) -> String {
+    match body.find("\n\n_Ответ:") {
+        Some(pos) => body[..pos].trim().to_string(),
+        None => body.trim().to_string(),
+    }
+}
+
+impl TickUseCase {
+    /// Проход вопросов: обе ноги, изоляция по записи (сбой одной не морозит
+    /// тик). Зовётся после union-скана и до обхода строк: слот берётся из
+    /// общего `active_now` и уступает стадийной доставке по правилу порядка.
+    pub(crate) async fn question_pass(
+        &self,
+        plan: &TickPlan,
+        holders: &HashMap<String, StageHolder>,
+        active_now: &mut usize,
+        out: &mut TickOutcome,
+    ) {
+        if !runtime_cfg::pipeline::questions_enabled() || plan.mode != Mode::Live {
+            return;
+        }
+        let ttl = runtime_cfg::pipeline::questions_ttl_ms();
+        let mut ctx = Pass {
+            plan,
+            holders,
+            active_now,
+            out,
+        };
+        for (board_name, number, mut record) in self.state.open_questions() {
+            let Some(bp) = plan.boards.iter().find(|b| b.board == board_name) else {
+                continue;
+            };
+            let now = self.clock.now_ms();
+            // TTL: вопрос, не закрытый за горизонт, получает исход. Пик-окно
+            // и CUP-дефер не продлевают ожидание бесконечно.
+            if record.is_open() && now.saturating_sub(record.asked_ms) > ttl {
+                let reason = match &record.state {
+                    QuestionStateWire::Delivered { target, .. } => UnansweredReason::Silent {
+                        target: target.clone(),
+                    },
+                    _ => match record.target() {
+                        Some(target) => UnansweredReason::Undelivered {
+                            target: target.to_string(),
+                        },
+                        None => UnansweredReason::NoSession,
+                    },
+                };
+                if let Ok(next) = record.state().unanswered(reason.clone(), now) {
+                    record.set_state(next);
+                    self.state
+                        .update_question(&board_name, number, record.clone());
+                    ctx.out.questions_unanswered += 1;
+                    tracing::info!(
+                        event = "question.unanswered",
+                        board = %board_name,
+                        number,
+                        qid = %record.qid,
+                        reason = reason.wire(),
+                        "Вопрос агента истёк по TTL"
+                    );
+                }
+            }
+            if let Err(e) = self.question_leg(&mut ctx, bp, number, &mut record).await {
+                tracing::warn!(
+                    event = "question.pass_failed",
+                    board = %board_name,
+                    number,
+                    qid = %record.qid,
+                    error = %e,
+                    "Шаг прохода вопросов отказал — остальные записи идут"
+                );
+                ctx.out.actions_failed += 1;
+            }
+            if let Err(e) = self.answer_leg(&mut ctx, bp, number, &mut record).await {
+                tracing::warn!(
+                    event = "question.answer_pass_failed",
+                    board = %board_name,
+                    number,
+                    qid = %record.qid,
+                    error = %e,
+                    "Обратная нога вопроса отказала — остальные записи идут"
+                );
+                ctx.out.actions_failed += 1;
+            }
+        }
+    }
+
+    /// Нога вопроса: доставка промпта в сессию роли. Вход — запись,
+    /// карта держателей, общий счётчик слота и outcome тика (qlty-порог
+    /// параметров, прецедент `stall_action`).
+    async fn question_leg(
+        &self,
+        ctx: &mut Pass<'_>,
+        bp: &BoardPlan,
+        number: u64,
+        record: &mut QuestionRecord,
+    ) -> UsecaseResult<()> {
+        if !matches!(record.state, QuestionStateWire::Queued { .. }) {
+            return Ok(());
+        }
+        let Some(role) = record.role() else {
+            return Ok(());
+        };
+        let Some(target) = record.target().map(str::to_string) else {
+            return Ok(());
+        };
+        let gateway = self.sessions.project(&bp.project);
+        match gateway.liveness(&target).await {
+            Liveness::Dead => {
+                let now = self.clock.now_ms();
+                if let Ok(next) = record.state().unanswered(UnansweredReason::TargetGone, now) {
+                    record.set_state(next);
+                    self.state
+                        .update_question(&bp.board, number, record.clone());
+                }
+                ctx.out.questions_unanswered += 1;
+                tracing::warn!(
+                    event = "question.target_gone",
+                    number,
+                    qid = %record.qid,
+                    target = %target,
+                    "Сессия роли мертва — вопрос остаётся в карточке без адресата"
+                );
+                return Ok(());
+            }
+            Liveness::Unknown => {
+                ctx.out.questions_deferred += 1;
+                return Ok(());
+            }
+            Liveness::Alive => {}
+        }
+        if ctx
+            .holders
+            .get(&target)
+            .is_some_and(|holder| holder.blocked)
+        {
+            ctx.out.questions_order_deferred += 1;
+            tracing::debug!(
+                event = "question.order_deferred",
+                number,
+                qid = %record.qid,
+                target = %target,
+                "Вопрос деферится: сессия-цель ждёт стадийную доставку входа"
+            );
+            return Ok(());
+        }
+        let complexity = naming::parse_complexity(&record.complexity);
+        let priority = naming::parse_priority(&record.priority);
+        let model = self.models.for_stage(role.slot(), complexity);
+        let policy = peak_policy_for_model(ctx.plan.policy, &model);
+        if policy.peak.holds(self.clock.utc_minute()) && priority != Priority::High {
+            ctx.out.questions_deferred += 1;
+            return Ok(());
+        }
+        if *ctx.active_now >= ctx.plan.policy.cup {
+            ctx.out.questions_deferred += 1;
+            tracing::info!(
+                event = "question.held_cup",
+                number,
+                qid = %record.qid,
+                active = *ctx.active_now,
+                cap = ctx.plan.policy.cup,
+                "Вопрос отложен: CUP cap"
+            );
+            return Ok(());
+        }
+        self.actualize_session_model(bp, number, &target, &model)
+            .await?;
+        if !self.session_idle(bp, &target).await {
+            ctx.out.questions_deferred += 1;
+            return Ok(());
+        }
+        let text = self.comment_text(number, &record.comment_id).await?;
+        let prompt = question_prompt(&bp.project, number, record, &question_body(&text));
+        gateway.switch_agent(&target, role.agent()).await?;
+        gateway.prompt(&target, &prompt).await?;
+        let was_holder = ctx
+            .holders
+            .get(&target)
+            .is_some_and(|holder| holder.slot == role.slot());
+        record.target_was_holder = was_holder;
+        let now = self.clock.now_ms();
+        if let Ok(next) = record.state().deliver(now, was_holder) {
+            record.set_state(next);
+            self.state
+                .update_question(&bp.board, number, record.clone());
+        }
+        *ctx.active_now += 1;
+        ctx.out.questions_delivered += 1;
+        tracing::info!(
+            event = "question.delivered",
+            number,
+            qid = %record.qid,
+            role = role.wire(),
+            session = %target,
+            target_was_holder = was_holder,
+            "Вопрос доставлен в сессию роли"
+        );
+        Ok(())
+    }
+
+    /// Обратная нога: ответ или исход — спрашивающему, его шлюзом.
+    /// Модель спрашивающего не трогается, пик не применяется (провайдер
+    /// неизвестен) — только CUP и порядок его собственной строки.
+    async fn answer_leg(
+        &self,
+        ctx: &mut Pass<'_>,
+        bp: &BoardPlan,
+        number: u64,
+        record: &mut QuestionRecord,
+    ) -> UsecaseResult<()> {
+        if record.answer_notified || record.answer_undelivered {
+            return Ok(());
+        }
+        if record.is_open() {
+            return Ok(());
+        }
+        let asker = record.asker_session.clone();
+        let Some(gateway) = self.sessions.executor(&record.asker_executor) else {
+            self.mark_undelivered(bp, number, record, "executor is gone");
+            return Ok(());
+        };
+        match gateway.liveness(&asker).await {
+            Liveness::Dead => {
+                self.mark_undelivered(bp, number, record, "asker session is dead");
+                return Ok(());
+            }
+            Liveness::Unknown => {
+                ctx.out.answers_deferred += 1;
+                return Ok(());
+            }
+            Liveness::Alive => {}
+        }
+        if ctx.holders.get(&asker).is_some_and(|holder| holder.blocked) {
+            ctx.out.answers_order_deferred += 1;
+            tracing::debug!(
+                event = "question.answer_order_deferred",
+                number,
+                qid = %record.qid,
+                session = %asker,
+                "Ответ деферится: строка спрашивающего ждёт стадийную доставку"
+            );
+            return Ok(());
+        }
+        if *ctx.active_now >= ctx.plan.policy.cup {
+            ctx.out.answers_deferred += 1;
+            return Ok(());
+        }
+        if !idle_on(gateway.as_ref(), &asker).await {
+            ctx.out.answers_deferred += 1;
+            return Ok(());
+        }
+        let prompt = if record.is_closed() {
+            let text = self.comment_text(number, answer_comment_id(record)).await?;
+            answer_prompt(&bp.project, number, record, &text)
+        } else {
+            let reason = match &record.state {
+                QuestionStateWire::Unanswered { reason, .. } => UnansweredReason::from(reason),
+                _ => UnansweredReason::NoSession,
+            };
+            unanswered_prompt(&bp.project, number, record, reason.wire())
+        };
+        gateway.prompt(&asker, &prompt).await?;
+        record.answer_notified = true;
+        self.state
+            .update_question(&bp.board, number, record.clone());
+        *ctx.active_now += 1;
+        ctx.out.answers_delivered += 1;
+        tracing::info!(
+            event = "question.answer_delivered",
+            number,
+            qid = %record.qid,
+            session = %asker,
+            closed = record.is_closed(),
+            "Ответ/исход вопроса доставлен спрашивающему"
+        );
+        // Эвристика дрейфа статуса: смена статуса строки при открытом
+        // вопросе, где цель не была держателем. Сигнал для чтения лога,
+        // не вердикт (легитимный перевод держателем тоже считается).
+        if record.is_closed() && !record.target_was_holder() {
+            if let Ok(Some(current)) = self.board.row_status(&bp.board, number).await {
+                if naming::status_name(current) != record.round_status {
+                    ctx.out.questions_status_moved += 1;
+                    tracing::warn!(
+                        event = "question.status_moved_while_open",
+                        number,
+                        qid = %record.qid,
+                        from = %record.round_status,
+                        to = naming::status_name(current),
+                        "Статус строки сдвинулся, пока вопрос был открыт — проверь, кто двигал"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn mark_undelivered(
+        &self,
+        bp: &BoardPlan,
+        number: u64,
+        record: &mut QuestionRecord,
+        reason: &str,
+    ) {
+        record.answer_undelivered = true;
+        self.state
+            .update_question(&bp.board, number, record.clone());
+        tracing::warn!(
+            event = "question.answer_undelivered",
+            number,
+            qid = %record.qid,
+            session = %record.asker_session,
+            reason,
+            "Обратная нога вопроса недоставляема — терминально, ретраев нет"
+        );
+    }
+
+    /// Текст коммента-носителя по id (канонический носитель вопроса/ответа).
+    async fn comment_text(&self, number: u64, id: &str) -> UsecaseResult<String> {
+        let comments = self.board.latest_comments(number).await?;
+        comments
+            .into_iter()
+            .find(|c| c.id == id)
+            .map(|c| c.body)
+            .ok_or_else(|| {
+                UsecaseError::Board(format!(
+                    "comment {id} of #{number} is not in the carrier feed — delivery retries"
+                ))
+            })
+    }
+}
+
+/// idle-проба через конкретный шлюз (спрашивающий — не проекта адресата).
+async fn idle_on(gateway: &dyn AgentSessionGateway, session: &str) -> bool {
+    matches!(
+        gateway.last_assistant_reply(session).await,
+        Ok(Some(reply)) if reply.is_latest && reply.finished
+    )
+}
+
+fn answer_comment_id(record: &QuestionRecord) -> &str {
+    match &record.state {
+        QuestionStateWire::Answered { comment_id, .. } => comment_id,
+        _ => "",
+    }
+}

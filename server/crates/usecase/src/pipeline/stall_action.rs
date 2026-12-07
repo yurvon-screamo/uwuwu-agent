@@ -20,7 +20,8 @@ pub(crate) fn soft_ping_prompt(board: &BoardPlan, number: u64, no_holder_turn: b
     format!(
         "⏰ Soft ping: {lead} — row #{number} is stalled. Close the transaction per the turn contract: \
          tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: <next stage>}}) \
-         or ask the owner in a comment + Needs attention. \
+         or ask the owner in a comment + Needs attention, or ask another role of this task \
+         (tools.uwuwu.task_ask) and await the wakeup. \
          After an owner reply, fix it verbatim in the body/thread and pass \
          owner_answer with the source status when clearing Needs attention.",
         project = board.project,
