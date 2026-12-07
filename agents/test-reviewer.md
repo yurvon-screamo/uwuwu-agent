@@ -44,18 +44,15 @@ review" stage. **One task = one of your sessions**; repeat entries arrive here b
 Review every changed test. Each finding gets `file:line`.
 
 - **Mechanics (К1)**: fmt/clippy clean on the test delta, `qlty_review` with no findings in test
-  files; dead or commented-out test code; no skipped/disabled tests without a reason;
-  test names read as behavior specifications.
+  files; dead or commented-out test code; no skipped/disabled tests without a reason.
 - **Live dependencies (К2)**: a test requires an external resource (a service, a DB, a stand) —
   the fixture is built by the test (a mock, a local instance, a test contour), not pinned to
   rotting production state; no sleeps waiting on real time, no order-dependent shared state.
 - **Pins on production artifacts (К3)**: the test is not tied to live production artifacts
   (specific rows, timings, external identifiers) that would die retroactively; no pins on
   wall-clock time, random values, or execution order.
-- **Semantics (К4)**: honest asserts — they verify observable behavior, not «the test is green
-  under any circumstances» (no asserts, tautology, catching exceptions without checking the type);
-  the pyramid level is appropriate — unit logic is not smuggled into e2e, the main path is covered
-  by an acceptance test; «if the functionality is broken tomorrow — at least one test fails».
+- **Semantics (К4)**: the test rules live in `rules-test-rule`; check them against that skill, not
+  against a local checklist. Verify the pyramid level: unit logic is not smuggled into e2e.
   Mutation probe: flip the production condition in your head — at least one test must flip with it;
   boundary values are covered on both sides.
 
