@@ -35,6 +35,12 @@ fn verdict_body(prompt: &str) -> bool {
     prompt.contains("approve: план ок")
 }
 
+/// Форма обычного wakeup — отличает его от граничного промпта, который
+/// тоже несёт текст вердикта из сырого хвоста.
+fn wakeup_body(prompt: &str, number: u64) -> bool {
+    prompt.contains(&format!("Wakeup: new comments on task #{number}:"))
+}
+
 struct LongClock;
 
 impl crate::ports::Clock for LongClock {
@@ -272,8 +278,8 @@ async fn admission_give_up_posts_without_duplicating_verdict() {
         "свежий вердикт доезжает обычным wakeup в том же вызове: {prompts:?}"
     );
     assert!(
-        verdict_body(&prompts[0]),
-        "промпт обычного wakeup несёт текст вердикта"
+        verdict_body(&prompts[0]) && wakeup_body(&prompts[0], 73),
+        "промпт формы обычного wakeup несёт текст вердикта: {prompts:?}"
     );
 }
 
@@ -455,8 +461,8 @@ async fn post_failure_keeps_record_at_limit_and_retries_only_post() {
         "свежий вердикт доставлен в том же вызове: {prompts:?}"
     );
     assert!(
-        verdict_body(&prompts[0]),
-        "промпт обычного wakeup несёт текст вердикта"
+        verdict_body(&prompts[0]) && wakeup_body(&prompts[0], 79),
+        "промпт формы обычного wakeup несёт текст вердикта: {prompts:?}"
     );
     assert_eq!(state.dev_boundary("B", 79), None);
 }
@@ -1040,8 +1046,8 @@ async fn admitted_give_up_post_carries_verdict_and_plan_reference() {
         "gave_up вернул внутренний None — вердикт доезжает в том же вызове: {prompts:?}"
     );
     assert!(
-        verdict_body(&prompts[0]),
-        "обычный wakeup доставляет текст вердикта"
+        verdict_body(&prompts[0]) && wakeup_body(&prompts[0], 94),
+        "промпт формы обычного wakeup доставляет текст вердикта: {prompts:?}"
     );
 }
 
