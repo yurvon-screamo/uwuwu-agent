@@ -1,6 +1,145 @@
-//! Пик-окна: отложенные спавны и приоритеты (#1680).
+//! Пик-окна: отложенные спавны и приоритеты (#1680), дрим-действия (#2113).
 
 use super::*;
+
+/// #2113: часы дримера идут по его модели. Часы из PeakClock дают now_ms
+/// слишком маленький для idle-порога 30 мин — свой эквивалент на DREAM_NOW.
+struct DreamPeakClock;
+impl Clock for DreamPeakClock {
+    fn utc_minute(&self) -> UtcMinute {
+        UtcMinute {
+            minute_of_day: 400,
+            weekday: 3,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        DREAM_NOW
+    }
+}
+
+/// Вне окна: тот же момент суток, 19:00 UTC (окно заканчивается в 10:00).
+struct DreamOffPeakClock;
+impl Clock for DreamOffPeakClock {
+    fn utc_minute(&self) -> UtcMinute {
+        UtcMinute {
+            minute_of_day: 1140,
+            weekday: 3,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        DREAM_NOW
+    }
+}
+
+fn dreamer_peak_window() -> PeakWindow {
+    PeakWindow {
+        enabled: true,
+        start_min: 360,
+        end_min: 600,
+    }
+}
+
+/// #2113: в пике не spawning новый носитель и не wakeup существующего —
+/// оба дрим-действия откладываются, watermark и дневной кап не пишутся.
+#[tokio::test]
+async fn dreamer_defers_spawn_and_wakeup_in_peak_2113() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    sessions.extra.lock().unwrap().push(revived_target());
+    let u = DreamerUseCase {
+        clock: Arc::new(DreamPeakClock),
+        peak: dreamer_peak_window(),
+        ..dreamer_uc(state.clone(), sessions.clone(), 7)
+    };
+    assert_eq!(u.tick().await.unwrap(), 0, "спавн дримера в пике отложен");
+    assert!(
+        sessions.spawned.lock().unwrap().is_empty(),
+        "носитель не создан"
+    );
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "промпт не ушёл"
+    );
+    assert!(state.dreamer_mark("ses_target").is_none());
+
+    // revival с живым линком: wakeup тоже держится окном
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_dreamer("ses_target", DreamerMark::UpTo(DREAM_NOW - 40 * 60_000));
+    state.link_dreamer_session("ses_target", "ses_dream");
+    let sessions = Arc::new(FakeSessions::new());
+    sessions.extra.lock().unwrap().push(revived_target());
+    sessions.extra.lock().unwrap().push(fake_session(
+        "ses_dream",
+        "dreamer",
+        "succeeded",
+        9_000,
+        false,
+    ));
+    let u = DreamerUseCase {
+        clock: Arc::new(DreamPeakClock),
+        peak: dreamer_peak_window(),
+        ..dreamer_uc(state, sessions.clone(), 7)
+    };
+    assert_eq!(u.tick().await.unwrap(), 0, "wakeup дримера в пике отложен");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "повторный промпт в пике не ушёл"
+    );
+}
+
+/// Отложенный дрим не теряется: после конца окна тот же кандидат
+/// обрабатывается на первом же тике (#1310-семейство «дефер — не отмена»).
+#[tokio::test]
+async fn dreamer_deferred_in_peak_runs_after_window_2113() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    sessions.extra.lock().unwrap().push(revived_target());
+    let in_peak = DreamerUseCase {
+        clock: Arc::new(DreamPeakClock),
+        peak: dreamer_peak_window(),
+        ..dreamer_uc(state.clone(), sessions.clone(), 7)
+    };
+    assert_eq!(in_peak.tick().await.unwrap(), 0);
+    assert!(state.dreamer_mark("ses_target").is_none());
+
+    let after_window = DreamerUseCase {
+        clock: Arc::new(DreamOffPeakClock),
+        peak: dreamer_peak_window(),
+        ..dreamer_uc(state.clone(), sessions.clone(), 7)
+    };
+    assert_eq!(
+        after_window.tick().await.unwrap(),
+        1,
+        "дрим выехал после окна"
+    );
+    assert_eq!(sessions.spawned.lock().unwrap().len(), 1, "носитель создан");
+}
+
+/// Пик держит только целевую модель (peak_applies): если дример переназначен
+/// наflash/opencode-go, окно его не останавливает.
+#[tokio::test]
+async fn dreamer_off_provider_runs_in_peak_2113() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    sessions.extra.lock().unwrap().push(revived_target());
+    let mut assignments = crate::spawn_models::canonical_assignments();
+    assignments.insert("dreamer".into(), crate::model_aliases::ModelAlias::Flash);
+    let u = DreamerUseCase {
+        clock: Arc::new(DreamPeakClock),
+        peak: dreamer_peak_window(),
+        models: Arc::new(crate::spawn_models::SpawnModels::new(
+            crate::model_aliases::ModelAliases::canonical(),
+            assignments,
+        )),
+        ..dreamer_uc(state, sessions.clone(), 7)
+    };
+    assert_eq!(
+        u.tick().await.unwrap(),
+        1,
+        "чужой провайдер в пике работает"
+    );
+    assert_eq!(sessions.spawned.lock().unwrap().len(), 1);
+}
 
 #[tokio::test]
 async fn glm_medium_spawn_defers_in_peak_1824() {

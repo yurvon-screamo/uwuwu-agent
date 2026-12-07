@@ -711,6 +711,7 @@ async fn dreamer_title_carries_marker() {
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         checkout: "/tmp/checkout".into(),
         cup: 7,
+        peak: PeakWindow::default(),
     };
     assert_eq!(u.tick().await.unwrap(), 1);
     let specs = sessions.specs.lock().unwrap();

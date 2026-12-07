@@ -463,6 +463,7 @@ async fn dreamer_spawn_carries_model_from_server_map() {
         models: models(),
         checkout: "/tmp".into(),
         cup: 7,
+        peak: PeakWindow::default(),
     };
 
     // Act

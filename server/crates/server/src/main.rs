@@ -629,6 +629,7 @@ async fn run(
                 .map(|(_, _, checkout)| checkout.clone())
                 .unwrap_or_default(),
             cup: plan.policy.cup,
+            peak: plan.policy.peak,
         });
         sidecars.push(Sidecar {
             name: "analys".into(),

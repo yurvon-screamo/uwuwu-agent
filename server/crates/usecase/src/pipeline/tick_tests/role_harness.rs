@@ -176,6 +176,7 @@ pub(super) fn dreamer_uc(
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         checkout: "/tmp/checkout".into(),
         cup,
+        peak: PeakWindow::default(),
     }
 }
 
