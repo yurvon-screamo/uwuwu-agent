@@ -39,8 +39,9 @@ pub struct AnalystReviewUseCase {
     pub state: Arc<dyn TickStateStore>,
     pub clock: Arc<dyn crate::ports::Clock>,
     pub models: Arc<SpawnModels>,
-    /// Единый кап активных ходов исполнителя (policy.cup): ревью-волна не
-    /// спавнится при полном капе (#1231).
+    /// Кап активных ходов исполнителя (policy.cup): гейт компакт-прохода.
+    /// Сама ревью-волна идёт поверх капа, не ждёт слота (слово владельца
+    /// 07.12.2026, #2112; та же семантика, что у ходов ботов в UC-05).
     pub cup: usize,
     /// Автокомпакт мастер-сессий между волнами (секция [compact];
     /// None - механика off).
@@ -79,31 +80,19 @@ impl AnalystReviewUseCase {
                 tracing::warn!(event = "analys_review.prune_save_failed", error = %e, "Гигиена привязок не персистится");
             }
         }
-        // Компакт-проход мастер-сессий - до busy/CUP-гардов: idle-привязки
+        // Компакт-проход мастер-сессий - до alive-гварда: idle-привязки
         // других проектов компактируются даже когда волна ждет.
         if let Some(policy) = self.compact {
             self.compact_pass(&policy, &scan).await;
         }
         // Парность: живой ревьювер - ход в полете (#1231, сходимость
         // с #1640: повторный тик при живом аналитике/ревьювере не дает
-        // дубль, волна ждет).
+        // дубль, волна ждет). Это не CUP: ход идёт поверх капа (слово
+        // владельца 07.12.2026, #2112), сессии роли остаются в busy-счёте.
         if crate::router::has_busy_agent(&scan, Agent::AnalystReviewer) {
             tracing::debug!(
                 event = "analys_review.alive_skip",
                 "Живой ревьювер - волна ждёт"
-            );
-            return Ok(0);
-        }
-        // CUP-гвард (#1231): волна - запуск хода, отложка при полном
-        // капе; гарды строк не заряжаются (отложка - не спавн). Счетчик на
-        // тик: волны текущего тика занимают слоты (#1244-класс).
-        let mut busy = crate::router::busy_count(&scan);
-        if busy >= self.cup {
-            tracing::info!(
-                event = "analys_review.held_cup",
-                active = busy,
-                cap = self.cup,
-                "Ревью-волна отложена: CUP cap"
             );
             return Ok(0);
         }
@@ -160,18 +149,6 @@ impl AnalystReviewUseCase {
             if wave.is_empty() {
                 continue;
             }
-            // CUP-гвард на доску (#1231): волны предыдущих досок этого тика
-            // заняли слоты - при полном капе доска откладывается целиком.
-            if busy >= self.cup {
-                tracing::info!(
-                    event = "analys_review.held_cup",
-                    board = %tb.board,
-                    active = busy,
-                    cap = self.cup,
-                    "Ревью-волна доски отложена: CUP cap"
-                );
-                continue;
-            }
             // Матрица привязки (#1634 срез 2): живая - reuse, мертвая -
             // пересоздание, Unknown - отложенный ход без порчи привязки,
             // нет записи - спавн. Расхождение модели/чекаута (C1) -
@@ -220,7 +197,6 @@ impl AnalystReviewUseCase {
                         );
                         continue;
                     }
-                    busy += 1;
                     for (t, guard) in wave.iter().zip(guards.iter()) {
                         self.state.set_analys_review_loop(
                             &tb.board,
@@ -273,7 +249,6 @@ impl AnalystReviewUseCase {
                         );
                         continue;
                     }
-                    busy += 1;
                     for (t, guard) in wave.iter().zip(guards.iter()) {
                         self.state.set_analys_review_loop(
                             &tb.board,
