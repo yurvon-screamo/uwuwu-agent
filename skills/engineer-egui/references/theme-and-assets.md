@@ -1,6 +1,6 @@
 # Theme tokens and assets
 
-Sources: storytold/launcher `crates/ui-egui/src/theme.rs` at revision
+Sources: storytold/craft-launcher `crates/ui-egui/src/theme.rs` at revision
 `b7197ae7e5d22d1f3eeb8a27f62ed518654e7898`, the vendored subset in tool-project
 `toolkit-ui/src/theme.rs`, and tool-project ADR-030.
 
@@ -69,4 +69,4 @@ nightly icon variants belong to their own repositories and keep their own
 licences. Every copied asset gets an `ATTRIBUTION.md` row in the same change.
 
 Source slugs in uwuwu: `Projects/tool-project/ADR/ADR-030: Дизайн-система
-toolkit-ui — vendored-subset от launcher`.
+toolkit-ui — vendored-subset от craft-launcher`.

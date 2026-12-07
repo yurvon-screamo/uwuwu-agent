@@ -158,7 +158,7 @@ async fn person_show_reads_top_level_readme() {
     // Главный путь: person_show читает person/README и отдаёт тело.
     let wiki = Arc::new(MemWiki(Mutex::new(std::collections::HashMap::from([(
         "person/README".into(),
-        "---\ntitle: PERSON\n---\n\nЮра. Тех. Лид. Ответ на русском.\n".into(),
+        "---\ntitle: PERSON\n---\n\nТестовая персона. Ответ на русском.\n".into(),
     )]))));
     let md = PersonView::new(wiki).show().await.unwrap();
     assert!(

@@ -1,7 +1,7 @@
 # egui ecosystem map
 
 Read `Cargo.toml` before using any crate. Versions below were the versions in
-the tool-project and launcher stacks on 2026-11-27. Verify the API in docs.rs
+the tool-project and craft-launcher stacks on 2026-11-27. Verify the API in docs.rs
 for the pinned version. A skill does not add a dependency to a project.
 
 | Crate | Use it for | Watch out |

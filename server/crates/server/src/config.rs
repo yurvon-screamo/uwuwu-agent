@@ -1459,7 +1459,7 @@ env_root = "/tmp/env"
     /// носителей #1333: у не-GitHub проектов `repo` остаётся GitHub-каркасом
     /// (единственный потребитель — PR-слой автомержа prs.probe/merge, код в
     /// форже), `checkout` = мастер-чекаут кода (cwd bootstrap-сессий).
-    /// Пин данных Т1: откат checkout saas-project на каркасный путь краснеет
+    /// Пин данных Т1: откат checkout true-washing на каркасный путь краснеет
     /// здесь, а не падением спавнов на мёртвом cwd в проде.
     #[test]
     fn pipeline_config_carries_code_carrier_contract_1333() {
@@ -1468,10 +1468,10 @@ env_root = "/tmp/env"
         let tw = cfg
             .project
             .iter()
-            .find(|p| p.name == "saas-project")
-            .expect("saas-project в прод-конфиге");
+            .find(|p| p.name == "true-washing")
+            .expect("true-washing в прод-конфиге");
         // uwuwu#1726: проверяем структуру, а не значения конфига.
-        assert_eq!(tw.name, "saas-project", "проект из конфига");
+        assert_eq!(tw.name, "true-washing", "проект из конфига");
         for p in &cfg.project {
             assert!(!p.checkout.is_empty(), "checkout {} задан", p.name);
             assert!(!p.env_root.is_empty(), "env_root {} задан", p.name);
@@ -1482,8 +1482,8 @@ env_root = "/tmp/env"
     /// Живая проба (гвард UWUWU_E2E=1, культура gitea_tests::live_probe_*):
     /// checkout каждого проекта прод-конфига существует и является живым
     /// git-чекаутом с origin — источником base для env-ворктри. Ловит класс
-    /// «мёртвого cwd» (#1333: checkout saas-project указывал на удалённый с
-    /// диска каталог — новые saas-project-спавны падали на bootstrap-этапе).
+    /// «мёртвого cwd» (#1333: checkout true-washing указывал на удалённый с
+    /// диска каталог — новые true-washing-спавны падали на bootstrap-этапе).
     /// Красная демонстрация против доТ1-конфига:
     /// `git show origin/master:server/config.toml > /tmp/cfg.toml &&
     /// UWUWU_E2E=1 UWUWU_CONFIG_UNDER_TEST=/tmp/cfg.toml cargo test -p
@@ -1503,7 +1503,7 @@ env_root = "/tmp/env"
         let cfg = toml::from_str::<Config>(&raw).expect("конфиг парсится");
         assert!(!cfg.project.is_empty(), "в конфиге есть проекты");
         // Проба живёт на ноде дефолтного экзекьютора: проекты, привязанные к
-        // именованному экзекьютору (пример: game-project → node-b за релеем,
+        // именованному экзекьютору (пример: 1xgames → redmi за релеем,
         // checkout — путь той ноды), с этой машины непроверяемы — скип.
         let default_name = cfg.executor.name.as_str();
         let local = cfg

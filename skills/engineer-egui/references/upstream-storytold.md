@@ -7,7 +7,7 @@ were read live on 2026-11-27. Pinned revisions are in `ATTRIBUTION.md`.
 
 | Repository | What it carries | How to use it |
 | --- | --- | --- |
-| `storytold/launcher` | `crates/ui-egui` with theme, widgets, dialogs, motion, icons, i18n and views; `ATTRIBUTION.md`; `docs/egui-037-migration-plan.md` | Main source for UI patterns and the attribution model. |
+| `storytold/craft-launcher` | `crates/ui-egui` with theme, widgets, dialogs, motion, icons, i18n and views; `ATTRIBUTION.md`; `docs/egui-037-migration-plan.md` | Main source for UI patterns and the attribution model. |
 | `storytold/craft-libs` | Shared crates, `design/`, `design-lint`, cloud and colour UI crates | Map of the ecosystem. Read design intent; do not vendor code. |
 | `storytold/craft-contrib` | `standards/accessibility.md`, `testing.md`, `clean-room.md`, `licences.md`, `naming.md`, `app-agents.md` | Rules for UI work, paraphrased with a link. No root license file. |
 | `storytold/craft-skills` | README and agent instructions only | A note that the ready skill corpus is empty. No SKILL.md to copy. |

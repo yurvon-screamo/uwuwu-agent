@@ -219,7 +219,7 @@ async fn probe_transport_failure_is_err() {
 // ——— живой e2e: реальный Gitea-инстанс (гвард UWUWU_E2E=1) ———
 // Без UWUWU_E2E=1 сразу зелёный (гвард по культуре репо, образец —
 // lib/qlty-review.test.ts). Живой прогон требует GITEA_TOKENS
-// («host=token,...») с записью хоста git.example.invalid.
+// («host=token,...») с записью живого хоста; URL PR — в UWUWU_GITEA_PR_URL.
 #[tokio::test]
 async fn live_probe_real_gitea_pr_is_not_missing() {
     if std::env::var("UWUWU_E2E").as_deref() != Ok("1") {
@@ -233,16 +233,17 @@ async fn live_probe_real_gitea_pr_is_not_missing() {
         .map(|(h, t)| (h.trim().to_string(), t.trim().to_string()))
         .collect();
     let gw = GiteaPrGateway::new(tokens);
-    // #1269, красный тест на живом фрейме tool-project#31: открытый PR #74 на
-    // git.example.invalid исходно классифицировался Missing → ложный bounce; шлюз
-    // обязан классифицировать его по факту (Open/Pending/Merged/Closed).
+    // #1269, красный тест на живом фрейме: открытый PR (URL из
+    // UWUWU_GITEA_PR_URL) исходно классифицировался Missing → ложный bounce;
+    // шлюз обязан классифицировать его по факту (Open/Pending/Merged/Closed).
     // Сеть до инстанса флеймит (потери пакетов): транспортный Err ретраим
     // трижды — та же семантика, что у тика в проде (Err → ретрай следующим
     // тиком); не-транспортные исходы — факты, не ретраятся.
-    let url = "https://git.example.invalid/team/generator-repo/pulls/74";
+    let url = std::env::var("UWUWU_GITEA_PR_URL")
+        .expect("UWUWU_E2E=1: нужен UWUWU_GITEA_PR_URL с живым URL PR Gitea");
     let mut state = None;
     for attempt in 1..=3 {
-        match gw.probe("unused/repo", Some(url), None).await {
+        match gw.probe("unused/repo", Some(url.as_str()), None).await {
             Ok(s) => {
                 state = Some(s.state);
                 break;
@@ -250,10 +251,10 @@ async fn live_probe_real_gitea_pr_is_not_missing() {
             Err(e) if e.to_string().contains("transport") => {
                 eprintln!("live probe попытка {attempt}: транспорт {e}");
             }
-            Err(e) => panic!("живая проба PR #74, не-транспортная ошибка: {e}"),
+            Err(e) => panic!("живая проба Gitea PR, не-транспортная ошибка: {e}"),
         }
     }
-    let state = state.expect("живая проба PR #74: транспорт не ответил за 3 попытки");
+    let state = state.expect("живая проба Gitea PR: транспорт не ответил за 3 попытки");
     assert!(
         !matches!(state, PrState::Missing | PrState::Foreign),
         "живой PR не Missing/Foreign, факт: {state:?}"

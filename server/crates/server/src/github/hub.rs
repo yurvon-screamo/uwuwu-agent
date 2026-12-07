@@ -3720,7 +3720,7 @@ mod tests {
     #[ignore] // живой прогон: GH_TOKEN + сеть к api.github.com (read-only)
     fn live_issue_fields_render_branchless_pr_cells() {
         // #1155: docs-only ячейки рендерятся против реального hub —
-        // #52 (uwuwu, issue-URL) и #379 (saas-project, forgejo-pull):
+        // #52 (uwuwu, issue-URL) и #379 (forgejo-pull, URL из UWUWU_FORGEJO_PR_URL):
         // значения в носителях живы (пробы #1157/#1251), fm обязан показывать
         let repo =
             std::env::var("UWUWU_HUB_REPO").unwrap_or_else(|_| "yurvon-screamo/uwuwu-hub".into());
@@ -3740,8 +3740,10 @@ mod tests {
         );
         assert!(uwuwu52.branch().is_none(), "#52: ветки кода нет");
         let tw379_url = tw379.pr().map(|u| u.as_str()).unwrap_or_default();
+        let forgejo_pr = std::env::var("UWUWU_FORGEJO_PR_URL")
+            .expect("живой тест: нужен UWUWU_FORGEJO_PR_URL с живым forgejo-pull URL");
         assert!(
-            tw379_url.contains("git.saas.example/saas-project/deploy/pulls/9"),
+            tw379_url.contains(&forgejo_pr),
             "#379: forgejo-pull в fm, got {tw379_url:?}"
         );
         assert!(tw379.branch().is_none(), "#379: ветки кода нет");

@@ -92,4 +92,4 @@ bars are visible when there is something to scroll. Set table cells to
 Source slugs in uwuwu: `Projects/tool-project/ADR/ADR-028: Таблицы чата рендерит
 приложение над живым h-скроллом; тонкие скроллбары глобально`,
 `Projects/tool-project/ADR/ADR-030: Дизайн-система toolkit-ui — vendored-subset
-от launcher`, and the tool-project UI-fix runbook.
+от craft-launcher`, and the tool-project UI-fix runbook.

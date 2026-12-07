@@ -111,6 +111,18 @@ fresh_log()      { rm -f "$SANDBOX/stub.log"; }
 
 # ---- 1. check-режим -------------------------------------------------------
 
+# Дефолт токен-файла без env: $HOME/.config/environment.d — путь жив;
+# изолированный HOME из run_script сюда подставляется, приватного дома в дельте нет.
+mkdir -p "$SANDBOX/.config/environment.d"
+printf 'UWUWU_MCP_TOKEN=%s\n' "$FIX_TOKEN" > "$SANDBOX/.config/environment.d/uwuwu-mcp.conf"
+out=$(run_script UWUWU_MCP_TOKEN="$FIX_TOKEN" \
+  UWUWU_OPENCODE_CONFIG="$URL_CONF" -- check); rc=$?
+if [ "$rc" -eq 0 ] && grep -q "match" <<<"$out"; then
+  ok "check: дефолт \$HOME/.config/environment.d без UWUWU_MCP_TOKEN_CONF → 0"
+else
+  bad "check: дефолт \$HOME → ожидался 0 с 'match', получен $rc: $out"
+fi
+
 out=$(run_script UWUWU_MCP_TOKEN="$FIX_TOKEN" UWUWU_MCP_TOKEN_CONF="$TOK_CONF" \
   UWUWU_OPENCODE_CONFIG="$URL_CONF" -- check); rc=$?
 if [ "$rc" -eq 0 ] && grep -q "match" <<<"$out"; then

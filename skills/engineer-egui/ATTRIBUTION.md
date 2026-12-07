@@ -12,7 +12,7 @@ license file at its root.
 
 | Key | Source | Revision |
 | --- | --- | --- |
-| launcher | storytold/launcher | `b7197ae7e5d22d1f3eeb8a27f62ed518654e7898` |
+| launcher | storytold/craft-launcher | `b7197ae7e5d22d1f3eeb8a27f62ed518654e7898` |
 | contrib | storytold/craft-contrib | `646f558b8a9c0319faea6c938454634de5054864` |
 | libs | storytold/craft-libs | main branch, read 2026-11-27 |
 | tool-project | local vendored subset at `~/tool-project/toolkit-ui` | read 2026-11-27 |

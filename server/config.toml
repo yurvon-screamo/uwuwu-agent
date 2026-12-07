@@ -26,7 +26,7 @@ repo = "yurvon-screamo/uwuwu-hub"
 # токен: env GH_TOKEN
 
 [executor]
-name = "node-a"
+name = "kisa"
 url = "https://opencode.uwuwu.net"
 # basic-пароль опенкода: env UWUWU_OPENCODE_PASSWORD
 
@@ -72,52 +72,52 @@ name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
 # мастер-чекаут проекта на исполнителе (cwd bootstrap-сессии)
-checkout = "/home/operator/uwuwu-agent"
+checkout = "/home/yurvon/uwuwu-agent"
 # корень env задач на исполнителе (~/agents-env)
-env_root = "/home/operator/agents-env"
+env_root = "/home/yurvon/agents-env"
 
 # Подключены 16.11 (доски смигрированы: fm→колонки/поля, ∅→Todo); строки
 # вне действующих стадий — конвейер не спавнит (владелец: «в работу не берём»).
-# saas-project/tool-project — код вне GitHub: repo ниже = GitHub-каркас, его
+# true-washing/foilcap — код вне GitHub: repo ниже = GitHub-каркас, его
 # потребляет только PR-слой конвейера (автомерж-проба/мерж). Носители кода:
-# tool-project — self-hosted Gitea git.example.invalid/team/generator-repo (checkout = Gitea-клон;
-# перевод in-place, #1333); saas-project — Forgejo git.saas.example
-# saas-project/detector (checkout = Forgejo-клон; #1333). Детали — их Деплоймент в вики.
+# foilcap — self-hosted Gitea git.l4a.ru/ek/ai-generator (checkout = Gitea-клон;
+# перевод in-place, #1333); true-washing — Forgejo git.true-wash.com
+# true-wash/detector (checkout = Forgejo-клон; #1333). Детали — их Деплоймент в вики.
 [[project]]
-name = "demo-project"
-board = "Задачи demo-project"
-repo = "yurvon-screamo/demo-project"
-checkout = "/home/operator/demo-project"
-env_root = "/home/operator/agents-env"
+name = "origa"
+board = "Задачи origa"
+repo = "yurvon-screamo/origa"
+checkout = "/home/yurvon/origa"
+env_root = "/home/yurvon/agents-env"
 
 [[project]]
-name = "saas-project"
-board = "Задачи saas-project"
-repo = "yurvon-screamo/saas-project"
-checkout = "/home/operator/saas-project/detector"
-env_root = "/home/operator/agents-env"
+name = "true-washing"
+board = "Задачи true-washing"
+repo = "yurvon-screamo/true-washing"
+checkout = "/home/yurvon/true-wash/detector"
+env_root = "/home/yurvon/agents-env"
 
 [[project]]
-name = "tool-project"
-board = "Задачи tool-project"
-repo = "yurvon-screamo/tool-project"
-checkout = "/home/operator/tool-project"
-env_root = "/home/operator/agents-env"
+name = "foilcap"
+board = "Задачи foilcap"
+repo = "yurvon-screamo/foilcap"
+checkout = "/home/yurvon/foilcap"
+env_root = "/home/yurvon/agents-env"
 
-# Мульти-экзекьютор (#1203): node-b — второй исполнитель (ноут-2, через релей).
-# game-project: каркасное GitHub-репо (основной код в проприетарном GitLab,
-# доступ только у node-b; агент в MR game-project не пишет — комменты владельца).
+# Мульти-экзекьютор (#1203): redmi — второй исполнитель (ноут-2, через релей).
+# 1xgames: каркасное GitHub-репо (основной код в проприетарном GitLab,
+# доступ только у redmi; агент в MR 1xGames не пишет — комменты владельца).
 [[executors]]
-name = "node-b"
+name = "redmi"
 url = "http://relay.railway.internal:2336"
 
 [[project]]
-name = "game-project"
-board = "Задачи game-project"
-repo = "yurvon-screamo/game-project"
-checkout = "D:/game-project/game-service"
+name = "1xgames"
+board = "Задачи 1xgames"
+repo = "yurvon-screamo/1xgames"
+checkout = "D:/1xgames/game-service"
 env_root = "D:/agents-env"
-executor = "node-b"
+executor = "redmi"
 
 # Операционные значения (uwuwu#1726): единственный носитель — этот файл.
 [search]
