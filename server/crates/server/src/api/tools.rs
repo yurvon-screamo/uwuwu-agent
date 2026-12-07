@@ -260,8 +260,9 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_edit",
-            "Returns a string: receipt of the changed cells; not an object — \
-             verify the row with task_get. Edit task cells: \
+            "Returns a string: receipt with the task number and the status \
+             confirmed on the carrier (or just «updated» for cell-only edits); \
+             no field list — verify cells with task_get. Edit task cells: \
              status/branch/PR/priority/title/type/complexity",
             object(json!({
                 "number": integer("task number"),
@@ -498,7 +499,8 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "blob_put",
-            "Returns a string: receipt with key, URL, content-type and size; \
+            "Returns a string: receipt with key and URL; data mode adds \
+             content-type and size, reserve mode has no size until upload; \
              not an object. Attach a file to a task/doc in the private bucket \
              (Tigris). Give \
              data_base64 for a small file. Omit data_base64 for a presigned PUT \

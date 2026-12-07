@@ -2395,8 +2395,15 @@ fn return_form_trap_hints_present() {
         ("session_export", &["{data}", "unwrapped", ".data"]),
         ("task_body", &["body_hash", "not the new body"]),
         ("search", &["[fulltext]", "[semantic]", "not {items}"]),
-        ("blob_put", &["key", "URL", "size"]),
-        ("blob_get", &["key", "URL"]),
+        (
+            "blob_put",
+            &[
+                "receipt with key and URL",
+                "no size until upload",
+                "not an object",
+            ],
+        ),
+        ("blob_get", &["receipt with a fresh URL", "not an object"]),
         ("task_list", &["rows", "null"]),
     ];
     let catalog = super::tools::tool_descriptors();
