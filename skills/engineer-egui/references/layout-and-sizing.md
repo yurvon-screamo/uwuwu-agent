@@ -89,7 +89,6 @@ bars are visible when there is something to scroll. Set table cells to
 - No manual merge of PNG baselines. Regenerate on the final tree after the
   competing change is merged.
 
-Source slugs in uwuwu: `Projects/tool-project/ADR/ADR-028: Таблицы чата рендерит
-приложение над живым h-скроллом; тонкие скроллбары глобально`,
-`Projects/tool-project/ADR/ADR-030: Дизайн-система toolkit-ui — vendored-subset
-от craft-launcher`, and the tool-project UI-fix runbook.
+Sources in uwuwu: ADR-028 (chat tables over a live h-scroll) and ADR-030 (design-system tokens
+of the vendored subset) of the egui product project, plus its UI-fix runbook. Resolve the live
+slugs via `uwuwu_search` — names are not inlined here.

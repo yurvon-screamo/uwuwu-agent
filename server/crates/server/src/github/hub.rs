@@ -3743,6 +3743,10 @@ mod tests {
         let forgejo_pr = std::env::var("UWUWU_FORGEJO_PR_URL")
             .expect("живой тест: нужен UWUWU_FORGEJO_PR_URL с живым forgejo-pull URL");
         assert!(
+            !forgejo_pr.is_empty(),
+            "UWUWU_FORGEJO_PR_URL пустой: contains(\"\") всегда истинен, контроль был бы пустым"
+        );
+        assert!(
             tw379_url.contains(&forgejo_pr),
             "#379: forgejo-pull в fm, got {tw379_url:?}"
         );

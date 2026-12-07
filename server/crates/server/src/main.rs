@@ -121,7 +121,7 @@ fn main() -> Result<(), BootError> {
 
 /// Композиция исполнителей и роутера «проект → executor» (#1203):
 /// дефолтный [executor]/UWUWU_EXECUTOR_URL + клиенты именованных
-/// [[executors]]; basic-пароль и гейт-кука общие (node-b использует тот же
+/// [[executors]]; basic-пароль и гейт-кука общие (именованный исполнитель использует тот же
 /// UWUWU_OPENCODE_PASSWORD). Спавн-бюджет — один на все per-project
 /// хэндлы; UWUWU_SPAWNS_MAX_PER_HOUR=0 — kill-switch (деф. 10).
 fn build_sessions(

@@ -51,7 +51,10 @@ async fn empty_goals_hint_carrier_and_url() {
 
 #[tokio::test]
 async fn unknown_project_is_honest_not_found() {
-    let err = view(vec![]).list("ckii").await.unwrap_err();
+    let err = view(vec![])
+        .list("unknown-fixture-project")
+        .await
+        .unwrap_err();
     match err {
         ViewError::NotFound(msg) => {
             assert!(
