@@ -2329,3 +2329,96 @@ async fn task_edit_non_string_verdict_is_loudly_rejected() {
         ok.err()
     );
 }
+
+/// uwuwu#2010: форма возврата объявлена в каждом дескрипторе tools/list.
+/// Каталог Code Mode несёт description и сигнатуру `Promise<unknown>`;
+/// без маркера форма недоступна агенту после компакта.
+/// Таблица — полный перечень поверхности: новый тул без формы краснит тест.
+#[test]
+fn return_form_every_descriptor_declares_form() {
+    let forms: &[(&str, &str)] = &[
+        ("task_list", "Returns a JSON array:"),
+        ("task_get", "Returns a string:"),
+        ("docs_ls", "Returns a string:"),
+        ("docs_read", "Returns a string:"),
+        ("person_show", "Returns a string:"),
+        ("goal_list", "Returns a string:"),
+        ("projects", "Returns a string:"),
+        ("task_create", "Returns a string:"),
+        ("task_edit", "Returns a string:"),
+        ("task_claim", "Returns a string:"),
+        ("task_comment", "Returns a string:"),
+        ("task_close", "Returns a string:"),
+        ("task_clean", "Returns a string:"),
+        ("task_undo", "Returns a string:"),
+        ("board_status_rename", "Returns a string:"),
+        ("docs_append", "Returns a string:"),
+        ("docs_write", "Returns a string:"),
+        ("docs_delete", "Returns a string:"),
+        ("cron_list", "Returns a string:"),
+        ("search", "Returns a string:"),
+        ("session_export", "Returns a string:"),
+        ("task_body", "Returns a string:"),
+        ("task_body_section", "Returns a string:"),
+        ("blob_put", "Returns a string:"),
+        ("blob_get", "Returns a string:"),
+    ];
+    let catalog = super::tools::tool_descriptors();
+    let tools = catalog.as_array().expect("каталог — массив");
+    assert_eq!(
+        tools.len(),
+        forms.len(),
+        "поверхность.tools/list изменилась: новый тул обязан объявить форму"
+    );
+    for (name, marker) in forms {
+        let tool = tools
+            .iter()
+            .find(|t| t["name"].as_str() == Some(*name))
+            .unwrap_or_else(|| panic!("{name}: нет в tools/list"));
+        let description = tool["description"].as_str().unwrap_or_default();
+        assert!(
+            description.starts_with(marker),
+            "{name}: описание должно начинаться с {marker}: {description}"
+        );
+    }
+}
+
+/// uwuwu#2010: подсказки разбора у ловушек. Снос любой фразы краснит тест.
+#[test]
+fn return_form_trap_hints_present() {
+    let required: &[(&str, &[&str])] = &[
+        (
+            "task_get",
+            &["not an object", "body_bytes", "comments marker"],
+        ),
+        ("task_create", &["receipt", "#N", "task_get"]),
+        ("session_export", &["{data}", "unwrapped", ".data"]),
+        ("task_body", &["body_hash", "not the new body"]),
+        ("search", &["[fulltext]", "[semantic]", "not {items}"]),
+        (
+            "blob_put",
+            &[
+                "receipt with key and URL",
+                "no size until upload",
+                "not an object",
+            ],
+        ),
+        ("blob_get", &["receipt with a fresh URL", "not an object"]),
+        ("task_list", &["rows", "null"]),
+    ];
+    let catalog = super::tools::tool_descriptors();
+    let tools = catalog.as_array().expect("каталог — массив");
+    for (name, phrases) in required {
+        let tool = tools
+            .iter()
+            .find(|t| t["name"].as_str() == Some(*name))
+            .unwrap_or_else(|| panic!("{name}: нет в tools/list"));
+        let description = tool["description"].as_str().unwrap_or_default();
+        for phrase in *phrases {
+            assert!(
+                description.contains(phrase),
+                "{name}: описание потеряло подсказку {phrase}: {description}"
+            );
+        }
+    }
+}
