@@ -680,8 +680,8 @@ async fn reviewer_guard_pairs_survive_priority_sort() {
 }
 
 #[tokio::test]
-async fn analyst_review_held_when_cup_full() {
-    // Ревью-волна аналитики подчинена единому капу, как спавн стадии.
+async fn analyst_review_runs_when_cup_full() {
+    // #2112: ревью-волна идёт поверх капа — полный кап не откладывает ход.
     let state = Arc::new(MemState(Mutex::default()));
     let sessions = Arc::new(FakeSessions::new());
     sessions
@@ -696,6 +696,9 @@ async fn analyst_review_held_when_cup_full() {
         1,
     );
     let spawned = u.tick().await.unwrap();
-    assert_eq!(spawned, 0, "ревью-волна при полном капе не спавнится");
-    assert!(sessions.spawned.lock().unwrap().is_empty());
+    assert_eq!(
+        spawned, 1,
+        "ревью-волна при полном капе всё равно спавнится"
+    );
+    assert_eq!(sessions.spawned.lock().unwrap().len(), 1);
 }

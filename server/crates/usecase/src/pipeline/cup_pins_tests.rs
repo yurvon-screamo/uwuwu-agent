@@ -1,9 +1,10 @@
 //! Пины CUP-гвардов сайдкаров (#1313, маршрут-матрица «кто входит в
-//! кап»): dreamer/analyst/analyst_review держат запуск хода наполненным
-//! капом. Пины не вакуумные: у каждого есть контроль-ран на свободном
-//! капе, где маршрут реально спавнит (Ok(1)) — при удалении CUP-гейта
-//! held-ран краснеет. Отказ-семантика reachable (#1450) здесь не пинится
-//! — её закрывают router/crons/tick-тесты #1450.
+//! кап»): dreamer держит запуск хода наполненным капом, а волны
+//! analyst/analyst_review идут поверх капа (слово владельца 07.12.2026,
+//! #2112): их ход не ждёт свободного слота. Пины не вакуумные: у каждого
+//! есть контроль-ран на свободном капе, где маршрут реально спавнит (Ok(1)).
+//! Отказ-семантика reachable (#1450) здесь не пинится — её закрывают
+//! router/crons/tick-тесты #1450.
 
 use crate::pipeline::tick_tests::FixedClock;
 use crate::pipeline::tick_tests::{board_with_rows, empty_tick_state, gateway_with_busy_sessions};
@@ -115,13 +116,14 @@ async fn dreamer_spawn_held_when_cup_full() {
     );
 }
 
-/// Волна аналитики при полном капе откладывается (analys.held_cup).
+/// Волна аналитики идёт поверх капа (#2112): полный кап не откладывает
+/// ход. Контроль на свободном капе — тот же результат (не вакуум).
 #[tokio::test]
-async fn analyst_wave_held_when_cup_full() {
+async fn analyst_wave_runs_over_full_cup() {
     assert_eq!(
         analyst_wave(1).tick().await.unwrap(),
-        0,
-        "кап полон — волна аналитики отложена"
+        1,
+        "кап полон — волна аналитики всё равно стартует"
     );
     assert_eq!(
         analyst_wave(7).tick().await.unwrap(),
@@ -130,13 +132,13 @@ async fn analyst_wave_held_when_cup_full() {
     );
 }
 
-/// Ревью-волна при полном капе откладывается (analys_review.held_cup).
+/// Ревью-волна идёт поверх капа (#2112): полный кап не откладывает ход.
 #[tokio::test]
-async fn analyst_review_wave_held_when_cup_full() {
+async fn analyst_review_wave_runs_over_full_cup() {
     assert_eq!(
         analyst_review_wave(1).tick().await.unwrap(),
-        0,
-        "кап полон — ревью-волна отложена"
+        1,
+        "кап полон — ревью-волна всё равно стартует"
     );
     assert_eq!(
         analyst_review_wave(7).tick().await.unwrap(),
