@@ -16,7 +16,7 @@ impl crate::goals::GoalsRepo for FakeGoals {
 fn view(goals: Vec<super::Goal>) -> GoalsView {
     GoalsView::new(
         Arc::new(FakeGoals(goals)),
-        vec!["uwuwu".into(), "origa".into()],
+        vec!["uwuwu".into(), "demo-project".into()],
         "https://github.com/acme/hub/milestones".into(),
     )
 }
@@ -43,7 +43,7 @@ async fn list_renders_number_title_gist() {
 
 #[tokio::test]
 async fn empty_goals_hint_carrier_and_url() {
-    let md = view(vec![]).list("origa").await.unwrap();
+    let md = view(vec![]).list("demo-project").await.unwrap();
     assert!(md.contains("no goals set for the project"));
     assert!(md.contains("hub-repo milestones"));
     assert!(md.contains("https://github.com/acme/hub/milestones"));

@@ -40,7 +40,7 @@ repo = "a/b"
 driver = "memory"
 
 [executor]
-name = "kisa"
+name = "node-a"
 url = "http://127.0.0.1:1"
 
 [executor.model_aliases]

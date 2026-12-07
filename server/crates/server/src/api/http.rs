@@ -105,7 +105,7 @@ mod tests {
     #[tokio::test]
     async fn health_carries_boards_failed_from_tick_outcome() {
         let tick = TickOutcome {
-            boards_failed: vec!["Задачи origa".to_string()],
+            boards_failed: vec!["Задачи demo-project".to_string()],
             rows_total: 5,
             ..TickOutcome::default()
         };
@@ -129,7 +129,7 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(
             json["tick"]["boards_failed"],
-            serde_json::json!(["Задачи origa"]),
+            serde_json::json!(["Задачи demo-project"]),
             "fork А: /health несёт состав упавших досок"
         );
         assert_eq!(

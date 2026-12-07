@@ -1411,7 +1411,7 @@ async fn task_get_renders_branchless_pr_cell() {
     assert!(card.contains("branch: —"), "{card}");
 }
 
-/// #1155/true-washing#379: чужовендорный pull-URL на безветочной строке
+/// #1155/saas-project#379: чужовендорный pull-URL на безветочной строке
 /// (env:false-проекты) — тот же рендер без вендор-гейта.
 #[tokio::test]
 async fn task_get_renders_foreign_vendor_pull_url() {
@@ -1423,7 +1423,7 @@ async fn task_get_renders_foreign_vendor_pull_url() {
         "task_edit",
         json!({
             "number": number,
-            "pr": "https://git.true-wash.com/true-wash/deploy/pulls/9"
+            "pr": "https://git.saas.example/saas-project/deploy/pulls/9"
         }),
     )
     .await
@@ -1433,7 +1433,7 @@ async fn task_get_renders_foreign_vendor_pull_url() {
         .await
         .expect("get");
     assert!(
-        card.contains("pr: https://git.true-wash.com/true-wash/deploy/pulls/9"),
+        card.contains("pr: https://git.saas.example/saas-project/deploy/pulls/9"),
         "{card}"
     );
     assert!(card.contains("branch: —"), "{card}");
@@ -2782,7 +2782,7 @@ async fn goal_list_on_mcp_surface_carrier_hint_on_empty() {
 #[tokio::test]
 async fn goal_list_on_mcp_surface_unknown_project_is_honest() {
     let (tools, _) = hub();
-    let err = call(&tools, "goal_list", json!({ "project": "origa" }))
+    let err = call(&tools, "goal_list", json!({ "project": "demo-project" }))
         .await
         .expect_err("проект вне конфига фикстуры — честный NotFound");
     assert!(err.contains("is not in the pipeline config"), "{err}");
@@ -2972,7 +2972,7 @@ fn body_with_fat_tail_section() -> String {
 /// Сценарий 1 (#1572, BDD): task_body без body — громкий отказ с длиной
 /// текущего тела и рецептом следующего хода; носитель цел. Босый
 /// «empty body» (гард #406) дважды прочитан знающим агентом как успех
-/// (инстансы foilcap #31, 22–23.11) — отказ обязан сам объяснять ход.
+/// (инстансы tool-project #31, 22–23.11) — отказ обязан сам объяснять ход.
 #[tokio::test]
 async fn task_body_without_body_refuses_with_carrier_size_and_recipe() {
     let (tools, memory) = hub();

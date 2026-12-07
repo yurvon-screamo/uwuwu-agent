@@ -169,7 +169,7 @@ mod tests {
         let probe = routed
             .probe(
                 "hub/o/r",
-                Some("https://git.l4a.ru/o/r/pulls/7"),
+                Some("https://git.example.invalid/o/r/pulls/7"),
                 Some("work/task-1"),
             )
             .await
@@ -178,7 +178,7 @@ mod tests {
         assert!(gh.calls().is_empty(), "gh не зовётся: {:?}", gh.calls());
         assert_eq!(
             gitea.calls(),
-            vec!["probe url=Some(\"https://git.l4a.ru/o/r/pulls/7\") branch=None"]
+            vec!["probe url=Some(\"https://git.example.invalid/o/r/pulls/7\") branch=None"]
         );
     }
 
@@ -265,11 +265,14 @@ mod tests {
             .await
             .unwrap();
         routed
-            .merge("o/r", "https://git.l4a.ru/o/r/pulls/7")
+            .merge("o/r", "https://git.example.invalid/o/r/pulls/7")
             .await
             .unwrap();
         assert_eq!(gh.calls(), vec!["merge https://github.com/o/r/pull/5"]);
-        assert_eq!(gitea.calls(), vec!["merge https://git.l4a.ru/o/r/pulls/7"]);
+        assert_eq!(
+            gitea.calls(),
+            vec!["merge https://git.example.invalid/o/r/pulls/7"]
+        );
     }
 
     #[tokio::test]
@@ -294,11 +297,11 @@ mod tests {
         ));
         // Gitea-форма любого хоста — Gitea-адаптер (токены решат пробу/Foreign)
         assert!(matches!(
-            route_for("https://git.l4a.ru/ek/ai-generator/pulls/74"),
+            route_for("https://git.example.invalid/team/generator-repo/pulls/74"),
             Route::Gitea
         ));
         assert!(matches!(
-            route_for("https://git.true-wash.com/a/b/pulls/9"),
+            route_for("https://git.saas.example/a/b/pulls/9"),
             Route::Gitea
         ));
         // PR-форма чужого вендора (GHE вне github.com) — Foreign

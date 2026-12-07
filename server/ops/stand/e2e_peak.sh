@@ -103,8 +103,8 @@ peak = { enabled = true, start_min = $START, end_min = $END }
 name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
 EOF
 stand_append_runtime_sections "$CONFIG"
 # Конец окна: peak off (V3/V4 — гейт оценивается временем тика после рестарта)
@@ -130,7 +130,7 @@ say "фаза 1: пик держит medium-кандидат, high идут ск
 start_mock
 # ход «в полёте»: живая сессия в env строки 2060 (second source #1163) —
 # busy по union-скану; строка без ячейки — спавн держится гардом, не гейтом
-ENV_DIR="/home/yurvon/agents-env/$SEED_BUSY"
+ENV_DIR="/home/operator/agents-env/$SEED_BUSY"
 curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session" \
   -H 'Content-Type: application/json' \
   -d "{\"title\":\"turn-2060\",\"location\":{\"directory\":\"$ENV_DIR\"}}" >/dev/null

@@ -974,7 +974,7 @@ async fn docs_write_creates_canonical_header_with_quoted_title_on_colon() {
 async fn docs_write_keeps_fm_from_payload_verbatim() {
     let tools = hub();
     let slug = "bot/Помощник/README";
-    let payload = "---\ntitle: uwuwu-помощник\nenabled: true\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_HELPER\nowner: yurvon_screamo\n---\n\nметодичка\n";
+    let payload = "---\ntitle: uwuwu-помощник\nenabled: true\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_HELPER\nowner: operator\n---\n\nметодичка\n";
     let answer = call(
         &tools,
         "docs_write",
@@ -1471,7 +1471,7 @@ async fn board_status_rename_project_outside_config_refuses() {
     let err = call(
         &tools,
         "board_status_rename",
-        json!({ "from": "Draft", "to": "Trash", "project": "origa" }),
+        json!({ "from": "Draft", "to": "Trash", "project": "demo-project" }),
     )
     .await
     .expect_err("отказ");

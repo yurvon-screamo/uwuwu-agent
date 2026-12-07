@@ -19,13 +19,13 @@ the project before you apply the fix.
 | Snapshot artifacts "not in git status" | `.new.png` and `.diff.png` are gitignored. Read the test output or open the file directly. | egui 0.37 experience article |
 | Click lands on a hovered row but does nothing | Hit-test uses the previous frame, and bridge data did not request a repaint. | egui 0.37 experience article |
 | Modal ignores mouse and Esc | A `ScrollArea` inside `egui::Modal` freezes input attribution. Keep modal content flat. | egui 0.37 experience article |
-| Synthetic mouse cannot click a modal | XTEST and Modal interaction is environment dependent. Native kittest input still works. Confirm with a real mouse at acceptance. | foilcap UI-fix runbook |
-| A fast series of synthetic drags is lost | egui misses the press when drags have no pause. Use human-speed steps. | foilcap UI-fix runbook |
-| Screener flags hairline borders as nested cards | On the craft hairline language, a p0.62 border flag on both old and new frames is noise. Check the token discipline and the pixel baseline before rewriting. | foilcap UI-fix runbook |
-| Parallel tasks produce a binary PNG conflict | Two tasks regenerate the same baseline. Rebase, then regenerate on the final tree. Never hand-merge a PNG. | foilcap UI-fix runbook |
-| Snapshot regeneration is green with no visual change | `UPDATE_SNAPSHOTS=true` can overwrite a baseline with the same render. Require a nonzero pixel delta after an intended visual change. | foilcap UI-fix runbook |
-| Layout collapses when zoom rises | Points shrink while font size stays. Use the 190/300/400 point matrix and one breakpoint module. | foilcap task #1722 |
-| Custom painter controls escape the panel | Absolute offsets ignore the available rect. Use `Sides`, `StripBuilder` and `Widget`. | foilcap tasks #1722 and #1732 |
+| Synthetic mouse cannot click a modal | XTEST and Modal interaction is environment dependent. Native kittest input still works. Confirm with a real mouse at acceptance. | tool-project UI-fix runbook |
+| A fast series of synthetic drags is lost | egui misses the press when drags have no pause. Use human-speed steps. | tool-project UI-fix runbook |
+| Screener flags hairline borders as nested cards | On the craft hairline language, a p0.62 border flag on both old and new frames is noise. Check the token discipline and the pixel baseline before rewriting. | tool-project UI-fix runbook |
+| Parallel tasks produce a binary PNG conflict | Two tasks regenerate the same baseline. Rebase, then regenerate on the final tree. Never hand-merge a PNG. | tool-project UI-fix runbook |
+| Snapshot regeneration is green with no visual change | `UPDATE_SNAPSHOTS=true` can overwrite a baseline with the same render. Require a nonzero pixel delta after an intended visual change. | tool-project UI-fix runbook |
+| Layout collapses when zoom rises | Points shrink while font size stays. Use the 190/300/400 point matrix and one breakpoint module. | tool-project task #1722 |
+| Custom painter controls escape the panel | Absolute offsets ignore the available rect. Use `Sides`, `StripBuilder` and `Widget`. | tool-project tasks #1722 and #1732 |
 
 All wiki slugs are recorded in `ATTRIBUTION.md` and in the task body of
 uwuwu#1733.

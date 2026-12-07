@@ -78,11 +78,11 @@ repo = "yurvon-screamo/uwuwu-hub"
 driver = "memory"
 
 [executor]
-name = "kisa-mock"
+name = "node-a-mock"
 url = "http://127.0.0.1:$PORT_A"
 
 [[executors]]
-name = "redmi-mock"
+name = "node-b-mock"
 url = "http://127.0.0.1:$PORT_B"
 
 [policy]
@@ -93,16 +93,16 @@ peak = { enabled = false, start_min = 0, end_min = 0 }
 name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
 
 [[project]]
 name = "p2"
 board = "Доска p2"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
-executor = "redmi-mock"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
+executor = "node-b-mock"
 EOF
   stand_append_runtime_sections "$1"
 }

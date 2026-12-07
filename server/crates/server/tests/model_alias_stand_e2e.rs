@@ -126,7 +126,7 @@ async fn tg_stub() -> u16 {
                 if seen.insert(token) {
                     json!({"ok": true, "result": [{"update_id": 1, "message": {
                         "message_id": 1, "chat": {"type": "private", "id": 42},
-                        "from": {"username": "yurvon"}, "text": "привет"}}]})
+                        "from": {"username": "operator"}, "text": "привет"}}]})
                 } else {
                     json!({"ok": true, "result": []})
                 }
@@ -303,7 +303,7 @@ async fn bot_doc_alias_reaches_live_session() {
     let docs = json!({
         "bot/Помощник/README": format!(
             "---\ntitle: помощник\nmodel: smart\ntoken_env: UWUWU_E2E_BOT_TOKEN_ALIAS\n\
-             owner: yurvon\nworkspace: {}\ngreeting: привет\n---\nтело",
+             owner: operator\nworkspace: {}\ngreeting: привет\n---\nтело",
             dir.0.join("checkout").display()
         )
     })

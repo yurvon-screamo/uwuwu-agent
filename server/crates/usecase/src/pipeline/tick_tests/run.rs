@@ -245,7 +245,10 @@ async fn task_close_resolves_board_of_the_row_multiboard() {
     let writer = crate::tasks::write::TaskWriteUseCase {
         board: board.clone(),
         fields,
-        boards: vec![("uwuwu".into(), "B1".into()), ("origa".into(), "B2".into())],
+        boards: vec![
+            ("uwuwu".into(), "B1".into()),
+            ("demo-project".into(), "B2".into()),
+        ],
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
     };
@@ -277,7 +280,10 @@ async fn task_close_row_on_first_board_still_closes_there() {
     let writer = crate::tasks::write::TaskWriteUseCase {
         board: board.clone(),
         fields,
-        boards: vec![("uwuwu".into(), "B1".into()), ("origa".into(), "B2".into())],
+        boards: vec![
+            ("uwuwu".into(), "B1".into()),
+            ("demo-project".into(), "B2".into()),
+        ],
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
     };
@@ -313,7 +319,10 @@ async fn task_close_missing_row_is_a_loud_error_without_mutations() {
     let writer = crate::tasks::write::TaskWriteUseCase {
         board: board.clone(),
         fields,
-        boards: vec![("uwuwu".into(), "B1".into()), ("origa".into(), "B2".into())],
+        boards: vec![
+            ("uwuwu".into(), "B1".into()),
+            ("demo-project".into(), "B2".into()),
+        ],
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
     };
@@ -456,14 +465,14 @@ async fn named_executor_failure_is_isolated_from_healthy_peer() {
             comment_fails: AtomicBool::new(false),
         }),
         sessions: Arc::new(SessionRouter::new(
-            "kisa",
+            "node-a",
             default_gw.clone(),
             vec![(
-                "1xgames".to_string(),
+                "game-project".to_string(),
                 named_gw.clone() as Arc<dyn AgentSessionGateway>,
             )],
             std::collections::HashMap::from([(
-                "1xgames".to_string(),
+                "game-project".to_string(),
                 named_gw.clone() as Arc<dyn AgentSessionGateway>,
             )]),
         )),
@@ -483,7 +492,7 @@ async fn named_executor_failure_is_isolated_from_healthy_peer() {
     let out = u.run(&routed_plan(Mode::Live)).await.unwrap();
     assert_eq!(
         out.executors_failed,
-        vec!["1xgames".to_string()],
+        vec!["game-project".to_string()],
         "здоровый пир не попадает в отказ-список"
     );
 }

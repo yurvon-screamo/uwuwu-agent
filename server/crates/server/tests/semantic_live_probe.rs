@@ -1,5 +1,5 @@
 //! Живой e2e полного индекса (#1687): реальная вика uwuwu-hub (1456 md)
-//! и реальные дайджесты задач (до 400) против локальной Ollama на kisa
+//! и реальные дайджесты задач (до 400) против локальной Ollama на node-a
 //! (`UWUWU_EMBED_URL`, в прогоне — прямой `http://127.0.0.1:11434`).
 //! Том — `<env>/scratch/semantic-live-probe` (env UWUWU_PROBE_VOLUME), не temp.
 //! Вывод `--nocapture` — носитель доказательств до мержа: события
@@ -34,7 +34,7 @@ const CONTROL: &[(&str, &[&str])] = &[
         "обзор моделей эмбеддингов",
         &["Experience/llm-local/Embedding Models Overview"],
     ),
-    ("тренажёр кандзи для японского", &["Projects/origa/README"]),
+    ("тренажёр кандзи для японского", &["Projects/demo-project/README"]),
     (
         "фабрика задач канбан конвейер",
         &[
@@ -267,7 +267,7 @@ fn embedder_from_env() -> OllamaEmbeddings {
     let url = std::env::var("UWUWU_EMBED_URL")
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .expect("UWUWU_EMBED_URL (живая проба; на kisa — http://127.0.0.1:11434)");
+        .expect("UWUWU_EMBED_URL (живая проба; на node-a — http://127.0.0.1:11434)");
     OllamaEmbeddings::new(url, embed_model().to_string())
 }
 

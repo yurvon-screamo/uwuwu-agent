@@ -937,7 +937,10 @@ mod tests {
         assert!(!pull("https://github.com/o/r/blob/main/docs/x.md"));
         // #1269: Gitea /pulls/<n> — вторая грубая форма (Gitea/Forgejo
         // семейство): гейт пускает, вендор-разбор — в адаптере
-        assert!(pull("https://git.l4a.ru/o/r/pulls/7"), "#1269: Gitea-форма");
+        assert!(
+            pull("https://git.example.invalid/o/r/pulls/7"),
+            "#1269: Gitea-форма"
+        );
         // мусорные хвосты: строгий слой их отвергнет — гейт не пускает
         assert!(!pull("https://github.com/o/r/pull/"), "пустой номер");
         assert!(!pull("https://github.com/o/r/pull/abc"), "нецифровой номер");

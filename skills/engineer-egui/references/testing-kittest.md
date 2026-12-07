@@ -1,6 +1,6 @@
 # Verification with egui_kittest
 
-Sources: egui_kittest 0.37 API, the foilcap runbook "UI-фиксы egui:
+Sources: egui_kittest 0.37 API, the tool-project runbook "UI-фиксы egui:
 верификация на headless-ворктри фабрики", and the egui 0.37 experience
 article in uwuwu.
 

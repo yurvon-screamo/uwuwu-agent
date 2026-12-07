@@ -45,10 +45,10 @@ describe("resolveReviewDirectory — приоритет каталогов", () 
   test("cwd — последний фолбэк, каталог сессии сохранён в откате", () => {
     const r = resolveReviewDirectory({
       sessionDir: "/not-a-repo",
-      cwd: "/home/yurvon",
+      cwd: "/home/operator",
       gitRoot: () => false,
     })
-    expect(r).toEqual({ directory: "/home/yurvon", source: "cwd", sessionDir: "/not-a-repo" })
+    expect(r).toEqual({ directory: "/home/operator", source: "cwd", sessionDir: "/not-a-repo" })
   })
 
   test("без каталога сессии — cwd", () => {

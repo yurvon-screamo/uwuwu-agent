@@ -101,7 +101,7 @@ mod tests {
     use super::*;
 
     const DOC: &str = "---\ntitle: Помощник\nmodel: opencode-go/hy4-flash-free#low\n\
-token_env: UWUWU_BOT_TOKEN_HELPER\nowner: @yurvon\nworkspace: /home/yurvon/uwuwu-agent\n\
+token_env: UWUWU_BOT_TOKEN_HELPER\nowner: @operator\nworkspace: /home/operator/uwuwu-agent\n\
 greeting: Привет!\nenabled: false\n---\n\n## Методичка\nсоздавай Draft";
 
     #[test]
@@ -112,8 +112,8 @@ greeting: Привет!\nenabled: false\n---\n\n## Методичка\nсозд�
         assert_eq!(s.model.id, "hy4-flash-free");
         assert_eq!(s.model.variant.as_deref(), Some("low"));
         assert_eq!(s.token_env, "UWUWU_BOT_TOKEN_HELPER");
-        assert_eq!(s.owner.as_deref(), Some("yurvon"), "@ срезается");
-        assert_eq!(s.workspace, "/home/yurvon/uwuwu-agent");
+        assert_eq!(s.owner.as_deref(), Some("operator"), "@ срезается");
+        assert_eq!(s.workspace, "/home/operator/uwuwu-agent");
         assert_eq!(s.greeting.as_deref(), Some("Привет!"));
         assert!(!s.enabled);
         assert!(s.manual.starts_with("## Методичка"));

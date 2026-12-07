@@ -10,5 +10,5 @@ To use a font:
 3. Verify its SHA-256 against the manifest.
 4. Copy the matching `OFL-*.txt` next to the font in the target project.
 
-The hashes were taken from the vendored foilcap fonts on 2026-11-27. The
+The hashes were taken from the vendored tool-project fonts on 2026-11-27. The
 ArtCraft brand files are not open source and are not included.

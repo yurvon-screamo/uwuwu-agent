@@ -1,7 +1,7 @@
 # Immediate mode: state, IDs and repaint
 
 Source: `egui` 0.37 API, the egui 0.37 experience article in uwuwu, and the
-foilcap bridge incidents recorded there.
+tool-project bridge incidents recorded there.
 
 ## Frame lifecycle
 

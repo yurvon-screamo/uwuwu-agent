@@ -1,5 +1,5 @@
 //! Тесты Gitea PR-шлюза (#1269): строгий парс `/pulls/<n>` (живой фрейм
-//! foilcap#31 / PR #74), классификация probe-тела (state/merged/mergeable,
+//! tool-project#31 / PR #74), классификация probe-тела (state/merged/mergeable,
 //! mergeable-отсутствие → Pending по симметрии #1232), merge-вызовы и
 //! ответы (успех / расписание 201 / 409 already-scheduled / пустой 405 /
 //! конфликт / 404 / 401 / 5xx — пины #1848: глагол POST, тело расписания,
@@ -15,18 +15,23 @@ use uwuwu_usecase::{PrGateway, PrState};
 
 #[test]
 fn parses_gitea_pr_urls() {
-    // #1269: живой фрейм foilcap#31 / PR #74
+    // #1269: живой фрейм tool-project#31 / PR #74
     assert_eq!(
-        parse_gitea_pr_url("https://git.l4a.ru/ek/ai-generator/pulls/74"),
-        Some(("git.l4a.ru".into(), "ek".into(), "ai-generator".into(), 74))
+        parse_gitea_pr_url("https://git.example.invalid/team/generator-repo/pulls/74"),
+        Some((
+            "git.example.invalid".into(),
+            "team".into(),
+            "generator-repo".into(),
+            74
+        ))
     );
     assert_eq!(
-        parse_gitea_pr_url("https://git.true-wash.com/a/b/pulls/9"),
-        Some(("git.true-wash.com".into(), "a".into(), "b".into(), 9))
+        parse_gitea_pr_url("https://git.saas.example/a/b/pulls/9"),
+        Some(("git.saas.example".into(), "a".into(), "b".into(), 9))
     );
     assert_eq!(
-        parse_gitea_pr_url("https://git.l4a.ru/o/r/pulls/74/"),
-        Some(("git.l4a.ru".into(), "o".into(), "r".into(), 74)),
+        parse_gitea_pr_url("https://git.example.invalid/o/r/pulls/74/"),
+        Some(("git.example.invalid".into(), "o".into(), "r".into(), 74)),
         "трейлинг-слэш не рвёт форму"
     );
 }
@@ -34,12 +39,24 @@ fn parses_gitea_pr_urls() {
 #[test]
 fn rejects_non_pr_urls() {
     assert_eq!(parse_gitea_pr_url("https://github.com/a/b/pull/5"), None);
-    assert_eq!(parse_gitea_pr_url("https://git.l4a.ru/o/r/issues/5"), None);
-    assert_eq!(parse_gitea_pr_url("https://git.l4a.ru/o/r/pull/5"), None);
-    assert_eq!(parse_gitea_pr_url("https://git.l4a.ru/o/r/pulls/abc"), None);
-    assert_eq!(parse_gitea_pr_url("https://git.l4a.ru/o/r/pulls/"), None);
     assert_eq!(
-        parse_gitea_pr_url("https://git.l4a.ru/o/r/pulls/5/files"),
+        parse_gitea_pr_url("https://git.example.invalid/o/r/issues/5"),
+        None
+    );
+    assert_eq!(
+        parse_gitea_pr_url("https://git.example.invalid/o/r/pull/5"),
+        None
+    );
+    assert_eq!(
+        parse_gitea_pr_url("https://git.example.invalid/o/r/pulls/abc"),
+        None
+    );
+    assert_eq!(
+        parse_gitea_pr_url("https://git.example.invalid/o/r/pulls/"),
+        None
+    );
+    assert_eq!(
+        parse_gitea_pr_url("https://git.example.invalid/o/r/pulls/5/files"),
         None
     );
     assert_eq!(parse_gitea_pr_url("мусор"), None);
@@ -110,14 +127,14 @@ fn merge_uses_post_verb() {
     // пустой 405 у classify_merge был отказом и на сломанном PUT; возврат
     // к PUT зелёный без этого пина (у Gitea на /merge только
     // GET/POST/DELETE)
-    let (method, url) = merge_request_parts("git.l4a.ru", "ek", "ai-generator", 134);
+    let (method, url) = merge_request_parts("git.example.invalid", "team", "generator-repo", 134);
     assert_eq!(
         method,
         reqwest::Method::POST,
         "PUT на /merge отвечает пустым 405 — только POST"
     );
     assert!(
-        url.ends_with("/repos/ek/ai-generator/pulls/134/merge"),
+        url.ends_with("/repos/team/generator-repo/pulls/134/merge"),
         "{url}"
     );
 }
@@ -147,13 +164,13 @@ fn empty_method_not_allowed_is_error_not_success() {
 #[tokio::test]
 async fn probe_without_token_is_foreign_without_api_call() {
     // #1269, развилка В1: инстанс без записи в GITEA_TOKENS — Foreign без
-    // API-проб (true-wash-класс тих, чужие инстансы не щупаются токеном);
+    // API-проб (saas-класс тих, чужие инстансы не щупаются токеном);
     // сеть не зовётся — мапа токенов пуста, соединению не с чем идти
     let gw = GiteaPrGateway::new(HashMap::new());
     let probe = gw
         .probe(
             "hub/o/r",
-            Some("https://git.true-wash.com/a/b/pulls/9"),
+            Some("https://git.saas.example/a/b/pulls/9"),
             None,
         )
         .await
@@ -171,7 +188,11 @@ async fn probe_unparsable_pr_url_is_missing() {
     // диспетчер такие сюда не шлёт, но шлюз не паника и не выдумывает вендора
     let gw = GiteaPrGateway::new(HashMap::new());
     let probe = gw
-        .probe("hub/o/r", Some("https://git.l4a.ru/o/r/issues/5"), None)
+        .probe(
+            "hub/o/r",
+            Some("https://git.example.invalid/o/r/issues/5"),
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(probe.state, PrState::Missing);
@@ -198,7 +219,7 @@ async fn probe_transport_failure_is_err() {
 // ——— живой e2e: реальный Gitea-инстанс (гвард UWUWU_E2E=1) ———
 // Без UWUWU_E2E=1 сразу зелёный (гвард по культуре репо, образец —
 // lib/qlty-review.test.ts). Живой прогон требует GITEA_TOKENS
-// («host=token,...») с записью хоста git.l4a.ru.
+// («host=token,...») с записью хоста git.example.invalid.
 #[tokio::test]
 async fn live_probe_real_gitea_pr_is_not_missing() {
     if std::env::var("UWUWU_E2E").as_deref() != Ok("1") {
@@ -212,13 +233,13 @@ async fn live_probe_real_gitea_pr_is_not_missing() {
         .map(|(h, t)| (h.trim().to_string(), t.trim().to_string()))
         .collect();
     let gw = GiteaPrGateway::new(tokens);
-    // #1269, красный тест на живом фрейме foilcap#31: открытый PR #74 на
-    // git.l4a.ru исходно классифицировался Missing → ложный bounce; шлюз
+    // #1269, красный тест на живом фрейме tool-project#31: открытый PR #74 на
+    // git.example.invalid исходно классифицировался Missing → ложный bounce; шлюз
     // обязан классифицировать его по факту (Open/Pending/Merged/Closed).
     // Сеть до инстанса флеймит (потери пакетов): транспортный Err ретраим
     // трижды — та же семантика, что у тика в проде (Err → ретрай следующим
     // тиком); не-транспортные исходы — факты, не ретраятся.
-    let url = "https://git.l4a.ru/ek/ai-generator/pulls/74";
+    let url = "https://git.example.invalid/team/generator-repo/pulls/74";
     let mut state = None;
     for attempt in 1..=3 {
         match gw.probe("unused/repo", Some(url), None).await {

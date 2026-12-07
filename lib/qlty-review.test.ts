@@ -3,7 +3,7 @@
 // git/qlty подменяются ReviewDeps). Контракт SARIF — константа
 // SARIF_CONTRACT_FIELDS; нехватка поля = громкая ошибка, не пустой отчёт
 // (исключение — region.startLine: по SARIF-спеке опционален, толерантный
-// рендер «строка неизвестна», инцидент origa 20261108203611).
+// рендер «строка неизвестна», инцидент demo-project 20261108203611).
 import { describe, expect, test } from "bun:test"
 import {
   applyFilters,
@@ -53,7 +53,7 @@ const f = (over: Partial<QltyFinding>): QltyFinding => ({
   ...over,
 })
 
-describe("parseSarif — startLine толерантен (инцидент origa 20261108203611)", () => {
+describe("parseSarif — startLine толерантен (инцидент demo-project 20261108203611)", () => {
   // Регресс инцидента: qlty-плагин отдал находку без region.startLine —
   // рендер отдаёт отчёт с «строка неизвестна», вызов не падает.
   test("нет region.startLine → line: null, не throw", () => {
@@ -454,7 +454,7 @@ describe("runReview — оркестрация на fake-deps", () => {
 // untracked-нарушителем → живой `qlty check --upstream` → SARIF → parse →
 // отчёт. Не инцидент-класс (живые плагины отдают region) — толерантность к
 // безстрочным находкам закреплена юнитами выше и прогоном на живом
-// osv-scanner SARIF (без region.startLine) из пробы origa 20261108203611.
+// osv-scanner SARIF (без region.startLine) из пробы demo-project 20261108203611.
 // Гвард по культуре репо: без UWUWU_E2E=1 сразу зелёный (CI qlty ставит,
 // но плагин-инсталл в свежем tmp-репо делает ран хрупким/медленным).
 
