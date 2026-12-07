@@ -46,6 +46,8 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    - `pass` — a test-commits checkpoint (are there (tester) commits on the branch?):
      yes → "Testing review" (the test delta goes to the test reviewer's review);
      no → `Review` (ball with the owner: merge/acceptance)
+   Mark each test commit with the literal `(tester)` in the subject: `✅(tester): …`.
+   The test reviewer finds them with `git log --grep="(tester)"`. No other marker form counts.
 9. **Questions to the user** — a comment on the task + the `Needs attention` status: wait for the answer (the factory
    will deliver it to you by a wakeup); the answer received — continue your work.
 10. **Forbidden**: editing production code, rewriting the task body (testing screenshots/artifacts —
