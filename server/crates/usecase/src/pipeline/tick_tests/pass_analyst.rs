@@ -6,6 +6,8 @@ use super::*;
 async fn analyst_multiboard_waves_run_over_cap() {
     // #2112: волны аналитики идут поверх капа — при busy == cap−1 вторая
     // доска не ждёт свободного слота, а спавнит свою волну в том же тике.
+    // Разные проекты — разные мастер-привязки (конфиг не принимает дубль
+    // имени проекта), иначе вторая доска перезаписала бы привязку первой.
     let state = Arc::new(MemState(Mutex::default()));
     let sessions = Arc::new(FakeSessions::new());
     sessions
@@ -32,12 +34,12 @@ async fn analyst_multiboard_waves_run_over_cap() {
         board: board.clone(),
         boards: vec![
             AnalystBoard {
-                project: "p".into(),
+                project: "p1".into(),
                 board: "B1".into(),
                 checkout: "/checkout-1".into(),
             },
             AnalystBoard {
-                project: "p".into(),
+                project: "p2".into(),
                 board: "B2".into(),
                 checkout: "/checkout-2".into(),
             },

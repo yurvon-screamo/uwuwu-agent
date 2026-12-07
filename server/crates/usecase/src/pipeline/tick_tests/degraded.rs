@@ -85,8 +85,9 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
 #[tokio::test]
 async fn analyst_wave_degrades_on_partial_outage() {
     // Смешанное здоровье (ревью #1450): один исполнитель отказной, живой
-    // отвечает — волна идёт (busy/alive-гвард по живому union). Бывший
-    // strict-скан падал Err на любом отказе и ставил волну.
+    // отвечает — волна идёт; живой union читает alive-гвард (#2112: путь
+    // волны больше не считает busy). Бывший strict-скан падал Err на любом
+    // отказе и ставил волну.
     let state = Arc::new(MemState(Mutex::default()));
     let live = Arc::new(FakeSessions::new());
     let mut failing = FakeSessions::new();
@@ -110,7 +111,7 @@ async fn analyst_wave_degrades_on_partial_outage() {
         .expect("частичный отказ — не Err, деградация по исполнителю");
     assert_eq!(
         spawned, 1,
-        "волна идёт при частичном отказе — busy по живому union"
+        "волна идёт при частичном отказе — alive-гвард по живому union"
     );
     assert_eq!(
         live.specs.lock().unwrap().len(),

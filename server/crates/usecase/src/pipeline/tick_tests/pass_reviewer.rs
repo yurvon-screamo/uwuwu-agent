@@ -702,3 +702,58 @@ async fn analyst_review_runs_when_cup_full() {
     );
     assert_eq!(sessions.spawned.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn reviewer_multiboard_waves_run_over_cap() {
+    // #2112: ревью-волна, как и волна аналитика, идёт поверх капа — при
+    // busy == cap−1 вторая доска не ждёт слота. Разные проекты — разные
+    // мастер-привязки, как требует конфиг (дубль имени проекта не принимается).
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(fake_session("ses_stage", "developer", "", 100, true));
+    let u = AnalystReviewUseCase {
+        board: Arc::new(FakeBoard {
+            rows: std::sync::Mutex::new(vec![
+                titled(400, "проработана 1", Status::ReviewAnalys),
+                titled(401, "проработана 2", Status::ReviewAnalys),
+            ]),
+            log: Mutex::default(),
+            comments: vec![],
+            fields_fails: false,
+            set_session_fails: false,
+            set_pr_fails: AtomicBool::new(false),
+            clear_session_fails: AtomicBool::new(false),
+            status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
+        }),
+        boards: vec![
+            AnalystBoard {
+                project: "p1".into(),
+                board: "B1".into(),
+                checkout: "/checkout-1".into(),
+            },
+            AnalystBoard {
+                project: "p2".into(),
+                board: "B2".into(),
+                checkout: "/checkout-2".into(),
+            },
+        ],
+        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
+        state,
+        clock: Arc::new(FixedClock),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        cup: 2,
+        compact: None,
+    };
+    let delivered = u.tick().await.unwrap();
+    assert_eq!(delivered, 2, "обе доски доставляют ревью-волны поверх капа");
+    let specs = sessions.specs.lock().unwrap();
+    assert_eq!(specs.len(), 2, "спавн обеих досок в одном тике");
+    assert_eq!(specs[0].directory, "/checkout-1");
+    assert_eq!(specs[1].directory, "/checkout-2");
+}
