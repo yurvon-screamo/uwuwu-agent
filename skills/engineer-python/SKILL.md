@@ -1,6 +1,6 @@
 ---
 name: engineer-python
-description: Python specifics — typing, tooling, errors.
+description: Python specifics — typing, tooling, errors. Apply when working with Python code.
 ---
 
 # Python

@@ -1,6 +1,6 @@
 ---
 name: engineer-csharp
-description: C#/.NET specifics — typing, async, DI, stack.
+description: C#/.NET specifics — typing, async, DI, stack. Apply when working with C# code.
 ---
 
 # C#/.NET

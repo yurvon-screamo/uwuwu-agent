@@ -22,3 +22,4 @@ Message grammar (in order of preference):
 | PROGRESS | Verb (present participle) → object → details | `Loading audio file` (sparingly) |
 | STATUS | State / fact | high-level error conditions only |
 Errors: an error event uses ACTION and starts with `failed to`; state the cause with `due to` when known; keep the machine-readable cause in a field (`error.type`, `error.message`).
+Never log credentials, tokens or personal data.

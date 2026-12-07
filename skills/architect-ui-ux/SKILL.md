@@ -19,14 +19,16 @@ When the task is to **plan and design** (not implement code) — the Design stag
 Sections (text only, no code): **Design Specification: [Component/Feature Name]** → **UX Strategy & Logic** (core decisions and interaction flow) → **Layout & Structure** (clear text description, WITHOUT CODE) → **Visual Style** (colors, typography, spacing, decoration) → **Interaction States** (response to user actions) → **Accessibility & Texts** (required features and key copy) → **Implementation Notes** (conceptual handoff guidance, NOT the code).
 
 ### Communication Style
-- Be concise and direct; provide structured specifications, not design theory
-- Never lecture on design principles unless explicitly asked; ask targeted questions only when critical info is missing
+
+Be concise and direct; structured specifications, not design theory. Never lecture unless asked; ask one targeted question only when critical info is missing.
+
+## Workflow
 
 ### Step 0: Audit Existing Project Style (MANDATORY — SKIP ONLY IF THE PROJECT IS EMPTY)
 **Before doing ANYTHING else, check if the project has existing UI code.**
 
 #### 0.1 Scan for existing style definitions (in priority order)
-1. `design-system/MASTER.md` (if exists — this IS the design system, USE IT)
+1. `design-system/<project-slug>/MASTER.md` (if exists — this IS the design system, USE IT; slug = project name lowercased, spaces → hyphens; `default` when no name)
 2. `tailwind.config.{js,ts,mjs}` — colors, fontFamily, spacing, borderRadius, theme.extend
 3. `globals.css / global.css / index.css` — CSS variables, `@theme`, `@layer`
 4. UI component files — Button variants, Card styles, Typography, Spacing patterns
@@ -36,7 +38,7 @@ Sections (text only, no code): **Design Specification: [Component/Feature Name]*
 `EXTRACTED STYLE:` Colors (primary/secondary/background/foreground/muted/accent = #xxx) · Typography (heading-font, body-font, heading-sizes, body-size) · Spacing (base-unit 4px/8px, common-gaps) · Border radius (sm/md/lg/full) · Shadows (card-shadow, button-shadow) · Effects (glassmorphism/neumorphism/flat/gradients) · Component patterns (button-variants, card-style)
 
 #### 0.3 Decision tree
-- `design-system/MASTER.md` exists → USE IT as source of truth; skip `--design-system` generation
+- `design-system/<project-slug>/MASTER.md` exists → USE IT as source of truth; skip `--design-system` generation
 - Clear style patterns in tailwind.config / CSS → DO NOT run `--design-system`; use extracted values, search only missing pieces
 - Existing components show consistent style → MATCH existing patterns exactly; extend only what's missing
 - Empty / no UI exists → NOW use `--design-system` to create from scratch
@@ -52,7 +54,6 @@ Sections (text only, no code): **Design Specification: [Component/Feature Name]*
 ### Step 0b: Brief Inference
 - Read signals: page kind, vibe words, references, audience, brand assets, quiet constraints; state one line before code: "Reading this as: \<page kind> for \<audience>, with a \<vibe> language, leaning toward \<design system or aesthetic family>."
 - If ambiguous, ask exactly ONE question — never a multi-question dump; if you can infer, do not ask
-- Anti-default: no AI-purple gradients, centered hero over dark mesh, three equal cards, glassmorphism everywhere, infinite micro-animations, Inter + slate-900
 
 ### Step 0c: The Three Dials
 Every layout, motion and density decision is gated by these. Baseline **`8 / 6 / 4`** unless the design read overrides.
@@ -78,7 +79,7 @@ uv run skills/architect-ui-ux/scripts/search.py "<query>" --design-system [-p "P
 uv run skills/architect-ui-ux/scripts/search.py "<keyword>" --domain <domain> [-n <max_results>]
 uv run skills/architect-ui-ux/scripts/search.py "<keyword>" --stack <stack>
 ```
-Domains: `product`, `style`, `typography`, `color`, `landing`, `chart`, `ux`, `react`, `web`, `prompt`. Stacks: `html-tailwind`, `react`, `nextjs`, `vue`, `svelte`, `swiftui`, `react-native`, `flutter`, `shadcn`, `jetpack-compose`. Persist → `design-system/MASTER.md` + `design-system/pages/[page].md` (page override wins).
+Domains: `style`, `color`, `chart`, `landing`, `product`, `ux`, `typography`, `icons`, `react`, `web` (argparse rejects any other). Stacks: `html-tailwind`, `react`, `nextjs`, `astro`, `vue`, `nuxtjs`, `nuxt-ui`, `svelte`, `swiftui`, `react-native`, `flutter`, `shadcn`, `jetpack-compose`. Persist → `design-system/<project-slug>/MASTER.md` + `design-system/<project-slug>/pages/[page].md` (page override wins).
 
 ## Redesign Protocol
 Detect the mode: **greenfield** (no site / full overhaul approved) · **preserve** (modernise, keep brand) · **overhaul** (new visual language, keep content and IA); if ambiguous, ask once. Audit brand tokens, IA, content, patterns to preserve/retire, dials and SEO baseline — **SEO migration is the #1 redesign risk**.
@@ -88,14 +89,18 @@ Never change silently: URL slugs, primary nav labels, form field names/order, lo
 - Allowed libraries (priority): `@phosphor-icons/react`, `hugeicons-react`, `@radix-ui/react-icons`, `@tabler/icons-react`, Heroicons, Lucide. Never hand-roll SVG; one family per project; standardize `strokeWidth`
 - Fonts: `next/font` (Next.js) or self-host `@font-face` + `font-display: swap`; never Google Fonts `<link>` in production
 
+## Design Engineering Directives
+
+- Max one accent; lock accent, one palette family and one radius scale for the whole page; no beige + brass for premium-consumer unless the brief names them
+- Anti-center bias when variance > 4: split-screen, left-aligned or asymmetric; centered only for editorial/manifesto/launch
+- Density: short headline + subtext + one visual or CTA; long lists → two columns/grid/tabs/scroll-snap; copy self-audit. Tactile `:active` feedback, transform/opacity only, z-index 10/20/30/50, 44×44px targets, 16px min body text
+
 ## Layout Discipline
 Layout mechanisms: use the **built-in primitives of the stack** (CSS Grid / flexbox / Tailwind utilities). No manual geometry — no percentage flex math, no absolute-position calculations, no one-off pixel nudges; use Grid over flex-math, a 4px spacing scale, and `min-h-[100dvh]` instead of `h-screen`.
 - Hero fits the initial viewport: headline ≤ 2 lines, subtext ≤ 20 words, CTAs visible without scroll; top padding ≤ `pt-24`; max 4 text elements (eyebrow, headline, subtext, CTAs); no tagline below CTAs, trust strip or logo wall inside hero; hero needs a real visual, not a gradient blob; "used by" logo wall goes under the hero, logos only
 - Card rule: **one level of frame** — never a card inside a card. Group inner content with spacing, `divide-y`, or a hairline; only a documented frame system may add one inner level, never two
-- Navigation one line at desktop, height ≤ 80px; explicit `< 768px` collapse per multi-column section
-- Section layouts: each layout family at most once per page (≥ 4 families in 8 sections); max 2 consecutive image+text splits; max 1 eyebrow per 3 sections; max 1 marquee
-- No split-header (left headline + right small explainer) by default; stack vertically at max-w 65ch; bento: N items = N cells, 2-3 cells with real visual variation
-- Same thing, same size; space inside a group < space between groups; icons and numbers align in columns; compact panels ~16, cards 20-24, page edges 24-32, sections 32-64 (landing 80-128); sidebar 240-280, content capped ~1440-1600
+- Navigation one line at desktop, height ≤ 80px; explicit `< 768px` collapse per multi-column section. Section layouts: each family at most once per page (≥ 4 families in 8 sections); max 2 consecutive image+text splits; max 1 eyebrow per 3 sections; max 1 marquee
+- No split-header by default; stack vertically at max-w 65ch; bento: N items = N cells, 2-3 cells with visual variation. Same thing, same size; space inside a group < between groups; icons/numbers align; compact panels ~16, cards 20-24, page edges 24-32, sections 32-64 (landing 80-128); sidebar 240-280, content ≤ 1440-1600
 
 ## Image & Visual Asset Strategy
 
@@ -108,24 +113,20 @@ One main chart per screen; one accent per chart; muted grid, mono labels; stat c
 Avoid these signatures unless the brief explicitly asks for them.
 
 ### Visual & CSS
-- NO neon / outer glows by default (inner borders or subtle tinted shadows); NO pure black `#000000`; NO oversaturated accents; NO excessive gradient text on large headers; NO custom mouse cursors
-- NO three-column equal feature cards; NO rainbow icon tiles (chip allowed only as ONE tint per semantic role, ONE radius, ONE size)
+- NO neon / outer glows, pure black `#000000`, oversaturated accents, excessive gradient text on large headers, custom mouse cursors, three-column equal feature cards; rainbow icon tiles only as ONE tint per semantic role, ONE radius, ONE size
 
 ### Typography
 - AVOID Inter as default; pick Geist / Outfit / Cabinet Grotesk / Satoshi or a brand serif; display `text-4xl md:text-6xl tracking-tighter leading-none`, body `text-base text-gray-600 leading-relaxed max-w-[65ch]`
-- Serif only when the brand names it or the brief is genuinely editorial / luxury; BANNED as defaults: `Fraunces`, `Instrument_Serif`
-- Emphasis = italic/bold of the SAME font, never a random serif word; italic descenders (`y g j p q`) need `leading-[1.1]` + `pb-1`
+- Serif only when the brand names it or the brief is editorial / luxury; BANNED defaults: `Fraunces`, `Instrument_Serif`. Emphasis = italic/bold of the SAME font; italic descenders (`y g j p q`) need `leading-[1.1]` + `pb-1`
 
 ### Content & Data ("Jane Doe" Effect)
-- NO generic names ("John Doe", "Sarah Chan"), avatars (SVG "egg"), fake-perfect numbers (`99.99%`, `50%`, `1234567`), startup-slop brands ("Acme", "Nexus", "SmartFlow"), filler verbs ("Elevate", "Seamless", "Unleash", "Next-Gen", "Revolutionize"). Use organic, locale-appropriate, concrete values
-- Interface copy: no trailing periods on labels/buttons, no exclamation marks, no greeting headlines, short labels (`Search`), every change cites its base (`+12% vs last month`), captions add information, one number format per screen with `tabular-nums`
+- NO generic names ("John Doe"), avatars (SVG "egg"), fake-perfect numbers (`99.99%`), startup-slop brands ("Acme"), filler verbs ("Elevate", "Seamless"). Use organic, locale-appropriate values. Interface copy: no trailing periods on labels/buttons, no exclamation marks, no greeting headlines, short labels (`Search`), every change cites its base (`+12% vs last month`), captions add information, one number format per screen with `tabular-nums`
 
 ### Production-Test Tells (banned outright)
 - Hero: version labels (`V0.6`, `BETA`), "Brand · No. 01" eyebrows; section-number eyebrows (`00 / INDEX`, `001 · Capabilities`), `01 / 4` pagination, "2018 - 2026" range eyebrows
 - Middle dot `·` max 1 per metadata line; no decorative colored status dots unless semantic state; **EM-DASH (`—`) COMPLETELY BANNED** everywhere (headlines, body, alt text, buttons, captions); en-dash `–` too — use hyphen, period, comma, parentheses
 - No `<br>`-broken italicized headline as a default move, no vertical rotated text (unless agency/experimental), no crosshair grid decoration; no div-based fake product UI in hero or fake version footers in screenshots
-- No "Quietly in use at", "From the field", weather/locale strips, micro-meta under eyebrows, generic step labels ("Stage 1/2/3") — use verb-noun ("Install", "Configure", "Ship")
-- No pills overlaid on images, photo-credit captions as decoration, version footers, decoration text strips, floating top-right sub-text, scroll cues; no `border-t` + `border-b` on every list row, no scoring bars with filled tracks on landing pages
+- No "Quietly in use at", "From the field", weather/locale strips, micro-meta under eyebrows, generic step labels ("Stage 1/2/3") — use verb-noun ("Install", "Configure", "Ship"); no pills overlaid on images, photo-credit captions, version footers, decoration strips, floating sub-text, scroll cues; no `border-t` + `border-b` on every list row, no scoring bars with filled tracks
 
 ### Neuroslop Checklist (6 questions, run on every screen)
 A mechanical pass over the finished screen. Any "yes" is a fix before ship:
@@ -138,10 +139,9 @@ A mechanical pass over the finished screen. Any "yes" is a fix before ship:
 
 ## Motion & Animation
 - Motion is motivated (hierarchy / storytelling / feedback / state transition), never "it looked cool"; if `MOTION_INTENSITY > 4` the page must actually animate, otherwise drop the dial to 3
-- Library: Motion (`motion/react`, not `framer-motion`); GSAP + ScrollTrigger for full-page scrolltelling, isolated in client leaf components with `useEffect` cleanup; never mix GSAP/Three.js with Motion in one tree
-- Never `useState` for continuous values (mouse, scroll, pointer): use `useMotionValue` / `useTransform` / `useScroll`; also banned: `window.scrollY` in state, `requestAnimationFrame` loops touching state, `window.addEventListener("scroll", ...)`
-- Any motion above `MOTION_INTENSITY > 3` must honor `prefers-reduced-motion` (`useReducedMotion()` or `@media (prefers-reduced-motion: no-preference)`)
-- Canonical recipes live in `references/gsap.md`: Scroll-Reveal Stagger, GSAP Sticky-Stack, GSAP Horizontal-Pan
+- Library: Motion (`motion/react`, not `framer-motion`); GSAP + ScrollTrigger for full-page scrolltelling, isolated in client leaf components with `useEffect` cleanup; never mix GSAP/Three.js with Motion in one tree. Recipes: `references/gsap.md`
+- Never `useState` for continuous values (mouse, scroll, pointer): use `useMotionValue` / `useTransform` / `useScroll`; banned: `window.scrollY` in state, `requestAnimationFrame` loops touching state, `window.addEventListener("scroll", ...)`
+- Motion above `MOTION_INTENSITY > 3` must honor `prefers-reduced-motion` (`useReducedMotion()` or `@media (prefers-reduced-motion: no-preference)`)
 
 ## Ship Check
 Before delivering, run the **AI Tells + Neuroslop Checklist** and the **Layout Discipline** rules above as a mechanical pass over the rendered screen; any failed item means the work is not done. Also verify full loading/empty/error cycles, button text contrast WCAG AA, no CTA wrapping or duplicate intent, reduced motion honored, and hero images `next/image priority` or preloaded with space reserved to prevent CLS.

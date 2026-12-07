@@ -21,7 +21,7 @@ Senior-engineer audit: find smells, debt, cumulative complexity and security red
 
    Not initialized — note it in the report, continue manually.
 3. **Expert review**:
-   - Smells: SRP, size, naming, redundant comments, duplication, magic numbers, deep nesting, dead code, tight coupling.
+   - Smells: SRP, naming, redundant comments, duplication, magic numbers, deep nesting, dead code, tight coupling.
    - Security: hardcoded credentials, SQL/XSS/command injection, weak auth, insecure config, CVEs, IDOR, missing rate limiting, CORS. Grep `password`, `secret`, `api_key`, `token`, `eval()`, `innerHTML`, SQL concatenation, `exec`/`system` with variables.
    - Cumulative complexity: pattern viruses, missing tests on critical paths, leaky abstractions, implicit business rules.
 4. **Large project** — split into blocks (core/domain, infrastructure, API/presentation, tests, security), run subagents in parallel, give each the full checklist inline: it sees only its prompt.
@@ -36,7 +36,7 @@ Senior-engineer audit: find smells, debt, cumulative complexity and security red
 | Bug risk | High probability | Medium | Low |
 | Accumulation | Grows with new code | Stable | Isolated |
 
-**Priority = Sum × Change frequency.** P0 10-12 — nearest sprint; P1 7-9 — current sprint; P2 4-6 — next sprints; P3 1-3 — next touch. Security ≥ 8 → P0 regardless, add exploitability and data-breach impact.
+**Priority = Sum of scores** (change frequency is already one criterion). P0 10-12 — nearest sprint; P1 7-9 — current sprint; P2 4-6 — next sprints; P3 1-3 — next touch. Security ≥ 8 → P0 regardless, add exploitability and data-breach impact.
 
 ## Report template
 

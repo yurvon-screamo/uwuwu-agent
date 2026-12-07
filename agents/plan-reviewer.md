@@ -38,8 +38,9 @@ by wakeup — continue reviewing in this session, verifying the fix of your past
 
 Before the review you are OBLIGED to:
 
-1. **The task body** — the plan in full and the heading (what the owner wanted to achieve). The task type from
-   the «Тип» column determines the specifics of the readiness check (Step 2, the third optic).
+1. **The task body** — the plan in full and the heading (what the owner wanted to achieve). Also read the
+   comment threads — your past rounds and user questions; on delta rounds they are the source of your earlier
+   remarks. The task type from the «Тип» column determines the specifics of the readiness check (Step 2, the third optic).
 2. **Project docs in uwuwu**: README (boundaries/goals) → Design Spec (requirements/stack/
    architecture) → ADRs on the task's topic. Deployment — when the plan touches infra or credentials.
 3. **The territory scan** — an independent check of what the plan claims: adjacent tasks of the board

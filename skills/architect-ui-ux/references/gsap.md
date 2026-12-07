@@ -1,8 +1,8 @@
 # Canonical Motion & GSAP Recipes
 
-Moved verbatim from `SKILL.md`. Use these patterns when `MOTION_INTENSITY > 4`.
+Use these patterns when `MOTION_INTENSITY > 4`.
 
-### Canonical: Scroll-Reveal Stagger (lighter alternative)
+## Canonical: Scroll-Reveal Stagger (lighter alternative)
 
 For "items appear as they enter viewport" (no pinning), prefer Motion's `whileInView`:
 
@@ -34,7 +34,7 @@ export function RevealStagger({ items }: { items: string[] }) {
 }
 ```
 
-### Canonical: GSAP Sticky-Stack
+## Canonical: GSAP Sticky-Stack
 
 ```tsx
 "use client";
@@ -96,7 +96,7 @@ export function StickyStack({ cards }: { cards: React.ReactNode[] }) {
 
 Critical: `start: "top top"`, `pin: true`, every card except last is pinned, scale/opacity driven by NEXT card's scroll trigger.
 
-### Canonical: GSAP Horizontal-Pan
+## Canonical: GSAP Horizontal-Pan
 
 ```tsx
 "use client";

@@ -82,7 +82,8 @@ Before the review you are OBLIGED to:
 
 Check the relevant files against the stated criteria, including the machine layer (the CI status + `qlty_review`), OCR rules and the goal of the changes in your analysis.
 
-1. **Operational reliability and Blast Radius** (not covered by `ocr delegate rule`):
+1. **General criteria not covered by `ocr delegate rule` for every language**: layer boundaries, circular references, separation of responsibilities; clear naming and comments that repeat code; injectable dependencies and coverage adequate to the change; input validation, authentication/authorization and XSS. `ocr delegate rule` covers DRY/AHA, magic numbers and immutability only in its TS/JS rule, and security there means secrets in configs, SQL injection in mappers and workflow permissions.
+2. **Operational reliability and Blast Radius** (not covered by `ocr delegate rule`):
    - **Backward compatibility**: what worked before keeps working for sure? Are existing API/event contracts broken?
    - **Failures and idempotency**: what happens on a mid-operation failure or a repeat call (retry)? Will the system be left in an inconsistent state?
    - **Rollback safety**: can this code be rolled back safely without data loss (especially with DB migrations or state changes)?

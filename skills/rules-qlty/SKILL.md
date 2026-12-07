@@ -1,6 +1,6 @@
 ---
 name: rules-qlty
-description: Use the qlty tool for linting and code-quality checks inside a git repo with qlty initialized. Covers delta-vs-baseline reporting.
+description: Use the qlty tool for linting and code-quality checks inside a git repo with qlty initialized. Covers delta-vs-baseline reporting. Use when the user mentions qlty.
 ---
 
 # Qlty Tool Documentation
