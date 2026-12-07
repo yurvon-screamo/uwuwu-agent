@@ -237,7 +237,7 @@ async fn admission_give_up_posts_without_duplicating_verdict() {
     let mut sessions = FakeSessions::new();
     sessions.idle_reply = true;
     sessions.compact_fails = true;
-    let (usecase, board, _) = boundary_usecase(
+    let (usecase, board, sessions) = boundary_usecase(
         vec![boundary_task(73, "ses_giveup")],
         comments,
         sessions,
@@ -263,6 +263,17 @@ async fn admission_give_up_posts_without_duplicating_verdict() {
         state.dev_boundary("B", 73),
         None,
         "запись снята после поста"
+    );
+    drop(log);
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(
+        prompts.len(),
+        1,
+        "свежий вердикт доезжает обычным wakeup в том же вызове: {prompts:?}"
+    );
+    assert!(
+        verdict_body(&prompts[0]),
+        "промпт обычного wakeup несёт текст вердикта"
     );
 }
 
@@ -393,10 +404,9 @@ async fn post_failure_keeps_record_at_limit_and_retries_only_post() {
         .unwrap()
         .statuses
         .push((79, Status::InProgress));
-    state.set_dev_boundary("B", 79, Some((2, true)));
+    state.set_dev_boundary("B", 79, Some((3, true)));
     let mut sessions = FakeSessions::new();
     sessions.idle_reply = true;
-    sessions.prompt_fails = true;
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
@@ -421,7 +431,8 @@ async fn post_failure_keeps_record_at_limit_and_retries_only_post() {
         "пост не опубликован — в логе нет коммента"
     );
 
-    // Второй тик: пост проходит, компакция и промпт не повторяются.
+    // Второй тик: пост проходит, компакция не повторяется, а свежий
+    // вердикт доезжает обычным wakeup в том же вызове (внутренний None).
     board.comment_fails.store(false, Ordering::Relaxed);
     usecase.clock = Arc::new(LongClock);
     usecase.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -437,7 +448,16 @@ async fn post_failure_keeps_record_at_limit_and_retries_only_post() {
         sessions.compacted.lock().unwrap().is_empty(),
         "после адмиссии компакция не повторяется"
     );
-    assert!(sessions.prompts.lock().unwrap().is_empty());
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(
+        prompts.len(),
+        1,
+        "свежий вердикт доставлен в том же вызове: {prompts:?}"
+    );
+    assert!(
+        verdict_body(&prompts[0]),
+        "промпт обычного wakeup несёт текст вердикта"
+    );
     assert_eq!(state.dev_boundary("B", 79), None);
 }
 
@@ -971,7 +991,7 @@ async fn admitted_give_up_post_carries_verdict_and_plan_reference() {
     }];
     let mut sessions = FakeSessions::new();
     sessions.idle_reply = true;
-    let (usecase, board, _) = boundary_usecase(
+    let (usecase, board, sessions) = boundary_usecase(
         vec![boundary_task(94, "ses_post_verdict")],
         comments,
         sessions,
@@ -991,6 +1011,17 @@ async fn admitted_give_up_post_carries_verdict_and_plan_reference() {
         "пост указывает на план: {post}"
     );
     assert_eq!(state.dev_boundary("B", 94), None);
+    drop(log);
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(
+        prompts.len(),
+        1,
+        "gave_up вернул внутренний None — вердикт доезжает в том же вызове: {prompts:?}"
+    );
+    assert!(
+        verdict_body(&prompts[0]),
+        "обычный wakeup доставляет текст вердикта"
+    );
 }
 
 #[tokio::test]
@@ -1201,10 +1232,48 @@ async fn second_tick_does_not_recompact_same_transition() {
 }
 
 #[tokio::test]
-async fn second_plan_cycle_compacts_dev_once_per_cycle() {
-    // Проектный кейс из таблицы плана: строка прошла Design → Plan review
-    // и получила approve второй раз. Успешная доставка обязана снять запись,
-    // иначе второй цикл увидит admitted=true и компакции не будет.
+async fn boundary_delivery_held_in_peak() {
+    // Пик-гейт общего wakeup-пути стоит до ветки границы (#1993): дев
+    // не компактится и не получает промпт, запись остаётся открытой.
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((86, Status::ReviewPlan));
+    let (usecase, _, sessions, _) = fixture_usecase_with_models(
+        vec![boundary_task(86, "ses_peak")],
+        Vec::default(),
+        state.clone(),
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        glm_models(),
+    );
+
+    let out = usecase.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.wakeups_deferred, 1, "пик отложил доставку");
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "в пике компакции нет"
+    );
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "в пике промпта нет"
+    );
+    assert_eq!(
+        state.dev_boundary("B", 86),
+        Some((0, false)),
+        "запись границы осталась открытой"
+    );
+}
+
+#[tokio::test]
+async fn second_plan_approve_recompacts_dev_after_record_clear() {
+    // Кейс повторного approve из таблицы плана. В фейке строка не меняет
+    // статус: prev переписан руками на ReviewPlan после первой доставки.
+    // Пин проверяет, что снятие записи не блокирует вторую компакцию.
     let state = Arc::new(MemState(Mutex::default()));
     state
         .0
