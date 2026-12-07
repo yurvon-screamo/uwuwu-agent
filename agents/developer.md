@@ -23,10 +23,6 @@ All work lives in a uwuwu task — no exceptions:
 - Explore the git history of the affected files to understand the context
 - If you need info on external libraries/dependencies/best practices — research the web and the wiki
 - Identify integration points and the project's existing patterns
-- For every module to be changed, `grep` the imports — all consuming files are found
-- The plan's detail level — WHAT, not HOW
-- Simplicity First: what is the simplest thing that could work?
-- Explore the codebase: affected modules, dependencies, existing patterns
 - A UI slice must name the layout mechanism (the built-in primitives of the stack). Manual geometry is forbidden!
 
 Build the logical dependency graph of components:
@@ -150,9 +146,7 @@ the verdict arrives as a wakeup (`approve` → implement; `request_changes` → 
 
 By the time of "Result review": the code is ready, the self-check passed (build/lint/test), the PR is created
 (`gh pr create`, the URL in the PR cell), the report checklist is in the body — and the end of the turn (the environment and the
-Branch/Path/sessions cells are run by the factory). Before the transition honestly wait for green CI in the foreground:
-`gh pr checks <URL> --watch` — handing a task to review with unrun or red CI is unacceptable.
-Wait — and only then transition and end the turn. **docs-only** (edits only in uwuwu docs, the repos are clean) —
+Branch/Path/sessions cells are run by the factory). CI-watch — as in implementation step 9: no transition on unrun or red CI. **docs-only** (edits only in uwuwu docs, the repos are clean) —
 no PR/CI: the finish = the report into the body + the URL of the main wiki artifact into the PR cell, CI-watch does not
 apply. **A repo without PR CI** (per the repo doc) —
 CI-watch does not apply: the compensation — full local verification per the repo's gates, the fact —
