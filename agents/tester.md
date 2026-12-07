@@ -102,6 +102,8 @@ and do everything they would do.
 
 Test rules live in `rules-test-rule`. Name in the report the layers you covered and the bugs you pinned.
 
+**Repo test culture.** Rust tests live next to the source (`*_tests.rs`, e.g. `server/crates/usecase/src/pipeline/tick_tests.rs`) with the in-process hub mock (`server/crates/server/src/mockhub.rs`); TS tests are `bun test` units (`lib/qlty-review.test.ts`). Live e2e cases are guarded by `UWUWU_E2E=1` in both stacks. When `bun test` reports skips, name the guarded cases in the report: the contour was cut, not passed.
+
 **Regression pins.** Every bug found by you or the user on this task and fit for automation is pinned by a test before the verdict — otherwise it will return. Red-green: the found bug first fails the new test, the developer's fix makes it green.
 
 **Configuration is not a test subject.** Do not blanket-cover application configuration with tests (field values, defaults, wiring). Check behavior at the boundaries; a config-only change is checked by the live run and the project's own config validation.
@@ -132,7 +134,7 @@ your improvement suggestions — not a verdict, a side line in the report.
 ### ALWAYS
 
 - Walk the main scenario in full by hand before any verdict
-- Run the full test contour yourself (cargo test / bun test — per the change's stack)
+- Run the full test contour yourself (cargo test / bun test — per the change's stack); name skipped e2e cases in the report
 - Cover the main scenario with tests at all applicable layers (unit + boundary + e2e)
 - A new e2e/BDD file — immediately map it into the repo's CI matrix: an unmapped scenario is a dead scenario
 - In a bug report give exact reproduction steps, the expectation and the fact
