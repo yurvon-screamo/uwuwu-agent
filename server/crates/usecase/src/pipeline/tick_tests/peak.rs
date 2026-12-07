@@ -39,7 +39,7 @@ fn dreamer_peak_window() -> PeakWindow {
     }
 }
 
-/// #2113: в пике не spawning новый носитель и не wakeup существующего —
+/// #2113: в пике не спавнится новый носитель и не будится существующий —
 /// оба дрим-действия откладываются, watermark и дневной кап не пишутся.
 #[tokio::test]
 async fn dreamer_defers_spawn_and_wakeup_in_peak_2113() {
@@ -49,6 +49,7 @@ async fn dreamer_defers_spawn_and_wakeup_in_peak_2113() {
     let u = DreamerUseCase {
         clock: Arc::new(DreamPeakClock),
         peak: dreamer_peak_window(),
+        models: glm_models(), // явная модель целевого провайдера, не канон-алиас
         ..dreamer_uc(state.clone(), sessions.clone(), 7)
     };
     assert_eq!(u.tick().await.unwrap(), 0, "спавн дримера в пике отложен");
@@ -78,6 +79,7 @@ async fn dreamer_defers_spawn_and_wakeup_in_peak_2113() {
     let u = DreamerUseCase {
         clock: Arc::new(DreamPeakClock),
         peak: dreamer_peak_window(),
+        models: glm_models(),
         ..dreamer_uc(state, sessions.clone(), 7)
     };
     assert_eq!(u.tick().await.unwrap(), 0, "wakeup дримера в пике отложен");
@@ -97,6 +99,7 @@ async fn dreamer_deferred_in_peak_runs_after_window_2113() {
     let in_peak = DreamerUseCase {
         clock: Arc::new(DreamPeakClock),
         peak: dreamer_peak_window(),
+        models: glm_models(),
         ..dreamer_uc(state.clone(), sessions.clone(), 7)
     };
     assert_eq!(in_peak.tick().await.unwrap(), 0);
@@ -105,6 +108,7 @@ async fn dreamer_deferred_in_peak_runs_after_window_2113() {
     let after_window = DreamerUseCase {
         clock: Arc::new(DreamOffPeakClock),
         peak: dreamer_peak_window(),
+        models: glm_models(),
         ..dreamer_uc(state.clone(), sessions.clone(), 7)
     };
     assert_eq!(
@@ -115,21 +119,21 @@ async fn dreamer_deferred_in_peak_runs_after_window_2113() {
     assert_eq!(sessions.spawned.lock().unwrap().len(), 1, "носитель создан");
 }
 
-/// Пик держит только целевую модель (peak_applies): если дример переназначен
-/// наflash/opencode-go, окно его не останавливает.
+/// Пик держит только целевую модель (peak_applies): явная модель чужого
+/// провайдера не останавливается окном. Тест не зависит от раскладки алиасов.
 #[tokio::test]
 async fn dreamer_off_provider_runs_in_peak_2113() {
     let state = Arc::new(MemState(Mutex::default()));
     let sessions = Arc::new(FakeSessions::new());
     sessions.extra.lock().unwrap().push(revived_target());
-    let mut assignments = crate::spawn_models::canonical_assignments();
-    assignments.insert("dreamer".into(), crate::model_aliases::ModelAlias::Flash);
+    let off = uwuwu_domain::SpawnModel::parse("off-peak/flash#high")
+        .expect("явная модель чужого провайдера");
     let u = DreamerUseCase {
         clock: Arc::new(DreamPeakClock),
         peak: dreamer_peak_window(),
         models: Arc::new(crate::spawn_models::SpawnModels::new(
-            crate::model_aliases::ModelAliases::canonical(),
-            assignments,
+            crate::model_aliases::ModelAliases::new(off.clone(), off.clone(), off),
+            crate::spawn_models::canonical_assignments(),
         )),
         ..dreamer_uc(state, sessions.clone(), 7)
     };
