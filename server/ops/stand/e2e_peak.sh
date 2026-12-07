@@ -95,6 +95,21 @@ driver = "memory"
 name = "local-mock"
 url = "http://127.0.0.1:$PORT_MOCK"
 
+# Пик-сценарий (#1310/#1824): явная GLM-карта. После #1919 прод-карта
+# держит developer на flash/opencode-go — пик его не откладывает, и
+# medium-кандидат уходил в спавн, ломая фазу 1. Хелпер среза не допишет
+# свою [executor.models], секция уже здесь.
+[executor.models]
+default = "common"
+developer = "smart"
+plan-reviewer = "smart"
+code-quality-reviewer = "smart"
+tester = "flash"
+test-reviewer = "smart"
+analyst = "common"
+analyst-reviewer = "common"
+dreamer = "smart"
+
 [policy]
 cup = 7
 peak = { enabled = true, start_min = $START, end_min = $END }
@@ -186,3 +201,59 @@ say "фаза 3 ок: medium выехал на первом тике после 
 grep -q 'loop_escalated' "$LOG_SRV" \
   && fail "луп-гвард эскалировал — ложный сталл на deferred"
 say "итог: сценарий владельца пережит живьём — без потери отложенных спавнов и без ложных сталлов"
+
+# Фаза 4 (#2113): дрим-действия дримера (спавн носителя и wakeup) в пике
+# не запускаются, а после конца окна тот же кандидат обрабатывается.
+# Свой мок в agent-режиме (ход завершается outcome+токенами) и свежий state.
+say "фаза 4: дример в пике молчит, после окна — спавнится (#2113)"
+kill "$SRV_PID" 2>/dev/null || true; wait "$SRV_PID" 2>/dev/null || true; SRV_PID=""
+kill "$MOCK_PID" 2>/dev/null || true; wait "$MOCK_PID" 2>/dev/null || true; MOCK_PID=""
+sleep 1
+rm -f "$STATE"
+LOG_SRV_DREAM="$RUN_DIR/server-dream-peak.log"
+LOG_MOCK_DREAM="$RUN_DIR/mock-dream-peak.log"
+MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
+  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 \
+  "$BIN_MOCK" >"$LOG_MOCK_DREAM" 2>&1 &
+MOCK_PID=$!
+sleep 1
+UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+  UWUWU_SERVER_MODE=live \
+  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_DREAM" 2>&1 &
+SRV_PID=$!
+# юзер: рабочая сессия отработала (финал, токены > 0), затем уснула
+WORK_RESP=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session" \
+  -H 'Content-Type: application/json' -d '{"title":"dream-work-2113"}')
+WORK_ID=$(echo "$WORK_RESP" | python3 -c "
+import json,sys
+d = json.load(sys.stdin)
+print((d.get('data') or d).get('id',''))")
+[ -n "$WORK_ID" ] || fail "мок не создал work-сессию: [$WORK_RESP]"
+curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session/$WORK_ID/prompt" \
+  -H 'Content-Type: application/json' -d '{"text":"поработал над задачей"}' >/dev/null
+sleep 1
+curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session/$WORK_ID/age" \
+  -H 'Content-Type: application/json' -d '{"ms":1900000}' >/dev/null
+sleep 25   # 2+ тика в пике
+grep -q '"event":"dreamer.deferred_peak"' "$LOG_SRV_DREAM" \
+  || fail "пик не отложил дримера (dreamer.deferred_peak нет)"
+grep -qa '"event":"dreamer.spawned"' "$LOG_SRV_DREAM" \
+  && fail "дример заспавнил носителя В ПИКЕ (#2113)"
+grep -qa '"event":"dreamer.wakeup"' "$LOG_SRV_DREAM" \
+  && fail "дример сделал wakeup В ПИКЕ (#2113)"
+say "пик ок: дрим-действия отложены, носителя и промпта нет"
+
+# Конец окна: рестарт сервера с peak off и тем же state.json
+kill "$SRV_PID" 2>/dev/null || true; wait "$SRV_PID" 2>/dev/null || true; SRV_PID=""
+sleep 1
+[ -f "$STATE" ] || fail "state.json не пережил рестарт в фазе дримера"
+UWUWU_SERVER_CONFIG=$CONFIG_OFF UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+  UWUWU_SERVER_MODE=live \
+  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV_DREAM" 2>&1 &
+SRV_PID=$!
+sleep 25   # первый тик после конца окна
+grep -q '"event":"dreamer.spawned"' "$LOG_SRV_DREAM" \
+  || fail "дрим не выехал после конца окна (кандидат потерян?)"
+say "фаза 4 ок: дример молчал в пике и спавнил носителя сразу после окна"
