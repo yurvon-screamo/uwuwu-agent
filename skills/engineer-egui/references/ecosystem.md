@@ -1,7 +1,7 @@
 # egui ecosystem map
 
 Read `Cargo.toml` before using any crate. Versions below were the versions in
-the foilcap and craft-launcher stacks on 2026-11-27. Verify the API in docs.rs
+the tool-project and craft-launcher stacks on 2026-11-27. Verify the API in docs.rs
 for the pinned version. A skill does not add a dependency to a project.
 
 | Crate | Use it for | Watch out |
@@ -10,7 +10,7 @@ for the pinned version. A skill does not add a dependency to a project.
 | `eframe` 0.37 | Native and web application shell | Web pulls system fonts; native targets need a check. |
 | `egui_extras` 0.37 | `StripBuilder`, `Table`, image loaders, syntax highlight | `StripBuilder::clip(true)` for narrow cells. |
 | `egui_kittest` 0.37 | Harness, named queries, snapshots | Needs `default_fonts` on egui; snapshots depend on the render stack. |
-| `egui_commonmark` 0.26 | Markdown rendering | Supply a `source_id` unique per viewer and stable across frames. Table overflow needs app-level handling (foilcap ADR-028). |
+| `egui_commonmark` 0.26 | Markdown rendering | Supply a `source_id` unique per viewer and stable across frames. Table overflow needs app-level handling (tool-project ADR-028). |
 | `egui_table` | Virtual-scrolling tables with sticky columns | Only when a plain `Grid` cannot hold the data volume. |
 | `egui_dock` | IDE-style dockable panels | Adds a retained layout state model. |
 | `egui_flex` | Flexbox-style layout | Check that native `Sides` and `StripBuilder` cannot express the layout first. |

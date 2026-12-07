@@ -34,11 +34,7 @@ searxng/.env
 searxng/core-data/
 searxng/.env.example
 
-# SMOS Rust build artifacts
-smos-rust/target/
-smos-rust/data/
-
-# SMOS Rust runtime artifacts (logs, build stdout/stderr, temp scripts)
+# Локальные рантайм-артефакты (логи, вывод сборки, временные скрипты)
 *.log
 *_out.txt
 *_err.txt

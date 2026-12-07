@@ -100,9 +100,9 @@ async fn analyst_wave_degrades_on_partial_outage() {
         7,
     );
     u.sessions = Arc::new(SessionRouter::new(
-        "kisa",
+        "node-a",
         live.clone(),
-        vec![("redmi".into(), failing)],
+        vec![("node-b".into(), failing)],
         std::collections::HashMap::new(),
     ));
     let spawned = u

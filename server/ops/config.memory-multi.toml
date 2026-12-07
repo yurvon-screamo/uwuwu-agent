@@ -41,16 +41,16 @@ peak = { enabled = false, start_min = 0, end_min = 0 }
 name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
 
-# Проект на втором исполнителе: чекаут — Windows-путь (как 1xgames на
-# redmi), строки с тегом доски видны только на этой доске (mockhub).
+# Проект на втором исполнителе: чекаут — Windows-путь (как game-project на
+# node-b), строки с тегом доски видны только на этой доске (mockhub).
 [[project]]
-name = "1xgames-mock"
-board = "Задачи 1xgames-mock"
+name = "game-project-mock"
+board = "Задачи game-project-mock"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "D:/1xgames/game-service"
+checkout = "D:/game-project/game-app"
 env_root = "D:/agents-env"
 executor = "mock2"
 

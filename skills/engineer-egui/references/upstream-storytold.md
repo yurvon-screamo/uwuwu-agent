@@ -16,7 +16,7 @@ were read live on 2026-11-27. Pinned revisions are in `ATTRIBUTION.md`.
 
 ## What the vendored subset already contains
 
-foilcap ADR-030 moved a subset of `ui-egui` into `ai-toolbox-ui`:
+tool-project ADR-030 moved a subset of `ui-egui` into `toolkit-ui`:
 
 - `theme.rs`: named tokens, square corners, 1-point hairlines, craft text
   scale, font installation.
@@ -37,7 +37,7 @@ row names the upstream file and the exact adaptations.
 - i18n catalogues and the CJK system-font probe.
 - Window chrome, launch-specific cards and split buttons.
 - Brand files and app icons. Not open source.
-- Light theme tokens. foilcap has a dark-only page lock.
+- Light theme tokens. tool-project has a dark-only page lock.
 - `craft-update` as a replacement for `self_update`. Out of scope.
 
 ## Rules for further reverse work

@@ -96,41 +96,47 @@ fn gw(value: FakeGw) -> Arc<dyn AgentSessionGateway> {
 #[tokio::test]
 async fn project_routes_to_named_executor() {
     let router = SessionRouter::new(
-        "kisa",
-        gw(FakeGw::serving("kisa", &[])),
-        vec![("redmi".into(), gw(FakeGw::serving("redmi", &[])))],
-        HashMap::from([("1xgames".to_string(), gw(FakeGw::serving("redmi", &[])))]),
+        "node-a",
+        gw(FakeGw::serving("node-a", &[])),
+        vec![("node-b".into(), gw(FakeGw::serving("node-b", &[])))],
+        HashMap::from([(
+            "game-project".to_string(),
+            gw(FakeGw::serving("node-b", &[])),
+        )]),
     );
     let id = router
-        .project("1xgames")
+        .project("game-project")
         .create_session(&spec())
         .await
         .expect("спавн");
-    assert_eq!(id, "ses-on-redmi", "проект уходит на свой исполнитель");
+    assert_eq!(id, "ses-on-node-b", "проект уходит на свой исполнитель");
 }
 
 #[tokio::test]
 async fn unknown_project_falls_back_to_default() {
     let router = SessionRouter::new(
-        "kisa",
-        gw(FakeGw::serving("kisa", &[])),
-        vec![("redmi".into(), gw(FakeGw::serving("redmi", &[])))],
-        HashMap::from([("1xgames".to_string(), gw(FakeGw::serving("redmi", &[])))]),
+        "node-a",
+        gw(FakeGw::serving("node-a", &[])),
+        vec![("node-b".into(), gw(FakeGw::serving("node-b", &[])))],
+        HashMap::from([(
+            "game-project".to_string(),
+            gw(FakeGw::serving("node-b", &[])),
+        )]),
     );
     let id = router
         .project("нет-такого")
         .create_session(&spec())
         .await
         .expect("спавн");
-    assert_eq!(id, "ses-on-kisa");
+    assert_eq!(id, "ses-on-node-a");
 }
 
 #[tokio::test]
 async fn reachable_union_merges_live_executors() {
     let router = SessionRouter::new(
-        "kisa",
-        gw(FakeGw::serving("kisa", &["ses-a"])),
-        vec![("redmi".into(), gw(FakeGw::serving("redmi", &["ses-b"])))],
+        "node-a",
+        gw(FakeGw::serving("node-a", &["ses-a"])),
+        vec![("node-b".into(), gw(FakeGw::serving("node-b", &["ses-b"])))],
         HashMap::new(),
     );
     let (list, failed) = router.list_sessions_reachable().await;
@@ -145,13 +151,13 @@ async fn reachable_union_degrades_when_executor_down() {
     // Деградация по исполнителю (#1450): отказной не роняет скан — его
     // имя честно репортится, живой сохраняет полное зрение своего списка
     let router = SessionRouter::new(
-        "kisa",
-        gw(FakeGw::serving("kisa", &["ses-a"])),
-        vec![("redmi".into(), gw(FakeGw::failing("redmi")))],
+        "node-a",
+        gw(FakeGw::serving("node-a", &["ses-a"])),
+        vec![("node-b".into(), gw(FakeGw::failing("node-b")))],
         HashMap::new(),
     );
     let (list, failed) = router.list_sessions_reachable().await;
-    assert_eq!(failed, vec!["redmi".to_string()]);
+    assert_eq!(failed, vec!["node-b".to_string()]);
     assert_eq!(
         list.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
         vec!["ses-a"],
@@ -163,9 +169,9 @@ async fn reachable_union_degrades_when_executor_down() {
 #[tokio::test]
 async fn export_falls_over_to_other_executor() {
     let router = SessionRouter::new(
-        "kisa",
-        gw(FakeGw::serving("kisa", &["ses-a"])),
-        vec![("redmi".into(), gw(FakeGw::serving("redmi", &["ses-b"])))],
+        "node-a",
+        gw(FakeGw::serving("node-a", &["ses-a"])),
+        vec![("node-b".into(), gw(FakeGw::serving("node-b", &["ses-b"])))],
         HashMap::new(),
     );
     let text = router
@@ -178,9 +184,9 @@ async fn export_falls_over_to_other_executor() {
 #[tokio::test]
 async fn export_fails_when_session_nowhere_found() {
     let router = SessionRouter::new(
-        "kisa",
-        gw(FakeGw::serving("kisa", &["ses-a"])),
-        vec![("redmi".into(), gw(FakeGw::serving("redmi", &["ses-b"])))],
+        "node-a",
+        gw(FakeGw::serving("node-a", &["ses-a"])),
+        vec![("node-b".into(), gw(FakeGw::serving("node-b", &["ses-b"])))],
         HashMap::new(),
     );
     let err = router
@@ -188,7 +194,10 @@ async fn export_fails_when_session_nowhere_found() {
         .await
         .expect_err("нет нигде — Err перечисляет причины каждого исполнителя");
     let err = err.to_string();
-    assert!(err.contains("«kisa»") && err.contains("«redmi»"), "{err}");
+    assert!(
+        err.contains("«node-a»") && err.contains("«node-b»"),
+        "{err}"
+    );
 }
 
 fn spec() -> SessionSpec {

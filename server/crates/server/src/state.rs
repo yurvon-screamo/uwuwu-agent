@@ -1297,7 +1297,7 @@ mod tests {
         // другой номер и другая доска маркер не задевают
         assert!(!TickStateStore::class_conflict_explained(
             &s,
-            "Задачи origa",
+            "Задачи demo-project",
             7
         ));
         std::fs::remove_dir_all(&dir).ok();
@@ -1520,7 +1520,7 @@ mod tests {
         std::fs::write(
             &other,
             r#"{"rows":{},"spawns":{},
-                "bots":{"Projects/origa/Боты/Маркетинг":{"session":"ses_m","offset":3}}}"#,
+                "bots":{"Projects/fixture-project/Боты/Маркетинг":{"session":"ses_m","offset":3}}}"#,
         )
         .unwrap();
         let s2 = store_at(other, 0);
@@ -1530,7 +1530,9 @@ mod tests {
             assert_eq!(row.session.as_deref(), Some("ses_m"));
             assert_eq!(row.offset, Some(3));
             assert!(
-                !guard.bots.contains_key("Projects/origa/Боты/Маркетинг"),
+                !guard
+                    .bots
+                    .contains_key("Projects/fixture-project/Боты/Маркетинг"),
                 "старый ключ вынесен"
             );
         }

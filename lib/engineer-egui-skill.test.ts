@@ -85,14 +85,14 @@ describe("ATTRIBUTION.md — происхождение честно", () => {
     for (const file of files) expect(ledger, `файл без строки в ведомости: ${file}`).toContain(file)
   })
 
-  test("framed() не выдаётся за метод egui — это локальный хелпер foilcap", () => {
+  test("framed() не выдаётся за метод egui — это локальный хелпер tool-project", () => {
     // Act
     const body = read("references/layout-and-sizing.md")
     // Assert
     expect(body).not.toMatch(/egui::Frame::framed|Frame::framed/)
     expect(flat(body)).toContain("has no `framed` method on `Frame`")
     expect(flat(body)).toContain("This is product code, not an egui API")
-    expect(body).toContain("ai-toolbox-ui/src/app.rs")
+    expect(body).toContain("toolkit-ui/src/app.rs")
   })
 })
 

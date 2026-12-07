@@ -245,8 +245,8 @@ peak = { enabled = false, start_min = 0, end_min = 0 }
 name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
 EOF
 stand_append_runtime_sections "$CONFIG_BOUND"
 LOG_MOCK_BOUND="$RUN_DIR/mock-boundary.log"
@@ -325,7 +325,7 @@ sed "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|; s|http://127.0.0.1:80
   ops/config.memory-multi.toml > "$CONFIG_MULTI"
 UWUWU_SERVER_CONFIG=$CONFIG_MULTI UWUWU_SERVER_MODE=live PORT=$PORT_SRV \
   UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
-  UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_N:Design;Задачи 1xgames-mock:2047:Design" \
+  UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_N:Design;Задачи game-project-mock:2047:Design" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_MULTI" 2>&1 &
 SRV_PID=$!
 sleep 25   # 2+ тика: оба проекта спавнятся каждый на своём исполнителе
@@ -334,10 +334,10 @@ sleep 25   # 2+ тика: оба проекта спавнятся каждый 
 # grep по номеру строки — tracing рендерит поля с ANSI-кодами)
 M1="$(grep -c "#$SEED_N" "$LOG_MOCK" 2>/dev/null || true)"; M2="$(grep -c "#2047" "$LOG_MOCK2" 2>/dev/null || true)"
 [ "$M1" -ge 1 ] || fail "мок-1 не получил сессию uwuwu (дефолт-маршрут сломан): журналов #$SEED_N нет"
-[ "$M2" -ge 1 ] || fail "мок-2 не получил сессию 1xgames-mock (маршрутизация не работает): журналов #2047 нет"
-grep -q "#2047" "$LOG_MOCK" && fail "кросс-маршрут: 1xgames-mock ушел на дефолтный исполнитель"
+[ "$M2" -ge 1 ] || fail "мок-2 не получил сессию game-project-mock (маршрутизация не работает): журналов #2047 нет"
+grep -q "#2047" "$LOG_MOCK" && fail "кросс-маршрут: game-project-mock ушел на дефолтный исполнитель"
 grep -q "#$SEED_N" "$LOG_MOCK2" && fail "кросс-маршрут: uwuwu ушел на mock2"
-say "маршрутизация ок: uwuwu → мок-1, 1xgames-mock → мок-2 (без кроссов)"
+say "маршрутизация ок: uwuwu → мок-1, game-project-mock → мок-2 (без кроссов)"
 
 # Инвариант lifecycle (#1248): create + начальный prompt — ОДИН исполнитель.
 # Промпт в чужую сессию — HTTP 404 → action.failed в логе сервера (мок
@@ -393,7 +393,7 @@ for _ in $(seq 1 18); do
   if grep -q 'loop_escalated' "$LOG_SRV_MULTI" 2>/dev/null; then ESCALATED=1; break; fi
 done
 [ "$ESCALATED" -eq 1 ] || fail "нет loop_escalated за 90с (семантика респавн-петли красного исполнителя сломана)"
-S2047="$(task_status_num 2047 1xgames-mock)"
+S2047="$(task_status_num 2047 game-project-mock)"
 case "$S2047" in
   *attention*|*Needs*) say "красный executor: 2047 → Needs attention (луп-гвард сработал)" ;;
   *) fail "2047 не эскалировал в Needs attention, статус: [$S2047]" ;;
@@ -427,7 +427,7 @@ rm -f "$STATE"
 # вторым источником — list_sessions матчит директорию <env_root>/<row>.
 # MOCK_PAGE_LIMIT=1: сервер итерирует пагинацию list (ревью Common-1) —
 # гард обязан видеть сироту и в многостраничном списке
-ENV_DIR="/home/yurvon/agents-env/$SEED_N"
+ENV_DIR="/home/operator/agents-env/$SEED_N"
 MOCK_MODE=plain MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=1500 MOCK_PAGE_LIMIT=1 \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
@@ -648,8 +648,8 @@ peak = { enabled = false, start_min = 0, end_min = 0 }
 name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
 EOF
 stand_append_runtime_sections "$CONFIG_PREEMPT"
 rm -f "$STATE"
@@ -776,8 +776,8 @@ peak = { enabled = false, start_min = 0, end_min = 0 }
 name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
 EOF
 stand_append_runtime_sections "$CONFIG_SWEEP"
 # 2049 закрыта 14 суток назад (кандидат), 2050 — сутки назад (свежая);
@@ -1165,7 +1165,7 @@ grep -q '"event":"spawn.done","number":'$SEED_N "$LOG_SRV_LRES" \
   || fail "спавна нет в lost-resurrection-фазе: лог $LOG_SRV_LRES"
 curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/lost" \
   -H 'Content-Type: application/json' \
-  -d "{\"directory\": \"/home/yurvon/agents-env/$SEED_N/repo\"}" >/dev/null
+  -d "{\"directory\": \"/home/operator/agents-env/$SEED_N/repo\"}" >/dev/null
 LOST_SESSION=$(grep -oE '"session":"ses_mock[0-9a-f]+"' "$LOG_SRV_LRES" | head -1 | cut -d'"' -f4)
 curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session/$LOST_SESSION/age" \
   -H 'Content-Type: application/json' -d '{"ms": 1900000}' >/dev/null
@@ -1233,8 +1233,8 @@ peak = { enabled = false, start_min = 0, end_min = 0 }
 name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
 EOF
 stand_append_runtime_sections "$CONFIG_EGC"
 EGC_SEED="Задачи uwuwu:2060:Done:low:3;Задачи uwuwu:2061:Done:low:0;Задачи uwuwu:2062:Done:low:3"

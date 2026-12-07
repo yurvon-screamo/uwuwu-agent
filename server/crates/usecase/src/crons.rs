@@ -1061,9 +1061,9 @@ mod tests {
         let u = CronUseCase::new(
             wiki,
             Arc::new(SessionRouter::new(
-                "kisa",
+                "node-a",
                 live.clone(),
-                vec![("redmi".into(), failing)],
+                vec![("node-b".into(), failing)],
                 std::collections::HashMap::new(),
             )),
             clock.clone(),
@@ -1334,9 +1334,9 @@ mod tests {
         let failing: crate::router::Gateway = Arc::new(FailingSessions);
         let (u2, state2) = cron_uc_router(
             SessionRouter::new(
-                "kisa",
+                "node-a",
                 scan,
-                vec![("redmi".into(), failing)],
+                vec![("node-b".into(), failing)],
                 std::collections::HashMap::new(),
             ),
             1_000_000_000,
@@ -1598,7 +1598,7 @@ mod tests {
         // кронов, ассеты) — не мастера; project — опциональный фильтр
         // (cron_list без проекта — все кроны).
         let mut docs = std::collections::HashMap::new();
-        for (name, project) in [("крон-а", "uwuwu"), ("крон-б", "origa")] {
+        for (name, project) in [("крон-а", "uwuwu"), ("крон-б", "demo-project")] {
             docs.insert(
                 format!("cron/{name}/README"),
                 format!("---\ntitle: {name}\nschedule: 1h\nproject: {project}\n---\nТело"),

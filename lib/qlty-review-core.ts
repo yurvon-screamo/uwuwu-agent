@@ -16,7 +16,7 @@ export interface QltyFinding {
   path: string
   /** null = строка неизвестна: SARIF допускает локацию без region/startLine
    * (whole-file находка) — рендерится «строка неизвестна», вызов не падает
-   * (инцидент 10.11, origa 20261108203611). */
+   * (инцидент 10.11, demo-project 20261108203611). */
   line: number | null
   message: string
 }

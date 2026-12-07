@@ -1,4 +1,4 @@
-# rathole-клиент на kisa (systemd rathole-ollama): проброс локальной Ollama
+# rathole-клиент на node-a (systemd rathole-ollama): проброс локальной Ollama
 # в Railway-сервис relay. remote_addr = публичный TCP-домен relay
 # (Railway → relay → Settings → Networking → Generate TCP Domain).
 # Токен совпадает с RATHOLE_TOKEN сервиса relay.

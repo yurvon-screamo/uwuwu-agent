@@ -136,8 +136,8 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
 
 #[tokio::test]
 async fn mixed_health_cup_counts_only_reachable_busy() {
-    // Отказной исполнитель не морозит живой (#1450): redmi (дефолт)
-    // недоступен, доска p на живом kisa. Бывший strict-фолбэк считал бы
+    // Отказной исполнитель не морозит живой (#1450): node-b (дефолт)
+    // недоступен, доска p на живом node-a. Бывший strict-фолбэк считал бы
     // кап по статусам всех строк (2: мёртвая сессия + кандидат) — тот же
     // механизм сутки держал прод при капе 7 и 37 активных строках
     // (инцидент 21.11). Теперь кап = реальный busy живых списков (0):
@@ -155,25 +155,26 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
         vec![session_row, task(67, Status::InProgress)]
     };
     let build = || {
-        let mut redmi = FakeSessions::new();
-        redmi.list_fails = true;
-        let kisa = FakeSessions::new();
+        let mut node_b = FakeSessions::new();
+        node_b.list_fails = true;
+        let node_a = FakeSessions::new();
 
         // list и GET согласованы: сессии нет в list → она мёртва и в
         // liveness (контракт second source #1163)
-        kisa.dead_sessions
+        node_a
+            .dead_sessions
             .lock()
             .unwrap()
             .push("ses_dead_66".into());
         let mut by_project = std::collections::HashMap::new();
         by_project.insert(
             "p".to_string(),
-            Arc::new(kisa) as Arc<dyn AgentSessionGateway>,
+            Arc::new(node_a) as Arc<dyn AgentSessionGateway>,
         );
         let router = SessionRouter::new(
-            "redmi",
-            Arc::new(redmi) as Arc<dyn AgentSessionGateway>,
-            vec![("kisa".to_string(), by_project["p"].clone())],
+            "node-b",
+            Arc::new(node_b) as Arc<dyn AgentSessionGateway>,
+            vec![("node-a".to_string(), by_project["p"].clone())],
             by_project,
         );
 
@@ -232,20 +233,20 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
 #[tokio::test]
 async fn foreign_executor_failure_does_not_blind_project_guard() {
     // пер-проектное зрение (#1263): упал ЧУЖОЙ исполнитель (дефолтный
-    // redmi) — зрение проекта p (свой исполнитель kisa) живо: сестра в env
+    // node-b) — зрение проекта p (свой исполнитель node-a) живо: сестра в env
     // держит спавн как live-hold, а не как слепой; без сестры спавн идёт
     let sister = FakeSessions::with_env_session("ses_sis_65", "/tmp/env/65", "", "", 2000);
-    let mut redmi = FakeSessions::new();
-    redmi.list_fails = true;
+    let mut node_b = FakeSessions::new();
+    node_b.list_fails = true;
     let mut by_project = std::collections::HashMap::new();
     by_project.insert(
         "p".to_string(),
         Arc::new(sister) as Arc<dyn AgentSessionGateway>,
     );
     let router = SessionRouter::new(
-        "redmi",
-        Arc::new(redmi) as Arc<dyn AgentSessionGateway>,
-        vec![("kisa".to_string(), by_project["p"].clone())],
+        "node-b",
+        Arc::new(node_b) as Arc<dyn AgentSessionGateway>,
+        vec![("node-a".to_string(), by_project["p"].clone())],
         by_project,
     );
     let state = Arc::new(MemState(Mutex::default()));

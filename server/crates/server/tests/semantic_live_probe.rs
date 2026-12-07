@@ -1,5 +1,5 @@
 //! Живой e2e полного индекса (#1687): реальная вика uwuwu-hub (1456 md)
-//! и реальные дайджесты задач (до 400) против локальной Ollama на kisa
+//! и реальные дайджесты задач (до 400) против локальной Ollama на node-a
 //! (`UWUWU_EMBED_URL`, в прогоне — прямой `http://127.0.0.1:11434`).
 //! Том — `<env>/scratch/semantic-live-probe` (env UWUWU_PROBE_VOLUME), не temp.
 //! Вывод `--nocapture` — носитель доказательств до мержа: события
@@ -29,27 +29,33 @@ const HUB: &str = "yurvon-screamo/uwuwu-hub";
 /// Контрольные запросы (#1363, перепинаны на живые слаги 26.11). На полном
 /// корпусе «фабрика…» даёт набор релевантных доков, а не один README из
 /// 4-докового сида — ожидание — набор релевантных слагов, не один фиксированный.
-const CONTROL: &[(&str, &[&str])] = &[
-    (
-        "обзор моделей эмбеддингов",
-        &["Experience/llm-local/Embedding Models Overview"],
-    ),
-    ("тренажёр кандзи для японского", &["Projects/origa/README"]),
-    (
-        "фабрика задач канбан конвейер",
-        &[
-            "Projects/uwuwu/README",
-            "Projects/uwuwu/Фабрика: диаграмма конвейера",
-            "Projects/uwuwu/ADR/ADR-032: Fast-track-вход задач — untracked In Progress спавнит implement-агента; рестарты на нейтральном continuePrompt",
-        ],
-    ),
-    (
-        "квотная пауза сталл-детекта по подписке",
-        &[
-            "Projects/uwuwu/ADR/ADR-quota-probe-trait-gate: Лимитная пауза сталл-детекта — глобальная проба квоты подписки за трейтом",
-        ],
-    ),
-];
+/// Слаг живого дока, которого нет в uwuwu, оператор задаёт через env — плейсхолдер
+/// в контроле против живой вики совпал бы никогда и снял бы гейт молча.
+fn control_queries() -> Vec<(&'static str, Vec<String>)> {
+    let kanji = std::env::var("UWUWU_SEMANTIC_KANJI_SLUG")
+        .expect("живая проба: нужен UWUWU_SEMANTIC_KANJI_SLUG с живым слагом тренажёра кандзи");
+    vec![
+        (
+            "обзор моделей эмбеддингов",
+            vec!["Experience/llm-local/Embedding Models Overview".to_string()],
+        ),
+        ("тренажёр кандзи для японского", vec![kanji]),
+        (
+            "фабрика задач канбан конвейер",
+            vec![
+                "Projects/uwuwu/README".to_string(),
+                "Projects/uwuwu/Фабрика: диаграмма конвейера".to_string(),
+                "Projects/uwuwu/ADR/ADR-032: Fast-track-вход задач — untracked In Progress спавнит implement-агента; рестарты на нейтральном continuePrompt".to_string(),
+            ],
+        ),
+        (
+            "квотная пауза сталл-детекта по подписке",
+            vec![
+                "Projects/uwuwu/ADR/ADR-quota-probe-trait-gate: Лимитная пауза сталл-детекта — глобальная проба квоты подписки за трейтом".to_string(),
+            ],
+        ),
+    ]
+}
 const FRESH_SLUG: &str = "Experience/platform/Проба 1687";
 const FRESH_PHRASE: &str = "уникальная фраза зонда 1687 квантовый кроссворд";
 
@@ -267,7 +273,7 @@ fn embedder_from_env() -> OllamaEmbeddings {
     let url = std::env::var("UWUWU_EMBED_URL")
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .expect("UWUWU_EMBED_URL (живая проба; на kisa — http://127.0.0.1:11434)");
+        .expect("UWUWU_EMBED_URL (живая проба; на node-a — http://127.0.0.1:11434)");
     OllamaEmbeddings::new(url, embed_model().to_string())
 }
 
@@ -341,7 +347,7 @@ async fn live_full_index_and_control_queries() {
     let uc = SearchUseCase {
         semantic: Some(Arc::new(backend) as Arc<dyn SemanticBackend>),
     };
-    for (query, expected) in CONTROL {
+    for (query, expected) in control_queries() {
         let hits = uc.search(query, 5).await.expect("control query");
         let semantic: Vec<&str> = hits
             .iter()
@@ -350,7 +356,10 @@ async fn live_full_index_and_control_queries() {
             .collect();
         eprintln!("контроль «{query}»: {semantic:?}");
         assert!(
-            semantic.iter().take(3).any(|s| expected.contains(s)),
+            semantic
+                .iter()
+                .take(3)
+                .any(|s| expected.iter().any(|slug| slug == s)),
             "релевантный слаг из {expected:?} — в top-3, факт: {semantic:?}"
         );
     }

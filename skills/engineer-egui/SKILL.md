@@ -10,7 +10,7 @@ egui_extras or egui_kittest. It carries the craft UI patterns reverse-engineered
 from storytold and the failure cases recorded in the uwuwu wiki.
 
 Read the crate versions first. The examples target **egui/eframe 0.37**, the
-version used by foilcap and craft-launcher. If the project uses another version,
+version used by tool-project and craft-launcher. If the project uses another version,
 verify the API in docs.rs before reusing a snippet.
 
 ## Route by symptom

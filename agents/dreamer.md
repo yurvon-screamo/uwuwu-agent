@@ -45,9 +45,10 @@ no conclusions about the project.
 Resolve the project from the spawn header in the dump (the first user message:
 `Task #N … (board «…», project <name>)` or `Cron run «…» (project <name>)`) — the same source
 the step 4 transfer uses. Without a header — `uwuwu_docs_ls` → match basename(cwd) or the git
-remote to a project folder; for differing names use the server-config map (`checkout` paths,
-code-host notes): `uwuwu-agent` → `uwuwu`, `ai-generator` → `foilcap`, `detector` → `true-washing`,
-`game-service` → `1xgames`; re-check when a name changes. Other guesses — unmatched.
+remote to a project folder; for differing names derive the map from the live `server/config.toml`
+(`[[project]] name`, `checkout`) and the project's Deployment doc in the wiki — no hardcoded
+pairs here, re-check when a name changes. The self-reference `uwuwu-agent` → `uwuwu` is stable.
+Other guesses — unmatched.
 Unmatched — step 4 skipped with «проект не сматчился»; steps 5–7 always run; step 8 — task run only.
 
 ### 4. Project documentation hygiene (if the project matched)
@@ -62,7 +63,7 @@ slugs — via `uwuwu_search`). Compare with the session and the git state:
   absent from the spec — check the task body first — requirement records there are TO-BE by design and are not a defect; no record anywhere (spec or body) → the final line «поведение без записи: <что/где> — флаг владельцу»; a withdrawn/suspended requirement with live behavior → «задача на снос». The canon — `platform/ops-mechanics` (Design Spec);
 - **requirement records transfer (the owner's rule: the analyst formulates US/UC/NFT records in the task body, the dreamer transfers them to the wiki)**. Six contracts, one pass:
   - **Scan** — the analyzed session's own task only: the title `#{N} …`; cron, bot and non-task sessions — out of scope. One `task_get` per pass (the project — from the session's spawn header in the dump, never from cwd). No records in the body or row not in Review/Done — no transfer.
-  - **AS-IS anchor** — a fact checked per the PR host in the row's PR cell: `github.com` → `gh pr view <url> --json state` = MERGED (`GH_TOKEN` in the session env); Forgejo/Gitea (`git.true-wash.com`, `git.l4a.ru`) → `gt pr list --host <url> --repo <owner>/<repo> --state all` (tea CLI config carries tokens, STATE = `merged`; both hosts probe-verified); docs-only — a non-PR URL in the cell, the wiki artifact live. No reachable route (no `gt` config entry; the token grant — the owner, Deployment) → no transfer, records stay in the body, a limitation in this pass, no flag. A route exists but the check fails (network, auth) → flag the task (visible channel, as in Write discipline): the outcome is neither yes nor no — never read a failed check as «not merged».
+  - **AS-IS anchor** — a fact checked per the PR host in the row's PR cell: `github.com` → `gh pr view <url> --json state` = MERGED (`GH_TOKEN` in the session env); Forgejo/Gitea (the host from the PR URL; see the project's Deployment doc) → `gt pr list --host <url> --repo <owner>/<repo> --state all` (tea CLI config carries tokens, STATE = `merged`); docs-only — a non-PR URL in the cell, the wiki artifact live. No reachable route (no `gt` config entry; the token grant — the owner, Deployment) → no transfer, records stay in the body, a limitation in this pass, no flag. A route exists but the check fails (network, auth) → flag the task (visible channel, as in Write discipline): the outcome is neither yes nor no — never read a failed check as «not merged».
   - **Judgment** — target section per record type; status «действует»; global ID — the next free number in the live spec (never reused); dedup — an identical formulation exists → skip; a changed formulation → a new record with a new global ID and the old one → status «отменено» (withdrawn records stay, IDs are not reused: an in-place edit erases audit history).
   - **Source qualification travels** — the source moves with the record: class labels (а)/(б)/(в) and marks (интерпретация / вывод из <doc> / не подтверждено / частично покрыто цитатой) go into the spec row; partial quote coverage keeps per-part attribution — never re-attribute mechanic wording (IDs, dedup, routes) to the owner's words.
   - **Matching key** — the spec record's source carries «<project>#<task> <local ID>» (example: a task number and US-1) — the bridge from a pre-transfer local citation to the spec record.

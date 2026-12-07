@@ -304,7 +304,7 @@ mod tests {
             "update_id": 7,
             "message": {
                 "message_id": 1,
-                "from": {"id": 1, "username": "yurvon"},
+                "from": {"id": 1, "username": "operator"},
                 "chat": {"id": 42, "type": "private"},
                 "text": "привет"
             }
@@ -314,7 +314,7 @@ mod tests {
         let m = u.message.unwrap();
         assert_eq!(m.chat_type, "private");
         assert_eq!(m.chat_id, 42);
-        assert_eq!(m.from_username.as_deref(), Some("yurvon"));
+        assert_eq!(m.from_username.as_deref(), Some("operator"));
         assert_eq!(m.text.as_deref(), Some("привет"));
     }
 
@@ -334,7 +334,7 @@ mod tests {
             "update_id": 19,
             "edited_message": {
                 "message_id": 77,
-                "from": {"id": 1, "username": "yurvon"},
+                "from": {"id": 1, "username": "operator"},
                 "chat": {"id": 42, "type": "private"},
                 "text": "исправленный текст"
             }
@@ -368,7 +368,7 @@ mod tests {
         let raw = json!({
             "update_id": 9,
             "message": {
-                "from": {"username": "yurvon"},
+                "from": {"username": "operator"},
                 "chat": {"id": 42, "type": "private"},
                 "caption": "от МПНЧ",
                 "photo": [
@@ -395,7 +395,7 @@ mod tests {
         let raw = json!({
             "update_id": 10,
             "message": {
-                "from": {"username": "yurvon"},
+                "from": {"username": "operator"},
                 "chat": {"id": 42, "type": "private"},
                 "document": {
                     "file_id": "doc1",
@@ -420,7 +420,7 @@ mod tests {
         let raw = json!({
             "update_id": 11,
             "message": {
-                "from": {"username": "yurvon"},
+                "from": {"username": "operator"},
                 "chat": {"id": 42, "type": "private"},
                 "video": {"file_id": "vid1", "file_size": 42}
             }
@@ -437,7 +437,7 @@ mod tests {
         let raw = json!({
             "update_id": 12,
             "message": {
-                "from": {"username": "yurvon"},
+                "from": {"username": "operator"},
                 "chat": {"id": 42, "type": "private"},
                 "text": "привет"
             }
@@ -454,7 +454,7 @@ mod tests {
         let raw = json!({
             "update_id": 13,
             "message": {
-                "from": {"username": "yurvon"},
+                "from": {"username": "operator"},
                 "chat": {"id": 42, "type": "private"},
                 "text": "пост про nginx",
                 "forward_origin": {
@@ -475,7 +475,7 @@ mod tests {
         let with_username = json!({
             "update_id": 14,
             "message": {
-                "from": {"username": "yurvon"},
+                "from": {"username": "operator"},
                 "chat": {"id": 42, "type": "private"},
                 "text": "x",
                 "forward_origin": {
@@ -492,7 +492,7 @@ mod tests {
         let without_username = json!({
             "update_id": 15,
             "message": {
-                "from": {"username": "yurvon"},
+                "from": {"username": "operator"},
                 "chat": {"id": 42, "type": "private"},
                 "text": "x",
                 "forward_origin": {
@@ -509,7 +509,7 @@ mod tests {
         let hidden = json!({
             "update_id": 16,
             "message": {
-                "from": {"username": "yurvon"},
+                "from": {"username": "operator"},
                 "chat": {"id": 42, "type": "private"},
                 "text": "x",
                 "forward_origin": {"type": "hidden_user", "sender_user_name": "Кто-то"}
@@ -528,7 +528,7 @@ mod tests {
         let raw = json!({
             "update_id": 17,
             "message": {
-                "from": {"username": "yurvon"},
+                "from": {"username": "operator"},
                 "chat": {"id": 42, "type": "private"},
                 "text": "x",
                 "forward_origin": {
@@ -548,7 +548,7 @@ mod tests {
         let raw = json!({
             "update_id": 18,
             "message": {
-                "from": {"username": "yurvon"},
+                "from": {"username": "operator"},
                 "chat": {"id": 42, "type": "private"},
                 "text": "привет"
             }

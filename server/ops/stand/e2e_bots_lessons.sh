@@ -42,7 +42,7 @@ mcp() { # MCP tools/call на стенд ($1 — json аргументов вы�
 
 inject() { # $1 — update_id, $2 — текст
   curl -s -X POST "http://127.0.0.1:$PORT_TG/inject" -H 'Content-Type: application/json' \
-    -d "{\"update_id\":$1,\"chat_id\":42,\"username\":\"yurvon\",\"text\":\"$2\"}" >/dev/null
+    -d "{\"update_id\":$1,\"chat_id\":42,\"username\":\"operator\",\"text\":\"$2\"}" >/dev/null
 }
 
 wait_replies() { # $1 — сколько суммарно отправок в ТГ ждём
@@ -97,11 +97,11 @@ sleep 1
 # три бота: doc-режим с уроками, agent-режим с уроками, agent-режим без
 # дока уроков (регресс-гейт «дока нет — поведение прежнее»)
 BOT_DOCS='{
-"bot/Урокодок/README": "---\ntitle: Урокодок\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_LESS_D\nowner: yurvon\nworkspace: /tmp/opencode\n---\n\nМетодичка док-бота: отвечай кратко.",
+"bot/Урокодок/README": "---\ntitle: Урокодок\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_LESS_D\nowner: operator\nworkspace: /tmp/opencode\n---\n\nМетодичка док-бота: отвечай кратко.",
 "bot/Урокодок/Уроки": "Урок-1: отвечай по-русски.",
-"bot/Урокоагент/README": "---\ntitle: Урокоагент\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_LESS_A\nowner: yurvon\nworkspace: /tmp/opencode\nagent: probe-agent\n---\n\nТело дока игнорируется (методичка в agents/probe-agent.md).",
+"bot/Урокоагент/README": "---\ntitle: Урокоагент\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_LESS_A\nowner: operator\nworkspace: /tmp/opencode\nagent: probe-agent\n---\n\nТело дока игнорируется (методичка в agents/probe-agent.md).",
 "bot/Урокоагент/Уроки": "Урок-A: не выдумывай факты.",
-"bot/Чистбот/README": "---\ntitle: Чистбот\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_LESS_C\nowner: yurvon\nworkspace: /tmp/opencode\nagent: probe-agent\n---\n\nТело дока игнорируется (методичка в agents/probe-agent.md)."
+"bot/Чистбот/README": "---\ntitle: Чистбот\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_LESS_C\nowner: operator\nworkspace: /tmp/opencode\nagent: probe-agent\n---\n\nТело дока игнорируется (методичка в agents/probe-agent.md)."
 }'
 
 UWUWU_SERVER_CONFIG=$PWD/ops/config.memory.e2e-lessons.toml \

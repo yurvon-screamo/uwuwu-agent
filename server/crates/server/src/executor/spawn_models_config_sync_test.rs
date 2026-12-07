@@ -11,7 +11,7 @@ use uwuwu_usecase::SpawnModels;
 #[test]
 fn alias_raw_from_toml_drives_whole_group_and_noncanonical_assignment() {
     let raw = r#"
-        name = "kisa"
+        name = "node-a"
         url = "https://example.invalid"
 
         [model_aliases]
@@ -59,7 +59,7 @@ fn alias_raw_from_toml_drives_whole_group_and_noncanonical_assignment() {
 #[test]
 fn unknown_alias_from_toml_is_loud_at_startup() {
     let raw = r#"
-        name = "kisa"
+        name = "node-a"
         url = "https://example.invalid"
 
         [model_aliases]

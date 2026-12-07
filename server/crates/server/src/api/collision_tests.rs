@@ -14,8 +14,8 @@ use uwuwu_usecase::{RowRef, TaskBoardRepo};
 
 const BEARER: &str = "collision-probe";
 const HUB_REPO: &str = "acme/hub";
-const FOREIGN_REPO: &str = "yurvon-screamo/origa";
-const ORIGA_BOARD: &str = "Задачи origa";
+const FOREIGN_REPO: &str = "yurvon-screamo/demo-project";
+const DEMO_PROJECT_BOARD: &str = "Задачи demo-project";
 const FOREIGN_TITLE: &str = "Удалить АДР и прочие артефакты, дублирующие роль увуву вики";
 
 struct Fixture {
@@ -39,7 +39,10 @@ fn build_tools(memory: Arc<MemoryHub>) -> Fixture {
     // на доске проекта, дефолтная для номера пуста.
     let boards = vec![
         ("uwuwu".to_string(), "Задачи uwuwu".to_string()),
-        ("origa".to_string(), "Задачи origa".to_string()),
+        (
+            "demo-project".to_string(),
+            "Задачи demo-project".to_string(),
+        ),
     ];
     let (tools, _aux) = super::test_support::tool_hub_on_boards(
         Arc::new(StubWiki),
@@ -62,7 +65,7 @@ fn build_tools(memory: Arc<MemoryHub>) -> Fixture {
 /// как вызов с ним.
 fn fixture_instance_topology() -> Fixture {
     let memory = Arc::new(MemoryHub::with_seed_on_board(
-        ORIGA_BOARD,
+        DEMO_PROJECT_BOARD,
         1028,
         Status::Wait,
     ));
@@ -74,13 +77,13 @@ fn fixture_instance_topology() -> Fixture {
             "PVTI_hub",
             HUB_REPO,
         ),
-        Some(ORIGA_BOARD),
+        Some(DEMO_PROJECT_BOARD),
     );
     memory.inject_collision_row_on_board(
         1028,
         FOREIGN_TITLE,
         Status::ReviewResult,
-        Some(ORIGA_BOARD),
+        Some(DEMO_PROJECT_BOARD),
     );
     memory.inject_row_identity_on_board(
         row(
@@ -90,7 +93,7 @@ fn fixture_instance_topology() -> Fixture {
             "PVTI_repo",
             FOREIGN_REPO,
         ),
-        Some(ORIGA_BOARD),
+        Some(DEMO_PROJECT_BOARD),
     );
     build_tools(memory)
 }
@@ -98,7 +101,7 @@ fn fixture_instance_topology() -> Fixture {
 /// Одиночная строка чужого репозитория на доске проекта.
 fn fixture_single_foreign() -> Fixture {
     let memory = Arc::new(MemoryHub::with_seed_on_board(
-        ORIGA_BOARD,
+        DEMO_PROJECT_BOARD,
         1029,
         Status::Wait,
     ));
@@ -110,7 +113,7 @@ fn fixture_single_foreign() -> Fixture {
             "PVTI_repo",
             FOREIGN_REPO,
         ),
-        Some(ORIGA_BOARD),
+        Some(DEMO_PROJECT_BOARD),
     );
     build_tools(memory)
 }
@@ -147,7 +150,7 @@ async fn task_get_refuses_a_number_shared_by_two_rows_and_names_both() {
     let (status, response) = call(
         &f,
         "task_get",
-        json!({ "number": 1028, "project": "origa" }),
+        json!({ "number": 1028, "project": "demo-project" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{response}");
@@ -219,7 +222,7 @@ async fn a_single_row_of_a_foreign_repo_is_refused_too() {
     let (status, response) = call(
         &f,
         "task_get",
-        json!({ "number": 1029, "project": "origa" }),
+        json!({ "number": 1029, "project": "demo-project" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{response}");
@@ -236,19 +239,19 @@ async fn every_number_addressed_tool_refuses_without_touching_either_row() {
     for (name, args) in [
         (
             "task_edit",
-            json!({ "number": 1028, "status": "In Progress", "project": "origa" }),
+            json!({ "number": 1028, "status": "In Progress", "project": "demo-project" }),
         ),
         (
             "task_comment",
-            json!({ "number": 1028, "text": "вердикт", "project": "origa" }),
+            json!({ "number": 1028, "text": "вердикт", "project": "demo-project" }),
         ),
         (
             "task_body",
-            json!({ "number": 1028, "body": "## Итог\n\nтест", "project": "origa" }),
+            json!({ "number": 1028, "body": "## Итог\n\nтест", "project": "demo-project" }),
         ),
         (
             "task_body_section",
-            json!({ "number": 1028, "section": "## Итог", "content": "тест", "base_hash": "x", "project": "origa" }),
+            json!({ "number": 1028, "section": "## Итог", "content": "тест", "base_hash": "x", "project": "demo-project" }),
         ),
         (
             "task_claim",
