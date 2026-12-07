@@ -1,12 +1,12 @@
 // lib/plugins-audit-contract.test.ts — пин контракта зависимостей plugins/
-// (uwuwu#1610): три moderate-адвизории в транзитивном дереве устранены
-// корневыми overrides в plugins/package.json + пересобранным bun.lock.
+// (uwuwu#1610, #1856): адвизории в транзитивном дереве устранены корневыми
+// overrides в plugins/package.json + пересобранным bun.lock.
 // Статическая часть читает файлы локально, сети нет (как
 // ci-deploy-contract.test.ts); живой `bun audit` — под гвардом UWUWU_E2E=1
 // (культура репо: qlty-review.test.ts, screen-review.test.ts).
 //
-// Пинится поведение, а не точные версии: ни одна резолюция трёх пакетов не
-// должна вернуться в уязвимый диапазон. Снятие override или регенерация
+// Пинится поведение, а не точные версии: ни одна резолюция перечисленных
+// пакетов не должна вернуться в уязвимый диапазон. Снятие override или регенерация
 // lockfile со старыми копиями ломает тест; безобидный ап патченной версии —
 // нет (конкретную версию не закрепляем — она со временем устареет).
 import { describe, expect, test } from "bun:test"
@@ -26,11 +26,14 @@ function readJsonc<T>(path: string): T {
 const pkg = readJsonc<Pkg>(join(PLUGINS, "package.json"))
 const lock = readJsonc<Lock>(join(PLUGINS, "bun.lock"))
 
-type Fix = { name: string; min: number[]; advisory: string }
+type Fix = { name: string; min: number[]; advisory: string; override: boolean }
 const FIXES: Fix[] = [
-  { name: "@opentelemetry/core", min: [2, 8, 0], advisory: "GHSA-8988-4f7v-96qf" },
-  { name: "glob", min: [14, 0, 2], advisory: "GHSA-3g3m-2fjr-6pw4" },
-  { name: "minimatch", min: [11, 0, 1], advisory: "GHSA-g3hv-75wg-m249" },
+  { name: "@opentelemetry/core", min: [2, 8, 0], advisory: "GHSA-8988-4f7v-96qf", override: true },
+  { name: "glob", min: [14, 0, 2], advisory: "GHSA-3g3m-2fjr-6pw4", override: true },
+  { name: "minimatch", min: [11, 0, 10], advisory: "GHSA-3924-r96c-gp9w", override: true },
+  { name: "cross-spawn", min: [7, 1, 2], advisory: "GHSA-ghv9-86vm-4v8m", override: true },
+  { name: "tar", min: [8, 0, 2], advisory: "GHSA-7c32-79xj-j3jp", override: true },
+  { name: "ws", min: [8, 23, 0], advisory: "GHSA-37g9-w4hg-h9qr", override: false },
 ]
 
 function atLeast(version: string, min: number[]): boolean {
@@ -55,12 +58,14 @@ function resolved(name: string): string[] {
   return [...out].sort()
 }
 
-describe("plugins/ — резолюции транзитивных зависимостей (uwuwu#1610)", () => {
+describe("plugins/ — резолюции транзитивных зависимостей (uwuwu#1610, #1856)", () => {
   for (const fix of FIXES) {
-    test(`${fix.name}: override жив и в package.json, и в lockfile`, () => {
-      expect(pkg.overrides).toHaveProperty(fix.name)
-      expect(lock.overrides[fix.name]).toBe(pkg.overrides[fix.name])
-    })
+    if (fix.override) {
+      test(`${fix.name}: override жив и в package.json, и в lockfile`, () => {
+        expect(pkg.overrides).toHaveProperty(fix.name)
+        expect(lock.overrides[fix.name]).toBe(pkg.overrides[fix.name])
+      })
+    }
 
     test(`${fix.name}: все копии в lockfile патченые (${fix.advisory})`, () => {
       const versions = resolved(fix.name)
