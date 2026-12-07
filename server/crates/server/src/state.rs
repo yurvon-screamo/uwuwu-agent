@@ -14,6 +14,7 @@ use uwuwu_usecase::CronRow;
 use uwuwu_usecase::CronRunTrack;
 use uwuwu_usecase::CronStateStore;
 use uwuwu_usecase::DreamerMark;
+use uwuwu_usecase::QuestionRecord;
 use uwuwu_usecase::TickStateStore;
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
@@ -164,6 +165,21 @@ struct StateFile {
     /// Мастер-привязки волн (#1634, форма роль:проект общая с #1607).
     #[serde(default)]
     master: BTreeMap<String, MasterRow>,
+    /// Вопросы агентов роли задачи (#2007): «board:number» → записи строки.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    questions: BTreeMap<String, Vec<QuestionRecord>>,
+    /// Счётчики капа пары (#2007): «board:number:role» → (статус раунда,
+    /// вопросов). Живут до смены статуса, GC записей не подчиняются.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    question_caps: BTreeMap<String, (String, u32)>,
+    /// Нумерация вопросов строки (#2007): «board:number» → последний номер.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    question_seq: BTreeMap<String, u64>,
+    /// Адресованные комменты (#2007): «board:number:comment_id» → ms.
+    /// Живут, пока строка на досках, — переживают GC записей: фильтрованный
+    /// хвост иначе не двигает курсор и Q&A всплывает обычным wakeup.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    addressed: BTreeMap<String, u64>,
 }
 
 /// Машинный учёт крона на носителе (срез #1480): SERDE-форма CronRow
@@ -963,6 +979,154 @@ impl TickStateStore for JsonStateStore {
             .expect("state lock")
             .own_comments
             .insert(id.to_string(), posted_ms);
+    }
+
+    fn questions(&self, board: &str, number: u64) -> Vec<QuestionRecord> {
+        let key = format!("{board}:{number}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .questions
+            .get(&key)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn open_questions(&self) -> Vec<(String, u64, QuestionRecord)> {
+        let guard = self.state.lock().expect("state lock");
+        let mut out = Vec::new();
+        for (key, records) in &guard.questions {
+            let Some((board, number)) = key.rsplit_once(':') else {
+                continue;
+            };
+            let Ok(number) = number.parse::<u64>() else {
+                continue;
+            };
+            for record in records {
+                // Незавершённая нога: открытый вопрос, неопубликованный
+                // исход или недоставленная обратная нога.
+                let pending =
+                    record.is_open() || (!record.answer_notified && !record.answer_undelivered);
+                if pending {
+                    out.push((board.to_string(), number, record.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    fn append_question(&self, board: &str, number: u64, record: QuestionRecord) {
+        let key = format!("{board}:{number}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .questions
+            .entry(key)
+            .or_default()
+            .push(record);
+    }
+
+    fn update_question(&self, board: &str, number: u64, record: QuestionRecord) {
+        let key = format!("{board}:{number}");
+        let mut guard = self.state.lock().expect("state lock");
+        if let Some(records) = guard.questions.get_mut(&key) {
+            if let Some(slot) = records.iter_mut().find(|r| r.qid == record.qid) {
+                *slot = record;
+                return;
+            }
+        }
+        // Запись не найдена (потерянный append) — принимаем как новую.
+        guard.questions.entry(key).or_default().push(record);
+    }
+
+    fn question_cap(&self, board: &str, number: u64, role: &str) -> Option<(String, u32)> {
+        let key = format!("{board}:{number}:{role}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .question_caps
+            .get(&key)
+            .cloned()
+    }
+
+    fn set_question_cap(&self, board: &str, number: u64, role: &str, status: &str, count: u32) {
+        let key = format!("{board}:{number}:{role}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .question_caps
+            .insert(key, (status.to_string(), count));
+    }
+
+    fn next_qid(&self, board: &str, number: u64) -> u64 {
+        let key = format!("{board}:{number}");
+        let mut guard = self.state.lock().expect("state lock");
+        let slot = guard.question_seq.entry(key).or_insert(0);
+        *slot += 1;
+        *slot
+    }
+
+    fn addressed_comment(&self, board: &str, number: u64, id: &str) -> bool {
+        let key = format!("{board}:{number}:{id}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .addressed
+            .contains_key(&key)
+    }
+
+    fn mark_addressed_comment(&self, board: &str, number: u64, id: &str) {
+        let key = format!("{board}:{number}:{id}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .addressed
+            .insert(key, self.clock.now_ms());
+    }
+
+    fn asker_awaits(&self, session: &str) -> bool {
+        self.state
+            .lock()
+            .expect("state lock")
+            .questions
+            .values()
+            .flatten()
+            .any(|r| r.asker_session == session && r.awaits_asker())
+    }
+
+    fn prune_questions(&self, live: &std::collections::HashSet<String>) {
+        let ttl = uwuwu_usecase::runtime_cfg::pipeline::questions_ttl_ms();
+        let horizon = self
+            .clock
+            .now_ms()
+            .saturating_sub(ttl + 24 * 60 * 60 * 1000);
+        let mut guard = self.state.lock().expect("state lock");
+        let mut removed = 0usize;
+        guard.questions.retain(|key, records| {
+            if !live.contains(key) {
+                removed += records.len();
+                return false;
+            }
+            // Закрытый вопрос старше TTL + сутки — снимается; открытый
+            // живёт до исхода (проход тика его закроет).
+            records.retain(|r| r.awaits_asker() || r.asked_ms >= horizon);
+            !records.is_empty()
+        });
+        let prefix_live = |key: &str| {
+            key.rsplit_once(':')
+                .map(|(row, _)| live.contains(row))
+                .unwrap_or(false)
+        };
+        guard.question_caps.retain(|key, _| prefix_live(key));
+        guard.question_seq.retain(|key, _| live.contains(key));
+        guard.addressed.retain(|key, _| prefix_live(key));
+        if removed > 0 {
+            tracing::info!(
+                event = "question.gc",
+                removed,
+                "Записи вопросов строк, ушедших с досок, сняты"
+            );
+        }
     }
 
     fn master_binding(&self, role: &str, project: &str) -> Option<(String, String, String)> {

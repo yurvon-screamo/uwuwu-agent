@@ -817,6 +817,68 @@ pub trait TickStateStore: Send + Sync {
     /// агентом через MCP task_comment (не юзером и не фабрикой).
     fn own_comment(&self, id: &str) -> bool;
     fn mark_own_comment(&self, id: &str, posted_ms: u64);
+    /// Вопросы агентов роли задачи (#2007): записи строки.
+    /// Дефолты — in-memory заглушки тестов без контура вопросов; боевой
+    /// store (JsonStateStore) несёт записи в state.json.
+    fn questions(
+        &self,
+        _board: &str,
+        _number: u64,
+    ) -> Vec<crate::tasks::questions::QuestionRecord> {
+        Vec::new()
+    }
+    /// Записи всех строк, у которых есть незавершённая нога (вход прохода
+    /// тика): открытый вопрос, неопубликованный исход или недоставленная
+    /// обратная нога.
+    fn open_questions(&self) -> Vec<(String, u64, crate::tasks::questions::QuestionRecord)> {
+        Vec::new()
+    }
+    fn append_question(
+        &self,
+        _board: &str,
+        _number: u64,
+        _record: crate::tasks::questions::QuestionRecord,
+    ) {
+    }
+    fn update_question(
+        &self,
+        _board: &str,
+        _number: u64,
+        _record: crate::tasks::questions::QuestionRecord,
+    ) {
+    }
+    /// Счётчик капа пары (строка × роль): (статус раунда, вопросов).
+    fn question_cap(&self, _board: &str, _number: u64, _role: &str) -> Option<(String, u32)> {
+        None
+    }
+    fn set_question_cap(
+        &self,
+        _board: &str,
+        _number: u64,
+        _role: &str,
+        _status: &str,
+        _count: u32,
+    ) {
+    }
+    /// Следующий номер вопроса строки (`q-<n>`): счётчик живёт дольше
+    /// записей и снимается только с уходом строки с досок.
+    fn next_qid(&self, _board: &str, _number: u64) -> u64 {
+        1
+    }
+    /// Коммент адресован роли (вопрос/ответ #2007): держателя стадии он
+    /// не будит — читается карточкой.
+    fn addressed_comment(&self, _board: &str, _number: u64, _id: &str) -> bool {
+        false
+    }
+    fn mark_addressed_comment(&self, _board: &str, _number: u64, _id: &str) {}
+    /// У спрашивающего есть незакрытая нога вопроса: пинг его строки
+    /// подавлен (пока не доставлен ответ/исход).
+    fn asker_awaits(&self, _session: &str) -> bool {
+        false
+    }
+    /// Гигиена контура вопросов: записи закрытых вопросов старше TTL,
+    /// счётчики/индекс — по уходу строки с досок (live = «board:number»).
+    fn prune_questions(&self, _live: &std::collections::HashSet<String>) {}
     /// Мастер-привязка роли проекта (#1634, форма роль x проект общая
     /// с #1607): (session, model_raw provider/id[#variant], checkout).
     fn master_binding(&self, role: &str, project: &str) -> Option<(String, String, String)>;

@@ -12,6 +12,7 @@ mod cron;
 mod guard;
 mod pipeline;
 mod project;
+mod question;
 mod task;
 mod task_type;
 
@@ -28,6 +29,7 @@ pub use guard::{
     SLOT_SESSION_LIVE_MS,
 };
 pub use project::{Goal, Persona, Project, ProjectName};
+pub use question::{AnswerBy, QuestionRole, QuestionState, TransitionError, UnansweredReason};
 pub use task::{BranchName, PrUrl, SessionRef, Slot, Status, Task, TaskFields, Vcs};
 pub use task::{Complexity, Priority};
 pub use task_type::TaskType;

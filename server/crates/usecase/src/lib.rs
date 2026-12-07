@@ -65,7 +65,7 @@ pub use pipeline::{
     incident::IncidentLoudness, incident::INCIDENT_COOLDOWN_MS, incident::INCIDENT_THRESHOLD,
     incident::INCIDENT_WINDOW_MS, AnalystBoard, AnalystReviewUseCase, AnalystUseCase, BoardPlan,
     DreamerUseCase, Mode, TickOutcome, TickPlan, TickUseCase, ANALYST_REVIEW_WAVE_MARKER,
-    ANALYST_WAVE_MARKER, STAGE_PROMPTS,
+    ANALYST_WAVE_MARKER, QUESTION_PROMPT_MARKER, STAGE_PROMPTS,
 };
 pub use ports::{
     AgentSessionGateway, AssistantReply, Clock, CommentRef, CronRow, CronRunTrack, CronStateStore,
@@ -85,6 +85,10 @@ pub use tasks::clean::{
     clean_batch_cap, CleanBoardRepo, CleanExecReport, CleanJournal, CleanJournalStore, CleanRow,
     CleanRowReport, CleanVerdict, IssueProbe, RowBinding, TaskCleanUseCase, UndoOutcome,
     UndoReport,
+};
+pub use tasks::questions::{
+    AnswerRequest, AskRequest, QuestionRecord, QuestionStateWire, QuestionsUseCase,
+    UnansweredReasonWire,
 };
 pub use tasks::views::{sanitize_slug, DocsView, PersonView, TaskView};
 pub use tasks::write::{
