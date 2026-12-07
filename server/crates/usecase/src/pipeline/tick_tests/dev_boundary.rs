@@ -627,7 +627,7 @@ async fn plan_reviewer_activity_at_verdict_time_marks_boundary() {
     );
 }
 
-async fn assert_no_boundary_compaction(number: u64, prev: Status, with_verdict: bool) {
+async fn assert_no_boundary_compaction(number: u64, prev: Status, with_verdict: bool, why: &str) {
     let state = Arc::new(MemState(Mutex::default()));
     state.0.lock().unwrap().statuses.push((number, prev));
     if with_verdict {
@@ -658,30 +658,51 @@ async fn assert_no_boundary_compaction(number: u64, prev: Status, with_verdict: 
 
     usecase.run(&plan(Mode::Live, 7)).await.unwrap();
 
-    assert!(
-        sessions.compacted.lock().unwrap().is_empty(),
-        "код-фикс раунда сохраняет историю реализации"
-    );
+    assert!(sessions.compacted.lock().unwrap().is_empty(), "{why}");
 }
 
 #[tokio::test]
 async fn approve_from_code_fix_round_does_not_compact() {
-    assert_no_boundary_compaction(83, Status::ReviewResult, true).await;
+    assert_no_boundary_compaction(
+        83,
+        Status::ReviewResult,
+        true,
+        "код-фикс сохраняет историю реализации",
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn needs_attention_return_without_verdict_does_not_compact_dev() {
-    assert_no_boundary_compaction(88, Status::NeedsAttention, false).await;
+    assert_no_boundary_compaction(
+        88,
+        Status::NeedsAttention,
+        false,
+        "возврат из паузы без вердикта не компактит",
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn approve_from_test_review_round_does_not_compact() {
-    assert_no_boundary_compaction(101, Status::ReviewTesting, true).await;
+    assert_no_boundary_compaction(
+        101,
+        Status::ReviewTesting,
+        true,
+        "approve после ревью тестов не компактит",
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn approve_from_testing_round_does_not_compact() {
-    assert_no_boundary_compaction(102, Status::Testing, true).await;
+    assert_no_boundary_compaction(
+        102,
+        Status::Testing,
+        true,
+        "approve после тестирования не компактит",
+    )
+    .await;
 }
 
 #[tokio::test]
