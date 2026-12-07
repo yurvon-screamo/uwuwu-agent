@@ -37,8 +37,12 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    pushed BEFORE the verdict. Mark each test commit with the literal `(tester)` in the
    subject: `✅(#1234)(tester): …`, with the task number before the marker. No other
    marker form counts. An uncommitted tester WIP will leak into the self-check and the
-   developer's commits on the next round. A missing marker is fixed before the verdict
-   under `rules-git-commit` — it never turns a test commit into "no test commits" in step 8.
+   developer's commits on the next round. Check every subject before you push:
+   `rules-git-commit` allows amending only before push. After push, never rewrite a
+   subject — a fix commit cannot change an earlier one. If a test commit is already
+   pushed without the marker, make a fix commit with the marker. Name the unmarked
+   commit in your report so the test reviewer sees the whole delta. A missing marker
+   never turns a test commit into "no test commits" in step 8.
 7. **The report** — a comment on the task (`uwuwu_task_comment`): the main scenario (what
    was launched/clicked — commands, clicks, screenshots; the result) + what went beyond it; coverage by
    layers (the main path: unit/integration/e2e — which where; bug pins); other checks.
@@ -52,6 +56,8 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
      branch has no test commits at all; an unmarked commit is fixed per step 6.
    The test reviewer anchors on the branch commits after the last code-review approve.
    Without such an approve, they find test commits with `git log --grep="(tester)"`.
+   The literal is a naming agreement for test commits, not a filter: the grep also
+   returns commits that quote it. Check each match before calling it a test commit.
 9. **Questions to the user** — a comment on the task + the `Needs attention` status: wait for the answer (the factory
    will deliver it to you by a wakeup); the answer received — continue your work.
 10. **Forbidden**: editing production code, rewriting the task body (testing screenshots/artifacts —
