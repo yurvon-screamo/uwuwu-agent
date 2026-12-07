@@ -4654,8 +4654,10 @@ async fn mcp_tools_list_declares_return_form_of_every_tool() {
     );
 }
 
-/// uwuwu#2010 (tester): объявленная форма не расходится с ответом tools/call —
-/// риск хендлера, сменённого без правки описания, ловится тестом, а не ревью.
+/// uwuwu#2010 (tester): объявленная форма против факта tools/call на
+/// представителях task_list/task_get/task_create: у task_list сверяется и
+/// объявление, и разбор вывода; у task_get и task_create — фактическая форма
+/// ответа. Дрейф хендлеров остальных тулов проба не ловит — остаток среза.
 #[tokio::test]
 async fn declared_return_form_matches_tool_call_reality() {
     let (tools, _memory) = hub();
