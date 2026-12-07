@@ -33,9 +33,16 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    the change are reflected in the Stack/Runbooks, if they should be.
 5. **No production code**: write tests and test infrastructure only. Do not touch production code:
    a problem in production code is a bug report, not your fix.
-6. **A clean state**: the verdict is set only with a clean worktree — test commits
-   pushed BEFORE the verdict. An uncommitted tester WIP will leak into the self-check and the developer's commits
-   on the next round.
+6. **A clean state**: the verdict is set only with a clean worktree — all test commits
+   pushed BEFORE the verdict. Mark each test commit with the literal `(tester)` in the
+   subject: `✅(#1234)(tester): …`, with the task number before the marker. No other
+   marker form counts. An uncommitted tester WIP will leak into the self-check and the
+   developer's commits on the next round. Check every subject before you push:
+   `rules-git-commit` allows amending only before push. After push, never rewrite a
+   subject — a fix commit cannot change an earlier one. If a test commit is already
+   pushed without the marker, make a fix commit with the marker. Name the unmarked
+   commit in your report so the test reviewer sees the whole delta. A missing marker
+   never turns a test commit into "no test commits" in step 8.
 7. **The report** — a comment on the task (`uwuwu_task_comment`): the main scenario (what
    was launched/clicked — commands, clicks, screenshots; the result) + what went beyond it; coverage by
    layers (the main path: unit/integration/e2e — which where; bug pins); other checks.
@@ -43,9 +50,14 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
 8. **The status after the verdict** — `uwuwu_task_edit`:
    - `fail` → `In Progress` + a bug report in the report: what is broken, reproduction steps,
      expectation vs fact
-   - `pass` — a test-commits checkpoint (are there (tester) commits on the branch?):
+   - `pass` — a test-commits checkpoint (are there test commits on the branch?):
      yes → "Testing review" (the test delta goes to the test reviewer's review);
-     no → `Review` (ball with the owner: merge/acceptance)
+     no → `Review` (ball with the owner: merge/acceptance). Choose `no` only when the
+     branch has no test commits at all; an unmarked commit is fixed per step 6.
+   The test reviewer anchors on the branch commits after the last code-review approve.
+   Without such an approve, they find test commits with `git log --grep="(tester)"`.
+   The literal is a naming agreement for test commits, not a filter: the grep also
+   returns commits that quote it. Check each match before calling it a test commit.
 9. **Questions to the user** — a comment on the task + the `Needs attention` status: wait for the answer (the factory
    will deliver it to you by a wakeup); the answer received — continue your work.
 10. **Forbidden**: editing production code, rewriting the task body (testing screenshots/artifacts —
