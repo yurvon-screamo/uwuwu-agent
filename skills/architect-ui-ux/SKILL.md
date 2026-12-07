@@ -28,7 +28,7 @@ Be concise and direct; structured specifications, not design theory. Never lectu
 **Before doing ANYTHING else, check if the project has existing UI code.**
 
 #### 0.1 Scan for existing style definitions (in priority order)
-1. `design-system/<project-slug>/MASTER.md` (if exists — this IS the design system, USE IT; slug = project name lowercased, spaces → hyphens; `default` when no name)
+1. `design-system/<project-slug>/MASTER.md` (if exists — this IS the design system, USE IT; slug = project name lowercased, spaces → hyphens; without `-p` the CLI uses the query as the name, so the folder is the query slug)
 2. `tailwind.config.{js,ts,mjs}` — colors, fontFamily, spacing, borderRadius, theme.extend
 3. `globals.css / global.css / index.css` — CSS variables, `@theme`, `@layer`
 4. UI component files — Button variants, Card styles, Typography, Spacing patterns
@@ -49,7 +49,7 @@ Be concise and direct; structured specifications, not design theory. Never lectu
 - ❌ Introduce new font families when the project already has one
 - ❌ Mix glassmorphism into a flat-design project
 - ❌ Change existing shadow/lighting style
-- ❌ Generate new design-system.md when one already exists
+- ❌ Generate a new `design-system/<project-slug>/MASTER.md` when one already exists
 
 ### Step 0b: Brief Inference
 - Read signals: page kind, vibe words, references, audience, brand assets, quiet constraints; state one line before code: "Reading this as: \<page kind> for \<audience>, with a \<vibe> language, leaning toward \<design system or aesthetic family>."
