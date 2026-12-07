@@ -145,7 +145,7 @@ env_root = "/home/operator/agents-env"
 # name = "game-project"
 # board = "Задачи game-project"
 # repo = "yurvon-screamo/game-project"
-# checkout = "D:/game-project/game-service"
+# checkout = "D:/game-project/game-app"
 # env_root = "D:/agents-env"
 # executor = "node-b"
 

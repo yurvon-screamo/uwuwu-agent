@@ -50,7 +50,7 @@ env_root = "/home/operator/agents-env"
 name = "game-project-mock"
 board = "Задачи game-project-mock"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "D:/game-project/game-service"
+checkout = "D:/game-project/game-app"
 env_root = "D:/agents-env"
 executor = "mock2"
 

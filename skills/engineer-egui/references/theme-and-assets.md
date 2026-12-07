@@ -68,5 +68,5 @@ Apache-2.0. Do not copy brand files into a skill or a product. App icons and
 nightly icon variants belong to their own repositories and keep their own
 licences. Every copied asset gets an `ATTRIBUTION.md` row in the same change.
 
-Source in uwuwu: ADR-030 (design-system tokens of the vendored subset) of the egui product
-project; resolve the live slug via `uwuwu_search`.
+Source in uwuwu: ADR-030 (design-system tokens of the vendored subset) of `tool-project`;
+resolve the live slug via `uwuwu_search`.

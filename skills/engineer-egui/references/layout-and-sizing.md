@@ -90,5 +90,5 @@ bars are visible when there is something to scroll. Set table cells to
   competing change is merged.
 
 Sources in uwuwu: ADR-028 (chat tables over a live h-scroll) and ADR-030 (design-system tokens
-of the vendored subset) of the egui product project, plus its UI-fix runbook. Resolve the live
+of the vendored subset) of `tool-project`, plus its UI-fix runbook. Resolve the live
 slugs via `uwuwu_search` — names are not inlined here.

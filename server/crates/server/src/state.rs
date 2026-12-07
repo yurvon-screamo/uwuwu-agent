@@ -1520,7 +1520,7 @@ mod tests {
         std::fs::write(
             &other,
             r#"{"rows":{},"spawns":{},
-                "bots":{"Projects/demo-project/Боты/Маркетинг":{"session":"ses_m","offset":3}}}"#,
+                "bots":{"Projects/fixture-project/Боты/Маркетинг":{"session":"ses_m","offset":3}}}"#,
         )
         .unwrap();
         let s2 = store_at(other, 0);
@@ -1532,7 +1532,7 @@ mod tests {
             assert!(
                 !guard
                     .bots
-                    .contains_key("Projects/demo-project/Боты/Маркетинг"),
+                    .contains_key("Projects/fixture-project/Боты/Маркетинг"),
                 "старый ключ вынесен"
             );
         }
