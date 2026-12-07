@@ -648,7 +648,7 @@ async fn deferred_wakeup_delivered_after_window_without_loss_or_dup() {
         "#1923: в пике смена модели не шлётся — ход ещё не доставляется"
     );
     assert!(
-        state.0.lock().unwrap().comments.is_empty(),
+        state.last_seen_id().is_none(),
         "seen-маркер на деферре не пишется — иначе коммент потеряется после окна"
     );
 
@@ -674,8 +674,8 @@ async fn deferred_wakeup_delivered_after_window_without_loss_or_dup() {
         );
     }
     assert_eq!(
-        state.0.lock().unwrap().comments.as_slice(),
-        ["c1"],
+        state.last_seen_id().as_deref(),
+        Some("c1"),
         "коммент поглощён маркером — ретрая не будет"
     );
 

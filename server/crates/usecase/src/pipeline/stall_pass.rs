@@ -54,15 +54,13 @@ impl TickUseCase {
         // нет данных/ошибка чтения — не сталл (мёртвую сессию заберёт decide);
         // тишина короче мягкого порога — оба класса молчат, idle-пробу
         // (HTTP хвоста сообщений) не тратим на свежие строки
-        let silence = match self
+        let last_activity = match self
             .sessions
             .project(&board.project)
             .last_activity_ms(&session)
             .await
         {
-            Ok(Some(ms)) => self.clock.now_ms().saturating_sub(ms),
-            // пустой журнал легитимной сессии — тишина 0, тихий пропуск
-            Ok(None) => 0,
+            Ok(v) => v,
             // недостоверная проба (транспорт, окно гейт-заглушки #1160):
             // сталл-проход строки откладывается громко — эскалация и
             // запись каунтеров по ненадёжному вердикту недопустимы (#1281)
@@ -76,6 +74,10 @@ impl TickUseCase {
                 return Ok(StallAct::ProbeFailed);
             }
         };
+        // пустой журнал легитимной сессии — тишина 0, тихий пропуск
+        let silence = last_activity
+            .map(|ms| self.clock.now_ms().saturating_sub(ms))
+            .unwrap_or(0);
         if silence < STALL_SOFT_SILENCE_MS {
             return Ok(StallAct::None);
         }
@@ -159,10 +161,31 @@ impl TickUseCase {
         // этом процессе — один пинг, дальше контур идёт обычным ходом.
         if stale_round {
             return self
-                .stall_ping_round(board, task, slot, &session, soft, silence, now, cup)
+                .stall_ping_round(
+                    board,
+                    task,
+                    slot,
+                    &session,
+                    soft,
+                    silence,
+                    now,
+                    cup,
+                    last_activity,
+                )
                 .await;
         }
-        self.stall_action(board, task, slot, &session, soft, silence, count, now, cup)
-            .await
+        self.stall_action(
+            board,
+            task,
+            slot,
+            &session,
+            soft,
+            silence,
+            count,
+            now,
+            cup,
+            last_activity,
+        )
+        .await
     }
 }

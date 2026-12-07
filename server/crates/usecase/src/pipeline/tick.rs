@@ -694,6 +694,10 @@ impl TickUseCase {
         if prev.as_ref() == Some(&view.task_ref.status()) {
             return RowPreparation::Snapshot;
         }
+        // Вход в статус — начало раунда держателя (#2016). Первое
+        // наблюдение строки (prev=None) не считается сменой: раунд мог
+        // идти до старта тика, и пинг по нему остаётся законным.
+        let entered = prev.is_some_and(|p| p != view.task_ref.status());
         let cleared = self
             .round_transition(view.board, view.task_ref, effects.out)
             .await;
@@ -702,6 +706,13 @@ impl TickUseCase {
             view.task_ref.number(),
             view.task_ref.status(),
         );
+        if entered {
+            self.state.mark_status_entry(
+                &view.board.board,
+                view.task_ref.number(),
+                self.clock.now_ms(),
+            );
+        }
         // Цикл-гвард ревью-контура (#1311): счёт подряд
         // request_changes по статус-переходам; кап достигнут —
         // эскалация вместо раунда N+1, строка снята с тика.
