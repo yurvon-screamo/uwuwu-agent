@@ -9,7 +9,7 @@ description: Rust expertise - ownership, borrowing, lifetimes, async/await, clip
 
 ## Safety
 
-- **NEVER use `unsafe`** — prohibited without exceptions
+- **`unsafe` only with justification** — same contract as `opencodereview/rule.json`
 - **NEVER use the `regex` crate** — use manual parsing or other approaches
 - Always follow ownership and borrowing rules
 - Explicitly specify lifetime parameters when necessary

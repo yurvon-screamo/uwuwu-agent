@@ -175,7 +175,7 @@ fn analyst_waves_point_to_their_defs_and_keep_owner_answer() {
 
 #[test]
 fn soft_ping_example_names_the_board_project_in_code_mode_call() {
-    let prompt = soft_ping_prompt(&board(), 7);
+    let prompt = soft_ping_prompt(&board(), 7, false);
 
     assert!(prompt.contains(&format!(
         "tools.uwuwu.task_edit({{number: 7, project: \"{PROJECT}\", status: <next stage>}})"

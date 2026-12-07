@@ -39,7 +39,8 @@ impl TickUseCase {
         }
         if let Err(e) = gateway.compact_session(session).await {
             return Ok(Admission::Stop(
-                self.fail_dev_step(board, task, attempts, false, e).await?,
+                self.fail_dev_step(board, task, session, attempts, false, e)
+                    .await?,
             ));
         }
         self.state
@@ -78,7 +79,9 @@ impl TickUseCase {
             .switch_agent(session, agent)
             .await
         {
-            return self.fail_dev_step(board, task, attempts, admitted, e).await;
+            return self
+                .fail_dev_step(board, task, session, attempts, admitted, e)
+                .await;
         }
         Ok(None)
     }
@@ -97,6 +100,8 @@ impl TickUseCase {
             self.state.as_ref(),
             board,
             task.number(),
+            Slot::Dev,
+            session,
             admitted,
         )
         .await?
@@ -114,11 +119,18 @@ impl TickUseCase {
             .prompt(session, &prompt)
             .await
         {
-            return self.fail_dev_step(board, task, attempts, admitted, e).await;
+            return self
+                .fail_dev_step(board, task, session, attempts, admitted, e)
+                .await;
         }
         if let Some(id) = tail.last_id {
-            self.state
-                .set_last_comment_id(&board.board, task.number(), &id);
+            self.state.set_last_comment_id_for(
+                &board.board,
+                task.number(),
+                Slot::Dev,
+                session,
+                &id,
+            );
         }
         self.state
             .set_dev_boundary(&board.board, task.number(), None);
@@ -138,6 +150,7 @@ impl TickUseCase {
         &self,
         board: &BoardPlan,
         task: &Task,
+        session: &str,
         attempts: u32,
         admitted: bool,
         error: UsecaseError,
@@ -164,6 +177,8 @@ impl TickUseCase {
             self.state.as_ref(),
             board,
             task.number(),
+            Slot::Dev,
+            session,
             admitted,
         )
         .await

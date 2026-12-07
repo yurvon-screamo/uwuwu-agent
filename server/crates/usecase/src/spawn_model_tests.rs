@@ -120,14 +120,14 @@ impl Clock for TestClock {
 struct NoopState;
 
 impl TickStateStore for NoopState {
-    fn last_comment_id(&self, _b: &str, _n: u64) -> Option<String> {
+    fn last_comment_id_for(&self, _b: &str, _n: u64, _s: Slot, _session: &str) -> Option<String> {
         None
     }
+    fn set_last_comment_id_for(&self, _b: &str, _n: u64, _s: Slot, _session: &str, _id: &str) {}
     fn last_seen_status(&self, _b: &str, _n: u64) -> Option<Status> {
         None
     }
     fn set_last_seen_status(&self, _b: &str, _n: u64, _s: Status) {}
-    fn set_last_comment_id(&self, _b: &str, _n: u64, _id: &str) {}
     fn dreamer_mark(&self, _s: &str) -> Option<DreamerMark> {
         None
     }

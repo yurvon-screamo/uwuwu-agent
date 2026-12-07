@@ -6,6 +6,7 @@ use super::actions::{tail_after_seen, WakeAct};
 use super::tick::BoardPlan;
 use crate::error::UsecaseResult;
 use crate::ports::{CommentRef, TaskBoardRepo, TickStateStore};
+use uwuwu_domain::Slot;
 
 /// Предел отказов шагов доставки: компакт, пин агента, промпт.
 pub(super) const DELIVERY_LIMIT: u32 = 3;
@@ -20,9 +21,11 @@ pub(super) async fn raw_tail(
     state: &dyn TickStateStore,
     plan: &BoardPlan,
     number: u64,
+    slot: Slot,
+    session: &str,
 ) -> UsecaseResult<Tail> {
     let comments = board.latest_comments(number).await?;
-    let seen = state.last_comment_id(&plan.board, number);
+    let seen = state.last_comment_id_for(&plan.board, number, slot, session);
     let tail = tail_after_seen(comments, seen.as_deref());
     let last_id = tail.last().map(|c| c.id.clone());
     Ok(Tail {
@@ -42,9 +45,11 @@ pub(super) async fn tail_or_hold(
     state: &dyn TickStateStore,
     plan: &BoardPlan,
     number: u64,
+    slot: Slot,
+    session: &str,
     admitted: bool,
 ) -> UsecaseResult<Option<Tail>> {
-    match raw_tail(board_repo, state, plan, number).await {
+    match raw_tail(board_repo, state, plan, number, slot, session).await {
         Ok(tail) => Ok(Some(tail)),
         Err(e) => {
             tracing::warn!(
@@ -66,9 +71,12 @@ pub(super) async fn give_up(
     state: &dyn TickStateStore,
     plan: &BoardPlan,
     number: u64,
+    slot: Slot,
+    session: &str,
     admitted: bool,
 ) -> UsecaseResult<Option<WakeAct>> {
-    let Some(tail) = tail_or_hold(board_repo, state, plan, number, admitted).await? else {
+    let Some(tail) = tail_or_hold(board_repo, state, plan, number, slot, session, admitted).await?
+    else {
         return Ok(Some(WakeAct::None));
     };
     let body = if admitted && !tail.text.is_empty() {

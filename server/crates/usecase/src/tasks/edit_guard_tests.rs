@@ -277,17 +277,17 @@ impl Clock for FixedClock {
 struct VerdictRecordingState(Mutex<Option<uwuwu_domain::ReviewVerdict>>);
 
 impl TickStateStore for VerdictRecordingState {
-    fn last_comment_id(&self, _: &str, _: u64) -> Option<String> {
+    fn last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str) -> Option<String> {
         None
     }
+
+    fn set_last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str, _: &str) {}
 
     fn last_seen_status(&self, _: &str, _: u64) -> Option<Status> {
         None
     }
 
     fn set_last_seen_status(&self, _: &str, _: u64, _: Status) {}
-
-    fn set_last_comment_id(&self, _: &str, _: u64, _: &str) {}
 
     fn dreamer_mark(&self, _: &str) -> Option<DreamerMark> {
         None

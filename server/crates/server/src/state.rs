@@ -19,8 +19,10 @@ use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct RowState {
+    /// Вход строки в текущий статус (ms) — факт носителя: раунд сталла
+    /// стартует со смены статуса, а не с хода держателя (#2016).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    last_comment_id: Option<String>,
+    status_entry_ms: Option<u64>,
     /// Последний статус, виденный тиком (детект переходов стадии —
     /// канон сессий: переход стадии = раунд слота; мастер-сессии
     /// ревьюверов переживают циклы, #1626).
@@ -48,6 +50,17 @@ struct RowState {
     /// числе после парковки): возврат строки с той же парой — новый эпизод.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     class_conflict: bool,
+}
+
+/// Владелец seen-курсора (#2016): слот стадии и сессия, которой хвост
+/// доставлен. Курсор без сессии не имеет смысла — смена держателя
+/// возвращает слоту недочитанный хвост.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SeenEntry {
+    session: String,
+    id: String,
+    /// Момент записи курсора — основа возрастного GC реестра.
+    at_ms: u64,
 }
 
 /// Состояние бота (секция `bots`): вечная сессия + offset апдейтов ТГ.
@@ -139,6 +152,11 @@ struct StateFile {
     /// (канон ADR-103 «runtime-факты — в state»).
     #[serde(default)]
     crons: BTreeMap<String, CronRowState>,
+    /// Seen-курсор wake-пути: «board:number:slot» → (сессия, id коммента).
+    /// Смена сессии слота сбрасывает курсор: новый держатель видит хвост,
+    /// который его предшественник мог съесть как само-эхо (#2016).
+    #[serde(default)]
+    seen: BTreeMap<String, SeenEntry>,
     /// Реестр серверных постов: node_id → ms поста (self-эхо-фильтр #1204).
     /// Id GitHub глобально уникальны — плоский map без ключа доски.
     #[serde(default)]
@@ -361,12 +379,27 @@ impl JsonStateStore {
                     guard.review_verdicts.remove(&k);
                 }
             }
+            // Возрастной GC реестров постов и курсоров: неделя — горизонт
+            // журнала комментов задачи.
+            let week_ago = self.clock.now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
+            guard.seen.retain(|_, entry| entry.at_ms >= week_ago);
+            if guard.seen.len() > 5000 {
+                // Вытесняем самые старые записи, а не первые по ключу:
+                // иначе живая строка теряет курсор по алфавиту ключа.
+                let mut oldest: Vec<(String, u64)> = guard
+                    .seen
+                    .iter()
+                    .map(|(key, entry)| (key.clone(), entry.at_ms))
+                    .collect();
+                oldest.sort_by_key(|(_, at)| *at);
+                for (key, _) in oldest.into_iter().take(guard.seen.len() - 5000) {
+                    guard.seen.remove(&key);
+                }
+            }
             // legacy-ключи триажа (эпоха до #1135) — вечный мёртвый груз
             guard.spawns.retain(|k, _| !k.ends_with(":triage"));
-            // Реестр серверных постов (#1204): записи старше недели мертвы
-            // (журнал комментов задачи держит последнюю сотню) — возрастной
-            // GC; кап — страховка от аномального роста.
-            let week_ago = self.clock.now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
+            // Реестр серверных постов (#1204): кап — страховка от
+            // аномального роста после возрастного GC.
             guard.own_comments.retain(|_, posted| *posted >= week_ago);
             if guard.own_comments.len() > 5000 {
                 let keys: Vec<String> = guard.own_comments.keys().cloned().collect();
@@ -438,14 +471,6 @@ fn preserve_corrupt_state(path: &std::path::Path, now_ms: u64) {
 }
 
 impl TickStateStore for JsonStateStore {
-    fn last_comment_id(&self, board: &str, number: u64) -> Option<String> {
-        let guard = self.state.lock().expect("state lock");
-        guard
-            .rows
-            .get(&Self::key(board, number))
-            .and_then(|r| r.last_comment_id.clone())
-    }
-
     fn last_seen_status(&self, board: &str, number: u64) -> Option<Status> {
         let guard = self.state.lock().expect("state lock");
         guard
@@ -541,13 +566,65 @@ impl TickStateStore for JsonStateStore {
         }
     }
 
-    fn set_last_comment_id(&self, board: &str, number: u64, id: &str) {
+    fn last_comment_id_for(
+        &self,
+        board: &str,
+        number: u64,
+        slot: Slot,
+        session: &str,
+    ) -> Option<String> {
+        let guard = self.state.lock().expect("state lock");
+        let key = format!("{board}:{number}:{}", naming::slot_key(slot));
+        match guard.seen.get(&key) {
+            // Курсор другого держателя не действует на этого: вердикт,
+            // сдвинувший seen автора, остаётся в хвосте следующей стадии.
+            Some(entry) => (entry.session == session).then(|| entry.id.clone()),
+            // Row-wide курсор из старого state НЕ читаем: он мог указывать
+            // на вердикт, адресованный следующему держателю. Пустой хвост
+            // тогда не самоизлечивался. Цена — один повтор последнего
+            // коммента на выкате, доставка at-least-once.
+            None => None,
+        }
+    }
+
+    fn set_last_comment_id_for(
+        &self,
+        board: &str,
+        number: u64,
+        slot: Slot,
+        session: &str,
+        id: &str,
+    ) {
         let mut guard = self.state.lock().expect("state lock");
-        guard
+        guard.seen.insert(
+            format!("{board}:{number}:{}", naming::slot_key(slot)),
+            SeenEntry {
+                session: session.to_string(),
+                id: id.to_string(),
+                at_ms: self.clock.now_ms(),
+            },
+        );
+        // Legacy-поле НЕ трогаем: иначе слот без своей записи унаследует
+        // курсор автора и хвост вердикта снова пропадёт.
+    }
+
+    fn mark_status_entry(&self, board: &str, number: u64, at_ms: u64) {
+        self.state
+            .lock()
+            .expect("state lock")
             .rows
             .entry(Self::key(board, number))
             .or_default()
-            .last_comment_id = Some(id.to_string());
+            .status_entry_ms = Some(at_ms);
+    }
+
+    fn status_entry_ms(&self, board: &str, number: u64) -> Option<u64> {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .get(&Self::key(board, number))
+            .and_then(|r| r.status_entry_ms)
     }
 
     fn dreamer_mark(&self, session: &str) -> Option<DreamerMark> {
@@ -1138,7 +1215,7 @@ mod tests {
         let path = dir.join("state.json");
         {
             let s = store(path.clone());
-            s.set_last_comment_id("Задачи uwuwu", 7, "c1");
+            s.set_last_comment_id_for("Задачи uwuwu", 7, Slot::Dev, "ses_dev", "c1");
             // бот: сессия + offset переживают рестарт (секция bots)
             s.set_bot_session("bot/x", Some("ses_abc"));
             s.set_bot_offset("bot/x", 42);
@@ -1160,7 +1237,11 @@ mod tests {
             TickStateStore::save(&s).unwrap();
         }
         let s = store(path.clone());
-        assert_eq!(s.last_comment_id("Задачи uwuwu", 7).as_deref(), Some("c1"));
+        assert_eq!(
+            s.last_comment_id_for("Задачи uwuwu", 7, Slot::Dev, "ses_dev")
+                .as_deref(),
+            Some("c1")
+        );
         assert_eq!(
             s.bot_session("bot/x").as_deref(),
             Some("ses_abc"),
@@ -1521,9 +1602,59 @@ mod tests {
     }
 
     #[test]
+    fn seen_cursor_belongs_to_slot_and_session_not_row() {
+        // #2016: вердикт, сдвинувший курсор ревьюера, остаётся в хвосте
+        // дев-слота; смена сессии слота возвращает ему недочитанное.
+        let dir = std::env::temp_dir().join(format!("uwuwu-state-seen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        {
+            let s = store(path.clone());
+            // Слот без парной записи не наследует курсор другого слота —
+            // иначе вердикт снова пропадёт при пустом хвосте.
+            assert!(
+                s.last_comment_id_for("Задачи uwuwu", 7, Slot::Dev, "ses_dev")
+                    .is_none(),
+                "курсор нового слота пуст до первой доставки"
+            );
+            s.set_last_comment_id_for("Задачи uwuwu", 7, Slot::ResultReview, "ses_rev", "verdict");
+            s.mark_status_entry("Задачи uwuwu", 7, 1500);
+            TickStateStore::save(&s).unwrap();
+            assert_eq!(
+                s.last_comment_id_for("Задачи uwuwu", 7, Slot::ResultReview, "ses_rev")
+                    .as_deref(),
+                Some("verdict")
+            );
+            assert!(
+                s.last_comment_id_for("Задачи uwuwu", 7, Slot::Dev, "ses_dev")
+                    .is_none(),
+                "чужой слот не наследует курсор автора"
+            );
+            assert!(
+                s.last_comment_id_for("Задачи uwuwu", 7, Slot::ResultReview, "ses_rev_new")
+                    .is_none(),
+                "смена держателя сбрасывает курсор слота"
+            );
+        }
+        let s = store(path.clone());
+        assert_eq!(
+            s.last_comment_id_for("Задачи uwuwu", 7, Slot::ResultReview, "ses_rev")
+                .as_deref(),
+            Some("verdict"),
+            "парный курсор переживает рестарт"
+        );
+        assert_eq!(
+            s.status_entry_ms("Задачи uwuwu", 7),
+            Some(1500),
+            "вход в статус — факт носителя"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn missing_file_is_fresh_state() {
         let s = store(PathBuf::from("/nonexistent/uwuwu/x.json"));
-        assert!(s.last_comment_id("b", 1).is_none());
+        assert!(s.last_comment_id_for("b", 1, Slot::Dev, "ses_x").is_none());
         assert!(s.bot_session("slug").is_none());
         assert!(s.bot_offset("slug").is_none());
     }

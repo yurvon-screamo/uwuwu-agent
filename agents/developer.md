@@ -19,8 +19,6 @@ All work lives in a uwuwu task — no exceptions:
 
 ## Step 0: Context loading
 
-Load ALL relevant skills. Loading extra is better than losing important rules.
-
 - Study the task context and find the relevant code
 - Explore the git history of the affected files to understand the context
 - If you need info on external libraries/dependencies/best practices — research the web and the wiki
@@ -131,17 +129,14 @@ the verdict arrives as a wakeup (`approve` → implement; `request_changes` → 
 > **Goal:** Implement the code per the approved plan.
 > **Spawn marker:** `stage=developer/dev` — this phase.
 
-Load ALL relevant skills. Loading extra is better than losing important rules.
-
-1. Load `engineer-*`, `rules-*` and other needed skills
-2. Follow the rules of all loaded skills. On a row without Design, verify the statement's fact claims against live code before the first edit, record a fact matrix in the body under «Проверка» with axes drawn from the claim, write the gate from that matrix and not from reading the statement, and raise any discrepancy with the code as a question to the owner before edits
+1. Load a skill only when it sets a project or tooling contract for the current task — not whole families by default
+2. Follow the rules of the loaded skills. On a row without Design, verify the statement's fact claims against live code before the first edit, record a fact matrix in the body under «Проверка» with axes drawn from the claim, write the gate from that matrix and not from reading the statement, and raise any discrepancy with the code as a question to the owner before edits
 3. Implement the code per your plan
 4. Verify the code (build/lint/test etc.)
    When you fix a named root cause, grep the whole repository for that mechanism. Put unhandled occurrences into the report with a reason.
 5. Pre-push machine review — the `qlty_review` tool (scope `diff`, before commit/push): machine findings introduced by the branch are fixed before the push; the full report — a «Машинный ревью (qlty)» section into the task body. Follow the `rules-qlty` skill for checks and the report line. The CI gate after the push is the second line; it does not see the tail/untracked.
 6. Before finishing, run an explicit dead-code search
-7. If the implementation has significant gotchas/tradeoffs — document them via `flow-code-documentation`
-8. Frame the result: an «Итог» section as the body's header + the report checklist into the task body (both templates — TASK-TEMPLATE.md), the PR cell up to date (Branch/Path/sessions are written by the factory). The PR comment into the task — the only status comment — per the mini-template:
+7. Frame the result: an «Итог» section as the body's header + the report checklist into the task body (both templates — TASK-TEMPLATE.md), the PR cell up to date (Branch/Path/sessions are written by the factory). The PR comment into the task — the only status comment — per the mini-template:
 
    ```markdown
    PR: <url>

@@ -426,7 +426,7 @@ async fn test_reentry_delivered_when_tail_fully_own_echo() {
     // следующего держателя).
     let state = Arc::new(MemState(Mutex::default()));
     state.mark_own_comment("own-echo", 10);
-    state.set_last_comment_id("B", 67, "old-seen");
+    state.set_last_comment_id_for("B", 67, Slot::Test, "ses_tester_echo", "old-seen");
     let mut t = task(67, Status::Testing);
     let mut f = TaskFields::default();
     f.set_session(
@@ -479,7 +479,7 @@ async fn test_reentry_delivered_when_tail_fully_own_echo() {
         "маркер погашен доставкой"
     );
     assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
+        state.last_seen_id().as_deref(),
         Some("old-seen"),
         "seen не двигается — хвост ждёт следующего держателя (#1533)"
     );
@@ -884,7 +884,7 @@ async fn wakeup_model_switch_failure_holds_prompt_and_seen_marker() {
         "отказ смены — без промпта"
     );
     assert!(
-        state.0.lock().unwrap().comments.is_empty(),
+        state.last_seen_id().is_none(),
         "seen-маркер не пишется при отказе смены"
     );
     assert_eq!(out.wakeups, 0, "доставки не было");
@@ -907,7 +907,7 @@ async fn tester_reentry_carries_verdict_after_self_echo_advanced_seen() {
     // Arrange: ревьюер опубликовал вердикт и перевёл строку в Testing; его же
     // wakeup сдвинул seen мимо вердикта — хвост пуст, маркер входа открыт
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_last_comment_id("B", 69, "verdict-1871");
+    state.set_last_comment_id_for("B", 69, Slot::Test, "ses_tester_after_echo", "verdict-1871");
     let mut t = task(69, Status::Testing);
     let mut f = TaskFields::default();
     f.set_session(
@@ -967,7 +967,7 @@ async fn tester_reentry_carries_verdict_after_self_echo_advanced_seen() {
 async fn tester_reentry_holds_journal_when_activity_probe_unavailable() {
     // Arrange: те же условия, что и в инциденте, но проба активности молчит
     let state = Arc::new(MemState(Mutex::default()));
-    state.set_last_comment_id("B", 70, "verdict-1871");
+    state.set_last_comment_id_for("B", 70, Slot::Test, "ses_tester_no_probe", "verdict-1871");
     let mut t = task(70, Status::Testing);
     let mut f = TaskFields::default();
     f.set_session(

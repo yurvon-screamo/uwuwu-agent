@@ -480,12 +480,24 @@ impl TickUseCase {
             }
         }
         let comments = self.board.latest_comments(task.number()).await?;
-        let tail = tail_after_seen(
-            comments,
-            self.state
-                .last_comment_id(&board.board, task.number())
-                .as_deref(),
-        );
+        // Хвост непрочитанных: всё после последнего доставленного (seen).
+        // За один непрерывный ход агента копятся несколько комментов
+        // (вердикт ревьювера + ответ владельца) — доставка только
+        // последнего поглощала промежуточные навсегда (#1206 Common-1).
+        let tail: Vec<CommentRef> = match self
+            .state
+            .last_comment_id_for(&board.board, task.number(), slot, session)
+            .as_deref()
+        {
+            Some(seen_id) => match comments.iter().position(|c| c.id == seen_id) {
+                Some(i) => comments.into_iter().skip(i + 1).collect(),
+                // seen вымылся из журнала — доставляем последний
+                None => comments.into_iter().next_back().into_iter().collect(),
+            },
+            // seen ещё нет — доставляем последний (журнал целиком не
+            // спамим: у старых задач он длинный)
+            None => comments.into_iter().next_back().into_iter().collect(),
+        };
         let Some(last) = tail.last().cloned() else {
             // Журнал пуст при открытом маркере тестера (#1607): будить
             // нечем — вход доставляет re-entry wake; иначе тихий пропуск.
@@ -527,8 +539,13 @@ impl TickUseCase {
                     // иначе тик в окне «вердикт опубликован → статус
                     // переведён» съедает доставку держателю (#1533).
                     if spawned_at.is_some_and(|ms| ms > last.created_ms) {
-                        self.state
-                            .set_last_comment_id(&board.board, task.number(), &last.id);
+                        self.state.set_last_comment_id_for(
+                            &board.board,
+                            task.number(),
+                            slot,
+                            session,
+                            &last.id,
+                        );
                     }
                     // Re-entry тестера без чужих комментов (#1607): хвост
                     // целиком свой — будить нечем, вход доставляет re-entry
@@ -593,8 +610,13 @@ impl TickUseCase {
                     idle,
                     "Wakeup delivered"
                 );
-                self.state
-                    .set_last_comment_id(&board.board, task.number(), &last.id);
+                self.state.set_last_comment_id_for(
+                    &board.board,
+                    task.number(),
+                    slot,
+                    session,
+                    &last.id,
+                );
                 // Вход с чужим хвостом — доставкой владеет wakeup (#1607):
                 // re-entry wake тестера на этот раунд больше не нужен.
                 if slot == Slot::Test {
@@ -609,14 +631,13 @@ impl TickUseCase {
         }
     }
 
-    /// Own-срез self-эха (#1204): коммент хвоста — «свой» для держащей
-    /// сессии, если он из реестра серверных постов (MCP task_comment) и не
-    /// свежее её последней активности — ход после поста двигает активность
-    /// (инвариант own-среза ADR-050) — либо не свежее её рождения: коммент,
-    /// изданный до спавна сессии, спавн-промптом уже покрыт (#1533, член
-    /// рождения). Чужие агентские (вердикты других стадий) и юзерские будят.
-    /// Ни активность, ни рождение недоступны — без среза: лишняя
-    /// эхо-будка лучше потерянного коммента (fail-open, семантика TS).
+    /// Срез хвоста для держащей сессии (#1204, #1533, #2016): коммент,
+    /// изданный до рождения сессии, покрыт спавн-промптом и не приходит
+    /// wakeup'ом — независимо от реестра серверных постов. Реестровый пост
+    /// не свежее активности сессии — своё эхо, ход после поста двигает
+    /// активность (инвариант ADR-050). Чужие вердикты и свежие юзерские
+    /// комменты будят. Ни активность, ни рождение недоступны — без среза:
+    /// лишняя эхо-будка лучше потерянного коммента (fail-open).
     fn slice_self_echo<'a>(
         &self,
         number: u64,
@@ -630,11 +651,14 @@ impl TickUseCase {
         let foreign: Vec<&CommentRef> = tail
             .iter()
             .filter(|c| {
-                !(self.state.own_comment(&c.id)
-                    && activity
-                        .into_iter()
-                        .chain(spawned_at)
-                        .any(|at| c.created_ms <= at))
+                // Рождение читателя (#2016, Low-4): коммент, изданный до
+                // спавна сессии, покрыт спавн-промптом (task_get в нём) —
+                // не приходит wakeup'ом, даже если это не реестровый пост.
+                if spawned_at.is_some_and(|at| c.created_ms <= at) {
+                    return false;
+                }
+                // Own-эхо: реестровый пост, изданный в ходе этой сессии.
+                !(self.state.own_comment(&c.id) && activity.is_some_and(|at| c.created_ms <= at))
             })
             .collect();
         let own = tail.len() - foreign.len();

@@ -82,7 +82,7 @@ async fn boundary_compacts_and_delivers_verdict_to_same_session() {
         .unwrap()
         .statuses
         .push((70, Status::ReviewPlan));
-    state.set_last_comment_id("B", 70, "old");
+    state.set_last_comment_id_for("B", 70, Slot::Dev, "ses_boundary", "old");
     state.mark_own_comment("verdict", 3000);
     let comments = vec![
         CommentRef {
@@ -1201,7 +1201,7 @@ async fn boundary_prompt_advances_seen_cursor() {
         .unwrap()
         .statuses
         .push((99, Status::ReviewPlan));
-    state.set_last_comment_id("B", 99, "old");
+    state.set_last_comment_id_for("B", 99, Slot::Dev, "ses_seen", "old");
     let comments = vec![
         CommentRef {
             id: "old".into(),
@@ -1226,7 +1226,9 @@ async fn boundary_prompt_advances_seen_cursor() {
     usecase.run(&plan(Mode::Live, 7)).await.unwrap();
 
     assert_eq!(
-        state.last_comment_id("B", 99).as_deref(),
+        state
+            .last_comment_id_for("B", 99, Slot::Dev, "ses_seen")
+            .as_deref(),
         Some("verdict"),
         "seen сдвинут после доставки промпта"
     );

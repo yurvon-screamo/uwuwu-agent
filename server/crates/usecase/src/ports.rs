@@ -684,12 +684,37 @@ pub enum DreamerMark {
 
 /// Персистентное состояние тика (wakeup-дедуп, дример-инвариант).
 pub trait TickStateStore: Send + Sync {
-    fn last_comment_id(&self, board: &str, number: u64) -> Option<String>;
+    /// Seen-курсор wake-пути принадлежит держателю: «строка × слот × сессия».
+    /// Вердикт, доставленный автору в окне «пост → перевод», не должен
+    /// съедать хвост слота следующей стадии. Метод обязателен: дефолтная
+    /// делегация в row-wide курсор молча вернула бы сломанную семантику.
+    fn last_comment_id_for(
+        &self,
+        board: &str,
+        number: u64,
+        slot: Slot,
+        session: &str,
+    ) -> Option<String>;
+    fn set_last_comment_id_for(
+        &self,
+        board: &str,
+        number: u64,
+        slot: Slot,
+        session: &str,
+        id: &str,
+    );
+    /// Метка входа строки в статус (ms), зафиксированная тиком при смене
+    /// статуса. Мягкий пинг требует хода держателя в этом раунде: активность
+    /// старше входа означает, что держателю ещё ничего не доставлялось.
+    /// Дефолт — нет метки: легаси и заглушки живут прежней семантикой.
+    fn mark_status_entry(&self, _board: &str, _number: u64, _at_ms: u64) {}
+    fn status_entry_ms(&self, _board: &str, _number: u64) -> Option<u64> {
+        None
+    }
     /// Последний статус строки, виденный тиком: переход стадии = новый
     /// раунд для свежеглазых слотов (ревью/тест — канон сессий).
     fn last_seen_status(&self, board: &str, number: u64) -> Option<Status>;
     fn set_last_seen_status(&self, board: &str, number: u64, status: Status);
-    fn set_last_comment_id(&self, board: &str, number: u64, id: &str);
     /// Метка дример-обработки: None — сессия ещё не дримлена.
     fn dreamer_mark(&self, session: &str) -> Option<DreamerMark>;
     fn mark_dreamer(&self, session: &str, mark: DreamerMark);
