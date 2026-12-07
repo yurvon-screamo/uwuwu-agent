@@ -7,7 +7,7 @@ description: Rust specifics — safety, crates, workflow. Apply when working wit
 
 > General rules in `rules-clean-code`; only Rust specifics here.
 
-- **NEVER use `unsafe`** — prohibited without exceptions
+- **`unsafe` only with justification** — same contract as `opencodereview/rule.json`
 - **NEVER use the `regex` crate** — use manual parsing or other approaches
 
 Crates: tokio, serde, tracing, clap; thiserror for libraries, anyhow for applications.

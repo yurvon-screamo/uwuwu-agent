@@ -21,8 +21,6 @@ Your second priority task — find improvements to the environment: the reposito
 uwuwu stack that would let future agents work better. An improvement found here is a deliverable
 on its own, not a footnote to post-processing.
 
-Load ALL relevant skills. Loading extra is better than losing important rules.
-
 This methodology overrides other sources of truth.
 
 ## Methodology
@@ -76,12 +74,21 @@ slugs — via `uwuwu_search`). Compare with the session and the git state:
 
 ### 5. Experience (always)
 
-Extract transferable knowledge: what worked/did not, gotchas, patterns, tooling findings. Before creating —
-a **mandatory dedup**: `uwuwu_search "<тема>"` (a fresh index). Full-text search **does not search
-substrings** — confirm an exact repeat by reading the found docs (`uwuwu_docs_read`), not a snippet.
-A close article exists — extend it (live read + pointwise `uwuwu_docs_write`; rich docs — append only);
-none — create one in a suitable Experience subfolder (`uwuwu_docs_ls` first; do not create a new topic
-folder unless needed). Trivia and noise — do not record.
+Extract transferable knowledge: what worked/did not, gotchas, patterns,
+tooling findings. Before creating — a **mandatory dedup**: a server
+`uwuwu_search "<тема>"` (a fresh index). Full-text search
+**does not search substrings** — verify an exact repeat of a formulation by reading the found
+docs (`uwuwu_docs_read`), not by trusting a snippet. In Code Mode, read only the `^## ` and `^### `
+headings. If a heading contains the planned title (ignore case and punctuation), read those sections
+alone. Otherwise read the last 8000 characters of the last section and mark the cut. Return these
+slices, not the whole doc. Read the whole article only to create a new article.
+Write a new article per mechanism; keep observations as dated sections.
+Write each observation date with its zone: UTC for dumps, logs and `opencode.db`;
+JST only with the `JST` mark. A close article exists —
+extend it (a live read + `uwuwu_docs_write` pointwise — rich docs append only); none — create one
+in a suitable Experience subfolder (see the subfolder composition via
+`uwuwu_docs_ls`; do not create a new topic folder
+unless needed). Trivia and noise — do not record.
 
 **Facts**: a dated observation («наблюдал X <дата>»), not an eternal verdict — dates age the record.
 Decision attribution — a quote (date + wording), not a bare ADR/PR number: a number is not proof.
