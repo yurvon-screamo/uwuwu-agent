@@ -100,7 +100,6 @@ impl TickUseCase {
             self.state.as_ref(),
             board,
             task.number(),
-            Slot::Dev,
             session,
             admitted,
         )
@@ -177,7 +176,6 @@ impl TickUseCase {
             self.state.as_ref(),
             board,
             task.number(),
-            Slot::Dev,
             session,
             admitted,
         )

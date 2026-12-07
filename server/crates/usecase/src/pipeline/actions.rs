@@ -480,24 +480,11 @@ impl TickUseCase {
             }
         }
         let comments = self.board.latest_comments(task.number()).await?;
-        // Хвост непрочитанных: всё после последнего доставленного (seen).
-        // За один непрерывный ход агента копятся несколько комментов
-        // (вердикт ревьювера + ответ владельца) — доставка только
-        // последнего поглощала промежуточные навсегда (#1206 Common-1).
-        let tail: Vec<CommentRef> = match self
+        // Единое правило хвоста (#1993): курсор принадлежит паре слот+сессия.
+        let seen = self
             .state
-            .last_comment_id_for(&board.board, task.number(), slot, session)
-            .as_deref()
-        {
-            Some(seen_id) => match comments.iter().position(|c| c.id == seen_id) {
-                Some(i) => comments.into_iter().skip(i + 1).collect(),
-                // seen вымылся из журнала — доставляем последний
-                None => comments.into_iter().next_back().into_iter().collect(),
-            },
-            // seen ещё нет — доставляем последний (журнал целиком не
-            // спамим: у старых задач он длинный)
-            None => comments.into_iter().next_back().into_iter().collect(),
-        };
+            .last_comment_id_for(&board.board, task.number(), slot, session);
+        let tail = tail_after_seen(comments, seen.as_deref());
         let Some(last) = tail.last().cloned() else {
             // Журнал пуст при открытом маркере тестера (#1607): будить
             // нечем — вход доставляет re-entry wake; иначе тихий пропуск.

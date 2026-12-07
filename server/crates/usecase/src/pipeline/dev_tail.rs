@@ -21,11 +21,10 @@ pub(super) async fn raw_tail(
     state: &dyn TickStateStore,
     plan: &BoardPlan,
     number: u64,
-    slot: Slot,
     session: &str,
 ) -> UsecaseResult<Tail> {
     let comments = board.latest_comments(number).await?;
-    let seen = state.last_comment_id_for(&plan.board, number, slot, session);
+    let seen = state.last_comment_id_for(&plan.board, number, Slot::Dev, session);
     let tail = tail_after_seen(comments, seen.as_deref());
     let last_id = tail.last().map(|c| c.id.clone());
     Ok(Tail {
@@ -45,11 +44,10 @@ pub(super) async fn tail_or_hold(
     state: &dyn TickStateStore,
     plan: &BoardPlan,
     number: u64,
-    slot: Slot,
     session: &str,
     admitted: bool,
 ) -> UsecaseResult<Option<Tail>> {
-    match raw_tail(board_repo, state, plan, number, slot, session).await {
+    match raw_tail(board_repo, state, plan, number, session).await {
         Ok(tail) => Ok(Some(tail)),
         Err(e) => {
             tracing::warn!(
@@ -71,12 +69,10 @@ pub(super) async fn give_up(
     state: &dyn TickStateStore,
     plan: &BoardPlan,
     number: u64,
-    slot: Slot,
     session: &str,
     admitted: bool,
 ) -> UsecaseResult<Option<WakeAct>> {
-    let Some(tail) = tail_or_hold(board_repo, state, plan, number, slot, session, admitted).await?
-    else {
+    let Some(tail) = tail_or_hold(board_repo, state, plan, number, session, admitted).await? else {
         return Ok(Some(WakeAct::None));
     };
     let body = if admitted && !tail.text.is_empty() {

@@ -9,7 +9,7 @@ use super::dev_steps::Admission;
 use super::dev_tail::{give_up, DELIVERY_LIMIT};
 use super::tick::{BoardPlan, CupGate, TickUseCase};
 use crate::error::UsecaseResult;
-use uwuwu_domain::{Slot, Task};
+use uwuwu_domain::Task;
 
 impl TickUseCase {
     /// Доставка границы перед обычным разбором комментов. `Some` — ход
@@ -40,7 +40,6 @@ impl TickUseCase {
                 self.state.as_ref(),
                 board,
                 task.number(),
-                Slot::Dev,
                 session,
                 admitted,
             )

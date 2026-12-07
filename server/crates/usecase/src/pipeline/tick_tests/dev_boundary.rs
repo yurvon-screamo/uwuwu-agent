@@ -1235,6 +1235,64 @@ async fn boundary_prompt_advances_seen_cursor() {
 }
 
 #[tokio::test]
+async fn boundary_prompt_carries_whole_tail_after_dev_seen() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((103, Status::ReviewPlan));
+    state.set_last_comment_id_for("B", 103, Slot::Dev, "ses_tail_all", "old");
+    let comments = vec![
+        CommentRef {
+            id: "old".into(),
+            created_ms: 1000,
+            body: "старое".into(),
+        },
+        CommentRef {
+            id: "first".into(),
+            created_ms: 2000,
+            body: "первый коммент после seen".into(),
+        },
+        CommentRef {
+            id: "second".into(),
+            created_ms: 3000,
+            body: "второй коммент после seen".into(),
+        },
+    ];
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(103, "ses_tail_all")],
+        comments,
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1);
+    assert!(
+        prompts[0].contains("первый коммент после seen")
+            && prompts[0].contains("второй коммент после seen"),
+        "промпт несёт весь хвост после seen: {prompts:?}"
+    );
+    assert!(
+        !prompts[0].contains("старое"),
+        "уже доставленный коммент не повторяется"
+    );
+    assert_eq!(
+        state
+            .last_comment_id_for("B", 103, Slot::Dev, "ses_tail_all")
+            .as_deref(),
+        Some("second"),
+        "курсор пары Dev+сессия сдвинут на последний коммент хвоста"
+    );
+}
+
+#[tokio::test]
 async fn second_tick_does_not_recompact_same_transition() {
     let state = Arc::new(MemState(Mutex::default()));
     state
