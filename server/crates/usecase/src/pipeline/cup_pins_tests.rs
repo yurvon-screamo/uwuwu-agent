@@ -58,6 +58,7 @@ fn dreamer(cup: usize) -> DreamerUseCase {
         models: Arc::new(SpawnModels::canonical()),
         checkout: "/tmp/checkout".into(),
         cup,
+        peak: PeakWindow::default(),
     }
 }
 

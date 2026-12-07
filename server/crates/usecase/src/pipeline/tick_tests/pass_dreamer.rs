@@ -42,6 +42,7 @@ async fn dreamer_held_when_cup_full() {
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         checkout: "/tmp/checkout".into(),
         cup: 1,
+        peak: PeakWindow::default(),
     };
     let spawned = u.tick().await.unwrap();
     assert_eq!(spawned, 0, "дример-спавн при полном капе отложен");

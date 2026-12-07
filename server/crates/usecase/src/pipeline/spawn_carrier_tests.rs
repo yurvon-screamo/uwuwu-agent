@@ -25,7 +25,7 @@ use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
-use uwuwu_domain::{Agent, Slot, Status, Task};
+use uwuwu_domain::{Agent, PeakWindow, Slot, Status, Task};
 
 fn board() -> BoardPlan {
     BoardPlan {
@@ -205,6 +205,7 @@ fn dreamer_usecase(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>)
         models: Arc::new(SpawnModels::canonical()),
         checkout: "/tmp/checkout".into(),
         cup: 7,
+        peak: PeakWindow::default(),
     }
 }
 
