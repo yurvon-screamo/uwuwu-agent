@@ -185,15 +185,18 @@ pub fn tool_descriptors() -> Value {
     json!([
         tool(
             "task_list",
-            "JSON array of rows: number, status, priority, type, \
+            "Returns a JSON array: rows with number, status, priority, type, \
              title; empty cells are null; filter/aggregate in script — \
              the full list may exceed the model-facing output window",
             object(json!({ "project": string("project name; default uwuwu") }))
         ),
         tool(
             "task_get",
-            "Full task card: fm fields (incl. body_bytes), issue body, \
-             latest comments (shown/total declared). A number addresses an \
+            "Returns a string: markdown task card — title line, fm fields \
+             (incl. body_bytes), issue body, latest comments (shown/total \
+             declared). It is not an object: do not use Object.keys or \
+             JSON.stringify on the card; cut the body after the body_bytes \
+             line and before the comments marker. A number addresses an \
              issue only in the hub repo: a board row from another repo with \
              the same number makes the call REFUSED as ambiguous, with or \
              without an explicit project",
@@ -202,32 +205,46 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "docs_ls",
-            "List wiki .md docs under prefix (slugs without docs/ and .md); on file/dir collision the row reads «X (ambiguous: file … + folder …)» — slug for docs_read up to « (ambiguous»",
+            "Returns a string: newline-joined slugs. List wiki .md docs under \
+             prefix (slugs without docs/ and .md); on file/dir collision the row \
+             reads «X (ambiguous: file … + folder …)» — slug for docs_read up to \
+             « (ambiguous»",
             object(json!({ "path": string("prefix: project/folder; empty — whole wiki") }))
         ),
         tool(
             "docs_read",
-            "Doc markdown by slug (without docs/ and .md)",
+            "Returns a string: doc markdown by slug (without docs/ and .md)",
             object(json!({ "slug": string("slug: Projects/uwuwu/README, Experience/...") }))
         ),
         tool(
             "person_show",
-            "Owner persona (language/style/grains) — agents read it at the start of work",
+            "Returns a string: owner persona markdown (language/style/grains) — \
+             agents read it at the start of work",
             object(json!({}))
         ),
         tool(
             "goal_list",
-            "Project long-term goal registry: open hub-repo milestones (the title prefixed with [project]) — read before working on a task; work against an open goal is flagged to the owner",
+            "Returns a string: markdown list of open hub-repo milestones \
+             (the title prefixed with [project]). Project long-term goal registry: \
+             read before working on a task; work against an open goal is flagged to \
+             the owner",
             object(json!({ "project": string("project name; default uwuwu") }))
         ),
         tool(
             "projects",
-            "Pipeline projects (boards in the server config)",
+            "Returns a string: newline-joined names of pipeline projects \
+             (boards in the server config)",
             object(json!({}))
         ),
         tool(
             "task_create",
-            "Create a task on the project board (Analys by default; draft — a Draft row outside the pipeline until the owner promotes it; title unique; direct — straight to In Progress; an owner order «here and now»/«сделай сейчас» is a direct task — set direct, unsure → ask before create: a direct order born without the flag silently runs the full pipeline)",
+            "Returns a string: receipt «task #N created …». The number is \
+             inside the text: extract N after # and verify the row with task_get. \
+             Create a task on the project board (Analys by default; draft — a Draft \
+             row outside the pipeline until the owner promotes it; title unique; \
+             direct — straight to In Progress; an owner order «here and now»/«сделай \
+             сейчас» is a direct task — set direct, unsure → ask before create: a \
+             direct order born without the flag silently runs the full pipeline)",
             object(json!({
                 "title": string("title (unique on the board)"),
                 "project": string("project; default uwuwu"),
@@ -243,7 +260,9 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_edit",
-            "Edit task cells: status/branch/PR/priority/title/type/complexity",
+            "Returns a string: receipt of the changed cells; not an object — \
+             verify the row with task_get. Edit task cells: \
+             status/branch/PR/priority/title/type/complexity",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -261,7 +280,8 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_claim",
-            "Claim your session into the dev slot (the factory will not spawn a duplicate)",
+            "Returns a string: receipt naming the claimed dev slot. Claim your \
+             session into the dev slot (the factory will not spawn a duplicate)",
             object(json!({
                 "number": integer("task number"),
                 "session": string("your session id (ses_…)")
@@ -269,7 +289,9 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_comment",
-            "Comment on a task (question/report to the owner; wakes agents). Short text — \
+            "Returns a string: receipt with the task number and byte count; \
+             not the posted comment object. Comment on a task \
+             (question/report to the owner; wakes agents). Short text — \
              inline via text. Large text (a report of tens of KB) — via text_blob: upload the \
              file to the blob channel with blob_put (omit data_base64 for the presigned PUT, \
              then send the bytes from the shell with curl -X PUT -H 'Content-Type: <receipt \
@@ -289,7 +311,8 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_close",
-            "Close the task (Done; reason not_planned for rejections)",
+            "Returns a string: receipt with the task number. Close the task \
+             (Done; reason not_planned for rejections)",
             object(json!({
                 "number": integer("task number"),
                 "not_planned": json!({"type":"boolean","description":"true — rejected/duplicate, false — done"})
@@ -297,7 +320,9 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_clean",
-            "Batch board-row cleanup with a guard (#1158): dry-run with verdicts \
+            "Returns a string: verdict report for a dry run, deletion report \
+             for confirm=true; not a structured result. Batch board-row cleanup \
+             with a guard (#1158): dry-run with verdicts \
              (Live/Dead/DraftSkeleton/NoRow/Divergent) — default, zero mutations; \
              confirm=true executes. Non-Draft rows (Live/Dead) require the owner's ack \
              — without it the whole batch is rejected; a write-ahead journal \
@@ -324,7 +349,8 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_undo",
-            "Undo row deletion from the undo journal (idempotent): recreate item + \
+            "Returns a string: receipt with the restored row; not an object. \
+             Undo row deletion from the undo journal (idempotent): recreate item + \
              restore status; without journal — the project's latest one",
             object(json!({
                 "project": string("project; default uwuwu"),
@@ -333,7 +359,9 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "board_status_rename",
-            "Rename a board Status option by option id (#1447): fresh pre-image \
+            "Returns a string: receipt with the rename verdict and the journal \
+             path; not an object. Rename a board Status option by option id \
+             (#1447): fresh pre-image \
              (option set + row distribution) is written to the write-ahead journal, \
              then the carrier receives the verbatim pre-image set with one name \
              changed, then fresh post-verify; any divergence is a loud refusal with \
@@ -348,7 +376,11 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "docs_append",
-            "Append a line to the end of an EXISTING wiki doc (experience articles, doc appendices; ff-only commit). Never creates a file: a missing doc is refused append-nonexistent with suffix candidates and the hint to create via docs_write",
+            "Returns a string: receipt with the slug and the resulting line \
+             count; not the doc. Append a line to the end of an EXISTING wiki doc \
+             (experience articles, doc appendices; ff-only commit). Never creates a \
+             file: a missing doc is refused append-nonexistent with suffix candidates \
+             and the hint to create via docs_write",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "line": string("the whole line (markdown)"),
@@ -357,7 +389,16 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "docs_write",
-            "Write doc by slug (full replace); fm header survives: carried over with fresh lastmod, canonical one created when absent, fm in the payload kept verbatim. Slug is sanitized like docs_read. New docs are refused (nothing written) when outside the wiki root (root-prefix: Experience, Projects, bot, cron, person), under a live file that is not a folder (parent-collision), or colliding with a live doc by path suffix (suffix-collision) — each refusal names the branch and candidates. When the tree read fails, collision checks are skipped; the receipt names the degradation and the server logs a warning",
+            "Returns a string: receipt with the fm verdict and any degradation \
+             note; not the doc. Write doc by slug (full replace); fm header survives: \
+             carried over with fresh lastmod, canonical one created when absent, fm in \
+             the payload kept verbatim. Slug is sanitized like docs_read. New docs are \
+             refused (nothing written) when outside the wiki root (root-prefix: \
+             Experience, Projects, bot, cron, person), under a live file that is not a \
+             folder (parent-collision), or colliding with a live doc by path suffix \
+             (suffix-collision) — each refusal names the branch and candidates. When \
+             the tree read fails, collision checks are skipped; the receipt names the \
+             degradation and the server logs a warning",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "content": string("full markdown"),
@@ -366,7 +407,14 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "docs_delete",
-            "Delete a wiki doc by full slug. A verbatim backup is stored in the private blob bucket BEFORE the ff-only delete; the receipt names the branch (deleted, absent, refused), the backup key and the post-check. Refuses slugs outside the wiki roots; a longer suffix twin is reported as information, not a refusal. When the tree read fails, the delete is refused before mutation: the error names the degradation; the snapshot is checked against the commit tree",
+            "Returns a string: receipt with the branch, backup key and post-check; \
+             not the doc. Delete a wiki doc by full slug. A verbatim backup is stored \
+             in the private blob bucket BEFORE the ff-only delete; the receipt names the \
+             branch (deleted, absent, refused), the backup key and the post-check. \
+             Refuses slugs outside the wiki roots; a longer suffix twin is reported as \
+             information, not a refusal. When the tree read fails, the delete is refused \
+             before mutation: the error names the degradation; the snapshot is checked \
+             against the commit tree",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "message": string("commit message; default delete")
@@ -374,14 +422,18 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "cron_list",
-            "Cron inventory (masters /cron/<name>/README.md: schedule + machine accounting — last fire, fail counter)",
+            "Returns a string: text inventory lines. Cron inventory (masters \
+             /cron/<name>/README.md: schedule + machine accounting — last fire, \
+             fail counter)",
             object(json!({
                 "project": string("filter by project (master fm project); without it — all crons")
             }))
         ),
         tool(
             "search",
-            "Hybrid wiki search: full-text + semantic (if the index is alive)",
+            "Returns a string: sections [fulltext] and [semantic] joined by \
+             newlines, not {items}. Hybrid wiki search: full-text + semantic (if \
+             the index is alive)",
             object(json!({
                 "query": string("search query (AND tokens + vector)"),
                 "top": json!({"type":"integer","description":"hits per section; default 5"})
@@ -389,14 +441,18 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "session_export",
-            "Export an opencode session (content for the dreamer/audit)",
+            "Returns a string: the export text; the executor already unwrapped \
+             the {data} envelope — do not look for a .data field. Export an opencode \
+             session (content for the dreamer/audit)",
             object(json!({
                 "session": string("session id (ses_…)")
             }))
         ),
         tool(
             "task_body",
-            "Full replacement of the task body (fm is not written into the body — fields are \
+            "Returns a string: receipt with body_hash and byte count; not the \
+             new body — verify with task_get. Full replacement of the task body \
+             (fm is not written into the body — fields are \
              native; a copied task_get header and comments tail are stripped on write; edit \
              large bodies sectionally via task_body_section). Write, not read: without body \
              or body_blob — loud refusal; explicit empty string clears the body. For a large \
@@ -419,7 +475,9 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_body_section",
-            "Sectional edit of the task body: a section delta instead of the full body \
+            "Returns a string: section receipt with body_hash and byte count; \
+             not the new section — verify with task_get. Sectional edit of the task \
+             body: a section delta instead of the full body \
              (large bodies — this path only); freshness — base_hash; radical shrink (a third \
              of the carrier or a big section cut) refuses — deliberate shrink repeats with \
              confirm: true",
@@ -440,7 +498,9 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "blob_put",
-            "Attach a file to a task/doc in the private bucket (Tigris). Give \
+            "Returns a string: receipt with key, URL, content-type and size; \
+             not an object. Attach a file to a task/doc in the private bucket \
+             (Tigris). Give \
              data_base64 for a small file. Omit data_base64 for a presigned PUT \
              URL: upload the bytes with curl from the shell, then use the key \
              and the GET URL from the same receipt",
@@ -457,7 +517,8 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "blob_get",
-            "Fresh presigned URL for a blob by key — re-signs an expired one; \
+            "Returns a string: receipt with a fresh URL for the key; not an \
+             object. Fresh presigned URL for a blob by key — re-signs an expired one; \
              object existence is not checked. Keys: the blob_put canon \
              (blobs/…) or a legacy assets/… key — attachments migrated from the \
              hub repo into the bucket (#1365)",
