@@ -256,10 +256,31 @@ pub async fn spawn_stand(dir: &Path, opts: StandOptions<'_>) -> Stand {
     }
 
     let mock_log = std::fs::File::create(dir.join("mock.log")).expect("mock log");
-    let mock = Command::new(bin_exe("mock_opencode"))
+    let mut mock_cmd = Command::new(bin_exe("mock_opencode"));
+    mock_cmd
         .env("MOCK_MODE", "plain")
         .env("MOCK_PORT", mock_port.to_string())
-        .env("MOCK_STEP_MS", "500")
+        .env("MOCK_STEP_MS", "500");
+    // Opt-in MCP-канал мока (вопросы #2007): тест задаёт MOCK_MCP_URL с
+    // плейсхолдером {port} (порт сервера стенда известен только здесь).
+    // Без переменной мок, как и раньше, в сервер не ходит — сцены, где
+    // работа мока должна быть инертной, не меняются.
+    if let Ok(mode) = std::env::var("MOCK_MODE") {
+        mock_cmd.env("MOCK_MODE", mode);
+    }
+    if let Ok(url) = std::env::var("MOCK_MCP_URL") {
+        mock_cmd.env(
+            "MOCK_MCP_URL",
+            url.replace("{port}", &server_port.to_string()),
+        );
+    }
+    if let Ok(token) = std::env::var("MOCK_MCP_TOKEN") {
+        mock_cmd.env("MOCK_MCP_TOKEN", token);
+    }
+    if let Ok(project) = std::env::var("MOCK_MCP_PROJECT") {
+        mock_cmd.env("MOCK_MCP_PROJECT", project);
+    }
+    let mock = mock_cmd
         .stdout(Stdio::from(mock_log.try_clone().expect("mock log clone")))
         .stderr(Stdio::from(mock_log))
         .spawn()
