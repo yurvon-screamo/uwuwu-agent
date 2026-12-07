@@ -4587,3 +4587,119 @@ fn descriptors_advertise_blob_text_channels() {
         "обе формы тела в схеме: {props:?}"
     );
 }
+
+/// uwuwu#2010 (tester): главный путь каталога — форма возврата доходит
+/// до агента в ответе MCP tools/list, а не только во внутреннем дескрипторе.
+/// Повторяет живую пробу тестера: POST /mcp → result.tools → description.
+#[tokio::test]
+async fn mcp_tools_list_declares_return_form_of_every_tool() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    // Arrange
+    let (tools, _memory) = hub();
+    let state = Arc::new(super::McpState {
+        bearer: Arc::new("t-bearer".into()),
+        tools,
+        oauth: None,
+    });
+    let app = super::mcp_router(state);
+
+    // Act — тот же вызов, что делает агент при запросе каталога.
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("authorization", "Bearer t-bearer")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+
+    // Assert
+    let catalog = json["result"]["tools"]
+        .as_array()
+        .expect("tools/list отдаёт массив дескрипторов");
+    assert!(!catalog.is_empty(), "каталог tools/list пуст");
+    let mut array_forms = 0;
+    for tool in catalog {
+        let name = tool["name"].as_str().unwrap_or_default();
+        let description = tool["description"].as_str().unwrap_or_default();
+        if name == "task_list" {
+            assert!(
+                description.starts_with("Returns a JSON array:"),
+                "task_list: форма не объявлена: {description}"
+            );
+            array_forms += 1;
+        } else {
+            assert!(
+                description.starts_with("Returns a string:"),
+                "{name}: форма не объявлена: {description}"
+            );
+        }
+    }
+    assert_eq!(
+        array_forms, 1,
+        "только task_list вправе объявлять JSON-массив"
+    );
+}
+
+/// uwuwu#2010 (tester): объявленная форма не расходится с ответом tools/call —
+/// риск хендлера, сменённого без правки описания, ловится тестом, а не ревью.
+#[tokio::test]
+async fn declared_return_form_matches_tool_call_reality() {
+    let (tools, _memory) = hub();
+
+    // task_list: объявлен массив — и текст разбирается в массив.
+    let catalog = tools.descriptors();
+    let list_desc = catalog
+        .as_array()
+        .expect("каталог — массив")
+        .iter()
+        .find(|t| t["name"] == "task_list")
+        .expect("task_list в каталоге")["description"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        list_desc.starts_with("Returns a JSON array:"),
+        "task_list: {list_desc}"
+    );
+    let list_text = call(&tools, "task_list", json!({}))
+        .await
+        .expect("task_list отвечает");
+    let parsed: Value = serde_json::from_str(&list_text).expect("task_list: не JSON-текст");
+    assert!(
+        parsed.is_array(),
+        "task_list объявил массив, а отдал: {list_text}"
+    );
+
+    // task_get: объявлена строка — карточка markdown, не объект с полями.
+    let (number, _) = create_task(&tools, "t: form match", "## Постановка\n\nТело.\n").await;
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("task_get отвечает");
+    assert!(
+        card.starts_with('#'),
+        "карточка — markdown-строка, не объект: {card}"
+    );
+
+    // task_create: подсказка обещает номер после # — квитанция его несёт.
+    let receipt = call(&tools, "task_create", json!({ "title": "t: form match 2" }))
+        .await
+        .expect("task_create отвечает");
+    assert!(
+        receipt_number(&receipt) > 0,
+        "квитанция без номера: {receipt}"
+    );
+}
