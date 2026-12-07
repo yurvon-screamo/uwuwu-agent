@@ -34,17 +34,20 @@ fn assert_clauses(doc: &str, agent: &str, clauses: &[&str]) {
 /// uwuwu#2013: файл пина живёт, только пока родитель его подключил. Снятая
 /// строка `mod` оставляет файл тестов на диске, но тест не исполняется:
 /// семейство зелёное, а гарантия клаузы мертва. Гард сканирует каталог
-/// носителей и требует `mod <stem>;` для каждого файла.
+/// носителей и требует объявление `mod <stem>;` отдельной строкой —
+/// закомментированная строка и выключенный `#[cfg(any())] mod` не
+/// засчитываются. Остаток, который гард не разбирает: `mod` внутри
+/// многострочного блочного комментария.
 #[test]
 fn every_carrier_module_file_is_declared_in_parent() {
-    let root =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/pipeline/prompt_carrier_tests");
-    let parent = root.with_extension("rs");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/pipeline");
+    let root = dir.join("prompt_carrier_tests");
+    let parent = dir.join("prompt_carrier_tests.rs");
     let parent_src = std::fs::read_to_string(&parent)
         .unwrap_or_else(|e| panic!("{} unreadable: {e}", parent.display()));
     let mut files: Vec<String> = std::fs::read_dir(&root)
         .unwrap_or_else(|e| panic!("{} unreadable: {e}", root.display()))
-        .flatten()
+        .map(|entry| entry.expect("carrier dir entry unreadable"))
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|name| name.ends_with(".rs"))
         .collect();
@@ -54,11 +57,16 @@ fn every_carrier_module_file_is_declared_in_parent() {
         "каталог носителей пуст: {}",
         root.display()
     );
+    let declared: Vec<&str> = parent_src.lines().map(str::trim).collect();
     for name in files {
         let stem = name.trim_end_matches(".rs");
+        let decl = format!("mod {stem};");
+        let found = declared
+            .iter()
+            .any(|line| line.strip_prefix("pub ").unwrap_or(line).starts_with(&decl));
         assert!(
-            parent_src.contains(&format!("mod {stem};")),
-            "{name}: файл не подключён строкой `mod {stem};` — его тесты не исполняются"
+            found,
+            "{name}: файл не подключён объявлением `{decl}` отдельной строкой — его тесты не исполняются"
         );
     }
 }
