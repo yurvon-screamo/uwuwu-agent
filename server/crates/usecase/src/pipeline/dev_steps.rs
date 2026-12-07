@@ -109,7 +109,7 @@ impl TickUseCase {
         };
         let prompt = format!(
             "{}\n\nImplementation phase. The plan is in the task body.\n{}",
-            spawn_prompt(board, task, Slot::Dev),
+            spawn_prompt(board, task, Slot::Dev, session),
             tail.text
         );
         if let Err(e) = self

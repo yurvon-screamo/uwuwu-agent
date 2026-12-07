@@ -69,7 +69,7 @@ fn spawn_every_slot_carries_its_own_marker_and_existing_def_pointer() {
     // Act + Assert — по каждому слоту отдельно, чтобы падение указало на слот.
     for (i, slot) in all_slots().into_iter().enumerate() {
         let task = Task::new(100 + i as u64, "t".into(), Status::Design);
-        let prompt = spawn_prompt(&board, &task, slot);
+        let prompt = spawn_prompt(&board, &task, slot, "ses_pin");
         let marker = STAGE_PROMPTS
             .iter()
             .find(|(s, _)| *s == slot)
@@ -113,7 +113,7 @@ fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
     let board = board();
     for (i, slot) in all_slots().into_iter().enumerate() {
         let task = Task::new(200 + i as u64, "t".into(), Status::Design);
-        let prompt = spawn_prompt(&board, &task, slot);
+        let prompt = spawn_prompt(&board, &task, slot, "ses_pin");
 
         for clause in [
             "SLEEPS after the reply",
