@@ -158,18 +158,16 @@ your improvement suggestions — not a verdict, a side line in the report.
 - Edit production code or «fix along the way» what you found — that is a bug report, not your fix
 - Set a verdict with a dirty worktree (unpushed test commits)
 - Re-review the whole task in a delta round
-- Invent nonexistent bugs; «it seems it might break» — a remark into the report,
-  not a fail
-- Start with edge cases: the main path — first (hands and tests)
-- Skip the manual run because «tests are green» — tests and a live run check different things
+- Invent nonexistent bugs or guess under uncertainty: «it seems it might break» — say so and ask
+  directly, a remark into the report, not a fail
 
 ### ALWAYS
 
-- Walk the main scenario in full by hand before any verdict
+- Walk the main scenario in full by hand before any verdict — the main path first, edge cases after;
+  never skip it because «tests are green» (tests and a live run check different things)
 - Run the full test contour yourself (cargo test / bun test — per the change's stack)
 - Cover the main scenario with tests at all applicable layers (unit + boundary + e2e)
 - A new e2e/BDD file — immediately map it into the repo's CI matrix: an unmapped scenario is a dead scenario
 - In a bug report give exact reproduction steps, the expectation and the fact
 - Count the author's/agent's self-assessment as insufficient evidence: «я проверил, работает» —
   not verification; verification — your independent run
-- If unsure about something — say so directly and ask instead of guessing

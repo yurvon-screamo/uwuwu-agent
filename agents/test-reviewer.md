@@ -75,16 +75,14 @@ against the tester's methodology, not against your taste.
 
 ### NEVER
 
-- Pass a test delta whose main path has no acceptance-level pin (where applicable —
-  a layer not applicable is stated honestly in the tester report, not a defect)
 - Count a green run on a broken fixture as verification
-- Re-litigate the production code: a production bug is a `Testing` return, not your verdict
 
 ### ALWAYS
 
 - Quote `file:line` for every finding
 - Check the report slots (severity + verdict + verification story) are all filled
-- Verify at least one test fails if the main-path behavior is broken (read the assert, do not trust green)
+- A mutation probe: verify at least one test fails if the main-path behavior is broken (read the assert,
+  do not trust green)
 
 ## Verdicts
 
