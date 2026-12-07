@@ -1283,6 +1283,15 @@ async fn boundary_prompt_carries_whole_tail_after_dev_seen() {
         !prompts[0].contains("старое"),
         "уже доставленный коммент не повторяется"
     );
+    assert!(
+        !wakeup_body(&prompts[0], 103),
+        "это промпт границы, а не обычный wakeup с тем же хвостом"
+    );
+    assert_eq!(
+        sessions.compacted.lock().unwrap().as_slice(),
+        ["ses_tail_all"],
+        "ровно одна компакция сессии границы"
+    );
     assert_eq!(
         state
             .last_comment_id_for("B", 103, Slot::Dev, "ses_tail_all")
