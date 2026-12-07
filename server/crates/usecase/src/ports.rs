@@ -762,6 +762,12 @@ pub trait TickStateStore: Send + Sync {
     fn round_reentry_pending(&self, board: &str, number: u64) -> bool;
     fn set_round_reentry_pending(&self, board: &str, number: u64);
     fn clear_round_reentry_pending(&self, board: &str, number: u64);
+    /// Компакция дева на границе Plan review → In Progress: presence записи
+    /// = открытая доставка; (attempts, admitted) — отказы шагов и факт
+    /// адмиссии до промпта. В отличие от общего маркера, снимается на любом
+    /// другом статусном переходе и не переживает чужую стадию.
+    fn dev_boundary(&self, board: &str, number: u64) -> Option<(u32, bool)>;
+    fn set_dev_boundary(&self, board: &str, number: u64, value: Option<(u32, bool)>);
     /// Аналитика (#1135, замена триажа): кулдауны волн/ревью и цикл-гвард.
     fn last_analys_ms(&self, board: &str, number: u64) -> Option<u64>;
     fn mark_analys_spawn(&self, board: &str, number: u64, at_ms: u64);

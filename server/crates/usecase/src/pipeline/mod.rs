@@ -13,6 +13,10 @@ mod cup_pins_tests;
 pub(crate) mod degraded_list_support;
 #[cfg(test)]
 mod degraded_list_tests;
+mod dev_boundary;
+mod dev_gate;
+mod dev_steps;
+mod dev_tail;
 pub mod dreamer;
 pub mod env_gc;
 #[cfg(test)]
@@ -23,6 +27,7 @@ pub mod incident;
 mod prompt_carrier_tests;
 #[cfg(test)]
 mod spawn_carrier_tests;
+mod stage_transition;
 mod stall_action;
 mod stall_gates;
 mod stall_pass;

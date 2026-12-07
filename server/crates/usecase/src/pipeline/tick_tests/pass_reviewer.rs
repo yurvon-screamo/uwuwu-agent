@@ -214,6 +214,7 @@ async fn reviewer_compact_fires_on_idle_master() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let u = AnalystReviewUseCase {
@@ -335,6 +336,7 @@ async fn reviewer_compact_skips_dead_binding() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let policy = crate::bots::CompactPolicy {
@@ -389,6 +391,7 @@ async fn reviewer_compact_skips_unknown_binding() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let policy = crate::bots::CompactPolicy {
@@ -447,6 +450,7 @@ async fn reviewer_compact_held_when_cup_full() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let policy = crate::bots::CompactPolicy {
@@ -493,6 +497,7 @@ async fn reviewer_prunes_orphan_project_binding() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let u = AnalystReviewUseCase {

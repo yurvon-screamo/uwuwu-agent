@@ -25,6 +25,7 @@ mod class_pair;
 mod compaction;
 mod cup;
 mod degraded;
+mod dev_boundary;
 mod fixtures;
 mod harness;
 mod kit;

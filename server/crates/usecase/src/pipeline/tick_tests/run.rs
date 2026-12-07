@@ -345,6 +345,7 @@ async fn enrichment_failure_skips_row() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions::new());
@@ -400,6 +401,7 @@ async fn executor_failure_lands_in_outcome_by_name() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions {
@@ -450,6 +452,7 @@ async fn named_executor_failure_is_isolated_from_healthy_peer() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
             comment_fails: AtomicBool::new(false),
         }),
         sessions: Arc::new(SessionRouter::new(

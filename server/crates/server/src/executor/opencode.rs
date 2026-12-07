@@ -1865,6 +1865,23 @@ mod tests {
         assert_eq!(hits.lock().expect("hits").len(), 1);
     }
 
+    #[tokio::test]
+    async fn compact_404_is_session_class_not_loss() {
+        // #1993: компакция — адмиссия, не session-scoped доставка. 404
+        // обязан идти в UsecaseError::Session (счётчик отказов границы),
+        // а не в SessionNotFound (маршрутизация потери сессии).
+        let (base, hits) = stub_multi(vec![("HTTP/1.1 404 Not Found", "{}".into())]);
+        let err = client(&base)
+            .compact_session("ses1")
+            .await
+            .expect_err("404 — отказ компакции");
+        assert!(
+            matches!(err, UsecaseError::Session(_)),
+            "404 компакции — класс Session, не loss: {err}"
+        );
+        assert_eq!(hits.lock().expect("hits").len(), 1);
+    }
+
     // ——— #1857: проба маркера незавершённой компакции ———
 
     #[tokio::test]

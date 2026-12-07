@@ -586,6 +586,10 @@ impl TickStateStore for StubState {
     }
     fn set_round_reentry_pending(&self, _: &str, _: u64) {}
     fn clear_round_reentry_pending(&self, _: &str, _: u64) {}
+    fn dev_boundary(&self, _: &str, _: u64) -> Option<(u32, bool)> {
+        None
+    }
+    fn set_dev_boundary(&self, _: &str, _: u64, _: Option<(u32, bool)>) {}
     fn last_analys_ms(&self, _: &str, _: u64) -> Option<u64> {
         None
     }

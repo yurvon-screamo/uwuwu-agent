@@ -1,6 +1,7 @@
 //! Будильники и доставка: коммент-хвосты, verdict-окна, self-эхо.
 
 use super::*;
+use std::sync::atomic::AtomicU64;
 
 /// Пин lifecycle-роутинга (#1248): будильник живой stage-сессии routed-проекта
 /// ходит в гейтвей проекта; дефолтный prompt не получил.
@@ -511,9 +512,11 @@ async fn wakeup_held_when_cup_full() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(1000), // коммент свежее активности сессии → fresh
         ..Default::default()
     });
@@ -592,9 +595,11 @@ async fn wakeup_delivery_occupies_cup_slot() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(1000),
         ..Default::default()
     });
@@ -669,6 +674,7 @@ async fn undelivered_comment_is_not_marked_seen() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
             comment_fails: AtomicBool::new(false),
             comments: vec![CommentRef {
                 id: "verdict".into(),
@@ -677,10 +683,12 @@ async fn undelivered_comment_is_not_marked_seen() {
             }],
         });
         let sess = Arc::new(FakeSessions {
+            agent_pin_fails: AtomicBool::new(false),
             switched: Mutex::default(),
             prompts: Mutex::default(),
             spawned: Mutex::default(),
             activity_ms: Some(5000),
+            compacted_activity_ms: AtomicU64::new(0),
             dead_sessions: Mutex::default(),
             list_fails: false,
             idle_reply: false,
@@ -762,6 +770,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
         comments: vec![CommentRef {
             id: "verdict".into(),
@@ -770,10 +779,12 @@ async fn undelivered_comment_is_not_marked_seen() {
         }],
     });
     let sess2 = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         switched: Mutex::default(),
         prompts: Mutex::default(),
         spawned: Mutex::default(),
         activity_ms: Some(1000),
+        compacted_activity_ms: AtomicU64::new(0),
         dead_sessions: Mutex::default(),
         list_fails: false,
         idle_reply: false,
@@ -854,6 +865,7 @@ async fn multi_comment_tail_delivered_together() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
         comments: vec![
             CommentRef {
@@ -874,10 +886,12 @@ async fn multi_comment_tail_delivered_together() {
         ],
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         switched: Mutex::default(),
         prompts: Mutex::default(),
         spawned: Mutex::default(),
         activity_ms: Some(900),
+        compacted_activity_ms: AtomicU64::new(0),
         dead_sessions: Mutex::default(),
         list_fails: false,
         idle_reply: false,
@@ -965,6 +979,7 @@ async fn inflight_comment_delivered_after_agent_reply() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
         comments: vec![CommentRef {
             id: "verdict".into(),
@@ -976,6 +991,7 @@ async fn inflight_comment_delivered_after_agent_reply() {
     // агент ответил ПОСЛЕ коммента: activity 5000 > created 3000 — но ход
     // завершён (idle_reply: последнее сообщение — финальный ответ)
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(5000),
         idle_reply: true,
         prompt_fails: false,

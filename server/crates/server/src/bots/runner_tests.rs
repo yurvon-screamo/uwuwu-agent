@@ -604,6 +604,10 @@ impl TickStateStore for MemTickState {
     }
     fn set_round_reentry_pending(&self, _b: &str, _n: u64) {}
     fn clear_round_reentry_pending(&self, _b: &str, _n: u64) {}
+    fn dev_boundary(&self, _b: &str, _n: u64) -> Option<(u32, bool)> {
+        None
+    }
+    fn set_dev_boundary(&self, _b: &str, _n: u64, _: Option<(u32, bool)>) {}
     fn mark_spawn(&self, _b: &str, _n: u64, _s: Slot, _at: u64) {}
     fn last_analys_ms(&self, _b: &str, _n: u64) -> Option<u64> {
         None

@@ -199,9 +199,91 @@ DEV_SPAWNS=$(grep -oE '"event":"spawn.done","number":'$SEED_N',"slot":"Dev"' "$L
 DESIGN_SPAWNS=$(grep -oE '"event":"spawn.done","number":'$SEED_N',"slot":"Design"' "$LOG_SRV_LIVE" | wc -l || true)
 [ "$DEV_SPAWNS" -eq 1 ] || fail "семейство-непрерывность сломана (дев-спавнов: $DEV_SPAWNS, ожидается 1 — respawn после +die)"
 [ "$DESIGN_SPAWNS" -eq 1 ] || fail "design-спавнов: $DESIGN_SPAWNS (ожидается 1)"
-DELIVERED=$(grep -c '"event":"wakeup.delivered"' "$LOG_SRV_LIVE" || true)
+DELIVERED=$(grep -cE '"event":"(wakeup\.delivered|stage\.dev_boundary_prompt_delivered)"' "$LOG_SRV_LIVE" || true)
 [ "$DELIVERED" -ge 1 ] || fail "чужой вердикт не разбудил продолжающуюся сессию (delivered: $DELIVERED)"
-say "фаза 2 ок: ре-энтри + семейство-непрерывность (design: $DESIGN_SPAWNS, dev-respawn: $DEV_SPAWNS, wake: $DELIVERED), эскалаций нет"
+# #1993: на approve плана дев получает вердикт в том же вызове, что и
+# компакция — событие своей ветки, не wakeup.delivered; мок пишет
+# compaction-сообщение в хвост (геометрия саммари).
+BOUNDARY=$(grep -c '"event":"stage.dev_boundary_prompt_delivered"' "$LOG_SRV_LIVE" || true)
+[ "$BOUNDARY" -ge 1 ] || fail "доставка границы дева не зафиксирована (stage.dev_boundary_prompt_delivered: $BOUNDARY)"
+COMPACTS=$(grep -c '"event":"mock.session_compacted"' "$LOG_MOCK" || true)
+[ "$COMPACTS" -ge 1 ] || fail "компакция дева не дошла до исполнителя (mock.session_compacted: $COMPACTS)"
+# Ровно одна компакция сессии границы: стенд также компактит респавненную
+# сессию в фазе 16-geometry, поэтому считаем по id из события адмиссии.
+BOUND_SESSION=$(grep -o "\"event\":\"stage.dev_boundary_compact_admitted\",\"number\":$SEED_N,\"session\":\"[^\"]*\"" \
+  "$LOG_SRV_LIVE" | sed -E 's/.*"session":"([^"]*)".*/\1/' | head -1 || true)
+[ -n "$BOUND_SESSION" ] || fail "фаза 2: нет сессии адмиссии границы"
+BOUND_COMPACTS=$(grep -c "\"event\":\"mock.session_compacted\",\"id\":\"$BOUND_SESSION\"" "$LOG_MOCK" || true)
+[ "$BOUND_COMPACTS" -eq 1 ] || fail "фаза 2: компакций сессии границы $BOUND_COMPACTS, ожидается ровно одна"
+say "фаза 2 ок: ре-энтри + семейство-непрерывность (design: $DESIGN_SPAWNS, dev-respawn: $DEV_SPAWNS, wake: $DELIVERED, boundary: $BOUNDARY, compact: $COMPACTS), эскалаций нет"
+
+say "фаза 2b: граница дева при CUP=1 — одна компакция, без лишнего спавна (#1993)"
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+sleep 1
+rm -f "$STATE"
+CONFIG_BOUND="$RUN_DIR/config.boundary.toml"
+cat > "$CONFIG_BOUND" <<EOF
+mode = "live"
+poll_sec = 10
+port = $PORT_SRV
+
+[hub]
+repo = "yurvon-screamo/uwuwu-hub"
+driver = "memory"
+
+[executor]
+name = "local-mock"
+url = "http://127.0.0.1:$PORT_MOCK"
+
+[policy]
+cup = 1
+peak = { enabled = false, start_min = 0, end_min = 0 }
+
+[[project]]
+name = "uwuwu"
+board = "Задачи uwuwu"
+repo = "yurvon-screamo/uwuwu-agent"
+checkout = "/home/yurvon/uwuwu-agent"
+env_root = "/home/yurvon/agents-env"
+EOF
+stand_append_runtime_sections "$CONFIG_BOUND"
+LOG_MOCK_BOUND="$RUN_DIR/mock-boundary.log"
+LOG_SRV_BOUND="$RUN_DIR/server-boundary.log"
+MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
+  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 MOCK_VERDICTS="plan:approve" \
+  "$BIN_MOCK" >"$LOG_MOCK_BOUND" 2>&1 &
+MOCK_PID=$!
+sleep 1
+UWUWU_SERVER_CONFIG=$CONFIG_BOUND UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+  UWUWU_SERVER_MODE=live \
+  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_MOCK_SEED="2100:Design" RUST_LOG=info \
+  "$BIN_SRV" >"$LOG_SRV_BOUND" 2>&1 &
+SRV_PID=$!
+SEEN=0
+while [ $SEEN -lt 40 ]; do
+  SEEN=$((SEEN + 1))
+  sleep 5
+  grep -q '"event":"stage.dev_boundary_prompt_delivered","number":2100' "$LOG_SRV_BOUND" && break
+done
+grep -q '"event":"stage.dev_boundary_prompt_delivered","number":2100' "$LOG_SRV_BOUND" \
+  || fail "фаза 2b: доставка границы при CUP=1 не случилась (лог: $LOG_SRV_BOUND)"
+COMPACTS=$(grep -c '"event":"mock.session_compacted"' "$LOG_MOCK_BOUND" || true)
+[ "$COMPACTS" -eq 1 ] || fail "фаза 2b: компакций $COMPACTS, ожидается ровно одна"
+DEV_SPAWNS=$(grep -c '"event":"spawn.done","number":2100,"slot":"Dev"' "$LOG_SRV_BOUND" || true)
+[ "$DEV_SPAWNS" -eq 0 ] || fail "фаза 2b: лишний спавн дева ($DEV_SPAWNS)"
+DESIGN_SPAWNS=$(grep -c '"event":"spawn.done","number":2100,"slot":"Design"' "$LOG_SRV_BOUND" || true)
+[ "$DESIGN_SPAWNS" -eq 1 ] || fail "фаза 2b: design-спавнов $DESIGN_SPAWNS (ожидается 1)"
+grep -q '"event":"stage.dev_boundary_compact_admitted","number":2100' "$LOG_SRV_BOUND" \
+  || fail "фаза 2b: нет адмиссии компакции"
+say "фаза 2b ок: CUP=1, компакция 1, спавнов дева 0, design 1, адмиссия зафиксирована"
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+sleep 1
+rm -f "$STATE"
 
 say "фаза 3: мульти-экзекьютор — маршрутизация проект → executor + отказ исполнителя (#1203)"
 # фаза 2 оставила свой стек — чистим ЯВНО по pid (чужие прогоны не трогаем)
@@ -411,7 +493,9 @@ SRV_PID=$!
 # Цикл Design → … → Review на дефолтных approve с лагом актов: дев-сессия
 # продолжается в In Progress (семейная ячейка), собственные комменты
 # срезаются на wake-тиках (wakeup.self_echo_sliced), чужой вердикт
-# план-ревью доезжает до продолжающейся сессии (wakeup.delivered).
+# план-ревью доезжает до продолжающейся сессии: на границе дева — событием
+# своей ветки stage.dev_boundary_prompt_delivered, в остальных раундах —
+# wakeup.delivered (#1993).
 SEEN_OK=0
 while [ $SEEN_OK -lt 72 ]; do
   SEEN_OK=$((SEEN_OK + 1))
@@ -429,10 +513,10 @@ sleep 12   # окно эха: тик после idle-фазы последних
 # sliced >= 3 (свой план-коммент в первом wake-тике продолжающейся сессии +
 # хвосты свежих result/тест-сессий). Иное число — разбор причины, не правка
 # ассерта.
-DELIVERED=$(grep -c '"event":"wakeup.delivered"' "$LOG_SRV_ECHO" || true)
+DELIVERED=$(grep -cE '"event":"(wakeup\.delivered|stage\.dev_boundary_prompt_delivered)"' "$LOG_SRV_ECHO" || true)
 SLICED=$(grep -c '"event":"wakeup.self_echo_sliced"' "$LOG_SRV_ECHO" || true)
 [ "$SLICED" -ge 3 ] || fail "own-срезов: $SLICED (ожидалось >=3 — план-коммент + хвосты свежих result/тест-сессий)"
-[ "$DELIVERED" -eq 1 ] || fail "wake-доставок: $DELIVERED (ожидается ровно 1 — вердикт план-ревью продолжающейся сессии; 0 = per-slot-регресс, >1 = эхо)"
+[ "$DELIVERED" -eq 1 ] || fail "доставок: $DELIVERED (ожидается ровно 1 — вердикт план-ревью продолжающейся сессии; 0 = per-slot-регресс, >1 = эхо)"
 say "фаза 5 ок: sliced=$SLICED, delivered=$DELIVERED — свой хвост срезается, чужой вердикт будит держащую сессию"
 
 # #1710: изоляция ревью-стадий на живом цикле — три независимых поля-носителя
