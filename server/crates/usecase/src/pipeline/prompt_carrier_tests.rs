@@ -33,11 +33,14 @@ fn assert_clauses(doc: &str, agent: &str, clauses: &[&str]) {
 
 /// uwuwu#2013: файл пина живёт, только пока родитель его подключил. Снятая
 /// строка `mod` оставляет файл тестов на диске, но тест не исполняется:
-/// семейство зелёное, а гарантия клаузы мертва. Гард сканирует каталог
-/// носителей и требует объявление `mod <stem>;` отдельной строкой —
-/// закомментированная строка и выключенный `#[cfg(any())] mod` не
-/// засчитываются. Остаток, который гард не разбирает: `mod` внутри
-/// многострочного блочного комментария.
+/// семейство зелёное, а гарантия клаузы мертва.
+///
+/// Контракт носителя: голая строка `mod <stem>;` либо `pub mod <stem>;`.
+/// Атрибут `#[…]` ближайшей непустой строкой выше объявлением не считается:
+/// `cfg` гард не вычисляет, а `allow` и прочие кладутся внутрь файла
+/// носителя. `pub(crate) mod` вне контракта — тоже красный: видимость
+/// в семействе одна. Остаток, который гард не разбирает: `mod` в тексте
+/// вне кода — многострочный блочный комментарий или строковый литерал.
 #[test]
 fn every_carrier_module_file_is_declared_in_parent() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/pipeline");
@@ -61,12 +64,18 @@ fn every_carrier_module_file_is_declared_in_parent() {
     for name in files {
         let stem = name.trim_end_matches(".rs");
         let decl = format!("mod {stem};");
-        let found = declared
-            .iter()
-            .any(|line| line.strip_prefix("pub ").unwrap_or(line).starts_with(&decl));
+        let found = (0..declared.len()).any(|i| {
+            let bare = declared[i].strip_prefix("pub ").unwrap_or(declared[i]);
+            let attributed = declared[..i]
+                .iter()
+                .rev()
+                .find(|line| !line.is_empty())
+                .is_some_and(|line| line.starts_with("#["));
+            bare.starts_with(&decl) && !attributed
+        });
         assert!(
             found,
-            "{name}: файл не подключён объявлением `{decl}` отдельной строкой — его тесты не исполняются"
+            "{name}: файл не подключён голым объявлением `{decl}` (допустим префикс `pub `, атрибуты запрещены) — его тесты не исполняются"
         );
     }
 }
