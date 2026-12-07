@@ -36,11 +36,16 @@ fn assert_clauses(doc: &str, agent: &str, clauses: &[&str]) {
 /// семейство зелёное, а гарантия клаузы мертва.
 ///
 /// Контракт носителя: голая строка `mod <stem>;` либо `pub mod <stem>;`.
-/// Атрибут `#[…]` ближайшей непустой строкой выше объявлением не считается:
-/// `cfg` гард не вычисляет, а `allow` и прочие кладутся внутрь файла
-/// носителя. `pub(crate) mod` вне контракта — тоже красный: видимость
-/// в семействе одна. Остаток, который гард не разбирает: `mod` в тексте
-/// вне кода — многострочный блочный комментарий или строковый литерал.
+/// Атрибут `#[…]` над объявлением (строки `//` и `///` при подъёме
+/// пропускаются) объявлением не считается: `cfg` гард не вычисляет,
+/// а `allow` и прочие кладутся внутрь файла носителя. `pub(crate) mod`
+/// вне контракта — тоже красный: видимость в семействе одна.
+///
+/// Остатки, которые гард не разбирает: `mod` в тексте вне кода — блочный
+/// комментарий или строковый литерал; атрибут, растянутый на несколько
+/// строк (rustfmt переносит длинный `cfg(any(…))`: над объявлением стоит
+/// `))]`, а не `#[`); носитель во вложенном каталоге
+/// `prompt_carrier_tests/<имя>/` без подключения в промежуточном модуле.
 #[test]
 fn every_carrier_module_file_is_declared_in_parent() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/pipeline");
@@ -62,14 +67,16 @@ fn every_carrier_module_file_is_declared_in_parent() {
     );
     let declared: Vec<&str> = parent_src.lines().map(str::trim).collect();
     for name in files {
-        let stem = name.trim_end_matches(".rs");
+        let stem = name
+            .strip_suffix(".rs")
+            .expect("carrier file without .rs suffix");
         let decl = format!("mod {stem};");
         let found = (0..declared.len()).any(|i| {
             let bare = declared[i].strip_prefix("pub ").unwrap_or(declared[i]);
             let attributed = declared[..i]
                 .iter()
                 .rev()
-                .find(|line| !line.is_empty())
+                .find(|line| !line.is_empty() && !line.starts_with("//"))
                 .is_some_and(|line| line.starts_with("#["));
             bare.starts_with(&decl) && !attributed
         });
