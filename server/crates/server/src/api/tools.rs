@@ -547,19 +547,26 @@ pub fn tool_descriptors() -> Value {
                 "project": string("project; default uwuwu"),
                 "section": string("section heading; ATX prefix pins the level \
                                   («### X» — h3), bare/«## X» — default h2"),
-                "content": string("new section content without the heading; code fences must \
-                                  be paired — an unclosed ``` makes headings below \
-                                  unaddressable by task_body_section and is refused before \
-                                  writing; an ATX heading at the section level or above \
-                                  (level ≤ the pin) outside a code fence is refused with the \
-                                  heading line and a fix: cut the slice before the nearest such \
-                                  heading, edit the neighbouring section in a separate call or \
-                                  replace the whole body; a copied task_get comments tail is \
-                                  stripped after the body is assembled only when it carries no \
-                                  heading at the section level or above; a card inside the \
-                                  content is refused (wrap quotes in a code fence); ABSENT \
-                                  parameter is a loud refusal (write, not read); empty string — \
-                                  clear the section deliberately"),
+                "content": string("new section content without the heading; a leading copy \
+                                  of that same heading (a block copied from task_get) is \
+                                  stripped before the write and named in the receipt, but \
+                                  content consisting only of that copy is refused — no silent \
+                                  clearing; a leading heading with the section name at a \
+                                  different level is refused as a rename — renaming goes \
+                                  through a full task_body; code fences must be paired — an \
+                                  unclosed ``` makes headings below unaddressable by \
+                                  task_body_section and is refused before writing; an ATX \
+                                  heading at the section level or above (level ≤ the pin) \
+                                  outside a code fence is refused with the heading line and a \
+                                  fix: cut the slice before the nearest such heading, edit the \
+                                  neighbouring section in a separate call or replace the whole \
+                                  body; subheadings below the pin, including in the leading \
+                                  position, and headings inside code fences stay legal; a \
+                                  copied task_get comments tail is stripped after the body is \
+                                  assembled only when it carries no heading at the section \
+                                  level or above; a card inside the content is refused (wrap \
+                                  quotes in a code fence); ABSENT parameter is a loud refusal \
+                                  (write, not read); empty string — clear the section deliberately"),
                 "base_hash": string("body_hash of the body at read time (fm block of \
                                     task_get or a prior receipt); required"),
                 "confirm": json!({"type":"boolean","description":"true — deliberately \
@@ -1726,6 +1733,14 @@ fn render_section_report(section: &str, report: &uwuwu_usecase::SectionEditRepor
             report.duplicates_removed
         ));
     }
+    // Две разные величины: дубли старого тела и ведущая копия заголовка
+    // из переданного content (фасттрек #2157) — числа не смешиваются.
+    if report.leading_headings_stripped > 0 {
+        verdict.push_str(&format!(
+            " (leading heading stripped ×{})",
+            report.leading_headings_stripped
+        ));
+    }
     let mut out = format!(
         "{verdict}; body {} bytes (was {}); section {} bytes (was {}); body_hash: {}{}",
         report.body_size,
@@ -1978,6 +1993,26 @@ mod tests {
         assert_eq!(iso_utc_stamp(i64::MAX as u64 + 1), "—");
         // i64::MAX мс — вне часов chrono (from_timestamp_millis → None).
         assert_eq!(iso_utc_stamp(i64::MAX as u64), "—");
+    }
+
+    #[test]
+    fn section_receipt_names_stripped_leading_heading_separately_from_duplicates() {
+        let report = uwuwu_usecase::SectionEditReport {
+            action: uwuwu_usecase::SectionAction::Replaced,
+            duplicates_removed: 1,
+            leading_headings_stripped: 2,
+            cleared: false,
+            body_was: 100,
+            body_size: 90,
+            section_was: 50,
+            section_now: 40,
+            confirmed: false,
+            body_hash: "0123456789abcdef".into(),
+            verified: true,
+        };
+        let text = render_section_report("### Срезы", &report);
+        assert!(text.contains("(×1 duplicates removed)"), "{text}");
+        assert!(text.contains("(leading heading stripped ×2)"), "{text}");
     }
 
     #[test]

@@ -3,8 +3,8 @@
 //! bare/h2-кейсы, переписанные под пин, новые пин-кейсы, body_hash.
 
 use super::md_section::{
-    body_hash, heading_of, normalize_heading_query, replace_md_section, toggles_fence,
-    unclosed_fence_line, SectionEdit,
+    body_hash, heading_of, normalize_heading_query, replace_md_section,
+    strip_leading_section_heading, toggles_fence, unclosed_fence_line, SectionEdit,
 };
 
 // ——— примитивы md_heading (порт без изменений) ———
@@ -577,6 +577,103 @@ fn bare_query_with_live_h3_twin_and_no_h2_guards() {
     );
 }
 
+// ——— ведущая копия заголовка в content (фасттрек #2157) ———
+
+#[test]
+fn leading_heading_copy_is_stripped_not_written_twice() {
+    let md = "## План\n### Срезы\nстарое\n";
+    let (out, _) = replace_md_section(md, "### Срезы", "### Срезы\n\nновый текст\n").unwrap();
+    assert_eq!(
+        out.matches("### Срезы").count(),
+        1,
+        "ведущая копия заголовка из content не пишется второй раз: {out}"
+    );
+    assert!(
+        out.contains("### Срезы\nновый текст"),
+        "контент на месте, заголовок один: {out}"
+    );
+    let (effective, stripped) =
+        strip_leading_section_heading("### Срезы\n\nновый текст\n", "### Срезы").unwrap();
+    assert_eq!(
+        effective, "новый текст",
+        "эффективный контент без заголовка"
+    );
+    assert_eq!(stripped, 1, "снятие называется отдельно от дублей тела");
+}
+
+#[test]
+fn several_leading_copies_and_normalized_spelling_are_stripped() {
+    let (effective, stripped) = strip_leading_section_heading(
+        "###  Срезы ^20261208120000-ab12cd\n\n### Срезы\n\nтекст\n",
+        "### Срезы",
+    )
+    .unwrap();
+    assert_eq!(effective, "текст");
+    assert_eq!(
+        stripped, 2,
+        "все ведущие копии снимаются, матч нормализован"
+    );
+}
+
+#[test]
+fn append_with_leading_heading_strips_it_too() {
+    let (out, _) = replace_md_section("## План\nввод\n", "## Новая", "## Новая\nтекст\n").unwrap();
+    assert_eq!(
+        out.matches("## Новая").count(),
+        1,
+        "append не удваивает: {out}"
+    );
+    assert!(out.contains("## Новая\nтекст"));
+}
+
+#[test]
+fn repeated_writes_with_leading_heading_do_not_accumulate() {
+    let mut body = "## План\n### Срезы\nстарое\n".to_string();
+    for text in ["первый", "второй", "третий"] {
+        let content = format!("### Срезы\n\n{text}\n");
+        let (next, _) = replace_md_section(&body, "### Срезы", &content).unwrap();
+        assert_eq!(
+            next.matches("### Срезы").count(),
+            1,
+            "запись «{text}» не копит заголовки: {next}"
+        );
+        body = next;
+    }
+    assert!(body.contains("третий"));
+    assert!(!body.contains("первый"));
+    assert!(!body.contains("второй"));
+}
+
+#[test]
+fn leading_foreign_heading_refuses_rename_without_writing() {
+    let md = "## План\n### Срезы\nстарое\n";
+    let err = replace_md_section(md, "### Срезы", "## Срезы\nтекст\n").unwrap_err();
+    assert!(
+        err.contains("rename") && err.contains("task_body"),
+        "отказ с рецептом полной замены: {err}"
+    );
+}
+
+#[test]
+fn leading_subheading_below_pin_stays_legal() {
+    // Дескриптор обещает: подзаголовки глубже пина — легальное содержимое
+    // секции, в том числе в ведущей позиции (ревью Common).
+    let md = "## План\nтекст плана\n";
+    let (out, _) = replace_md_section(md, "## План", "### Шаг 1\nдетали\n").unwrap();
+    assert!(out.contains("## План\n### Шаг 1\nдетали"), "{out}");
+    assert_eq!(out.matches("## План").count(), 1);
+}
+
+#[test]
+fn leading_foreign_heading_at_pin_is_refused_by_level_guard() {
+    let md = "## План\n### Срезы\nстарое\n";
+    let err = replace_md_section(md, "### Срезы", "### Другое\nтекст\n").unwrap_err();
+    assert!(
+        err.contains("cut the slice"),
+        "гард #2166, а не ложный диагноз переименования: {err}"
+    );
+}
+
 // ——— парность фенсов (#2156): контент и нижележащие заголовки ———
 
 #[test]
@@ -646,6 +743,57 @@ fn unclosed_fence_above_heading_names_fence_instead_of_level_recipe() {
     assert!(
         !err.contains("check the level/name") && !err.contains("append is for h2 only"),
         "не уводим лечить уровень/имя: {err}"
+    );
+}
+
+#[test]
+fn heading_only_content_refuses_instead_of_clearing_section() {
+    // Ревью High: неполный срез из task_get (только строка заголовка) не
+    // должен стирать содержимое секции в обход гарда сжатия.
+    let md = "## План\n### Срезы\nстарое\n";
+    for content in ["### Срезы", "### Срезы\n\n", "### Срезы\n\n### Срезы\n"] {
+        let err = replace_md_section(md, "### Срезы", content).unwrap_err();
+        assert!(
+            err.contains("clear") && err.contains("content"),
+            "только ведущая копия не очищает секцию: {content:?} → {err}"
+        );
+    }
+}
+
+#[test]
+fn content_without_leading_heading_keeps_previous_behavior() {
+    let md = "## План\n### Срезы\nстарое\n";
+    let (out, edit) = replace_md_section(md, "### Срезы", "новый текст\n").unwrap();
+    assert_eq!(out.matches("### Срезы").count(), 1);
+    assert!(out.contains("### Срезы\nновый текст"));
+    assert_eq!(
+        edit,
+        SectionEdit::Replaced {
+            duplicates_removed: 0,
+            old_content_len: 12,
+        }
+    );
+    let (effective, stripped) =
+        strip_leading_section_heading("новый текст\n", "### Срезы").unwrap();
+    assert_eq!(effective, "новый текст");
+    assert_eq!(stripped, 0, "без ведущего заголовка поведение прежнее");
+}
+
+#[test]
+fn leading_copy_is_stripped_before_foreign_heading_guard() {
+    // Порядок #2157 → #2166: ведущая копия своего заголовка снимается,
+    // но чужой заголовок уровня пина, оставшийся в контенте, отказывает.
+    let md = "## План\n### Срезы\nстарое\n\n## Другое\nхвост\n";
+    let err = replace_md_section(
+        md,
+        "### Срезы",
+        "### Срезы\n\nтекст\n\n## Другое\nчужая секция\n",
+    )
+    .unwrap_err();
+    assert!(err.contains("## Другое"), "имя чужого заголовка: {err}");
+    assert!(
+        err.contains("cut the slice"),
+        "рецепт #2166 сохранён: {err}"
     );
 }
 
@@ -729,6 +877,16 @@ fn unpaired_fence_after_marker_quote_refuses_section_write() {
     let err = replace_md_section(md, "А", content).unwrap_err();
     assert!(err.contains("unclosed"), "причина: {err}");
     assert!(err.contains("content line 2"), "строка открытия: {err}");
+}
+
+#[test]
+fn leading_copy_is_stripped_before_fence_pairing_guard() {
+    // Порядок #2157 → #2166 → #2156: ведущая копия снимается, гард чужого
+    // заголовка молчит, незакрытый фенс эффективного контента отказывает.
+    let md = "## План\n### Срезы\nстарое\n";
+    let err =
+        replace_md_section(md, "### Срезы", "### Срезы\n\n```gherkin\nСценарий: x\n").unwrap_err();
+    assert!(err.contains("unclosed code fence"), "{err}");
 }
 
 // ——— body_hash (FNV-1a 64) ———

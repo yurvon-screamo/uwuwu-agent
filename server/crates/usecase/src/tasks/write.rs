@@ -87,8 +87,11 @@ pub struct EditReceipt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionEditReport {
     pub action: SectionAction,
-    /// снятые одноимённые дубли на уровне пина (хилинг).
+    /// снятые одноимённые дубли на уровне пина (хилинг) — из старого тела.
     pub duplicates_removed: usize,
+    /// ведущие копии заголовка, снятые из переданного `content` до записи,
+    /// — другая величина, в квитанции называется отдельно.
+    pub leading_headings_stripped: usize,
     /// контент секции был пуст — секция очищена (заголовок жив).
     pub cleared: bool,
     /// размер тела до записи, байт.
@@ -951,7 +954,16 @@ impl TaskWriter for TaskWriteUseCase {
                  content: \"\""
             )));
         };
-        let (next, edit) = md_section::replace_md_section(&current.body, section, content)
+        // Ведущая копия заголовка в content — штатный срез из task_get:
+        // снимается до записи, счётчик идёт в квитанцию отдельно от дублей
+        // старого тела (фасттрек #2157). Чужой ведущий заголовок — отказ
+        // ещё до записи; эффективный контент — мера «стало» в квитанции.
+        let (content, leading_headings_stripped) =
+            md_section::strip_leading_section_heading(content, section)
+                .map_err(UsecaseError::Board)?;
+        // Ведущие копии уже сняты выше, счётчик живёт в квитанции; подготовленный
+        // путь не снимает их второй раз — правило снятия работает в одной точке.
+        let (next, edit) = md_section::replace_md_section_prepared(&current.body, section, content)
             .map_err(UsecaseError::Board)?;
         // Гард радикального сжатия (#1409-класс, #1572 срез 3): секционная
         // дельта не срезает треть носителя / большую секцию; ошибочный
@@ -996,6 +1008,7 @@ impl TaskWriter for TaskWriteUseCase {
             cleared: action == SectionAction::Replaced && explicit_clear,
             action,
             duplicates_removed,
+            leading_headings_stripped,
             body_was,
             body_size: receipt.body_size,
             section_was,
@@ -3993,6 +4006,103 @@ mod tests {
         assert_eq!(report.section_now, 4);
         assert!(!report.confirmed, "без confirm");
         assert!(report.verified, "честная квитанция");
+    }
+
+    /// Фасттрек #2157: срез из task_get вместе со строкой заголовка —
+    /// нормальный вход, а не ошибка; три записи подряд не копят заголовки,
+    /// квитанция называет снятие отдельно от дублей старого тела.
+    #[tokio::test]
+    async fn leading_heading_in_content_is_stripped_and_reported_on_repeated_writes() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let mut body = "## План\n### Срезы\nстарое\n".to_string();
+        u.set_body("uwuwu", 1, Some(&body)).await.unwrap();
+        for text in ["первый", "второй", "третий"] {
+            let hash = md_section::body_hash(&body);
+            let content = format!("### Срезы\n\n{text}\n");
+            let report = u
+                .set_body_section(
+                    "uwuwu",
+                    1,
+                    SectionWrite {
+                        section: "### Срезы",
+                        content: Some(&content),
+                        base_hash: &hash,
+                        confirm: false,
+                    },
+                )
+                .await
+                .expect("срез вместе с заголовком — штатный вход");
+            assert_eq!(report.leading_headings_stripped, 1, "снятие в квитанции");
+            assert_eq!(report.duplicates_removed, 0, "дубли старого тела — другое");
+            let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+            assert_eq!(
+                stored.matches("### Срезы").count(),
+                1,
+                "заголовок один: {stored}"
+            );
+            assert!(stored.contains(text), "контент записан: {stored}");
+            body = stored;
+        }
+    }
+
+    /// Ведущий заголовок с именем секции, но другим уровнем, — отказ до
+    /// записи: переименование секционным путём не делается (ревью Common).
+    #[tokio::test]
+    async fn foreign_leading_heading_refuses_before_write() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## План\n### Срезы\nстарое\n";
+        u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+        let hash = md_section::body_hash(body);
+        let err = u
+            .set_body_section(
+                "uwuwu",
+                1,
+                SectionWrite {
+                    section: "### Срезы",
+                    content: Some("## Срезы\nтекст\n"),
+                    base_hash: &hash,
+                    confirm: false,
+                },
+            )
+            .await
+            .expect_err("переименование секционным путём отказывает");
+        assert!(err.to_string().contains("rename"), "рецепт: {err}");
+        assert!(
+            err.to_string().contains("task_body"),
+            "полная замена: {err}"
+        );
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, body, "носитель не тронут");
+    }
+
+    /// Ревью High: неполный срез из task_get (только строка заголовка)
+    /// отказывает до записи, а не очищает секцию молча в обход гарда сжатия.
+    #[tokio::test]
+    async fn heading_only_content_refuses_without_touching_carrier() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## План\n### Срезы\nстарое\n";
+        u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+        let hash = md_section::body_hash(body);
+        let err = u
+            .set_body_section(
+                "uwuwu",
+                1,
+                SectionWrite {
+                    section: "### Срезы",
+                    content: Some("### Срезы"),
+                    base_hash: &hash,
+                    confirm: false,
+                },
+            )
+            .await
+            .expect_err("только заголовок — не очистка, а отказ");
+        assert!(err.to_string().contains("clear"), "рецепт: {err}");
+        assert!(
+            err.to_string().contains("content"),
+            "рецепт полного контента: {err}"
+        );
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, body, "носитель не тронут");
     }
 
     fn comments_tail(marker: &str, entries: &[(&str, &str)]) -> String {
