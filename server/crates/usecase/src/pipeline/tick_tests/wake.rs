@@ -57,25 +57,7 @@ async fn own_comment_of_holding_session_is_not_delivered_and_baseline_stays() {
     state.mark_own_comment("own-echo", 10);
 
     // геометрия прод-эха: seen-бейзлайн стоит, хвост = свой коммент
-    state.set_last_comment_id_for("Задачи uwuwu", 61, Slot::Dev, "ses_dev_61", "old-seen");
-    let (u, sessions, state) = wake_usecase(
-        vec![dev_task(61, "ses_dev_61")],
-        vec![
-            CommentRef {
-                id: "old-seen".into(),
-                created_ms: 1000,
-                body: "старое".into(),
-            },
-            CommentRef {
-                id: "own-echo".into(),
-                created_ms: 3000,
-                body: "мой отчёт".into(),
-            },
-        ],
-        Some(5000),
-        true,
-        state,
-    );
+    let (u, sessions, state) = wake_tail(state, "old-seen", "own-echo", "мой отчёт");
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 0, "свой коммент не будит");
     assert!(sessions.prompts.lock().unwrap().is_empty());
@@ -1026,14 +1008,16 @@ async fn inflight_comment_delivered_after_agent_reply() {
         .any(|p| p.contains("вердикт ревьювера")));
 }
 
-/// Геометрия хвоста wake-тестов: строка 61 с дев-сессией, курсор на `seen`,
-/// коммент `tail` после него; активность новее хвоста, ход завершён (idle).
+/// Геометрия хвоста wake-тестов: строка 61 с дев-сессией, курсор ставится
+/// на `seen`, коммент `tail` идёт после него; активность новее хвоста, ход
+/// завершён (idle) — пин проходит ветвью «после курсора», не «seen нет».
 fn wake_tail(
     state: Arc<MemState>,
     seen: &str,
     tail_id: &str,
     tail_body: &str,
 ) -> (TickUseCase, Arc<FakeSessions>, Arc<MemState>) {
+    state.set_last_comment_id_for("B", 61, Slot::Dev, "ses_dev_61", seen);
     wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![

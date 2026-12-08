@@ -2333,7 +2333,7 @@ mod tests {
         // Закрытие одной строки ожидание другой не снимает.
         close_question(&s, "B", 8, "q-1");
         assert!(s.asker_awaits("ses_asker"), "открыт вопрос другой строки");
-        // Обе ноги доставлены — ожидание снято.
+        // Оба вопроса закрыты — ожидание снято.
         close_question(&s, "B", 9, "q-2");
         assert!(!s.asker_awaits("ses_asker"), "все вопросы закрыты");
         std::fs::remove_dir_all(&dir).ok();

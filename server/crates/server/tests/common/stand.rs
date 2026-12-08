@@ -32,8 +32,8 @@ pub struct StandOptions<'a> {
     /// Нужен, чтобы увидеть модель, которую сервер кладёт в POST /api/session
     /// (сам mock_opencode модель в лог не пишет).
     pub capture_sessions: bool,
-    /// Env мока этого стенда: перекрывает значения process-env (`MOCK_*`)
-    /// и не зависит от соседних тестов; `{port}` заменяется на порт сервера
+    /// Env мока этого стенда: единственный канал настроек мока в тесте,
+    /// соседние тесты не влияют; `{port}` заменяется на порт сервера
     /// стенда (как у `server_env`).
     pub mock_env: &'a [(&'a str, &'a str)],
 }
@@ -277,27 +277,8 @@ pub async fn spawn_stand_tweaked(
         .env("MOCK_MODE", "plain")
         .env("MOCK_PORT", mock_port.to_string())
         .env("MOCK_STEP_MS", "500");
-    // Opt-in MCP-канал мока (вопросы #2007): тест задаёт MOCK_MCP_URL с
-    // плейсхолдером {port} (порт сервера стенда известен только здесь).
-    // Без переменной мок, как и раньше, в сервер не ходит — сцены, где
-    // работа мока должна быть инертной, не меняются.
-    if let Ok(mode) = std::env::var("MOCK_MODE") {
-        mock_cmd.env("MOCK_MODE", mode);
-    }
-    if let Ok(url) = std::env::var("MOCK_MCP_URL") {
-        mock_cmd.env(
-            "MOCK_MCP_URL",
-            url.replace("{port}", &server_port.to_string()),
-        );
-    }
-    if let Ok(token) = std::env::var("MOCK_MCP_TOKEN") {
-        mock_cmd.env("MOCK_MCP_TOKEN", token);
-    }
-    if let Ok(project) = std::env::var("MOCK_MCP_PROJECT") {
-        mock_cmd.env("MOCK_MCP_PROJECT", project);
-    }
-    // Env стенда перекрывает process-env: тест задаёт режим мока сам и не
-    // зависит от переменных, которые выставил соседний тест того же бинаря.
+    // Настройки мока — только через `mock_env` стенда: скрытого канала из
+    // process-env нет, сосед не влияет. Пустой список — дефолты мока.
     for (name, value) in opts.mock_env {
         mock_cmd.env(name, value.replace("{port}", &server_port.to_string()));
     }
