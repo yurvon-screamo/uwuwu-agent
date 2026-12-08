@@ -3174,6 +3174,39 @@ mod tests {
         assert_eq!(stored, body, "носитель цел");
     }
 
+    /// Гард парности (#2156): непарный контент отказывает до записи —
+    /// носитель байт-в-байт прежний (инстанс uwuwu#1993, путь секционной правки).
+    #[tokio::test]
+    async fn set_body_section_unpaired_fence_refuses_without_writing() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Критерии приёмки\nстарое\n\n## Риски и откат\nтекст\n";
+        u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+        let hash = md_section::body_hash(body);
+        let err = u
+            .set_body_section(
+                "uwuwu",
+                1,
+                SectionWrite {
+                    section: "Критерии приёмки",
+                    content: Some("```gherkin\nСценарий: x"),
+                    base_hash: &hash,
+                    confirm: false,
+                },
+            )
+            .await
+            .expect_err("непарный фенс отказывает");
+        let text = err.to_string();
+        assert!(text.contains("line 1"), "строка открытия: {text}");
+        assert!(text.contains("unaddressable"), "предупреждение: {text}");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, body, "носитель цел — записи не было");
+        assert_eq!(
+            md_section::body_hash(&stored),
+            hash,
+            "body_hash не сдвинулся"
+        );
+    }
+
     /// Секция ровно на полу (1024 байта) под гардом сжатия; байтом ниже —
     /// полностью редактируема без confirm (граница пола зафиксирована).
     /// Носитель утяжелён: телесное плечо молчит — проверяется именно пол

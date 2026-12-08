@@ -3,7 +3,8 @@
 //! bare/h2-кейсы, переписанные под пин, новые пин-кейсы, body_hash.
 
 use super::md_section::{
-    body_hash, heading_of, normalize_heading_query, replace_md_section, toggles_fence, SectionEdit,
+    body_hash, heading_of, normalize_heading_query, replace_md_section, toggles_fence,
+    unclosed_fence_line, SectionEdit,
 };
 
 // ——— примитивы md_heading (порт без изменений) ———
@@ -573,6 +574,77 @@ fn bare_query_with_live_h3_twin_and_no_h2_guards() {
     assert!(
         err.contains("pinned `### Подсекция`"),
         "подсказка пина: {err}"
+    );
+}
+
+// ——— парность фенсов (#2156): контент и нижележащие заголовки ———
+
+#[test]
+fn unclosed_fence_line_counts_toggles() {
+    assert_eq!(unclosed_fence_line(""), None);
+    assert_eq!(unclosed_fence_line("```\nкод\n```\n"), None, "парный фенс");
+    assert_eq!(
+        unclosed_fence_line("```gherkin\nСценарий: x\n  Дано y\n"),
+        Some(1),
+        "открытие на первой строке контента"
+    );
+    assert_eq!(
+        unclosed_fence_line("текст\n  ```\nкод"),
+        Some(2),
+        "отступающий маркер — тот же переключатель"
+    );
+}
+
+#[test]
+fn unpaired_fence_content_refuses_before_write_with_opening_line() {
+    let md = "## Критерии приёмки\nстарое\n\n## Риски и откат\nтекст\n";
+    // фенс открыт на строке 1 контента и не закрыт
+    let bad = "```gherkin\nСценарий: x\n  Дано y";
+    let err = replace_md_section(md, "Критерии приёмки", bad).unwrap_err();
+    assert!(err.contains("line 1"), "строка открытия фенса: {err}");
+    assert!(
+        err.contains("unaddressable"),
+        "предупреждение о недоступных заголовках: {err}"
+    );
+    assert!(err.contains("task_body"), "рецепт полной замены: {err}");
+}
+
+#[test]
+fn unclosed_fence_above_heading_names_fence_instead_of_level_recipe() {
+    // инстанс uwuwu#1993: фенс открыт строкой 3, «### Риски и откат» (строка 5)
+    // внутри него — скан заголовком не считает, отказ уводил лечить уровень
+    let md = "### Критерии приёмки\nввод\n```gherkin\nСценарий: x\n### Риски и откат\nтекст\n";
+    let err = replace_md_section(md, "### Риски и откат", "новое\n").unwrap_err();
+    assert!(err.contains("line 3"), "строка открытия фенса: {err}");
+    assert!(err.contains("unclosed"), "причина — незакрытый фенс: {err}");
+    assert!(
+        err.contains("Риски и откат"),
+        "заголовок, попавший в фенс: {err}"
+    );
+    assert!(
+        err.contains("close the fence") || err.contains("Close the fence"),
+        "рецепт — закрыть фенс: {err}"
+    );
+    assert!(
+        !err.contains("check the level/name") && !err.contains("append is for h2 only"),
+        "не уводим лечить уровень/имя: {err}"
+    );
+}
+
+#[test]
+fn paired_fence_content_keeps_following_headings_addressable() {
+    let md = "### Критерии приёмки\nстарое\n\n### Риски и откат\nтекст\n";
+    let good = "```gherkin\nСценарий: x\n  Дано y\n```\n";
+    let (out, _) = replace_md_section(md, "### Критерии приёмки", good).unwrap();
+    assert!(out.contains("```gherkin"), "фенс записан: {out}");
+    assert!(
+        out.contains("```\n\n### Риски и откат"),
+        "закрытие на месте, нижележащий заголовок доступен: {out}"
+    );
+    let (out2, _) = replace_md_section(&out, "### Риски и откат", "новое\n").unwrap();
+    assert!(
+        out2.contains("### Риски и откат\nновое"),
+        "секция ниже фенса правится секционно: {out2}"
     );
 }
 

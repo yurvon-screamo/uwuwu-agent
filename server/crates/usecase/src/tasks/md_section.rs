@@ -76,6 +76,25 @@ pub(crate) fn toggles_fence(line: &str) -> bool {
     line.trim_start().starts_with("```")
 }
 
+/// Номер строки (1-based), открывающей незакрытый кодовый фенс в контенте;
+/// None — фенсы парны. Счёт тем же предикатом `toggles_fence`, что и скан
+/// секций: нечётное число переключателей оставляет последний фенс открытым,
+/// и все заголовки ниже становятся недоступными для секционной записи
+/// (#2156). Первая строка контента — 1, не 0: номер для текста отказа.
+pub(crate) fn unclosed_fence_line(content: &str) -> Option<usize> {
+    let mut open = None;
+    for (index, line) in content.lines().enumerate() {
+        if toggles_fence(line) {
+            open = if open.is_some() {
+                None
+            } else {
+                Some(index + 1)
+            };
+        }
+    }
+    open
+}
+
 /// Исход секционной замены.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SectionEdit {
@@ -106,12 +125,26 @@ pub enum SectionEdit {
 /// строка, рецепт); для пина h2 без тёзки — append в конец чистым
 /// `## {want}`, для прочих пинов — Err (append только h2); запрос очистки
 /// отсутствующей секции (пустой content + секции нет) → Err — append
-/// создал бы пустую секцию.
+/// создал бы пустую секцию. Контент с непарным фенсом отклоняется до записи
+/// (#2156): иначе последующие заголовки тела стали бы недоступны. Заголовок
+/// пина внутри незакрытого фенса тела — отдельный отказ с рецептом закрыть
+/// фенс, а не менять уровень/имя.
 pub fn replace_md_section(
     md: &str,
     section: &str,
     content: &str,
 ) -> Result<(String, SectionEdit), String> {
+    // Гард парности (#2156): непарный контент делает все заголовки ниже
+    // недоступными для секционной записи — отказ до сборки тела (касается и
+    // append, и замены: контент пишется одним путём). Авто-закрытие не
+    // вводится — тихая правка контента маскировала бы дефект (ADR-065).
+    if let Some(fence_line) = unclosed_fence_line(content) {
+        return Err(format!(
+            "section «{section}» content has an unclosed code fence opened at line {fence_line} \
+             — headings below would become unaddressable by task_body_section; close the fence \
+             (pair every ```), or edit with a full task_body; nothing was written"
+        ));
+    }
     let (pin, want) = normalize_heading_query(section);
     let mut scan = SectionScan {
         want: &want,
@@ -119,6 +152,8 @@ pub fn replace_md_section(
         content,
         out: String::new(),
         fenced: false,
+        fence_open_line: None,
+        fenced_heading: None,
         dropping: false, // контент секции/дубля до границы не копируется
         replaced: false,
         duplicates_removed: 0usize,
@@ -126,8 +161,8 @@ pub fn replace_md_section(
         measuring: false,
         twin: None,
     };
-    for line in md.lines() {
-        scan.step(line);
+    for (index, line) in md.lines().enumerate() {
+        scan.step(line, index + 1);
     }
     if scan.replaced {
         return Ok((
@@ -136,6 +171,18 @@ pub fn replace_md_section(
                 duplicates_removed: scan.duplicates_removed,
                 old_content_len: scan.old_content_len,
             },
+        ));
+    }
+    // Третья причина «not found» (#2156): искомый заголовок в теле есть, но
+    // лежит внутри незакрытого фенса — скан не считает его заголовком, и
+    // прежний отказ уводил лечить уровень/имя. Называем строку открытия и
+    // рецепт закрыть фенс (ADR-065: отказ с рецептом вместо тихой правки).
+    if let Some((heading_line, fence_line)) = scan.fenced_heading {
+        return Err(format!(
+            "section «{section}» at h{pin} not found — the heading «{heading_line}» is inside an \
+             unclosed code fence opened at line {fence_line}; headings inside a fence are not \
+             addressable. Close the fence via a section write carrying ## sections, or edit with \
+             a full task_body — don't change the level/name; nothing was written"
         ));
     }
     if let Some((level, twin_line)) = scan.twin {
@@ -212,13 +259,20 @@ fn twin_rejection(
 /// копируются; объём снятых строк (первая секция + её дубли) копится в
 /// old_content_len (мера гарда сжатия, #1572); тёзка чужого уровня
 /// собирается в тот же проход (гард стреляет только если матча не было;
-/// первая по порядку — детерминизм).
+/// первая по порядку — детерминизм). Строка открытия фенса и заголовок
+/// пина внутри него запоминаются для третьей причины «not found» (#2156):
+/// закрытый фенс сбрасывает запись — его содержимое по-прежнему контент.
 struct SectionScan<'a> {
     want: &'a str,
     pin: usize,
     content: &'a str,
     out: String,
     fenced: bool,
+    /// 1-based номер строки, открывшей текущий фенс (None — вне фенса).
+    fence_open_line: Option<usize>,
+    /// (байт-точная строка, строка открытия) заголовка пина внутри ещё
+    /// незакрытого фенса; сбрасывается при закрытии фенса.
+    fenced_heading: Option<(&'a str, usize)>,
     dropping: bool,
     replaced: bool,
     duplicates_removed: usize,
@@ -248,13 +302,28 @@ impl<'a> SectionScan<'a> {
         }
     }
 
-    fn step(&mut self, line: &'a str) {
+    fn step(&mut self, line: &'a str, line_no: usize) {
         if toggles_fence(line) {
             self.fenced = !self.fenced;
+            if self.fenced {
+                self.fence_open_line = Some(line_no);
+            } else {
+                // фенс закрыт: его содержимое — контент, не адресуемый
+                // заголовок; запись о попавшем внутрь заголовке снимается
+                self.fence_open_line = None;
+                self.fenced_heading = None;
+            }
             self.drop_or_copy(line);
             return;
         }
         if self.fenced {
+            if self.fenced_heading.is_none() {
+                if let Some((level, text)) = heading_of(line) {
+                    if level == self.pin && text == self.want {
+                        self.fenced_heading = Some((line, self.fence_open_line.unwrap_or(0)));
+                    }
+                }
+            }
             self.drop_or_copy(line);
             return;
         }
