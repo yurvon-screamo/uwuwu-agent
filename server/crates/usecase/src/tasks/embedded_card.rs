@@ -1,0 +1,69 @@
+//! Детектор вставки композитной карточки `task_get` (#2149, инстанс
+//! #1798). Вынесен из `tasks::write`: в write-path остаётся один вызов
+//! `signature` и один `refusal`, сложность файла записи не растёт.
+//! Ведущая шапка и хвостовая лента срезаются вызывающим до `signature`.
+
+use crate::error::UsecaseError;
+use crate::tasks::md_section::{heading_of, toggles_fence};
+
+/// След вставленной карточки внутри контента: fm-шапка с ключами рендера
+/// либо маркер ленты комментов на верхнем уровне, вне код-фенсов.
+/// Возврат: номер строки с единицы (с учётом срезанных ведущих обёрток)
+/// и ближайший h2 как секция находки — без ATX-префикса.
+pub(crate) fn signature(content: &str, line_offset: usize) -> Option<(usize, Option<&str>)> {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut fence = false;
+    let mut section = None;
+    for (index, line) in lines.iter().enumerate() {
+        let bare = line.trim_end_matches('\r');
+        if toggles_fence(bare) {
+            fence = !fence;
+            continue;
+        }
+        if fence {
+            continue;
+        }
+        if let Some((level, _)) = heading_of(bare) {
+            if level == 2 {
+                section = Some(bare[level..].trim());
+            }
+        }
+        let fm_card = bare == "--- fm ---" && fm_card_keys_follow(&lines, index);
+        let comments_card = bare.starts_with("--- comments (latest") && bare.ends_with(") ---");
+        if fm_card || comments_card {
+            return Some((index + 1 + line_offset, section));
+        }
+    }
+    None
+}
+
+/// Ключи рендера под маркером `--- fm ---`: три якоря, общие всем формам
+/// карточки, включая легаси (ADR-065, ADR-109). Частичная или посторонняя
+/// fm-шапка («--- fm ---» в прозе задачи про сам гард) карточкой не считается.
+fn fm_card_keys_follow(lines: &[&str], marker: usize) -> bool {
+    const KEYS: [&str; 3] = ["branch: ", "pr: ", "body_hash: "];
+    let mut found = [false; 3];
+    for line in lines.iter().skip(marker + 1).take(16) {
+        let bare = line.trim_end_matches('\r');
+        if bare.is_empty() || bare.starts_with('#') || bare == "--- fm ---" {
+            break;
+        }
+        for (index, key) in KEYS.iter().enumerate() {
+            if bare.starts_with(key) {
+                found[index] = true;
+            }
+        }
+    }
+    found.iter().all(|seen| *seen)
+}
+
+/// Отказ с местом находки и рецептом (ADR-065: отказ учит контракт):
+/// вычистить вставленный фрагмент, повторить запись; легитимную цитату
+/// обернуть в код-фенс.
+pub(crate) fn refusal(what: &str, number: u64, place: &str) -> UsecaseError {
+    UsecaseError::Board(format!(
+        "{what} of #{number}: write refused — a pasted task_get card (fm header / comments tail) \
+         is embedded at {place} outside a code fence; remove the pasted fragment and repeat the \
+         write; a legitimate quote belongs inside a ``` fence"
+    ))
+}

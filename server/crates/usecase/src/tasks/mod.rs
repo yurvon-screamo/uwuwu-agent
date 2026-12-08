@@ -7,6 +7,7 @@ pub mod board_status;
 pub mod clean;
 #[cfg(test)]
 mod edit_guard_tests;
+mod embedded_card;
 mod md_section;
 #[cfg(test)]
 mod md_section_tests;

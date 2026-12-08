@@ -7,6 +7,7 @@ use crate::naming;
 use crate::ports::{
     Clock, CommentRef, IssueFieldStore, StatusDelivery, TaskBoardRepo, TickStateStore,
 };
+use crate::tasks::embedded_card;
 use crate::tasks::md_section;
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -815,12 +816,16 @@ impl TaskWriter for TaskWriteUseCase {
             // Гард вставки композитной карточки (#1798, #2149): ведущая
             // шапка и хвостовая лента уже срезаны выше; здесь ловим след
             // карточки, застрявший в середине, — до сети и записи.
-            if let Some((line, section)) = embedded_card_signature(&stripped, header_lines) {
+            // Номер строки — по вводу `task_body`; для `task_body_section`
+            // вводом служит уже собранное тело, поэтому номер указывает
+            // на строку собранного тела, а не на строку переданной дельты (замечание
+            // Low ревью фикс-раунда; имя секции и рецепт в отказе верны).
+            if let Some((line, section)) = embedded_card::signature(&stripped, header_lines) {
                 let place = match section {
                     Some(name) => format!("section «{name}», line {line}"),
                     None => format!("line {line}"),
                 };
-                return Err(embedded_card_refusal("body", number, &place));
+                return Err(embedded_card::refusal("body", number, &place));
             }
             stripped
         };
@@ -1233,72 +1238,6 @@ fn is_comment_stamp(line: &str) -> bool {
     [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18]
         .iter()
         .all(|&i| bytes[i].is_ascii_digit())
-}
-
-/// След вставленной карточки `task_get` внутри контента (#2149, инстанс
-/// #1798): fm-шапка с ключами рендера либо маркер ленты комментов на
-/// верхнем уровне, вне код-фенсов. Ведущая шапка и хвостовая лента
-/// срезаются вызывающим до вызова этого детектора — здесь ловим только
-/// застрявшую в середине склейку, ранее проходившую под Ok-квитанцией.
-/// Возврат: номер строки с единицы (с учётом срезанных ведущих обёрток)
-/// и ближайший h2 как секция находки — без ATX-префикса (замечание Low
-/// ревью результата: «## Постановка» в отказе неудобно читать).
-fn embedded_card_signature(content: &str, line_offset: usize) -> Option<(usize, Option<&str>)> {
-    let lines: Vec<&str> = content.lines().collect();
-    let mut fence = false;
-    let mut section = None;
-    for (index, line) in lines.iter().enumerate() {
-        let bare = line.trim_end_matches('\r');
-        if md_section::toggles_fence(bare) {
-            fence = !fence;
-            continue;
-        }
-        if fence {
-            continue;
-        }
-        if let Some((level, _)) = md_section::heading_of(bare) {
-            if level == 2 {
-                section = Some(bare[level..].trim());
-            }
-        }
-        let fm_card = bare == "--- fm ---" && fm_card_keys_follow(&lines, index);
-        let comments_card = bare.starts_with("--- comments (latest") && bare.ends_with(") ---");
-        if fm_card || comments_card {
-            return Some((index + 1 + line_offset, section));
-        }
-    }
-    None
-}
-
-/// Ключи рендера под маркером `--- fm ---`: три якоря, общие всем формам
-/// карточки, включая легаси (ADR-065, ADR-109). Частичная или посторонняя
-/// fm-шапка («--- fm ---» в прозе задачи про сам гард) карточкой не считается.
-fn fm_card_keys_follow(lines: &[&str], marker: usize) -> bool {
-    const KEYS: [&str; 3] = ["branch: ", "pr: ", "body_hash: "];
-    let mut found = [false; 3];
-    for line in lines.iter().skip(marker + 1).take(16) {
-        let bare = line.trim_end_matches('\r');
-        if bare.is_empty() || bare.starts_with('#') || bare == "--- fm ---" {
-            break;
-        }
-        for (index, key) in KEYS.iter().enumerate() {
-            if bare.starts_with(key) {
-                found[index] = true;
-            }
-        }
-    }
-    found.iter().all(|seen| *seen)
-}
-
-/// Отказ с местом находки и рецептом (ADR-065: отказ учит контракт):
-/// вычистить вставленный фрагмент, повторить запись; легитимную цитату
-/// обернуть в код-фенс.
-fn embedded_card_refusal(what: &str, number: u64, place: &str) -> UsecaseError {
-    UsecaseError::Board(format!(
-        "{what} of #{number}: write refused — a pasted task_get card (fm header / comments tail) \
-         is embedded at {place} outside a code fence; remove the pasted fragment and repeat the \
-         write; a legitimate quote belongs inside a ``` fence"
-    ))
 }
 
 /// Дисплей-шапка task_get — рендер MCP-карточки, не носитель: агенты
@@ -3347,6 +3286,28 @@ mod tests {
         assert!(text.contains("fence"), "рецепт обхода цитаты: {text}");
         let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
         assert_eq!(stored, original, "носитель цел");
+    }
+
+    /// Сдвиг номера строки (Low ревью фикс-раунда): ведущая карточка
+    /// срезается, вторая застряла в середине. Отказ обязан называть
+    /// строку 23 исходного ввода агента, а не строку очищенного текста.
+    #[tokio::test]
+    async fn set_body_line_number_counts_leading_card_offset() {
+        let (u, _) = writecase(Arc::new(FakeFields::default()));
+        let input = format!(
+            "{}## Постановка\n\nСвоё тело.\n\n{}\n## План\n\nСвой план.\n",
+            pasted_card(),
+            pasted_card()
+        );
+        let err = u
+            .set_body("uwuwu", 1, Some(&input))
+            .await
+            .expect_err("вторая карточка отклоняется");
+        let text = err.to_string();
+        assert!(
+            text.contains("line 23"),
+            "номер строки по вводу агента: {text}"
+        );
     }
 
     /// Легитимная цитата композитной карточки внутри код-фенса проходит
