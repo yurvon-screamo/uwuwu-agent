@@ -145,6 +145,7 @@ the verdict arrives as a wakeup (`approve` → implement; `request_changes` → 
    A watcher past the shell timeout moves to the background and sends `<background-result>` — wait for that result; do not start another watcher and do not poll.
    Without `--watch`, both `gh pr checks` and `gt pr checks` return exit 8 = pending, not a verdict — transition only on EXIT=0; `--watch | tail` yields nothing until EOF, so read it after `<background-result>`.
    Before every return, including a body-only one — `git fetch origin <main>` + conflict probe `git merge-tree --write-tree origin/<main> HEAD` (in a contour without git-merge — its mergeable probe) and the PR state; resolve a conflict in the same turn;
+   After every push — `git rev-parse HEAD` vs `git rev-parse origin/<branch>`: `[detached HEAD <sha>]` in your commit output and «Everything up-to-date» right after your own commit are stop signals, not success; cure — `git checkout -B <branch> <sha>`, then push again.
    docs-only — no PR/CI-watch, the URL of the main wiki artifact into the PR cell; a repo without PR CI (per the repo doc) — CI-watch is skipped: full local verification, the fact into the body) — and **END THE TURN**
 
 ## Result review rounds
