@@ -85,9 +85,12 @@ pub(crate) fn toggles_fence(line: &str) -> bool {
 /// фенсы не должны давать отказ по чужой причине (ревью #2156 Low); маркер
 /// внутри фенса — часть контента, не хвост.
 pub(crate) fn unclosed_fence_line(content: &str) -> Option<(usize, &str)> {
+    let lines: Vec<&str> = content.lines().collect();
     let mut open = None;
-    for (index, line) in content.lines().enumerate() {
-        if open.is_none() && line.starts_with("--- comments (latest") && line.ends_with(") ---") {
+    for (index, &line) in lines.iter().enumerate() {
+        // тот же предикат, что и у среза ленты (ревью #2156 Low): маркер
+        // без записей в тело не срежется — фенс ниже подлежит гарду
+        if super::write::comments_tail_starts_at(&lines, index, open.is_some()) {
             break;
         }
         if toggles_fence(line) {

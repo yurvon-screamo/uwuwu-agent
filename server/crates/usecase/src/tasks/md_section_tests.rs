@@ -599,8 +599,8 @@ fn unclosed_fence_line_counts_toggles() {
 fn unclosed_fence_line_ignores_copied_comments_tail() {
     // хвост из скопированной карточки в тело не попадает — непарный фенс
     // внутри него не должен давать отказ по чужой причине (ревью #2156 Low)
-    let content =
-        "```gherkin\nСценарий: x\n```\n\n--- comments (latest 1 of 1) ---\n---\nдата\n```\n";
+    let content = "```gherkin\nСценарий: x\n```\n\n--- comments (latest 1 of 1) ---\n\
+                   ---\n2026-11-24T04:59:18Z\nлента\n```\n";
     assert_eq!(unclosed_fence_line(content), None);
     // маркер внутри фенса — часть контента, не хвост
     let inside = "```\n--- comments (latest 1 of 1) ---\n```\n";
@@ -703,6 +703,32 @@ fn paired_fence_content_keeps_following_headings_addressable() {
         out2.contains("### Риски и откат\nновое"),
         "секция ниже фенса правится секционно: {out2}"
     );
+}
+
+#[test]
+fn marker_quote_without_entries_does_not_hide_unpaired_fence() {
+    // ревью #2156 Low: маркер без записей остаётся в теле (strip его не срежет)
+    let content = "--- comments (latest 1 of 1) ---\n```gherkin\nСценарий: x\n";
+    assert_eq!(
+        unclosed_fence_line(content),
+        Some((2, "```gherkin")),
+        "маркер-цитата без записей — не хвост, фенс подлежит гарду"
+    );
+    let with_entries = "--- comments (latest 1 of 1) ---\n---\n2026-11-24T04:59:18Z\nлента\n```\n";
+    assert_eq!(
+        unclosed_fence_line(with_entries),
+        None,
+        "распознанная лента в тело не попадает"
+    );
+}
+
+#[test]
+fn unpaired_fence_after_marker_quote_refuses_section_write() {
+    let md = "## А\nстарое\n\n## Б\nвторое\n";
+    let content = "--- comments (latest 1 of 1) ---\n```gherkin\nСценарий: x";
+    let err = replace_md_section(md, "А", content).unwrap_err();
+    assert!(err.contains("unclosed"), "причина: {err}");
+    assert!(err.contains("content line 2"), "строка открытия: {err}");
 }
 
 // ——— body_hash (FNV-1a 64) ———
