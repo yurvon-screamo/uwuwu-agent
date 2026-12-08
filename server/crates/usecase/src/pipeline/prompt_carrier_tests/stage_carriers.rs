@@ -6,8 +6,9 @@
 use crate::pipeline::actions::{spawn_prompt, STAGE_PROMPTS};
 use crate::pipeline::analyst::analyst_prompt;
 use crate::pipeline::analyst_review::analyst_review_prompt;
+use crate::pipeline::stall_action::soft_ping_prompt;
 use crate::pipeline::tick::BoardPlan;
-use uwuwu_domain::{Status, Task};
+use uwuwu_domain::{Slot, Status, Task};
 
 const BOARD: &str = "BOARD-1647";
 const PROJECT: &str = "proj-1647";
@@ -19,6 +20,30 @@ fn board() -> BoardPlan {
         repo: "a/c".into(),
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
+    }
+}
+
+#[test]
+fn turn_contract_names_the_question_to_another_role() {
+    // #2007: третий легальный выход хода во всех трёх носителях контракта —
+    // спросил другую роль задачи и завершил ход, ответ придёт wakeup'ом.
+    let task = Task::new(7, "t".into(), Status::Design);
+    let carriers = [
+        ("spawn", spawn_prompt(&board(), &task, Slot::Dev, "ses_pin")),
+        (
+            "soft ping",
+            soft_ping_prompt(&board(), 7, Status::Design, false),
+        ),
+        (
+            "tester re-entry",
+            crate::pipeline::actions::tester_reentry_prompt(7),
+        ),
+    ];
+    for (name, text) in carriers {
+        assert!(
+            text.contains("task_ask"),
+            "{name}: третье ребро хода (task_ask) потеряно"
+        );
     }
 }
 
@@ -54,13 +79,131 @@ fn stage_markers_are_unambiguous() {
 #[test]
 fn spawn_prompt_carries_data_marker_pointer_and_contract() {
     let task = Task::new(7, "t".into(), Status::Design);
-    let prompt = spawn_prompt(&board(), &task, uwuwu_domain::Slot::Design);
+    let prompt = spawn_prompt(&board(), &task, uwuwu_domain::Slot::Design, "ses_pin");
 
     assert!(prompt.contains("#7") && prompt.contains(BOARD) && prompt.contains(PROJECT));
     assert!(prompt.contains("stage=developer/design"));
     assert!(prompt.contains("Methodology: agents/developer.md"));
     assert!(prompt.contains("SLEEPS after the reply"));
-    assert!(prompt.contains("uwuwu_person_show") && prompt.contains("uwuwu_docs_read"));
+    assert!(
+        prompt.contains("tools.uwuwu.person_show()")
+            && prompt.contains("tools.uwuwu.docs_read({slug:")
+    );
+}
+
+#[test]
+fn spawn_prompt_tool_examples_name_the_board_project() {
+    let task = Task::new(7, "t".into(), Status::Design);
+    for slot in [Slot::Design, Slot::Dev] {
+        let prompt = spawn_prompt(&board(), &task, slot, "ses_pin");
+        assert!(
+            prompt.contains(&format!(
+                "tools.uwuwu.task_edit({{number: 7, project: \"{PROJECT}\", status:"
+            )),
+            "{slot:?}: статусный вызов обязан нести проект доски"
+        );
+        assert!(
+            prompt.contains(&format!(
+                "tools.uwuwu.task_get({{number: 7, project: \"{PROJECT}\"}})"
+            )),
+            "{slot:?}: карточка читается с доски проекта"
+        );
+    }
+}
+
+#[test]
+fn spawn_prompt_examples_use_code_mode_call_form() {
+    let task = Task::new(7, "t".into(), Status::Design);
+    let prompt = spawn_prompt(&board(), &task, Slot::Dev, "ses_pin");
+
+    for call in [
+        "tools.uwuwu.task_get({number: 7, project:",
+        "tools.uwuwu.person_show()",
+        "tools.uwuwu.docs_read({slug:",
+        "tools.uwuwu.task_edit({number: 7, project:",
+        "tools.uwuwu.task_comment({number: 7, text:",
+        "tools.uwuwu.task_claim({number: 7, session:",
+    ] {
+        assert!(
+            prompt.contains(call),
+            "пример в форме Code Mode потерян: {call}"
+        );
+    }
+    for bare in [
+        "uwuwu_task_edit {",
+        "uwuwu_task_get {",
+        "uwuwu_person_show",
+        "uwuwu_docs_read {",
+        "uwuwu_task_comment",
+        "uwuwu_task_claim {",
+    ] {
+        assert!(
+            !prompt.contains(bare),
+            "голое MCP-имя в примере вызова: {bare}"
+        );
+    }
+}
+
+#[test]
+fn spawn_prompt_lists_project_docs_folder() {
+    let task = Task::new(7, "t".into(), Status::Design);
+    let prompt = spawn_prompt(&board(), &task, Slot::Design, "ses_pin");
+
+    assert!(
+        prompt.contains("tools.uwuwu.docs_ls({path: \"Projects/proj-1647\"})"),
+        "spawn prompt must point to the project docs folder"
+    );
+    assert!(
+        !prompt.contains("Deployment"),
+        "spawn prompt must not pin a doc name absent from the wiki"
+    );
+}
+
+#[test]
+fn spawn_prompt_claim_hint_only_for_dev_family() {
+    let task = Task::new(7, "t".into(), Status::Design);
+    for slot in [Slot::Design, Slot::Dev] {
+        let prompt = spawn_prompt(&board(), &task, slot, "ses_pin");
+        assert!(
+            prompt.contains("task_claim"),
+            "{slot:?}: дев-слот обязан уметь занять сессию"
+        );
+    }
+    for slot in [
+        Slot::PlanReview,
+        Slot::ResultReview,
+        Slot::Test,
+        Slot::TestReview,
+    ] {
+        let prompt = spawn_prompt(&board(), &task, slot, "ses_pin");
+        assert!(
+            !prompt.contains("task_claim"),
+            "{slot:?}: ревью- и тест-слоту заявка дев-слота не нужна — сессию пишет фабрика"
+        );
+    }
+}
+
+#[test]
+fn spawn_prompt_claim_hint_names_the_session_literal() {
+    // #2116: плейсхолдер «your ses_…» заставляет агента вычислять id в Code
+    // Mode, где нет process.env, — и валит весь первый батч вызовов.
+    let task = Task::new(7, "t".into(), Status::Design);
+    let session = "ses_pin";
+
+    for slot in [Slot::Design, Slot::Dev] {
+        let prompt = spawn_prompt(&board(), &task, slot, "ses_pin");
+
+        assert!(
+            prompt.contains(&format!(
+                "tools.uwuwu.task_claim({{number: 7, session: \"{session}\"}})"
+            )),
+            "{slot:?}: пример заявки обязан нести литерал id сессии"
+        );
+        assert!(
+            !prompt.contains("your ses_") && !prompt.contains("process.env"),
+            "{slot:?}: в промпте не осталось плейсхолдера, который нельзя вычислить в Code Mode"
+        );
+    }
 }
 
 #[test]
@@ -75,4 +218,28 @@ fn analyst_waves_point_to_their_defs_and_keep_owner_answer() {
     for prompt in [&wave, &wave_review] {
         assert!(prompt.contains("owner_answer") && prompt.contains("verbatim"));
     }
+}
+
+#[test]
+fn soft_ping_example_names_the_board_project_in_code_mode_call() {
+    let prompt = soft_ping_prompt(&board(), 7, Status::Testing, false);
+
+    assert!(prompt.contains(&format!(
+        "tools.uwuwu.task_edit({{number: 7, project: \"{PROJECT}\", status: <next stage>}})"
+    )));
+    assert!(!prompt.contains("uwuwu_task_edit {"));
+}
+
+#[test]
+fn soft_ping_names_current_status_as_non_closing() {
+    let prompt = soft_ping_prompt(&board(), 7, Status::Testing, false);
+
+    assert!(
+        prompt.contains("status «Testing»"),
+        "мягкий пинг не называет текущий статус строки: {prompt}"
+    );
+    assert!(
+        prompt.contains("that status is not a closing transition"),
+        "мягкий пинг не говорит, что текущий статус не закрывающий: {prompt}"
+    );
 }

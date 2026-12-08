@@ -336,6 +336,14 @@ pub struct PipelineCfg {
     pub sidecar_timeout_ms: u64,
     pub semantic_sync_timeout_ms: u64,
     pub task_env_gc_script: String,
+    /// Вопросы агентов роли задачи (#2007): выключатель прохода доставки.
+    /// Тулы при выключенном механизме честно отказывают (`task_answer`
+    /// работает — заданный вопрос надо закрывать).
+    pub questions_enabled: bool,
+    /// Кап вопросов на пару (строка × роль) за раунд стадии.
+    pub questions_round_cap: u32,
+    /// TTL вопроса: исход «ответа нет» и снятие подавления пинга.
+    pub questions_ttl_ms: u64,
 }
 
 /// MCP-слой и карточки задач.
@@ -1025,10 +1033,14 @@ mod tests {
     #[test]
     fn parses_gitea_tokens_env() {
         // #1269: мапа host=token через запятую; пробелы и пустые пары терпимы
-        let tokens = parse_gitea_tokens(" git.l4a.ru = tok1 , git.true-wash.com=tok2 ,, ").unwrap();
-        assert_eq!(tokens.get("git.l4a.ru").map(String::as_str), Some("tok1"));
+        let tokens =
+            parse_gitea_tokens(" git.example.invalid = tok1 , git.saas.example=tok2 ,, ").unwrap();
         assert_eq!(
-            tokens.get("git.true-wash.com").map(String::as_str),
+            tokens.get("git.example.invalid").map(String::as_str),
+            Some("tok1")
+        );
+        assert_eq!(
+            tokens.get("git.saas.example").map(String::as_str),
             Some("tok2")
         );
         assert_eq!(parse_gitea_tokens("").unwrap().len(), 0);
@@ -1045,7 +1057,7 @@ mod tests {
             "пустой host — громкая ошибка старта"
         );
         assert!(
-            parse_gitea_tokens("git.l4a.ru=tok1,git.l4a.ru=tok2").is_err(),
+            parse_gitea_tokens("git.example.invalid=tok1,git.example.invalid=tok2").is_err(),
             "дубликат хоста — громкая ошибка старта, не молчаливый last-wins"
         );
     }
@@ -1069,7 +1081,7 @@ mod tests {
             [hub]
             repo = "a/b"
             [executor]
-            name = "kisa"
+            name = "node-a"
             url = "http://127.0.0.1:1"
             [policy]
             cup = 7
@@ -1087,7 +1099,7 @@ mod tests {
             [hub]
             repo = "a/b"
             [executor]
-            name = "kisa"
+            name = "node-a"
             url = "http://127.0.0.1:1"
             [policy]
             cup = 7
@@ -1110,7 +1122,7 @@ mod tests {
             [hub]
             repo = "a/b"
             [executor]
-            name = "kisa"
+            name = "node-a"
             url = "http://127.0.0.1:1"
             [policy]
             cup = 7
@@ -1128,17 +1140,17 @@ mod tests {
     #[test]
     fn parses_named_executors_and_project_reference() {
         let raw = format!(
-            "{}\n[[executors]]\nname = \"redmi\"\nurl = \"http://127.0.0.1:2\"\n\
-             [[project]]\nname = \"1xgames\"\nboard = \"B2\"\nrepo = \"o/r\"\n\
-             checkout = \"D:/1x\"\nenv_root = \"D:/e\"\nexecutor = \"redmi\"\n",
+            "{}\n[[executors]]\nname = \"node-b\"\nurl = \"http://127.0.0.1:2\"\n\
+             [[project]]\nname = \"game-project\"\nboard = \"B2\"\nrepo = \"o/r\"\n\
+             checkout = \"D:/game-project\"\nenv_root = \"D:/e\"\nexecutor = \"node-b\"\n",
             base_two_projects()
         );
         let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
         assert_eq!(cfg.executors.len(), 1);
-        assert_eq!(cfg.executors[0].name, "redmi");
+        assert_eq!(cfg.executors[0].name, "node-b");
         assert_eq!(
             cfg.project[1].executor.as_deref(),
-            Some("redmi"),
+            Some("node-b"),
             "ссылка проекта на именованный исполнитель"
         );
         cfg.validate().expect("конфиг валиден");
@@ -1158,8 +1170,8 @@ mod tests {
     #[test]
     fn rejects_duplicate_executor_names() {
         let raw = format!(
-            "{}\n[[executors]]\nname = \"redmi\"\nurl = \"http://127.0.0.1:2\"\n\
-             [[executors]]\nname = \"redmi\"\nurl = \"http://127.0.0.1:3\"\n",
+            "{}\n[[executors]]\nname = \"node-b\"\nurl = \"http://127.0.0.1:2\"\n\
+             [[executors]]\nname = \"node-b\"\nurl = \"http://127.0.0.1:3\"\n",
             base_two_projects()
         );
         let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
@@ -1192,7 +1204,7 @@ mod tests {
     #[test]
     fn rejects_executor_named_as_default() {
         let raw = format!(
-            "{}\n[[executors]]\nname = \"kisa\"\nurl = \"http://127.0.0.1:2\"\n",
+            "{}\n[[executors]]\nname = \"node-a\"\nurl = \"http://127.0.0.1:2\"\n",
             base_two_projects()
         );
         let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
@@ -1206,7 +1218,7 @@ mod tests {
     #[test]
     fn rejects_non_http_named_executor_url() {
         let raw = format!(
-            "{}\n[[executors]]\nname = \"redmi\"\nurl = \"127.0.0.1:2\"\n",
+            "{}\n[[executors]]\nname = \"node-b\"\nurl = \"127.0.0.1:2\"\n",
             base_two_projects()
         );
         let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
@@ -1222,7 +1234,7 @@ mode = "observe"
 [hub]
 repo = "a/b"
 [executor]
-name = "kisa"
+name = "node-a"
 url = "http://127.0.0.1:1"
 [policy]
 cup = 7
@@ -1359,8 +1371,8 @@ env_root = "/tmp/env"
     #[test]
     fn rejects_unknown_executor_reference() {
         let raw = format!(
-            "{}\n[[project]]\nname = \"1xgames\"\nboard = \"B2\"\nrepo = \"o/r\"\n\
-             checkout = \"D:/1x\"\nenv_root = \"D:/e\"\nexecutor = \"нет-такого\"\n",
+            "{}\n[[project]]\nname = \"game-project\"\nboard = \"B2\"\nrepo = \"o/r\"\n\
+             checkout = \"D:/game-project\"\nenv_root = \"D:/e\"\nexecutor = \"нет-такого\"\n",
             base_two_projects()
         );
         let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
@@ -1455,19 +1467,13 @@ env_root = "/tmp/env"
     /// носителей #1333: у не-GitHub проектов `repo` остаётся GitHub-каркасом
     /// (единственный потребитель — PR-слой автомержа prs.probe/merge, код в
     /// форже), `checkout` = мастер-чекаут кода (cwd bootstrap-сессий).
-    /// Пин данных Т1: откат checkout true-washing на каркасный путь краснеет
-    /// здесь, а не падением спавнов на мёртвом cwd в проде.
+    /// Пин данных Т1: откат checkout проекта с не-GitHub носителем кода на
+    /// каркасный путь краснеет здесь, а не падением спавнов на мёртвом cwd.
     #[test]
     fn pipeline_config_carries_code_carrier_contract_1333() {
         let raw = include_str!("../../../config.toml");
         let cfg = toml::from_str::<Config>(raw).expect("прод-конфиг валиден");
-        let tw = cfg
-            .project
-            .iter()
-            .find(|p| p.name == "true-washing")
-            .expect("true-washing в прод-конфиге");
         // uwuwu#1726: проверяем структуру, а не значения конфига.
-        assert_eq!(tw.name, "true-washing", "проект из конфига");
         for p in &cfg.project {
             assert!(!p.checkout.is_empty(), "checkout {} задан", p.name);
             assert!(!p.env_root.is_empty(), "env_root {} задан", p.name);
@@ -1478,8 +1484,8 @@ env_root = "/tmp/env"
     /// Живая проба (гвард UWUWU_E2E=1, культура gitea_tests::live_probe_*):
     /// checkout каждого проекта прод-конфига существует и является живым
     /// git-чекаутом с origin — источником base для env-ворктри. Ловит класс
-    /// «мёртвого cwd» (#1333: checkout true-washing указывал на удалённый с
-    /// диска каталог — новые true-washing-спавны падали на bootstrap-этапе).
+    /// «мёртвого cwd» (#1333: checkout не-GitHub проекта указывал на удалённый
+    /// с диска каталог — новые спавны падали на bootstrap-этапе).
     /// Красная демонстрация против доТ1-конфига:
     /// `git show origin/master:server/config.toml > /tmp/cfg.toml &&
     /// UWUWU_E2E=1 UWUWU_CONFIG_UNDER_TEST=/tmp/cfg.toml cargo test -p
@@ -1499,8 +1505,8 @@ env_root = "/tmp/env"
         let cfg = toml::from_str::<Config>(&raw).expect("конфиг парсится");
         assert!(!cfg.project.is_empty(), "в конфиге есть проекты");
         // Проба живёт на ноде дефолтного экзекьютора: проекты, привязанные к
-        // именованному экзекьютору (пример: 1xgames → redmi за релеем,
-        // checkout — путь той ноды), с этой машины непроверяемы — скип.
+        // именованному экзекьютору за релеем (checkout — путь той ноды),
+        // с этой машины непроверяемы — скип.
         let default_name = cfg.executor.name.as_str();
         let local = cfg
             .project

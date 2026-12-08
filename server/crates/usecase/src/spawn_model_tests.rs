@@ -120,14 +120,14 @@ impl Clock for TestClock {
 struct NoopState;
 
 impl TickStateStore for NoopState {
-    fn last_comment_id(&self, _b: &str, _n: u64) -> Option<String> {
+    fn last_comment_id_for(&self, _b: &str, _n: u64, _s: Slot, _session: &str) -> Option<String> {
         None
     }
+    fn set_last_comment_id_for(&self, _b: &str, _n: u64, _s: Slot, _session: &str, _id: &str) {}
     fn last_seen_status(&self, _b: &str, _n: u64) -> Option<Status> {
         None
     }
     fn set_last_seen_status(&self, _b: &str, _n: u64, _s: Status) {}
-    fn set_last_comment_id(&self, _b: &str, _n: u64, _id: &str) {}
     fn dreamer_mark(&self, _s: &str) -> Option<DreamerMark> {
         None
     }
@@ -155,12 +155,20 @@ impl TickStateStore for NoopState {
     }
     fn mark_lost_session(&self, _: &str, _: u64, _: Status) {}
     fn clear_lost_session(&self, _: &str, _: u64) {}
+    fn class_conflict_explained(&self, _: &str, _: u64) -> bool {
+        false
+    }
+    fn set_class_conflict_explained(&self, _: &str, _: u64, _: bool) {}
     fn clear_spawn_ms(&self, _b: &str, _n: u64, _s: Slot) {}
     fn round_reentry_pending(&self, _b: &str, _n: u64) -> bool {
         false
     }
     fn set_round_reentry_pending(&self, _b: &str, _n: u64) {}
     fn clear_round_reentry_pending(&self, _b: &str, _n: u64) {}
+    fn dev_boundary(&self, _b: &str, _n: u64) -> Option<(u32, bool)> {
+        None
+    }
+    fn set_dev_boundary(&self, _b: &str, _n: u64, _: Option<(u32, bool)>) {}
     /// Аналитика: кулдауны волн/ревью и цикл-гварды (#1135).
     fn last_analys_ms(&self, _b: &str, _n: u64) -> Option<u64> {
         None
@@ -348,8 +356,17 @@ impl WikiRepo for CronWiki {
     async fn write_doc(&self, _s: &str, _c: &str, _m: &str) -> UsecaseResult<()> {
         Ok(())
     }
-    async fn append_doc(&self, _s: &str, _l: &str, _m: &str) -> UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _s: &str,
+        _l: &str,
+        _m: &str,
+        _now: &str,
+    ) -> UsecaseResult<crate::AppendOutcome> {
+        Ok(crate::AppendOutcome {
+            lines: 0,
+            fm: crate::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 
@@ -455,6 +472,7 @@ async fn dreamer_spawn_carries_model_from_server_map() {
         models: models(),
         checkout: "/tmp".into(),
         cup: 7,
+        peak: PeakWindow::default(),
     };
 
     // Act

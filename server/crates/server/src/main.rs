@@ -121,7 +121,7 @@ fn main() -> Result<(), BootError> {
 
 /// Композиция исполнителей и роутера «проект → executor» (#1203):
 /// дефолтный [executor]/UWUWU_EXECUTOR_URL + клиенты именованных
-/// [[executors]]; basic-пароль и гейт-кука общие (redmi использует тот же
+/// [[executors]]; basic-пароль и гейт-кука общие (именованный исполнитель использует тот же
 /// UWUWU_OPENCODE_PASSWORD). Спавн-бюджет — один на все per-project
 /// хэндлы; UWUWU_SPAWNS_MAX_PER_HOUR=0 — kill-switch (деф. 10).
 fn build_sessions(
@@ -419,19 +419,32 @@ async fn run(
     // Blob-канал (#1292): сборка из env — см. build_blob_usecase.
     let blobs_usecase = build_blob_usecase()?;
 
+    // Писатель один: комментарий вопроса/ответа публикуется тем же
+    // write-путём, что и обычный коммент (#2007).
+    let task_writer = Arc::new(uwuwu_usecase::TaskWriteUseCase {
+        board: board.clone(),
+        fields: field_store,
+        boards: boards_cfg.clone(),
+        clock: clock.clone(),
+        state: state.clone(),
+    });
+    let questions = Arc::new(uwuwu_usecase::QuestionsUseCase {
+        board: board.clone(),
+        boards: boards_cfg.clone(),
+        sessions: sessions.clone(),
+        state: state.clone(),
+        clock: clock.clone(),
+        writer: task_writer.clone(),
+    });
+
     let tool_hub = Arc::new(api::ToolHub {
         blobs: blobs_usecase,
         tasks: task_view,
         goals: goals_view,
         docs: Arc::new(uwuwu_usecase::DocsView::new(wiki.clone())),
         person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
-        writer: Arc::new(uwuwu_usecase::TaskWriteUseCase {
-            board: board.clone(),
-            fields: field_store,
-            boards: boards_cfg.clone(),
-            clock: clock.clone(),
-            state: state.clone(),
-        }),
+        writer: task_writer,
+        questions,
         clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
             // driver-независимо: gh-хаб и memory-хаб несут CleanBoardRepo
             clean: match &memory_hub {
@@ -629,6 +642,7 @@ async fn run(
                 .map(|(_, _, checkout)| checkout.clone())
                 .unwrap_or_default(),
             cup: plan.policy.cup,
+            peak: plan.policy.peak,
         });
         sidecars.push(Sidecar {
             name: "analys".into(),

@@ -46,9 +46,9 @@ fn parse_verdict(text: &str, row: &str) -> Option<Verdict> {
     })
 }
 
-/// Слепки сессий в env строки: точные пути env-корня и repo (сессии
-/// создаются в корне, агенты живут и в repo — семантика точного
-/// равенства guard.rs, без нормализаций).
+/// Session sightings in the row's env: exact env root and repo paths.
+/// Legacy sessions live in the root, new ones in repo/ — the same exact
+/// matching semantics as guard.rs, without normalisation.
 fn sessions_in_env<'a>(
     sightings: &'a [SessionSighting],
     env_root: &str,

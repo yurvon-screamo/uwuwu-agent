@@ -245,7 +245,10 @@ async fn task_close_resolves_board_of_the_row_multiboard() {
     let writer = crate::tasks::write::TaskWriteUseCase {
         board: board.clone(),
         fields,
-        boards: vec![("uwuwu".into(), "B1".into()), ("origa".into(), "B2".into())],
+        boards: vec![
+            ("uwuwu".into(), "B1".into()),
+            ("demo-project".into(), "B2".into()),
+        ],
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
     };
@@ -277,7 +280,10 @@ async fn task_close_row_on_first_board_still_closes_there() {
     let writer = crate::tasks::write::TaskWriteUseCase {
         board: board.clone(),
         fields,
-        boards: vec![("uwuwu".into(), "B1".into()), ("origa".into(), "B2".into())],
+        boards: vec![
+            ("uwuwu".into(), "B1".into()),
+            ("demo-project".into(), "B2".into()),
+        ],
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
     };
@@ -313,7 +319,10 @@ async fn task_close_missing_row_is_a_loud_error_without_mutations() {
     let writer = crate::tasks::write::TaskWriteUseCase {
         board: board.clone(),
         fields,
-        boards: vec![("uwuwu".into(), "B1".into()), ("origa".into(), "B2".into())],
+        boards: vec![
+            ("uwuwu".into(), "B1".into()),
+            ("demo-project".into(), "B2".into()),
+        ],
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
     };
@@ -345,6 +354,8 @@ async fn enrichment_failure_skips_row() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions::new());
     let u = TickUseCase {
@@ -377,10 +388,12 @@ async fn enrichment_failure_skips_row() {
 
 #[test]
 fn env_repo_dir_formula_is_pinned() {
-    // ревью Low: формула env-директории одна — спавн и гард строят путь
-    // одной функцией; формат пинится тестом (расхождение = тихая слепота)
-    assert_eq!(board_plan().env_repo_dir(50), "/tmp/env/50");
-    assert_eq!(board_plan().env_repo_dir(1), "/tmp/env/1");
+    // Both path forms come from one place: the guard takes the env root,
+    // the work session starts in the repo worktree.
+    assert_eq!(board_plan().env_dir(50), "/tmp/env/50");
+    assert_eq!(board_plan().env_repo_dir(50), "/tmp/env/50/repo");
+    assert_eq!(board_plan().env_dir(1), "/tmp/env/1");
+    assert_eq!(board_plan().env_repo_dir(1), "/tmp/env/1/repo");
 }
 
 /// Транспортный отказ executor'а — факт тика поимённо (#1312): громкость
@@ -397,6 +410,8 @@ async fn executor_failure_lands_in_outcome_by_name() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions {
         list_fails: true,
@@ -446,16 +461,18 @@ async fn named_executor_failure_is_isolated_from_healthy_peer() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         }),
         sessions: Arc::new(SessionRouter::new(
-            "kisa",
+            "node-a",
             default_gw.clone(),
             vec![(
-                "1xgames".to_string(),
+                "game-project".to_string(),
                 named_gw.clone() as Arc<dyn AgentSessionGateway>,
             )],
             std::collections::HashMap::from([(
-                "1xgames".to_string(),
+                "game-project".to_string(),
                 named_gw.clone() as Arc<dyn AgentSessionGateway>,
             )]),
         )),
@@ -475,7 +492,7 @@ async fn named_executor_failure_is_isolated_from_healthy_peer() {
     let out = u.run(&routed_plan(Mode::Live)).await.unwrap();
     assert_eq!(
         out.executors_failed,
-        vec!["1xgames".to_string()],
+        vec!["game-project".to_string()],
         "здоровый пир не попадает в отказ-список"
     );
 }

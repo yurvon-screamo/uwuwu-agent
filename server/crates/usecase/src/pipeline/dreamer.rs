@@ -8,7 +8,7 @@ use crate::ports::{Clock, DreamerMark, SessionInfo, SessionSpec, TickStateStore}
 use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
 use std::sync::Arc;
-use uwuwu_domain::{Agent, AgentSlot};
+use uwuwu_domain::{Agent, AgentSlot, PeakWindow};
 
 /// Idle-порог: уснувшая = нет активности 30 минут и есть финал.
 const IDLE_MS: u64 = 30 * 60_000;
@@ -30,6 +30,9 @@ pub struct DreamerUseCase {
     /// Единый кап активных ходов исполнителя (policy.cup): дример-спавн
     /// откладывается при полном капе (#1231).
     pub cup: usize,
+    /// Пик-окно провайдера (policy.peak): дрим-действия не запускаются,
+    /// пока окно держится для модели дримера (задача #2113).
+    pub peak: PeakWindow,
 }
 
 impl DreamerUseCase {
@@ -60,6 +63,22 @@ impl DreamerUseCase {
         let live: std::collections::HashSet<String> = list.iter().map(|s| s.id.clone()).collect();
         if failed.is_empty() {
             self.state.prune_dreamer(&live);
+        }
+        // Peak-окно держит дрим-действия целевого провайдера (#2113): модель
+        // дримера — та же, что у спавна носителя; чужие провайдеры работают
+        // в окне. Гейт считается временем каждого тика: отложенного носителя
+        // нет, кандидат остаётся и обрабатывается после конца окна. Гигиена
+        // state выше уже сделана — пик не копит мёртвые записи.
+        let dreamer_model = self.models.for_agent(Agent::Dreamer);
+        if crate::spawn_models::peak_applies(&dreamer_model)
+            && self.peak.holds(self.clock.utc_minute())
+        {
+            tracing::info!(
+                event = "dreamer.deferred_peak",
+                model = %format!("{}/{}", dreamer_model.model.provider(), dreamer_model.model.id()),
+                "Дрим-действия отложены: peak-окно провайдера"
+            );
+            return Ok(0);
         }
         // ≤1 живого дримера — busy-признак (ход в полёте, #1231): outcome
         // при новом ходе не очищается, дубль-дример на 2+ ходе был незаметен

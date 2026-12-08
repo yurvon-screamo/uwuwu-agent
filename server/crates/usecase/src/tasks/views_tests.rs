@@ -36,11 +36,20 @@ impl WikiRepo for MemWiki {
         self.0.lock().unwrap().insert(slug.into(), content.into());
         Ok(())
     }
-    async fn append_doc(&self, slug: &str, line: &str, _m: &str) -> UsecaseResult<usize> {
+    async fn append_doc(
+        &self,
+        slug: &str,
+        line: &str,
+        _m: &str,
+        _now: &str,
+    ) -> UsecaseResult<crate::AppendOutcome> {
         let mut docs = self.0.lock().unwrap();
         let entry = docs.entry(slug.into()).or_default();
         entry.push_str(&format!("{line}\n"));
-        Ok(entry.lines().count())
+        Ok(crate::AppendOutcome {
+            lines: entry.lines().count(),
+            fm: crate::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 
@@ -57,7 +66,7 @@ fn row(item_id: &str, title: &str, repo: &str, status: Status) -> RowRef {
 #[test]
 fn a_unique_number_resolves_to_its_single_row_in_the_hub_repo() {
     let resolved = disambiguate(
-        "Задачи origa",
+        "Задачи demo-project",
         1028,
         vec![row(
             "PVTI_hub",
@@ -75,12 +84,12 @@ fn a_unique_number_resolves_to_its_single_row_in_the_hub_repo() {
 #[test]
 fn a_single_foreign_repo_row_is_refused_even_without_a_twin() {
     let err = disambiguate(
-        "Задачи origa",
+        "Задачи demo-project",
         1028,
         vec![row(
             "PVTI_repo",
             "issue проекта",
-            "yurvon-screamo/origa",
+            "yurvon-screamo/demo-project",
             Status::ReviewResult,
         )],
         "yurvon-screamo/uwuwu-hub",
@@ -88,14 +97,14 @@ fn a_single_foreign_repo_row_is_refused_even_without_a_twin() {
     .expect_err("один, но чужой носитель");
     let text = err.to_string();
     assert!(text.contains("ambiguous"), "{text}");
-    assert!(text.contains("yurvon-screamo/origa"), "{text}");
+    assert!(text.contains("yurvon-screamo/demo-project"), "{text}");
     assert!(text.contains("NO read or write"), "{text}");
 }
 
 #[test]
 fn two_rows_with_one_number_are_refused_with_both_candidates() {
     let err = disambiguate(
-        "Задачи origa",
+        "Задачи demo-project",
         1028,
         vec![
             row(
@@ -107,7 +116,7 @@ fn two_rows_with_one_number_are_refused_with_both_candidates() {
             row(
                 "PVTI_repo",
                 "issue проекта",
-                "yurvon-screamo/origa",
+                "yurvon-screamo/demo-project",
                 Status::ReviewResult,
             ),
         ],
@@ -120,14 +129,14 @@ fn two_rows_with_one_number_are_refused_with_both_candidates() {
     assert!(text.contains("PVTI_repo"), "{text}");
     assert!(text.contains("хаб-эпик"), "{text}");
     assert!(text.contains("issue проекта"), "{text}");
-    assert!(text.contains("yurvon-screamo/origa"), "{text}");
+    assert!(text.contains("yurvon-screamo/demo-project"), "{text}");
 }
 
 #[test]
 fn repo_match_ignores_case_and_surrounding_spaces() {
     // То же написание разным регистром — своя строка, не отказ (#1812).
     let resolved = disambiguate(
-        "Задачи origa",
+        "Задачи demo-project",
         1028,
         vec![row(
             "PVTI_hub",
@@ -143,8 +152,13 @@ fn repo_match_ignores_case_and_surrounding_spaces() {
 
 #[test]
 fn a_missing_row_is_reported_as_not_found() {
-    let err = disambiguate("Задачи origa", 1028, Vec::new(), "yurvon-screamo/uwuwu-hub")
-        .expect_err("строки нет");
+    let err = disambiguate(
+        "Задачи demo-project",
+        1028,
+        Vec::new(),
+        "yurvon-screamo/uwuwu-hub",
+    )
+    .expect_err("строки нет");
     assert!(matches!(err, ViewError::NotFound(_)), "{err}");
 }
 
@@ -153,7 +167,7 @@ async fn person_show_reads_top_level_readme() {
     // Главный путь: person_show читает person/README и отдаёт тело.
     let wiki = Arc::new(MemWiki(Mutex::new(std::collections::HashMap::from([(
         "person/README".into(),
-        "---\ntitle: PERSON\n---\n\nЮра. Тех. Лид. Ответ на русском.\n".into(),
+        "---\ntitle: PERSON\n---\n\nТестовая персона. Ответ на русском.\n".into(),
     )]))));
     let md = PersonView::new(wiki).show().await.unwrap();
     assert!(

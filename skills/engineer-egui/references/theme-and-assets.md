@@ -1,8 +1,8 @@
 # Theme tokens and assets
 
 Sources: storytold/craft-launcher `crates/ui-egui/src/theme.rs` at revision
-`b7197ae7e5d22d1f3eeb8a27f62ed518654e7898`, the vendored subset in foilcap
-`ai-toolbox-ui/src/theme.rs`, and foilcap ADR-030.
+`b7197ae7e5d22d1f3eeb8a27f62ed518654e7898`, the vendored subset in tool-project
+`toolkit-ui/src/theme.rs`, and tool-project ADR-030.
 
 ## Design language
 
@@ -52,12 +52,12 @@ Apply OS reduce-motion settings through the eframe host bridge. Set
 `animation_time` to `0.0` and `scroll_animation` to none when the OS asks for
 reduced motion. Keep progress and spinner motion: it reports ongoing work.
 
-foilcap uses a constant reduce-motion flag. The OS signal wiring stays future
+tool-project uses a constant reduce-motion flag. The OS signal wiring stays future
 work. Do not claim a setting is honoured when a constant overrides it.
 
 ## Theme lock
 
-ADR-030 locks foilcap to a dark-only theme. The upstream light tokens are not
+ADR-030 locks tool-project to a dark-only theme. The upstream light tokens are not
 vendored. If a project needs a light theme, take both token sets from the same
 upstream file and test contrast in both themes.
 
@@ -68,5 +68,5 @@ Apache-2.0. Do not copy brand files into a skill or a product. App icons and
 nightly icon variants belong to their own repositories and keep their own
 licences. Every copied asset gets an `ATTRIBUTION.md` row in the same change.
 
-Source slugs in uwuwu: `Projects/foilcap/ADR/ADR-030: Дизайн-система
-ai-toolbox-ui — vendored-subset от craft-launcher`.
+Source in uwuwu: ADR-030 (design-system tokens of the vendored subset) of `tool-project`;
+resolve the live slug via `uwuwu_search`.

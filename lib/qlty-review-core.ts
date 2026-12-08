@@ -16,7 +16,7 @@ export interface QltyFinding {
   path: string
   /** null = строка неизвестна: SARIF допускает локацию без region/startLine
    * (whole-file находка) — рендерится «строка неизвестна», вызов не падает
-   * (инцидент 10.11, origa 20261108203611). */
+   * (инцидент 10.11, demo-project 20261108203611). */
   line: number | null
   message: string
 }
@@ -26,7 +26,7 @@ export type ReviewLevel = "note" | "low" | "medium" | "high"
 
 export interface ReviewInput {
   scope: ReviewScope
-  /** репо для прогона (cwd тула — сервер опенкода, не сессия агента) */
+  /** репо для прогона (дефолт — каталог сессии агента, см. qlty-review-directory) */
   directory: string
   /** дефолт origin/master */
   upstream?: string

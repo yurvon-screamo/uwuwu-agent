@@ -34,35 +34,54 @@ impl TickUseCase {
         // Re-entry маркер открыт (#1607, #1626): вход ждёт доставки
         // wakeup-путём (раунд-промпт/дельта) — мягкий пинг «переведи
         // статус» сюда не ходит: инструкция ложна для держателя входа.
-        // Маркер ставят только Test/ревью-слоты — на чужой стадии
+        // Общий маркер ставят только Test/ревью-слоты — на чужой стадии
         // (Dev/Design) пропуск не действует, иначе открытый маркер
         // давил бы чужой сталл-детект после ухода строки из стадии входа.
-        let marker_stage = slot == Slot::Test || slot.is_review();
-        if marker_stage
-            && self
-                .state
-                .round_reentry_pending(&board.board, task.number())
-        {
+        // Граница дева (#1993) — отдельная запись и только на слоте Dev.
+        let waiting = if slot == Slot::Dev {
+            self.state
+                .dev_boundary(&board.board, task.number())
+                .is_some()
+        } else {
+            (slot == Slot::Test || slot.is_review())
+                && self
+                    .state
+                    .round_reentry_pending(&board.board, task.number())
+        };
+        if waiting {
             tracing::debug!(
                 event = "stall.reentry_open",
                 number = task.number(),
                 slot = naming::slot_key(slot),
-                "Сталл-пасс пропущен: re-entry маркер открыт — вход доставляется wakeup-путём"
+                "Сталл-пасс пропущен: вход доставляется wakeup-путём"
             );
             return Ok(StallAct::None);
+        }
+        // Открытый вопрос спрашивающего (#2007): ожидание ответа роли —
+        // не тишина. Подавление до доставки обратной ноги (ответ/исход)
+        // или терминального исхода; при выключенном механизме не
+        // подавляем — иначе строка висит подавленной навсегда.
+        if crate::runtime_cfg::pipeline::questions_enabled() && self.state.asker_awaits(&session) {
+            out.stall_question_pending += 1;
+            tracing::debug!(
+                event = "stall.question_pending",
+                number = task.number(),
+                slot = naming::slot_key(slot),
+                session = %session,
+                "Сталл-пасс пропущен: у держателя открыт вопрос роли"
+            );
+            return Ok(StallAct::QuestionPending);
         }
         // нет данных/ошибка чтения — не сталл (мёртвую сессию заберёт decide);
         // тишина короче мягкого порога — оба класса молчат, idle-пробу
         // (HTTP хвоста сообщений) не тратим на свежие строки
-        let silence = match self
+        let last_activity = match self
             .sessions
             .project(&board.project)
             .last_activity_ms(&session)
             .await
         {
-            Ok(Some(ms)) => self.clock.now_ms().saturating_sub(ms),
-            // пустой журнал легитимной сессии — тишина 0, тихий пропуск
-            Ok(None) => 0,
+            Ok(v) => v,
             // недостоверная проба (транспорт, окно гейт-заглушки #1160):
             // сталл-проход строки откладывается громко — эскалация и
             // запись каунтеров по ненадёжному вердикту недопустимы (#1281)
@@ -76,6 +95,10 @@ impl TickUseCase {
                 return Ok(StallAct::ProbeFailed);
             }
         };
+        // пустой журнал легитимной сессии — тишина 0, тихий пропуск
+        let silence = last_activity
+            .map(|ms| self.clock.now_ms().saturating_sub(ms))
+            .unwrap_or(0);
         if silence < STALL_SOFT_SILENCE_MS {
             return Ok(StallAct::None);
         }
@@ -159,10 +182,31 @@ impl TickUseCase {
         // этом процессе — один пинг, дальше контур идёт обычным ходом.
         if stale_round {
             return self
-                .stall_ping_round(board, task, slot, &session, soft, silence, now, cup)
+                .stall_ping_round(
+                    board,
+                    task,
+                    slot,
+                    &session,
+                    soft,
+                    silence,
+                    now,
+                    cup,
+                    last_activity,
+                )
                 .await;
         }
-        self.stall_action(board, task, slot, &session, soft, silence, count, now, cup)
-            .await
+        self.stall_action(
+            board,
+            task,
+            slot,
+            &session,
+            soft,
+            silence,
+            count,
+            now,
+            cup,
+            last_activity,
+        )
+        .await
     }
 }

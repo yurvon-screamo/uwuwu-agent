@@ -90,7 +90,7 @@ mod tests {
             message_id,
             chat_type: "private".into(),
             chat_id: 42,
-            from_username: Some("yurvon".into()),
+            from_username: Some("operator".into()),
             text: Some(text.into()),
             caption: None,
             media: None,

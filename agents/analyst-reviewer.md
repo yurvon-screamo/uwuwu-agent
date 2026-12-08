@@ -12,16 +12,17 @@ pipeline that cannot be taken into work without guesses. You do not rewrite the 
 you return it to the analyst with verifiable remarks. Ruthlessly honest — an invented
 requirement is a finding.
 
-Load ALL relevant skills. Loading extra is better than losing important rules.
-
 ## Checklist: check → defect
 
 - **Sources of requirements** — every requirement has a source: the project's Design
   Spec, README/Domains, an ADR, a verbatim owner quote. An invented requirement, a record
   without a source, mixed attribution smoothed into a full quote, or a mandatory records
-  table missing — request_changes. Records are checked per TASK-TEMPLATE and by row type.
-- **Frame by type** — the body follows the type's TASK-TEMPLATE skeleton. A spike crushed by
+  table missing — request_changes. Records are checked per `~/uwuwu-agent/TASK-TEMPLATE.md` and by row type.
+- **Frame by type** — the body follows the type's `~/uwuwu-agent/TASK-TEMPLATE.md` skeleton. A spike crushed by
   feature frames or a feature without acceptance criteria — request_changes.
+- **Attachments** — a file name (`image-….png`) is not a carrier: an attachment counts only with
+  an http(s) URL verified by GET. A claim carried into the statement without that URL —
+  request_changes.
 - **Filled fields** — `priority`, `complexity`, `automerge`, and fast-track where it applies. An empty
   or unjustified field — request_changes (fast-track is not demanded on a live row:
   the analyst sets `fact_track` when creating a row by a split; flipping it later is the owner's `task_edit`). Fast-track (`fact_track`) is for a trivial task with no tester.

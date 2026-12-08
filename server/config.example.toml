@@ -23,7 +23,7 @@ repo = "yurvon-screamo/uwuwu-hub"
 # нет/пусто — Gitea-PR ждут владельца в Review (Foreign), деплой не ломается
 
 [executor]
-name = "kisa"
+name = "node-a"
 url = "https://opencode.uwuwu.net"
 # basic-пароль опенкода: env UWUWU_OPENCODE_PASSWORD
 
@@ -106,48 +106,48 @@ name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
 # мастер-чекаут проекта на исполнителе (cwd bootstrap-сессии)
-checkout = "/home/yurvon/uwuwu-agent"
+checkout = "/home/operator/uwuwu-agent"
 # корень env задач на исполнителе (~/agents-env)
-env_root = "/home/yurvon/agents-env"
+env_root = "/home/operator/agents-env"
 
 # Подключены 16.11 (доски смигрированы: fm→колонки/поля, ∅→Todo); строки
 # вне действующих стадий — конвейер не спавнит (владелец: «в работу не берём»).
-# true-washing/foilcap: каркасные GitHub-репо (основной код в Gitea —
+# saas-project/tool-project: каркасные GitHub-репо (основной код в Gitea —
 # см. их Деплоймент в вики).
 [[project]]
-name = "origa"
-board = "Задачи origa"
-repo = "yurvon-screamo/origa"
-checkout = "/home/yurvon/origa"
-env_root = "/home/yurvon/agents-env"
+name = "demo-project"
+board = "Задачи demo-project"
+repo = "yurvon-screamo/demo-project"
+checkout = "/home/operator/demo-project"
+env_root = "/home/operator/agents-env"
 
 [[project]]
-name = "true-washing"
-board = "Задачи true-washing"
-repo = "yurvon-screamo/true-washing"
-checkout = "/home/yurvon/true-washing"
-env_root = "/home/yurvon/agents-env"
+name = "saas-project"
+board = "Задачи saas-project"
+repo = "yurvon-screamo/saas-project"
+checkout = "/home/operator/saas-project"
+env_root = "/home/operator/agents-env"
 
 [[project]]
-name = "foilcap"
-board = "Задачи foilcap"
-repo = "yurvon-screamo/foilcap"
-checkout = "/home/yurvon/foilcap"
-env_root = "/home/yurvon/agents-env"
+name = "tool-project"
+board = "Задачи tool-project"
+repo = "yurvon-screamo/tool-project"
+checkout = "/home/operator/tool-project"
+env_root = "/home/operator/agents-env"
 
 # Мульти-экзекьютор (#1203): дополнительные именованные исполнители и
 # ссылка проекта на них. Проект без executor — дефолтный [executor].
 # [[executors]]
-# name = "redmi"
+# name = "node-b"
 # url = "http://relay.railway.internal:2336"
 #
 # [[project]]
-# name = "1xgames"
-# board = "Задачи 1xgames"
-# repo = "yurvon-screamo/1xgames"
-# checkout = "D:/1xgames/game-service"
+# name = "game-project"
+# board = "Задачи game-project"
+# repo = "yurvon-screamo/game-project"
+# checkout = "D:/game-project/game-app"
 # env_root = "D:/agents-env"
-# executor = "redmi"
+# executor = "node-b"
 
 # Операционные значения (uwuwu#1726): шаблон, все ключи обязательны при загрузке.
 [search]
@@ -205,6 +205,13 @@ verify_attempts = 3
 verify_pause_ms = 1000
 state_cap = 5000
 spawns_max_per_hour = 10
+# Вопросы агентов роли задачи (#2007): выключатель прохода доставки.
+# Тулы при выключенном механизме честно отказывают (task_answer работает).
+questions_enabled = false
+# Кап вопросов на пару (строка x роль) за раунд стадии.
+questions_round_cap = 3
+# TTL вопроса: исход «ответа нет» и снятие подавления пинга (6 ч).
+questions_ttl_ms = 21600000
 spawn_budget_window_ms = 3600000
 memory_snapshot_period_ms = 1800000
 sidecar_timeout_ms = 120000

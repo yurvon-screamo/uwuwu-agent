@@ -1,6 +1,7 @@
 //! Будильники и доставка: коммент-хвосты, verdict-окна, self-эхо.
 
 use super::*;
+use std::sync::atomic::AtomicU64;
 
 /// Пин lifecycle-роутинга (#1248): будильник живой stage-сессии routed-проекта
 /// ходит в гейтвей проекта; дефолтный prompt не получил.
@@ -56,30 +57,12 @@ async fn own_comment_of_holding_session_is_not_delivered_and_baseline_stays() {
     state.mark_own_comment("own-echo", 10);
 
     // геометрия прод-эха: seen-бейзлайн стоит, хвост = свой коммент
-    state.set_last_comment_id("Задачи uwuwu", 61, "old-seen");
-    let (u, sessions, state) = wake_usecase(
-        vec![dev_task(61, "ses_dev_61")],
-        vec![
-            CommentRef {
-                id: "old-seen".into(),
-                created_ms: 1000,
-                body: "старое".into(),
-            },
-            CommentRef {
-                id: "own-echo".into(),
-                created_ms: 3000,
-                body: "мой отчёт".into(),
-            },
-        ],
-        Some(5000),
-        true,
-        state,
-    );
+    let (u, sessions, state) = wake_tail(state, "old-seen", "own-echo", "мой отчёт");
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 0, "свой коммент не будит");
     assert!(sessions.prompts.lock().unwrap().is_empty());
     assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
+        state.last_seen_id().as_deref(),
         Some("old-seen"),
         "читатель родился до коммента — хвост ждёт следующего держателя (#1533)"
     );
@@ -112,9 +95,42 @@ async fn own_comment_older_than_reader_birth_is_sliced_and_baseline_moves() {
     assert_eq!(out.wakeups, 0, "коммент до спавна не будит свежую сессию");
     assert!(sessions.prompts.lock().unwrap().is_empty());
     assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
+        state.last_seen_id().as_deref(),
         Some("triage-echo"),
         "бейзлайн тихо встал на последний — эхо не вернётся следующим тиком"
+    );
+}
+
+/// #2016 (ревью r2, Low-4): коммент юзера, изданный до рождения сессии,
+/// покрыт спавн-промптом и не приходит wakeup'ом — член рождения работает
+/// для всех комментов, а не только для реестровых постов сервера.
+#[tokio::test]
+async fn pre_birth_user_comment_is_not_delivered_as_wakeup() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_spawn("Задачи uwuwu", 65, Slot::Dev, 2000);
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(65, "ses_dev_65")],
+        vec![CommentRef {
+            id: "older-user".into(),
+            created_ms: 1500,
+            body: "ответ владельца до рождения сессии".into(),
+        }],
+        Some(1000),
+        true,
+        state,
+    );
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.wakeups, 0, "дородовой коммент не будит новую сессию");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "спавн-промпт уже покрыл коммент"
+    );
+    assert_eq!(
+        state.last_seen_id().as_deref(),
+        Some("older-user"),
+        "курсор сдвигается поглощением — ретрая не будет"
     );
 }
 
@@ -124,7 +140,7 @@ async fn mixed_tail_delivers_foreign_comments_only() {
     // seen двигается на фактический последний (здесь — чужой).
     let state = Arc::new(MemState(Mutex::default()));
     state.mark_own_comment("own-echo", 10);
-    state.set_last_comment_id("Задачи uwuwu", 61, "old-seen");
+    state.set_last_comment_id_for("Задачи uwuwu", 61, Slot::Dev, "ses_dev_61", "old-seen");
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![
@@ -154,7 +170,7 @@ async fn mixed_tail_delivers_foreign_comments_only() {
     assert!(sent.contains("ответ владельца"), "чужой в доставке: {sent}");
     assert!(!sent.contains("мой отчёт"), "свой срезан: {sent}");
     assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
+        state.last_seen_id().as_deref(),
         Some("owner-reply"),
         "seen на фактическом последнем"
     );
@@ -227,7 +243,7 @@ async fn own_comment_mid_turn_with_live_journal_is_not_delivered() {
     assert_eq!(out.wakeups, 0);
     assert!(sessions.prompts.lock().unwrap().is_empty());
     assert!(
-        state.0.lock().unwrap().comments.is_empty(),
+        state.last_seen_id().is_none(),
         "seen не двигается при работающем агенте — доставка повторится"
     );
 }
@@ -257,7 +273,7 @@ async fn fresh_reader_consumes_stale_registry_tail_without_delivery() {
     assert_eq!(out.wakeups, 0, "коммент до рождения читателя не будит");
     assert!(sessions.prompts.lock().unwrap().is_empty());
     assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
+        state.last_seen_id().as_deref(),
         Some("triage-echo"),
         "поглощено: читатель родился после коммента — хвост недостижим"
     );
@@ -284,10 +300,7 @@ async fn unknown_activity_fails_open_and_delivers_tail() {
     assert_eq!(out.wakeups, 1, "без активности — доставляем всё");
     let sent = sessions.prompts.lock().unwrap().join("\n");
     assert!(sent.contains("мой отчёт"));
-    assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
-        Some("own-echo")
-    );
+    assert_eq!(state.last_seen_id().as_deref(), Some("own-echo"));
 }
 
 #[tokio::test]
@@ -406,6 +419,51 @@ async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
     );
 }
 
+/// #1933: ось сложности. Смена `Complexity` строки доезжает до живой
+/// сессии: тик считает модель по текущей сложности (сдвиг алиаса
+/// flash → common), а не по спавн-модели сессии. Пин держит путь
+/// «сложность → for_stage → switch_model» в обе стороны оси: Regular и
+/// High на одной и той же строке дают разные модели — сдвиг не односторонний.
+#[tokio::test]
+async fn complexity_change_actualizes_live_session_model() {
+    use uwuwu_domain::Complexity;
+
+    let models = crate::spawn_models::SpawnModels::canonical();
+    let regular = models.for_agent_shifted(Agent::Developer, Complexity::Regular);
+    let high = models.for_agent_shifted(Agent::Developer, Complexity::High);
+    assert_ne!(
+        model_label(&regular),
+        model_label(&high),
+        "сложность сдвигает алиас — иначе пин ничего не проверяет"
+    );
+
+    // Направление оси: каждая сложность — своя модель живой сессии.
+    for (complexity, expected) in [(Complexity::Regular, &regular), (Complexity::High, &high)] {
+        let mut task = dev_task(1, "ses_dev");
+        task.set_complexity(complexity);
+        let (u, sessions, _) = wake_usecase(
+            vec![task],
+            vec![CommentRef {
+                id: "c1".into(),
+                created_ms: 3000,
+                body: "владелец: продолжай".into(),
+            }],
+            Some(1000),
+            true,
+            Arc::new(MemState(Mutex::default())),
+        );
+        let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+        assert_eq!(out.wakeups, 1, "wakeup доставлен ({complexity:?})");
+        let target = format!("ses_dev|{}", model_label(expected));
+        let switched = sessions.switched_models.lock().unwrap();
+        assert!(
+            switched.iter().any(|s| s == &target),
+            "модель живой сессии пересчитана по сложности {complexity:?}: {switched:?}"
+        );
+    }
+}
+
 /// CUP-гвард будильника (#1231): доставка промпта в idle-сессию — новый
 /// ход, тот же LLM-слот. При полном капе будильник откладывается;
 /// seen-маркер не пишется — доставка повторится на свободном тике
@@ -436,8 +494,11 @@ async fn wakeup_held_when_cup_full() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(1000), // коммент свежее активности сессии → fresh
         ..Default::default()
     });
@@ -484,7 +545,7 @@ async fn wakeup_held_when_cup_full() {
     assert_eq!(out.wakeups, 0);
     assert_eq!(out.wakeups_deferred, 1);
     assert!(
-        state.0.lock().unwrap().comments.is_empty(),
+        state.last_seen_id().is_none(),
         "seen не пишется — доставка повторится на свободном тике"
     );
 }
@@ -516,8 +577,11 @@ async fn wakeup_delivery_occupies_cup_slot() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(1000),
         ..Default::default()
     });
@@ -592,6 +656,8 @@ async fn undelivered_comment_is_not_marked_seen() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
             comments: vec![CommentRef {
                 id: "verdict".into(),
                 created_ms: 3000,
@@ -599,10 +665,12 @@ async fn undelivered_comment_is_not_marked_seen() {
             }],
         });
         let sess = Arc::new(FakeSessions {
+            agent_pin_fails: AtomicBool::new(false),
             switched: Mutex::default(),
             prompts: Mutex::default(),
             spawned: Mutex::default(),
             activity_ms: Some(5000),
+            compacted_activity_ms: AtomicU64::new(0),
             dead_sessions: Mutex::default(),
             list_fails: false,
             idle_reply: false,
@@ -663,7 +731,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         "коммент старее активности — доставка откладывается"
     );
     assert!(
-        state.0.lock().unwrap().comments.is_empty(),
+        state.last_seen_id().is_none(),
         "недоставленный коммент не помечается seen — иначе потерян навсегда"
     );
 
@@ -684,6 +752,8 @@ async fn undelivered_comment_is_not_marked_seen() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
         comments: vec![CommentRef {
             id: "verdict".into(),
             created_ms: 3000,
@@ -691,10 +761,12 @@ async fn undelivered_comment_is_not_marked_seen() {
         }],
     });
     let sess2 = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         switched: Mutex::default(),
         prompts: Mutex::default(),
         spawned: Mutex::default(),
         activity_ms: Some(1000),
+        compacted_activity_ms: AtomicU64::new(0),
         dead_sessions: Mutex::default(),
         list_fails: false,
         idle_reply: false,
@@ -766,7 +838,7 @@ async fn multi_comment_tail_delivered_together() {
 
     // seen = агентский коммент "A": после него накопились два непрочитанных
     let state = Arc::new(MemState(Mutex::default()));
-    state.0.lock().unwrap().comments.push("A".into());
+    state.set_last_comment_id_for("B", 61, Slot::Dev, "ses_dev_61", "A");
     let board = Arc::new(FakeBoard {
         rows: std::sync::Mutex::new(vec![t]),
         log: Mutex::default(),
@@ -775,6 +847,8 @@ async fn multi_comment_tail_delivered_together() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
         comments: vec![
             CommentRef {
                 id: "A".into(),
@@ -794,10 +868,12 @@ async fn multi_comment_tail_delivered_together() {
         ],
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         switched: Mutex::default(),
         prompts: Mutex::default(),
         spawned: Mutex::default(),
         activity_ms: Some(900),
+        compacted_activity_ms: AtomicU64::new(0),
         dead_sessions: Mutex::default(),
         list_fails: false,
         idle_reply: false,
@@ -859,10 +935,7 @@ async fn multi_comment_tail_delivered_together() {
     );
 
     // seen продвинулся на последний коммент хвоста
-    assert_eq!(
-        state.0.lock().unwrap().comments.last().map(String::as_str),
-        Some("c2")
-    );
+    assert_eq!(state.last_seen_id().as_deref(), Some("c2"));
 }
 
 #[tokio::test]
@@ -879,7 +952,7 @@ async fn inflight_comment_delivered_after_agent_reply() {
     );
     t.apply_fields(f);
     let state = Arc::new(MemState(Mutex::default()));
-    state.0.lock().unwrap().comments.push("A".into());
+    state.set_last_comment_id_for("B", 62, Slot::Dev, "ses_dev_62", "A");
     let board = Arc::new(FakeBoard {
         rows: std::sync::Mutex::new(vec![t]),
         log: Mutex::default(),
@@ -888,6 +961,8 @@ async fn inflight_comment_delivered_after_agent_reply() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
         comments: vec![CommentRef {
             id: "verdict".into(),
             created_ms: 3000,
@@ -898,6 +973,7 @@ async fn inflight_comment_delivered_after_agent_reply() {
     // агент ответил ПОСЛЕ коммента: activity 5000 > created 3000 — но ход
     // завершён (idle_reply: последнее сообщение — финальный ответ)
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(5000),
         idle_reply: true,
         prompt_fails: false,
@@ -930,4 +1006,57 @@ async fn inflight_comment_delivered_after_agent_reply() {
         .unwrap()
         .iter()
         .any(|p| p.contains("вердикт ревьювера")));
+}
+
+/// Геометрия хвоста wake-тестов: строка 61 с дев-сессией, курсор ставится
+/// на `seen`, коммент `tail` идёт после него; активность новее хвоста, ход
+/// завершён (idle) — пин проходит ветвью «после курсора», не «seen нет».
+fn wake_tail(
+    state: Arc<MemState>,
+    seen: &str,
+    tail_id: &str,
+    tail_body: &str,
+) -> (TickUseCase, Arc<FakeSessions>, Arc<MemState>) {
+    state.set_last_comment_id_for("B", 61, Slot::Dev, "ses_dev_61", seen);
+    wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![
+            CommentRef {
+                id: seen.into(),
+                created_ms: 1000,
+                body: "старое".into(),
+            },
+            CommentRef {
+                id: tail_id.into(),
+                created_ms: 3000,
+                body: tail_body.into(),
+            },
+        ],
+        Some(5000),
+        true,
+        state,
+    )
+}
+
+/// #2007 (тест-ревью Common): адресованный коммент (вопрос/ответ роли) —
+/// не материал будильника. Держатель на нём не просыпается, а курсор уходит
+/// за него: иначе Q&A всплывёт следующим тиком обычным wakeup'ом, и класс
+/// «Q&A-комменты будят держателя», закрытый задачей, вернётся через хвост.
+#[tokio::test]
+async fn addressed_comment_in_the_tail_wakes_nobody_and_moves_the_cursor() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_addressed_comment("B", 61, "q-and-a");
+    let (u, sessions, state) =
+        wake_tail(state, "old-seen", "q-and-a", "**Вопрос q-1 к роли tester**");
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 0, "адресованный коммент держателя не будит");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "промпта «Wakeup: new comments» нет"
+    );
+    assert_eq!(
+        state.last_seen_id().as_deref(),
+        Some("q-and-a"),
+        "курсор уходит за адресованный — иначе тот всплывёт следующим тиком"
+    );
 }

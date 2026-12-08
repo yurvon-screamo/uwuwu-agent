@@ -55,6 +55,8 @@ pub(super) fn usecase_with_state(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions::new());
     let prs = Arc::new(FakePrs {
@@ -112,6 +114,8 @@ pub(super) fn fixture_usecase_with_models(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(sessions);
     let prs = Arc::new(FakePrs {
@@ -214,6 +218,8 @@ pub(super) fn usecase_with_sessions(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(sessions);
     let prs = Arc::new(FakePrs {
@@ -241,7 +247,7 @@ pub(super) fn task(n: u64, status: Status) -> Task {
 }
 
 /// Роутинг тика «проект → executor» (#1248): юзкейс на двух фейк-гейтвеях
-/// (дефолт kisa + named redmi), проект → named — как memory-multi конфиг.
+/// (дефолт node-a + named node-b), проект → named — как memory-multi конфиг.
 /// Возвращает юзкейс и оба гейтвея (default, named).
 pub(super) fn routed_usecase(
     rows: Vec<Task>,
@@ -260,13 +266,15 @@ pub(super) fn routed_usecase(
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         }),
         sessions: Arc::new(SessionRouter::new(
-            "kisa",
+            "node-a",
             default_gw.clone(),
             Vec::new(),
             std::collections::HashMap::from([(
-                "1xgames".to_string(),
+                "game-project".to_string(),
                 named_gw.clone() as Arc<dyn AgentSessionGateway>,
             )]),
         )),
@@ -285,7 +293,7 @@ pub(super) fn routed_usecase(
     }
 }
 
-/// План тика с routed-доской (проект 1xgames).
+/// План тика с routed-доской (проект game-project).
 pub(super) fn routed_plan(mode: Mode) -> TickPlan {
     TickPlan {
         mode,
@@ -298,7 +306,7 @@ pub(super) fn routed_plan(mode: Mode) -> TickPlan {
             },
         },
         boards: vec![BoardPlan {
-            project: "1xgames".into(),
+            project: "game-project".into(),
             board: "B".into(),
             repo: "a/c".into(),
             checkout: "/tmp/checkout".into(),

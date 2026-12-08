@@ -71,6 +71,28 @@ async fn live_spawns_and_claims_session() {
         .any(|l| l.starts_with("session#1")));
 }
 
+#[tokio::test]
+async fn spawn_work_session_starts_in_repo_worktree() {
+    // Arrange
+    let (u, _board, sessions, _) = usecase(vec![task(1, Status::InProgress)], PrState::Missing);
+
+    // Act
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    // Assert
+    assert_eq!(out.spawns_done, 1);
+    let specs = sessions.specs.lock().unwrap();
+    assert_eq!(specs.len(), 2, "bootstrap + work");
+    assert_eq!(
+        specs[0].directory, "/tmp/checkout",
+        "bootstrap stays in the master checkout"
+    );
+    assert_eq!(
+        specs[1].directory, "/tmp/env/1/repo",
+        "work session starts in the task worktree"
+    );
+}
+
 /// Пин агента слота в спавн-конверте (#1300): дев-сессия рождается с
 /// явным `agent=developer` и моделью из developer-ключа карты моделей
 /// (ключ "default" остаётся bootstrap-сессиям) — опора на ambient-дефолт
@@ -88,6 +110,8 @@ async fn dev_spawn_pins_the_developer_agent() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions::new());
     let aliases = crate::model_aliases::ModelAliases::new(
@@ -328,6 +352,7 @@ async fn one_tick_keeps_all_branch_outcomes_and_carrier_writes() {
 #[tokio::test]
 async fn actualize_session_model_honors_gateway_no_change() {
     let fake = FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         switch_model_unchanged: true,
         ..Default::default()
     };
@@ -366,7 +391,7 @@ fn stage_prompts_spawned_per_slot() {
     };
     let task = Task::new(7, "t".into(), Status::Design);
     for (slot, marker) in crate::pipeline::actions::STAGE_PROMPTS {
-        let prompt = crate::pipeline::actions::spawn_prompt(&board, &task, *slot);
+        let prompt = crate::pipeline::actions::spawn_prompt(&board, &task, *slot, "ses_pin");
         assert!(
                 prompt.contains(marker),
                 "spawn_prompt слота {slot:?} потерял маркер «{marker}» — мок-стенд перестанет классифицировать стадию"
@@ -386,7 +411,7 @@ async fn spawn_prompt_demands_finish_transaction() {
         env_root: "/tmp/env".into(),
     };
     let task = Task::new(7, "t".into(), Status::Design);
-    let prompt = crate::pipeline::actions::spawn_prompt(&board, &task, Slot::Design);
+    let prompt = crate::pipeline::actions::spawn_prompt(&board, &task, Slot::Design, "ses_pin");
     assert!(
         prompt.contains("SLEEPS after the reply"),
         "промпт объясняет сон сессии"
@@ -423,6 +448,7 @@ async fn spawn_prompt_test_stage_marker_contract() {
         &board,
         &Task::new(8, "t".into(), Status::Testing),
         Slot::Test,
+        "ses_pin",
     );
     assert!(
         !tester_prompt.contains("stage=test-reviewer"),
@@ -438,6 +464,7 @@ async fn spawn_prompt_test_stage_marker_contract() {
         &board,
         &Task::new(9, "t".into(), Status::ReviewTesting),
         Slot::TestReview,
+        "ses_pin",
     );
     assert!(
         test_review_prompt.contains("stage=test-reviewer"),
@@ -502,6 +529,36 @@ async fn spawn_held_when_live_session_in_env_dir() {
     assert!(
         sessions.spawned.lock().unwrap().is_empty(),
         "спавн поверх живой сессии env не состоялся"
+    );
+    assert_eq!(out.held_live, 1, "гард держит и считает hold");
+    assert_eq!(out.spawns_done, 0);
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("session#50")),
+        "ячейка не перезаписана"
+    );
+}
+
+#[tokio::test]
+async fn spawn_held_when_live_session_in_repo_worktree() {
+    // The rollout layout: a live pinned developer session in repo/ holds
+    // the spawn through the tick guard, not only in the domain unit test.
+    let sessions =
+        FakeSessions::with_env_session("ses_live_repo", "/tmp/env/50/repo", "developer", "", 2000);
+    let (u, board, sessions, _) = usecase_with_sessions(
+        vec![task(50, Status::InProgress)],
+        PrState::Missing,
+        sessions,
+        Arc::new(MemState(Mutex::default())),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert!(
+        sessions.spawned.lock().unwrap().is_empty(),
+        "спавн поверх живой сессии в repo/ не состоялся"
     );
     assert_eq!(out.held_live, 1, "гард держит и считает hold");
     assert_eq!(out.spawns_done, 0);
@@ -656,6 +713,7 @@ async fn dreamer_title_carries_marker() {
         models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         checkout: "/tmp/checkout".into(),
         cup: 7,
+        peak: PeakWindow::default(),
     };
     assert_eq!(u.tick().await.unwrap(), 1);
     let specs = sessions.specs.lock().unwrap();

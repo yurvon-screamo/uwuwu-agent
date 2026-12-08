@@ -1109,6 +1109,14 @@ fn map_task_fields(raw: &Fields) -> uwuwu_domain::TaskFields {
         .unwrap_or(uwuwu_domain::Complexity::Regular);
     let mut fields = TaskFields::new(assignments, vcs, priority, direct);
     fields.set_complexity(complexity);
+    // fact_track (#1933): тот же канонический источник, что у direct.
+    // До этого флаг жил только в Pv2-скане: на доске без колонки тик
+    // его не видел, а `task_edit` видел — расходились два зрения.
+    fields.set_fact_track(
+        raw.get(uwuwu_usecase::F_FACT_TRACK)
+            .map(|v| v == "on")
+            .unwrap_or(false),
+    );
     fields
 }
 
@@ -1366,15 +1374,6 @@ impl TaskBoardRepo for GitHubHub {
             .unwrap_or(false);
         task.set_automerge(automerge);
         task.set_automerge(automerge);
-        // fact_track с носителя (#1631) — симметрично automerge: REST-путь
-        // MCP честен, тик-путь читает item_values. direct (#1616) сюда не
-        // дублируется: apply_fields(map_task_fields) уже несёт его из
-        // того же raw — один механизм, один источник
-        let fact_track = raw
-            .get(uwuwu_usecase::F_FACT_TRACK)
-            .map(|v| v == "on")
-            .unwrap_or(false);
-        task.set_fact_track(fact_track);
         // тип — нативный issue Type (верхний уровень GET issue, не
         // issue_field_values; #1271) — REST-путь MCP честен, как тик-путь
         task.set_kind(uwuwu_usecase::parse_task_type(
@@ -1729,13 +1728,13 @@ mod goals_json_tests {
     #[test]
     fn prefix_parsing_strips_project_and_name() {
         assert_eq!(
-            milestone_project_prefix("[origa] Стабилизация"),
-            Some(("origa".into(), "Стабилизация".into()))
+            milestone_project_prefix("[demo-project] Стабилизация"),
+            Some(("demo-project".into(), "Стабилизация".into()))
         );
         assert_eq!(milestone_project_prefix("Без префикса"), None);
         assert_eq!(milestone_project_prefix("[] имя"), None);
         // без пробела после префикса — не по конвенции, невидим
-        assert_eq!(milestone_project_prefix("[origa]БезПробела"), None);
+        assert_eq!(milestone_project_prefix("[demo-project]БезПробела"), None);
     }
 
     #[test]
@@ -1755,15 +1754,15 @@ mod goals_json_tests {
     #[test]
     fn filters_by_exact_project_prefix() {
         let items = [
-            json!({ "number": 7, "title": "[origa] цель origa", "description": "" }),
+            json!({ "number": 7, "title": "[demo-project] цель demo-project", "description": "" }),
             // похожий префикс другого проекта не матчится
-            json!({ "number": 8, "title": "[origal] чужая цель", "description": "" }),
+            json!({ "number": 8, "title": "[demo-projectl] чужая цель", "description": "" }),
             json!({ "number": 9, "title": "без префикса", "description": "" }),
         ];
-        let goals = goals_from_milestones(&items, "origa");
+        let goals = goals_from_milestones(&items, "demo-project");
         assert_eq!(goals.len(), 1);
         assert_eq!(goals[0].number, 7);
-        assert_eq!(goals[0].title, "цель origa");
+        assert_eq!(goals[0].title, "цель demo-project");
     }
 
     #[test]
@@ -3512,6 +3511,23 @@ mod tests {
         );
     }
 
+    /// Флаг fact_track через enrichment (#1933): тот же канонический
+    /// путь, что у direct — иначе тик слеп на доске без колонки, а
+    /// `task_edit` флаг видит: два зрения расходятся.
+    #[test]
+    fn map_task_fields_carries_fact_track_from_rest_carrier() {
+        let mut on = Fields::new();
+        on.insert(uwuwu_usecase::F_FACT_TRACK.to_string(), "on".into());
+        assert!(
+            map_task_fields(&on).fact_track(),
+            "REST FactTrack=on → TaskFields.fact_track"
+        );
+        assert!(
+            !map_task_fields(&Fields::new()).fact_track(),
+            "нет поля — не fact_track (дефолт false)"
+        );
+    }
+
     /// Строковый контракт FactTrack на тик-пути снапшота (#1631, тестировщик):
     /// тот же issue-backed шейп, что у Direct — «on» поднимает флаг, «off»
     /// и чужая опция — нет; отсутствие поля — обычная строка. Сломанный
@@ -3704,7 +3720,7 @@ mod tests {
     #[ignore] // живой прогон: GH_TOKEN + сеть к api.github.com (read-only)
     fn live_issue_fields_render_branchless_pr_cells() {
         // #1155: docs-only ячейки рендерятся против реального hub —
-        // #52 (uwuwu, issue-URL) и #379 (true-washing, forgejo-pull):
+        // #52 (uwuwu, issue-URL) и #379 (forgejo-pull, URL из UWUWU_FORGEJO_PR_URL):
         // значения в носителях живы (пробы #1157/#1251), fm обязан показывать
         let repo =
             std::env::var("UWUWU_HUB_REPO").unwrap_or_else(|_| "yurvon-screamo/uwuwu-hub".into());
@@ -3724,8 +3740,14 @@ mod tests {
         );
         assert!(uwuwu52.branch().is_none(), "#52: ветки кода нет");
         let tw379_url = tw379.pr().map(|u| u.as_str()).unwrap_or_default();
+        let forgejo_pr = std::env::var("UWUWU_FORGEJO_PR_URL")
+            .expect("живой тест: нужен UWUWU_FORGEJO_PR_URL с живым forgejo-pull URL");
         assert!(
-            tw379_url.contains("git.true-wash.com/true-wash/deploy/pulls/9"),
+            !forgejo_pr.is_empty(),
+            "UWUWU_FORGEJO_PR_URL пустой: contains(\"\") всегда истинен, контроль был бы пустым"
+        );
+        assert!(
+            tw379_url.contains(&forgejo_pr),
             "#379: forgejo-pull в fm, got {tw379_url:?}"
         );
         assert!(tw379.branch().is_none(), "#379: ветки кода нет");
@@ -4195,12 +4217,12 @@ mod vcs_mapping_tests {
 
     #[test]
     fn branchless_foreign_pull_url_renders_pr() {
-        // #1155/true-washing#379: forgejo-pull на безветочной строке —
+        // #1155/saas-project#379: forgejo-pull на безветочной строке —
         // значение живо в носителе, рендер обязан его показывать
         let mut raw = Fields::new();
         raw.insert(
             "PR".into(),
-            "https://git.true-wash.com/true-wash/deploy/pulls/9".into(),
+            "https://git.saas.example/saas-project/deploy/pulls/9".into(),
         );
         let f = map_task_fields(&raw);
         assert!(f.pr().is_some(), "чужовендорный pull без ветки — рендер");

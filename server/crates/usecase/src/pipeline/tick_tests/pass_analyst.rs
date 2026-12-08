@@ -3,10 +3,11 @@
 use super::*;
 
 #[tokio::test]
-async fn analyst_multiboard_no_oversell_within_tick() {
-    // #1244-класс (ревью #1231, раунд 2): снимок CUP один, спавны волн
-    // тика занимают слоты — при busy == cap−1 волна второй доски
-    // откладывается, а не спавнится поверх (оверселл cap+N−1).
+async fn analyst_multiboard_waves_run_over_cap() {
+    // #2112: волны аналитики идут поверх капа — при busy == cap−1 вторая
+    // доска не ждёт свободного слота, а спавнит свою волну в том же тике.
+    // Разные проекты — разные мастер-привязки (конфиг не принимает дубль
+    // имени проекта), иначе вторая доска перезаписала бы привязку первой.
     let state = Arc::new(MemState(Mutex::default()));
     let sessions = Arc::new(FakeSessions::new());
     sessions
@@ -26,17 +27,19 @@ async fn analyst_multiboard_no_oversell_within_tick() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let u = AnalystUseCase {
         board: board.clone(),
         boards: vec![
             AnalystBoard {
-                project: "p".into(),
+                project: "p1".into(),
                 board: "B1".into(),
                 checkout: "/checkout-1".into(),
             },
             AnalystBoard {
-                project: "p".into(),
+                project: "p2".into(),
                 board: "B2".into(),
                 checkout: "/checkout-2".into(),
             },
@@ -54,17 +57,17 @@ async fn analyst_multiboard_no_oversell_within_tick() {
         compact: None,
     };
     let spawned = u.tick().await.unwrap();
-    assert_eq!(spawned, 1, "вторая волна отложена занятым слотом");
+    assert_eq!(spawned, 2, "обе доски спавнят волны поверх капа");
     let specs = sessions.specs.lock().unwrap();
-    assert_eq!(specs.len(), 1, "спавн только первой доски");
+    assert_eq!(specs.len(), 2, "спавн обеих досок в одном тике");
     assert_eq!(specs[0].directory, "/checkout-1");
+    assert_eq!(specs[1].directory, "/checkout-2");
 }
 
 #[tokio::test]
-async fn analyst_wave_held_when_cup_full() {
-    // Единый кап (#1231): волна аналитики — такой же запуск хода, как
-    // спавн стадии. При полном капе волна откладывается; гарды и
-    // кулдауны строк не заряжаются (отложка — не спавн).
+async fn analyst_wave_runs_when_cup_full() {
+    // #2112: волна аналитики идёт поверх капа — полный кап не откладывает
+    // ход; кулдауны и цикл-гвард строк заряжаются обычным спавном.
     let state = Arc::new(MemState(Mutex::default()));
     let sessions = Arc::new(FakeSessions::new());
     sessions
@@ -79,15 +82,19 @@ async fn analyst_wave_held_when_cup_full() {
         1,
     );
     let spawned = u.tick().await.unwrap();
-    assert_eq!(spawned, 0, "волна при полном капе не спавнится");
-    assert!(sessions.spawned.lock().unwrap().is_empty(), "спавна нет");
-    assert!(
-        state.0.lock().unwrap().analys_ms.is_empty(),
-        "кулдауны строк не заряжаются отложкой"
+    assert_eq!(spawned, 1, "волна при полном капе всё равно спавнится");
+    assert_eq!(
+        sessions.spawned.lock().unwrap().len(),
+        1,
+        "спавн одной сессии"
     );
     assert!(
-        state.0.lock().unwrap().analys_loops.is_empty(),
-        "цикл-гвард не заряжается отложкой"
+        !state.0.lock().unwrap().analys_ms.is_empty(),
+        "кулдаун строки заряжен спавном"
+    );
+    assert!(
+        !state.0.lock().unwrap().analys_loops.is_empty(),
+        "цикл-гвард заряжен спавном"
     );
     assert!(board.log.lock().unwrap().is_empty(), "статусы не тронуты");
 }
@@ -476,6 +483,8 @@ async fn analyst_verdictless_waves_do_not_burn_cycles() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let clock = Arc::new(AdvClock(AtomicU64::new(2000)));
     let u = AnalystUseCase {
@@ -592,6 +601,8 @@ async fn analyst_three_real_rounds_escalate_with_honest_message() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         })
     };
     let mut u = AnalystUseCase {

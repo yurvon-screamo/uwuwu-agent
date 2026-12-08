@@ -30,6 +30,12 @@ async fn call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String
     }
 }
 
+/// Значение `lastmod` из живой шапки: штамп времени динамический, сравнение
+/// полного блоба строится по прочитанному значению.
+fn lastmod_value(md: &str) -> Option<&str> {
+    md.lines().find_map(|line| line.strip_prefix("lastmod: "))
+}
+
 /// Баг-пин дрейфа ревью-раунда 1 (H-1): множественное «обязательны»
 /// из require_args не должно подменять мастерский текст tuла search.
 #[tokio::test]
@@ -72,14 +78,199 @@ async fn docs_append_keeps_body_of_existing_doc() {
     .await
     .expect("append");
     assert!(
-        answer.contains("appended to") && answer.contains("lines in the doc: 7"),
+        answer.contains("appended to") && answer.contains("lines in the doc: 8"),
         "ответ append без факта операции: {answer}"
     );
     let stored = call(&tools, "docs_read", json!({ "slug": slug }))
         .await
         .expect("read");
-    // append_to нормализует EOF: итог всегда с завершающим переносом
-    assert_eq!(stored, format!("{seeded}строка B\n"));
+    // #2154: fm-шапка без lastmod получает штамп момента записи; тело
+    // (включая завершающий перенос) и все прежние ключи — байт в байт.
+    let stamp = lastmod_value(&stored).expect("lastmod добавлен");
+    assert_eq!(
+        stored,
+        format!("---\ntitle: Опыт (srv, #1248)\ndate: 2026-11-19\nlastmod: {stamp}\n---\n\nстрока A\nстрока B\n")
+    );
+}
+
+/// #1986: тул-путь `docs_append` отделяет заголовок пустой строкой.
+/// Проверка идёт через мок-хаб, но дубль делит с продом одну
+/// append-конкатенацию — старая семантика здесь больше не маскируется.
+#[tokio::test]
+async fn docs_append_separates_heading_from_previous_body() {
+    let tools = hub();
+    let slug = "Experience/devops/Опыт (append-separator)";
+    let seeded =
+        "---\ntitle: Опыт (append-separator)\ndate: 2026-11-19\n---\n\n## Старый раздел\n\n- пункт\n";
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": seeded }),
+    )
+    .await
+    .expect("write");
+    call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "## Новый раздел" }),
+    )
+    .await
+    .expect("append");
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    let stamp = lastmod_value(&stored).expect("lastmod добавлен");
+    let with_stamp = seeded.replace(
+        "date: 2026-11-19\n---",
+        &format!("date: 2026-11-19\nlastmod: {stamp}\n---"),
+    );
+    assert_eq!(stored, format!("{with_stamp}\n## Новый раздел\n"));
+}
+
+/// #2154 — третья ветка записи дока: `docs_append` освежает `lastmod`
+/// моментом записи, остальные ключи fm и тело — байт в байт.
+#[tokio::test]
+async fn docs_append_refreshes_lastmod_and_keeps_other_bytes() {
+    let tools = hub();
+    let slug = "Experience/devops/Журнал lastmod";
+    let seeded = "---\ntitle: Журнал\ndate: 2026-11-16T04:00:00+09:00\nlastmod: 2026-11-16T04:00:00+09:00\n---\n\n# Журнал\n\nпервая запись\n";
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": seeded }),
+    )
+    .await
+    .expect("seed");
+
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "вторая запись" }),
+    )
+    .await
+    .expect("append");
+
+    assert!(
+        answer.contains("lastmod refreshed"),
+        "ветка освежения не названа в ответе: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    let stamp = lastmod_value(&stored).expect("lastmod");
+    assert_ne!(
+        stamp, "2026-11-16T04:00:00+09:00",
+        "lastmod не сдвинут: {stored}"
+    );
+    assert_eq!(
+        stored,
+        format!("---\ntitle: Журнал\ndate: 2026-11-16T04:00:00+09:00\nlastmod: {stamp}\n---\n\n# Журнал\n\nпервая запись\nвторая запись\n")
+    );
+}
+
+/// #2154: fm без ключа lastmod получает его последней строкой блока —
+/// та же логика, что у ветки Carried `docs_write`.
+#[tokio::test]
+async fn docs_append_adds_lastmod_to_fm_without_it() {
+    let tools = hub();
+    let slug = "Experience/devops/Журнал без lastmod";
+    let seeded = "---\ntitle: Журнал\ndate: 2026-11-16\n---\n\nпервая запись\n";
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": seeded }),
+    )
+    .await
+    .expect("seed");
+
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "вторая запись" }),
+    )
+    .await
+    .expect("append");
+    assert!(
+        answer.contains("lastmod refreshed"),
+        "ветка освежения не названа в ответе: {answer}"
+    );
+
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    let stamp = lastmod_value(&stored).expect("lastmod");
+    assert_eq!(
+        stored,
+        format!("---\ntitle: Журнал\ndate: 2026-11-16\nlastmod: {stamp}\n---\n\nпервая запись\nвторая запись\n")
+    );
+}
+
+/// #2154: док без fm не обрастает шапкой — аппенд пишет строку, квитанция
+/// честно называет, что lastmod не обновлялся.
+#[tokio::test]
+async fn docs_append_without_fm_does_not_invent_header() {
+    // сид мимо docs_write: его Created-ветка сама добавила бы шапку
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Журнал без fm";
+    let seeded = "# Журнал\n\nпервая запись\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "вторая запись" }),
+    )
+    .await
+    .expect("append");
+    assert!(
+        answer.contains("no fm header") && answer.contains("lastmod not refreshed"),
+        "пропуск обновления не назван в ответе: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, format!("{seeded}вторая запись\n"));
+}
+
+/// #2154: нечитаемый fm-блок не блокирует аппенд; квитанция называет
+/// причину, по которой lastmod не тронут.
+#[tokio::test]
+async fn docs_append_with_unreadable_fm_still_writes_line() {
+    // сид мимо docs_write: fm-гвард заменил бы битый блок на канонический
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Журнал с битым fm";
+    let seeded = "---\nзаголовок без key-value\n---\n\nпервая запись\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "вторая запись" }),
+    )
+    .await
+    .expect("append");
+    assert!(
+        answer.contains("fm block unreadable") && answer.contains("lastmod not refreshed"),
+        "пропуск обновления не назван в ответе: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, format!("{seeded}вторая запись\n"));
 }
 
 /// Слаг-гард (#1613, развилка Б): append на несуществующем доке —
@@ -420,7 +611,13 @@ impl uwuwu_usecase::WikiRepo for TreeFailingWiki {
     async fn write_doc(&self, _: &str, _: &str, _: &str) -> uwuwu_usecase::UsecaseResult<()> {
         Ok(())
     }
-    async fn append_doc(&self, _: &str, _: &str, _: &str) -> uwuwu_usecase::UsecaseResult<usize> {
+    async fn append_doc(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _now: &str,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::AppendOutcome> {
         Err(uwuwu_usecase::UsecaseError::AppendMissing(
             "doc does not exist (tree-failing wiki)".into(),
         ))
@@ -539,8 +736,9 @@ impl uwuwu_usecase::WikiRepo for CountingWiki {
         slug: &str,
         line: &str,
         message: &str,
-    ) -> uwuwu_usecase::UsecaseResult<usize> {
-        self.inner.append_doc(slug, line, message).await
+        now: &str,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::AppendOutcome> {
+        self.inner.append_doc(slug, line, message, now).await
     }
 }
 
@@ -600,6 +798,72 @@ async fn docs_write_refuses_removed_cron_journal() {
         err_read.contains("not found"),
         "неожиданный док: {err_read}"
     );
+}
+
+/// Low-фикс ревью: CRLF-шапка не разбирается портом, но квитанция не
+/// называет «fm нет» — она честно говорит о нечитаемом блоке.
+#[tokio::test]
+async fn docs_append_crlf_header_receipt_names_unreadable_fm() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Журнал CRLF";
+    let seeded = "---\r\ntitle: Журнал\r\nlastmod: 2026-11-16\r\n---\r\nпервая запись\r\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "вторая запись" }),
+    )
+    .await
+    .expect("append");
+    assert!(
+        answer.contains("fm block unreadable") && answer.contains("lastmod not refreshed"),
+        "CRLF-шапка названа неверно: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, format!("{seeded}вторая запись\n"));
+}
+
+/// Low-фикс ревью: тематический разрыв в начале документа — не fm,
+/// квитанция называет отсутствие шапки, а не «нечитаемый fm».
+#[tokio::test]
+async fn docs_append_thematic_break_receipt_names_no_header() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Журнал с разрывом";
+    let seeded = "---\n\n# Журнал\n\nпервая запись\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "вторая запись" }),
+    )
+    .await
+    .expect("append");
+    assert!(
+        answer.contains("no fm header") && answer.contains("lastmod not refreshed"),
+        "тематический разрыв назван неверно: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, format!("{seeded}вторая запись\n"));
 }
 
 /// #1576 приёмка на проводе MCP: то, что видит живой агент-писатель —
@@ -945,7 +1209,7 @@ async fn docs_write_creates_canonical_header_with_quoted_title_on_colon() {
 async fn docs_write_keeps_fm_from_payload_verbatim() {
     let tools = hub();
     let slug = "bot/Помощник/README";
-    let payload = "---\ntitle: uwuwu-помощник\nenabled: true\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_HELPER\nowner: yurvon_screamo\n---\n\nметодичка\n";
+    let payload = "---\ntitle: uwuwu-помощник\nenabled: true\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_HELPER\nowner: operator\n---\n\nметодичка\n";
     let answer = call(
         &tools,
         "docs_write",
@@ -1041,8 +1305,17 @@ impl uwuwu_usecase::WikiRepo for ReadFailingWiki {
     ) -> uwuwu_usecase::UsecaseResult<()> {
         Ok(())
     }
-    async fn append_doc(&self, _: &str, _: &str, _: &str) -> uwuwu_usecase::UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _now: &str,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::AppendOutcome> {
+        Ok(uwuwu_usecase::AppendOutcome {
+            lines: 0,
+            fm: uwuwu_usecase::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 
@@ -1442,7 +1715,7 @@ async fn board_status_rename_project_outside_config_refuses() {
     let err = call(
         &tools,
         "board_status_rename",
-        json!({ "from": "Draft", "to": "Trash", "project": "origa" }),
+        json!({ "from": "Draft", "to": "Trash", "project": "demo-project" }),
     )
     .await
     .expect_err("отказ");
@@ -2099,8 +2372,17 @@ impl uwuwu_usecase::WikiRepo for DeleteFailingWiki {
     async fn write_doc(&self, _: &str, _: &str, _: &str) -> uwuwu_usecase::UsecaseResult<()> {
         Ok(())
     }
-    async fn append_doc(&self, _: &str, _: &str, _: &str) -> uwuwu_usecase::UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _now: &str,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::AppendOutcome> {
+        Ok(uwuwu_usecase::AppendOutcome {
+            lines: 0,
+            fm: uwuwu_usecase::fm_guard::AppendFm::NoHeader,
+        })
     }
     async fn read_doc_with_sha(
         &self,
@@ -2299,4 +2581,99 @@ async fn task_edit_non_string_verdict_is_loudly_rejected() {
         "null — «не задано»: переход с null-вердиктом принят целиком: {:?}",
         ok.err()
     );
+}
+
+/// uwuwu#2010: форма возврата объявлена в каждом дескрипторе tools/list.
+/// Каталог Code Mode несёт description и сигнатуру `Promise<unknown>`;
+/// без маркера форма недоступна агенту после компакта.
+/// Таблица — полный перечень поверхности: новый тул без формы краснит тест.
+#[test]
+fn return_form_every_descriptor_declares_form() {
+    let forms: &[(&str, &str)] = &[
+        ("task_list", "Returns a JSON array:"),
+        ("task_get", "Returns a string:"),
+        ("docs_ls", "Returns a string:"),
+        ("docs_read", "Returns a string:"),
+        ("person_show", "Returns a string:"),
+        ("goal_list", "Returns a string:"),
+        ("projects", "Returns a string:"),
+        ("task_create", "Returns a string:"),
+        ("task_edit", "Returns a string:"),
+        ("task_claim", "Returns a string:"),
+        ("task_comment", "Returns a string:"),
+        ("task_ask", "Returns a string:"),
+        ("task_answer", "Returns a string:"),
+        ("task_close", "Returns a string:"),
+        ("task_clean", "Returns a string:"),
+        ("task_undo", "Returns a string:"),
+        ("board_status_rename", "Returns a string:"),
+        ("docs_append", "Returns a string:"),
+        ("docs_write", "Returns a string:"),
+        ("docs_delete", "Returns a string:"),
+        ("cron_list", "Returns a string:"),
+        ("search", "Returns a string:"),
+        ("session_export", "Returns a string:"),
+        ("task_body", "Returns a string:"),
+        ("task_body_section", "Returns a string:"),
+        ("blob_put", "Returns a string:"),
+        ("blob_get", "Returns a string:"),
+    ];
+    let catalog = super::tools::tool_descriptors();
+    let tools = catalog.as_array().expect("каталог — массив");
+    assert_eq!(
+        tools.len(),
+        forms.len(),
+        "поверхность.tools/list изменилась: новый тул обязан объявить форму"
+    );
+    for (name, marker) in forms {
+        let tool = tools
+            .iter()
+            .find(|t| t["name"].as_str() == Some(*name))
+            .unwrap_or_else(|| panic!("{name}: нет в tools/list"));
+        let description = tool["description"].as_str().unwrap_or_default();
+        assert!(
+            description.starts_with(marker),
+            "{name}: описание должно начинаться с {marker}: {description}"
+        );
+    }
+}
+
+/// uwuwu#2010: подсказки разбора у ловушек. Снос любой фразы краснит тест.
+#[test]
+fn return_form_trap_hints_present() {
+    let required: &[(&str, &[&str])] = &[
+        (
+            "task_get",
+            &["not an object", "body_bytes", "comments marker"],
+        ),
+        ("task_create", &["receipt", "#N", "task_get"]),
+        ("session_export", &["{data}", "unwrapped", ".data"]),
+        ("task_body", &["body_hash", "not the new body"]),
+        ("search", &["[fulltext]", "[semantic]", "not {items}"]),
+        (
+            "blob_put",
+            &[
+                "receipt with key and URL",
+                "no size until upload",
+                "not an object",
+            ],
+        ),
+        ("blob_get", &["receipt with a fresh URL", "not an object"]),
+        ("task_list", &["rows", "null"]),
+    ];
+    let catalog = super::tools::tool_descriptors();
+    let tools = catalog.as_array().expect("каталог — массив");
+    for (name, phrases) in required {
+        let tool = tools
+            .iter()
+            .find(|t| t["name"].as_str() == Some(*name))
+            .unwrap_or_else(|| panic!("{name}: нет в tools/list"));
+        let description = tool["description"].as_str().unwrap_or_default();
+        for phrase in *phrases {
+            assert!(
+                description.contains(phrase),
+                "{name}: описание потеряло подсказку {phrase}: {description}"
+            );
+        }
+    }
 }

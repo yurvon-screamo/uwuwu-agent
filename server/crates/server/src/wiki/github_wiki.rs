@@ -268,11 +268,17 @@ impl WikiRepo for GitHubWiki {
             .await
     }
 
-    async fn append_doc(&self, slug: &str, line: &str, message: &str) -> UsecaseResult<usize> {
+    async fn append_doc(
+        &self,
+        slug: &str,
+        line: &str,
+        message: &str,
+        now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::AppendOutcome> {
         let Some(w) = &self.writer else {
             return Err(UsecaseError::Board("wiki write is not configured".into()));
         };
-        w.append_line(&format!("docs/{slug}.md"), line, message)
+        w.append_line(&format!("docs/{slug}.md"), line, message, now)
             .await
     }
 }

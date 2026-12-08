@@ -30,6 +30,15 @@ pub enum StatusDelivery {
     Unverified { reason: String },
 }
 
+/// Правка записи вопроса под блокировкой store (#2007): замыкание
+/// возвращает отказ перехода — тогда запись не трогается.
+pub type QuestionMutator = Box<
+    dyn FnOnce(
+            &mut crate::tasks::questions::QuestionRecord,
+        ) -> Result<(), uwuwu_domain::TransitionError>
+        + Send,
+>;
+
 /// Доска задач: чтение строк + мутации носителя (поля+fm синхронны —
 /// инвариант «fm ≡ поля» держит реализация).
 #[async_trait]
@@ -275,6 +284,14 @@ pub struct DocDeleteCommit {
     pub post_check: PostCheck,
 }
 
+/// Исход append-записи: число строк после записи и то, что случилось с fm —
+/// квитанция тула обязана назвать освежение/пропуск `lastmod` (#2154).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppendOutcome {
+    pub lines: usize,
+    pub fm: crate::fm_guard::AppendFm,
+}
+
 /// Вики-репозиторий: чтение/запись доков (MCP docs_*, кроны, дример).
 #[async_trait]
 pub trait WikiRepo: Send + Sync {
@@ -300,8 +317,15 @@ pub trait WikiRepo: Send + Sync {
     /// Append строки в конец существующего дока (ff-only). Несуществующий
     /// таргет — доменный отказ AppendMissing (#1613: append не создаёт,
     /// создание — только docs_write); возвращает строк после записи
-    /// (#1353: ответ тула отражает факт, не эхо ввода).
-    async fn append_doc(&self, slug: &str, line: &str, message: &str) -> UsecaseResult<usize>;
+    /// (#1353: ответ тула отражает факт, не эхо ввода) и исход fm-ветки
+    /// (#2154: `lastmod` := now, шапка без fm не изобретается).
+    async fn append_doc(
+        &self,
+        slug: &str,
+        line: &str,
+        message: &str,
+        now: &str,
+    ) -> UsecaseResult<AppendOutcome>;
 
     /// Удаление файла дока ff-only коммитом; old_blob_sha — снимок живой
     /// версии из квитанции. Несовпадение blob в дереве коммита — явный
@@ -684,12 +708,37 @@ pub enum DreamerMark {
 
 /// Персистентное состояние тика (wakeup-дедуп, дример-инвариант).
 pub trait TickStateStore: Send + Sync {
-    fn last_comment_id(&self, board: &str, number: u64) -> Option<String>;
+    /// Seen-курсор wake-пути принадлежит держателю: «строка × слот × сессия».
+    /// Вердикт, доставленный автору в окне «пост → перевод», не должен
+    /// съедать хвост слота следующей стадии. Метод обязателен: дефолтная
+    /// делегация в row-wide курсор молча вернула бы сломанную семантику.
+    fn last_comment_id_for(
+        &self,
+        board: &str,
+        number: u64,
+        slot: Slot,
+        session: &str,
+    ) -> Option<String>;
+    fn set_last_comment_id_for(
+        &self,
+        board: &str,
+        number: u64,
+        slot: Slot,
+        session: &str,
+        id: &str,
+    );
+    /// Метка входа строки в статус (ms), зафиксированная тиком при смене
+    /// статуса. Мягкий пинг требует хода держателя в этом раунде: активность
+    /// старше входа означает, что держателю ещё ничего не доставлялось.
+    /// Дефолт — нет метки: легаси и заглушки живут прежней семантикой.
+    fn mark_status_entry(&self, _board: &str, _number: u64, _at_ms: u64) {}
+    fn status_entry_ms(&self, _board: &str, _number: u64) -> Option<u64> {
+        None
+    }
     /// Последний статус строки, виденный тиком: переход стадии = новый
     /// раунд для свежеглазых слотов (ревью/тест — канон сессий).
     fn last_seen_status(&self, board: &str, number: u64) -> Option<Status>;
     fn set_last_seen_status(&self, board: &str, number: u64, status: Status);
-    fn set_last_comment_id(&self, board: &str, number: u64, id: &str);
     /// Метка дример-обработки: None — сессия ещё не дримлена.
     fn dreamer_mark(&self, session: &str) -> Option<DreamerMark>;
     fn mark_dreamer(&self, session: &str, mark: DreamerMark);
@@ -719,6 +768,13 @@ pub trait TickStateStore: Send + Sync {
     fn lost_session(&self, board: &str, number: u64) -> Option<(Status, u32)>;
     fn mark_lost_session(&self, board: &str, number: u64, status: Status);
     fn clear_lost_session(&self, board: &str, number: u64);
+    /// Объяснение классовой пары (#1933): владельцу уже отправлен
+    /// комментарий-причина пары `Direct`+`FactTrack` — на этом эпизоде
+    /// второй не пишется. Маркер снимается на любом тике, где строка вне
+    /// активной стадии (в том числе после парковки): возврат строки с той
+    /// же парой — новый эпизод и новое объяснение. Ключ — строка доски.
+    fn class_conflict_explained(&self, board: &str, number: u64) -> bool;
+    fn set_class_conflict_explained(&self, board: &str, number: u64, explained: bool);
     /// Сброс кулдауна спавна слота: ячейка снята переходом — новый спавн
     /// раунда не ждёт кулдаун прошлого.
     fn clear_spawn_ms(&self, board: &str, number: u64, slot: Slot);
@@ -730,6 +786,12 @@ pub trait TickStateStore: Send + Sync {
     fn round_reentry_pending(&self, board: &str, number: u64) -> bool;
     fn set_round_reentry_pending(&self, board: &str, number: u64);
     fn clear_round_reentry_pending(&self, board: &str, number: u64);
+    /// Компакция дева на границе Plan review → In Progress: presence записи
+    /// = открытая доставка; (attempts, admitted) — отказы шагов и факт
+    /// адмиссии до промпта. В отличие от общего маркера, снимается на любом
+    /// другом статусном переходе и не переживает чужую стадию.
+    fn dev_boundary(&self, board: &str, number: u64) -> Option<(u32, bool)>;
+    fn set_dev_boundary(&self, board: &str, number: u64, value: Option<(u32, bool)>);
     /// Аналитика (#1135, замена триажа): кулдауны волн/ревью и цикл-гвард.
     fn last_analys_ms(&self, board: &str, number: u64) -> Option<u64>;
     fn mark_analys_spawn(&self, board: &str, number: u64, at_ms: u64);
@@ -779,6 +841,127 @@ pub trait TickStateStore: Send + Sync {
     /// агентом через MCP task_comment (не юзером и не фабрикой).
     fn own_comment(&self, id: &str) -> bool;
     fn mark_own_comment(&self, id: &str, posted_ms: u64);
+    /// Вопросы агентов роли задачи (#2007): записи строки.
+    /// Дефолты — in-memory заглушки тестов без контура вопросов; боевой
+    /// store (JsonStateStore) несёт записи в state.json.
+    fn questions(
+        &self,
+        _board: &str,
+        _number: u64,
+    ) -> Vec<crate::tasks::questions::QuestionRecord> {
+        Vec::new()
+    }
+    /// Записи всех строк, у которых есть незавершённая нога (вход прохода
+    /// тика): открытый вопрос, неопубликованный исход или недоставленная
+    /// обратная нога.
+    fn open_questions(&self) -> Vec<(String, u64, crate::tasks::questions::QuestionRecord)> {
+        Vec::new()
+    }
+    fn append_question(
+        &self,
+        _board: &str,
+        _number: u64,
+        _record: crate::tasks::questions::QuestionRecord,
+    ) {
+    }
+    fn update_question(
+        &self,
+        _board: &str,
+        _number: u64,
+        _record: crate::tasks::questions::QuestionRecord,
+    ) {
+    }
+    /// Правка записи под блокировкой store: чтение-изменение-запись
+    /// одной операцией (#2007). Доставка идёт через await (пробы, промпт),
+    /// и слепая перезапись клона перетёрла бы ответ, пришедший в окне.
+    /// Возвращает итоговую запись; None — записи нет.
+    /// Правка под блокировкой: замыкание возвращает отказ перехода, и
+    /// тогда запись не трогается. Ok(None) — записи нет, Err — переход
+    /// отвергнут (#2007).
+    fn mutate_question(
+        &self,
+        board: &str,
+        number: u64,
+        qid: &str,
+        f: QuestionMutator,
+    ) -> Result<Option<crate::tasks::questions::QuestionRecord>, uwuwu_domain::TransitionError>
+    {
+        let mut records = self.questions(board, number);
+        let Some(record) = records.iter_mut().find(|r| r.qid == qid) else {
+            return Ok(None);
+        };
+        f(record)?;
+        let updated = record.clone();
+        self.update_question(board, number, updated.clone());
+        Ok(Some(updated))
+    }
+    /// Возврат слота капа (неудачный пост): счёт пары уменьшается под
+    /// блокировкой — параллельный вопрос не перетирается (#2007).
+    fn release_question_cap(&self, board: &str, number: u64, role: &str, round: &str) {
+        let used = self
+            .question_cap(board, number, role)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| count)
+            .unwrap_or(0);
+        self.set_question_cap(board, number, role, round, used.saturating_sub(1));
+    }
+    /// Атомарный вход капа пары (строка × роль): проверка и подъём счёта
+    /// одной операцией. Some(остаток после вопроса) — принято, None —
+    /// кап раунда исчерпан (#2007, Low-4).
+    fn take_question_cap(
+        &self,
+        board: &str,
+        number: u64,
+        role: &str,
+        round: &str,
+        cap: u32,
+    ) -> Option<u32> {
+        let used = self
+            .question_cap(board, number, role)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| count)
+            .unwrap_or(0);
+        if used >= cap {
+            return None;
+        }
+        self.set_question_cap(board, number, role, round, used + 1);
+        Some(cap - used - 1)
+    }
+    /// Счётчик капа пары (строка × роль): (статус раунда, вопросов).
+    fn question_cap(&self, _board: &str, _number: u64, _role: &str) -> Option<(String, u32)> {
+        None
+    }
+    fn set_question_cap(
+        &self,
+        _board: &str,
+        _number: u64,
+        _role: &str,
+        _status: &str,
+        _count: u32,
+    ) {
+    }
+    /// Следующий номер вопроса строки (`q-<n>`): счётчик живёт дольше
+    /// записей и снимается только с уходом строки с досок.
+    fn next_qid(&self, _board: &str, _number: u64) -> u64 {
+        1
+    }
+    /// Коммент адресован роли (вопрос/ответ #2007): держателя стадии он
+    /// не будит — читается карточкой.
+    fn addressed_comment(&self, _board: &str, _number: u64, _id: &str) -> bool {
+        false
+    }
+    fn mark_addressed_comment(&self, _board: &str, _number: u64, _id: &str) {}
+    /// У спрашивающего есть незакрытая нога вопроса (по любой строке):
+    /// пинг его строк подавлен, пока не доставлен ответ/исход. Ключ —
+    /// сессия, не строка: сценарий инцидента — вопрос роли ЧУЖОЙ строки,
+    /// и ожидание ответа не должно считаться тишиной его собственной строки.
+    /// Широту ограничивает TTL и потолок вопросов (#2007, US-1, NFT-2).
+    fn asker_awaits(&self, _session: &str) -> bool {
+        false
+    }
+    /// Гигиена контура вопросов: записи закрытых вопросов старше TTL,
+    /// счётчики/индекс — по уходу строки с досок (live = «board:number»).
+    fn prune_questions(&self, _live: &std::collections::HashSet<String>) {}
     /// Мастер-привязка роли проекта (#1634, форма роль x проект общая
     /// с #1607): (session, model_raw provider/id[#variant], checkout).
     fn master_binding(&self, role: &str, project: &str) -> Option<(String, String, String)>;

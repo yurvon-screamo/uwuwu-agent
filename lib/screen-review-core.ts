@@ -91,7 +91,7 @@ const contractFail = (label: string, what: string): Error =>
   )
 
 // ——— встроенный чек-лист ui-slop (постановка задачи; источник истины
-// паттернов — DESIGN.md канон origa, соответствие фиксирует док-заметка) ———
+// паттернов — DESIGN.md канон demo-project, соответствие фиксирует док-заметка) ———
 
 export const CHECKLISTS: Record<string, Checklist> = {
   [DEFAULT_CHECKLIST]: {

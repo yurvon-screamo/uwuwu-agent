@@ -559,8 +559,8 @@ async fn live_session_in_env_holds_the_row() {
 
 #[tokio::test]
 async fn live_session_in_repo_subdir_holds_the_row() {
-    // Сессии стартуют в env-корне, агенты могут жить в repo — гард
-    // закрывает оба пути
+    // Stage sessions start in repo/; legacy sessions in the env root
+    // still hold the guard during the rollout
     let gw = fake(vec![session(
         "ses_live",
         "/env/1431/repo",
@@ -1016,7 +1016,7 @@ async fn reaper_keeps_busy_and_foreign_sessions() {
     // живой проход) и чужая (другая доска/другой префикс) — целы
     let gw = fake(vec![
         titled_session("ses_busy_1", "env-gc Задачи uwuwu", true),
-        titled_session("ses_other_1", "env-gc Задачи origa", false),
+        titled_session("ses_other_1", "env-gc Задачи demo-project", false),
         titled_session("ses_manual_1", "ручная работа", false),
     ]);
     verdict_default(&gw, "SWEPT");
@@ -1201,10 +1201,10 @@ async fn gone_mark_is_scoped_to_board() {
         observe: false,
         gone: &gone,
     };
-    let second = run_pass_on_board("Задачи origa", &pass_b).await;
+    let second = run_pass_on_board("Задачи demo-project", &pass_b).await;
     assert_eq!(
         second.gone, 0,
-        "метка доски uwuwu не прячет одноимённую строку origa"
+        "метка доски uwuwu не прячет одноимённую строку demo-project"
     );
     assert_eq!(second.swept, 1, "одноимённая строка другой доски сносится");
     assert_eq!(
