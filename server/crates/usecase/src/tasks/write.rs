@@ -318,6 +318,10 @@ impl TaskWriteUseCase {
         if text.trim().is_empty() {
             return Err(UsecaseError::Board("the comment is empty".into()));
         }
+        // #2114: комментарий — штатный носитель вложений (скрины отчётов
+        // через blob_put). Гард стоит в общей точке comment-путей: comment,
+        // comment_verified и comment_verified_stateful (#2007) — до поста.
+        crate::attachment_guard::guard(text)?;
         let body = match reply_to {
             Some(anchor) => format!("> {anchor}\n\n{text}"),
             None => text.to_string(),
@@ -449,6 +453,9 @@ impl TaskWriter for TaskWriteUseCase {
         if spec.title.trim().is_empty() {
             return Err(UsecaseError::Board("title is empty".into()));
         }
+        // #2114: заявленное вложение без URL — отказ до чтения доски и
+        // create_issue (строки нет, рецепт в тексте отказа).
+        crate::attachment_guard::guard(&spec.body_md)?;
         let board = self.board_of(project);
         if board.is_empty() {
             return Err(UsecaseError::Board(format!(
@@ -848,6 +855,10 @@ impl TaskWriter for TaskWriteUseCase {
                 current.body.len()
             )));
         }
+        // #2114: тот же гард на второй точке записи (и на секционной —
+        // set_body_section собирает тело и зовёт set_body). Пустое тело
+        // заявления вложения не несёт — явная очистка проходит.
+        crate::attachment_guard::guard(&clean)?;
         self.board.replace_body(number, &clean).await?;
         // контрольное чтение носителя: квитанция = факт доставки (#1331)
         let repo = self.board.clone();
@@ -3420,9 +3431,14 @@ mod tests {
             .await
             .expect_err("композит в секционной дельте — громкий отказ");
         let text = err.to_string();
-        assert!(text.contains("embedded"), "причина отказа: {text}");
+        // Карточка несёт h2, поэтому на секционном пути её перехватывает
+        // гард чужого заголовка (#2166) раньше детектора #2149. Оба отказа
+        // громкие и называют секцию; пин не зависит от порядка гардов.
+        assert!(
+            text.contains("foreign heading") || text.contains("embedded"),
+            "причина отказа: {text}"
+        );
         assert!(text.contains("section «План»"), "секция в отказе: {text}");
-        assert!(text.contains("line"), "строка находки: {text}");
         let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
         assert_eq!(stored, body, "носитель цел");
     }
@@ -3880,5 +3896,118 @@ mod tests {
                 "не трогаем без сигнатуры ленты"
             );
         }
+    }
+
+    // ==== #2114: заявленное вложение без URL — громкий отказ до записи ====
+
+    /// Красный тест #2114 (сценарий 1): create с телом «скриншот приложен
+    /// (image-….png)» без http(s)-URL сегодня пишется молча — после фикса
+    /// отказ до create_issue, строки нет, рецепт назван.
+    #[tokio::test]
+    async fn create_refuses_claimed_attachment_without_url() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Постановка\n\nСкриншот: приложен к задаче (`image-27fb40c0.png`)\n";
+        let err = u
+            .create("uwuwu", spec(body))
+            .await
+            .expect_err("заявленное вложение без URL — отказ до записи");
+        let text = err.to_string();
+        assert!(text.contains("blob_put"), "рецепт в отказе: {text}");
+        assert!(text.contains("GET"), "GET-сверка в отказе: {text}");
+        assert!(
+            board.cells.lock().expect("fake board").is_empty(),
+            "строки нет — create_issue не вызывался"
+        );
+    }
+
+    /// Красный тест #2114 (сценарий 1, task_body): task_body с тем же телом
+    /// отказывает до replace_body — носитель остаётся целым.
+    #[tokio::test]
+    async fn set_body_refuses_claimed_attachment_without_url() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let clean = "## Постановка\n\nчистое тело\n";
+        u.set_body("uwuwu", 1, Some(clean)).await.unwrap();
+        let bad = "## Постановка\n\nСкриншот: приложен к задаче (`image-b118a965.png`)\n";
+        let err = u
+            .set_body("uwuwu", 1, Some(bad))
+            .await
+            .expect_err("заявленное вложение без URL — отказ до записи");
+        assert!(
+            err.to_string().contains("blob_put"),
+            "рецепт в отказе: {err}"
+        );
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, clean, "носитель цел");
+    }
+
+    /// Контроль от ложных отказов: URL из blob_put в теле — запись идёт.
+    #[tokio::test]
+    async fn claimed_attachment_with_url_is_written() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Постановка\n\nСкриншот приложен: image-27fb40c0.png\n\
+                    https://blobs.example.test/blobs/uwuwu/1/a1b2c3d4-image.png\n";
+        u.create("uwuwu", spec(body))
+            .await
+            .expect("тело с URL проходит create");
+        u.set_body("uwuwu", 1, Some(body))
+            .await
+            .expect("тело с URL проходит task_body");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert!(stored.contains("https://"), "URL доехал: {stored}");
+    }
+
+    /// Контроль от ложных отказов: `.png` обсуждается как файл в
+    /// репозитории, без заявления вложения — запись идёт.
+    #[tokio::test]
+    async fn image_filename_without_claim_is_written() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Постановка\n\nОбсуждаем файл assets/screen-final.png в репозитории.\n";
+        u.create("uwuwu", spec(body))
+            .await
+            .expect("имя файла без заявления — не отказ");
+        u.set_body("uwuwu", 1, Some(body))
+            .await
+            .expect("имя файла без заявления — не отказ task_body");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert!(
+            stored.contains("assets/screen-final.png"),
+            "тело цело: {stored}"
+        );
+    }
+
+    /// #2114 (Common-3 ревью): комментарий — такой же носитель вложений,
+    /// как тело. Заявление именем файла без URL рядом — отказ до поста.
+    #[tokio::test]
+    async fn comment_refuses_claimed_attachment_without_url() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let err = u
+            .comment(
+                1,
+                "Скриншот приложен (image-27fb40c0.png) — смотри отчёт",
+                None,
+            )
+            .await
+            .expect_err("комментарий с заявлением без URL — отказ");
+        assert!(
+            err.to_string().contains("blob_put"),
+            "рецепт в отказе: {err}"
+        );
+        let comments = board.latest_comments(1).await.unwrap();
+        assert!(comments.is_empty(), "поста не было");
+    }
+
+    /// Контроль: комментарий с URL рядом с заявленным вложением проходит.
+    #[tokio::test]
+    async fn comment_with_near_url_is_posted() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        u.comment(
+            1,
+            "Скриншот приложен (image-27fb40c0.png): https://host/x.png",
+            None,
+        )
+        .await
+        .expect("URL рядом — комментарий проходит");
+        let comments = board.latest_comments(1).await.unwrap();
+        assert_eq!(comments.len(), 1, "комментарий доставлен");
     }
 }

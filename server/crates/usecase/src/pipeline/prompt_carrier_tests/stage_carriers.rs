@@ -30,7 +30,10 @@ fn turn_contract_names_the_question_to_another_role() {
     let task = Task::new(7, "t".into(), Status::Design);
     let carriers = [
         ("spawn", spawn_prompt(&board(), &task, Slot::Dev, "ses_pin")),
-        ("soft ping", soft_ping_prompt(&board(), 7, false)),
+        (
+            "soft ping",
+            soft_ping_prompt(&board(), 7, Status::Design, false),
+        ),
         (
             "tester re-entry",
             crate::pipeline::actions::tester_reentry_prompt(7),
@@ -219,10 +222,24 @@ fn analyst_waves_point_to_their_defs_and_keep_owner_answer() {
 
 #[test]
 fn soft_ping_example_names_the_board_project_in_code_mode_call() {
-    let prompt = soft_ping_prompt(&board(), 7, false);
+    let prompt = soft_ping_prompt(&board(), 7, Status::Testing, false);
 
     assert!(prompt.contains(&format!(
         "tools.uwuwu.task_edit({{number: 7, project: \"{PROJECT}\", status: <next stage>}})"
     )));
     assert!(!prompt.contains("uwuwu_task_edit {"));
+}
+
+#[test]
+fn soft_ping_names_current_status_as_non_closing() {
+    let prompt = soft_ping_prompt(&board(), 7, Status::Testing, false);
+
+    assert!(
+        prompt.contains("status «Testing»"),
+        "мягкий пинг не называет текущий статус строки: {prompt}"
+    );
+    assert!(
+        prompt.contains("that status is not a closing transition"),
+        "мягкий пинг не говорит, что текущий статус не закрывающий: {prompt}"
+    );
 }

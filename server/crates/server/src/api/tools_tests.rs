@@ -4071,21 +4071,17 @@ async fn task_body_refuses_header_and_tail_without_body() {
     assert!(stored.contains("тело остаётся"), "носитель цел: {stored}");
 }
 
-/// #1648 + #2149: копия карточки в `content` секции отклоняется гардом —
-/// лента и fm-шапка не ложатся на носитель, секция цела.
+/// #1648 + #2149 + #2166: копия карточки в `content` секции несёт чужие H2 и
+/// fm-шапку — отказ до записи, носитель цел (лента комментов не легла).
 #[tokio::test]
 async fn task_body_section_refuses_copied_card_in_content() {
     let (tools, memory) = hub();
-    let (number, _) = create_task(
-        &tools,
-        "t: копия в content",
-        "## Постановка\n\nтело.\n\n## План\n\nстарое.\n",
-    )
-    .await;
-    let original = memory
+    let original_body = "## Постановка\n\nтело.\n\n## План\n\nстарое.\n";
+    let (number, _) = create_task(&tools, "t: копия в content", original_body).await;
+    let source = memory
         .read_issue("Задачи uwuwu", number)
         .await
-        .expect("read")
+        .expect("read source")
         .body;
     call(
         &tools,
@@ -4109,8 +4105,11 @@ async fn task_body_section_refuses_copied_card_in_content() {
         }),
     )
     .await
-    .expect_err("скопированная карточка в секции отклоняется");
-    assert!(err.contains("embedded"), "причина отказа: {err}");
+    .expect_err("скопированная карточка в content отклоняется");
+    assert!(
+        err.contains("foreign heading") || err.contains("embedded"),
+        "причина отказа: {err}"
+    );
     assert!(err.contains("section «План»"), "секция в отказе: {err}");
     let stored = memory
         .read_issue("Задачи uwuwu", number)
@@ -4123,16 +4122,16 @@ async fn task_body_section_refuses_copied_card_in_content() {
         !stored.contains("лента источника"),
         "лента не легла: {stored}"
     );
-    assert_eq!(stored, original, "носитель цел: {stored}");
+    assert_eq!(stored, source, "носитель цел: {stored}");
 
     // Плечо плана: лента в `content`, после неё дописан H2-хвост — отказ,
     // хвост источника не затирается (записи не было).
-    let (tail_no, _) =
-        create_task(&tools, "t: хвост после копии", "## Постановка\n\nтело.\n").await;
-    let tail_body = memory
+    let tail_body = "## Постановка\n\nтело.\n";
+    let (tail_no, _) = create_task(&tools, "t: хвост после копии", tail_body).await;
+    let tail_source = memory
         .read_issue("Задачи uwuwu", tail_no)
         .await
-        .expect("read tail")
+        .expect("read tail source")
         .body;
     let tail_card = call(&tools, "task_get", json!({ "number": tail_no }))
         .await
@@ -4152,14 +4151,21 @@ async fn task_body_section_refuses_copied_card_in_content() {
         }),
     )
     .await
-    .expect_err("скопированная карточка с лентой отклоняется");
-    assert!(err.contains("embedded"), "причина отказа: {err}");
+    .expect_err("H2-хвост в content отклоняется");
+    assert!(
+        err.contains("foreign heading") && err.contains("## Постановка"),
+        "первый чужой заголовок по порядку: {err}"
+    );
     let stored_tail = memory
         .read_issue("Задачи uwuwu", tail_no)
         .await
         .expect("read tail")
         .body;
-    assert_eq!(stored_tail, tail_body, "носитель цел: {stored_tail}");
+    assert_eq!(stored_tail, tail_source, "носитель цел: {stored_tail}");
+    assert!(
+        !stored_tail.contains("лента источника"),
+        "лента не легла: {stored_tail}"
+    );
 }
 
 // ---- tester #1648: приёмочный прогон главного сценария на MCP-поверхности ----

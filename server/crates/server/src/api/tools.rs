@@ -250,7 +250,10 @@ pub fn tool_descriptors() -> Value {
              row outside the pipeline until the owner promotes it; title unique; \
              direct — straight to In Progress; an owner order «here and now»/«сделай \
              сейчас» is a direct task — set direct, unsure → ask before create: a \
-             direct order born without the flag silently runs the full pipeline)",
+             direct order born without the flag silently runs the full pipeline. \
+             An attachment claim in the body without an http(s) URL next to it is \
+             refused: blob_put → GET-check → put the URL in the body, or say \
+             «снимок не сохранён»)",
             object(json!({
                 "title": string("title (unique on the board)"),
                 "project": string("project; default uwuwu"),
@@ -306,7 +309,9 @@ pub fn tool_descriptors() -> Value {
              server reads the object as UTF-8 and posts it verbatim — no JSON/JS escaping \
              in the agent session. Exactly one of text/text_blob: both or neither is refused. \
              A missing object, non-UTF-8 bytes, an empty/whitespace-only object or an oversized \
-             object is refused without posting",
+             object is refused without posting. An attachment claim without an http(s) URL \
+             next to it is refused as well: blob_put → GET-check → URL near the claim, or \
+             «снимок не сохранён»",
             object(json!({
                 "number": integer("task number"),
                 "text": string("comment text (inline; for large reports use text_blob)"),
@@ -509,7 +514,8 @@ pub fn tool_descriptors() -> Value {
              it, so the agent never escapes a large literal (same channel as task_comment's \
              text_blob). Exactly one of body/body_blob: both are refused. An empty or \
              whitespace-only blob object is refused — it must never clear the body (only an \
-             explicit body: \"\" clears deliberately)",
+             explicit body: \"\" clears deliberately). An attachment claim without an http(s) URL next to it is \
+             refused: blob_put → GET-check → URL in the body, or «снимок не сохранён»",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -539,9 +545,15 @@ pub fn tool_descriptors() -> Value {
                                   («### X» — h3), bare/«## X» — default h2"),
                 "content": string("new section content without the heading; a copied \
                                   task_get comments tail is stripped after the body is \
-                                  assembled; a card inside the content is refused (wrap quotes \
-                                  in a code fence); ABSENT parameter is a loud refusal (write, not \
-                                  read); empty string — clear the section deliberately"),
+                                  assembled only when it carries no heading at the section \
+                                  level or above; a card inside the content is refused (wrap \
+                                  quotes in a code fence); an ATX heading at the section level \
+                                  or above (level ≤ the pin) outside a code fence is refused \
+                                  with the heading line and a fix: cut the slice before the \
+                                  nearest such heading, edit the neighbouring section in a \
+                                  separate call or replace the whole body; ABSENT parameter is \
+                                  a loud refusal (write, not read); empty string — clear the \
+                                  section deliberately"),
                 "base_hash": string("body_hash of the body at read time (fm block of \
                                     task_get or a prior receipt); required"),
                 "confirm": json!({"type":"boolean","description":"true — deliberately \
