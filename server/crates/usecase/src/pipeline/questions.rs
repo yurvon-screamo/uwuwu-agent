@@ -19,14 +19,28 @@ use uwuwu_domain::{Priority, Slot, UnansweredReason};
 /// Не содержит маркеров стадий (пин `stage_markers_are_unambiguous`).
 pub const QUESTION_PROMPT_MARKER: &str = "Question q-";
 
-/// Строка-держатель стадии: кто ведёт строку и ждёт ли она стадийной
-/// доставки входа (маркер открыт) или необработанного перехода.
-#[derive(Debug, Clone)]
+/// Держатель стадии: одна сессия может вести несколько строк (мастер-
+/// сессия) — слоты собираются списком, дефер срабатывает по любой
+/// заблокированной строке (план r7, Low-2).
+#[derive(Debug, Clone, Default)]
 pub(crate) struct StageHolder {
-    pub(crate) slot: Slot,
-    /// Доставка входа/переход ещё не отработаны: вопрос/ответ этой сессии
-    /// деферится до следующего тика.
+    pub(crate) slots: Vec<Slot>,
+    /// Доставка входа/переход ещё не отработаны хотя бы на одной из
+    /// строк сессии: вопрос/ответ деферится до следующего тика.
     pub(crate) blocked: bool,
+}
+
+impl StageHolder {
+    pub(crate) fn add(&mut self, slot: Slot, blocked: bool) {
+        if !self.slots.contains(&slot) {
+            self.slots.push(slot);
+        }
+        self.blocked |= blocked;
+    }
+
+    pub(crate) fn holds(&self, slot: Slot) -> bool {
+        self.slots.contains(&slot)
+    }
 }
 
 /// Контекст прохода: план тика, карта держателей, общий счётчик слота и
@@ -44,6 +58,11 @@ struct Pass<'a> {
 enum Leg {
     Ask,
     Answer,
+}
+
+/// Гейт прохода: механизм включён и тик живой (probe-тик промптов не шлёт).
+pub(crate) fn pass_active(enabled: bool, mode: Mode) -> bool {
+    enabled && mode == Mode::Live
 }
 
 /// Промпт-вопрос роли: текст вопроса + контракт ответа + сохранение хода.
@@ -88,7 +107,9 @@ pub fn unanswered_prompt(
 /// Текст вопроса из тела коммента-носителя: инструкция ответа — не часть
 /// вопроса, промпт несёт свой контракт.
 fn question_body(body: &str) -> String {
-    match body.find("\n\n_Ответ:") {
+    // Инструкция ответа дописывается хвостом: режем последнее вхождение,
+    // иначе текст вопроса агента с такой же строкой обрезался бы (#2007).
+    match body.rfind("\n\n_Ответ:") {
         Some(pos) => body[..pos].trim().to_string(),
         None => body.trim().to_string(),
     }
@@ -105,7 +126,7 @@ impl TickUseCase {
         active_now: &mut usize,
         out: &mut TickOutcome,
     ) {
-        if !runtime_cfg::pipeline::questions_enabled() || plan.mode != Mode::Live {
+        if !pass_active(runtime_cfg::pipeline::questions_enabled(), plan.mode) {
             return;
         }
         let mut ctx = Pass {
@@ -191,8 +212,27 @@ impl TickUseCase {
         if self.order_deferred(ctx, number, record, &target, Leg::Ask) {
             return Ok(());
         }
-        let complexity = naming::parse_complexity(&record.complexity);
-        let priority = naming::parse_priority(&record.priority);
+        // Входы модели и пика — живые, не замороженные на момент вопроса:
+        // под дефером (пик до 4 ч, CUP, занятая цель) владелец мог поднять
+        // приоритет или сменить сложность (#2007, шаг 2 «Доставки»).
+        let fields = self.board.issue_fields(number).await?;
+        let complexity = fields.complexity();
+        let priority = fields.priority();
+        let live_complexity = naming::complexity_name(complexity).to_string();
+        let live_priority = naming::priority_name(priority).to_string();
+        if live_complexity != record.complexity || live_priority != record.priority {
+            ctx.out.questions_inputs_stale += 1;
+            tracing::info!(
+                event = "question.inputs_stale",
+                number,
+                qid = %record.qid,
+                complexity = %record.complexity,
+                live_complexity = %live_complexity,
+                priority = %record.priority,
+                live_priority = %live_priority,
+                "Входы вопроса изменились за время ожидания — доставка по живым"
+            );
+        }
         let model = self.models.for_stage(role.slot(), complexity);
         let policy = peak_policy_for_model(ctx.plan.policy, &model);
         if policy.peak.holds(self.clock.utc_minute()) && priority != Priority::High {
@@ -224,14 +264,27 @@ impl TickUseCase {
         let was_holder = ctx
             .holders
             .get(&target)
-            .is_some_and(|holder| holder.slot == role.slot());
-        record.target_was_holder = was_holder;
+            .is_some_and(|holder| holder.holds(role.slot()));
         let now = self.clock.now_ms();
-        if let Ok(next) = record.state().deliver(now, was_holder) {
-            record.set_state(next);
-            self.state
-                .update_question(&bp.board, number, record.clone());
-        }
+        // Условный переход: пока шёл промпт, роль могла ответить
+        // (`Queued → Answered`) — ответ не перетирается доставкой.
+        let qid = record.qid.clone();
+        let live = (live_complexity, live_priority);
+        self.state.mutate_question(
+            &bp.board,
+            number,
+            &qid,
+            Box::new(move |fresh| {
+                fresh.target_was_holder = was_holder;
+                fresh.complexity = live.0;
+                fresh.priority = live.1;
+                if matches!(fresh.state, QuestionStateWire::Queued { .. }) {
+                    if let Ok(next) = fresh.state().deliver(now) {
+                        fresh.set_state(next);
+                    }
+                }
+            }),
+        );
         *ctx.active_now += 1;
         ctx.out.questions_delivered += 1;
         tracing::info!(
@@ -299,10 +352,25 @@ impl TickUseCase {
             };
             unanswered_prompt(&bp.project, number, record, reason.wire())
         };
+        let delivered_state = record.state.clone();
         gateway.prompt(&asker, &prompt).await?;
-        record.answer_notified = true;
-        self.state
-            .update_question(&bp.board, number, record.clone());
+        // Условная отметка: пока шёл промпт, роль могла ответить позже
+        // исхода (`Unanswered → Answered`) — тогда отметка не ставится,
+        // и следующий тик донесёт настоящий ответ (#2007, Low-4).
+        let qid = record.qid.clone();
+        let updated = self.state.mutate_question(
+            &bp.board,
+            number,
+            &qid,
+            Box::new(move |fresh| {
+                if fresh.state == delivered_state {
+                    fresh.answer_notified = true;
+                }
+            }),
+        );
+        if let Some(fresh) = updated {
+            *record = fresh;
+        }
         *ctx.active_now += 1;
         ctx.out.answers_delivered += 1;
         tracing::info!(
@@ -438,9 +506,12 @@ impl TickUseCase {
         record: &mut QuestionRecord,
         reason: &str,
     ) {
-        record.answer_undelivered = true;
-        self.state
-            .update_question(&bp.board, number, record.clone());
+        self.state.mutate_question(
+            &bp.board,
+            number,
+            &record.qid,
+            Box::new(|fresh| fresh.answer_undelivered = true),
+        );
         tracing::warn!(
             event = "question.answer_undelivered",
             number,
@@ -467,7 +538,7 @@ impl TickUseCase {
 }
 
 /// idle-проба через конкретный шлюз (спрашивающий — не проекта адресата).
-async fn idle_on(gateway: &dyn AgentSessionGateway, session: &str) -> bool {
+pub(crate) async fn idle_on(gateway: &dyn AgentSessionGateway, session: &str) -> bool {
     matches!(
         gateway.last_assistant_reply(session).await,
         Ok(Some(reply)) if reply.is_latest && reply.finished

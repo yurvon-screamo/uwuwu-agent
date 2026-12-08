@@ -132,13 +132,9 @@ impl AnswerBy {
 pub enum QuestionState {
     /// Принят, промпт ещё не доставлен.
     Queued { target: String },
-    /// Промпт доставлен; `target_was_holder` — цель держала стадию строки
-    /// на момент доставки (вход эвристики дрейфа статуса).
-    Delivered {
-        target: String,
-        at: u64,
-        target_was_holder: bool,
-    },
+    /// Промпт доставлен. Признак «цель держала стадию» живёт в записи
+    /// вопроса (один носитель — ревью результата #2007, Low-1).
+    Delivered { target: String, at: u64 },
     /// Ответа нет: причина и момент исхода.
     Unanswered { reason: UnansweredReason, at: u64 },
     /// Ответ опубликован.
@@ -195,13 +191,9 @@ impl QuestionState {
         !self.is_closed()
     }
 
-    pub fn deliver(self, at: u64, target_was_holder: bool) -> Result<Self, TransitionError> {
+    pub fn deliver(self, at: u64) -> Result<Self, TransitionError> {
         match self {
-            Self::Queued { target } => Ok(Self::Delivered {
-                target,
-                at,
-                target_was_holder,
-            }),
+            Self::Queued { target } => Ok(Self::Delivered { target, at }),
             Self::Answered { .. } => Err(TransitionError::Closed),
             _ => Err(TransitionError::NotQueued),
         }
@@ -268,20 +260,16 @@ mod tests {
         let queued = QuestionState::Queued {
             target: "ses_a".into(),
         };
-        let delivered = queued
-            .clone()
-            .deliver(10, true)
-            .expect("queued → delivered");
+        let delivered = queued.clone().deliver(10).expect("queued → delivered");
         assert_eq!(
             delivered,
             QuestionState::Delivered {
                 target: "ses_a".into(),
-                at: 10,
-                target_was_holder: true
+                at: 10
             }
         );
         assert_eq!(
-            delivered.clone().deliver(11, false),
+            delivered.clone().deliver(11),
             Err(TransitionError::NotQueued)
         );
     }
@@ -291,7 +279,6 @@ mod tests {
         let silent = QuestionState::Delivered {
             target: "ses_a".into(),
             at: 10,
-            target_was_holder: false,
         }
         .unanswered(
             UnansweredReason::Silent {
@@ -331,7 +318,7 @@ mod tests {
             answered.clone().unanswered(UnansweredReason::NoSession, 31),
             Err(TransitionError::Closed)
         );
-        assert_eq!(answered.deliver(31, false), Err(TransitionError::Closed));
+        assert_eq!(answered.deliver(31), Err(TransitionError::Closed));
     }
 
     #[test]
@@ -343,7 +330,6 @@ mod tests {
             QuestionState::Delivered {
                 target: "ses_a".into(),
                 at: 1,
-                target_was_holder: false,
             },
             QuestionState::Unanswered {
                 reason: UnansweredReason::NoSession,

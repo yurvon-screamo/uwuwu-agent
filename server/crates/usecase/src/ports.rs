@@ -847,6 +847,46 @@ pub trait TickStateStore: Send + Sync {
         _record: crate::tasks::questions::QuestionRecord,
     ) {
     }
+    /// Правка записи под блокировкой store: чтение-изменение-запись
+    /// одной операцией (#2007). Доставка идёт через await (пробы, промпт),
+    /// и слепая перезапись клона перетёрла бы ответ, пришедший в окне.
+    /// Возвращает итоговую запись; None — записи нет.
+    fn mutate_question(
+        &self,
+        board: &str,
+        number: u64,
+        qid: &str,
+        f: Box<dyn FnOnce(&mut crate::tasks::questions::QuestionRecord) + Send>,
+    ) -> Option<crate::tasks::questions::QuestionRecord> {
+        let mut records = self.questions(board, number);
+        let record = records.iter_mut().find(|r| r.qid == qid)?;
+        f(record);
+        let updated = record.clone();
+        self.update_question(board, number, updated.clone());
+        Some(updated)
+    }
+    /// Атомарный вход капа пары (строка × роль): проверка и подъём счёта
+    /// одной операцией. Some(остаток после вопроса) — принято, None —
+    /// кап раунда исчерпан (#2007, Low-4).
+    fn take_question_cap(
+        &self,
+        board: &str,
+        number: u64,
+        role: &str,
+        round: &str,
+        cap: u32,
+    ) -> Option<u32> {
+        let used = self
+            .question_cap(board, number, role)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| count)
+            .unwrap_or(0);
+        if used >= cap {
+            return None;
+        }
+        self.set_question_cap(board, number, role, round, used + 1);
+        Some(cap - used - 1)
+    }
     /// Счётчик капа пары (строка × роль): (статус раунда, вопросов).
     fn question_cap(&self, _board: &str, _number: u64, _role: &str) -> Option<(String, u32)> {
         None
@@ -871,9 +911,11 @@ pub trait TickStateStore: Send + Sync {
         false
     }
     fn mark_addressed_comment(&self, _board: &str, _number: u64, _id: &str) {}
-    /// У спрашивающего есть незакрытая нога вопроса: пинг его строки
-    /// подавлен (пока не доставлен ответ/исход).
-    fn asker_awaits(&self, _session: &str) -> bool {
+    /// У спрашивающего есть незакрытая нога вопроса по этой строке:
+    /// пинг строки подавлен (пока не доставлен ответ/исход). Ключ — пара
+    /// (строка, сессия): открытый вопрос мастер-сессии не глушит остальные
+    /// её строки (#2007, Low-8).
+    fn asker_awaits(&self, _board: &str, _number: u64, _session: &str) -> bool {
         false
     }
     /// Гигиена контура вопросов: записи закрытых вопросов старше TTL,

@@ -3,6 +3,7 @@
 //! дополнительные признаки. Недостоверная проба не даёт хода.
 
 use super::tick::{RowView, TickUseCase};
+use crate::ports::CommentRef;
 use uwuwu_domain::{ReviewVerdict, Slot, Status};
 
 impl TickUseCase {
@@ -43,16 +44,10 @@ impl TickUseCase {
         };
         // Время вердикта — последний НЕадресованный коммент (#2007): Q&A
         // роли сдвигал бы границу дева (класс #1993).
-        let Some(verdict_ms) = comments
-            .iter()
-            .rev()
-            .find(|comment| {
-                !self
-                    .state
-                    .addressed_comment(&view.board.board, task.number(), &comment.id)
-            })
-            .map(|comment| comment.created_ms)
-        else {
+        let Some(verdict_ms) = verdict_ms_ignoring_addressed(&comments, &|id| {
+            self.state
+                .addressed_comment(&view.board.board, task.number(), id)
+        }) else {
             return false;
         };
         let gateway = self.sessions.project(&view.board.project);
@@ -71,4 +66,17 @@ impl TickUseCase {
             None => false,
         }
     }
+}
+
+/// Время вердикта: последний коммент карточки, не адресованный роли
+/// (#2007) — Q&A сдвигал бы границу дева (класс #1993).
+pub(crate) fn verdict_ms_ignoring_addressed(
+    comments: &[CommentRef],
+    addressed: &dyn Fn(&str) -> bool,
+) -> Option<u64> {
+    comments
+        .iter()
+        .rev()
+        .find(|comment| !addressed(&comment.id))
+        .map(|comment| comment.created_ms)
 }

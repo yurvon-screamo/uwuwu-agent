@@ -295,6 +295,25 @@ impl TaskWriteUseCase {
         text: &str,
         reply_to: Option<&str>,
     ) -> UsecaseResult<String> {
+        let (id, stale) = self
+            .comment_verified_stateful(number, text, reply_to)
+            .await?;
+        if stale {
+            return Err(stale_comment_error(number));
+        }
+        Ok(id)
+    }
+
+    /// Как `comment_verified`, но исход `Stale` не отказ: id поста известен,
+    /// и вызывающий (вопросы #2007) обязан его сохранить — иначе коммент
+    /// лежит в карточке неадресованным и будит держателя, а запись теряется.
+    /// Возвращает (id, stale): stale = носитель пост не подтвердил.
+    pub async fn comment_verified_stateful(
+        &self,
+        number: u64,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> UsecaseResult<(String, bool)> {
         if text.trim().is_empty() {
             return Err(UsecaseError::Board("the comment is empty".into()));
         }
@@ -313,7 +332,7 @@ impl TaskWriteUseCase {
                 number,
                 "node_id пуст — верификация доставки невозможна (fail-open)"
             );
-            return Ok(id);
+            return Ok((id, false));
         }
         // Контрольное чтение ленты: коммент присутствует = факт доставки.
         let repo = self.board.clone();
@@ -330,7 +349,7 @@ impl TaskWriteUseCase {
         {
             Delivery::Verified(_) => {
                 self.state.mark_own_comment(&id, self.clock.now_ms());
-                Ok(id)
+                Ok((id, false))
             }
             Delivery::Stale => {
                 tracing::error!(
@@ -339,10 +358,7 @@ impl TaskWriteUseCase {
                     number,
                     "Пост коммента не подтвердился чтением ленты носителя"
                 );
-                Err(UsecaseError::Board(format!(
-                    "comment #{number}: the post was not confirmed by reading the carrier feed — \
-                     do not retry blindly (duplicate risk), verify via task_get"
-                )))
+                Ok((id, true))
             }
             Delivery::Blind => {
                 tracing::warn!(
@@ -352,10 +368,17 @@ impl TaskWriteUseCase {
                     "Чтение ленты носителя не удалось — мутация принята, маркировка сохранена"
                 );
                 self.state.mark_own_comment(&id, self.clock.now_ms());
-                Ok(id)
+                Ok((id, false))
             }
         }
     }
+}
+
+fn stale_comment_error(number: u64) -> UsecaseError {
+    UsecaseError::Board(format!(
+        "comment #{number}: the post was not confirmed by reading the carrier feed — \
+         do not retry blindly (duplicate risk), verify via task_get"
+    ))
 }
 
 impl TaskWriteUseCase {

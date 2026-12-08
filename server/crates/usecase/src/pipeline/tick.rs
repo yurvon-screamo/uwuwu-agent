@@ -166,6 +166,9 @@ pub struct TickOutcome {
     pub answers_order_deferred: usize,
     /// Дрейф статуса при открытом вопросе (сигнал, не вердикт).
     pub questions_status_moved: usize,
+    /// Входы доставленного вопроса (сложность/приоритет) изменились за
+    /// время ожидания — модель и пик считались по живым.
+    pub questions_inputs_stale: usize,
     /// Подавленных сталл-пингов: у держателя открыт вопрос (#2007).
     pub stall_question_pending: usize,
 }
@@ -389,11 +392,11 @@ impl TickUseCase {
     /// Маркеры читаются с привязкой к слоту-владельцу, как `stall_pass`:
     /// общий раунд-маркер ставится на входе в стадию и чужим переходом не
     /// гасится — «как есть» он молча съел бы вопрос на чужой строке.
-    fn stage_holders(
+    pub(crate) fn stage_holders(
         &self,
         rows: &[(usize, usize, &BoardPlan, Task)],
     ) -> HashMap<String, super::questions::StageHolder> {
-        let mut holders = HashMap::new();
+        let mut holders: HashMap<String, super::questions::StageHolder> = HashMap::new();
         for (_, _, bp, task) in rows {
             let Some(slot) = task.stage_slot() else {
                 continue;
@@ -411,13 +414,10 @@ impl TickUseCase {
                 (slot == Slot::Test || slot.is_review())
                     && self.state.round_reentry_pending(&bp.board, task.number())
             };
-            holders.insert(
-                session.to_string(),
-                super::questions::StageHolder {
-                    slot,
-                    blocked: transition_pending || entry_pending,
-                },
-            );
+            holders
+                .entry(session.to_string())
+                .or_default()
+                .add(slot, transition_pending || entry_pending);
         }
         holders
     }
@@ -491,15 +491,11 @@ impl TickUseCase {
         // Гигиена контура вопросов (#2007): записи закрытых вопросов старше
         // TTL, счётчики/индекс адресованных — по уходу строки с досок.
         // Строки читаются до collect_candidates: тот дренирует снапшот.
-        {
-            let live: HashSet<String> = boards
-                .iter()
-                .flat_map(|(bp, tasks)| {
-                    tasks
-                        .iter()
-                        .map(move |t| format!("{}:{}", bp.board, t.number()))
-                })
-                .collect();
+        // Неполное зрение — prune не ходит: отказ чтения одной доски (#1503)
+        // выкинул бы её строки из live, и гигиена снесла бы открытые вопросы,
+        // кап и индекс адресованных целой доски. Канон репо: analyst.rs и
+        // dreamer.rs («полное зрение — условие prune»).
+        if let Some(live) = question_live_rows(&boards, &out.boards_failed) {
             self.state.prune_questions(&live);
         }
         // CUP единый (#1231) с деградацией по исполнителю (#1450):
@@ -695,6 +691,7 @@ impl TickUseCase {
             answers_deferred = out.answers_deferred,
             answers_order_deferred = out.answers_order_deferred,
             questions_status_moved = out.questions_status_moved,
+            questions_inputs_stale = out.questions_inputs_stale,
             stall_question_pending = out.stall_question_pending,
             mode = ?plan.mode,
             failed = out.actions_failed,
@@ -1500,4 +1497,28 @@ impl TickUseCase {
         tracing::error!(event = "action.failed", number = task.number(), error = %e, "Action failed");
         e
     }
+}
+
+/// Live-набор строк («board:number») для гигиены контура вопросов (#2007).
+/// None — зрение неполное: хоть одна доска не прочитана, и её строки
+/// отсутствуют в снапшоте. prune по неполному набору снёс бы открытые
+/// вопросы, кап и индекс адресованных целой доски (путь деградации #1503;
+/// канон — `analyst.rs` и `dreamer.rs`: «полное зрение — условие prune»).
+pub(crate) fn question_live_rows(
+    boards: &[(&BoardPlan, Vec<Task>)],
+    boards_failed: &[String],
+) -> Option<HashSet<String>> {
+    if !boards_failed.is_empty() {
+        return None;
+    }
+    Some(
+        boards
+            .iter()
+            .flat_map(|(bp, tasks)| {
+                tasks
+                    .iter()
+                    .map(move |t| format!("{}:{}", bp.board, t.number()))
+            })
+            .collect(),
+    )
 }

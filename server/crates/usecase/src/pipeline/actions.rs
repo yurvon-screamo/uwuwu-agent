@@ -252,17 +252,10 @@ impl TickUseCase {
         let activity = sessions.last_activity_ms(session).await?;
         // Без пробы активности нет границы свежести: fail-closed, чтобы не
         // совать в промпт весь журнал (деградация пробы — не повод засорять его).
-        let fresh: Vec<&CommentRef> = comments
-            .iter()
-            .filter(|c| activity.is_some_and(|at| c.created_ms > at))
-            // Адресованные комменты (#2007) — не материал раунда: вопрос и
-            // ответ роли держателя не касаются.
-            .filter(|c| {
-                !self
-                    .state
-                    .addressed_comment(&board.board, task.number(), &c.id)
-            })
-            .collect();
+        let fresh = fresh_round_comments(&comments, activity, &|id| {
+            self.state
+                .addressed_comment(&board.board, task.number(), id)
+        });
         let mut prompt = tester_reentry_prompt(task.number());
         if !fresh.is_empty() {
             let body = fresh
@@ -693,13 +686,8 @@ impl TickUseCase {
     /// консервативно («не завершён») — пинги и доставки не спешат.
     /// Гейтвей — исполнителя проекта (#1203).
     pub(crate) async fn session_idle(&self, board: &BoardPlan, session: &str) -> bool {
-        matches!(
-            self.sessions
-                .project(&board.project)
-                .last_assistant_reply(session)
-                .await,
-            Ok(Some(reply)) if reply.is_latest && reply.finished
-        )
+        // Один критерий «ход завершён» на будильник и вопросы (#2007, Low-2).
+        super::questions::idle_on(self.sessions.project(&board.project).as_ref(), session).await
     }
 
     /// Актуализация модели перед любым промптом в живую сессию (#1923):
@@ -1189,6 +1177,23 @@ impl TickUseCase {
 /// непрерывный ход агента копятся несколько комментов (вердикт ревьювера +
 /// ответ владельца) — доставка только последнего поглощала промежуточные
 /// навсегда (#1206). Единое правило для будильника и границы дева (#1993).
+/// Материал раунда: комменты новее последней активности сессии, кроме
+/// адресованных роли (#2007) — вопрос и ответ Q&A держателя не касаются.
+/// Без пробы активности границы свежести нет: пусто (fail-closed, журнал
+/// целиком в промпт не едет).
+pub(crate) fn fresh_round_comments<'a>(
+    comments: &'a [CommentRef],
+    activity: Option<u64>,
+    addressed: &dyn Fn(&str) -> bool,
+) -> Vec<&'a CommentRef> {
+    comments
+        .iter()
+        .filter(|c| activity.is_some_and(|at| c.created_ms > at))
+        .filter(|c| !addressed(&c.id))
+        .collect()
+}
+
+/// Канонический хвост после курсора: комменты строго за `seen`.
 pub(crate) fn tail_after_seen(comments: Vec<CommentRef>, seen: Option<&str>) -> Vec<CommentRef> {
     match seen {
         Some(seen_id) => match comments.iter().position(|c| c.id == seen_id) {

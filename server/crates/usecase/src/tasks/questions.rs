@@ -26,7 +26,6 @@ pub enum QuestionStateWire {
     Delivered {
         target: String,
         at: u64,
-        target_was_holder: bool,
     },
     Unanswered {
         reason: UnansweredReasonWire,
@@ -52,15 +51,7 @@ impl From<QuestionState> for QuestionStateWire {
     fn from(state: QuestionState) -> Self {
         match state {
             QuestionState::Queued { target } => Self::Queued { target },
-            QuestionState::Delivered {
-                target,
-                at,
-                target_was_holder,
-            } => Self::Delivered {
-                target,
-                at,
-                target_was_holder,
-            },
+            QuestionState::Delivered { target, at } => Self::Delivered { target, at },
             QuestionState::Unanswered { reason, at } => Self::Unanswered {
                 reason: reason.into(),
                 at,
@@ -89,15 +80,7 @@ impl From<&QuestionStateWire> for QuestionState {
     fn from(state: &QuestionStateWire) -> Self {
         match state.clone() {
             QuestionStateWire::Queued { target } => Self::Queued { target },
-            QuestionStateWire::Delivered {
-                target,
-                at,
-                target_was_holder,
-            } => Self::Delivered {
-                target,
-                at,
-                target_was_holder,
-            },
+            QuestionStateWire::Delivered { target, at } => Self::Delivered { target, at },
             QuestionStateWire::Unanswered { reason, at } => Self::Unanswered {
                 reason: UnansweredReason::from(&reason),
                 at,
@@ -304,6 +287,14 @@ impl QuestionsUseCase {
         }
         let board = self.board_of(req.project)?;
         let number = req.number;
+        // Строка вне доски (удалена/перенесена): адрес роли резолвить
+        // неоткуда, а запись без строки снесёт гигиена первого же тика —
+        // честнее отказать до поста в карточку (#2007, Common-4).
+        if !self.board.row_exists(&board, number).await? {
+            return Err(UsecaseError::Board(format!(
+                "#{number} is not on board «{board}» (deleted or moved) — there is no role to                  ask; escalate to the owner with Needs attention"
+            )));
+        }
         let status = self.board.row_status(&board, number).await?;
         if status == Some(Status::Deleted) {
             return Err(UsecaseError::Board(
@@ -335,6 +326,8 @@ impl QuestionsUseCase {
         // Раунд капа = статус строки: смена статуса сбрасывает счёт пары.
         let round = status.map(crate::naming::status_name).unwrap_or("Empty");
         let cap = runtime_cfg::pipeline::questions_round_cap();
+        // Дешёвый предпровер: исчерпанный кап отвергаем до поста в карточку.
+        // Атомарный вход — `take_question_cap` ниже, перед публикацией.
         let used = self
             .state
             .question_cap(&board, number, role.wire())
@@ -362,11 +355,86 @@ impl QuestionsUseCase {
             req.text.trim(),
             req.project
         );
-        let comment_id = self.writer.comment_verified(number, &body, None).await?;
+        let now = self.clock.now_ms();
+        // Исход «цели нет» ставится сразу и без расхода капа: свежее
+        // прочтение делает спрашивающий сам, отдельное уведомление ему не
+        // нужно — квитанция уже сказала (`answer_notified`).
+        let (state, bumped) = match (&target, &liveness) {
+            (None, _) => (
+                QuestionState::Unanswered {
+                    reason: UnansweredReason::NoSession,
+                    at: now,
+                },
+                false,
+            ),
+            (Some(_), Some(Liveness::Dead)) => (
+                QuestionState::Unanswered {
+                    reason: UnansweredReason::TargetGone,
+                    at: now,
+                },
+                false,
+            ),
+            (Some(session), Some(_)) => (
+                QuestionState::Queued {
+                    target: session.clone(),
+                },
+                true,
+            ),
+            (Some(_), None) => unreachable!("target implies liveness probe"),
+        };
+        // Атомарный вход капа: одновременные task_ask на пару не проскочат
+        // мимо потолка (#2007, Low-4).
+        let left = if bumped {
+            match self
+                .state
+                .take_question_cap(&board, number, role.wire(), round, cap)
+            {
+                Some(left) => left,
+                None => {
+                    return Err(UsecaseError::Board(format!(
+                        "{cap} questions to role «{}» on #{number} in this stage round are \
+                         exhausted — escalate to the owner with the digest (Needs attention)",
+                        role.wire()
+                    )))
+                }
+            }
+        } else {
+            0
+        };
+        // Пост не подтвердился чтением ленты (Stale): коммент отправлен,
+        // id известен — запись обязана его сохранить, иначе он лежит в
+        // карточке неадресованным и будит держателя (#2007, Low-7).
+        let posted = self
+            .writer
+            .comment_verified_stateful(number, &body, None)
+            .await;
+        let (comment_id, stale) = match posted {
+            Ok(v) => v,
+            Err(e) => {
+                // Вопрос не опубликован — счёт капа возвращается.
+                if bumped {
+                    self.state.set_question_cap(
+                        &board,
+                        number,
+                        role.wire(),
+                        round,
+                        cap.saturating_sub(left + 1),
+                    );
+                }
+                return Err(e);
+            }
+        };
+        if stale {
+            tracing::warn!(
+                event = "question.post_unconfirmed",
+                number,
+                qid = %qid,
+                "Пост вопроса не подтвердился чтением ленты — запись сохранена, сверь карточку"
+            );
+        }
         self.state
             .mark_addressed_comment(&board, number, &comment_id);
-        let now = self.clock.now_ms();
-        let mut record = QuestionRecord {
+        let record = QuestionRecord {
             qid: qid.clone(),
             role: role.wire().to_string(),
             comment_id,
@@ -376,79 +444,21 @@ impl QuestionsUseCase {
             asker_executor,
             complexity: crate::naming::complexity_name(fields.complexity()).to_string(),
             priority: crate::naming::priority_name(fields.priority()).to_string(),
-            state: QuestionStateWire::Queued {
-                target: target.clone().unwrap_or_default(),
-            },
+            state: state.into(),
             target_was_holder: false,
-            answer_notified: false,
+            answer_notified: !bumped,
             answer_undelivered: false,
         };
-        // Цели нет — вопрос остаётся в карточке без расхода капа: свежее
-        // прочтение делает спрашивающий сам.
-        let (state, receipt) = match (&target, &liveness) {
-            (None, _) => (
-                QuestionState::Unanswered {
-                    reason: UnansweredReason::NoSession,
-                    at: now,
-                },
-                format!(
-                    "question {qid} on #{number} → role {}: no session on #{number} — answer it \
-                     with a fresh read (tools.uwuwu.task_answer({{number: {number}, project: \"{}\", \
-                     qid: \"{qid}\", by: \"fresh-read\", text: …}})) or escalate to the owner",
-                    role.wire(),
-                    req.project
-                ),
-            ),
-            (Some(session), Some(Liveness::Dead)) => (
-                QuestionState::Unanswered {
-                    reason: UnansweredReason::TargetGone,
-                    at: now,
-                },
-                format!(
-                    "question {qid} on #{number} → role {}: the role session {session} is gone — \
-                     answer it with a fresh read (by: \"fresh-read\") or escalate to the owner",
-                    role.wire()
-                ),
-            ),
-            (Some(session), Some(Liveness::Unknown)) => (
-                QuestionState::Queued {
-                    target: session.clone(),
-                },
-                format!(
-                    "question {qid} on #{number} → role {}: target {session} liveness unknown \
-                     (executor unreachable) — delivery retries on the next tick; the answer loop \
-                     is not lost",
-                    role.wire()
-                ),
-            ),
-            (Some(session), Some(Liveness::Alive)) => {
-                let left = cap.saturating_sub(used + 1);
-                (
-                    QuestionState::Queued {
-                        target: session.clone(),
-                    },
-                    format!(
-                        "question {qid} on #{number} → role {}: target {session} (live); delivery \
-                         on a live tick; rounds left {left}",
-                        role.wire()
-                    ),
-                )
-            }
-            (Some(_), None) => unreachable!("target implies liveness probe"),
-        };
-        let bumped = !matches!(
-            state,
-            QuestionState::Unanswered {
-                reason: UnansweredReason::NoSession | UnansweredReason::TargetGone,
-                ..
-            }
-        );
-        record.set_state(state);
         self.state.append_question(&board, number, record);
-        if bumped {
-            self.state
-                .set_question_cap(&board, number, role.wire(), round, used + 1);
-        }
+        let receipt = ask_receipt(&AskReceipt {
+            qid: &qid,
+            number,
+            project: req.project,
+            role,
+            target: target.as_deref(),
+            liveness: liveness.as_ref(),
+            left,
+        });
         tracing::info!(
             event = "question.asked",
             number,
@@ -481,12 +491,19 @@ impl QuestionsUseCase {
                 UsecaseError::Board(format!("unknown by «{raw}» — role (default) | fresh-read"))
             })?,
         };
-        let mut records = self.state.questions(&board, number);
-        let Some(record) = records.iter_mut().find(|r| r.qid == req.qid) else {
-            return Err(UsecaseError::Board(format!(
+        let unknown = || {
+            UsecaseError::Board(format!(
                 "unknown question {} on #{number} — see the task feed",
                 req.qid
-            )));
+            ))
+        };
+        let Some(record) = self
+            .state
+            .questions(&board, number)
+            .into_iter()
+            .find(|r| r.qid == req.qid)
+        else {
+            return Err(unknown());
         };
         if record.is_closed() {
             return Err(UsecaseError::Board(format!(
@@ -530,30 +547,62 @@ impl QuestionsUseCase {
             by.wire(),
             req.session
         );
-        let comment_id = self
+        // Пост не подтвердился чтением ленты (Stale): коммент отправлен,
+        // id известен — запись обязана его сохранить (#2007, Low-7).
+        let posted = self
             .writer
-            .comment_verified(number, &body, Some(&anchor))
+            .comment_verified_stateful(number, &body, Some(&anchor))
             .await?;
+        let (comment_id, stale) = posted;
+        if stale {
+            tracing::warn!(
+                event = "question.post_unconfirmed",
+                number,
+                qid = %req.qid,
+                "Пост ответа не подтвердился чтением ленты — запись сохранена, сверь карточку"
+            );
+        }
         self.state
             .mark_addressed_comment(&board, number, &comment_id);
         let now = self.clock.now_ms();
-        let next = record
-            .state()
-            .answer(&comment_id, by, now)
-            .map_err(|e| match e {
-                TransitionError::Closed => UsecaseError::Board(format!(
-                    "question {} on #{number} is already answered",
-                    req.qid
-                )),
-                TransitionError::NotQueued => UsecaseError::Board(format!(
-                    "question {} on #{number} cannot be closed in its current state",
-                    req.qid
-                )),
-            })?;
-        record.set_state(next);
-        record.answer_notified = by == AnswerBy::FreshRead;
-        record.answer_undelivered = false;
-        self.state.update_question(&board, number, record.clone());
+        // Переход под блокировкой store: пока шёл пост, проход тика мог
+        // сменить состояние (доставка, исход) — ответ применяется к свежей
+        // записи, а не перетирает её клоном (#2007, Common-2).
+        let qid = req.qid.to_string();
+        let outcome: Arc<std::sync::Mutex<Option<UsecaseError>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let slot = outcome.clone();
+        let qid_err = qid.clone();
+        let updated = self.state.mutate_question(
+            &board,
+            number,
+            &qid,
+            Box::new(
+                move |fresh| match fresh.state().answer(&comment_id, by, now) {
+                    Ok(next) => {
+                        fresh.set_state(next);
+                        fresh.answer_notified = by == AnswerBy::FreshRead;
+                        fresh.answer_undelivered = false;
+                    }
+                    Err(TransitionError::Closed) => {
+                        *slot.lock().expect("outcome") = Some(UsecaseError::Board(format!(
+                            "question {qid_err} on #{number} is already answered",
+                        )))
+                    }
+                    Err(TransitionError::NotQueued) => {
+                        *slot.lock().expect("outcome") = Some(UsecaseError::Board(format!(
+                            "question {qid_err} on #{number} cannot be closed in its current state",
+                        )))
+                    }
+                },
+            ),
+        );
+        if updated.is_none() {
+            return Err(unknown());
+        }
+        if let Some(e) = outcome.lock().expect("outcome").take() {
+            return Err(e);
+        }
         tracing::info!(
             event = "question.answered",
             number,
@@ -579,6 +628,44 @@ impl QuestionsUseCase {
             ),
         };
         Ok(receipt)
+    }
+}
+
+/// Квитанция `task_ask`: адресат, канал доставки и остаток раунда.
+struct AskReceipt<'a> {
+    qid: &'a str,
+    number: u64,
+    project: &'a str,
+    role: QuestionRole,
+    target: Option<&'a str>,
+    liveness: Option<&'a Liveness>,
+    left: u32,
+}
+
+fn ask_receipt(r: &AskReceipt<'_>) -> String {
+    let role = r.role.wire();
+    let (qid, number, project) = (r.qid, r.number, r.project);
+    match (r.target, r.liveness) {
+        (None, _) => format!(
+            "question {qid} on #{number} → role {role}: no session on #{number} — answer it \
+             with a fresh read (tools.uwuwu.task_answer({{number: {number}, project: \"{project}\", \
+             qid: \"{qid}\", by: \"fresh-read\", text: …}})) or escalate to the owner"
+        ),
+        (Some(session), Some(Liveness::Dead)) => format!(
+            "question {qid} on #{number} → role {role}: the role session {session} is gone — \
+             answer it with a fresh read (by: \"fresh-read\") or escalate to the owner"
+        ),
+        (Some(session), Some(Liveness::Unknown)) => format!(
+            "question {qid} on #{number} → role {role}: target {session} liveness unknown \
+             (executor unreachable) — delivery retries on the next tick; the answer loop \
+             is not lost"
+        ),
+        (Some(session), Some(Liveness::Alive)) => format!(
+            "question {qid} on #{number} → role {role}: target {session} (live); delivery \
+             on a live tick; rounds left {left}",
+            left = r.left
+        ),
+        (Some(_), None) => unreachable!("target implies liveness probe"),
     }
 }
 
@@ -613,7 +700,6 @@ mod tests {
             QuestionState::Delivered {
                 target: "ses_t".into(),
                 at: 5,
-                target_was_holder: true,
             },
             QuestionState::Unanswered {
                 reason: UnansweredReason::Silent {

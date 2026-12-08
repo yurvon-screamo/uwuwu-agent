@@ -1039,6 +1039,46 @@ impl TickStateStore for JsonStateStore {
         guard.questions.entry(key).or_default().push(record);
     }
 
+    fn mutate_question(
+        &self,
+        board: &str,
+        number: u64,
+        qid: &str,
+        f: Box<dyn FnOnce(&mut QuestionRecord) + Send>,
+    ) -> Option<QuestionRecord> {
+        let key = format!("{board}:{number}");
+        let mut guard = self.state.lock().expect("state lock");
+        let records = guard.questions.get_mut(&key)?;
+        let record = records.iter_mut().find(|r| r.qid == qid)?;
+        f(record);
+        Some(record.clone())
+    }
+
+    fn take_question_cap(
+        &self,
+        board: &str,
+        number: u64,
+        role: &str,
+        round: &str,
+        cap: u32,
+    ) -> Option<u32> {
+        let key = format!("{board}:{number}:{role}");
+        let mut guard = self.state.lock().expect("state lock");
+        let used = guard
+            .question_caps
+            .get(&key)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| *count)
+            .unwrap_or(0);
+        if used >= cap {
+            return None;
+        }
+        guard
+            .question_caps
+            .insert(key, (round.to_string(), used + 1));
+        Some(cap - used - 1)
+    }
+
     fn question_cap(&self, board: &str, number: u64, role: &str) -> Option<(String, u32)> {
         let key = format!("{board}:{number}:{role}");
         self.state
@@ -1084,14 +1124,18 @@ impl TickStateStore for JsonStateStore {
             .insert(key, self.clock.now_ms());
     }
 
-    fn asker_awaits(&self, session: &str) -> bool {
+    fn asker_awaits(&self, board: &str, number: u64, session: &str) -> bool {
+        let key = format!("{board}:{number}");
         self.state
             .lock()
             .expect("state lock")
             .questions
-            .values()
-            .flatten()
-            .any(|r| r.asker_session == session && r.awaits_asker())
+            .get(&key)
+            .is_some_and(|records| {
+                records
+                    .iter()
+                    .any(|r| r.asker_session == session && r.awaits_asker())
+            })
     }
 
     fn prune_questions(&self, live: &std::collections::HashSet<String>) {
@@ -2178,5 +2222,75 @@ mod tests {
             "привязка доезжает после легаси-чтения"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn question_record(qid: &str, asked_ms: u64, open: bool) -> QuestionRecord {
+        let state = if open {
+            uwuwu_usecase::QuestionStateWire::Queued {
+                target: "ses_t".into(),
+            }
+        } else {
+            uwuwu_usecase::QuestionStateWire::Answered {
+                comment_id: "c_a".into(),
+                by: "role".into(),
+                at: asked_ms,
+            }
+        };
+        QuestionRecord {
+            qid: qid.into(),
+            role: "tester".into(),
+            comment_id: "c_q".into(),
+            asked_ms,
+            round_status: "Testing".into(),
+            asker_session: "ses_asker".into(),
+            asker_executor: "default".into(),
+            complexity: "regular".into(),
+            priority: "medium".into(),
+            state,
+            target_was_holder: false,
+            // Закрытый вопрос с доставленной обратной ногой — кандидат GC.
+            answer_notified: !open,
+            answer_undelivered: false,
+        }
+    }
+
+    #[test]
+    fn prune_questions_keeps_open_ones_and_drops_rows_off_the_board() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-prune-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        // «Сейчас» далеко за горизонтом закрытых записей (TTL + сутки).
+        let s = store_at(path, 10 * 24 * 60 * 60 * 1000);
+        s.append_question("B", 7, question_record("q-1", 0, true));
+        s.append_question("B", 7, question_record("q-2", 0, false));
+        s.append_question("B", 9, question_record("q-3", 0, true));
+        s.set_question_cap("B", 7, "tester", "Testing", 2);
+        s.set_question_cap("B", 9, "tester", "Testing", 1);
+        s.next_qid("B", 7);
+        s.next_qid("B", 9);
+        s.mark_addressed_comment("B", 7, "c_q");
+        s.mark_addressed_comment("B", 9, "c_q");
+
+        let live: std::collections::HashSet<String> = ["B:7".to_string()].into_iter().collect();
+        s.prune_questions(&live);
+
+        let kept = s.questions("B", 7);
+        assert_eq!(kept.len(), 1, "открытый вопрос строки с доски жив");
+        assert_eq!(kept[0].qid, "q-1");
+        assert!(s.questions("B", 9).is_empty(), "строка ушла с доски");
+        assert!(
+            s.question_cap("B", 9, "tester").is_none(),
+            "кап ушедшей строки снят"
+        );
+        assert!(
+            s.question_cap("B", 7, "tester").is_some(),
+            "кап живой строки цел"
+        );
+        assert_eq!(s.next_qid("B", 9), 1, "нумерация ушедшей строки сброшена");
+        assert!(!s.addressed_comment("B", 9, "c_q"), "индекс ушедшей снят");
+        assert!(
+            s.addressed_comment("B", 7, "c_q"),
+            "индекс живой строки цел"
+        );
     }
 }
