@@ -292,7 +292,8 @@ impl QuestionsUseCase {
         // честнее отказать до поста в карточку (#2007, Common-4).
         if !self.board.row_exists(&board, number).await? {
             return Err(UsecaseError::Board(format!(
-                "#{number} is not on board «{board}» (deleted or moved) — there is no role to                  ask; escalate to the owner with Needs attention"
+                "#{number} is not on board «{board}» (deleted or moved) — there is no role to \
+                 ask; escalate to the owner with Needs attention"
             )));
         }
         let status = self.board.row_status(&board, number).await?;
@@ -413,13 +414,8 @@ impl QuestionsUseCase {
             Err(e) => {
                 // Вопрос не опубликован — счёт капа возвращается.
                 if bumped {
-                    self.state.set_question_cap(
-                        &board,
-                        number,
-                        role.wire(),
-                        round,
-                        cap.saturating_sub(left + 1),
-                    );
+                    self.state
+                        .release_question_cap(&board, number, role.wire(), round);
                 }
                 return Err(e);
             }
@@ -569,10 +565,6 @@ impl QuestionsUseCase {
         // сменить состояние (доставка, исход) — ответ применяется к свежей
         // записи, а не перетирает её клоном (#2007, Common-2).
         let qid = req.qid.to_string();
-        let outcome: Arc<std::sync::Mutex<Option<UsecaseError>>> =
-            Arc::new(std::sync::Mutex::new(None));
-        let slot = outcome.clone();
-        let qid_err = qid.clone();
         let updated = self.state.mutate_question(
             &board,
             number,
@@ -583,25 +575,27 @@ impl QuestionsUseCase {
                         fresh.set_state(next);
                         fresh.answer_notified = by == AnswerBy::FreshRead;
                         fresh.answer_undelivered = false;
+                        Ok(())
                     }
-                    Err(TransitionError::Closed) => {
-                        *slot.lock().expect("outcome") = Some(UsecaseError::Board(format!(
-                            "question {qid_err} on #{number} is already answered",
-                        )))
-                    }
-                    Err(TransitionError::NotQueued) => {
-                        *slot.lock().expect("outcome") = Some(UsecaseError::Board(format!(
-                            "question {qid_err} on #{number} cannot be closed in its current state",
-                        )))
-                    }
+                    Err(refusal) => Err(refusal),
                 },
             ),
         );
-        if updated.is_none() {
-            return Err(unknown());
-        }
-        if let Some(e) = outcome.lock().expect("outcome").take() {
-            return Err(e);
+        match updated {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err(unknown()),
+            Err(TransitionError::Closed) => {
+                return Err(UsecaseError::Board(format!(
+                    "question {} on #{number} is already answered",
+                    req.qid
+                )))
+            }
+            Err(TransitionError::NotQueued) => {
+                return Err(UsecaseError::Board(format!(
+                    "question {} on #{number} cannot be closed in its current state",
+                    req.qid
+                )))
+            }
         }
         tracing::info!(
             event = "question.answered",

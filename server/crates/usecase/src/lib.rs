@@ -70,9 +70,9 @@ pub use pipeline::{
 pub use ports::{
     AgentSessionGateway, AssistantReply, Clock, CommentRef, CronRow, CronRunTrack, CronStateStore,
     DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueDigest, IssueFieldStore,
-    IssueIndexSource, IssueView, Liveness, PostCheck, PrGateway, PrProbe, PrState, QuotaProbe,
-    QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery, TaskBoardRepo, TickStateStore,
-    WikiRepo,
+    IssueIndexSource, IssueView, Liveness, PostCheck, PrGateway, PrProbe, PrState, QuestionMutator,
+    QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery, TaskBoardRepo,
+    TickStateStore, WikiRepo,
 };
 pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};

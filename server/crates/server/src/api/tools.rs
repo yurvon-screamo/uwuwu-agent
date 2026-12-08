@@ -326,8 +326,8 @@ pub fn tool_descriptors() -> Value {
              the role's session by the pipeline; the answer arrives as a wakeup. Roles: \
              author | plan-reviewer | code-reviewer | tester | test-reviewer. Decisions \
              (product/scope) are not questions for a role — they go to the owner via \
-             Needs attention. Cap: questions_round_cap per (row × role) per stage round \
-             (server config, default 3). \
+             Needs attention. Cap: the `questions_round_cap` key of the server config per (row × \
+             role) per stage round (committed: 3). \
              Your session id is required: in Code Mode process.env is unavailable — \
              take it from the shell `echo $OPENCODE_SESSION_ID`",
             object(json!({

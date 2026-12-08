@@ -61,11 +61,7 @@ impl TickUseCase {
         // не тишина. Подавление до доставки обратной ноги (ответ/исход)
         // или терминального исхода; при выключенном механизме не
         // подавляем — иначе строка висит подавленной навсегда.
-        if crate::runtime_cfg::pipeline::questions_enabled()
-            && self
-                .state
-                .asker_awaits(&board.board, task.number(), &session)
-        {
+        if crate::runtime_cfg::pipeline::questions_enabled() && self.state.asker_awaits(&session) {
             out.stall_question_pending += 1;
             tracing::debug!(
                 event = "stall.question_pending",

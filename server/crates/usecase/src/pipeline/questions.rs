@@ -188,12 +188,25 @@ impl TickUseCase {
         match gateway.liveness(&target).await {
             Liveness::Dead => {
                 let now = self.clock.now_ms();
-                if let Ok(next) = record.state().unanswered(UnansweredReason::TargetGone, now) {
-                    record.set_state(next);
-                    self.state
-                        .update_question(&bp.board, number, record.clone());
+                // Условный переход: ответ роли, пришедший в окне проб,
+                // не перетирается исходом «цель мертва» (#2007, Low-1).
+                let qid = record.qid.clone();
+                let updated = self.state.mutate_question(
+                    &bp.board,
+                    number,
+                    &qid,
+                    Box::new(move |fresh| {
+                        let next = fresh
+                            .state()
+                            .unanswered(UnansweredReason::TargetGone, now)?;
+                        fresh.set_state(next);
+                        Ok(())
+                    }),
+                );
+                if let Ok(Some(fresh)) = updated {
+                    *record = fresh;
+                    ctx.out.questions_unanswered += 1;
                 }
-                ctx.out.questions_unanswered += 1;
                 tracing::warn!(
                     event = "question.target_gone",
                     number,
@@ -270,19 +283,13 @@ impl TickUseCase {
         // (`Queued → Answered`) — ответ не перетирается доставкой.
         let qid = record.qid.clone();
         let live = (live_complexity, live_priority);
-        self.state.mutate_question(
+        let _ = self.state.mutate_question(
             &bp.board,
             number,
             &qid,
             Box::new(move |fresh| {
-                fresh.target_was_holder = was_holder;
-                fresh.complexity = live.0;
-                fresh.priority = live.1;
-                if matches!(fresh.state, QuestionStateWire::Queued { .. }) {
-                    if let Ok(next) = fresh.state().deliver(now) {
-                        fresh.set_state(next);
-                    }
-                }
+                apply_delivery(fresh, now, was_holder, &live.0, &live.1);
+                Ok(())
             }),
         );
         *ctx.active_now += 1;
@@ -363,12 +370,11 @@ impl TickUseCase {
             number,
             &qid,
             Box::new(move |fresh| {
-                if fresh.state == delivered_state {
-                    fresh.answer_notified = true;
-                }
+                mark_answer_delivered(fresh, &delivered_state);
+                Ok(())
             }),
         );
-        if let Some(fresh) = updated {
+        if let Ok(Some(fresh)) = updated {
             *record = fresh;
         }
         *ctx.active_now += 1;
@@ -441,18 +447,41 @@ impl TickUseCase {
                 None => UnansweredReason::NoSession,
             },
         };
-        let Ok(next) = record.state().unanswered(reason.clone(), now) else {
+        // Условный переход: ответ роли, пришедший в окне прохода, остаётся
+        // ответом, а не «нет ответа к TTL» (#2007, Low-1).
+        let qid = record.qid.clone();
+        let log_reason = reason.clone();
+        let updated = self.state.mutate_question(
+            board,
+            number,
+            &qid,
+            Box::new(move |fresh| {
+                if !fresh.is_open() {
+                    return Ok(());
+                }
+                let next = fresh.state().unanswered(reason.clone(), now)?;
+                fresh.set_state(next);
+                Ok(())
+            }),
+        );
+        let Ok(Some(fresh)) = updated else {
             return;
         };
-        record.set_state(next);
-        self.state.update_question(board, number, record.clone());
+        let expired = matches!(
+            fresh.state,
+            QuestionStateWire::Unanswered { at, .. } if at == now
+        );
+        *record = fresh;
+        if !expired {
+            return;
+        }
         out.questions_unanswered += 1;
         tracing::info!(
             event = "question.unanswered",
             board,
             number,
             qid = %record.qid,
-            reason = reason.wire(),
+            reason = log_reason.wire(),
             "Вопрос агента истёк по TTL"
         );
     }
@@ -506,11 +535,14 @@ impl TickUseCase {
         record: &mut QuestionRecord,
         reason: &str,
     ) {
-        self.state.mutate_question(
+        let _ = self.state.mutate_question(
             &bp.board,
             number,
             &record.qid,
-            Box::new(|fresh| fresh.answer_undelivered = true),
+            Box::new(|fresh| {
+                fresh.answer_undelivered = true;
+                Ok(())
+            }),
         );
         tracing::warn!(
             event = "question.answer_undelivered",
@@ -543,6 +575,35 @@ pub(crate) async fn idle_on(gateway: &dyn AgentSessionGateway, session: &str) ->
         gateway.last_assistant_reply(session).await,
         Ok(Some(reply)) if reply.is_latest && reply.finished
     )
+}
+
+/// Переход доставки вопроса: слот, живые входы и `Queued → Delivered`.
+/// Ответ, пришедший, пока шёл промпт, остаётся `Answered` — доставка не
+/// перетирает запись (#2007, Common-2).
+pub(crate) fn apply_delivery(
+    fresh: &mut QuestionRecord,
+    now: u64,
+    was_holder: bool,
+    complexity: &str,
+    priority: &str,
+) {
+    fresh.target_was_holder = was_holder;
+    fresh.complexity = complexity.to_string();
+    fresh.priority = priority.to_string();
+    if matches!(fresh.state, QuestionStateWire::Queued { .. }) {
+        if let Ok(next) = fresh.state().deliver(now) {
+            fresh.set_state(next);
+        }
+    }
+}
+
+/// Отметка обратной ноги: ставится, только если состояние не уехало с
+/// момента доставки промпта (поздний ответ роли → следующий тик донесёт
+/// настоящий ответ, #2007, Low-4).
+pub(crate) fn mark_answer_delivered(fresh: &mut QuestionRecord, delivered: &QuestionStateWire) {
+    if fresh.state == *delivered {
+        fresh.answer_notified = true;
+    }
 }
 
 fn answer_comment_id(record: &QuestionRecord) -> &str {

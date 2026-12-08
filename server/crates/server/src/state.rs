@@ -1004,10 +1004,9 @@ impl TickStateStore for JsonStateStore {
             };
             for record in records {
                 // Незавершённая нога: открытый вопрос, неопубликованный
-                // исход или недоставленная обратная нога.
-                let pending =
-                    record.is_open() || (!record.answer_notified && !record.answer_undelivered);
-                if pending {
+                // исход или недоставленная обратная нога — один предикат
+                // с `asker_awaits` и `prune` (#2007).
+                if record.awaits_asker() {
                     out.push((board.to_string(), number, record.clone()));
                 }
             }
@@ -1044,14 +1043,29 @@ impl TickStateStore for JsonStateStore {
         board: &str,
         number: u64,
         qid: &str,
-        f: Box<dyn FnOnce(&mut QuestionRecord) + Send>,
-    ) -> Option<QuestionRecord> {
+        f: uwuwu_usecase::QuestionMutator,
+    ) -> Result<Option<QuestionRecord>, uwuwu_domain::TransitionError> {
         let key = format!("{board}:{number}");
         let mut guard = self.state.lock().expect("state lock");
-        let records = guard.questions.get_mut(&key)?;
-        let record = records.iter_mut().find(|r| r.qid == qid)?;
-        f(record);
-        Some(record.clone())
+        let Some(record) = guard
+            .questions
+            .get_mut(&key)
+            .and_then(|records| records.iter_mut().find(|r| r.qid == qid))
+        else {
+            return Ok(None);
+        };
+        f(record)?;
+        Ok(Some(record.clone()))
+    }
+
+    fn release_question_cap(&self, board: &str, number: u64, role: &str, round: &str) {
+        let key = format!("{board}:{number}:{role}");
+        let mut guard = self.state.lock().expect("state lock");
+        if let Some((stored, count)) = guard.question_caps.get_mut(&key) {
+            if stored == round {
+                *count = count.saturating_sub(1);
+            }
+        }
     }
 
     fn take_question_cap(
@@ -1124,18 +1138,14 @@ impl TickStateStore for JsonStateStore {
             .insert(key, self.clock.now_ms());
     }
 
-    fn asker_awaits(&self, board: &str, number: u64, session: &str) -> bool {
-        let key = format!("{board}:{number}");
+    fn asker_awaits(&self, session: &str) -> bool {
         self.state
             .lock()
             .expect("state lock")
             .questions
-            .get(&key)
-            .is_some_and(|records| {
-                records
-                    .iter()
-                    .any(|r| r.asker_session == session && r.awaits_asker())
-            })
+            .values()
+            .flatten()
+            .any(|r| r.asker_session == session && r.awaits_asker())
     }
 
     fn prune_questions(&self, live: &std::collections::HashSet<String>) {
@@ -2252,6 +2262,89 @@ mod tests {
             answer_notified: !open,
             answer_undelivered: false,
         }
+    }
+
+    #[test]
+    fn mutate_question_keeps_the_state_when_the_transition_is_refused() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-mutate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = store_at(dir.join("state.json"), 1_000);
+        s.append_question("B", 7, question_record("q-1", 100, true));
+
+        // Роль ответила в окне промпта доставки: ответ применяется.
+        let answered = s.mutate_question(
+            "B",
+            7,
+            "q-1",
+            Box::new(|rec| {
+                let next = rec
+                    .state()
+                    .answer("c_a", uwuwu_domain::AnswerBy::Role, 150)?;
+                rec.set_state(next);
+                Ok(())
+            }),
+        );
+        assert!(matches!(answered, Ok(Some(_))), "ответ применён");
+
+        // Доставка приходит следом: состояние уже не открыто — отказ,
+        // запись остаётся ответом (ядро правки Common-2).
+        let refused = s.mutate_question(
+            "B",
+            7,
+            "q-1",
+            Box::new(|rec| {
+                if !rec.is_open() {
+                    return Err(uwuwu_domain::TransitionError::Closed);
+                }
+                let next = rec
+                    .state()
+                    .deliver(5)
+                    .map_err(|_| uwuwu_domain::TransitionError::NotQueued)?;
+                rec.set_state(next);
+                Ok(())
+            }),
+        );
+        assert_eq!(refused, Err(uwuwu_domain::TransitionError::Closed));
+        assert!(
+            matches!(
+                s.questions("B", 7)[0].state,
+                uwuwu_usecase::QuestionStateWire::Answered { .. }
+            ),
+            "отказ перехода запись не трогает"
+        );
+
+        let missing = s.mutate_question("B", 7, "q-9", Box::new(|_| Ok(())));
+        assert_eq!(missing, Ok(None), "нет записи — честный None");
+    }
+
+    #[test]
+    fn take_and_release_question_cap_move_the_pair_counter_atomically() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = store_at(dir.join("state.json"), 1_000);
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Testing", 3), Some(2));
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Testing", 3), Some(1));
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Testing", 3), Some(0));
+        assert_eq!(
+            s.take_question_cap("B", 7, "tester", "Testing", 3),
+            None,
+            "кап пары исчерпан"
+        );
+        // Неудачный пост возвращает слот, следующий вопрос проходит.
+        s.release_question_cap("B", 7, "tester", "Testing");
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Testing", 3), Some(0));
+        // Смена раунда начинает счёт заново; чужой раунд не сбрасывается.
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Review", 3), Some(2));
+        assert_eq!(
+            s.question_cap("B", 7, "tester"),
+            Some(("Review".to_string(), 1))
+        );
+        s.release_question_cap("B", 7, "tester", "Testing");
+        assert_eq!(
+            s.question_cap("B", 7, "tester"),
+            Some(("Review".to_string(), 1)),
+            "возврат чужого раунда счёт не трогает"
+        );
     }
 
     #[test]

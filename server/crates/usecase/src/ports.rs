@@ -32,6 +32,15 @@ pub enum StatusDelivery {
 
 /// Доска задач: чтение строк + мутации носителя (поля+fm синхронны —
 /// инвариант «fm ≡ поля» держит реализация).
+/// Правка записи вопроса под блокировкой store (#2007): замыкание
+/// возвращает отказ перехода — тогда запись не трогается.
+pub type QuestionMutator = Box<
+    dyn FnOnce(
+            &mut crate::tasks::questions::QuestionRecord,
+        ) -> Result<(), uwuwu_domain::TransitionError>
+        + Send,
+>;
+
 #[async_trait]
 pub trait TaskBoardRepo: Send + Sync {
     async fn read_board(&self, board: &str) -> UsecaseResult<Vec<Task>>;
@@ -851,19 +860,35 @@ pub trait TickStateStore: Send + Sync {
     /// одной операцией (#2007). Доставка идёт через await (пробы, промпт),
     /// и слепая перезапись клона перетёрла бы ответ, пришедший в окне.
     /// Возвращает итоговую запись; None — записи нет.
+    /// Правка под блокировкой: замыкание возвращает отказ перехода, и
+    /// тогда запись не трогается. Ok(None) — записи нет, Err — переход
+    /// отвергнут (#2007).
     fn mutate_question(
         &self,
         board: &str,
         number: u64,
         qid: &str,
-        f: Box<dyn FnOnce(&mut crate::tasks::questions::QuestionRecord) + Send>,
-    ) -> Option<crate::tasks::questions::QuestionRecord> {
+        f: QuestionMutator,
+    ) -> Result<Option<crate::tasks::questions::QuestionRecord>, uwuwu_domain::TransitionError>
+    {
         let mut records = self.questions(board, number);
-        let record = records.iter_mut().find(|r| r.qid == qid)?;
-        f(record);
+        let Some(record) = records.iter_mut().find(|r| r.qid == qid) else {
+            return Ok(None);
+        };
+        f(record)?;
         let updated = record.clone();
         self.update_question(board, number, updated.clone());
-        Some(updated)
+        Ok(Some(updated))
+    }
+    /// Возврат слота капа (неудачный пост): счёт пары уменьшается под
+    /// блокировкой — параллельный вопрос не перетирается (#2007).
+    fn release_question_cap(&self, board: &str, number: u64, role: &str, round: &str) {
+        let used = self
+            .question_cap(board, number, role)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| count)
+            .unwrap_or(0);
+        self.set_question_cap(board, number, role, round, used.saturating_sub(1));
     }
     /// Атомарный вход капа пары (строка × роль): проверка и подъём счёта
     /// одной операцией. Some(остаток после вопроса) — принято, None —
@@ -911,11 +936,12 @@ pub trait TickStateStore: Send + Sync {
         false
     }
     fn mark_addressed_comment(&self, _board: &str, _number: u64, _id: &str) {}
-    /// У спрашивающего есть незакрытая нога вопроса по этой строке:
-    /// пинг строки подавлен (пока не доставлен ответ/исход). Ключ — пара
-    /// (строка, сессия): открытый вопрос мастер-сессии не глушит остальные
-    /// её строки (#2007, Low-8).
-    fn asker_awaits(&self, _board: &str, _number: u64, _session: &str) -> bool {
+    /// У спрашивающего есть незакрытая нога вопроса (по любой строке):
+    /// пинг его строк подавлен, пока не доставлен ответ/исход. Ключ —
+    /// сессия, не строка: сценарий инцидента — вопрос роли ЧУЖОЙ строки,
+    /// и ожидание ответа не должно считаться тишиной его собственной строки.
+    /// Широту ограничивает TTL и потолок вопросов (#2007, US-1, NFT-2).
+    fn asker_awaits(&self, _session: &str) -> bool {
         false
     }
     /// Гигиена контура вопросов: записи закрытых вопросов старше TTL,
