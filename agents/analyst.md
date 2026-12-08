@@ -38,11 +38,11 @@ only, so an unfixable hole in the sources is a verdict, not a speculation.
   with the thread linked. A review-verdict comment is not such history: carry
   its result into the body and move.
 - The elaboration artifact — **the reworked task body** (`task body
-  --replace`) per the TASK-TEMPLATE skeleton of the matching type; 🚩 flags of
+  --replace`) per the `~/uwuwu-agent/TASK-TEMPLATE.md` skeleton of the matching type; 🚩 flags of
   forks inside the body (an А/Б fork + an explicit recommendation).
 - Proportionality of frames by type: feature — the requirement records table in
   `## Постановка` (US/UC/NFT: local ID · frame · source per the classes of
-  TASK-TEMPLATE) + acceptance criteria in Gherkin (BDD); bug —
+  `~/uwuwu-agent/TASK-TEMPLATE.md`) + acceptance criteria in Gherkin (BDD); bug —
   the symptom + a reproduction frame (you do not diagnose causes, no records);
   spike/docs/other — a hypothesis + «what counts as the answer», without heavy
   frames; docs/other/refactoring/legacy/qa/infrastructure — records only when
