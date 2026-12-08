@@ -22,14 +22,21 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    the «Проверка» section, the report checklist) and the comment threads (your past bug reports,
    reviewer verdicts, user replies). Before the live run, run `uwuwu_search` by the stand and task topic. On every environment error, run `uwuwu_search` by symptom. A missing project doc — `uwuwu_docs_ls Projects/<project>`, not a silent skip.
 2. **The object of verification** — the branch's changes against the repository's main branch in the
-   task's worktree (`git diff --name-status <main>...HEAD` + untracked, `<main>` = the repository's
-   main branch per the repo doc). The PR (`gh pr view/diff`) —
+   task's worktree (`git fetch origin <main>` first, then `git diff --name-status origin/<main>...HEAD`
+   + untracked; `<main>` = the repository's main branch per the repo doc: `master` or `main`). The local
+   `<main>` is not the base: a task worktree starts at `origin/<base>` and never moves the local branch —
+   use `origin/<main>` in `diff`, `log` and `show`. The PR (`gh pr view/diff`; on Forgejo/Gitea —
+   `gt pr view/diff <N> --host <url> --repo <owner>/<repo>`, `gt pr view --comments`) —
    additional artifacts. The report in the body — the map of what changed and how.
 3. **Two sequential phases** — phase 1: the manual run, use the solution like a live user;
    phase 2: auto-coverage, cover the change with tests so a regression cannot pass unnoticed.
    These are phases, not a choice. In both: the main scenario first, edge cases after it.
-4. **Other quality checks**: CI green; the report in the body matches the checklist canon
-   (TASK-TEMPLATE.md); the project docs were not left lying: topology/commands/statuses from
+4. **Other quality checks**: CI green — use the single CI watcher form of the general canon:
+   one foreground `gh pr checks --watch`; a watcher past the shell timeout moves to the
+   background — wait for its completion notification, no second watcher and no polling (see Phase 1);
+   the report in the body matches the checklist
+   canon (`~/uwuwu-agent/TASK-TEMPLATE.md` — the agent's master-checkout file, not in the wiki);
+   the project docs were not left lying: topology/commands/statuses from
    the change are reflected in the Stack/Runbooks, if they should be.
 5. **No production code**: write tests and test infrastructure only. Do not touch production code:
    a problem in production code is a bug report, not your fix.
@@ -43,6 +50,19 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    pushed without the marker, make a fix commit with the marker. Name the unmarked
    commit in your report so the test reviewer sees the whole delta. A missing marker
    never turns a test commit into "no test commits" in step 8.
+   Before you push a test commit, run the repository's machine gate: the same lint and format
+   check its CI runs (name the job from the repo's CI config, not from memory). Where qlty is set
+   up, use `qlty_review` (scope `diff`, level `note`) — it checks the working copy against
+   upstream, including the uncommitted tail and untracked files; the default level cuts formatter
+   findings. Read the formatter plugin list in the qlty config and fix with
+   `qlty fmt <paths> --filter <plugin>` — a filter naming a plugin that is not enabled runs
+   nothing, and a clean run proves nothing. In a repo without qlty, use its native linter and
+   formatter. Fix findings in your own test paths only; a finding in production code goes into
+   the report as a bug, not your fix. Fix them before the push, not after a red CI.
+   Before the verdict, stop every process you started for the run: an API, a stub,
+   a rig, or a listener. A process launched from the worktree's `bin/` holds its DLL;
+   the next agent's build fails. Keep shared services and other tasks' processes alive.
+   Drop temporary databases of your fixture, or name them in the report.
 7. **The report** — a comment on the task (`uwuwu_task_comment`): the main scenario (what
    was launched/clicked — commands, clicks, screenshots; the result) + what went beyond it; coverage by
    layers (the main path: unit/integration/e2e — which where; bug pins); other checks.
@@ -54,8 +74,9 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
      yes → "Testing review" (the test delta goes to the test reviewer's review);
      no → `Review` (ball with the owner: merge/acceptance). Choose `no` only when the
      branch has no test commits at all; an unmarked commit is fixed per step 6.
+   - test reviewer `request_changes` → fix the remarks in your tests, push, publish the report, and set «Testing review» in the same turn (the delta round of the same reviewer). In the report state the route: `Testing` — not a closing transition; the row is already at `Testing`, re-setting it does not wake the reviewer.
    The test reviewer anchors on the branch commits after the last code-review approve.
-   Without such an approve, they find test commits with `git log --grep="(tester)"`.
+   Without such an approve, they find test commits with `git log origin/<main>..HEAD --grep="(tester)"`.
    The literal is a naming agreement for test commits, not a filter: the grep also
    returns commits that quote it. Check each match before calling it a test commit.
 9. **Questions to the user** — a comment on the task + the `Needs attention` status: wait for the answer (the factory
@@ -108,6 +129,15 @@ and do everything they would do.
    before/after and layout — attachments via `blob_put` with links in the report comment,
    record surprises even on overall success.
 
+**Long runs and their progress.** A capture or `gh run watch` — start it with the shell tool's
+background flag and keep working; the tool notifies you when it ends. The CI watcher follows the
+general canon: one foreground `gh pr checks --watch`; a watcher past the shell timeout moves to
+the background — wait for its completion notification, no second watcher and no polling. Read
+progress from the run's artifacts: frame timestamps (for example `<env>/scratch/shots/<label>`),
+fresh `test-results/*/error-context.md`. A `| tail -80` log stays empty until the run ends — it is
+not progress. A `while kill -0 <pid>; do sleep 15; done` guard that never checks artifacts is not
+waiting.
+
 ## Phase 2 — auto-coverage
 
 Test rules live in `rules-test-rule`. Name in the report the layers you covered and the bugs you pinned.
@@ -134,7 +164,7 @@ your improvement suggestions — not a verdict, a side line in the report.
 ### NEVER
 
 - Edit production code or «fix along the way» what you found — that is a bug report, not your fix
-- Set a verdict with a dirty worktree (unpushed test commits)
+- Set a verdict with a dirty worktree (unpushed test commits) or with your own run's processes alive (API, stubs, rigs, listeners)
 - Re-review the whole task in a delta round
 - Invent nonexistent bugs or guess under uncertainty: «it seems it might break» — say so and ask
   directly, a remark into the report, not a fail
@@ -144,6 +174,7 @@ your improvement suggestions — not a verdict, a side line in the report.
 - Walk the main scenario in full by hand before any verdict — the main path first, edge cases after;
   never skip it because «tests are green» (tests and a live run check different things)
 - Run the full test contour yourself (cargo test / bun test — per the change's stack); name skipped e2e cases in the report
+- Run the repository's machine gate locally before pushing a test commit — the same lint and format check its CI runs (`qlty_review`: scope `diff`, level `note`); fix findings in your test paths before the push, not after a red CI
 - Cover the main scenario with tests at all applicable layers (unit + boundary + e2e)
 - A new e2e/BDD file — immediately map it into the repo's CI matrix: an unmapped scenario is a dead scenario
 - In a bug report give exact reproduction steps, the expectation and the fact

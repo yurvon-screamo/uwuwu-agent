@@ -670,6 +670,15 @@ async fn fast_track_from_draft_and_todo() {
     let wiki: Arc<dyn uwuwu_usecase::WikiRepo> = Arc::new(StubWiki);
     let sessions: Arc<dyn uwuwu_usecase::AgentSessionGateway> = Arc::new(StubSessions);
     let boards = vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())];
+    let sessions_router = Arc::new(uwuwu_usecase::SessionRouter::uniform(sessions));
+    let tick_state: Arc<dyn uwuwu_usecase::TickStateStore> = Arc::new(StubState);
+    let writer = Arc::new(TaskWriteUseCase {
+        board: board.clone(),
+        fields,
+        boards: boards.clone(),
+        clock: Arc::new(SystemClock),
+        state: tick_state.clone(),
+    });
     let tools = Arc::new(ToolHub {
         tasks: Arc::new(TaskView::new(
             board.clone(),
@@ -683,12 +692,14 @@ async fn fast_track_from_draft_and_todo() {
         )),
         docs: Arc::new(DocsView::new(wiki.clone())),
         person: Arc::new(PersonView::new(wiki.clone())),
-        writer: Arc::new(TaskWriteUseCase {
+        writer: writer.clone(),
+        questions: Arc::new(uwuwu_usecase::QuestionsUseCase {
             board: board.clone(),
-            fields,
-            boards,
+            boards: boards.clone(),
+            sessions: sessions_router.clone(),
+            state: tick_state,
             clock: Arc::new(SystemClock),
-            state: Arc::new(StubState),
+            writer,
         }),
         clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
             clean: memory.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
@@ -703,7 +714,7 @@ async fn fast_track_from_draft_and_todo() {
             clock: Arc::new(SystemClock),
         }),
         wiki,
-        sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(sessions)),
+        sessions: sessions_router,
         search: Arc::new(SearchUseCase { semantic: None }),
         blobs: blob_usecase(),
         crons: Arc::new(uwuwu_usecase::CronUseCase::new(
@@ -4050,16 +4061,18 @@ async fn task_body_refuses_header_and_tail_without_body() {
     assert!(stored.contains("тело остаётся"), "носитель цел: {stored}");
 }
 
-/// #1648: копия карточки в `content` секции не оставляет ленту на носителе.
+/// #1648 + #2166: копия карточки в `content` секции несёт чужие H2 — отказ
+/// до записи, носитель цел (лента комментов не легла ни при каком исходе).
 #[tokio::test]
-async fn task_body_section_strips_copied_card_in_content() {
+async fn task_body_section_refuses_copied_card_with_foreign_heading() {
     let (tools, memory) = hub();
-    let (number, _) = create_task(
-        &tools,
-        "t: копия в content",
-        "## Постановка\n\nтело.\n\n## План\n\nстарое.\n",
-    )
-    .await;
+    let original_body = "## Постановка\n\nтело.\n\n## План\n\nстарое.\n";
+    let (number, _) = create_task(&tools, "t: копия в content", original_body).await;
+    let source = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read source")
+        .body;
     call(
         &tools,
         "task_comment",
@@ -4071,7 +4084,7 @@ async fn task_body_section_strips_copied_card_in_content() {
         .await
         .expect("get");
     let copied = &card[card.find("--- fm ---").expect("fm")..];
-    let receipt = call(
+    let err = call(
         &tools,
         "task_body_section",
         json!({
@@ -4082,22 +4095,26 @@ async fn task_body_section_strips_copied_card_in_content() {
         }),
     )
     .await
-    .expect("section edit");
-    assert!(receipt.contains("replaced"), "квитанция: {receipt}");
+    .expect_err("скопированная карточка в content отклоняется");
+    assert!(err.contains("foreign heading"), "причина отказа: {err}");
+    assert!(err.contains("## Постановка"), "имя чужого заголовка: {err}");
+    assert!(err.contains("section «План»"), "секция в отказе: {err}");
     let stored = memory
         .read_issue("Задачи uwuwu", number)
         .await
         .expect("read")
         .body;
-    assert!(!stored.contains("--- comments"), "маркер не лёг: {stored}");
-    assert!(
-        !stored.contains("лента источника"),
-        "лента не легла: {stored}"
-    );
+    assert_eq!(stored, source, "носитель цел: {stored}");
 
-    // Плечо плана: лента в `content`, после неё дописан H2-хвост — он жив.
-    let (tail_no, _) =
-        create_task(&tools, "t: хвост после копии", "## Постановка\n\nтело.\n").await;
+    // Плечо плана: лента в `content`, после неё дописан H2-хвост — отказ,
+    // хвост источника не затирается (записи не было).
+    let tail_body = "## Постановка\n\nтело.\n";
+    let (tail_no, _) = create_task(&tools, "t: хвост после копии", tail_body).await;
+    let tail_source = memory
+        .read_issue("Задачи uwuwu", tail_no)
+        .await
+        .expect("read tail source")
+        .body;
     let tail_card = call(&tools, "task_get", json!({ "number": tail_no }))
         .await
         .expect("get tail");
@@ -4105,7 +4122,7 @@ async fn task_body_section_strips_copied_card_in_content() {
         "{}\n\n--- comments (latest 1 of 1) ---\n---\n2026-11-24T04:59:18Z\nлента источника\n\n## Хвост\n\nсохранённый хвост\n",
         &tail_card[tail_card.find("--- fm ---").expect("fm")..]
     );
-    let receipt = call(
+    let err = call(
         &tools,
         "task_body_section",
         json!({
@@ -4116,21 +4133,17 @@ async fn task_body_section_strips_copied_card_in_content() {
         }),
     )
     .await
-    .expect("section edit with tail");
-    assert!(receipt.contains("appended"), "квитанция: {receipt}");
+    .expect_err("H2-хвост в content отклоняется");
+    assert!(
+        err.contains("foreign heading") && err.contains("## Постановка"),
+        "первый чужой заголовок по порядку: {err}"
+    );
     let stored_tail = memory
         .read_issue("Задачи uwuwu", tail_no)
         .await
         .expect("read tail")
         .body;
-    assert!(
-        stored_tail.contains("## Хвост\n\nсохранённый хвост"),
-        "H2-хвост после копии цел: {stored_tail}"
-    );
-    assert!(
-        !stored_tail.contains("--- comments"),
-        "маркер не лёг: {stored_tail}"
-    );
+    assert_eq!(stored_tail, tail_source, "носитель цел: {stored_tail}");
     assert!(
         !stored_tail.contains("лента источника"),
         "лента не легла: {stored_tail}"

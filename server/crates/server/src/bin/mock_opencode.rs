@@ -1201,6 +1201,46 @@ async fn work_like_agent(
         }
         args
     };
+    // Вопрос роли (#2007): промпт вопроса — не стадия. Мок отвечает
+    // task_answer и НЕ двигает статус строки (контракт хода сохранён).
+    if let Some(rest) = prompt_text.strip_prefix(uwuwu_usecase::QUESTION_PROMPT_MARKER) {
+        let qid = format!(
+            "q-{}",
+            rest.split(" to your role")
+                .next()
+                .unwrap_or_default()
+                .trim()
+        );
+        let number = rest.split("on task #").nth(1).and_then(|tail| {
+            let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse::<u64>().ok()
+        });
+        if let Some(number) = number {
+            tracing::info!(event = "mock.question_answer", qid = %qid, number,
+                "мок отвечает на вопрос роли");
+            mcp_call(
+                &mcp_url,
+                &mcp_token,
+                "task_answer",
+                project_of(json!({
+                    "number": number,
+                    "qid": qid,
+                    "text": "[мок] ответ роли по существу",
+                    "by": "role",
+                    "session": session.id,
+                })),
+            )
+            .await;
+        }
+        let mut sessions = store.sessions.lock().expect("store");
+        if let Some(s) = sessions.get_mut(&session.id) {
+            s.busy = false;
+            s.updated_ms = now_ms();
+            s.idle_ms = now_ms();
+            s.outcome = "succeeded".into();
+        }
+        return;
+    }
     let (stage, mut status, mut verdict) =
         stage_action_of_prompt(&prompt_text).unwrap_or(("other", "", "сводка (мок)"));
     // test:hold — тихий ход (#1607): пост в ленту не пишется, статус не
@@ -1287,7 +1327,16 @@ async fn work_like_agent(
     }
     if silent_hold {
         // тихий ход: завершён, постов нет — будить нечем, выходим до
-        // task_comment/task_edit (лента и статус не тронуты).
+        // task_comment/task_edit (лента и статус не тронуты). Ход при
+        // этом закрыт: busy снят, idle поставлен — следующий промпт
+        // (вопрос роли, #2007) обязан найти сессию свободной.
+        let mut sessions = store.sessions.lock().expect("store");
+        if let Some(s) = sessions.get_mut(&session.id) {
+            s.busy = false;
+            s.updated_ms = now_ms();
+            s.idle_ms = now_ms();
+            s.outcome = "succeeded".into();
+        }
         return;
     }
     if wave_numbers(&prompt_text).is_empty() {

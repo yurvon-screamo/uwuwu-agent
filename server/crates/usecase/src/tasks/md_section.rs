@@ -120,7 +120,10 @@ pub enum SectionEdit {
 /// восстанавливается; тёзка в фенсе — не заголовок (гард молчит); при
 /// живом матче тёзка чужого уровня игнорируется. Граница секции уровня L
 /// — следующий заголовок уровня ≤ L вне кодового фенса (gherkin-фенсы
-/// bug-шаблонов несут строки «# …» — фенс-трекинг обязателен). Секции на
+/// bug-шаблонов несут строки «# …» — фенс-трекинг обязателен). Content с
+/// ATX-заголовком уровня ≤ пина вне фенса отклоняется до сборки блока
+/// (#2166: такой заголовок стал бы второй копией соседней секции);
+/// подзаголовки глубже пина и строки в фенсах проходят. Секции на
 /// пине нет + тёзка на другом уровне → Err (твин-гард: уровень, байт-точная
 /// строка, рецепт); для пина h2 без тёзки — append в конец чистым
 /// `## {want}`, для прочих пинов — Err (append только h2); запрос очистки
@@ -146,6 +149,7 @@ pub fn replace_md_section(
         ));
     }
     let (pin, want) = normalize_heading_query(section);
+    reject_section_level_heading(content, section, pin)?;
     let mut scan = SectionScan {
         want: &want,
         pin,
@@ -371,6 +375,34 @@ fn push_heading_block(out: &mut String, heading_line: &str, content: &str) {
         out.push_str(content.trim());
         out.push('\n');
     }
+}
+
+/// Content секции не несёт заголовков её уровня или выше: такая строка
+/// стала бы настоящим заголовком тела и задвоила соседнюю секцию под
+/// Ok-квитанцией (#2166). Фенс-трекинг тот же, что у сканера тела:
+/// `# …` внутри gherkin-фенса и подзаголовки глубже пина — легальная
+/// внутренняя разметка секции. Отказ до сборки блока, тело не тронуто.
+fn reject_section_level_heading(content: &str, section: &str, pin: usize) -> Result<(), String> {
+    let mut fenced = false;
+    for line in content.lines() {
+        if toggles_fence(line) {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if let Some((level, _)) = heading_of(line) {
+            if level <= pin {
+                return Err(format!(
+                    "content of section «{section}» contains a foreign heading «{line}» at h{level} \
+                     (section pin h{pin}); cut the slice up to the nearest heading at level ≤ h{pin}; \
+                     the neighbouring section is a separate call or a full task_body"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Пустая строка между блоками: не в начале вывода и не задвоенная.

@@ -24,13 +24,15 @@ review" stage. **One task = one of your sessions**; repeat entries arrive here b
    and the comment threads (your past verdicts, tester reports, review verdicts).
 2. **The subject** — the branch's test delta + the tester's report in the threads. Anchor:
    - the regular path (after the code review approve) — the branch commits after the last
-     reviewer approve (per the task threads / `gh pr view --json reviews`): those are the tester's
+     reviewer approve (per the task threads / `gh pr view --json reviews`; on Forgejo/Gitea —
+     `gt pr view <N> --host <url> --repo <owner>/<repo> --comments`): those are the tester's
      test commits;
    - the direct path — a Testing round with no code-review approve on the branch
      (the dev's In Progress → Testing jump straight past Result review): only
-     `(tester)`-labelled commits (`git log --grep="(tester)"`).
-   Read the changed test files in full; the per-file delta — `git diff <main>...HEAD -- <path>`
-   (`<main>` = the repository's main branch per the repo doc).
+     `(tester)`-labelled commits (`git log origin/<main>..HEAD --grep="(tester)"`).
+   Read the changed test files in full; the per-file delta — `git fetch origin <main>` first, then
+   `git diff origin/<main>...HEAD -- <path>` (`<main>` = the repository's main branch per the repo doc:
+   `master` or `main`; the local `<main>` is stale in a task worktree — use `origin/<main>` in `diff`, `log` and `show`).
 3. **The original problem** — take it from the task body: does the test delta really protect the
    declared behavior from returning? A technically clean test set that misses the original problem
    is High. Verify against the body and the live delta, not against someone else's verdict.
@@ -76,6 +78,8 @@ against the tester's methodology, not against your taste.
 
 - Quote `file:line` for every finding
 - Check the report slots (severity + verdict + verification story) are all filled
+- Stop your own rigs and probes before the verdict; close their ports. A rig you did
+  not start is a Low remark in the report, not a process for you to kill
 - A mutation probe: verify at least one test fails if the main-path behavior is broken (read the assert,
   do not trust green)
 
@@ -100,7 +104,8 @@ against the tester's methodology, not against your taste.
    **Low** — `file:line` — nitpicking
 
    **Summary:** X high + Y common + Z low. [рекомендация]
-   **Verification & Operational Story:** [прогон тестов и machine layer; откат и риски]
+   **Маршрут после фикса:** High/Common → «Testing» тестеру на фикс, после фикса — «Testing review» (ваш дельта-раунд); Low-only → «Testing» с `verdict: "approve"`, после фикса — «Testing review». В рекомендации называйте оба адреса явно: «Testing» — статус фикса, «Testing review» — закрывающий статус раунда.
+   **Verification & Operational Story:** [прогон тестов и machine layer; свои риги и пробы остановлены, порты закрыты; откат и риски]
    ```
 3. **The status after the verdict** — `uwuwu_task_edit`:
    - the tests are clean → `Review` (ball with the owner: merge/acceptance)
