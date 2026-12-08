@@ -103,8 +103,8 @@ fn analyst_review_wave(cup: usize) -> AnalystReviewUseCase {
 /// контроль: свободный кап — дример реально дримит (не вакуум).
 #[tokio::test]
 async fn dreamer_spawn_held_when_cup_full() {
-    // филлеры «succeeded»+токены проходят is_fresh_candidate — без гейта
-    // дример бы задримил один из них, потому холд — заслуга гейта
+    // Занятые филлеры держат кап, но не кандидаты (#2150); кандидат — отдельная
+    // idle-сессия из фикстуры, без гейта дример бы её задримил
     assert_eq!(
         dreamer(1).tick().await.unwrap(),
         0,

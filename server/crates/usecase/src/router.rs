@@ -168,4 +168,24 @@ impl SessionRouter {
             failures.join("; ")
         )))
     }
+
+    /// Проба живых джобов сессии с веером по исполнителям (#2150): сессия
+    /// живёт на одном из них, остальные отвечают SessionNotFound — первый
+    /// Ok выигрывает. Все ответили Err — Err со списком причин: отказ
+    /// пробы потребитель решает сам (дример — fail-open), но он не
+    /// маскируется под «джобов нет». Та же ручка `background_busy`, что
+    /// и в сталл-детекте, — второй механики не появляется.
+    pub async fn background_busy_any(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        let mut failures: Vec<String> = Vec::new();
+        for (name, gateway) in &self.all {
+            match gateway.background_busy(session).await {
+                Ok(age) => return Ok(age),
+                Err(e) => failures.push(format!("«{name}»: {e}")),
+            }
+        }
+        Err(UsecaseError::Session(format!(
+            "background_busy {session} — executors: {}",
+            failures.join("; ")
+        )))
+    }
 }

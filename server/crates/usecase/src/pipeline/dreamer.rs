@@ -4,6 +4,7 @@
 //! снова, #1306), вечный скип — только не-источники опыта (боты).
 use crate::error::UsecaseResult;
 use crate::naming;
+use crate::pipeline::stall_gates::STALL_JOB_HORIZON_MS;
 use crate::ports::{Clock, DreamerMark, SessionInfo, SessionSpec, TickStateStore};
 use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
@@ -109,7 +110,17 @@ impl DreamerUseCase {
             );
             return Ok(0);
         }
-        let candidate = list.iter().find(|s| self.is_fresh_candidate(s, now));
+        // Последовательный обход вместо `find`: живой джоб — асинхронная
+        // проба, поэтому «первый подходящий кандидат» проверяется целиком, а
+        // следующий берётся, если первый удержан (#2150).
+        let mut candidate = None;
+        for s in &list {
+            if !self.is_fresh_candidate(s, now) || self.held_by_live_job(s).await {
+                continue;
+            }
+            candidate = Some(s);
+            break;
+        }
         let Some(target) = candidate else {
             return Ok(0);
         };
@@ -137,6 +148,12 @@ impl DreamerUseCase {
     /// watermark (#1306): UpTo-позиция ниже активности — сессия снова
     /// кандидат (revival); Forever — вечный скип (боты).
     fn is_fresh_candidate(&self, s: &SessionInfo, now: u64) -> bool {
+        // Ход в полёте (#2150): outcome — атрибут ПОСЛЕДНЕГО завершённого
+        // хода и при новом не очищается, живость выражает только busy
+        // (тот же признак, что в busy_count и спавн-гарде).
+        if s.busy {
+            return false;
+        }
         if s.outcome.is_empty() || s.total_tokens == 0 {
             return false;
         }
@@ -153,6 +170,35 @@ impl DreamerUseCase {
             None => true,
             Some(DreamerMark::Forever) => false,
             Some(DreamerMark::UpTo(pos)) => s.updated_ms > pos,
+        }
+    }
+
+    /// Живой фоновый джоб (#2150, прецедент #1823): джоб моложе горизонта
+    /// держит сессию, джоб старше горизонта не запирает пост-обработку.
+    /// Та же ручка и тот же горизонт, что в сталл-детекте. Отказ пробы —
+    /// fail-open с warn-событием: проба улучшение, а не зависимость, но
+    /// отказ не маскируется под тихий «джобов нет».
+    async fn held_by_live_job(&self, s: &SessionInfo) -> bool {
+        match self.sessions.background_busy_any(&s.id).await {
+            Ok(Some(age)) if age < STALL_JOB_HORIZON_MS => {
+                tracing::info!(
+                    event = "dreamer.live_job_skip",
+                    target = %s.id,
+                    job_age_min = age / 60_000,
+                    "Живой фоновый джоб — пост-обработка отложена"
+                );
+                true
+            }
+            Ok(_) => false,
+            Err(e) => {
+                tracing::warn!(
+                    event = "dreamer.job_probe_failed",
+                    target = %s.id,
+                    error = %e,
+                    "Проба живых джобов недоступна — сессия берётся (fail-open)"
+                );
+                false
+            }
         }
     }
 

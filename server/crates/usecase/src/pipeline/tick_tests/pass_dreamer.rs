@@ -256,3 +256,147 @@ async fn dreamer_prune_drops_dead_session_state() {
         "живая сессия обработана штатно"
     );
 }
+
+// ---- #2150: ход в полёте и живой фон не кандидаты пост-обработки ----
+
+/// Ход в полёте: outcome от прошлого финала жив, но busy держит сессию —
+/// срез раунда не должен уходить дримеру.
+#[tokio::test]
+async fn dreamer_skips_session_with_turn_in_flight() {
+    let sessions = Arc::new(FakeSessions::new());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(crate::ports::SessionInfo {
+            updated_ms: DREAM_NOW - 31 * 60_000,
+            ..fake_session("ses_inflight", "developer", "succeeded", 700, true)
+        });
+    let u = dreamer_uc(Arc::new(MemState(Mutex::default())), sessions.clone(), 7);
+    assert_eq!(u.tick().await.unwrap(), 0, "ход в полёте — дримера нет");
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+    assert!(sessions.spawned.lock().unwrap().is_empty());
+}
+
+/// Контроль к предыдущему пину: тот же срез, но ход завершён — спавн есть.
+#[tokio::test]
+async fn dreamer_takes_idle_session_after_finished_turn() {
+    let sessions = Arc::new(FakeSessions::new());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(crate::ports::SessionInfo {
+            updated_ms: DREAM_NOW - 31 * 60_000,
+            ..fake_session("ses_idle", "developer", "succeeded", 700, false)
+        });
+    let u = dreamer_uc(Arc::new(MemState(Mutex::default())), sessions.clone(), 7);
+    assert_eq!(u.tick().await.unwrap(), 1, "обычный сон берётся как раньше");
+    assert_eq!(sessions.prompts.lock().unwrap().len(), 1);
+}
+
+/// Сессия ответила и ждёт фоновый джоб моложе горизонта — busy=false,
+/// сообщений нет, но живой джоб удерживает пост-обработку (#1823).
+#[tokio::test]
+async fn dreamer_skips_session_with_live_background_job() {
+    let sessions = Arc::new(FakeSessions {
+        background_busy_age: Some(20 * 60_000),
+        ..FakeSessions::new()
+    });
+    sessions.extra.lock().unwrap().push(revived_target());
+    let u = dreamer_uc(Arc::new(MemState(Mutex::default())), sessions.clone(), 7);
+    assert_eq!(u.tick().await.unwrap(), 0, "живой джоб — дримера нет");
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+}
+
+/// Границы пробы: джобов нет и джоб старше горизонта — сессия берётся
+/// (зависший джоб не запирает пост-обработку навсегда).
+#[tokio::test]
+async fn dreamer_takes_session_without_job_or_after_job_horizon() {
+    for age in [None, Some(61 * 60_000)] {
+        let sessions = Arc::new(FakeSessions {
+            background_busy_age: age,
+            ..FakeSessions::new()
+        });
+        sessions.extra.lock().unwrap().push(revived_target());
+        let u = dreamer_uc(Arc::new(MemState(Mutex::default())), sessions.clone(), 7);
+        assert_eq!(u.tick().await.unwrap(), 1, "джоб {age:?} не держит сессию");
+        assert_eq!(sessions.prompts.lock().unwrap().len(), 1);
+    }
+}
+
+/// Первый в списке занят — берётся следующий свободный, обход не
+/// останавливается на первом прошедшем условия кандидате.
+#[tokio::test]
+async fn dreamer_picks_first_free_candidate_after_busy_one() {
+    let sessions = Arc::new(FakeSessions::new());
+    {
+        let mut extra = sessions.extra.lock().unwrap();
+        extra.push(crate::ports::SessionInfo {
+            updated_ms: DREAM_NOW - 31 * 60_000,
+            ..fake_session("ses_busy", "developer", "succeeded", 700, true)
+        });
+        extra.push(crate::ports::SessionInfo {
+            updated_ms: DREAM_NOW - 32 * 60_000,
+            ..fake_session("ses_free", "developer", "succeeded", 700, false)
+        });
+    }
+    let u = dreamer_uc(Arc::new(MemState(Mutex::default())), sessions.clone(), 7);
+    assert_eq!(u.tick().await.unwrap(), 1);
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1);
+    assert!(
+        prompts[0].contains("ses_free"),
+        "взят первый свободный, а не первый в списке: {prompts:?}"
+    );
+}
+
+/// Отказ пробы — fail-open: сессия берётся, но отказ назван warn-событием,
+/// а не тихим Ok(None) (прецедент quota_gate).
+#[tokio::test]
+async fn dreamer_job_probe_error_is_loud_and_fail_open() {
+    use crate::pipeline::degraded_list_support::{has_exact_field, trap_events};
+
+    let sessions = Arc::new(FakeSessions {
+        jobs_err_sessions: Mutex::new(vec!["ses_target".to_string()]),
+        ..FakeSessions::new()
+    });
+    sessions.extra.lock().unwrap().push(revived_target());
+    let u = dreamer_uc(Arc::new(MemState(Mutex::default())), sessions.clone(), 7);
+
+    let (guard, records) = trap_events();
+    let spawned = u.tick().await.unwrap();
+    drop(guard);
+    assert_eq!(spawned, 1, "отказ пробы не останавливает дример");
+    assert_eq!(sessions.prompts.lock().unwrap().len(), 1);
+    let records = records.lock().unwrap();
+    assert!(
+        has_exact_field(&records, "event", "dreamer.job_probe_failed"),
+        "отказ пробы назван событием: {records:?}"
+    );
+}
+
+/// Сессия может жить на именованном исполнителе: дефолт отвечает
+/// SessionNotFound, проба должна дойти до владельца сессии (#2150).
+#[tokio::test]
+async fn dreamer_job_probe_reaches_named_executor() {
+    let default = Arc::new(FakeSessions {
+        jobs_err_sessions: Mutex::new(vec!["ses_target".into()]),
+        ..FakeSessions::new()
+    });
+    let named = Arc::new(FakeSessions {
+        background_busy_age: Some(20 * 60_000),
+        ..FakeSessions::new()
+    });
+    let router = SessionRouter::new(
+        "default",
+        default,
+        vec![("node-b".into(), named)],
+        std::collections::HashMap::new(),
+    );
+    assert_eq!(
+        router.background_busy_any("ses_target").await.unwrap(),
+        Some(20 * 60_000),
+        "первый Ok выигрывает, отказ дефолта не маскирует живой джоб"
+    );
+}
