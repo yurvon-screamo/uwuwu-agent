@@ -540,10 +540,16 @@ pub fn tool_descriptors() -> Value {
                 "project": string("project; default uwuwu"),
                 "section": string("section heading; ATX prefix pins the level \
                                   («### X» — h3), bare/«## X» — default h2"),
-                "content": string("new section content without the heading; a copied \
-                                  task_get comments tail is stripped after the body is \
-                                  assembled; ABSENT parameter is a loud refusal (write, not \
-                                  read); empty string — clear the section deliberately"),
+                "content": string("new section content without the heading; an ATX heading \
+                                  at the section level or above (level ≤ the pin) outside a \
+                                  code fence is refused with the heading line and a fix: cut \
+                                  the slice before the nearest such heading, edit the \
+                                  neighbouring section in a separate call or replace the whole \
+                                  body; a copied task_get comments tail is stripped after the \
+                                  body is assembled only when it carries no heading at the \
+                                  section level or above; ABSENT parameter is a loud refusal \
+                                  (write, not read); empty string — clear the section \
+                                  deliberately"),
                 "base_hash": string("body_hash of the body at read time (fm block of \
                                     task_get or a prior receipt); required"),
                 "confirm": json!({"type":"boolean","description":"true — deliberately \
