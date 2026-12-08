@@ -267,15 +267,77 @@ const readBodyDetail = async (upstream: Response): Promise<string | undefined> =
   }
 }
 
+interface TunnelData {
+  readonly upstreamUrl: string
+}
+
+/** WebSocket tunnel: the model.request rewrite also rewrites WS endpoints
+ *  (opencode-go /responses uses the Responses API over WebSocket). Bun.serve
+ *  can upgrade only with a `websocket` handler registered, and the HTTP
+ *  handler cannot relay a 101 itself — so pair each incoming socket with an
+ *  upstream one and pump frames both ways. No retry semantics here: a broken
+ *  WS is handed back to OpenCode's own retry pipeline. */
+type IncomingSocket = import("bun").ServerWebSocket<TunnelData>
+
+export const startWebSocketTunnel = (): import("bun").WebSocketHandler<TunnelData> => {
+  const upstreams = new WeakMap<IncomingSocket, WebSocket>()
+  const closeBoth = (incoming: IncomingSocket, code: number, reason: string): void => {
+    const upstream = upstreams.get(incoming)
+    try { incoming.close(code, reason) } catch { /* already gone */ }
+    try { upstream?.close(code, reason) } catch { /* already gone */ }
+    upstreams.delete(incoming)
+  }
+  return {
+    data: { upstreamUrl: "" } as TunnelData,
+    open(incoming) {
+      const parsed = parseProxyPath(incoming.data.upstreamUrl)
+      if (parsed === null || !/^wss?:\/\//i.test(parsed.targetBase)) {
+        incoming.close(1008, "sticky-retry: invalid tunnel target")
+        return
+      }
+      const upstreamUrl = buildUpstreamUrl(parsed.targetBase, parsed.appendedPath)
+      const upstream = new WebSocket(upstreamUrl)
+      upstreams.set(incoming, upstream)
+      upstream.onmessage = (event) => {
+        if (incoming.readyState === WebSocket.OPEN) incoming.send(event.data as string | ArrayBuffer | Uint8Array)
+      }
+      upstream.onclose = () => closeBoth(incoming, 1000, "upstream closed")
+      upstream.onerror = () => closeBoth(incoming, 1011, "upstream error")
+    },
+    message(incoming, message) {
+      const upstream = upstreams.get(incoming)
+      if (upstream === undefined) return
+      if (upstream.readyState === WebSocket.OPEN) {
+        upstream.send(message as string | ArrayBuffer | Uint8Array)
+      } else {
+        closeBoth(incoming, 1011, "upstream not open")
+      }
+    },
+    close(incoming) {
+      closeBoth(incoming, 1000, "client closed")
+    },
+  }
+}
+
 /** Start the forwarder once per process (plugin setup runs per location). */
 const startProxy = (emitSupplier: EmitSupplier): ProxyHandle | null => {
   try {
     mkdirSync(dirname(LOG_PATH), { recursive: true })
-    const server = Bun.serve({
+    const server = Bun.serve<TunnelData>({
       hostname: "127.0.0.1",
       port: 0,
       idleTimeout: 255,
-      fetch: (request) => createProxyHandler(emitSupplier)(request),
+      fetch: (request, wsServer) => {
+        const upgradeHeader = request.headers.get("upgrade")
+        if (upgradeHeader !== null && upgradeHeader.toLowerCase() === "websocket") {
+          const ok = wsServer.upgrade(request, {
+            data: { upstreamUrl: request.url } as TunnelData,
+          })
+          return ok ? undefined : new Response("sticky-retry: upgrade refused", { status: 400 })
+        }
+        return createProxyHandler(emitSupplier)(request)
+      },
+      websocket: startWebSocketTunnel(),
     })
     if (server.port === undefined) throw new Error("Bun.serve returned no port")
     log(`proxy listening on 127.0.0.1:${server.port}`)
