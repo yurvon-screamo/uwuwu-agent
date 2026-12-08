@@ -14,7 +14,7 @@ fn analyst_def_pins_clauses_migrated_from_rust_prompts() {
             "A requirement enters the statement **only from a source**",
             "Invented content is marked",
             "The elaboration artifact — **the reworked task body**",
-            "per the TASK-TEMPLATE skeleton",
+            "per the `~/uwuwu-agent/TASK-TEMPLATE.md` skeleton",
             "Proportionality of frames by type",
             "US/UC/NFT: local ID · frame · source",
             "a reproduction frame (you do not diagnose causes, no records)",
