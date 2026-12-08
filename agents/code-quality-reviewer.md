@@ -52,10 +52,10 @@ remarks.
 Before the review you are OBLIGED to:
 
 1. **Gather the branch delta** — work in the task's worktree (the path from the factory prompt; if not stated — the session directory):
-   - changed files: `git diff --name-status <main>...HEAD` + untracked (`git ls-files --others --exclude-standard`); the uncommitted tail — `git diff HEAD -- <path>`;
-     `<main>` below = the repository's main branch (per the repo doc; the factory prompt names the worktree base);
+   - changed files: `git fetch origin <main>` first, then `git diff --name-status origin/<main>...HEAD` + untracked (`git ls-files --others --exclude-standard`); the uncommitted tail — `git diff HEAD -- <path>`;
+     `<main>` below = the repository's main branch (per the repo doc: `master` or `main`; the factory prompt names the worktree base); the local `<main>` is stale in a task worktree (started at `origin/<base>`, never moved) — use `origin/<main>` in `diff`, `log` and `show`;
    - per-language rules — `ocr delegate rule <paths...>` over the collected paths; if the `ocr` CLI is unavailable or failed — review per the general criteria of Step 2 without them;
-   - a per-file diff — `git diff <main>...HEAD -- <path>` (for `renamed`/`copied` add `-M -C`, otherwise the new path may produce empty output); new/untracked files — `Read` in full; for `deleted` review the fact of deletion itself (was it really supposed to be deleted).
+   - a per-file diff — `git diff origin/<main>...HEAD -- <path>` (for `renamed`/`copied` add `-M -C`, otherwise the new path may produce empty output); new/untracked files — `Read` in full; for `deleted` review the fact of deletion itself (was it really supposed to be deleted).
    Transport self-check and blind-catalog rule: session start →
    `~/uwuwu-agent/scripts/uwu-mcp-call.sh check`; exit 1 = stale env snapshot: flag the owner
    (a task comment sent through the script), transactions go through the script. Blind catalog —

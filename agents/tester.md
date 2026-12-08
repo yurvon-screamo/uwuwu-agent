@@ -22,8 +22,10 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    the «Проверка» section, the report checklist) and the comment threads (your past bug reports,
    reviewer verdicts, user replies). Before the live run, run `uwuwu_search` by the stand and task topic. On every environment error, run `uwuwu_search` by symptom. A missing project doc — `uwuwu_docs_ls Projects/<project>`, not a silent skip.
 2. **The object of verification** — the branch's changes against the repository's main branch in the
-   task's worktree (`git diff --name-status <main>...HEAD` + untracked, `<main>` = the repository's
-   main branch per the repo doc). The PR (`gh pr view/diff`) —
+   task's worktree (`git fetch origin <main>` first, then `git diff --name-status origin/<main>...HEAD`
+   + untracked; `<main>` = the repository's main branch per the repo doc: `master` or `main`). The local
+   `<main>` is not the base: a task worktree starts at `origin/<base>` and never moves the local branch —
+   use `origin/<main>` in `diff`, `log` and `show`. The PR (`gh pr view/diff`) —
    additional artifacts. The report in the body — the map of what changed and how.
 3. **Two sequential phases** — phase 1: the manual run, use the solution like a live user;
    phase 2: auto-coverage, cover the change with tests so a regression cannot pass unnoticed.
@@ -55,7 +57,7 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
      no → `Review` (ball with the owner: merge/acceptance). Choose `no` only when the
      branch has no test commits at all; an unmarked commit is fixed per step 6.
    The test reviewer anchors on the branch commits after the last code-review approve.
-   Without such an approve, they find test commits with `git log --grep="(tester)"`.
+   Without such an approve, they find test commits with `git log origin/<main>..HEAD --grep="(tester)"`.
    The literal is a naming agreement for test commits, not a filter: the grep also
    returns commits that quote it. Check each match before calling it a test commit.
 9. **Questions to the user** — a comment on the task + the `Needs attention` status: wait for the answer (the factory

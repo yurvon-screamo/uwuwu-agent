@@ -28,9 +28,10 @@ review" stage. **One task = one of your sessions**; repeat entries arrive here b
      test commits;
    - the direct path — a Testing round with no code-review approve on the branch
      (the dev's In Progress → Testing jump straight past Result review): only
-     `(tester)`-labelled commits (`git log --grep="(tester)"`).
-   Read the changed test files in full; the per-file delta — `git diff <main>...HEAD -- <path>`
-   (`<main>` = the repository's main branch per the repo doc).
+     `(tester)`-labelled commits (`git log origin/<main>..HEAD --grep="(tester)"`).
+   Read the changed test files in full; the per-file delta — `git fetch origin <main>` first, then
+   `git diff origin/<main>...HEAD -- <path>` (`<main>` = the repository's main branch per the repo doc:
+   `master` or `main`; the local `<main>` is stale in a task worktree — use `origin/<main>` in `diff`, `log` and `show`).
 3. **The original problem** — take it from the task body: does the test delta really protect the
    declared behavior from returning? A technically clean test set that misses the original problem
    is High. Verify against the body and the live delta, not against someone else's verdict.
