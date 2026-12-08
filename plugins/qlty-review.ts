@@ -38,7 +38,7 @@ export default Plugin.define({
       editor.add({
         name: "review",
         description:
-          "Machine qlty review of a diff or a commit: qlty check/smells --upstream — findings only in changed lines (a file's pre-existing baseline debt is not shown; the uncommitted tail and untracked files are part of the delta). Attribution format [plugin:rule] path:line (level) — message; a whole-file finding without region.startLine — path (line unknown) (level). Returns a markdown report. The default level low cuts the note noise.",
+          "Machine qlty review of a diff or a commit: qlty check/smells --upstream — findings only in changed lines (a file's pre-existing baseline debt is not shown; the uncommitted tail and untracked files are part of the delta). Attribution format [plugin:rule] path:line (level) — message; a whole-file finding without region.startLine — path (line unknown) (level). Returns a markdown report. The default level low cuts the note noise, but cut note findings are counted in the verdict (hidden note: N, fmt: M) — a formatter finding never yields a silently clean verdict.",
         input: {
           type: "object",
           properties: {
@@ -70,7 +70,7 @@ export default Plugin.define({
               type: "string",
               enum: ["note", "low", "medium", "high"],
               description:
-                "Finding threshold: note — show everything; low — cuts SARIF-note (default); medium/high — keep only SARIF-error (warning/error are not distinguished in SARIF by source severity, error is never cut).",
+                "Finding threshold: note — show everything; low — cuts SARIF-note (default); medium/high — keep only SARIF-error (warning/error are not distinguished in SARIF by source severity, error is never cut). Cut note findings are still reported in the verdict as 'hidden note: N (fmt: M)' — use level note to see them in full.",
             },
           },
           required: ["scope"],
