@@ -2315,6 +2315,7 @@ mod tests {
 
         let missing = s.mutate_question("B", 7, "q-9", Box::new(|_| Ok(())));
         assert_eq!(missing, Ok(None), "нет записи — честный None");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -2323,26 +2324,38 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let s = store_at(dir.join("state.json"), 1_000);
         // Сценарий инцидента: вопрос роли ЧУЖОЙ строки — ожидание его
-        // собственной строки, пинг подавлен (#2007, Common-1).
+        // собственной строки, пинг подавлен (#2007, Common-1). Ключ —
+        // сессия спрашивающего, поэтому ожидание видят все его строки.
         s.append_question("B", 8, question_record("q-1", 100, true));
+        s.append_question("B", 9, question_record("q-2", 100, true));
         assert!(s.asker_awaits("ses_asker"));
         assert!(!s.asker_awaits("ses_other"));
-        // Доставленная обратная нога ожидание снимает.
-        s.append_question("B", 9, question_record("q-2", 100, false));
-        let mut g = s.state.lock().expect("state lock");
-        let closed = g
-            .questions
-            .get_mut("B:8")
-            .and_then(|records| records.first_mut())
-            .expect("открытый вопрос");
-        closed.set_state(uwuwu_domain::QuestionState::Answered {
-            comment_id: "c_a".into(),
-            by: uwuwu_domain::AnswerBy::Role,
-            at: 150,
-        });
-        closed.answer_notified = true;
-        drop(g);
+        // Закрытие одной строки ожидание другой не снимает.
+        close_question(&s, "B", 8, "q-1");
+        assert!(s.asker_awaits("ses_asker"), "открыт вопрос другой строки");
+        // Обе ноги доставлены — ожидание снято.
+        close_question(&s, "B", 9, "q-2");
         assert!(!s.asker_awaits("ses_asker"), "обе ноги доставлены");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Закрыть вопрос через мутатор store — тот же путь, что у `task_answer`
+    /// (прямая правка `state.lock()` обходила бы контракт перехода).
+    fn close_question(s: &JsonStateStore, board: &str, number: u64, qid: &str) {
+        let closed = s.mutate_question(
+            board,
+            number,
+            qid,
+            Box::new(|rec| {
+                let next = rec
+                    .state()
+                    .answer("c_a", uwuwu_domain::AnswerBy::Role, 150)?;
+                rec.set_state(next);
+                rec.answer_notified = true;
+                Ok(())
+            }),
+        );
+        assert!(matches!(closed, Ok(Some(_))), "вопрос {qid} закрыт");
     }
 
     #[test]
@@ -2373,6 +2386,7 @@ mod tests {
             Some(("Review".to_string(), 1)),
             "возврат чужого раунда счёт не трогает"
         );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -2413,5 +2427,6 @@ mod tests {
             s.addressed_comment("B", 7, "c_q"),
             "индекс живой строки цел"
         );
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
