@@ -1025,3 +1025,43 @@ async fn inflight_comment_delivered_after_agent_reply() {
         .iter()
         .any(|p| p.contains("вердикт ревьювера")));
 }
+
+/// #2007 (тест-ревью Common): адресованный коммент (вопрос/ответ роли) —
+/// не материал будильника. Держатель на нём не просыпается, а курсор уходит
+/// за него: иначе Q&A всплывёт следующим тиком обычным wakeup'ом, и класс
+/// «Q&A-комменты будят держателя», закрытый задачей, вернётся через хвост.
+#[tokio::test]
+async fn addressed_comment_in_the_tail_wakes_nobody_and_moves_the_cursor() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_addressed_comment("B", 61, "q-and-a");
+    state.set_last_comment_id_for("Задачи uwuwu", 61, Slot::Dev, "ses_dev_61", "old-seen");
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![
+            CommentRef {
+                id: "old-seen".into(),
+                created_ms: 1000,
+                body: "старое".into(),
+            },
+            CommentRef {
+                id: "q-and-a".into(),
+                created_ms: 3000,
+                body: "**Вопрос q-1 к роли tester**".into(),
+            },
+        ],
+        Some(5000),
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 0, "адресованный коммент держателя не будит");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "промпта «Wakeup: new comments» нет"
+    );
+    assert_eq!(
+        state.last_seen_id().as_deref(),
+        Some("q-and-a"),
+        "курсор уходит за адресованный — иначе тот всплывёт следующим тиком"
+    );
+}
