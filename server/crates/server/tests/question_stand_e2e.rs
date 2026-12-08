@@ -37,25 +37,34 @@ const ROW: u64 = 903;
 const ROW_CLOSED: u64 = 904;
 
 /// Открытый вопрос «нет сессии» для стенда с выключенным механизмом:
-/// закрыть его может только спрашивающий свежим прочтением.
-const DISABLED_STATE: &str = r#"{
-  "questions": {
-    "stand:903": [{
+/// закрыть его может только спрашивающий свежим прочтением. Момент вопроса —
+/// «сейчас», иначе гигиена снимает закрытую запись старше TTL + суток.
+fn disabled_state() -> String {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("test clock")
+        .as_millis() as u64;
+    format!(
+        r#"{{
+  "questions": {{
+    "stand:903": [{{
       "qid": "q-1",
       "role": "author",
       "comment_id": "c_pre_state",
-      "asked_ms": 4102444800000,
+      "asked_ms": {now_ms},
       "round_status": "Testing",
       "asker_session": "ses_preall_asker",
       "asker_executor": "mock",
       "complexity": "regular",
       "priority": "medium",
-      "state": {"state": "unanswered", "reason": {"reason": "no_session"}, "at": 4102444800000},
+      "state": {{"state": "unanswered", "reason": {{"reason": "no_session"}}, "at": {now_ms}}},
       "answer_notified": true
-    }]
-  },
-  "question_seq": {"stand:903": 1}
-}"#;
+    }}]
+  }},
+  "question_seq": {{"stand:903": 1}}
+}}"#
+    )
+}
 
 /// Каталог стенда теста: у параллельных тестов он свой (общий стирал бы
 /// логи соседа).
@@ -385,11 +394,12 @@ async fn disabled_mechanism_refuses_ask_and_closes_by_fresh_read() {
         return;
     }
     let dir = unique_dir("disabled");
+    let state = disabled_state();
     let stand = spawn_stand_tweaked(
         &dir,
         StandOptions {
             config_extra: "",
-            pre_state: Some(DISABLED_STATE),
+            pre_state: Some(&state),
             server_env: &[("UWUWU_MOCK_SEED", "stand:903:Testing")],
             capture_sessions: false,
         },
