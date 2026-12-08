@@ -800,6 +800,72 @@ async fn docs_write_refuses_removed_cron_journal() {
     );
 }
 
+/// Low-фикс ревью: CRLF-шапка не разбирается портом, но квитанция не
+/// называет «fm нет» — она честно говорит о нечитаемом блоке.
+#[tokio::test]
+async fn docs_append_crlf_header_receipt_names_unreadable_fm() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Журнал CRLF";
+    let seeded = "---\r\ntitle: Журнал\r\nlastmod: 2026-11-16\r\n---\r\nпервая запись\r\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "вторая запись" }),
+    )
+    .await
+    .expect("append");
+    assert!(
+        answer.contains("fm block unreadable") && answer.contains("lastmod not refreshed"),
+        "CRLF-шапка названа неверно: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, format!("{seeded}вторая запись\n"));
+}
+
+/// Low-фикс ревью: тематический разрыв в начале документа — не fm,
+/// квитанция называет отсутствие шапки, а не «нечитаемый fm».
+#[tokio::test]
+async fn docs_append_thematic_break_receipt_names_no_header() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Журнал с разрывом";
+    let seeded = "---\n\n# Журнал\n\nпервая запись\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "вторая запись" }),
+    )
+    .await
+    .expect("append");
+    assert!(
+        answer.contains("no fm header") && answer.contains("lastmod not refreshed"),
+        "тематический разрыв назван неверно: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, format!("{seeded}вторая запись\n"));
+}
+
 /// #1576 приёмка на проводе MCP: то, что видит живой агент-писатель —
 /// оба мутационных тула вики отвечают isError с текстом гарда, и носитель
 /// цел (тем же проводом journal-слаг не читается). Маршрутная интеграция

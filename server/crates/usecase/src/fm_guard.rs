@@ -67,18 +67,54 @@ pub enum AppendFm {
 /// блокируется, квитанция называет пропуск.
 pub fn stamp_lastmod(md: &str, now: &str) -> (String, AppendFm) {
     let Some((fm, body)) = split(md) else {
+        // CRLF-шапка и шапка с неразбираемым блоком — «fm есть, но мы её
+        // не поняли»; тематический разрыв в начале — fm нет. Обе ветки
+        // записывают строку, но квитанция называется честно (#2154, Low-фикс).
+        let header_shaped = md.starts_with("---\r\n")
+            || (md.starts_with("---\n") && closing_delimiter(&md[4..]).is_some());
         return (
             md.to_string(),
-            if md.starts_with("---\n") {
+            if header_shaped {
                 AppendFm::Unreadable
             } else {
                 AppendFm::NoHeader
             },
         );
     };
-    let mut out = stamped_fm(fm, now);
+    let mut out = String::with_capacity(md.len() + 32);
+    out.push_str("---\n");
+    out.push_str(&replace_lastmod_raw(fm, now));
+    out.push_str("\n---");
     out.push_str(body);
     (out, AppendFm::Refreshed)
+}
+
+/// Замена `lastmod` в сыром fm-блоке без пересборки через `lines()`:
+/// завершающие переносы, пустые строки и прочие байты блока сохраняются;
+/// трогается только сама строка ключа. Ключ с отступом (вложенный) не
+/// поднимается на верхний уровень — заменяются только строки `lastmod:`
+/// с нулевой колонки. Отсутствующий ключ дописывается последней строкой.
+fn replace_lastmod_raw(fm: &str, now: &str) -> String {
+    let stamp = format!("lastmod: {now}");
+    let mut out = String::with_capacity(fm.len() + stamp.len() + 1);
+    let mut stamped = false;
+    for segment in fm.split_inclusive('\n') {
+        let line = segment.strip_suffix('\n').unwrap_or(segment);
+        if line.starts_with("lastmod:") {
+            out.push_str(&stamp);
+            if segment.ends_with('\n') {
+                out.push('\n');
+            }
+            stamped = true;
+        } else {
+            out.push_str(segment);
+        }
+    }
+    if !stamped {
+        out.push('\n');
+        out.push_str(&stamp);
+    }
+    out
 }
 
 /// Ветвление #1444 по предикатам входа и существующего дока.
@@ -291,6 +327,48 @@ mod tests {
         let (out, verdict) = stamp_lastmod("---\nпросто текст\n---\n\nзапись\n", "N");
         assert_eq!(verdict, AppendFm::Unreadable);
         assert_eq!(out, "---\nпросто текст\n---\n\nзапись\n");
+    }
+
+    /// Low-фикс ревью: пустая строка перед закрывающим делимитером — часть
+    /// сырого блока, а не мусор, который можно ужать при вставке ключа.
+    #[test]
+    fn stamp_lastmod_keeps_blank_line_before_closing_delimiter() {
+        let (out, verdict) = stamp_lastmod("---\ntitle: X\n\n---\nbody\n", "N");
+        assert_eq!(verdict, AppendFm::Refreshed);
+        assert_eq!(out, "---\ntitle: X\n\nlastmod: N\n---\nbody\n");
+    }
+
+    /// Low-фикс ревью: вложенный ключ с отступом не переезжает наверх —
+    /// заменяется только строка `lastmod:` с нулевой колонки.
+    #[test]
+    fn stamp_lastmod_does_not_lift_indented_lastmod() {
+        let md = "---\ntitle: X\n  lastmod: вложенный\n---\nbody\n";
+        let (out, verdict) = stamp_lastmod(md, "N");
+        assert_eq!(verdict, AppendFm::Refreshed);
+        assert_eq!(
+            out,
+            "---\ntitle: X\n  lastmod: вложенный\nlastmod: N\n---\nbody\n"
+        );
+    }
+
+    /// Low-фикс ревью: CRLF-шапка не разбирается портом, но квитанция
+    /// называет её наличие, а не «шапки нет».
+    #[test]
+    fn stamp_lastmod_names_crlf_header_as_unreadable() {
+        let md = "---\r\ntitle: X\r\nlastmod: L\r\n---\r\nbody\r\n";
+        let (out, verdict) = stamp_lastmod(md, "N");
+        assert_eq!(verdict, AppendFm::Unreadable);
+        assert_eq!(out, md);
+    }
+
+    /// Тематический разрыв в начале документа — это не fm, квитанция
+    /// называет отсутствие шапки.
+    #[test]
+    fn stamp_lastmod_treats_thematic_break_as_no_header() {
+        let md = "---\n\n# Заголовок\n";
+        let (out, verdict) = stamp_lastmod(md, "N");
+        assert_eq!(verdict, AppendFm::NoHeader);
+        assert_eq!(out, md);
     }
 
     #[test]
