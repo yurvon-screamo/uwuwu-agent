@@ -93,11 +93,58 @@ pub enum SectionEdit {
     Appended,
 }
 
+/// Снять ведущие копии заголовка секции с начала `content`: агент штатно
+/// копирует блок из `task_get` вместе со строкой заголовка, а контракт
+/// секционного пути — контент без заголовка. Копии того же уровня и
+/// нормализованного текста снимаются до записи (счётчик — в квитанции);
+/// любой другой ведущий заголовок — Err: переименование секции этим путём
+/// не делается, только полная замена тела. Возвращает (эффективный
+/// контент, число снятых копий).
+pub fn strip_leading_section_heading<'a>(
+    content: &'a str,
+    section: &str,
+) -> Result<(&'a str, usize), String> {
+    let (pin, want) = normalize_heading_query(section);
+    strip_leading_headings(content, pin, &want)
+}
+
+fn strip_leading_headings<'a>(
+    content: &'a str,
+    pin: usize,
+    want: &str,
+) -> Result<(&'a str, usize), String> {
+    let mut rest = content.trim();
+    let mut stripped = 0usize;
+    while let Some(line) = rest.lines().next() {
+        match heading_of(line) {
+            Some((level, text)) if level == pin && text == want => {
+                stripped += 1;
+                rest = match rest.find('\n') {
+                    Some(i) => rest[i + 1..].trim_start(),
+                    None => "",
+                };
+            }
+            Some((level, text)) => {
+                return Err(format!(
+                    "content starts with heading «{line}» (h{level} «{text}»), not the section \
+                     heading «{want}» — renaming a section through the section write path is \
+                     not supported; use a full task_body to rename, or pass content without \
+                     the leading heading"
+                ));
+            }
+            None => break,
+        }
+    }
+    Ok((rest.trim(), stripped))
+}
+
 /// Секционная замена: матч на уровне пина с фенс-трекингом; заголовок
 /// пишется байт-в-байт (двойные пробелы, `^block-id` живы), матч по
-/// нормализованному тексту; одноимённые дубли на уровне пина удаляются
-/// вместе с контентом (счётчик — в SectionEdit); пустой content очищает
-/// секцию (заголовок жив); пустая строка перед следующим заголовком
+/// нормализованному тексту; ведущие копии того же заголовка снимаются из
+/// `content` до записи (`strip_leading_section_heading`), чужой ведущий
+/// заголовок — Err; одноимённые дубли на уровне пина удаляются вместе с
+/// контентом (счётчик — в SectionEdit); пустой content очищает секцию
+/// (заголовок жив); пустая строка перед следующим заголовком
 /// восстанавливается; тёзка в фенсе — не заголовок (гард молчит); при
 /// живом матче тёзка чужого уровня игнорируется. Граница секции уровня L
 /// — следующий заголовок уровня ≤ L вне кодового фенса (gherkin-фенсы
@@ -113,6 +160,7 @@ pub fn replace_md_section(
     content: &str,
 ) -> Result<(String, SectionEdit), String> {
     let (pin, want) = normalize_heading_query(section);
+    let (content, _) = strip_leading_headings(content, pin, &want)?;
     let mut scan = SectionScan {
         want: &want,
         pin,
