@@ -269,6 +269,32 @@ const readBodyDetail = async (upstream: Response): Promise<string | undefined> =
 
 interface TunnelData {
   readonly upstreamUrl: string
+  readonly headers: Record<string, string>
+}
+
+/** Hop-by-hop / WS-handshake headers must not be copied onto the upstream
+ *  socket: Bun generates its own key/version and manages the handshake.
+ *  Everything else (authorization, cookies, provider headers) is required —
+ *  without it the upstream answers 401 on upgrade. */
+const WS_HANDSHAKE_HEADERS = new Set([
+  "host",
+  "connection",
+  "upgrade",
+  "sec-websocket-key",
+  "sec-websocket-version",
+  "sec-websocket-extensions",
+  "sec-websocket-protocol",
+  "content-length",
+  "transfer-encoding",
+  SESSION_HEADER,
+])
+
+export const wsTunnelHeaders = (request: Request): Record<string, string> => {
+  const result: Record<string, string> = {}
+  for (const [name, value] of request.headers.entries()) {
+    if (!WS_HANDSHAKE_HEADERS.has(name.toLowerCase())) result[name] = value
+  }
+  return result
 }
 
 /** WebSocket tunnel: the model.request rewrite also rewrites WS endpoints
@@ -304,8 +330,10 @@ export const startWebSocketTunnel = (): import("bun").WebSocketHandler<TunnelDat
         return
       }
       const upstreamUrl = buildUpstreamUrl(base, parsed.appendedPath)
-      log(`ws-tunnel ${originAndPath(upstreamUrl)}`)
-      const upstream = new WebSocket(upstreamUrl)
+      log(`ws-tunnel ${originAndPath(upstreamUrl)} headers=${Object.keys(incoming.data.headers).join(",") || "-"}`)
+      // Global DOM types win over Bun's overload in this tsconfig; the runtime
+      // accepts Bun.WebSocketOptions with headers (verified by the tunnel pin).
+      const upstream = new WebSocket(upstreamUrl, { headers: incoming.data.headers } as unknown as string[])
       upstreams.set(incoming, upstream)
       upstream.onmessage = (event) => {
         if (incoming.readyState === WebSocket.OPEN) incoming.send(event.data as string | ArrayBuffer | Uint8Array)
@@ -346,7 +374,10 @@ const startProxy = (emitSupplier: EmitSupplier): ProxyHandle | null => {
         const upgradeHeader = request.headers.get("upgrade")
         if (upgradeHeader !== null && upgradeHeader.toLowerCase() === "websocket") {
           const ok = wsServer.upgrade(request, {
-            data: { upstreamUrl: request.url } as TunnelData,
+            data: {
+              upstreamUrl: request.url,
+              headers: wsTunnelHeaders(request),
+            } as TunnelData,
           })
           return ok ? undefined : new Response("sticky-retry: upgrade refused", { status: 400 })
         }

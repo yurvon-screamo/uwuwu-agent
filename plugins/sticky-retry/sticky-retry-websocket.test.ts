@@ -2,14 +2,16 @@
 // /s/<encoded-upstream>/openai/v1/responses, форвардер обязан пробросить
 // соединение до upstream-WS и передавать сообщения в обе стороны.
 import { describe, expect, test } from "bun:test"
-import { createProxyHandler, startWebSocketTunnel } from "./index.ts"
+import { createProxyHandler, startWebSocketTunnel, wsTunnelHeaders } from "./index.ts"
 
 const startUpstreamWs = () => {
   const received: string[] = []
+  let authSeen: string | null = null
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: (req, wsServer) => {
+      authSeen = req.headers.get("x-probe-token")
       const ok = wsServer.upgrade(req, { data: {} })
       return ok ? undefined : new Response("upgrade failed", { status: 400 })
     },
@@ -25,6 +27,7 @@ const startUpstreamWs = () => {
   return {
     origin: `http://127.0.0.1:${server.port}`,
     received,
+    authSeen: () => authSeen,
     stop: () => server.stop(true),
   }
 }
@@ -36,7 +39,10 @@ const startProxy = () => {
     fetch: (req, wsServer) => {
       if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
         const ok = wsServer.upgrade(req, {
-          data: { upstreamUrl: req.url.replace(/^ws:/, "http:") },
+          data: {
+            upstreamUrl: req.url.replace(/^ws:/, "http:"),
+            headers: wsTunnelHeaders(req),
+          },
         })
         return ok ? undefined : new Response("upgrade refused", { status: 400 })
       }
@@ -57,7 +63,7 @@ describe("WebSocket через форвардер", () => {
     try {
       const target = `${upstream.origin}/openai/v1`
       const url = `${proxy.origin.replace("http:", "ws:")}/s/${encodeURIComponent(target)}/openai/v1/responses`
-      const ws = new WebSocket(url)
+      const ws = new WebSocket(url, { headers: { "x-probe-token": "secret-probe" } })
       const first = await new Promise<string>((resolve, reject) => {
         ws.onmessage = (event) => resolve(String(event.data))
         ws.onerror = () => reject(new Error("websocket error"))
@@ -66,6 +72,7 @@ describe("WebSocket через форвардер", () => {
       ws.send("ping-from-client")
       await Bun.sleep(100)
       expect(upstream.received).toContain("ping-from-client")
+      expect(upstream.authSeen()).toBe("secret-probe")
       ws.close()
     } finally {
       proxy.stop()
