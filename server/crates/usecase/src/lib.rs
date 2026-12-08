@@ -3,6 +3,7 @@
 //! pub use из lib. Папки: pipeline/ (тик, действия, триаж, дример),
 //! tasks/ (запись, вьюхи), crons/, search/.
 
+mod attachment_guard;
 pub mod blobs;
 pub mod bots;
 pub mod cron_journal;
