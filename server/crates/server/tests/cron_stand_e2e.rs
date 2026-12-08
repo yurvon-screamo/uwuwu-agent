@@ -37,6 +37,7 @@ async fn cron_fire_machine_accounting_without_journal() {
     let stand = spawn_stand(
         &dir,
         StandOptions {
+            mock_env: &[],
             config_extra: "",
             pre_state: None,
             server_env: &[("UWUWU_MOCK_DOCS", &masters_json)],
@@ -187,6 +188,7 @@ async fn corrupt_state_restart_anchors_without_catchup() {
     let stand = spawn_stand(
         &dir,
         StandOptions {
+            mock_env: &[],
             config_extra: "",
             pre_state: Some("{ corrupted accounting"),
             server_env: &[("UWUWU_MOCK_DOCS", &masters_json)],

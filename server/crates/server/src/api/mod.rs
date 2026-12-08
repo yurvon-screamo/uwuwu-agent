@@ -13,6 +13,9 @@ pub(crate) mod test_support;
 mod collision_tests;
 
 #[cfg(test)]
+mod questions_tests;
+
+#[cfg(test)]
 mod tools_pins_tests;
 
 #[cfg(test)]

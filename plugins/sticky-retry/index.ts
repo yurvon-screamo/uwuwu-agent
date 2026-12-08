@@ -267,15 +267,123 @@ const readBodyDetail = async (upstream: Response): Promise<string | undefined> =
   }
 }
 
+interface TunnelData {
+  readonly upstreamUrl: string
+  readonly headers: Record<string, string>
+}
+
+/** Hop-by-hop / WS-handshake headers must not be copied onto the upstream
+ *  socket: Bun generates its own key/version and manages the handshake.
+ *  Everything else (authorization, cookies, provider headers) is required —
+ *  without it the upstream answers 401 on upgrade. */
+const WS_HANDSHAKE_HEADERS = new Set([
+  "host",
+  "connection",
+  "upgrade",
+  "sec-websocket-key",
+  "sec-websocket-version",
+  "sec-websocket-extensions",
+  "sec-websocket-protocol",
+  "content-length",
+  "transfer-encoding",
+  SESSION_HEADER,
+])
+
+export const wsTunnelHeaders = (request: Request): Record<string, string> => {
+  const result: Record<string, string> = {}
+  for (const [name, value] of request.headers.entries()) {
+    if (!WS_HANDSHAKE_HEADERS.has(name.toLowerCase())) result[name] = value
+  }
+  return result
+}
+
+/** WebSocket tunnel: the model.request rewrite also rewrites WS endpoints
+ *  (opencode-go /responses uses the Responses API over WebSocket). Bun.serve
+ *  can upgrade only with a `websocket` handler registered, and the HTTP
+ *  handler cannot relay a 101 itself — so pair each incoming socket with an
+ *  upstream one and pump frames both ways. No retry semantics here: a broken
+ *  WS is handed back to OpenCode's own retry pipeline. */
+type IncomingSocket = import("bun").ServerWebSocket<TunnelData>
+
+export const startWebSocketTunnel = (): import("bun").WebSocketHandler<TunnelData> => {
+  const upstreams = new WeakMap<IncomingSocket, WebSocket>()
+  const closeBoth = (incoming: IncomingSocket, code: number, reason: string): void => {
+    const upstream = upstreams.get(incoming)
+    try { incoming.close(code, reason) } catch { /* already gone */ }
+    try { upstream?.close(code, reason) } catch { /* already gone */ }
+    upstreams.delete(incoming)
+  }
+  return {
+    data: { upstreamUrl: "" } as TunnelData,
+    open(incoming) {
+      const parsed = parseProxyPath(incoming.data.upstreamUrl)
+      if (parsed === null) {
+        incoming.close(1008, "sticky-retry: invalid tunnel target")
+        return
+      }
+      // model.request rewrites baseURL to https://… even for WS requests:
+      // the SDK turns it into ws:// only when it builds the socket, so the
+      // encoded target in our path stays http(s). Normalize it here.
+      const base = parsed.targetBase.replace(/^http:\/\//i, "ws://").replace(/^https:\/\//i, "wss://")
+      if (!/^wss?:\/\//i.test(base)) {
+        incoming.close(1008, "sticky-retry: invalid tunnel target")
+        return
+      }
+      const upstreamUrl = buildUpstreamUrl(base, parsed.appendedPath)
+      log(`ws-tunnel ${originAndPath(upstreamUrl)} headers=${Object.keys(incoming.data.headers).join(",") || "-"}`)
+      // Global DOM types win over Bun's overload in this tsconfig; the runtime
+      // accepts Bun.WebSocketOptions with headers (verified by the tunnel pin).
+      const upstream = new WebSocket(upstreamUrl, { headers: incoming.data.headers } as unknown as string[])
+      upstreams.set(incoming, upstream)
+      upstream.onmessage = (event) => {
+        if (incoming.readyState === WebSocket.OPEN) incoming.send(event.data as string | ArrayBuffer | Uint8Array)
+      }
+      upstream.onclose = (event) => {
+        log(`ws-tunnel upstream closed code=${event.code} reason=${oneLine(event.reason)} url=${originAndPath(upstreamUrl)}`)
+        closeBoth(incoming, 1000, "upstream closed")
+      }
+      upstream.onerror = () => {
+        log(`ws-tunnel upstream error url=${originAndPath(upstreamUrl)}`)
+        closeBoth(incoming, 1011, "upstream error")
+      }
+    },
+    message(incoming, message) {
+      const upstream = upstreams.get(incoming)
+      if (upstream === undefined) return
+      if (upstream.readyState === WebSocket.OPEN) {
+        upstream.send(message as string | ArrayBuffer | Uint8Array)
+      } else {
+        closeBoth(incoming, 1011, "upstream not open")
+      }
+    },
+    close(incoming) {
+      closeBoth(incoming, 1000, "client closed")
+    },
+  }
+}
+
 /** Start the forwarder once per process (plugin setup runs per location). */
 const startProxy = (emitSupplier: EmitSupplier): ProxyHandle | null => {
   try {
     mkdirSync(dirname(LOG_PATH), { recursive: true })
-    const server = Bun.serve({
+    const server = Bun.serve<TunnelData>({
       hostname: "127.0.0.1",
       port: 0,
       idleTimeout: 255,
-      fetch: (request) => createProxyHandler(emitSupplier)(request),
+      fetch: (request, wsServer) => {
+        const upgradeHeader = request.headers.get("upgrade")
+        if (upgradeHeader !== null && upgradeHeader.toLowerCase() === "websocket") {
+          const ok = wsServer.upgrade(request, {
+            data: {
+              upstreamUrl: request.url,
+              headers: wsTunnelHeaders(request),
+            } as TunnelData,
+          })
+          return ok ? undefined : new Response("sticky-retry: upgrade refused", { status: 400 })
+        }
+        return createProxyHandler(emitSupplier)(request)
+      },
+      websocket: startWebSocketTunnel(),
     })
     if (server.port === undefined) throw new Error("Bun.serve returned no port")
     log(`proxy listening on 127.0.0.1:${server.port}`)
@@ -703,6 +811,33 @@ const parseProxyPath = (
 const PROXY_GUARD = Symbol.for("sticky-retry.proxy")
 const RPC_GUARD = Symbol.for("sticky-retry.rpc")
 const AUTO_CONTINUE_GUARD = Symbol.for("sticky-retry.auto-continue")
+const BYPASS_GUARD = Symbol.for("sticky-retry.bypass")
+
+/** opencode-go goes straight to the provider: owner's order 09.12.2026.
+ *  Its Responses WebSocket needs a workspace key we cannot supply, so the
+ *  plugin must not touch its baseURL, retry decision or auto-continue. */
+const BYPASS_PROVIDERS = new Set(["opencode-go"])
+
+export const isBypassedProvider = (providerID: string): boolean =>
+  BYPASS_PROVIDERS.has(providerID)
+
+export interface BypassTracker {
+  note(sessionID: string, providerID: string): void
+  has(sessionID: string): boolean
+}
+
+export const createBypassTracker = (): BypassTracker => {
+  const sessions = new Set<string>()
+  return {
+    note(sessionID, providerID) {
+      if (isBypassedProvider(providerID)) sessions.add(sessionID)
+      else sessions.delete(sessionID)
+    },
+    has(sessionID) {
+      return sessions.has(sessionID)
+    },
+  }
+}
 
 const AUTO_CONTINUE_DEDUPE_MS = 15_000
 const AUTO_CONTINUE_STATE_TTL_MS = 2 * 60 * 60_000
@@ -821,6 +956,10 @@ export default Plugin.define({
 
     const registrations: Array<{ dispose(): Promise<void> }> = []
 
+    const bypass =
+      (globals[BYPASS_GUARD] as BypassTracker | undefined) ?? createBypassTracker()
+    globals[BYPASS_GUARD] = bypass
+
     // The hook is registered in EVERY plugin instance (one per location) —
     // session events are only delivered to the matching location. The
     // rewrite itself is idempotent: an already-rewrapped baseURL (this or
@@ -830,6 +969,11 @@ export default Plugin.define({
       registrations.push(
         await ctx.session.hook("model.request", (event) => {
           try {
+            bypass.note(event.sessionID, event.model.providerID)
+            if (isBypassedProvider(event.model.providerID)) {
+              log(`bypass ${event.model.providerID}/${event.model.id} session=${event.sessionID}`)
+              return
+            }
             const base = event.baseURL
             if (base === undefined || base === "") return
             if (!/^https?:\/\//i.test(base)) return
@@ -850,6 +994,11 @@ export default Plugin.define({
     registrations.push(
       await ctx.session.hook("retry", (event) => {
         try {
+          bypass.note(event.sessionID, event.model.providerID)
+          if (isBypassedProvider(event.model.providerID)) {
+            log(`bypass retry ${event.model.providerID} session=${event.sessionID}`)
+            return
+          }
           const decision = decide({
             status: event.error.status,
             transportError: event.error.status === undefined,
@@ -894,7 +1043,7 @@ export default Plugin.define({
           log("event-subscribe opening")
           for await (const event of ctx.event.subscribe({ signal: subscription.signal })) {
             try {
-              scheduleAutoContinue(ctx, state, event as unknown as SessionFailureEvent, subscription.signal, emitSupplier)
+              scheduleAutoContinue(ctx, state, event as unknown as SessionFailureEvent, subscription.signal, emitSupplier, bypass)
             } catch {
               // one bad event must never break the stream
             }
@@ -933,9 +1082,14 @@ const scheduleAutoContinue = (
   event: SessionFailureEvent,
   subscriptionSignal: AbortSignal,
   emitSupplier: EmitSupplier,
+  bypass: BypassTracker,
 ): void => {
   const sessionID = event.data?.sessionID
   if (sessionID === undefined) return
+  if (bypass.has(sessionID)) {
+    log(`auto-continue skip session=${sessionID} opencode-go bypass`)
+    return
+  }
   state.sweep(Date.now())
 
   if (event.type === "session.execution.interrupted") {

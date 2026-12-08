@@ -92,6 +92,7 @@ async fn background_job_suppresses_stall_then_releases_when_job_ends() {
     let stand = spawn_stand(
         &dir,
         StandOptions {
+            mock_env: &[],
             config_extra: "",
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", "stand:903:In Progress")],

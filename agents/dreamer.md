@@ -36,8 +36,10 @@ the prompt — read them all (statement/plan, review, testing, fixes). Everythin
 cwd: per-session — the analyzed session's project directory; task run — the project's master checkout
 (the task env is demolished, the work is in master). Check `git rev-parse --is-inside-work-tree`;
 in a repo collect: `git -C . status`, `git log --oneline -20`, `git diff --stat HEAD~5` (or by date),
-`gh pr list --state all --limit 10`. An unmerged PR from the prompt — its diff via
-`gh pr view <url> --json files` / `gh pr diff <url>`. Not a repo — the final line «не репо», skip,
+`gh pr list --state all --limit 10` (on Forgejo/Gitea — `gt pr list --host <url> --repo <owner>/<repo> --state all`).
+An unmerged PR from the prompt — its diff via `gh pr view <url> --json files` / `gh pr diff <url>`
+(or `gt pr view <N> --host <url> --repo <owner>/<repo>` / `gt pr diff <N>` on Forgejo/Gitea).
+Not a repo — the final line «не репо», skip,
 no conclusions about the project.
 
 ### 3. Project → wiki resolution
@@ -184,7 +186,8 @@ cause: a task for the pattern even if the task formally closed (timeouts do not 
 why they are invisible in the body).
 
 **The analysis** — per signal point, from live sources, not dump memory: the body (`uwuwu_task_get`
-— «Комменты» + chronology), the PR (`gh pr view` / `gh pr diff`), the git state. Formula: what the agent
+— «Комменты» + chronology), the PR (`gh pr view` / `gh pr diff`; on Forgejo/Gitea — `gt pr view` /
+`gt pr diff` for that host), the git state. Formula: what the agent
 did → what was expected (instruction, canon, owner quote) → what came out → the cause (execution miss
 or a defect of the instruction/mechanics). For a task with a UI delta, find decisions nobody made explicitly (custom mechanisms, manual geometry). If there is no ADR or record, flag it to the owner.
 

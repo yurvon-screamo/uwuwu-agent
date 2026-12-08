@@ -148,6 +148,29 @@ pub struct TickOutcome {
     /// Полный отказ (не прочитана ни одна) — Err наверх (tick.failed),
     /// сюда не попадает.
     pub boards_failed: Vec<String>,
+    /// Вопросы агентов (#2007): доставленные в сессию роли.
+    pub questions_delivered: usize,
+    /// Вопросы, отложенные гейтами (CUP/пик/занятая цель/неизвестная
+    /// liveness) — повтор следующим тиком без потерь.
+    pub questions_deferred: usize,
+    /// Вопросы, отложенные правилом порядка: цель ждёт стадийную доставку.
+    pub questions_order_deferred: usize,
+    /// Вопросы с исходом «ответа нет» (TTL, мёртвая цель).
+    pub questions_unanswered: usize,
+    /// Ответы/исходы, доставленные спрашивающему.
+    pub answers_delivered: usize,
+    /// Ответы, отложенные CUP/занятой сессией спрашивающего.
+    pub answers_deferred: usize,
+    /// Ответы, отложенные порядком: строка спрашивающего ждёт стадийную
+    /// доставку входа.
+    pub answers_order_deferred: usize,
+    /// Дрейф статуса при открытом вопросе (сигнал, не вердикт).
+    pub questions_status_moved: usize,
+    /// Входы доставленного вопроса (сложность/приоритет) изменились за
+    /// время ожидания — модель и пик считались по живым.
+    pub questions_inputs_stale: usize,
+    /// Подавленных сталл-пингов: у держателя открыт вопрос (#2007).
+    pub stall_question_pending: usize,
 }
 
 /// Гейт CUP на доставке мягкого пинга (#1313): пинг — запуск хода,
@@ -363,6 +386,42 @@ impl TickUseCase {
         }
     }
 
+    /// Карта держателей стадий (#2007): сессия → слот + «вход ещё не
+    /// доставлен». Правило порядка обеих ног вопросов: сначала стадийная
+    /// доставка (граница дева/раунд-промпт/переход), потом вопрос/ответ.
+    /// Маркеры читаются с привязкой к слоту-владельцу, как `stall_pass`:
+    /// общий раунд-маркер ставится на входе в стадию и чужим переходом не
+    /// гасится — «как есть» он молча съел бы вопрос на чужой строке.
+    pub(crate) fn stage_holders(
+        &self,
+        rows: &[(usize, usize, &BoardPlan, Task)],
+    ) -> HashMap<String, super::questions::StageHolder> {
+        let mut holders: HashMap<String, super::questions::StageHolder> = HashMap::new();
+        for (_, _, bp, task) in rows {
+            let Some(slot) = task.stage_slot() else {
+                continue;
+            };
+            let Some(session) = task.session_of(slot) else {
+                continue;
+            };
+            let transition_pending = self
+                .state
+                .last_seen_status(&bp.board, task.number())
+                .is_some_and(|seen| seen != task.status());
+            let entry_pending = if slot == Slot::Dev {
+                self.state.dev_boundary(&bp.board, task.number()).is_some()
+            } else {
+                (slot == Slot::Test || slot.is_review())
+                    && self.state.round_reentry_pending(&bp.board, task.number())
+            };
+            holders
+                .entry(session.to_string())
+                .or_default()
+                .add(slot, transition_pending || entry_pending);
+        }
+        holders
+    }
+
     pub async fn run(&self, plan: &TickPlan) -> UsecaseResult<TickOutcome> {
         let mut out = TickOutcome::default();
         // CUP-кап глобальный по проектам (канон #1133): активные строки
@@ -428,6 +487,16 @@ impl TickUseCase {
                 }
             }
             let _ = bp;
+        }
+        // Гигиена контура вопросов (#2007): записи закрытых вопросов старше
+        // TTL, счётчики/индекс адресованных — по уходу строки с досок.
+        // Строки читаются до collect_candidates: тот дренирует снапшот.
+        // Неполное зрение — prune не ходит: отказ чтения одной доски (#1503)
+        // выкинул бы её строки из live, и гигиена снесла бы открытые вопросы,
+        // кап и индекс адресованных целой доски. Канон репо: analyst.rs и
+        // dreamer.rs («полное зрение — условие prune»).
+        if let Some(live) = question_live_rows(&boards, &out.boards_failed) {
+            self.state.prune_questions(&live);
         }
         // CUP единый (#1231) с деградацией по исполнителю (#1450):
         // отказ одного исполнителя больше не обнуляет зрение конвейера.
@@ -542,6 +611,13 @@ impl TickUseCase {
         let now = self.clock.utc_minute();
         let now_ms = self.clock.now_ms();
         let rows = collect_candidates(&mut boards, only);
+        // Вопросы агентов (#2007): проход до обхода строк — слот из общего
+        // active_now, правило порядка по карте держателей стадий. Исключение
+        // из «проход ячейки не читает»: снапшот служит только порядку,
+        // резолв адресата вопроса остался в task_ask.
+        let holders = self.stage_holders(&rows);
+        self.question_pass(plan, &holders, &mut active_now, &mut out)
+            .await;
         for (_, _, board, task) in &rows {
             // Пер-проектное зрение (#1263): контекст доски — список её
             // исполнителя; чужие исполнители зрение проекта не гасят.
@@ -607,6 +683,16 @@ impl TickUseCase {
             spawns_allowed = out.spawns_allowed,
             enrich_skipped = out.enrich_skipped,
             probe_failed = out.probe_failed,
+            questions_delivered = out.questions_delivered,
+            questions_deferred = out.questions_deferred,
+            questions_order_deferred = out.questions_order_deferred,
+            questions_unanswered = out.questions_unanswered,
+            answers_delivered = out.answers_delivered,
+            answers_deferred = out.answers_deferred,
+            answers_order_deferred = out.answers_order_deferred,
+            questions_status_moved = out.questions_status_moved,
+            questions_inputs_stale = out.questions_inputs_stale,
+            stall_question_pending = out.stall_question_pending,
             mode = ?plan.mode,
             failed = out.actions_failed,
             "Tick completed"
@@ -1207,6 +1293,9 @@ impl TickUseCase {
                 Ok(StallAct::LimitPaused) => {}
                 // компакция-тишина учтена гейтом (out.compaction_running)
                 Ok(StallAct::CompactionRunning) => {}
+                // ожидание ответа на вопрос роли учтено гейтом
+                // (out.stall_question_pending) — пинг/эскалация не ходят
+                Ok(StallAct::QuestionPending) => {}
                 // обе Err-ветки — путь доставки: классифицированная потеря
                 // маршрутизируется, прочие отказы логируются как раньше (#1288)
                 Err(e) => {
@@ -1408,4 +1497,28 @@ impl TickUseCase {
         tracing::error!(event = "action.failed", number = task.number(), error = %e, "Action failed");
         e
     }
+}
+
+/// Live-набор строк («board:number») для гигиены контура вопросов (#2007).
+/// None — зрение неполное: хоть одна доска не прочитана, и её строки
+/// отсутствуют в снапшоте. prune по неполному набору снёс бы открытые
+/// вопросы, кап и индекс адресованных целой доски (путь деградации #1503;
+/// канон — `analyst.rs` и `dreamer.rs`: «полное зрение — условие prune»).
+pub(crate) fn question_live_rows(
+    boards: &[(&BoardPlan, Vec<Task>)],
+    boards_failed: &[String],
+) -> Option<HashSet<String>> {
+    if !boards_failed.is_empty() {
+        return None;
+    }
+    Some(
+        boards
+            .iter()
+            .flat_map(|(bp, tasks)| {
+                tasks
+                    .iter()
+                    .map(move |t| format!("{}:{}", bp.board, t.number()))
+            })
+            .collect(),
+    )
 }

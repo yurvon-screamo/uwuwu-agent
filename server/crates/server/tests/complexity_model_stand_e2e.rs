@@ -71,6 +71,7 @@ async fn complexity_edit_switches_the_live_session_model() {
     let stand = spawn_stand(
         &dir,
         StandOptions {
+            mock_env: &[],
             config_extra: MODELS,
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", "stand:903:In Progress")],

@@ -30,6 +30,15 @@ pub enum StatusDelivery {
     Unverified { reason: String },
 }
 
+/// Правка записи вопроса под блокировкой store (#2007): замыкание
+/// возвращает отказ перехода — тогда запись не трогается.
+pub type QuestionMutator = Box<
+    dyn FnOnce(
+            &mut crate::tasks::questions::QuestionRecord,
+        ) -> Result<(), uwuwu_domain::TransitionError>
+        + Send,
+>;
+
 /// Доска задач: чтение строк + мутации носителя (поля+fm синхронны —
 /// инвариант «fm ≡ поля» держит реализация).
 #[async_trait]
@@ -817,6 +826,127 @@ pub trait TickStateStore: Send + Sync {
     /// агентом через MCP task_comment (не юзером и не фабрикой).
     fn own_comment(&self, id: &str) -> bool;
     fn mark_own_comment(&self, id: &str, posted_ms: u64);
+    /// Вопросы агентов роли задачи (#2007): записи строки.
+    /// Дефолты — in-memory заглушки тестов без контура вопросов; боевой
+    /// store (JsonStateStore) несёт записи в state.json.
+    fn questions(
+        &self,
+        _board: &str,
+        _number: u64,
+    ) -> Vec<crate::tasks::questions::QuestionRecord> {
+        Vec::new()
+    }
+    /// Записи всех строк, у которых есть незавершённая нога (вход прохода
+    /// тика): открытый вопрос, неопубликованный исход или недоставленная
+    /// обратная нога.
+    fn open_questions(&self) -> Vec<(String, u64, crate::tasks::questions::QuestionRecord)> {
+        Vec::new()
+    }
+    fn append_question(
+        &self,
+        _board: &str,
+        _number: u64,
+        _record: crate::tasks::questions::QuestionRecord,
+    ) {
+    }
+    fn update_question(
+        &self,
+        _board: &str,
+        _number: u64,
+        _record: crate::tasks::questions::QuestionRecord,
+    ) {
+    }
+    /// Правка записи под блокировкой store: чтение-изменение-запись
+    /// одной операцией (#2007). Доставка идёт через await (пробы, промпт),
+    /// и слепая перезапись клона перетёрла бы ответ, пришедший в окне.
+    /// Возвращает итоговую запись; None — записи нет.
+    /// Правка под блокировкой: замыкание возвращает отказ перехода, и
+    /// тогда запись не трогается. Ok(None) — записи нет, Err — переход
+    /// отвергнут (#2007).
+    fn mutate_question(
+        &self,
+        board: &str,
+        number: u64,
+        qid: &str,
+        f: QuestionMutator,
+    ) -> Result<Option<crate::tasks::questions::QuestionRecord>, uwuwu_domain::TransitionError>
+    {
+        let mut records = self.questions(board, number);
+        let Some(record) = records.iter_mut().find(|r| r.qid == qid) else {
+            return Ok(None);
+        };
+        f(record)?;
+        let updated = record.clone();
+        self.update_question(board, number, updated.clone());
+        Ok(Some(updated))
+    }
+    /// Возврат слота капа (неудачный пост): счёт пары уменьшается под
+    /// блокировкой — параллельный вопрос не перетирается (#2007).
+    fn release_question_cap(&self, board: &str, number: u64, role: &str, round: &str) {
+        let used = self
+            .question_cap(board, number, role)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| count)
+            .unwrap_or(0);
+        self.set_question_cap(board, number, role, round, used.saturating_sub(1));
+    }
+    /// Атомарный вход капа пары (строка × роль): проверка и подъём счёта
+    /// одной операцией. Some(остаток после вопроса) — принято, None —
+    /// кап раунда исчерпан (#2007, Low-4).
+    fn take_question_cap(
+        &self,
+        board: &str,
+        number: u64,
+        role: &str,
+        round: &str,
+        cap: u32,
+    ) -> Option<u32> {
+        let used = self
+            .question_cap(board, number, role)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| count)
+            .unwrap_or(0);
+        if used >= cap {
+            return None;
+        }
+        self.set_question_cap(board, number, role, round, used + 1);
+        Some(cap - used - 1)
+    }
+    /// Счётчик капа пары (строка × роль): (статус раунда, вопросов).
+    fn question_cap(&self, _board: &str, _number: u64, _role: &str) -> Option<(String, u32)> {
+        None
+    }
+    fn set_question_cap(
+        &self,
+        _board: &str,
+        _number: u64,
+        _role: &str,
+        _status: &str,
+        _count: u32,
+    ) {
+    }
+    /// Следующий номер вопроса строки (`q-<n>`): счётчик живёт дольше
+    /// записей и снимается только с уходом строки с досок.
+    fn next_qid(&self, _board: &str, _number: u64) -> u64 {
+        1
+    }
+    /// Коммент адресован роли (вопрос/ответ #2007): держателя стадии он
+    /// не будит — читается карточкой.
+    fn addressed_comment(&self, _board: &str, _number: u64, _id: &str) -> bool {
+        false
+    }
+    fn mark_addressed_comment(&self, _board: &str, _number: u64, _id: &str) {}
+    /// У спрашивающего есть незакрытая нога вопроса (по любой строке):
+    /// пинг его строк подавлен, пока не доставлен ответ/исход. Ключ —
+    /// сессия, не строка: сценарий инцидента — вопрос роли ЧУЖОЙ строки,
+    /// и ожидание ответа не должно считаться тишиной его собственной строки.
+    /// Широту ограничивает TTL и потолок вопросов (#2007, US-1, NFT-2).
+    fn asker_awaits(&self, _session: &str) -> bool {
+        false
+    }
+    /// Гигиена контура вопросов: записи закрытых вопросов старше TTL,
+    /// счётчики/индекс — по уходу строки с досок (live = «board:number»).
+    fn prune_questions(&self, _live: &std::collections::HashSet<String>) {}
     /// Мастер-привязка роли проекта (#1634, форма роль x проект общая
     /// с #1607): (session, model_raw provider/id[#variant], checkout).
     fn master_binding(&self, role: &str, project: &str) -> Option<(String, String, String)>;
