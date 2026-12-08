@@ -628,6 +628,16 @@ fn foreign_h1_in_content_is_refused_too() {
 }
 
 #[test]
+fn foreign_h3_in_content_of_h3_section_is_refused() {
+    // origa#2005: h3-секция, срезанная до H2, глотала соседние h3 —
+    // гард обязан сравнивать уровень с пином секции, а не с константой h2
+    let md = "## Р\n### Секция\nстарое\n\n### Сосед\nживой сосед\n";
+    let err = replace_md_section(md, "### Секция", "текст\n### Сосед\n").unwrap_err();
+    assert!(err.contains("### Сосед"), "имя чужого h3: {err}");
+    assert!(err.contains("pin h3"), "пин секции в отказе: {err}");
+}
+
+#[test]
 fn foreign_heading_in_content_refuses_append() {
     let md = "## Проверка\nпрежняя проверка\n";
     let err = replace_md_section(md, "Новая", "текст\n\n## Границы\n").unwrap_err();
