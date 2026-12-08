@@ -219,6 +219,17 @@ async fn capture_proxy(mock_port: u16, capture: PathBuf) -> u16 {
 }
 
 pub async fn spawn_stand(dir: &Path, opts: StandOptions<'_>) -> Stand {
+    spawn_stand_tweaked(dir, opts, &|_| {}).await
+}
+
+/// Стенд с точечной правкой собранного `config.toml`: ключи, которые общая
+/// `RUNTIME_CFG` задаёт фиксированно (например, выключатель механизма
+/// вопросов #2007). Шов — только тестовый: прод-конфиг не тронут.
+pub async fn spawn_stand_tweaked(
+    dir: &Path,
+    opts: StandOptions<'_>,
+    tweak: &dyn Fn(&mut String),
+) -> Stand {
     let server_port = free_port();
     let mock_port = free_port();
     // config_extra — до первой секции: верхнеуровневые ключи (sweep_days,
@@ -228,7 +239,7 @@ pub async fn spawn_stand(dir: &Path, opts: StandOptions<'_>) -> Stand {
     } else {
         mock_port
     };
-    let config = format!(
+    let mut config = format!(
         "mode = \"live\"\npoll_sec = 10\nport = {server_port}\n\n\
          {config_extra}\
          {models}\
@@ -249,6 +260,7 @@ pub async fn spawn_stand(dir: &Path, opts: StandOptions<'_>) -> Stand {
         runtime = super::RUNTIME_CFG,
         dir = dir.display()
     );
+    tweak(&mut config);
     std::fs::create_dir_all(dir.join("checkout")).expect("checkout");
     std::fs::write(dir.join("config.toml"), config).expect("config");
     if let Some(raw) = opts.pre_state {

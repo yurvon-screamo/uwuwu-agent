@@ -2,24 +2,29 @@
 //! (hub driver=memory, executor = mock_opencode) доставляет вопрос роли
 //! задачи и возвращает ответ спрашивающему — без владельца.
 //!
-//! Сценарий:
-//!   1. строка 903 в Testing; мок-тестер держит раунд (`MOCK_VERDICTS=test:hold`)
-//!      — статус не двигается, сессия жива и idle;
-//!   2. внешняя сессия-спрашивающий создана на моке (union-скан её видит);
-//!   3. `task_ask` от неё к роли `tester`: вопрос публикуется комментом,
-//!      квитанция называет живого адресата;
-//!   4. проход тика доставляет вопрос в сессию тестера, мок отвечает
-//!      `task_answer`; обратная нога возвращает ответ спрашивающему;
-//!   5. держатель стадии на Q&A-комменты не будится (адресованные комменты
-//!      выведены из хвоста будильника).
+//! Сценарии (по стенду на тест):
+//!   1. `question_loop_delivers_without_the_owner`: строка 903 в Testing,
+//!      мок-тестер держит раунд (`MOCK_VERDICTS=test:hold`); внешняя сессия
+//!      спрашивает роль `tester`, проход тика доставляет вопрос, мок отвечает
+//!      `task_answer`, ответ возвращается спрашивающему; держатель стадии на
+//!      Q&A-комменты не будится (адресованные выведены из хвоста будильника).
+//!   2. `closed_row_question_loop_delivers_without_the_owner` (UC-2, слово
+//!      владельца 07.12.2026 «Вариант А»): строка 904 в Done, сессия автора
+//!      жива — вопрос роли `author` принимается и доставляется, ответ
+//!      возвращается; спавна на терминальной строке нет, статус не едет.
+//!   3. `disabled_mechanism_refuses_ask_and_closes_by_fresh_read`: выключатель
+//!      `[pipeline] questions_enabled = false` — `task_ask` отказывает,
+//!      `task_answer by="fresh-read"` закрывает вопрос, проход тика молчит.
 //!
 //! Запуск: UWUWU_E2E=1 cargo test -p uwuwu-server --test question_stand_e2e
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions, BEARER};
+use common::stand::{
+    e2e_enabled, log_tail, mcp_call, spawn_stand, spawn_stand_tweaked, Stand, StandOptions, BEARER,
+};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const EV_SPAWN: &str = "spawn.done";
@@ -28,9 +33,44 @@ const EV_ANSWER: &str = "question.answer_delivered";
 const EV_WAKE: &str = "wakeup.delivered";
 /// Живая строка в Testing: роль tester держит стадию.
 const ROW: u64 = 903;
-/// Закрытая строка в Done: окно жизни сессии роли (UC-2, слово владельца
-/// 07.12.2026 «Вариант А»). Сессия автора кладётся клеймом, спавна нет.
+/// Закрытая строка в Done: окно жизни сессии роли (UC-2).
 const ROW_CLOSED: u64 = 904;
+
+/// Открытый вопрос «нет сессии» для стенда с выключенным механизмом:
+/// закрыть его может только спрашивающий свежим прочтением.
+const DISABLED_STATE: &str = r#"{
+  "questions": {
+    "stand:903": [{
+      "qid": "q-1",
+      "role": "author",
+      "comment_id": "c_pre_state",
+      "asked_ms": 4102444800000,
+      "round_status": "Testing",
+      "asker_session": "ses_preall_asker",
+      "asker_executor": "mock",
+      "complexity": "regular",
+      "priority": "medium",
+      "state": {"state": "unanswered", "reason": {"reason": "no_session"}, "at": 4102444800000},
+      "answer_notified": true
+    }]
+  },
+  "question_seq": {"stand:903": 1}
+}"#;
+
+/// Каталог стенда теста: у параллельных тестов он свой (общий стирал бы
+/// логи соседа).
+fn unique_dir(name: &str) -> PathBuf {
+    let dir =
+        std::env::temp_dir().join(format!("question-stand-e2e-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+/// Остановить стенд и убрать каталог: иначе /tmp копит логи прогонов.
+fn cleanup(stand: Stand, dir: &Path) {
+    drop(stand);
+    let _ = std::fs::remove_dir_all(dir);
+}
 
 /// Последнее событие JSON-лога сервера с данным event.
 fn last_event(log: &Path, event: &str) -> Option<Value> {
@@ -44,8 +84,7 @@ fn last_event(log: &Path, event: &str) -> Option<Value> {
         })
 }
 
-/// Последнее событие с данным event и номером строки: две строки стенда
-/// задают по вопросу, «последнее событие имени» их не различает.
+/// Последнее событие с данным event и номером строки.
 fn last_event_for(log: &Path, event: &str, number: u64) -> Option<Value> {
     std::fs::read_to_string(log)
         .ok()?
@@ -57,12 +96,12 @@ fn last_event_for(log: &Path, event: &str, number: u64) -> Option<Value> {
         })
 }
 
-fn has_wakeup_for_row(log: &Path, row: u64) -> bool {
-    std::fs::read_to_string(log)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .any(|v| v["fields"]["event"] == EV_WAKE && v["fields"]["number"] == row)
+fn has_event_for(log: &Path, event: &str, number: u64) -> bool {
+    last_event_for(log, event, number).is_some()
+}
+
+fn has_event(log: &Path, event: &str) -> bool {
+    last_event(log, event).is_some()
 }
 
 /// Внешняя сессия на моке, видимая union-скану: создаётся и получает
@@ -93,6 +132,17 @@ async fn create_session(http: &reqwest::Client, mock_port: u16, dir: &Path, titl
     id
 }
 
+/// Env мок-сессии стенда с живой петлёй. Тесты файла задают те же значения;
+/// сид и порты у каждого стенда свои через `server_env`/`spawn_stand`.
+fn live_mock_env() {
+    // Мок работает агентом (иначе plain-режим ход не разыгрывает).
+    std::env::set_var("MOCK_MODE", "agent");
+    // Мок ходит в сервер стенда: ответ роли публикуется через task_answer.
+    std::env::set_var("MOCK_MCP_URL", "http://127.0.0.1:{port}");
+    std::env::set_var("MOCK_MCP_TOKEN", BEARER);
+    std::env::set_var("MOCK_MCP_PROJECT", "stand");
+}
+
 #[tokio::test]
 async fn question_loop_delivers_without_the_owner() {
     if !e2e_enabled() {
@@ -101,20 +151,14 @@ async fn question_loop_delivers_without_the_owner() {
     }
     // Тестер держит раунд: строка остаётся в Testing с живой idle-сессией.
     std::env::set_var("MOCK_VERDICTS", "test:hold");
-    // Мок работает агентом (иначе plain-режим ход не разыгрывает).
-    std::env::set_var("MOCK_MODE", "agent");
-    // Мок ходит в сервер стенда: ответ роли публикуется через task_answer.
-    std::env::set_var("MOCK_MCP_URL", "http://127.0.0.1:{port}");
-    std::env::set_var("MOCK_MCP_TOKEN", BEARER);
-    std::env::set_var("MOCK_MCP_PROJECT", "stand");
-    let dir = std::env::temp_dir().join(format!("question-stand-e2e-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    live_mock_env();
+    let dir = unique_dir("live");
     let stand = spawn_stand(
         &dir,
         StandOptions {
             config_extra: "",
             pre_state: None,
-            server_env: &[("UWUWU_MOCK_SEED", "stand:903:Testing;stand:904:Done")],
+            server_env: &[("UWUWU_MOCK_SEED", "stand:903:Testing")],
             capture_sessions: false,
         },
     )
@@ -125,11 +169,9 @@ async fn question_loop_delivers_without_the_owner() {
     // 1. Тестер строки 903 поднят.
     let deadline = Instant::now() + Duration::from_secs(60);
     let tester = loop {
-        if let Some(event) = last_event(&server_log, EV_SPAWN) {
-            if event["fields"]["number"] == ROW {
-                if let Some(id) = event["fields"]["session"].as_str() {
-                    break id.to_string();
-                }
+        if let Some(event) = last_event_for(&server_log, EV_SPAWN, ROW) {
+            if let Some(id) = event["fields"]["session"].as_str() {
+                break id.to_string();
             }
         }
         assert!(
@@ -168,8 +210,8 @@ async fn question_loop_delivers_without_the_owner() {
     // 4. Вопрос доставлен роли, ответ вернулся спрашивающему.
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
-        let delivered = last_event(&server_log, EV_QUESTION).is_some();
-        let answered = last_event(&server_log, EV_ANSWER).is_some();
+        let delivered = last_event_for(&server_log, EV_QUESTION, ROW).is_some();
+        let answered = last_event_for(&server_log, EV_ANSWER, ROW).is_some();
         if delivered && answered {
             break;
         }
@@ -180,10 +222,11 @@ async fn question_loop_delivers_without_the_owner() {
         );
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    let delivered = last_event(&server_log, EV_QUESTION).expect("event доставки вопроса");
+    let delivered = last_event_for(&server_log, EV_QUESTION, ROW).expect("event доставки вопроса");
     assert_eq!(delivered["fields"]["qid"], "q-1");
     assert_eq!(delivered["fields"]["session"], tester.as_str());
-    let answered = last_event(&server_log, EV_ANSWER).expect("event возврата ответа");
+    assert_eq!(delivered["fields"]["target_was_holder"], true);
+    let answered = last_event_for(&server_log, EV_ANSWER, ROW).expect("event возврата ответа");
     assert_eq!(answered["fields"]["qid"], "q-1");
     assert_eq!(answered["fields"]["session"], asker.as_str());
 
@@ -203,16 +246,42 @@ async fn question_loop_delivers_without_the_owner() {
         "ответ цитирует вопрос"
     );
 
-    // 6. Держатель стадии на Q&A-комменты не будился.
+    // 6. Держатель стадии на Q&A-комменты не будился. Строка держит
+    // стадию — журнал wakeup у неё существует и может сработать.
     assert!(
-        !has_wakeup_for_row(&server_log, ROW),
+        !has_event_for(&server_log, EV_WAKE, ROW),
         "адресованные комменты разбудили держателя\n{}",
         log_tail(&server_log)
     );
+    cleanup(stand, &dir);
+}
 
-    // 7. Закрытая строка (UC-2, слово владельца 07.12.2026 «Вариант А»):
-    // Done не отменяет вопрос, пока жива сессия роли. Спавна на терминальной
-    // строке нет — сессию автора кладём клеймом в дев-ячейку.
+#[tokio::test]
+async fn closed_row_question_loop_delivers_without_the_owner() {
+    if !e2e_enabled() {
+        println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
+        return;
+    }
+    live_mock_env();
+    // Терминальная строка: спавна не будет. Зависимость фикстуры —
+    // `task_claim` пишет ячейку без проверки статуса (`tasks/write.rs`);
+    // гард «клейм только для In Progress» потребует другого способа
+    // положить сессию роли в закрытую строку.
+    let dir = unique_dir("closed");
+    let stand = spawn_stand(
+        &dir,
+        StandOptions {
+            config_extra: "",
+            pre_state: None,
+            server_env: &[("UWUWU_MOCK_SEED", "stand:904:Done")],
+            capture_sessions: false,
+        },
+    )
+    .await;
+    let http = reqwest::Client::new();
+    let server_log = stand.dir.join("server.log");
+
+    // 1. Сессия роли `author` на закрытой строке — клеймом в дев-ячейку.
     let author = create_session(&http, stand.mock_port, &stand.dir, "closed-row author").await;
     let claim = mcp_call(
         &http,
@@ -226,6 +295,9 @@ async fn question_loop_delivers_without_the_owner() {
         claim.contains(&format!("dev slot claimed by {author}")),
         "клейм автора на закрытой строке: {claim}"
     );
+    let asker = create_session(&http, stand.mock_port, &stand.dir, "asker").await;
+
+    // 2. Вопрос роли принят: Done не отменяет окно жизни сессии (UC-2).
     let receipt = mcp_call(
         &http,
         stand.port,
@@ -247,7 +319,7 @@ async fn question_loop_delivers_without_the_owner() {
     assert!(receipt.contains("q-1"), "{receipt}");
     assert!(receipt.contains("rounds left 2"), "{receipt}");
 
-    // 8. Петля на закрытой строке замкнута: доставка и возврат ответа.
+    // 3. Петля замкнута: доставка и возврат ответа.
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         let delivered = last_event_for(&server_log, EV_QUESTION, ROW_CLOSED).is_some();
@@ -274,7 +346,7 @@ async fn question_loop_delivers_without_the_owner() {
     assert_eq!(answered["fields"]["session"], asker.as_str());
     assert_eq!(answered["fields"]["closed"], true);
 
-    // 9. Карточка закрытой строки несёт тот же носитель и цитату.
+    // 4. Карточка несёт тот же носитель, ответ цитирует вопрос.
     let card = mcp_call(
         &http,
         stand.port,
@@ -289,10 +361,121 @@ async fn question_loop_delivers_without_the_owner() {
         "ответ цитирует вопрос"
     );
 
-    // 10. На закрытой строке держателей нет — будить некого.
+    // 5. Проверки, которые умеют падать: на терминальной строке спавна нет,
+    // статус после петли не уехал — Done. (`wakeup.delivered` здесь не
+    // пишется по устройству будильника: у строки без слота стадии журнала
+    // нет, ноль события был бы ассертом ни о чём.)
     assert!(
-        !has_wakeup_for_row(&server_log, ROW_CLOSED),
-        "Q&A на закрытой строке разбудил держателя\n{}",
+        !has_event_for(&server_log, EV_SPAWN, ROW_CLOSED),
+        "закрытая строка спавнила сессию\n{}",
         log_tail(&server_log)
     );
+    let header = card.lines().next().unwrap_or_default();
+    assert!(
+        header.contains("— Done"),
+        "статус закрытой строки после петли: {header}"
+    );
+    cleanup(stand, &dir);
+}
+
+#[tokio::test]
+async fn disabled_mechanism_refuses_ask_and_closes_by_fresh_read() {
+    if !e2e_enabled() {
+        println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
+        return;
+    }
+    let dir = unique_dir("disabled");
+    let stand = spawn_stand_tweaked(
+        &dir,
+        StandOptions {
+            config_extra: "",
+            pre_state: Some(DISABLED_STATE),
+            server_env: &[("UWUWU_MOCK_SEED", "stand:903:Testing")],
+            capture_sessions: false,
+        },
+        &|config| {
+            // Выключатель задан общей RUNTIME_CFG — стенд подменяет строку.
+            assert!(
+                config.contains("questions_enabled = true"),
+                "стенд: ключ выключателя в конфиге есть"
+            );
+            *config = config.replace("questions_enabled = true", "questions_enabled = false");
+        },
+    )
+    .await;
+    let http = reqwest::Client::new();
+    let server_log = stand.dir.join("server.log");
+
+    // 1. Механизм выключен: `task_ask` отказывает текстом с ключом.
+    let refused = mcp_call(
+        &http,
+        stand.port,
+        BEARER,
+        "task_ask",
+        json!({
+            "number": ROW,
+            "project": "stand",
+            "role": "tester",
+            "text": "выключено?",
+            "session": "ses_preall_asker",
+        }),
+    )
+    .await;
+    assert!(
+        refused.contains("questions between agents are disabled"),
+        "отказ task_ask при выключенном механизме: {refused}"
+    );
+    assert!(refused.contains("questions_enabled = false"), "{refused}");
+
+    // 2. `task_answer` работает: заданный вопрос закрывается свежим
+    // прочтением, возвратного пробуждения нет.
+    let closed = mcp_call(
+        &http,
+        stand.port,
+        BEARER,
+        "task_answer",
+        json!({
+            "number": ROW,
+            "project": "stand",
+            "qid": "q-1",
+            "text": "прочитал сам: ответ в отчёте, раздел Доставка",
+            "session": "ses_preall_asker",
+            "by": "fresh-read",
+        }),
+    )
+    .await;
+    assert!(
+        closed.contains("fresh read"),
+        "квитанция свежего чтения: {closed}"
+    );
+    assert!(closed.contains("no wakeup"), "{closed}");
+
+    // 3. Карточка: вопрос пришёл из предсостояния, ответ опубликован;
+    // нового вопроса при выключенном механизме не появилось.
+    let card = mcp_call(
+        &http,
+        stand.port,
+        BEARER,
+        "task_get",
+        json!({ "number": ROW, "project": "stand" }),
+    )
+    .await;
+    assert!(card.contains("Answer to q-1"), "ответ в карточке: {card}");
+    assert!(
+        !card.contains("(спрашивающий:"),
+        "новый вопрос не публикуется при выключенном механизме"
+    );
+
+    // 4. Проход молчит: ни доставки вопроса, ни обратной ноги.
+    assert!(
+        !has_event(&server_log, EV_QUESTION),
+        "выключенный механизм не доставляет вопросы\n{}",
+        log_tail(&server_log)
+    );
+    assert!(
+        !has_event(&server_log, EV_ANSWER),
+        "выключенный механизм не шлёт обратную ногу\n{}",
+        log_tail(&server_log)
+    );
+    cleanup(stand, &dir);
 }
