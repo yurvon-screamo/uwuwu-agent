@@ -69,11 +69,11 @@ pub use pipeline::{
     ANALYST_WAVE_MARKER, QUESTION_PROMPT_MARKER, STAGE_PROMPTS,
 };
 pub use ports::{
-    AgentSessionGateway, AssistantReply, Clock, CommentRef, CronRow, CronRunTrack, CronStateStore,
-    DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueDigest, IssueFieldStore,
-    IssueIndexSource, IssueView, Liveness, PostCheck, PrGateway, PrProbe, PrState, QuestionMutator,
-    QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery, TaskBoardRepo,
-    TickStateStore, WikiRepo,
+    AgentSessionGateway, AppendOutcome, AssistantReply, Clock, CommentRef, CronRow, CronRunTrack,
+    CronStateStore, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueDigest,
+    IssueFieldStore, IssueIndexSource, IssueView, Liveness, PostCheck, PrGateway, PrProbe, PrState,
+    QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery,
+    TaskBoardRepo, TickStateStore, WikiRepo,
 };
 pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};

@@ -15,7 +15,7 @@
 #     спавн держится вторым источником (spawn.held_live_session), после
 #     удаления сироты спавн происходит;
 #   фаза 5 (self-эхо #1204 в прод-геометрии #1237): медленный мок
-#     (акт 11с при тике 10с) — собственный хвост срезается живьём,
+#     (акт 16с при тике 10с — запас #2155) — собственный хвост срезается живьём,
 #     единственная доставка — чужой вердикт продолжающейся сессии.
 #   фаза 6 (слепой hold #1263): исполнитель недоступен — спавн держится
 #     (spawn.held_blind_scan, спавнов 0), после возврата исполнителя
@@ -86,6 +86,9 @@ mkdir -p "$RUN_DIR"
 LOG_MOCK="$RUN_DIR/mock.log"
 LOG_SRV_OBS="$RUN_DIR/server-observe.log"
 LOG_SRV_LIVE="$RUN_DIR/server-live.log"
+# Фаза 4 перезапускает сервер с другим state; свой лог, чтобы > не стёр
+# фазу 2 в сохранённом при fail() рандире (#2155)
+LOG_SRV_P4="$RUN_DIR/server-live-phase4.log"
 LOG_SRV_ECHO="$RUN_DIR/server-echo.log"
 STATE="$RUN_DIR/state.json"
 # конфиг под рандир: executor url → порт фазового мока, state.json — рядом
@@ -450,17 +453,17 @@ sed "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|; s|http://127.0.0.1:80
 UWUWU_SERVER_CONFIG=$CONFIG_P4 PORT=$PORT_SRV UWUWU_SERVER_MODE=live \
   UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:In Progress" RUST_LOG=info \
-  "$BIN_SRV" >"$LOG_SRV_LIVE" 2>&1 &
+  "$BIN_SRV" >"$LOG_SRV_P4" 2>&1 &
 SRV_PID=$!
 sleep 25   # 2+ тика: спавн держится гардом
-SPAWNS=$(grep -oE '"event":"spawn.done","number":'$SEED_N "$LOG_SRV_LIVE" | wc -l || true)
+SPAWNS=$(grep -oE '"event":"spawn.done","number":'$SEED_N "$LOG_SRV_P4" | wc -l || true)
 [ "$SPAWNS" -eq 0 ] || fail "спавн случился поверх живой сессии env (гард молчит): $SPAWNS"
-grep -q '"event":"spawn.held_live_session"' "$LOG_SRV_LIVE" || fail "нет spawn.held_live_session (гард не сработал)"
+grep -q '"event":"spawn.held_live_session"' "$LOG_SRV_P4" || fail "нет spawn.held_live_session (гард не сработал)"
 say "гард держит: сирота в env, спавнов 0"
 # релиз: удаляем сироту — спавн происходит
 curl -s --max-time 5 -X DELETE "http://127.0.0.1:$PORT_MOCK/api/session/$ORPHAN_ID" >/dev/null
 sleep 25   # тик после релиза
-grep -q '"event":"spawn.done","number":'$SEED_N "$LOG_SRV_LIVE" || fail "спавна нет после удаления сироты (гард перегораживает)"
+grep -q '"event":"spawn.done","number":'$SEED_N "$LOG_SRV_P4" || fail "спавна нет после удаления сироты (гард перегораживает)"
 kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
@@ -469,7 +472,7 @@ say "фаза 4 ок: гард держит спавн при живой сес�
 
 say "фаза 5: self-эхо в прод-геометрии — свой хвост срезается, чужой вердикт будит держащую сессию (#1204, #1237)"
 # Гасим СВОИ остатки (pid-scoped: параллельные стенды соседних сессий
-# не трогаем) и поднимаем медленный мок (акт 11с при тике 10с) — тайминг
+# не трогаем) и поднимаем медленный мок (акт 16с при тике 10с) — тайминг
 # own-теста: свежий сеанс на первом wake-тике видит хвост из коммента
 # предшественника (создан раньше его активности) — срезается тихо.
 # Прод-геометрия (#1237): дев-сессия переезжает из Design в In Progress
@@ -479,8 +482,12 @@ wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
 sleep 1
 rm -f "$STATE"
+# #2155: акт мока на 11 с при тике 10 с давал запас около секунды —
+# опоздавший тик терял срез, два опоздания роняли пре-регистр. Тик 5 с
+# недоступен: validate_runtime держит poll_sec >= 10; тот же запас 6 с
+# достигается сдвигом акта на 16 с. Ассерт и пре-регистр не трогаем.
 MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=11000 \
+  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=16000 \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 sleep 1

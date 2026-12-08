@@ -23,6 +23,9 @@
 #      Структурный пин 4c: арифметики в извлечённом порт-блоке нет —
 #      по контракту порт — оверрайд или подбор, никаких вычислений;
 #      любая деривация красит по построению.
+#   5. Запас тика фазы 5 (#2155): MOCK_STEP_MS блока фазы 5 минус poll_sec
+#      из ops/config.memory.toml не меньше 5 с. Якорь — границы блока
+#      (say «фаза 5:» … «фаза 5 ок»), не проза комментария.
 #
 # Запуск: bash server/ops/stand/tests/stand_tests.sh   (cargo build мока сам)
 # Выход: 0 — все пробы зелёные; 1 — есть провалы (список в stdout).
@@ -255,5 +258,16 @@ for f in "$STAND_DIR"/*.sh; do
     ok "$(basename "$f"): локальной копии среза нет (stand_config.sh)"
   fi
 done
+
+# ---- 5. пин запаса тика фазы 5 (#2155) ------------------------------------
+# Воспроизведение живёт в scratch, поэтому машинный пин читает оба числа
+# из носителей: MOCK_STEP_MS фазы 5 и poll_sec общего конфига стенда.
+step="$(awk '/^say "фаза 5:/,/^say "фаза 5 ок/{if (match($0,/MOCK_STEP_MS=[0-9]+/)) {print substr($0,RSTART+13,RLENGTH-13); exit}}' "$STAND_DIR/e2e.sh")"
+poll="$(awk '$1=="poll_sec" && $2=="="{print $3; exit}' "$SERVER_DIR/ops/config.memory.toml")"
+if [[ "$step" =~ ^[0-9]+$ && "$poll" =~ ^[0-9]+$ ]] && [ $((step - poll * 1000)) -ge 5000 ]; then
+  ok "e2e.sh фаза 5: запас тика ${step} мс - ${poll} с >= 5 с"
+else
+  bad "e2e.sh фаза 5: запас тика менее 5 с (step=[$step], poll=[$poll])"
+fi
 
 finish
