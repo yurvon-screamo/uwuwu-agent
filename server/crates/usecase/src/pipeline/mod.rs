@@ -25,6 +25,7 @@ pub mod executor;
 pub mod incident;
 #[cfg(test)]
 mod prompt_carrier_tests;
+mod questions;
 #[cfg(test)]
 mod spawn_carrier_tests;
 mod stage_transition;
@@ -42,4 +43,5 @@ pub use actions::STAGE_PROMPTS;
 pub use analyst::{AnalystBoard, AnalystUseCase, ANALYST_WAVE_MARKER};
 pub use analyst_review::{AnalystReviewUseCase, ANALYST_REVIEW_WAVE_MARKER};
 pub use dreamer::DreamerUseCase;
+pub use questions::QUESTION_PROMPT_MARKER;
 pub use tick::{BoardPlan, Mode, TickOutcome, TickPlan, TickUseCase};

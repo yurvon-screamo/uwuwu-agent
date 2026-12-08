@@ -36,6 +36,7 @@ mod pass_compact;
 mod pass_dreamer;
 mod pass_reviewer;
 mod peak;
+mod questions;
 mod reentry;
 mod role_harness;
 mod rounds;

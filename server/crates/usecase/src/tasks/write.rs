@@ -288,6 +288,107 @@ impl TaskWriteUseCase {
 }
 
 impl TaskWriteUseCase {
+    /// Коммент с квитанцией id: тот же write-путь, что `comment`, но
+    /// идентификатор возвращается — адресованным комментам (#2007)
+    /// нужен якорь записи вопроса/ответа. Пустой id носителя — fail-open
+    /// как у `comment` (маркировка невозможна, пост принят).
+    pub async fn comment_verified(
+        &self,
+        number: u64,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> UsecaseResult<String> {
+        let (id, stale) = self
+            .comment_verified_stateful(number, text, reply_to)
+            .await?;
+        if stale {
+            return Err(stale_comment_error(number));
+        }
+        Ok(id)
+    }
+
+    /// Как `comment_verified`, но исход `Stale` не отказ: id поста известен,
+    /// и вызывающий (вопросы #2007) обязан его сохранить — иначе коммент
+    /// лежит в карточке неадресованным и будит держателя, а запись теряется.
+    /// Возвращает (id, stale): stale = носитель пост не подтвердил.
+    pub async fn comment_verified_stateful(
+        &self,
+        number: u64,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> UsecaseResult<(String, bool)> {
+        if text.trim().is_empty() {
+            return Err(UsecaseError::Board("the comment is empty".into()));
+        }
+        // #2114: комментарий — штатный носитель вложений (скрины отчётов
+        // через blob_put). Гард стоит в общей точке comment-путей: comment,
+        // comment_verified и comment_verified_stateful (#2007) — до поста.
+        crate::attachment_guard::guard(text)?;
+        let body = match reply_to {
+            Some(anchor) => format!("> {anchor}\n\n{text}"),
+            None => text.to_string(),
+        };
+        let id = self.board.post_comment(number, &body).await?;
+        // Пустой id — нестандартный ответ носителя: маркировка и
+        // контрольное чтение невозможны, fail-open (возможна разовая
+        // эхо-будка) — поведение маркировки сохранено (#1204).
+        if id.is_empty() {
+            tracing::warn!(
+                event = "write.delivery_unverified",
+                kind = "comment",
+                number,
+                "node_id пуст — верификация доставки невозможна (fail-open)"
+            );
+            return Ok((id, false));
+        }
+        // Контрольное чтение ленты: коммент присутствует = факт доставки.
+        let repo = self.board.clone();
+        let needle = id.clone();
+        match verify_carrier(
+            self.clock.as_ref(),
+            move || {
+                let repo = repo.clone();
+                async move { repo.latest_comments(number).await }
+            },
+            move |cs: &Vec<CommentRef>| cs.iter().any(|c| c.id == needle),
+        )
+        .await
+        {
+            Delivery::Verified(_) => {
+                self.state.mark_own_comment(&id, self.clock.now_ms());
+                Ok((id, false))
+            }
+            Delivery::Stale => {
+                tracing::error!(
+                    event = "write.delivery_mismatch",
+                    kind = "comment",
+                    number,
+                    "Пост коммента не подтвердился чтением ленты носителя"
+                );
+                Ok((id, true))
+            }
+            Delivery::Blind => {
+                tracing::warn!(
+                    event = "write.delivery_unverified",
+                    kind = "comment",
+                    number,
+                    "Чтение ленты носителя не удалось — мутация принята, маркировка сохранена"
+                );
+                self.state.mark_own_comment(&id, self.clock.now_ms());
+                Ok((id, false))
+            }
+        }
+    }
+}
+
+fn stale_comment_error(number: u64) -> UsecaseError {
+    UsecaseError::Board(format!(
+        "comment #{number}: the post was not confirmed by reading the carrier feed — \
+         do not retry blindly (duplicate risk), verify via task_get"
+    ))
+}
+
+impl TaskWriteUseCase {
     fn dup_check(&self, rows: &[Task], title: &str) -> UsecaseResult<()> {
         if rows.iter().any(|t| t.title() == title) {
             return Err(UsecaseError::Board(format!(
@@ -354,6 +455,9 @@ impl TaskWriter for TaskWriteUseCase {
         if spec.title.trim().is_empty() {
             return Err(UsecaseError::Board("title is empty".into()));
         }
+        // #2114: заявленное вложение без URL — отказ до чтения доски и
+        // create_issue (строки нет, рецепт в тексте отказа).
+        crate::attachment_guard::guard(&spec.body_md)?;
         let board = self.board_of(project);
         if board.is_empty() {
             return Err(UsecaseError::Board(format!(
@@ -642,66 +746,9 @@ impl TaskWriter for TaskWriteUseCase {
     }
 
     async fn comment(&self, number: u64, text: &str, reply_to: Option<&str>) -> UsecaseResult<()> {
-        if text.trim().is_empty() {
-            return Err(UsecaseError::Board("the comment is empty".into()));
-        }
-        let body = match reply_to {
-            Some(anchor) => format!("> {anchor}\n\n{text}"),
-            None => text.to_string(),
-        };
-        let id = self.board.post_comment(number, &body).await?;
-        // Пустой id — нестандартный ответ носителя: маркировка и
-        // контрольное чтение невозможны, fail-open (возможна разовая
-        // эхо-будка) — поведение маркировки сохранено (#1204).
-        if id.is_empty() {
-            tracing::warn!(
-                event = "write.delivery_unverified",
-                kind = "comment",
-                number,
-                "node_id пуст — верификация доставки невозможна (fail-open)"
-            );
-            return Ok(());
-        }
-        // Контрольное чтение ленты: коммент присутствует = факт доставки.
-        let repo = self.board.clone();
-        let needle = id.clone();
-        match verify_carrier(
-            self.clock.as_ref(),
-            move || {
-                let repo = repo.clone();
-                async move { repo.latest_comments(number).await }
-            },
-            move |cs: &Vec<CommentRef>| cs.iter().any(|c| c.id == needle),
-        )
-        .await
-        {
-            Delivery::Verified(_) => {
-                self.state.mark_own_comment(&id, self.clock.now_ms());
-                Ok(())
-            }
-            Delivery::Stale => {
-                tracing::error!(
-                    event = "write.delivery_mismatch",
-                    kind = "comment",
-                    number,
-                    "Пост коммента не подтвердился чтением ленты носителя"
-                );
-                Err(UsecaseError::Board(format!(
-                    "comment #{number}: the post was not confirmed by reading the carrier feed — \
-                     do not retry blindly (duplicate risk), verify via task_get"
-                )))
-            }
-            Delivery::Blind => {
-                tracing::warn!(
-                    event = "write.delivery_unverified",
-                    kind = "comment",
-                    number,
-                    "Чтение ленты носителя не удалось — мутация принята, маркировка сохранена"
-                );
-                self.state.mark_own_comment(&id, self.clock.now_ms());
-                Ok(())
-            }
-        }
+        self.comment_verified(number, text, reply_to)
+            .await
+            .map(|_| ())
     }
 
     async fn close(&self, number: u64, not_planned: bool) -> UsecaseResult<()> {
@@ -786,6 +833,10 @@ impl TaskWriter for TaskWriteUseCase {
                 current.body.len()
             )));
         }
+        // #2114: тот же гард на второй точке записи (и на секционной —
+        // set_body_section собирает тело и зовёт set_body). Пустое тело
+        // заявления вложения не несёт — явная очистка проходит.
+        crate::attachment_guard::guard(&clean)?;
         self.board.replace_body(number, &clean).await?;
         // контрольное чтение носителя: квитанция = факт доставки (#1331)
         let repo = self.board.clone();
@@ -3705,5 +3756,118 @@ mod tests {
                 "не трогаем без сигнатуры ленты"
             );
         }
+    }
+
+    // ==== #2114: заявленное вложение без URL — громкий отказ до записи ====
+
+    /// Красный тест #2114 (сценарий 1): create с телом «скриншот приложен
+    /// (image-….png)» без http(s)-URL сегодня пишется молча — после фикса
+    /// отказ до create_issue, строки нет, рецепт назван.
+    #[tokio::test]
+    async fn create_refuses_claimed_attachment_without_url() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Постановка\n\nСкриншот: приложен к задаче (`image-27fb40c0.png`)\n";
+        let err = u
+            .create("uwuwu", spec(body))
+            .await
+            .expect_err("заявленное вложение без URL — отказ до записи");
+        let text = err.to_string();
+        assert!(text.contains("blob_put"), "рецепт в отказе: {text}");
+        assert!(text.contains("GET"), "GET-сверка в отказе: {text}");
+        assert!(
+            board.cells.lock().expect("fake board").is_empty(),
+            "строки нет — create_issue не вызывался"
+        );
+    }
+
+    /// Красный тест #2114 (сценарий 1, task_body): task_body с тем же телом
+    /// отказывает до replace_body — носитель остаётся целым.
+    #[tokio::test]
+    async fn set_body_refuses_claimed_attachment_without_url() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let clean = "## Постановка\n\nчистое тело\n";
+        u.set_body("uwuwu", 1, Some(clean)).await.unwrap();
+        let bad = "## Постановка\n\nСкриншот: приложен к задаче (`image-b118a965.png`)\n";
+        let err = u
+            .set_body("uwuwu", 1, Some(bad))
+            .await
+            .expect_err("заявленное вложение без URL — отказ до записи");
+        assert!(
+            err.to_string().contains("blob_put"),
+            "рецепт в отказе: {err}"
+        );
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, clean, "носитель цел");
+    }
+
+    /// Контроль от ложных отказов: URL из blob_put в теле — запись идёт.
+    #[tokio::test]
+    async fn claimed_attachment_with_url_is_written() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Постановка\n\nСкриншот приложен: image-27fb40c0.png\n\
+                    https://blobs.example.test/blobs/uwuwu/1/a1b2c3d4-image.png\n";
+        u.create("uwuwu", spec(body))
+            .await
+            .expect("тело с URL проходит create");
+        u.set_body("uwuwu", 1, Some(body))
+            .await
+            .expect("тело с URL проходит task_body");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert!(stored.contains("https://"), "URL доехал: {stored}");
+    }
+
+    /// Контроль от ложных отказов: `.png` обсуждается как файл в
+    /// репозитории, без заявления вложения — запись идёт.
+    #[tokio::test]
+    async fn image_filename_without_claim_is_written() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Постановка\n\nОбсуждаем файл assets/screen-final.png в репозитории.\n";
+        u.create("uwuwu", spec(body))
+            .await
+            .expect("имя файла без заявления — не отказ");
+        u.set_body("uwuwu", 1, Some(body))
+            .await
+            .expect("имя файла без заявления — не отказ task_body");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert!(
+            stored.contains("assets/screen-final.png"),
+            "тело цело: {stored}"
+        );
+    }
+
+    /// #2114 (Common-3 ревью): комментарий — такой же носитель вложений,
+    /// как тело. Заявление именем файла без URL рядом — отказ до поста.
+    #[tokio::test]
+    async fn comment_refuses_claimed_attachment_without_url() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let err = u
+            .comment(
+                1,
+                "Скриншот приложен (image-27fb40c0.png) — смотри отчёт",
+                None,
+            )
+            .await
+            .expect_err("комментарий с заявлением без URL — отказ");
+        assert!(
+            err.to_string().contains("blob_put"),
+            "рецепт в отказе: {err}"
+        );
+        let comments = board.latest_comments(1).await.unwrap();
+        assert!(comments.is_empty(), "поста не было");
+    }
+
+    /// Контроль: комментарий с URL рядом с заявленным вложением проходит.
+    #[tokio::test]
+    async fn comment_with_near_url_is_posted() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        u.comment(
+            1,
+            "Скриншот приложен (image-27fb40c0.png): https://host/x.png",
+            None,
+        )
+        .await
+        .expect("URL рядом — комментарий проходит");
+        let comments = board.latest_comments(1).await.unwrap();
+        assert_eq!(comments.len(), 1, "комментарий доставлен");
     }
 }

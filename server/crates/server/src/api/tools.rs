@@ -32,6 +32,8 @@ pub struct ToolHub {
     pub blobs: Arc<BlobUseCase>,
     /// Реестр целей проекта (#1216): milestones hub, префикс [проект] в тайтле.
     pub goals: Arc<uwuwu_usecase::GoalsView>,
+    /// Вопросы агентов роли задачи (#2007): адресация «строка × роль».
+    pub questions: Arc<uwuwu_usecase::QuestionsUseCase>,
 }
 
 /// Дефолтный проект для инструментов без явного project — `[api] default_project` config.toml.
@@ -51,6 +53,8 @@ const MUTATION_TOOLS: &[&str] = &[
     "task_close",
     "task_clean",
     "task_undo",
+    "task_ask",
+    "task_answer",
     "board_status_rename",
     "task_body",
     "task_body_section",
@@ -78,6 +82,8 @@ pub(crate) const NUMBER_ADDRESSED_TOOLS: &[&str] = &[
     "task_claim",
     "task_comment",
     "task_close",
+    "task_ask",
+    "task_answer",
     "task_body",
     "task_body_section",
 ];
@@ -244,7 +250,10 @@ pub fn tool_descriptors() -> Value {
              row outside the pipeline until the owner promotes it; title unique; \
              direct — straight to In Progress; an owner order «here and now»/«сделай \
              сейчас» is a direct task — set direct, unsure → ask before create: a \
-             direct order born without the flag silently runs the full pipeline)",
+             direct order born without the flag silently runs the full pipeline. \
+             An attachment claim in the body without an http(s) URL next to it is \
+             refused: blob_put → GET-check → put the URL in the body, or say \
+             «снимок не сохранён»)",
             object(json!({
                 "title": string("title (unique on the board)"),
                 "project": string("project; default uwuwu"),
@@ -300,7 +309,9 @@ pub fn tool_descriptors() -> Value {
              server reads the object as UTF-8 and posts it verbatim — no JSON/JS escaping \
              in the agent session. Exactly one of text/text_blob: both or neither is refused. \
              A missing object, non-UTF-8 bytes, an empty/whitespace-only object or an oversized \
-             object is refused without posting",
+             object is refused without posting. An attachment claim without an http(s) URL \
+             next to it is refused as well: blob_put → GET-check → URL near the claim, or \
+             «снимок не сохранён»",
             object(json!({
                 "number": integer("task number"),
                 "text": string("comment text (inline; for large reports use text_blob)"),
@@ -308,6 +319,47 @@ pub fn tool_descriptors() -> Value {
                                      (uploaded via blob_put; the server reads it — no manual \
                                      escaping)"),
                 "reply_to": string("quote anchor for thread reply (optional)")
+            }))
+        ),
+        tool(
+            "task_ask",
+            "Returns a string: receipt with the question id (q-<n>) and the resolved \
+             addressee — «target ses_… (live); delivery on a live tick; rounds left k» \
+             or «no session on #N» (then answer it yourself with a fresh read). Ask a \
+             ROLE of THIS task a factual question the report/code cannot answer: the \
+             question is posted as a comment addressed to that role and delivered into \
+             the role's session by the pipeline; the answer arrives as a wakeup. Roles: \
+             author | plan-reviewer | code-reviewer | tester | test-reviewer. Decisions \
+             (product/scope) are not questions for a role — they go to the owner via \
+             Needs attention. Cap: the `questions_round_cap` key of the server config per (row × \
+             role) per stage round (committed: 3). \
+             Your session id is required: in Code Mode process.env is unavailable — \
+             take it from the shell `echo $OPENCODE_SESSION_ID`",
+            object(json!({
+                "number": integer("task number"),
+                "project": string("project; default uwuwu"),
+                "role": string("addressed role: author | plan-reviewer | code-reviewer | tester | test-reviewer"),
+                "text": string("question text (inline; large — text_blob)"),
+                "text_blob": string("blob key holding the question text as UTF-8 bytes"),
+                "session": string("your session id (ses_…): from the shell `echo $OPENCODE_SESSION_ID`")
+            }))
+        ),
+        tool(
+            "task_answer",
+            "Returns a string: receipt «answer to q-<n> on #N posted …». Answer a \
+             question from the task feed: by=\"role\" (default) is accepted only from \
+             the addressed role session; by=\"fresh-read\" only from the asker who found \
+             the fact itself (then no wakeup is sent — the question is closed). The \
+             answer is posted as a comment quoting the question and returned to the \
+             asker as a wakeup",
+            object(json!({
+                "number": integer("task number"),
+                "project": string("project; default uwuwu"),
+                "qid": string("question id q-<n> from the task feed"),
+                "text": string("answer text (inline; large — text_blob)"),
+                "text_blob": string("blob key holding the answer text as UTF-8 bytes"),
+                "session": string("your session id (ses_…): from the shell `echo $OPENCODE_SESSION_ID`"),
+                "by": string("role (default) | fresh-read — who closes the question")
             }))
         ),
         tool(
@@ -377,11 +429,14 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "docs_append",
-            "Returns a string: receipt with the slug and the resulting line \
-             count; not the doc. Append a line to the end of an EXISTING wiki doc \
-             (experience articles, doc appendices; ff-only commit). Never creates a \
-             file: a missing doc is refused append-nonexistent with suffix candidates \
-             and the hint to create via docs_write",
+            "Returns a string: receipt with the slug, the resulting line \
+             count and the fm branch; not the doc. Append a line to the end of an \
+             EXISTING wiki doc (experience articles, doc appendices; ff-only commit). \
+             The fm `lastmod` is refreshed at append when the header is readable; \
+             without fm the header is not invented, and an unreadable fm block is \
+             reported without blocking the line. Never creates a file: a missing doc \
+             is refused append-nonexistent with suffix candidates and the hint to \
+             create via docs_write",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "line": string("the whole line (markdown)"),
@@ -461,7 +516,8 @@ pub fn tool_descriptors() -> Value {
              it, so the agent never escapes a large literal (same channel as task_comment's \
              text_blob). Exactly one of body/body_blob: both are refused. An empty or \
              whitespace-only blob object is refused — it must never clear the body (only an \
-             explicit body: \"\" clears deliberately)",
+             explicit body: \"\" clears deliberately). An attachment claim without an http(s) URL next to it is \
+             refused: blob_put → GET-check → URL in the body, or «снимок не сохранён»",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -491,8 +547,15 @@ pub fn tool_descriptors() -> Value {
                                   of that same heading (a block copied from task_get) is \
                                   stripped before the write and named in the receipt; any \
                                   other leading heading is refused — renaming a section goes \
-                                  through a full task_body; a copied task_get comments tail \
-                                  is stripped after the body is assembled; ABSENT parameter \
+                                  through a full task_body; any other ATX heading at the \
+                                  section level or above (level ≤ the pin) outside a code \
+                                  fence is refused with the heading line and a fix: cut the \
+                                  slice before the nearest such heading, edit the \
+                                  neighbouring section in a separate call or replace the whole \
+                                  body; subheadings below the pin and headings inside code \
+                                  fences stay legal; a copied task_get comments tail is \
+                                  stripped after the body is assembled only when it carries \
+                                  no heading at the section level or above; ABSENT parameter \
                                   is a loud refusal (write, not read); empty string — clear \
                                   the section deliberately"),
                 "base_hash": string("body_hash of the body at read time (fm block of \
@@ -586,6 +649,8 @@ impl ToolHub {
             "task_edit" => self.task_edit(&project, args).await,
             "task_claim" => self.task_claim(args).await,
             "task_comment" => self.task_comment(args).await,
+            "task_ask" => self.task_ask(&project, args).await,
+            "task_answer" => self.task_answer(&project, args).await,
             "task_close" => self.task_close(args).await,
             "task_clean" => self.task_clean(&project, args).await,
             "task_undo" => self.task_undo(&project, args).await,
@@ -711,16 +776,32 @@ impl ToolHub {
         // слага обязана предшествовать проверке (#1613, пин тестера).
         cron_journal::refuse(&slug)?;
         let message = message_or(args, format!("append: {slug}"));
+        // #2154: третья ветка записи дока — штамп момента записи и честная
+        // квитанция о fm (освежён / шапки нет / fm нечитаем).
+        let now = jst_stamp(crate::clock::SystemClock.now_ms());
         // append не создаёт (#1613, развилка Б): несуществующий таргет —
         // доменный отказ писателя; кандидаты суффикса — best-effort из
         // дерева (сбой дерева → отказ без кандидатов, факт от дерева
         // не зависит: писатель читает авторитетно)
         match self
             .wiki
-            .append_doc(&slug, &arg_str(args, "line"), &message)
+            .append_doc(&slug, &arg_str(args, "line"), &message, &now)
             .await
         {
-            Ok(lines) => ok_text(format!("appended to «{slug}» — lines in the doc: {lines}")),
+            Ok(outcome) => {
+                let mut fact =
+                    format!("appended to «{slug}» — lines in the doc: {}", outcome.lines);
+                match outcome.fm {
+                    fm_guard::AppendFm::Refreshed => fact.push_str("; lastmod refreshed"),
+                    fm_guard::AppendFm::NoHeader => {
+                        fact.push_str("; no fm header — lastmod not refreshed")
+                    }
+                    fm_guard::AppendFm::Unreadable => {
+                        fact.push_str("; lastmod not refreshed — fm block unreadable")
+                    }
+                }
+                ok_text(fact)
+            }
             Err(UsecaseError::AppendMissing(_)) => {
                 let candidates = suffix_candidates_best_effort(self.wiki.as_ref(), &slug).await;
                 Err(append_missing_error(&slug, &candidates))
@@ -1081,6 +1162,46 @@ impl ToolHub {
             .await
             .map_err(|e| e.to_string())?;
         ok_text(format!("comment posted to #{number} ({size} bytes)"))
+    }
+
+    async fn task_ask(&self, project: &str, args: &Value) -> Result<Value, String> {
+        let number = need_number(args)?;
+        let text = resolve_text(&self.blobs, args, "text", "text_blob")
+            .await?
+            .ok_or_else(|| text_source_error("text", "text_blob"))?;
+        let receipt = self
+            .questions
+            .ask(uwuwu_usecase::AskRequest {
+                project,
+                number,
+                role: &arg_str(args, "role"),
+                text: &text,
+                session: &arg_str(args, "session"),
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        ok_text(receipt)
+    }
+
+    async fn task_answer(&self, project: &str, args: &Value) -> Result<Value, String> {
+        let number = need_number(args)?;
+        let text = resolve_text(&self.blobs, args, "text", "text_blob")
+            .await?
+            .ok_or_else(|| text_source_error("text", "text_blob"))?;
+        let by = args.get("by").and_then(|v| v.as_str());
+        let receipt = self
+            .questions
+            .answer(uwuwu_usecase::AnswerRequest {
+                project,
+                number,
+                qid: &arg_str(args, "qid"),
+                text: &text,
+                session: &arg_str(args, "session"),
+                by,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        ok_text(receipt)
     }
 
     async fn task_close(&self, args: &Value) -> Result<Value, String> {
@@ -1883,6 +2004,8 @@ mod tests {
             "task_create",
             "task_edit",
             "task_comment",
+            "task_ask",
+            "task_answer",
             "task_close",
             "task_clean",
             "task_undo",
@@ -1905,7 +2028,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 25, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 27, "контракт поверхности: {names:?}");
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -2002,7 +2125,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 25, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 27, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);

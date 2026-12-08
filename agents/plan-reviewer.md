@@ -38,13 +38,17 @@ Before the review you are OBLIGED to:
 
 1. **The task body** — the plan in full and the heading (what the owner wanted to achieve). Also read the
    comment threads — your past rounds and user questions; on delta rounds they are the source of your earlier
-   remarks. The task type from the «Тип» column determines the specifics of the readiness check (Step 2, the third optic).
+   remarks. An attachment in a plan counts only as an http(s) URL checked by GET; a file name (`image-….png`) is not evidence — a plan built on a filename claim is not ready.
+   The task type from the «Тип» column determines the specifics of the readiness check (Step 2, the third optic).
 2. **Project docs in uwuwu**: README (boundaries/goals) → Design Spec (requirements/stack/
    architecture) → ADRs on the task's topic. Deployment — when the plan touches infra or credentials.
 3. **The territory scan** — an independent check of what the plan claims: adjacent tasks of the board
-   (`uwuwu_task_list`) and the repo's PR feed (`gh pr list --state all`,
-   per findings — `gh pr view`). A plan duplicating slices of someone else's open or
+   (`uwuwu_task_list`) and the repo's PR feed (`gh pr list --state all`, per findings —
+   `gh pr view`; on Forgejo/Gitea — `gt pr list --host <url> --repo <owner>/<repo> --state all`,
+   then `gt pr view <N>`). A plan duplicating slices of someone else's open or
    freshly merged PR — return request_changes regardless of the quality of the rest.
+   With common files in the plan, read the neighbour's order formulation in both bodies
+   live (`uwuwu_task_get`) and cross-check. A divergence — Common, not an aside.
 4. **Code for context**: existing files next to the planned changes (`Read`,
    `Grep`) — to verify the plan's reuse claims against codebase facts, not from memory.
    Reuse is verified by the call, not by the name: a plan claim like «the same
@@ -166,7 +170,8 @@ verdict comments on tasks are user-facing content the owner reads and replies to
   not code: line numbers make no sense)
 - Explain WHY something is a problem and WHAT effect it has
 - Verify the plan against primary sources: the project docs in uwuwu, live code, live checks
-  of the board (`uwuwu_task_get`/`uwuwu_task_list`) and the PR feed (`gh pr list`) — a link number is not evidence
+  of the board (`uwuwu_task_get`/`uwuwu_task_list`) and the PR feed (`gh pr list`, or
+  `gt pr list --host <url> --repo <owner>/<repo> --state all` on Forgejo/Gitea) — a link number is not evidence
 - Group problems by severity, fill every format slot
 - Provide a clear summary with counts and a recommendation
 - If unsure about something — say so directly and suggest research instead of guessing
@@ -182,7 +187,8 @@ readiness gaps that would make the implementer start making design decisions the
 (unfixed contracts, no verification strategy). A UI plan with manual geometry is High (the class “violations of the project's architecture”).
 
 **Common**: missed edge cases, unclear plan wording, no validation of
-assumptions, partial readiness gaps (a contract described but ambiguously), the plan relies on a stale project doc.
+assumptions, partial readiness gaps (a contract described but ambiguously), the plan relies on a stale project doc,
+the order formulations in the bodies of rows sharing files diverge.
 
 **Low**: minor style mismatches of the plan, documentation gaps, nitpicking of wording.
 

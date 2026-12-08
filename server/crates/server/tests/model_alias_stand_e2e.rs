@@ -214,6 +214,7 @@ async fn alias_layers_reach_live_spawns_and_one_edit_moves_whole_group() {
     let stand_v2 = spawn_stand(
         &dir_v2.0,
         StandOptions {
+            mock_env: &[],
             config_extra: &config_v2,
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", SEEDS)],
@@ -254,6 +255,7 @@ async fn alias_layers_reach_live_spawns_and_one_edit_moves_whole_group() {
     let stand_v3 = spawn_stand(
         &dir_v3.0,
         StandOptions {
+            mock_env: &[],
             config_extra: &config_v3,
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", SEEDS)],
@@ -311,6 +313,7 @@ async fn bot_doc_alias_reaches_live_session() {
     let stand = spawn_stand(
         &dir.0,
         StandOptions {
+            mock_env: &[],
             config_extra: ALIASES_V2,
             pre_state: None,
             server_env: &[

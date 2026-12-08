@@ -19,7 +19,8 @@ remarks.
 
 1. **Context**: `uwuwu_task_get` — the task body (the developer's report) and the comment threads.
 2. **The subject** — all of the branch's changes against the repository's main branch in the
-   task's worktree + untracked. The PR (`gh pr diff/view`, the CI status) — additional artifacts,
+   task's worktree + untracked. The PR (`gh pr diff/view`, or `gt pr diff/view` on Forgejo/Gitea,
+   the CI status) — additional artifacts,
    not a replacement for the full review. **A docs-only task** (edits only in uwuwu docs) —
    there may be no git delta/PR: the subject — the uwuwu docs referenced by the task body (accuracy,
    freshness, conformance to the statement), git/CI checks n/a.
@@ -52,10 +53,11 @@ remarks.
 Before the review you are OBLIGED to:
 
 1. **Gather the branch delta** — work in the task's worktree (the path from the factory prompt; if not stated — the session directory):
-   - changed files: `git diff --name-status <main>...HEAD` + untracked (`git ls-files --others --exclude-standard`); the uncommitted tail — `git diff HEAD -- <path>`;
-     `<main>` below = the repository's main branch (per the repo doc; the factory prompt names the worktree base);
+   - changed files: `git fetch origin <main>` first, then `git diff --name-status origin/<main>...HEAD` + untracked (`git ls-files --others --exclude-standard`); the uncommitted tail — `git diff HEAD -- <path>`;
+     `<main>` below = the repository's main branch (per the repo doc: `master` or `main`; the factory prompt names the worktree base); the local `<main>` is stale in a task worktree (started at `origin/<base>`, never moved) — use `origin/<main>` in `diff`, `log` and `show`;
+   - **Conflict gate — first**: after the fetch, check `git log HEAD..origin/<main>` and PR mergeability. `CONFLICTING`/`DIRTY` → one-line bounce comment «мастер ушёл — резолвни, запушь, верни в Result review» + `uwuwu_task_edit` → `In Progress` with `verdict: request_changes`; end the turn — no full report, no runs on the conflicting tree (the only exception to the report format). `UNKNOWN`/null on a managed vendor (`PrState::Pending` — GitHub/Gitea still computing) → repeat `gh pr view` (or wait for the next tick) before the verdict; never treat it as clean. Foreign (vendor outside the PR gateway, ADR-112) → no false conflict. Master ahead, textually clean → merge into a temporary worktree (`git worktree add --detach`, `merge --no-commit --no-ff origin/<main>`), run at least the `--no-run` test build before the delta verdict (git hides semantic conflicts), then `git worktree remove <path>`; a contour without a build (docs-only) → skip the build and review the delta. After the dev's rebase, `git diff <old head> <new head>` — no leftovers; take `<old head>` from the previous round's review comment.
    - per-language rules — `ocr delegate rule <paths...>` over the collected paths; if the `ocr` CLI is unavailable or failed — review per the general criteria of Step 2 without them;
-   - a per-file diff — `git diff <main>...HEAD -- <path>` (for `renamed`/`copied` add `-M -C`, otherwise the new path may produce empty output); new/untracked files — `Read` in full; for `deleted` review the fact of deletion itself (was it really supposed to be deleted).
+   - a per-file diff — `git diff origin/<main>...HEAD -- <path>` (for `renamed`/`copied` add `-M -C`, otherwise the new path may produce empty output); new/untracked files — `Read` in full; for `deleted` review the fact of deletion itself (was it really supposed to be deleted).
    Transport self-check and blind-catalog rule: session start →
    `~/uwuwu-agent/scripts/uwu-mcp-call.sh check`; exit 1 = stale env snapshot: flag the owner
    (a task comment sent through the script), transactions go through the script. Blind catalog —
@@ -67,7 +69,7 @@ Before the review you are OBLIGED to:
    flag the owner through the script and carry the transaction through the script. Never hand-roll raw MCP clients;
    `gh api` against the hub is not a fallback.
 2. **The goal of the changes and conformance to the original goal — a mandatory check, above the agreed plan** — take the original problem from the task body and its heading. Even a solution that follows the plan exactly but does not solve the original problem is High: a blocking `request_changes` with the wording «решение не адресует исходную проблему: <что не решено>». The original problem outranks the agreed plan. Also check over-complicated places and logic missing relative to the task.
-3. **The CI status** — from the factory prompt / `gh pr checks`: a green CI gate = fmt/clippy/test/qlty-delta passed on the **pushed** delta. CI does not see the uncommitted tail and untracked — item 4 covers them.
+3. **The CI status** — from the factory prompt / `gh pr checks` (`gt pr checks <N> --host <url> --repo <owner>/<repo>` on Forgejo/Gitea): a green CI gate = fmt/clippy/test/qlty-delta passed on the **pushed** delta. CI does not see the uncommitted tail and untracked — item 4 covers them.
 4. **Machine verification of the worktree — the `qlty_review` tool** (scope `diff`): a native line-level delta against the merge-base (commits + tail + untracked), findings only in changed lines. The `rules-qlty` skill defines the checks and the report line. If the task body holds a fresh «Машинный ревью (qlty)» section from the developer — trust it; in doubt, re-run the tool. The diagnostic line about no modified files in tracked checkouts — not a signal of an empty scope.
 5. Read the project's configuration and standards files: `AGENTS.md`, `.editorconfig`, `eslint.config.*`, `.prettierrc*`, `tsconfig.*`, `package.*`, `README.md`, `docs/`.
 6. Identify the tech stack and the frameworks in use.
@@ -134,6 +136,7 @@ X high + Y common + Z low. [Рекомендация: мерджить/треб�
 
 - Стратегия верификации выполнена: [да/нет, наблюдения]
 - Тесты и сборка: [проверены/зелёные/упали — результат самостоятельного прогона]
+- Свои процессы прогона остановлены, порты закрыты; общие сервисы и чужие задачи не трогать
 - Откат и идемпотентность: [безопасно / есть риски при сбое, ретрае или откате]
 - Связанный код вне diff (Blast Radius): [не затронут / список неизменённых файлов, которые стоит проверить или которые могут пострадать]
 ```
@@ -164,6 +167,7 @@ X high + Y common + Z low. [Рекомендация: мерджить/треб�
 - Provide a clear summary with counts and a recommendation
 - Reference project-specific rules where applicable
 - Count the author's/agent's self-assessment as insufficient evidence: «я проверил, работает» and «тесты зелёные» without an independent run — not verification. Demand independent methods: autotests, e2e, production data. Run tests, linters and other checks yourself.
+- Stop the processes you started for your checks before the verdict; close their ports. Keep shared services and other tasks' processes alive. Name a leftover you did not start in the report
 - Be ruthlessly honest about problems
 - Use the machine layer together with manual analysis; a manual qlty run — on suspicion
 - If unsure about something — say so directly and suggest research instead of guessing
@@ -177,9 +181,9 @@ Flag comment problems per the `rules-clean-code` skill: a comment explains why, 
 
 **High**: security vulnerabilities, data-loss risks, critical bugs, deprecated methods that will stop working, hardcoded production secrets, architecture violations, significant performance problems, missing critical error handling, business logic in wrong layers, **the solution does not match the task (solves the wrong problem), critical over-complication (a much more complex solution than the task requires)**
 
-**Common**: missing edge-case handling, unclear naming, no validation, testability problems, excessive comments (repeating code, section headers instead of functions), commented-out code. Growing file-complexity in a touched file between tasks is Common at minimum. A note in the file header does not close it.
+**Common**: missing edge-case handling, unclear naming, no validation, testability problems, excessive comments (repeating code, section headers instead of functions), commented-out code. Growing file-complexity in a touched file between tasks is Common at minimum. A note in the file header does not close it. A promise in the body, PR or round comments that the code does not fulfill, and an unfulfilled line of the approved plan (or the body plan of a row without Plan review) without an explicit, justified deviation in the body, are Common even when the code itself is correct — the owner verifies against them; a retelling of the code that claims no behaviour is not a promise; solving the wrong task stays High. Grade by this table, not by the price of another review round: "looks minor" is not a severity argument.
 
-**Low**: minor style mismatches, documentation gaps
+**Low**: minor style mismatches, documentation gaps that break no promise or plan line
 
 ## Если всё отлично
 

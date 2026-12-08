@@ -770,14 +770,23 @@ mod tests {
             self.0.lock().unwrap().insert(slug.into(), content.into());
             Ok(())
         }
-        async fn append_doc(&self, slug: &str, line: &str, _m: &str) -> UsecaseResult<usize> {
+        async fn append_doc(
+            &self,
+            slug: &str,
+            line: &str,
+            _m: &str,
+            _now: &str,
+        ) -> UsecaseResult<crate::AppendOutcome> {
             self.0
                 .lock()
                 .unwrap()
                 .entry(slug.into())
                 .or_default()
                 .push_str(&format!("{line}\n"));
-            Ok(0)
+            Ok(crate::AppendOutcome {
+                lines: 0,
+                fm: crate::fm_guard::AppendFm::NoHeader,
+            })
         }
     }
 

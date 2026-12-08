@@ -25,6 +25,7 @@ async fn class_pair_is_explained_once_and_parked() {
     let stand = spawn_stand(
         &dir,
         StandOptions {
+            mock_env: &[],
             config_extra: "",
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", SEED)],

@@ -272,6 +272,17 @@ pub(crate) fn tool_hub_on_boards(
 ) -> (Arc<ToolHub>, Arc<MemoryHub>) {
     let fields: Arc<dyn uwuwu_usecase::IssueFieldStore> = aux.clone();
     let clean_repo: Arc<dyn uwuwu_usecase::CleanBoardRepo> = aux.clone();
+    let sessions_router = Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+        StubSessions,
+    )));
+    let tick_state: Arc<dyn uwuwu_usecase::TickStateStore> = Arc::new(StubState);
+    let writer = Arc::new(TaskWriteUseCase {
+        board: board.clone(),
+        fields,
+        boards: boards.clone(),
+        clock: Arc::new(SystemClock),
+        state: tick_state.clone(),
+    });
     let tools = Arc::new(ToolHub {
         tasks: Arc::new(TaskView::new(
             board.clone(),
@@ -285,12 +296,14 @@ pub(crate) fn tool_hub_on_boards(
         )),
         docs: Arc::new(uwuwu_usecase::DocsView::new(wiki.clone())),
         person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
-        writer: Arc::new(TaskWriteUseCase {
+        writer: writer.clone(),
+        questions: Arc::new(uwuwu_usecase::QuestionsUseCase {
             board: board.clone(),
-            fields,
             boards: boards.clone(),
+            sessions: sessions_router.clone(),
+            state: tick_state,
             clock: Arc::new(SystemClock),
-            state: Arc::new(StubState),
+            writer,
         }),
         clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
             clean: clean_repo,
@@ -305,9 +318,7 @@ pub(crate) fn tool_hub_on_boards(
             clock: Arc::new(SystemClock),
         }),
         wiki: wiki.clone(),
-        sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
-            StubSessions,
-        ))),
+        sessions: sessions_router,
         search: Arc::new(uwuwu_usecase::SearchUseCase { semantic: None }),
         blobs,
         crons: Arc::new(uwuwu_usecase::CronUseCase::new(
@@ -401,8 +412,17 @@ impl WikiRepo for StubWiki {
     async fn write_doc(&self, _: &str, _: &str, _: &str) -> UsecaseResult<()> {
         Ok(())
     }
-    async fn append_doc(&self, _: &str, _: &str, _: &str) -> UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::AppendOutcome> {
+        Ok(uwuwu_usecase::AppendOutcome {
+            lines: 0,
+            fm: uwuwu_usecase::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 

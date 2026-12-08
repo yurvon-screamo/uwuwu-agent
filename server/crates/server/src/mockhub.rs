@@ -1058,17 +1058,23 @@ impl uwuwu_usecase::WikiRepo for MemoryHub {
         })
     }
 
-    async fn append_doc(&self, slug: &str, line: &str, _message: &str) -> UsecaseResult<usize> {
+    async fn append_doc(
+        &self,
+        slug: &str,
+        line: &str,
+        _message: &str,
+        now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::AppendOutcome> {
         self.with_state(|state| {
             let Some(entry) = state.docs.get_mut(slug) else {
                 return Err(UsecaseError::AppendMissing(format!(
                     "doc does not exist: {slug}"
                 )));
             };
-            let next = crate::wiki::append_to(std::mem::take(entry), line);
-            let count = next.lines().count();
+            let (next, fm) = crate::wiki::append_to(std::mem::take(entry), line, now);
+            let lines = next.lines().count();
             *entry = next;
-            Ok(count)
+            Ok(uwuwu_usecase::AppendOutcome { lines, fm })
         })
     }
 }

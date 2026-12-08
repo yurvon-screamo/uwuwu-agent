@@ -28,8 +28,12 @@ pub(super) async fn raw_tail(
     let tail = tail_after_seen(comments, seen.as_deref());
     let last_id = tail.last().map(|c| c.id.clone());
     Ok(Tail {
+        // Адресованные комменты (#2007: вопрос/ответ роли) в промпт
+        // реализации не едут: дев — не адресат. Курсор двигается за весь
+        // хвост (last_id выше), иначе они всплывут следующим тиком.
         text: tail
             .iter()
+            .filter(|c| !state.addressed_comment(&plan.board, number, &c.id))
             .map(|c: &CommentRef| c.body.as_str())
             .collect::<Vec<_>>()
             .join("\n\n---\n\n"),
