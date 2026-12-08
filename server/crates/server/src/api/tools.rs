@@ -487,10 +487,12 @@ pub fn tool_descriptors() -> Value {
                 "project": string("project; default uwuwu"),
                 "section": string("section heading; ATX prefix pins the level \
                                   («### X» — h3), bare/«## X» — default h2"),
-                "content": string("new section content without the heading; a copied \
-                                  task_get comments tail is stripped after the body is \
-                                  assembled; ABSENT parameter is a loud refusal (write, not \
-                                  read); empty string — clear the section deliberately"),
+                "content": string("new section content without the heading; code fences must \
+                                  be paired — an unclosed ``` makes headings below \
+                                  unaddressable by task_body_section and is refused before \
+                                  writing; a copied task_get comments tail is stripped after \
+                                  the body is assembled; ABSENT parameter is a loud refusal \
+                                  (write, not read); empty string — clear the section deliberately"),
                 "base_hash": string("body_hash of the body at read time (fm block of \
                                     task_get or a prior receipt); required"),
                 "confirm": json!({"type":"boolean","description":"true — deliberately \
