@@ -40,6 +40,10 @@ only, so an unfixable hole in the sources is a verdict, not a speculation.
 - The elaboration artifact — **the reworked task body** (`task body
   --replace`) per the `~/uwuwu-agent/TASK-TEMPLATE.md` skeleton of the matching type; 🚩 flags of
   forks inside the body (an А/Б fork + an explicit recommendation).
+- An attachment is a carrier only as an http(s) URL verified by GET; a file name
+  (`image-….png`) is not evidence. A claim without a URL is not transferred into
+  the statement — the row goes back for `blob_put` + GET or an honest
+  «снимок не сохранён».
 - Proportionality of frames by type: feature — the requirement records table in
   `## Постановка` (US/UC/NFT: local ID · frame · source per the classes of
   `~/uwuwu-agent/TASK-TEMPLATE.md`) + acceptance criteria in Gherkin (BDD); bug —
