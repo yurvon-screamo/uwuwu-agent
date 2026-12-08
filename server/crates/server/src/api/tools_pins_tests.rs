@@ -30,6 +30,12 @@ async fn call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String
     }
 }
 
+/// Значение `lastmod` из живой шапки: штамп времени динамический, сравнение
+/// полного блоба строится по прочитанному значению.
+fn lastmod_value(md: &str) -> Option<&str> {
+    md.lines().find_map(|line| line.strip_prefix("lastmod: "))
+}
+
 /// Баг-пин дрейфа ревью-раунда 1 (H-1): множественное «обязательны»
 /// из require_args не должно подменять мастерский текст tuла search.
 #[tokio::test]
@@ -72,14 +78,19 @@ async fn docs_append_keeps_body_of_existing_doc() {
     .await
     .expect("append");
     assert!(
-        answer.contains("appended to") && answer.contains("lines in the doc: 7"),
+        answer.contains("appended to") && answer.contains("lines in the doc: 8"),
         "ответ append без факта операции: {answer}"
     );
     let stored = call(&tools, "docs_read", json!({ "slug": slug }))
         .await
         .expect("read");
-    // append_to нормализует EOF: итог всегда с завершающим переносом
-    assert_eq!(stored, format!("{seeded}строка B\n"));
+    // #2154: fm-шапка без lastmod получает штамп момента записи; тело
+    // (включая завершающий перенос) и все прежние ключи — байт в байт.
+    let stamp = lastmod_value(&stored).expect("lastmod добавлен");
+    assert_eq!(
+        stored,
+        format!("---\ntitle: Опыт (srv, #1248)\ndate: 2026-11-19\nlastmod: {stamp}\n---\n\nстрока A\nстрока B\n")
+    );
 }
 
 /// #1986: тул-путь `docs_append` отделяет заголовок пустой строкой.
@@ -108,7 +119,158 @@ async fn docs_append_separates_heading_from_previous_body() {
     let stored = call(&tools, "docs_read", json!({ "slug": slug }))
         .await
         .expect("read");
-    assert_eq!(stored, format!("{seeded}\n## Новый раздел\n"));
+    let stamp = lastmod_value(&stored).expect("lastmod добавлен");
+    let with_stamp = seeded.replace(
+        "date: 2026-11-19\n---",
+        &format!("date: 2026-11-19\nlastmod: {stamp}\n---"),
+    );
+    assert_eq!(stored, format!("{with_stamp}\n## Новый раздел\n"));
+}
+
+/// #2154 — третья ветка записи дока: `docs_append` освежает `lastmod`
+/// моментом записи, остальные ключи fm и тело — байт в байт.
+#[tokio::test]
+async fn docs_append_refreshes_lastmod_and_keeps_other_bytes() {
+    let tools = hub();
+    let slug = "Experience/devops/Журнал lastmod";
+    let seeded = "---\ntitle: Журнал\ndate: 2026-11-16T04:00:00+09:00\nlastmod: 2026-11-16T04:00:00+09:00\n---\n\n# Журнал\n\nпервая запись\n";
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": seeded }),
+    )
+    .await
+    .expect("seed");
+
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "вторая запись" }),
+    )
+    .await
+    .expect("append");
+
+    assert!(
+        answer.contains("lastmod refreshed"),
+        "ветка освежения не названа в ответе: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    let stamp = lastmod_value(&stored).expect("lastmod");
+    assert_ne!(
+        stamp, "2026-11-16T04:00:00+09:00",
+        "lastmod не сдвинут: {stored}"
+    );
+    assert_eq!(
+        stored,
+        format!("---\ntitle: Журнал\ndate: 2026-11-16T04:00:00+09:00\nlastmod: {stamp}\n---\n\n# Журнал\n\nпервая запись\nвторая запись\n")
+    );
+}
+
+/// #2154: fm без ключа lastmod получает его последней строкой блока —
+/// та же логика, что у ветки Carried `docs_write`.
+#[tokio::test]
+async fn docs_append_adds_lastmod_to_fm_without_it() {
+    let tools = hub();
+    let slug = "Experience/devops/Журнал без lastmod";
+    let seeded = "---\ntitle: Журнал\ndate: 2026-11-16\n---\n\nпервая запись\n";
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": seeded }),
+    )
+    .await
+    .expect("seed");
+
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "вторая запись" }),
+    )
+    .await
+    .expect("append");
+    assert!(
+        answer.contains("lastmod refreshed"),
+        "ветка освежения не названа в ответе: {answer}"
+    );
+
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    let stamp = lastmod_value(&stored).expect("lastmod");
+    assert_eq!(
+        stored,
+        format!("---\ntitle: Журнал\ndate: 2026-11-16\nlastmod: {stamp}\n---\n\nпервая запись\nвторая запись\n")
+    );
+}
+
+/// #2154: док без fm не обрастает шапкой — аппенд пишет строку, квитанция
+/// честно называет, что lastmod не обновлялся.
+#[tokio::test]
+async fn docs_append_without_fm_does_not_invent_header() {
+    // сид мимо docs_write: его Created-ветка сама добавила бы шапку
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Журнал без fm";
+    let seeded = "# Журнал\n\nпервая запись\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "вторая запись" }),
+    )
+    .await
+    .expect("append");
+    assert!(
+        answer.contains("no fm header") && answer.contains("lastmod not refreshed"),
+        "пропуск обновления не назван в ответе: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, format!("{seeded}вторая запись\n"));
+}
+
+/// #2154: нечитаемый fm-блок не блокирует аппенд; квитанция называет
+/// причину, по которой lastmod не тронут.
+#[tokio::test]
+async fn docs_append_with_unreadable_fm_still_writes_line() {
+    // сид мимо docs_write: fm-гвард заменил бы битый блок на канонический
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Журнал с битым fm";
+    let seeded = "---\nзаголовок без key-value\n---\n\nпервая запись\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "вторая запись" }),
+    )
+    .await
+    .expect("append");
+    assert!(
+        answer.contains("fm block unreadable") && answer.contains("lastmod not refreshed"),
+        "пропуск обновления не назван в ответе: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, format!("{seeded}вторая запись\n"));
 }
 
 /// Слаг-гард (#1613, развилка Б): append на несуществующем доке —
@@ -449,7 +611,13 @@ impl uwuwu_usecase::WikiRepo for TreeFailingWiki {
     async fn write_doc(&self, _: &str, _: &str, _: &str) -> uwuwu_usecase::UsecaseResult<()> {
         Ok(())
     }
-    async fn append_doc(&self, _: &str, _: &str, _: &str) -> uwuwu_usecase::UsecaseResult<usize> {
+    async fn append_doc(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _now: &str,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::AppendOutcome> {
         Err(uwuwu_usecase::UsecaseError::AppendMissing(
             "doc does not exist (tree-failing wiki)".into(),
         ))
@@ -568,8 +736,9 @@ impl uwuwu_usecase::WikiRepo for CountingWiki {
         slug: &str,
         line: &str,
         message: &str,
-    ) -> uwuwu_usecase::UsecaseResult<usize> {
-        self.inner.append_doc(slug, line, message).await
+        now: &str,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::AppendOutcome> {
+        self.inner.append_doc(slug, line, message, now).await
     }
 }
 
@@ -1070,8 +1239,17 @@ impl uwuwu_usecase::WikiRepo for ReadFailingWiki {
     ) -> uwuwu_usecase::UsecaseResult<()> {
         Ok(())
     }
-    async fn append_doc(&self, _: &str, _: &str, _: &str) -> uwuwu_usecase::UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _now: &str,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::AppendOutcome> {
+        Ok(uwuwu_usecase::AppendOutcome {
+            lines: 0,
+            fm: uwuwu_usecase::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 
@@ -2128,8 +2306,17 @@ impl uwuwu_usecase::WikiRepo for DeleteFailingWiki {
     async fn write_doc(&self, _: &str, _: &str, _: &str) -> uwuwu_usecase::UsecaseResult<()> {
         Ok(())
     }
-    async fn append_doc(&self, _: &str, _: &str, _: &str) -> uwuwu_usecase::UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _now: &str,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::AppendOutcome> {
+        Ok(uwuwu_usecase::AppendOutcome {
+            lines: 0,
+            fm: uwuwu_usecase::fm_guard::AppendFm::NoHeader,
+        })
     }
     async fn read_doc_with_sha(
         &self,

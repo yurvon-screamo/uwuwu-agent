@@ -47,6 +47,40 @@ pub enum FmGuard {
     Created,
 }
 
+/// Третья ветка записи дока (`docs_append`): что случилось с fm при
+/// дописывании строки. Квитанция тула обязана назвать исход — иначе
+/// пропуск обновления снова выглядит как свежая дата.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppendFm {
+    /// fm прочитан: lastmod заменён или дописан последней строкой блока.
+    Refreshed,
+    /// Шапки нет: fm не изобретён, lastmod не обновлялся.
+    NoHeader,
+    /// Шапка есть, но fm-блок нечитаем: строка записана, дата не тронута.
+    Unreadable,
+}
+
+/// Аппенд освежает дату правки той же логикой, что ветка Carried:
+/// `lastmod` := now, остальные ключи и всё тело — байт в байт (тело
+/// берётся сырым хвостом после делимитера, без нормализации пустых
+/// строк). Шапки нет — fm не создаётся; нечитаемый fm — аппенд не
+/// блокируется, квитанция называет пропуск.
+pub fn stamp_lastmod(md: &str, now: &str) -> (String, AppendFm) {
+    let Some((fm, body)) = split(md) else {
+        return (
+            md.to_string(),
+            if md.starts_with("---\n") {
+                AppendFm::Unreadable
+            } else {
+                AppendFm::NoHeader
+            },
+        );
+    };
+    let mut out = stamped_fm(fm, now);
+    out.push_str(body);
+    (out, AppendFm::Refreshed)
+}
+
 /// Ветвление #1444 по предикатам входа и существующего дока.
 pub fn guard(existing: Option<&str>, incoming: &str, slug: &str, now: &str) -> (String, FmGuard) {
     if split(incoming).is_some() {
@@ -64,6 +98,15 @@ pub fn guard(existing: Option<&str>, incoming: &str, slug: &str, now: &str) -> (
 /// дописывается последней строкой блока (C-2: крон-мастера и бот-доки
 /// несут fm без lastmod).
 pub fn carry(existing_fm: &str, incoming_body: &str, now: &str) -> String {
+    let mut out = stamped_fm(existing_fm, now);
+    out.push('\n');
+    push_body(&mut out, incoming_body);
+    out
+}
+
+/// Сырая шапка с освежённым `lastmod`, без завершающего переноса
+/// делимитера: общая логика веток Carried и Append.
+fn stamped_fm(existing_fm: &str, now: &str) -> String {
     let stamp = format!("lastmod: {now}");
     let mut out = String::from("---\n");
     let mut stamped = false;
@@ -80,8 +123,7 @@ pub fn carry(existing_fm: &str, incoming_body: &str, now: &str) -> String {
         out.push_str(&stamp);
         out.push('\n');
     }
-    out.push_str("---\n");
-    push_body(&mut out, incoming_body);
+    out.push_str("---");
     out
 }
 
@@ -215,6 +257,40 @@ mod tests {
             out,
             "---\ntitle: x\n# служебный комментарий\n\nquoted: 'одинарные'\nspaced:   значение\nlastmod: N\n---\n\n# тело\n"
         );
+    }
+
+    /// Append-ветка (#2154): всё, кроме значения lastmod, — байт в байт,
+    /// включая порядок ключей, комментарии и пустые строки шапки.
+    #[test]
+    fn stamp_lastmod_replaces_value_and_preserves_every_other_byte() {
+        let md = "---\ntitle: Журнал\n# комментарий\n\ncustom:   значение\nlastmod: 2026-11-16T04:00:00+09:00\n---\n\n# Журнал\n\nзапись\n";
+        let (out, verdict) = stamp_lastmod(md, "2026-12-07T09:28:00+09:00");
+        assert_eq!(verdict, AppendFm::Refreshed);
+        assert_eq!(
+            out,
+            "---\ntitle: Журнал\n# комментарий\n\ncustom:   значение\nlastmod: 2026-12-07T09:28:00+09:00\n---\n\n# Журнал\n\nзапись\n"
+        );
+    }
+
+    #[test]
+    fn stamp_lastmod_appends_key_to_header_without_it() {
+        let (out, verdict) = stamp_lastmod("---\ntitle: Журнал\n---\n\nзапись\n", "N");
+        assert_eq!(verdict, AppendFm::Refreshed);
+        assert_eq!(out, "---\ntitle: Журнал\nlastmod: N\n---\n\nзапись\n");
+    }
+
+    #[test]
+    fn stamp_lastmod_does_not_invent_header() {
+        let (out, verdict) = stamp_lastmod("# Журнал\n\nзапись\n", "N");
+        assert_eq!(verdict, AppendFm::NoHeader);
+        assert_eq!(out, "# Журнал\n\nзапись\n");
+    }
+
+    #[test]
+    fn stamp_lastmod_names_unreadable_header_without_blocking() {
+        let (out, verdict) = stamp_lastmod("---\nпросто текст\n---\n\nзапись\n", "N");
+        assert_eq!(verdict, AppendFm::Unreadable);
+        assert_eq!(out, "---\nпросто текст\n---\n\nзапись\n");
     }
 
     #[test]

@@ -412,8 +412,17 @@ impl WikiRepo for StubWiki {
     async fn write_doc(&self, _: &str, _: &str, _: &str) -> UsecaseResult<()> {
         Ok(())
     }
-    async fn append_doc(&self, _: &str, _: &str, _: &str) -> UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::AppendOutcome> {
+        Ok(uwuwu_usecase::AppendOutcome {
+            lines: 0,
+            fm: uwuwu_usecase::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 

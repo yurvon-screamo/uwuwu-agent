@@ -36,11 +36,20 @@ impl WikiRepo for MemWiki {
         self.0.lock().unwrap().insert(slug.into(), content.into());
         Ok(())
     }
-    async fn append_doc(&self, slug: &str, line: &str, _m: &str) -> UsecaseResult<usize> {
+    async fn append_doc(
+        &self,
+        slug: &str,
+        line: &str,
+        _m: &str,
+        _now: &str,
+    ) -> UsecaseResult<crate::AppendOutcome> {
         let mut docs = self.0.lock().unwrap();
         let entry = docs.entry(slug.into()).or_default();
         entry.push_str(&format!("{line}\n"));
-        Ok(entry.lines().count())
+        Ok(crate::AppendOutcome {
+            lines: entry.lines().count(),
+            fm: crate::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 

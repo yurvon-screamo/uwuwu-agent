@@ -284,6 +284,14 @@ pub struct DocDeleteCommit {
     pub post_check: PostCheck,
 }
 
+/// Исход append-записи: число строк после записи и то, что случилось с fm —
+/// квитанция тула обязана назвать освежение/пропуск `lastmod` (#2154).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppendOutcome {
+    pub lines: usize,
+    pub fm: crate::fm_guard::AppendFm,
+}
+
 /// Вики-репозиторий: чтение/запись доков (MCP docs_*, кроны, дример).
 #[async_trait]
 pub trait WikiRepo: Send + Sync {
@@ -309,8 +317,15 @@ pub trait WikiRepo: Send + Sync {
     /// Append строки в конец существующего дока (ff-only). Несуществующий
     /// таргет — доменный отказ AppendMissing (#1613: append не создаёт,
     /// создание — только docs_write); возвращает строк после записи
-    /// (#1353: ответ тула отражает факт, не эхо ввода).
-    async fn append_doc(&self, slug: &str, line: &str, message: &str) -> UsecaseResult<usize>;
+    /// (#1353: ответ тула отражает факт, не эхо ввода) и исход fm-ветки
+    /// (#2154: `lastmod` := now, шапка без fm не изобретается).
+    async fn append_doc(
+        &self,
+        slug: &str,
+        line: &str,
+        message: &str,
+        now: &str,
+    ) -> UsecaseResult<AppendOutcome>;
 
     /// Удаление файла дока ff-only коммитом; old_blob_sha — снимок живой
     /// версии из квитанции. Несовпадение blob в дереве коммита — явный
