@@ -1318,13 +1318,10 @@ impl TickStateStore for MemState {
             .addressed
             .insert(format!("{board}:{number}:{id}"), 1);
     }
-    fn asker_awaits(&self, session: &str) -> bool {
-        self.0
-            .lock()
-            .unwrap()
-            .questions
-            .iter()
-            .any(|(_, _, r)| r.asker_session == session && r.awaits_asker())
+    fn asker_awaits(&self, board: &str, number: u64, session: &str) -> bool {
+        self.0.lock().unwrap().questions.iter().any(|(b, n, r)| {
+            b == board && *n == number && r.asker_session == session && r.awaits_asker()
+        })
     }
 
     fn master_binding(&self, role: &str, project: &str) -> Option<(String, String, String)> {

@@ -406,3 +406,60 @@ async fn unknown_question_and_empty_text_are_refused() {
         .expect_err("неизвестный qid");
     assert!(err.to_string().contains("unknown question"), "{err}");
 }
+
+#[tokio::test]
+async fn a_question_without_a_target_is_not_notified_twice() {
+    let memory = closed_row_with_author().await;
+    let q = fixture(memory.clone(), vec!["ses_author", "ses_asker"]);
+    // Роли tester на строке нет: исход «нет сессии» ставится сразу, квитанция
+    // уже сказала спрашивающему про свежее прочтение — второго промпта нет,
+    // кап раунда не тратится (иначе UC-2 сжигал бы его на каждом вопросе).
+    for i in 1..=4 {
+        let receipt = q
+            .ask(AskRequest {
+                project: "uwuwu",
+                number: 1,
+                role: "tester",
+                text: &format!("вопрос без цели {i}"),
+                session: "ses_asker",
+            })
+            .await
+            .unwrap_or_else(|e| panic!("вопрос {i}: {e}"));
+        assert!(receipt.contains("no session"), "{receipt}");
+    }
+    let records = uwuwu_usecase::TickStateStore::questions(&*q.state, BOARD, 1);
+    assert_eq!(records.len(), 4);
+    assert!(
+        records.iter().all(|r| r.answer_notified),
+        "исход без цели уведомления не требует"
+    );
+    assert!(
+        records.iter().all(|r| !r.awaits_asker()),
+        "ожидание спрашивающего не держится — пинг не подавляется"
+    );
+}
+
+#[tokio::test]
+async fn a_question_on_a_row_outside_the_board_is_refused() {
+    let memory = closed_row_with_author().await;
+    let q = fixture(memory.clone(), vec!["ses_author", "ses_asker"]);
+    let before = memory.latest_comments(1).await.expect("лента").len();
+    let err = q
+        .ask(AskRequest {
+            project: "uwuwu",
+            number: 404,
+            role: "author",
+            text: "строка вне доски",
+            session: "ses_asker",
+        })
+        .await
+        .expect_err("строки вне доски адрес роли недоступен");
+    let text = err.to_string();
+    assert!(text.contains("not on board"), "{text}");
+    assert!(text.contains("Needs attention"), "{text}");
+    assert_eq!(
+        memory.latest_comments(1).await.expect("лента").len(),
+        before,
+        "отказ не постит в карточку"
+    );
+}

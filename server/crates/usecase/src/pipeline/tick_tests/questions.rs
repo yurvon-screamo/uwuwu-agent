@@ -214,7 +214,7 @@ async fn order_rule_defers_question_while_entry_is_open() {
     let holders = HashMap::from([(
         "ses_dev".to_string(),
         StageHolder {
-            slot: Slot::Dev,
+            slots: vec![Slot::Dev],
             blocked: true,
         },
     )]);
@@ -318,7 +318,6 @@ async fn ttl_marks_silent_and_notifies_the_asker() {
     record.set_state(uwuwu_domain::QuestionState::Delivered {
         target: "ses_tester".into(),
         at: 10,
-        target_was_holder: true,
     });
     let (u, sessions, state) =
         fixture(vec![ticket(7, Status::Testing)], record, Arc::new(TtlClock));
@@ -357,10 +356,14 @@ async fn asker_waits_until_the_reverse_leg_is_delivered() {
         Arc::new(FixedClock),
     );
     assert!(
-        state.asker_awaits("ses_asker"),
+        state.asker_awaits("B", 7, "ses_asker"),
         "ответ ещё не доставлен — пинг подавлен"
     );
-    assert!(!state.asker_awaits("ses_other"));
+    assert!(!state.asker_awaits("B", 7, "ses_other"));
+    assert!(
+        !state.asker_awaits("B", 8, "ses_asker"),
+        "чужая строка не подавляется"
+    );
 }
 
 #[tokio::test]
@@ -392,7 +395,64 @@ async fn stall_pass_suppresses_ping_while_a_question_is_open() {
         .unwrap();
     assert_eq!(act, crate::pipeline::stall_gates::StallAct::QuestionPending);
     assert_eq!(out.stall_question_pending, 1);
-    assert!(state.asker_awaits("ses_tester"));
+    assert!(state.asker_awaits("B", 7, "ses_tester"));
+}
+
+#[tokio::test]
+async fn delivery_uses_live_inputs_and_marks_the_stale_ones() {
+    let mut t = with_test_session(ticket(7, Status::Testing), "ses_tester");
+    // Строку поднял владелец: доставка идёт по живым входам, не по
+    // замороженным в записи (шаг 2 «Доставки», #2007).
+    t.set_complexity(uwuwu_domain::Complexity::High);
+    let mut record = question("q-1", "tester", Some("ses_tester"), "ses_asker", 100);
+    record.complexity = "low".into();
+    let (u, sessions, state) = fixture(vec![t], record, Arc::new(FixedClock));
+    let mut out = TickOutcome::default();
+    let mut active = 0usize;
+    u.question_pass(&plan(Mode::Live, 7), &HashMap::new(), &mut active, &mut out)
+        .await;
+    assert_eq!(out.questions_delivered, 1);
+    assert_eq!(out.questions_inputs_stale, 1, "дрейф входов посчитан");
+    let stored = state.questions("B", 7);
+    assert_eq!(stored[0].complexity, "high", "запись получает живые входы");
+    assert_eq!(sessions.prompts.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn addressed_comments_do_not_become_round_material_or_dev_boundary() {
+    let comments = vec![
+        CommentRef {
+            id: "c_old".into(),
+            created_ms: 10,
+            body: "старый".into(),
+        },
+        CommentRef {
+            id: "c_verdict".into(),
+            created_ms: 40,
+            body: "вердикт".into(),
+        },
+        CommentRef {
+            id: "c_q".into(),
+            created_ms: 90,
+            body: "**Вопрос q-1 к роли tester**".into(),
+        },
+    ];
+    let addressed = |id: &str| id == "c_q";
+    let fresh = crate::pipeline::actions::fresh_round_comments(&comments, Some(20), &addressed);
+    assert_eq!(
+        fresh.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        vec!["c_verdict"],
+        "свежесть отсекает старое, адресованное — нет в промпте"
+    );
+    assert!(
+        crate::pipeline::actions::fresh_round_comments(&comments, None, &addressed).is_empty(),
+        "без пробы активности материала раунда нет"
+    );
+    assert_eq!(
+        crate::pipeline::dev_gate::verdict_ms_ignoring_addressed(&comments, &addressed),
+        Some(40),
+        "Q&A-коммент не сдвигает границу дева"
+    );
 }
 
 #[test]
@@ -403,4 +463,169 @@ fn prompt_marker_does_not_collide_with_stage_markers() {
             "маркер вопроса пересекается со стадией {marker}"
         );
     }
+}
+
+/// Строка со сессией в ячейке Test.
+fn with_test_session(mut t: Task, session: &str) -> Task {
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Test,
+        uwuwu_domain::SessionRef::parse(session).unwrap(),
+    );
+    t.apply_fields(f);
+    t
+}
+
+#[tokio::test]
+async fn stage_holders_merge_rows_and_defer_on_any() {
+    let (u, _s, state) = fixture(
+        vec![],
+        question("q-1", "tester", Some("ses_tester"), "ses_asker", 100),
+        Arc::new(FixedClock),
+    );
+    let bp = board_plan();
+    let clean = with_test_session(ticket(7, Status::Testing), "ses_master");
+    let moved = with_test_session(ticket(8, Status::Testing), "ses_master");
+    let other = with_test_session(ticket(9, Status::Testing), "ses_tester");
+    // Переход строки 8 ещё не обработан: её держатель ждёт стадийную доставку.
+    state.set_last_seen_status("B", 8, Status::InProgress);
+    let rows = vec![(0, 0, &bp, clean), (0, 1, &bp, moved), (0, 2, &bp, other)];
+    let holders = u.stage_holders(&rows);
+    let master = holders.get("ses_master").expect("мастер-держатель");
+    assert_eq!(master.slots, vec![Slot::Test], "слоты не дублируются");
+    assert!(
+        master.blocked,
+        "держатель нескольких строк — дефер по любой"
+    );
+    assert!(master.holds(Slot::Test));
+    let solo = holders.get("ses_tester").expect("держатель чистой строки");
+    assert!(!solo.blocked, "маркер чужой строки не протекает");
+}
+
+#[tokio::test]
+async fn foreign_marker_does_not_defer_a_clean_row() {
+    let (u, sessions, state) = fixture(
+        vec![with_test_session(ticket(7, Status::Testing), "ses_tester")],
+        question("q-1", "tester", Some("ses_tester"), "ses_asker", 100),
+        Arc::new(FixedClock),
+    );
+    let bp = board_plan();
+    let clean = with_test_session(ticket(7, Status::Testing), "ses_tester");
+    let moved = with_test_session(ticket(8, Status::Testing), "ses_other");
+    state.set_last_seen_status("B", 8, Status::InProgress);
+    let rows = vec![(0, 0, &bp, clean), (0, 1, &bp, moved)];
+    let holders = u.stage_holders(&rows);
+    let mut out = TickOutcome::default();
+    let mut active = 0usize;
+    u.question_pass(&plan(Mode::Live, 7), &holders, &mut active, &mut out)
+        .await;
+    assert_eq!(out.questions_delivered, 1, "чужой маркер вопрос не держит");
+    assert_eq!(out.questions_order_deferred, 0);
+    assert_eq!(sessions.prompts.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn answer_leg_defers_while_the_asker_row_entry_is_open() {
+    let mut record = question("q-1", "tester", Some("ses_tester"), "ses_asker", 100);
+    record.set_state(uwuwu_domain::QuestionState::Answered {
+        comment_id: "c_a".into(),
+        by: uwuwu_domain::AnswerBy::Role,
+        at: 150,
+    });
+    let (u, sessions, state) = fixture(
+        vec![ticket(7, Status::Testing)],
+        record,
+        Arc::new(FixedClock),
+    );
+    let holders = HashMap::from([(
+        "ses_asker".to_string(),
+        StageHolder {
+            slots: vec![Slot::Dev],
+            blocked: true,
+        },
+    )]);
+    let mut out = TickOutcome::default();
+    let mut active = 0usize;
+    u.question_pass(&plan(Mode::Live, 7), &holders, &mut active, &mut out)
+        .await;
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "ответ ждёт входа"
+    );
+    assert_eq!(out.answers_order_deferred, 1);
+    assert_eq!(out.answers_delivered, 0);
+    assert!(
+        !state.questions("B", 7)[0].answer_notified,
+        "отметка доставки не ставится дефером"
+    );
+}
+
+#[tokio::test]
+async fn raw_tail_drops_addressed_comments_but_moves_the_cursor() {
+    let board = FakeBoard {
+        rows: Mutex::new(vec![]),
+        log: Mutex::default(),
+        comments: vec![
+            CommentRef {
+                id: "c_seen".into(),
+                created_ms: 5,
+                body: "уже доставлено".into(),
+            },
+            CommentRef {
+                id: "c_plain".into(),
+                created_ms: 10,
+                body: "обычный коммент".into(),
+            },
+            CommentRef {
+                id: "c_q".into(),
+                created_ms: 20,
+                body: "**Вопрос q-1 к роли tester**".into(),
+            },
+        ],
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
+    };
+    let state = MemState(Mutex::default());
+    state.set_last_comment_id_for("B", 7, Slot::Dev, "ses_dev", "c_seen");
+    state.mark_addressed_comment("B", 7, "c_q");
+    let tail = crate::pipeline::dev_tail::raw_tail(&board, &state, &board_plan(), 7, "ses_dev")
+        .await
+        .expect("хвост читается");
+    assert_eq!(tail.text, "обычный коммент", "Q&A-коммент в промпт не едет");
+    assert_eq!(
+        tail.last_id.as_deref(),
+        Some("c_q"),
+        "курсор двигается за весь хвост — иначе адресованный всплывёт"
+    );
+}
+
+#[test]
+fn question_live_rows_requires_full_sight() {
+    let bp = board_plan();
+    let boards = vec![(&bp, vec![ticket(7, Status::Testing)])];
+    let live = crate::pipeline::tick::question_live_rows(&boards, &[]).expect("полное зрение");
+    assert!(live.contains("B:7"));
+    assert!(
+        crate::pipeline::tick::question_live_rows(&boards, &["B2".to_string()]).is_none(),
+        "отказ доски откладывает prune: иначе снесло бы её открытые вопросы"
+    );
+}
+
+#[test]
+fn pass_gate_needs_the_switch_and_a_live_tick() {
+    use crate::pipeline::questions::pass_active;
+    assert!(pass_active(true, Mode::Live));
+    assert!(
+        !pass_active(false, Mode::Live),
+        "выключенный механизм молчит"
+    );
+    assert!(
+        !pass_active(true, Mode::Observe),
+        "observe-тик промптов не шлёт"
+    );
 }
