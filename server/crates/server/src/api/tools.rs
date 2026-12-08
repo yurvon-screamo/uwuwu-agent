@@ -303,7 +303,9 @@ pub fn tool_descriptors() -> Value {
              server reads the object as UTF-8 and posts it verbatim — no JSON/JS escaping \
              in the agent session. Exactly one of text/text_blob: both or neither is refused. \
              A missing object, non-UTF-8 bytes, an empty/whitespace-only object or an oversized \
-             object is refused without posting",
+             object is refused without posting. An attachment claim without an http(s) URL \
+             next to it is refused as well: blob_put → GET-check → URL near the claim, or \
+             «снимок не сохранён»",
             object(json!({
                 "number": integer("task number"),
                 "text": string("comment text (inline; for large reports use text_blob)"),
