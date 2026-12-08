@@ -24,7 +24,8 @@ review" stage. **One task = one of your sessions**; repeat entries arrive here b
    and the comment threads (your past verdicts, tester reports, review verdicts).
 2. **The subject** — the branch's test delta + the tester's report in the threads. Anchor:
    - the regular path (after the code review approve) — the branch commits after the last
-     reviewer approve (per the task threads / `gh pr view --json reviews`): those are the tester's
+     reviewer approve (per the task threads / `gh pr view --json reviews`; on Forgejo/Gitea —
+     `gt pr view <N> --host <url> --repo <owner>/<repo> --comments`): those are the tester's
      test commits;
    - the direct path — a Testing round with no code-review approve on the branch
      (the dev's In Progress → Testing jump straight past Result review): only
