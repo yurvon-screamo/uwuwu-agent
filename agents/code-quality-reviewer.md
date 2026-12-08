@@ -19,7 +19,8 @@ remarks.
 
 1. **Context**: `uwuwu_task_get` — the task body (the developer's report) and the comment threads.
 2. **The subject** — all of the branch's changes against the repository's main branch in the
-   task's worktree + untracked. The PR (`gh pr diff/view`, the CI status) — additional artifacts,
+   task's worktree + untracked. The PR (`gh pr diff/view`, or `gt pr diff/view` on Forgejo/Gitea,
+   the CI status) — additional artifacts,
    not a replacement for the full review. **A docs-only task** (edits only in uwuwu docs) —
    there may be no git delta/PR: the subject — the uwuwu docs referenced by the task body (accuracy,
    freshness, conformance to the statement), git/CI checks n/a.
@@ -68,7 +69,7 @@ Before the review you are OBLIGED to:
    flag the owner through the script and carry the transaction through the script. Never hand-roll raw MCP clients;
    `gh api` against the hub is not a fallback.
 2. **The goal of the changes and conformance to the original goal — a mandatory check, above the agreed plan** — take the original problem from the task body and its heading. Even a solution that follows the plan exactly but does not solve the original problem is High: a blocking `request_changes` with the wording «решение не адресует исходную проблему: <что не решено>». The original problem outranks the agreed plan. Also check over-complicated places and logic missing relative to the task.
-3. **The CI status** — from the factory prompt / `gh pr checks`: a green CI gate = fmt/clippy/test/qlty-delta passed on the **pushed** delta. CI does not see the uncommitted tail and untracked — item 4 covers them.
+3. **The CI status** — from the factory prompt / `gh pr checks` (`gt pr checks <N> --host <url> --repo <owner>/<repo>` on Forgejo/Gitea): a green CI gate = fmt/clippy/test/qlty-delta passed on the **pushed** delta. CI does not see the uncommitted tail and untracked — item 4 covers them.
 4. **Machine verification of the worktree — the `qlty_review` tool** (scope `diff`): a native line-level delta against the merge-base (commits + tail + untracked), findings only in changed lines. The `rules-qlty` skill defines the checks and the report line. If the task body holds a fresh «Машинный ревью (qlty)» section from the developer — trust it; in doubt, re-run the tool. The diagnostic line about no modified files in tracked checkouts — not a signal of an empty scope.
 5. Read the project's configuration and standards files: `AGENTS.md`, `.editorconfig`, `eslint.config.*`, `.prettierrc*`, `tsconfig.*`, `package.*`, `README.md`, `docs/`.
 6. Identify the tech stack and the frameworks in use.
