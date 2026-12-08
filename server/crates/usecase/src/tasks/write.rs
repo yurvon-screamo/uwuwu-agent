@@ -7,6 +7,7 @@ use crate::naming;
 use crate::ports::{
     Clock, CommentRef, IssueFieldStore, StatusDelivery, TaskBoardRepo, TickStateStore,
 };
+use crate::tasks::embedded_card;
 use crate::tasks::md_section;
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -815,10 +816,14 @@ impl TaskWriter for TaskWriteUseCase {
         // инвариант на границе: тело без fm и без дисплей-шапки task_get
         // (агенты могут копировать старый канон — сервер держит «fm снесён»
         // сам, #1151; fm-стек инцидента #1331)
+        // Срез обёрток и гард композитной карточки собраны в `embedded_card`:
+        // здесь один вызов. Для `task_body_section` вводом служит собранное
+        // тело, поэтому номер строки в отказе указывает на строку собранного
+        // тела, а не на строку переданной дельты (замечание Low ревью).
         let clean: String = if explicit_clear {
             String::new()
         } else {
-            strip_comments_tail(crate::fm_lite::strip(strip_task_get_header(input)))
+            embedded_card::clean(input, number)?
         };
         // Гард пустой записи судит по ЭФФЕКТИВНОМУ контенту — тому, что
         // уйдёт в replace_body (ревью #1572 Common-1): fm-блок или шапка
@@ -1131,7 +1136,7 @@ where
 /// Срез ограничен записями рендера, поэтому секции, дописанные после дампа,
 /// остаются на месте. Возвращает владельца: префикс и сохранённый хвост
 /// не образуют одного заимствованного среза.
-fn strip_comments_tail(input: &str) -> String {
+pub(crate) fn strip_comments_tail(input: &str) -> String {
     let mut current = input.to_string();
     while let Some((from, to)) = comments_tail_cut(&current) {
         current = format!("{}{}", &current[..from], &current[to..]);
@@ -1278,7 +1283,7 @@ fn is_comment_stamp(line: &str) -> bool {
 /// меняется — менять формы здесь; пин в tools_tests собран из
 /// реального рендера и краснеет при расхождении (#1604 — body_bytes;
 /// #1631 — fact_track).
-fn strip_task_get_header(md: &str) -> &str {
+pub(crate) fn strip_task_get_header(md: &str) -> &str {
     // Актуальный рендер (#1689): complexity между fact_track и type
     const KEYS: [&str; 9] = [
         "branch: ",
@@ -3468,6 +3473,227 @@ mod tests {
         );
         assert!(text.contains("task_get"), "рецепт чтения: {text}");
         assert!(text.contains("content: \"\""), "рецепт очистки: {text}");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, body, "носитель цел");
+    }
+
+    // ==== гард вставки композитной карточки в середину тела (#2149) ====
+
+    /// Полная копия карточки `task_get` по живому рендеру `api/tools.rs`:
+    /// девять ключей с `body_bytes`, тайтл-строка, fm-маркер и чужая секция.
+    fn pasted_card() -> &'static str {
+        "#1798 t — In Progress\n\n\
+         --- fm ---\n\
+         branch: work/task-1798\n\
+         pr: —\n\
+         automerge: true\n\
+         direct: false\n\
+         fact_track: true\n\
+         complexity: low\n\
+         type: bug\n\
+         body_hash: 0123456789abcdef\n\
+         body_bytes: 42\n\n\
+         ## Постановка\n\n\
+         Чужой фрагмент.\n"
+    }
+
+    /// Красный тест инцидента #1798: композит, вставленный в середину тела,
+    /// проходил под Ok-квитанцией — ведущая шапка и хвост срезались, а
+    /// середина оставалась эффективным контентом. Отказ обязан называть
+    /// место (секцию и строку) и рецепт; носитель не тронут.
+    #[tokio::test]
+    async fn set_body_refuses_card_pasted_into_middle() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let original = "## Постановка\n\nСвоё тело.\n\n## План\n\nСвой план.\n";
+        u.set_body("uwuwu", 1, Some(original)).await.unwrap();
+        let pasted = format!(
+            "## Постановка\n\nСвоё тело.\n\n{}\n## План\n\nСвой план.\n",
+            pasted_card()
+        );
+        let err = u
+            .set_body("uwuwu", 1, Some(&pasted))
+            .await
+            .expect_err("вставка карточки в середину — громкий отказ");
+        let text = err.to_string();
+        assert!(text.contains("embedded"), "причина отказа: {text}");
+        assert!(text.contains("line"), "место находки — строка: {text}");
+        assert!(text.contains("Постановка"), "секция находки: {text}");
+        assert!(text.contains("fence"), "рецепт обхода цитаты: {text}");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, original, "носитель цел");
+    }
+
+    /// Сдвиг номера строки (Low ревью фикс-раунда): ведущая карточка
+    /// срезается, вторая застряла в середине. Отказ обязан называть
+    /// строку 23 исходного ввода агента, а не строку очищенного текста.
+    #[tokio::test]
+    async fn set_body_line_number_counts_leading_card_offset() {
+        let (u, _) = writecase(Arc::new(FakeFields::default()));
+        let input = format!(
+            "{}## Постановка\n\nСвоё тело.\n\n{}\n## План\n\nСвой план.\n",
+            pasted_card(),
+            pasted_card()
+        );
+        let err = u
+            .set_body("uwuwu", 1, Some(&input))
+            .await
+            .expect_err("вторая карточка отклоняется");
+        let text = err.to_string();
+        assert!(
+            text.contains("line 23"),
+            "номер строки по вводу агента: {text}"
+        );
+    }
+
+    /// Легитимная цитата композитной карточки внутри код-фенса проходит
+    /// байт-в-байт (рекомендация А из постановки).
+    #[tokio::test]
+    async fn set_body_writes_card_quoted_in_fence() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = format!(
+            "## Постановка\n\n```markdown\n{}```\n\n## План\n\nСвой план.\n",
+            pasted_card()
+        );
+        u.set_body("uwuwu", 1, Some(&body))
+            .await
+            .expect("цитата в фенсе проходит");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, body, "тело записано байт-в-байт");
+    }
+
+    /// Маркер ленты сам по себе — второй признак склейки: в середине тела
+    /// он не является хвостом и не срезается старым кодом (записи за ним
+    /// нет), но остаётся мусором карточки.
+    #[tokio::test]
+    async fn set_body_refuses_comments_marker_in_middle() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let original = "## Постановка\n\nСвоё тело.\n";
+        u.set_body("uwuwu", 1, Some(original)).await.unwrap();
+        let pasted = "## Постановка\n\nСвоё тело.\n\n--- comments (latest 1 of 1) ---\n\nцитата\n";
+        let err = u
+            .set_body("uwuwu", 1, Some(pasted))
+            .await
+            .expect_err("маркер ленты в середине — громкий отказ");
+        let text = err.to_string();
+        assert!(text.contains("embedded"), "причина отказа: {text}");
+        assert!(text.contains("line"), "строка находки: {text}");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, original, "носитель цел");
+    }
+
+    /// Секционная дельта с цитатой карточки в фенсе проходит: второй путь
+    /// гарда не должен блокировать легитимное цитирование.
+    #[tokio::test]
+    async fn set_body_section_writes_card_quoted_in_fence() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## План\n\nСвой план.\n";
+        u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+        let hash = md_section::body_hash(body);
+        let quoted = format!("```markdown\n{}```\n", pasted_card());
+        u.set_body_section(
+            "uwuwu",
+            1,
+            SectionWrite {
+                section: "План",
+                content: Some(&quoted),
+                base_hash: &hash,
+                confirm: false,
+            },
+        )
+        .await
+        .expect("цитата в фенсе проходит и через секцию");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert!(
+            stored.contains("```markdown\n#1798 t — In Progress\n\n--- fm ---"),
+            "цитата цела: {stored}"
+        );
+    }
+
+    /// Штатный композит (шапка в начале, лента в конце) по-прежнему
+    /// срезается: гард не должен стрелять по позициям, которые чистит старый
+    /// код (#1648).
+    #[tokio::test]
+    async fn set_body_still_strips_leading_card_and_comments_tail() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let input = format!(
+            "{}## Постановка\n\nСвоё тело.\n\n--- comments (latest 1 of 1) ---\n---\n2026-12-08T04:52:37Z\nчужой коммент\n",
+            pasted_card()
+        );
+        u.set_body("uwuwu", 1, Some(&input))
+            .await
+            .expect("штатный композит срезается");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert!(stored.contains("## Постановка\n\nСвоё тело."), "{stored}");
+        assert!(!stored.contains("--- fm ---"), "шапка ушла: {stored}");
+        assert!(!stored.contains("comments (latest"), "лента ушла: {stored}");
+        assert!(
+            !stored.contains("2026-12-08"),
+            "штамп коммента ушёл: {stored}"
+        );
+    }
+
+    /// Секционный путь: та же вставка через `content` отклоняется с именем
+    /// секции; носитель цел (сценарий «склейка в середине отклонена»).
+    #[tokio::test]
+    async fn set_body_section_refuses_card_in_content() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Постановка\n\nСвоё тело.\n\n## План\n\nСвой план.\n";
+        u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+        let hash = md_section::body_hash(body);
+        let pasted = format!("{}\n## План\n\nСвой план.\n", pasted_card());
+        let err = u
+            .set_body_section(
+                "uwuwu",
+                1,
+                SectionWrite {
+                    section: "План",
+                    content: Some(&pasted),
+                    base_hash: &hash,
+                    confirm: false,
+                },
+            )
+            .await
+            .expect_err("композит в секционной дельте — громкий отказ");
+        let text = err.to_string();
+        // Карточка несёт h2, поэтому на секционном пути её перехватывает
+        // гард чужого заголовка (#2166) раньше детектора #2149. Оба отказа
+        // громкие и называют секцию; пин не зависит от порядка гардов.
+        assert!(
+            text.contains("foreign heading") || text.contains("embedded"),
+            "причина отказа: {text}"
+        );
+        assert!(text.contains("section «План»"), "секция в отказе: {text}");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, body, "носитель цел");
+    }
+
+    /// Секционный случай без заголовков (Low ревью фикс-раунда 2): фрагмент
+    /// `--- fm ---` с тремя якорями не перехватывается гардом #2166 — отказ
+    /// обязан быть именно `embedded`, то есть детектором #2149.
+    #[tokio::test]
+    async fn set_body_section_refuses_headingless_card_fragment() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Постановка\n\nСвоё тело.\n\n## План\n\nСвой план.\n";
+        u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+        let hash = md_section::body_hash(body);
+        let fragment =
+            "--- fm ---\nbranch: work/task-1798\npr: —\nbody_hash: 0123456789abcdef\n\nЧужой фрагмент.\n";
+        let err = u
+            .set_body_section(
+                "uwuwu",
+                1,
+                SectionWrite {
+                    section: "План",
+                    content: Some(fragment),
+                    base_hash: &hash,
+                    confirm: false,
+                },
+            )
+            .await
+            .expect_err("фрагмент карточки без заголовков отклоняется");
+        let text = err.to_string();
+        assert!(text.contains("embedded"), "детектор #2149: {text}");
+        assert!(text.contains("section «План»"), "секция в отказе: {text}");
         let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
         assert_eq!(stored, body, "носитель цел");
     }

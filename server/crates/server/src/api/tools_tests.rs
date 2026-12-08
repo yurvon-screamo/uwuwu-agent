@@ -2540,36 +2540,46 @@ async fn task_body_crlf_fm_readback_is_clean_and_idempotent() {
     );
 }
 
-/// #1604 (ревью раунда 5, Low-2): строгость зеркала держится и на
+/// #1604 (ревью раунда 5, Low-2) + #2149: строгость зеркала держится и на
 /// актуальной 8-ключевой форме (fact_track + body_bytes после слива
-/// #1631) — чужая строка между type и body_hash ломает срез, и вся
-/// копия карточки пишется телом целиком. Пин собран из реального
-/// рендера.
+/// #1631) — чужая строка между type и body_hash ломает срез, и копия
+/// карточки не срезается. Гард #2149 её отклоняет: мусор в тело не пишется.
+/// Пин самой срезки живёт в юните `task_get_header_partial_or_foreign_is_kept`.
 #[tokio::test]
-async fn task_body_keeps_real_render_header_with_foreign_line() {
+async fn task_body_refuses_real_render_header_with_foreign_line() {
     let (tools, memory) = hub();
-    let body = "## Постановка\n\nчистое тело.\n";
-    let (number, _) = create_task(&tools, "t: чужая строка в шапке", body).await;
+    let (number, _) = create_task(
+        &tools,
+        "t: чужая строка в шапке",
+        "## Постановка\n\nчистое тело.\n",
+    )
+    .await;
+    let body = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body;
 
     let card = call(&tools, "task_get", json!({ "number": number }))
         .await
         .expect("get");
     let fm_start = card.find("--- fm ---").expect("fm-блок");
-    let body_at = card.find(body).expect("тело в выводе карточки");
+    let body_at = card.find(&body).expect("тело в выводе карточки");
     let header = &card[fm_start..body_at];
 
     let at = header.find("body_hash: ").expect("body_hash в шапке");
     let poisoned = format!("{}чужой ключ: x\n{}", &header[..at], &header[at..]);
     let payload = format!("{poisoned}{body}");
 
-    let receipt = call(
+    let err = call(
         &tools,
         "task_body",
         json!({ "number": number, "body": &payload }),
     )
     .await
-    .expect("task_body ок");
-    assert!(receipt.contains("replaced"), "квитанция: {receipt}");
+    .expect_err("скопированная карточка отклоняется");
+    assert!(err.contains("embedded"), "причина отказа: {err}");
+    assert!(err.contains("line"), "строка находки: {err}");
 
     let stored = memory
         .read_issue("Задачи uwuwu", number)
@@ -2577,8 +2587,8 @@ async fn task_body_keeps_real_render_header_with_foreign_line() {
         .expect("read")
         .body;
     assert_eq!(
-        stored, payload,
-        "чужой ключ ломает срез — копия карточки пишется целиком: {stored}"
+        stored, body,
+        "чужой ключ ломает срез — но гард не даёт мусору лечь в тело: {stored}"
     );
 }
 
@@ -4445,10 +4455,10 @@ async fn task_body_refuses_header_and_tail_without_body() {
     assert!(stored.contains("тело остаётся"), "носитель цел: {stored}");
 }
 
-/// #1648 + #2166: копия карточки в `content` секции несёт чужие H2 — отказ
-/// до записи, носитель цел (лента комментов не легла ни при каком исходе).
+/// #1648 + #2149 + #2166: копия карточки в `content` секции несёт чужие H2 и
+/// fm-шапку — отказ до записи, носитель цел (лента комментов не легла).
 #[tokio::test]
-async fn task_body_section_refuses_copied_card_with_foreign_heading() {
+async fn task_body_section_refuses_copied_card_in_content() {
     let (tools, memory) = hub();
     let original_body = "## Постановка\n\nтело.\n\n## План\n\nстарое.\n";
     let (number, _) = create_task(&tools, "t: копия в content", original_body).await;
@@ -4480,14 +4490,22 @@ async fn task_body_section_refuses_copied_card_with_foreign_heading() {
     )
     .await
     .expect_err("скопированная карточка в content отклоняется");
-    assert!(err.contains("foreign heading"), "причина отказа: {err}");
-    assert!(err.contains("## Постановка"), "имя чужого заголовка: {err}");
+    assert!(
+        err.contains("foreign heading") || err.contains("embedded"),
+        "причина отказа: {err}"
+    );
     assert!(err.contains("section «План»"), "секция в отказе: {err}");
     let stored = memory
         .read_issue("Задачи uwuwu", number)
         .await
         .expect("read")
         .body;
+    assert!(!stored.contains("--- fm ---"), "шапка не легла: {stored}");
+    assert!(!stored.contains("--- comments"), "маркер не лёг: {stored}");
+    assert!(
+        !stored.contains("лента источника"),
+        "лента не легла: {stored}"
+    );
     assert_eq!(stored, source, "носитель цел: {stored}");
 
     // Плечо плана: лента в `content`, после неё дописан H2-хвост — отказ,
