@@ -291,18 +291,33 @@ export const startWebSocketTunnel = (): import("bun").WebSocketHandler<TunnelDat
     data: { upstreamUrl: "" } as TunnelData,
     open(incoming) {
       const parsed = parseProxyPath(incoming.data.upstreamUrl)
-      if (parsed === null || !/^wss?:\/\//i.test(parsed.targetBase)) {
+      if (parsed === null) {
         incoming.close(1008, "sticky-retry: invalid tunnel target")
         return
       }
-      const upstreamUrl = buildUpstreamUrl(parsed.targetBase, parsed.appendedPath)
+      // model.request rewrites baseURL to https://… even for WS requests:
+      // the SDK turns it into ws:// only when it builds the socket, so the
+      // encoded target in our path stays http(s). Normalize it here.
+      const base = parsed.targetBase.replace(/^http:\/\//i, "ws://").replace(/^https:\/\//i, "wss://")
+      if (!/^wss?:\/\//i.test(base)) {
+        incoming.close(1008, "sticky-retry: invalid tunnel target")
+        return
+      }
+      const upstreamUrl = buildUpstreamUrl(base, parsed.appendedPath)
+      log(`ws-tunnel ${originAndPath(upstreamUrl)}`)
       const upstream = new WebSocket(upstreamUrl)
       upstreams.set(incoming, upstream)
       upstream.onmessage = (event) => {
         if (incoming.readyState === WebSocket.OPEN) incoming.send(event.data as string | ArrayBuffer | Uint8Array)
       }
-      upstream.onclose = () => closeBoth(incoming, 1000, "upstream closed")
-      upstream.onerror = () => closeBoth(incoming, 1011, "upstream error")
+      upstream.onclose = (event) => {
+        log(`ws-tunnel upstream closed code=${event.code} reason=${oneLine(event.reason)} url=${originAndPath(upstreamUrl)}`)
+        closeBoth(incoming, 1000, "upstream closed")
+      }
+      upstream.onerror = () => {
+        log(`ws-tunnel upstream error url=${originAndPath(upstreamUrl)}`)
+        closeBoth(incoming, 1011, "upstream error")
+      }
     },
     message(incoming, message) {
       const upstream = upstreams.get(incoming)
