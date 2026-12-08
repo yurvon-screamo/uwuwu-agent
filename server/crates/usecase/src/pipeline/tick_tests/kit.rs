@@ -406,6 +406,15 @@ pub(super) struct FakeSessions {
     /// тишины и интервалом раунда; лишний вызов = HTTP-зов на каждую
     /// строку каждый тик (прецедент compaction_calls #1857).
     pub(super) jobs_calls: std::sync::atomic::AtomicUsize,
+
+    /// Возраст джоба конкретной сессии (#2150): точечная проба для пина
+    /// «первый кандидат удержан — взять второго». Общий `background_busy_age`
+    /// остаётся для сталл-пинов.
+    pub(super) background_busy_by_session: Mutex<std::collections::HashMap<String, u64>>,
+
+    /// Переопределение хвоста assistant-сообщения (#2150): реальная форма
+    /// `finish="tool-calls"` при ходе с тулой; None — старый `idle_reply`.
+    pub(super) assistant_reply: Mutex<Option<crate::ports::AssistantReply>>,
 }
 
 /// Слепок живой сессии в фейке: (id, agent, directory, outcome, updated).
@@ -463,6 +472,8 @@ impl FakeSessions {
             background_busy_age: None,
             jobs_err_sessions: Mutex::default(),
             jobs_calls: std::sync::atomic::AtomicUsize::new(0),
+            background_busy_by_session: Mutex::default(),
+            assistant_reply: Mutex::default(),
         }
     }
     pub(super) fn with_live(agent: &str) -> Self {
@@ -578,7 +589,13 @@ impl AgentSessionGateway for FakeSessions {
                 "background_busy недоступен (мок #1823)".into(),
             ));
         }
-        Ok(self.background_busy_age)
+        Ok(self
+            .background_busy_by_session
+            .lock()
+            .unwrap()
+            .get(s)
+            .copied()
+            .or(self.background_busy_age))
     }
     async fn run_command(&self, _s: &str, _n: &str, _a: &str, _b: u64) -> UsecaseResult<()> {
         Ok(())
@@ -667,12 +684,14 @@ impl AgentSessionGateway for FakeSessions {
         &self,
         _s: &str,
     ) -> UsecaseResult<Option<crate::ports::AssistantReply>> {
-        Ok(self.idle_reply.then(|| crate::ports::AssistantReply {
-            created_ms: self.activity_ms.unwrap_or_default(),
-            text: String::new(),
-            finished: true,
-            is_latest: true,
-            finish: Some("stop".into()),
+        Ok(self.assistant_reply.lock().unwrap().clone().or_else(|| {
+            self.idle_reply.then(|| crate::ports::AssistantReply {
+                created_ms: self.activity_ms.unwrap_or_default(),
+                text: String::new(),
+                finished: true,
+                is_latest: true,
+                finish: Some("stop".into()),
+            })
         }))
     }
     async fn context_usage_pct(

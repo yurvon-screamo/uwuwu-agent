@@ -117,6 +117,8 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
         background_busy_age: None,
         jobs_err_sessions: Mutex::default(),
         jobs_calls: std::sync::atomic::AtomicUsize::new(0),
+        background_busy_by_session: Mutex::default(),
+        assistant_reply: Mutex::default(),
     };
     let (u, _, _, _) = usecase_with_sessions(
         vec![dead, candidate],
