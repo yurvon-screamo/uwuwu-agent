@@ -1281,6 +1281,59 @@ impl TickStateStore for MemState {
             slot.2 = record;
         }
     }
+    fn mutate_question(
+        &self,
+        board: &str,
+        number: u64,
+        qid: &str,
+        f: crate::ports::QuestionMutator,
+    ) -> Result<Option<crate::tasks::questions::QuestionRecord>, uwuwu_domain::TransitionError>
+    {
+        let mut g = self.0.lock().unwrap();
+        let Some(slot) = g
+            .questions
+            .iter_mut()
+            .find(|(b, n, r)| b == board && *n == number && r.qid == qid)
+        else {
+            return Ok(None);
+        };
+        f(&mut slot.2)?;
+        Ok(Some(slot.2.clone()))
+    }
+
+    fn take_question_cap(
+        &self,
+        board: &str,
+        number: u64,
+        role: &str,
+        round: &str,
+        cap: u32,
+    ) -> Option<u32> {
+        let key = format!("{board}:{number}:{role}");
+        let mut g = self.0.lock().unwrap();
+        let used = g
+            .question_caps
+            .get(&key)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| *count)
+            .unwrap_or(0);
+        if used >= cap {
+            return None;
+        }
+        g.question_caps.insert(key, (round.to_string(), used + 1));
+        Some(cap - used - 1)
+    }
+
+    fn release_question_cap(&self, board: &str, number: u64, role: &str, round: &str) {
+        let key = format!("{board}:{number}:{role}");
+        let mut g = self.0.lock().unwrap();
+        if let Some((stored, count)) = g.question_caps.get_mut(&key) {
+            if stored == round {
+                *count = count.saturating_sub(1);
+            }
+        }
+    }
+
     fn question_cap(&self, board: &str, number: u64, role: &str) -> Option<(String, u32)> {
         self.0
             .lock()
@@ -1318,10 +1371,13 @@ impl TickStateStore for MemState {
             .addressed
             .insert(format!("{board}:{number}:{id}"), 1);
     }
-    fn asker_awaits(&self, board: &str, number: u64, session: &str) -> bool {
-        self.0.lock().unwrap().questions.iter().any(|(b, n, r)| {
-            b == board && *n == number && r.asker_session == session && r.awaits_asker()
-        })
+    fn asker_awaits(&self, session: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .questions
+            .iter()
+            .any(|(_, _, r)| r.asker_session == session && r.awaits_asker())
     }
 
     fn master_binding(&self, role: &str, project: &str) -> Option<(String, String, String)> {

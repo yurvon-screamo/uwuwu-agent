@@ -356,14 +356,10 @@ async fn asker_waits_until_the_reverse_leg_is_delivered() {
         Arc::new(FixedClock),
     );
     assert!(
-        state.asker_awaits("B", 7, "ses_asker"),
+        state.asker_awaits("ses_asker"),
         "ответ ещё не доставлен — пинг подавлен"
     );
-    assert!(!state.asker_awaits("B", 7, "ses_other"));
-    assert!(
-        !state.asker_awaits("B", 8, "ses_asker"),
-        "чужая строка не подавляется"
-    );
+    assert!(!state.asker_awaits("ses_other"));
 }
 
 #[tokio::test]
@@ -395,7 +391,7 @@ async fn stall_pass_suppresses_ping_while_a_question_is_open() {
         .unwrap();
     assert_eq!(act, crate::pipeline::stall_gates::StallAct::QuestionPending);
     assert_eq!(out.stall_question_pending, 1);
-    assert!(state.asker_awaits("B", 7, "ses_tester"));
+    assert!(state.asker_awaits("ses_tester"));
 }
 
 #[tokio::test]
@@ -455,6 +451,164 @@ fn addressed_comments_do_not_become_round_material_or_dev_boundary() {
     );
 }
 
+#[tokio::test]
+async fn a_question_about_a_foreign_row_still_suppresses_the_asker_ping() {
+    // Сценарий инцидента (US-1): держатель строки 7 спросил роль строки 8.
+    // Ожидание ответа — не тишина его собственной строки: пинг подавлен,
+    // строка не уезжает в Needs attention (широту держит TTL).
+    let mut t = ticket(7, Status::Testing);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Test,
+        uwuwu_domain::SessionRef::parse("ses_tester").unwrap(),
+    );
+    t.apply_fields(f);
+    let (u, _sessions, state) = fixture(
+        vec![t.clone()],
+        question("q-1", "author", Some("ses_dev"), "ses_tester", 100),
+        Arc::new(FixedClock),
+    );
+    {
+        let mut g = state.0.lock().unwrap();
+        g.questions.clear();
+        g.questions.push((
+            "B".into(),
+            8,
+            question("q-8", "author", Some("ses_dev"), "ses_tester", 100),
+        ));
+    }
+    let mut out = TickOutcome::default();
+    let act = u
+        .stall_pass(
+            &board_plan(),
+            &t,
+            crate::pipeline::tick::CupGate {
+                policy: plan(Mode::Live, 7).policy,
+                active_now: 0,
+            },
+            &mut out,
+        )
+        .await
+        .unwrap();
+    assert_eq!(act, crate::pipeline::stall_gates::StallAct::QuestionPending);
+    assert_eq!(out.stall_question_pending, 1);
+}
+
+#[test]
+fn delivery_never_overwrites_an_answer_that_arrived_first() {
+    // Ответ роли, пришедший, пока шёл промпт доставки: запись остаётся
+    // Answered, доставка только фиксирует слот и живые входы.
+    let mut record = question("q-1", "tester", Some("ses_tester"), "ses_asker", 100);
+    record.set_state(uwuwu_domain::QuestionState::Answered {
+        comment_id: "c_a".into(),
+        by: uwuwu_domain::AnswerBy::Role,
+        at: 150,
+    });
+    crate::pipeline::questions::apply_delivery(&mut record, 200, true, "high", "high");
+    assert!(matches!(record.state, QuestionStateWire::Answered { .. }));
+    assert!(record.target_was_holder);
+    assert_eq!(record.complexity, "high");
+
+    // Обычный путь: Queued → Delivered.
+    let mut queued = question("q-2", "tester", Some("ses_tester"), "ses_asker", 100);
+    crate::pipeline::questions::apply_delivery(&mut queued, 200, false, "regular", "medium");
+    assert!(matches!(queued.state, QuestionStateWire::Delivered { .. }));
+}
+
+#[test]
+fn late_answer_is_not_marked_as_delivered() {
+    let delivered = QuestionStateWire::Unanswered {
+        reason: uwuwu_usecase_unanswered_reason_silent(),
+        at: 200,
+    };
+    let mut fresh = question("q-1", "tester", Some("ses_tester"), "ses_asker", 100);
+    // Роль ответила после исхода: состояние уехало — отметка не ставится,
+    // следующий тик донесёт настоящий ответ.
+    fresh.set_state(uwuwu_domain::QuestionState::Answered {
+        comment_id: "c_a".into(),
+        by: uwuwu_domain::AnswerBy::Role,
+        at: 250,
+    });
+    crate::pipeline::questions::mark_answer_delivered(&mut fresh, &delivered);
+    assert!(!fresh.answer_notified);
+
+    // Состояние не уехало — отметка ставится.
+    let mut same = question("q-2", "tester", Some("ses_tester"), "ses_asker", 100);
+    same.set_state(uwuwu_domain::QuestionState::Delivered {
+        target: "ses_tester".into(),
+        at: 200,
+    });
+    let snapshot = same.state.clone();
+    crate::pipeline::questions::mark_answer_delivered(&mut same, &snapshot);
+    assert!(same.answer_notified);
+}
+
+fn uwuwu_usecase_unanswered_reason_silent() -> crate::tasks::questions::UnansweredReasonWire {
+    crate::tasks::questions::UnansweredReasonWire::Silent {
+        target: "ses_tester".into(),
+    }
+}
+
+#[tokio::test]
+async fn run_puts_a_waiting_holder_into_the_order_rule() {
+    // Связка боевого пути: run → stage_holders → question_pass. Открытый
+    // раунд-маркер строки держит вопрос до стадийной доставки.
+    let mut t = ticket(7, Status::Testing);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Test,
+        uwuwu_domain::SessionRef::parse("ses_tester").unwrap(),
+    );
+    t.apply_fields(f);
+    let (u, sessions, state) = fixture(
+        vec![t],
+        question("q-1", "tester", Some("ses_tester"), "ses_asker", 100),
+        Arc::new(FixedClock),
+    );
+    state.set_round_reentry_pending("B", 7);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.questions_order_deferred, 1, "вход стадии идёт первым");
+    assert!(
+        sessions
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|p| !p.contains(QUESTION_PROMPT_MARKER)),
+        "вопрос не доставлен мимо входа"
+    );
+}
+
+#[tokio::test]
+async fn a_round_marker_on_a_dev_row_is_foreign_and_does_not_defer() {
+    // Раунд-маркер ставится Test/ревью-слотам: на Dev-строке он чужой и
+    // вопрос роли Dev идёт (Gherkin «анти-цикл и границы»).
+    let mut t = ticket(7, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev").unwrap(),
+    );
+    t.apply_fields(f);
+    let (u, sessions, state) = fixture(
+        vec![t],
+        question("q-1", "author", Some("ses_dev"), "ses_asker", 100),
+        Arc::new(FixedClock),
+    );
+    state.set_round_reentry_pending("B", 7);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.questions_order_deferred, 0);
+    assert_eq!(out.questions_delivered, 1, "чужой маркер вопрос не держит");
+    let question_prompts = sessions
+        .prompts
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|p| p.contains(QUESTION_PROMPT_MARKER))
+        .count();
+    assert_eq!(question_prompts, 1, "вопрос доставлен");
+}
+
 #[test]
 fn prompt_marker_does_not_collide_with_stage_markers() {
     for (_, marker) in crate::pipeline::STAGE_PROMPTS {
@@ -503,7 +657,7 @@ async fn stage_holders_merge_rows_and_defer_on_any() {
 }
 
 #[tokio::test]
-async fn foreign_marker_does_not_defer_a_clean_row() {
+async fn a_pending_transition_of_another_row_does_not_defer_the_question() {
     let (u, sessions, state) = fixture(
         vec![with_test_session(ticket(7, Status::Testing), "ses_tester")],
         question("q-1", "tester", Some("ses_tester"), "ses_asker", 100),
