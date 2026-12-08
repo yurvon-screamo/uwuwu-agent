@@ -244,7 +244,10 @@ pub fn tool_descriptors() -> Value {
              row outside the pipeline until the owner promotes it; title unique; \
              direct — straight to In Progress; an owner order «here and now»/«сделай \
              сейчас» is a direct task — set direct, unsure → ask before create: a \
-             direct order born without the flag silently runs the full pipeline)",
+             direct order born without the flag silently runs the full pipeline. \
+             An attachment claim in the body without an http(s) URL next to it is \
+             refused: blob_put → GET-check → put the URL in the body, or say \
+             «снимок не сохранён»)",
             object(json!({
                 "title": string("title (unique on the board)"),
                 "project": string("project; default uwuwu"),
@@ -461,7 +464,8 @@ pub fn tool_descriptors() -> Value {
              it, so the agent never escapes a large literal (same channel as task_comment's \
              text_blob). Exactly one of body/body_blob: both are refused. An empty or \
              whitespace-only blob object is refused — it must never clear the body (only an \
-             explicit body: \"\" clears deliberately)",
+             explicit body: \"\" clears deliberately). An attachment claim without an http(s) URL next to it is \
+             refused: blob_put → GET-check → URL in the body, or «снимок не сохранён»",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
