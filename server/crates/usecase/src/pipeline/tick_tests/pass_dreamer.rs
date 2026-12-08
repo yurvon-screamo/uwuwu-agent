@@ -316,10 +316,20 @@ async fn dreamer_takes_session_after_stale_turn_marker() {
     assert_eq!(sessions.prompts.lock().unwrap().len(), 1);
 }
 
-/// Контроль к предыдущему пину: тот же срез, но ход завершён — спавн есть.
+/// Контроль рабочей ветки предиката: тот же срез, но в хвосте свежий
+/// assistant с `finish=stop` — ход завершён, дример обязан спавниться.
 #[tokio::test]
 async fn dreamer_takes_idle_session_after_finished_turn() {
-    let sessions = Arc::new(FakeSessions::new());
+    let sessions = Arc::new(FakeSessions {
+        assistant_reply: Mutex::new(Some(crate::ports::AssistantReply {
+            created_ms: DREAM_NOW - 5 * 60_000,
+            text: String::new(),
+            finished: true,
+            is_latest: true,
+            finish: Some("stop".into()),
+        })),
+        ..FakeSessions::new()
+    });
     sessions
         .extra
         .lock()
@@ -464,6 +474,53 @@ async fn dreamer_job_probe_aggregates_executor_failures() {
     );
     let err = router
         .background_busy_any("ses_target")
+        .await
+        .expect_err("все executor-ы отказали");
+    let text = err.to_string();
+    assert!(
+        text.contains("default") && text.contains("node-b"),
+        "{text}"
+    );
+}
+
+/// Проба хвоста, как и проба джобов, обязана дойти до исполнителя,
+/// которому принадлежит сессия: дефолт отвечает SessionNotFound.
+#[tokio::test]
+async fn dreamer_reply_probe_reaches_named_executor() {
+    use crate::pipeline::degraded_list_support::RecordingGw;
+
+    let default = RecordingGw::reply_failing();
+    let named = Arc::new(FakeSessions {
+        idle_reply: true,
+        ..FakeSessions::new()
+    });
+    let router = SessionRouter::new(
+        "default",
+        default,
+        vec![("node-b".into(), named)],
+        std::collections::HashMap::new(),
+    );
+    let reply = router
+        .last_assistant_reply_any("ses_target")
+        .await
+        .expect("reply probe")
+        .expect("assistant reply");
+    assert_eq!(reply.finish.as_deref(), Some("stop"));
+}
+
+/// Все исполнители отказали в пробе хвоста — Err со списком причин.
+#[tokio::test]
+async fn dreamer_reply_probe_aggregates_executor_failures() {
+    use crate::pipeline::degraded_list_support::RecordingGw;
+
+    let router = SessionRouter::new(
+        "default",
+        RecordingGw::reply_failing(),
+        vec![("node-b".into(), RecordingGw::reply_failing())],
+        std::collections::HashMap::new(),
+    );
+    let err = router
+        .last_assistant_reply_any("ses_target")
         .await
         .expect_err("все executor-ы отказали");
     let text = err.to_string();

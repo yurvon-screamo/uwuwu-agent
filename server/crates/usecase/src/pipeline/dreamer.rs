@@ -222,7 +222,15 @@ impl DreamerUseCase {
                 let in_flight = !reply.is_latest
                     || !reply.finished
                     || reply.finish.as_deref() == Some("tool-calls");
-                if in_flight && now.saturating_sub(reply.created_ms) < TURN_STALE_MS {
+                // для свежего промпта поверх старого ответа возраст идёт
+                // от промпта (time.updated), а не от прошлого assistant —
+                // иначе сессия раньше времени перестанет удерживаться.
+                let since = if reply.is_latest {
+                    reply.created_ms
+                } else {
+                    s.updated_ms
+                };
+                if in_flight && now.saturating_sub(since) < TURN_STALE_MS {
                     tracing::info!(
                         event = "dreamer.turn_in_flight_skip",
                         target = %s.id,

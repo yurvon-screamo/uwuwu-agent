@@ -589,16 +589,13 @@ impl AgentSessionGateway for FakeSessions {
                 "background_busy недоступен (мок #1823)".into(),
             ));
         }
-        if let Some(age) = self
+        Ok(self
             .background_busy_by_session
             .lock()
             .unwrap()
             .get(s)
             .copied()
-        {
-            return Ok(Some(age));
-        }
-        Ok(self.background_busy_age)
+            .or(self.background_busy_age))
     }
     async fn run_command(&self, _s: &str, _n: &str, _a: &str, _b: u64) -> UsecaseResult<()> {
         Ok(())
@@ -687,15 +684,14 @@ impl AgentSessionGateway for FakeSessions {
         &self,
         _s: &str,
     ) -> UsecaseResult<Option<crate::ports::AssistantReply>> {
-        if let Some(reply) = self.assistant_reply.lock().unwrap().clone() {
-            return Ok(Some(reply));
-        }
-        Ok(self.idle_reply.then(|| crate::ports::AssistantReply {
-            created_ms: self.activity_ms.unwrap_or_default(),
-            text: String::new(),
-            finished: true,
-            is_latest: true,
-            finish: Some("stop".into()),
+        Ok(self.assistant_reply.lock().unwrap().clone().or_else(|| {
+            self.idle_reply.then(|| crate::ports::AssistantReply {
+                created_ms: self.activity_ms.unwrap_or_default(),
+                text: String::new(),
+                finished: true,
+                is_latest: true,
+                finish: Some("stop".into()),
+            })
         }))
     }
     async fn context_usage_pct(
