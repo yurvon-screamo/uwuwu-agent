@@ -159,8 +159,8 @@ pub const F_DIRECT: &str = "Direct";
 
 /// Единое имя поля fact_track (#1631): класс строк «без Design и без
 /// тестирования, только In Progress → Result review → Review».
-/// Как direct: пишется только create (свойство рождения, immutable),
-/// task_edit его не принимает (чужой ключ — громкий отказ #1572).
+/// В отличие от direct, правится и на живой строке: `task_edit` несёт
+/// флаг в set_board_cells (#1989), create-only-гард #1572 его не режет.
 pub const F_FACT_TRACK: &str = "FactTrack";
 
 /// Имя нативного поля issue со сложностью задачи (#1689). Опции

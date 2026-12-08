@@ -76,6 +76,44 @@ pub(crate) fn toggles_fence(line: &str) -> bool {
     line.trim_start().starts_with("```")
 }
 
+/// (1-based номер строки, байт-точная строка) переключателя, открывшего
+/// незакрытый кодовый фенс в контенте; None — фенсы парны. Счёт тем же
+/// предикатом `toggles_fence`, что и скан секций: нечётное число
+/// переключателей оставляет последний фенс открытым, и все заголовки ниже
+/// становятся недоступными для секционной записи (#2156). Скопированный
+/// хвост комментов в тело не попадает (write.rs: strip_comments_tail) — его
+/// фенсы не должны давать отказ по чужой причине (ревью #2156 Low); маркер
+/// внутри фенса — часть контента, не хвост.
+pub(crate) fn unclosed_fence_line(content: &str) -> Option<(usize, &str)> {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut open = None;
+    for (index, &line) in lines.iter().enumerate() {
+        // тот же предикат, что и у среза ленты (ревью #2156 Low): маркер
+        // без записей в тело не срежется — фенс ниже подлежит гарду
+        if super::write::comments_tail_starts_at(&lines, index, open.is_some()) {
+            break;
+        }
+        if toggles_fence(line) {
+            open = if open.is_some() {
+                None
+            } else {
+                Some((index + 1, line))
+            };
+        }
+    }
+    open
+}
+
+/// Тёзка искомого заголовка внутри незакрытого фенса тела: байт-точная
+/// строка, её уровень и строка открытия фенса (ревью #2156 Common — уровень
+/// запроса не определяет, доступна ли секция).
+struct FencedMatch<'a> {
+    line: &'a str,
+    level: usize,
+    fence_line: usize,
+    fence_text: &'a str,
+}
+
 /// Исход секционной замены.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SectionEdit {
@@ -175,11 +213,16 @@ pub fn replace_md_section(
 /// вне кодового фенса (gherkin-фенсы bug-шаблонов несут строки «# …» —
 /// фенс-трекинг обязателен). ATX-заголовок уровня ≤ пина вне фенса
 /// отклоняется до сборки блока (#2166); подзаголовки глубже пина и строки
-/// в фенсах проходят. Секции на пине нет + тёзка на другом уровне → Err
-/// (твин-гард: уровень, байт-точная строка, рецепт); для пина h2 без
-/// тёзки — append в конец чистым `## {want}`, для прочих пинов — Err
-/// (append только h2); запрос очистки отсутствующей секции (пустой
-/// content + секции нет) → Err — append создал бы пустую секцию.
+/// в фенсах проходят. Контент с непарным фенсом отклоняется до записи
+/// (#2156): иначе последующие заголовки тела стали бы недоступны. Тёзка
+/// искомого заголовка любого уровня внутри незакрытого фенса тела — отдельный
+/// отказ с рецептом закрыть фенс, а не менять уровень/имя; тело, оканчивающееся
+/// внутри незакрытого фенса, не принимает append — секция легла бы в фенс.
+/// Секции на пине нет + тёзка на другом уровне → Err (твин-гард: уровень,
+/// байт-точная строка, рецепт); для пина h2 без тёзки — append в конец
+/// чистым `## {want}`, для прочих пинов — Err (append только h2); запрос
+/// очистки отсутствующей секции (пустой content + секции нет) → Err —
+/// append создал бы пустую секцию.
 pub fn replace_md_section_prepared(
     md: &str,
     section: &str,
@@ -187,12 +230,26 @@ pub fn replace_md_section_prepared(
 ) -> Result<(String, SectionEdit), String> {
     let (pin, want) = normalize_heading_query(section);
     reject_section_level_heading(content, section, pin)?;
+    // Гард парности (#2156) идёт после снятия ведущей копии и гарда #2166:
+    // контент уже эффективный, исчезнувшие копии не должны ломать фенсы.
+    // Непарный контент делает заголовки ниже недоступными — отказ до записи
+    // (append и замена идут одним путём); авто-закрытия нет (ADR-065).
+    if let Some((fence_line, fence_text)) = unclosed_fence_line(content) {
+        return Err(format!(
+            "section «{section}» content has an unclosed code fence opened at content line \
+             {fence_line} («{fence_text}») — headings below would become unaddressable by \
+             task_body_section; close the fence (pair every ```), or edit with a full task_body; \
+             nothing was written"
+        ));
+    }
     let mut scan = SectionScan {
         want: &want,
         pin,
         content,
         out: String::new(),
         fenced: false,
+        fence_open: None,
+        fenced_heading: None,
         dropping: false, // контент секции/дубля до границы не копируется
         replaced: false,
         duplicates_removed: 0usize,
@@ -200,8 +257,8 @@ pub fn replace_md_section_prepared(
         measuring: false,
         twin: None,
     };
-    for line in md.lines() {
-        scan.step(line);
+    for (index, line) in md.lines().enumerate() {
+        scan.step(line, index + 1);
     }
     if scan.replaced {
         return Ok((
@@ -212,8 +269,38 @@ pub fn replace_md_section_prepared(
             },
         ));
     }
+    // Третья причина «not found» (#2156): искомый заголовок в теле есть, но
+    // лежит внутри незакрытого фенса — скан не считает его заголовком, и
+    // прежний отказ уводил лечить уровень/имя. Называем строку открытия и
+    // рецепт закрыть фенс (ADR-065: отказ с рецептом вместо тихой правки).
+    if let Some(FencedMatch {
+        line: heading_line,
+        level: heading_level,
+        fence_line,
+        fence_text,
+    }) = scan.fenced_heading
+    {
+        return Err(format!(
+            "section «{section}» at h{pin} not found — the heading «{heading_line}» at \
+             h{heading_level} is inside an unclosed code fence opened at body line {fence_line} \
+             («{fence_text}»); headings inside a fence are not addressable. Close the fence via a \
+             section write carrying ## sections, or edit with a full task_body — don't change the \
+             level/name; nothing was written"
+        ));
+    }
     if let Some((level, twin_line)) = scan.twin {
         return Err(twin_rejection(section, pin, level, twin_line, &want));
+    }
+    // Звено того же класса (#2156, ревью Common): тело оканчивается внутри
+    // незакрытого фенса — append писал бы новую секцию внутрь фенса и
+    // рапортовал бы «Appended» о недоступной секции. Отказ до записи.
+    if let Some((fence_line, fence_text)) = scan.fence_open {
+        return Err(format!(
+            "section «{section}» not found — the body ends inside an unclosed code fence opened \
+             at body line {fence_line} («{fence_text}»); an appended section would land inside it \
+             and stay unaddressable. Close the fence via a section write carrying ## sections, or \
+             edit with a full task_body; nothing was written"
+        ));
     }
     if pin != 2 {
         return Err(format!(
@@ -286,13 +373,21 @@ fn twin_rejection(
 /// копируются; объём снятых строк (первая секция + её дубли) копится в
 /// old_content_len (мера гарда сжатия, #1572); тёзка чужого уровня
 /// собирается в тот же проход (гард стреляет только если матча не было;
-/// первая по порядку — детерминизм).
+/// первая по порядку — детерминизм). Строка открытия фенса и заголовок
+/// пина внутри него запоминаются для третьей причины «not found» (#2156):
+/// закрытый фенс сбрасывает запись — его содержимое по-прежнему контент.
 struct SectionScan<'a> {
     want: &'a str,
     pin: usize,
     content: &'a str,
     out: String,
     fenced: bool,
+    /// (1-based номер, байт-точная строка) открытия текущего фенса — None,
+    /// когда его нет или он закрыт; служит и гарду append на EOF.
+    fence_open: Option<(usize, &'a str)>,
+    /// Тёзка внутри ещё незакрытого фенса (любой уровень, не только пин);
+    /// сбрасывается при закрытии фенса.
+    fenced_heading: Option<FencedMatch<'a>>,
     dropping: bool,
     replaced: bool,
     duplicates_removed: usize,
@@ -322,13 +417,46 @@ impl<'a> SectionScan<'a> {
         }
     }
 
-    fn step(&mut self, line: &'a str) {
+    /// Запомнить тёзку внутри незакрытого фенса (первую по порядку). Уровень
+    /// запроса не определяет доступность: тёзка любого уровня — та же причина
+    /// отказа (ревью #2156 Common).
+    fn remember_fenced_heading(&mut self, line: &'a str) {
+        if self.fenced_heading.is_some() {
+            return;
+        }
+        let Some((level, text)) = heading_of(line) else {
+            return;
+        };
+        if text != self.want {
+            return;
+        }
+        let Some((fence_line, fence_text)) = self.fence_open else {
+            return;
+        };
+        self.fenced_heading = Some(FencedMatch {
+            line,
+            level,
+            fence_line,
+            fence_text,
+        });
+    }
+
+    fn step(&mut self, line: &'a str, line_no: usize) {
         if toggles_fence(line) {
             self.fenced = !self.fenced;
+            if self.fenced {
+                self.fence_open = Some((line_no, line));
+            } else {
+                // фенс закрыт: его содержимое — контент, не адресуемый
+                // заголовок; запись о попавшем внутрь заголовке снимается
+                self.fence_open = None;
+                self.fenced_heading = None;
+            }
             self.drop_or_copy(line);
             return;
         }
         if self.fenced {
+            self.remember_fenced_heading(line);
             self.drop_or_copy(line);
             return;
         }

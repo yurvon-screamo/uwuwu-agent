@@ -31,9 +31,9 @@ pub struct NewTask {
     /// агентом в Review. Create-only: task_edit флаг не принимает.
     pub direct: bool,
     /// fact_track-класс (#1631): укороченный пайп без Design и без
-    /// тестирования. Create-only, immutable: task_edit флаг не принимает
-    /// (чужой ключ — громкий отказ гарда #1572 на границе MCP).
-    /// Взаимоисключающ с direct (оба true — громкий отказ create).
+    /// тестирования. На create — mutually exclusive с direct и draft.
+    /// На существующей строке класс правится task_edit (fact_track в
+    /// TaskPatch, #1989) — пересоздание строки не нужно.
     pub fact_track: bool,
     /// draft-класс (#1922): черновик агента; строка рождается в Draft —
     /// вне пайплайна, подъём в Analys/Todo/In Progress только со словом
@@ -220,6 +220,9 @@ pub struct TaskPatch {
     pub title: Option<String>,
     /// Автомерж on/off (#1232): до-пометка старых строк, выключение.
     pub automerge: Option<bool>,
+    /// fact_track on/off на существующей строке (#1989): перевод в
+    /// укороченный пайп или обратно без пересоздания. None — не трогать.
+    pub fact_track: Option<bool>,
     /// Тип задачи (#1271): нативный issue Type, PATCH {"type": имя}.
     /// None — не трогать (снос значения патчем не предусмотрен).
     pub kind: Option<TaskType>,
@@ -245,6 +248,7 @@ impl TaskPatch {
                 complexity: None,
                 title: None,
                 automerge: None,
+                fact_track: None,
                 kind: None,
                 owner_answer: None,
                 verdict: None,
@@ -587,15 +591,8 @@ impl TaskWriter for TaskWriteUseCase {
             )));
         }
         let need_rows = patch.title.is_some();
-        // Парность вердикта — контракт usecase, не только presentation
-        // (#1837): внутрипроцессный вызывающий с verdict без status
-        // получает громкий отказ, а не молчаливое отбрасывание вердикта.
-        if patch.verdict.is_some() && patch.status.is_none() {
-            return Err(UsecaseError::Board(
-                "verdict requires a status in the same patch — one write = transition + verdict"
-                    .into(),
-            ));
-        }
+        self.guard_patch_preconditions(&board, number, &patch)
+            .await?;
         let rows = if need_rows {
             self.board.read_board(&board).await?
         } else {
@@ -614,7 +611,9 @@ impl TaskWriter for TaskWriteUseCase {
         let mut verdict_without_transition = false;
         if let Some(status) = patch.status {
             let answer = patch.owner_answer.as_deref();
-            let (current, answer_used) = self.guard_canon(&board, number, status, answer).await?;
+            let (current, answer_used) = self
+                .guard_canon(&board, number, status, answer, patch.fact_track)
+                .await?;
             owner_answer_ignored = answer.is_some() && !answer_used;
             verdict_without_transition = patch.verdict.is_some() && current == status;
             // Гейт полноты полей на выходе из Analys (#1280): волна
@@ -691,10 +690,16 @@ impl TaskWriter for TaskWriteUseCase {
         if !field_patch.is_empty() {
             self.fields.store(number, &field_patch).await?;
         }
-        // Приоритет/Complexity/Automerge — ячейки снапшота доски: единая точка записи
-        // board-адаптера с кеш-гигиеной (read-your-writes #1258); мимо неё
-        // значения протухали в снапшоте до TTL (проба на проде 18.11)
-        if patch.priority.is_some() || patch.automerge.is_some() || patch.complexity.is_some() {
+        // Приоритет/Automerge/FactTrack/Complexity — ячейки снапшота доски:
+        // единая точка записи board-адаптера с кеш-гигиеной (read-your-writes
+        // #1258); мимо неё значения протухали в снапшоте до TTL (проба на
+        // проде 18.11). fact_track на edit (#1989) пишется тем же портом,
+        // что и на create — нативный FactTrack и кеш снапшота не расходятся.
+        if patch.priority.is_some()
+            || patch.automerge.is_some()
+            || patch.fact_track.is_some()
+            || patch.complexity.is_some()
+        {
             self.board
                 .set_board_cells(
                     &board,
@@ -702,7 +707,7 @@ impl TaskWriter for TaskWriteUseCase {
                     patch.priority.as_deref(),
                     patch.automerge,
                     None,
-                    None,
+                    patch.fact_track,
                     patch.complexity.as_deref(),
                 )
                 .await?;
@@ -728,6 +733,7 @@ impl TaskWriter for TaskWriteUseCase {
                 pr: want_pr,
                 priority: want_priority,
                 automerge: want_automerge,
+                fact_track: patch.fact_track,
                 complexity: want_complexity,
                 kind: want_kind,
             },
@@ -1133,6 +1139,27 @@ fn strip_comments_tail(input: &str) -> String {
     current
 }
 
+/// Строка открывает распознанную ленту task_get: маркер рендера карточки
+/// с хотя бы одной записью ниже. Общий предикат среза (`comments_tail_cut`)
+/// и гарда парности контента (`md_section::unclosed_fence_line`) — маркер
+/// без записей остаётся в теле, и его фенсы — настоящий контент, а не хвост
+/// (ревью #2156 Low); формат рендера задан в `api/tools.rs`.
+pub(crate) fn comments_tail_starts_at(lines: &[&str], index: usize, fence: bool) -> bool {
+    if fence {
+        return false;
+    }
+    let Some(&line) = lines.get(index) else {
+        return false;
+    };
+    if !line.starts_with("--- comments (latest") || !line.ends_with(") ---") {
+        return false;
+    }
+    // та же проверка записи, что и `entry_starts_at` в срезе: разделитель
+    // и штамп даты; без неё `comments_tail_end` возвращает None
+    (index + 1..lines.len().saturating_sub(1))
+        .any(|i| lines[i] == "---" && is_comment_stamp(lines[i + 1]))
+}
+
 /// Диапазон байт одной распознанной ленты: от пары переводов перед маркером
 /// до конца последней записи (или до пустой строки перед H2).
 fn comments_tail_cut(input: &str) -> Option<(usize, usize)> {
@@ -1144,11 +1171,12 @@ fn comments_tail_cut(input: &str) -> Option<(usize, usize)> {
         lines.push((at, body));
         at += piece.len();
     }
+    let plain: Vec<&str> = lines.iter().map(|&(_, line)| line).collect();
 
     let mut fence = false;
     for index in 0..lines.len() {
         let (start, line) = lines[index];
-        if !fence && line.starts_with("--- comments (latest") && line.ends_with(") ---") {
+        if comments_tail_starts_at(&plain, index, fence) {
             if let Some(end) = comments_tail_end(input.len(), &lines, index + 1) {
                 let from = if input[..start].ends_with("\r\n\r\n") {
                     start - 4
@@ -1402,6 +1430,7 @@ struct EditExpectations {
     pr: Option<String>,
     priority: Option<String>,
     automerge: Option<bool>,
+    fact_track: Option<bool>,
     complexity: Option<String>,
     kind: Option<TaskType>,
 }
@@ -1415,10 +1444,11 @@ impl EditExpectations {
                 &self.pr,
                 &self.priority,
                 self.automerge,
+                self.fact_track,
                 &self.complexity,
                 self.kind,
             ),
-            (None, None, None, None, None, None, None)
+            (None, None, None, None, None, None, None, None)
         )
     }
 
@@ -1449,6 +1479,9 @@ impl EditExpectations {
             if view.task.automerge() != a {
                 out.push("automerge");
             }
+        }
+        if self.fact_track.is_some_and(|f| view.task.fact_track() != f) {
+            out.push("fact_track");
         }
         if let Some(c) = &self.complexity {
             if view.task.complexity() != naming::parse_complexity(c) {
@@ -1521,14 +1554,21 @@ impl TaskWriteUseCase {
         number: u64,
         status: Status,
         owner_answer: Option<&str>,
+        patch_fact_track: Option<bool>,
     ) -> UsecaseResult<(Status, bool)> {
         // bool — ответ владельца реально понадобился для ребра; квитанция
         // обязана отличать его от ключа, переданного по привычке (#1619).
+        // Эффективный класс (#1989): патч, иначе носитель — как в
+        // ensure_analys_exit_complete. Иначе составная правка «флаг +
+        // статус» судилась бы по старому флагу и проводила строку в
+        // тест-контур, который новый флаг запрещает.
         match self.guard_current(board, number, status).await? {
             // Свежий носитель уже оплачен (рид #1437/нечитаемый кеш-вид):
             // повторной fresh-сверки нет — канон-проверка по нему
             GuardView::Fresh(current) => {
-                let (direct, fact_track) = self.carrier_flags(number, current, status).await;
+                let (direct, carrier_fact_track) =
+                    self.carrier_flags(number, current, status).await;
+                let fact_track = patch_fact_track.unwrap_or(carrier_fact_track);
                 if uwuwu_domain::Status::can_transition_with(current, status, direct, fact_track) {
                     return Ok((current, false));
                 }
@@ -1553,7 +1593,8 @@ impl TaskWriteUseCase {
                 }))
             }
             GuardView::Cached(cached) => {
-                let (direct, fact_track) = self.carrier_flags(number, cached, status).await;
+                let (direct, carrier_fact_track) = self.carrier_flags(number, cached, status).await;
+                let fact_track = patch_fact_track.unwrap_or(carrier_fact_track);
                 if uwuwu_domain::Status::can_transition_with(cached, status, direct, fact_track) {
                     return Ok((cached, false));
                 }
@@ -1571,7 +1612,8 @@ impl TaskWriteUseCase {
                     number,
                     self.board.fresh_row_status(board, number).await?,
                 )?;
-                let (direct, fact_track) = self.carrier_flags(number, fresh, status).await;
+                let (direct, carrier_fact_track) = self.carrier_flags(number, fresh, status).await;
+                let fact_track = patch_fact_track.unwrap_or(carrier_fact_track);
                 let answer_used =
                     !uwuwu_domain::Status::can_transition_with(fresh, status, direct, fact_track)
                         && uwuwu_domain::Status::can_transition_with_answer(
@@ -1717,9 +1759,70 @@ impl TaskWriteUseCase {
         }
     }
 
+    /// Предусловия патча до любой мутации: парность вердикта (#1837) и
+    /// совместимость класса fact_track (#1989) — отказ отклоняет вызов
+    /// целиком, а не только одну ячейку.
+    async fn guard_patch_preconditions(
+        &self,
+        board: &str,
+        number: u64,
+        patch: &TaskPatch,
+    ) -> UsecaseResult<()> {
+        if patch.verdict.is_some() && patch.status.is_none() {
+            return Err(UsecaseError::Board(
+                "verdict requires a status in the same patch — one write = transition + verdict"
+                    .into(),
+            ));
+        }
+        if let Some(on) = patch.fact_track {
+            self.guard_fact_track_edit(board, number, on).await?;
+        }
+        Ok(())
+    }
+
+    /// Правка класса fact_track на живой строке (#1989): direct и draft —
+    /// взаимоисключающие классы, инвариант create повторяется на edit;
+    /// тест-контур фасттрек-строке закрыт по канону — включение флага на
+    /// строке в Testing/Testing review не проводится, даже отдельной
+    /// правкой. Статус и флаги читаются только при включении (`on`).
+    async fn guard_fact_track_edit(&self, board: &str, number: u64, on: bool) -> UsecaseResult<()> {
+        if !on {
+            return Ok(());
+        }
+        // Дисциплина guard_current (#1615): кеш-вид нечитаем — свежее
+        // чтение носителя, чтобы только что созданный драфт не проскочил.
+        let status = match self.board.row_status(board, number).await? {
+            Some(s) if s != Status::Empty => s,
+            _ => verifiable_current(
+                board,
+                number,
+                self.board.fresh_row_status(board, number).await?,
+            )?,
+        };
+        if status == Status::Draft {
+            return Err(UsecaseError::Board(format!(
+                "edit #{number}: fact_track is refused on a Draft row — the draft is outside the pipeline (promote it first)"
+            )));
+        }
+        if matches!(status, Status::Testing | Status::ReviewTesting) {
+            return Err(UsecaseError::Board(format!(
+                "edit #{number}: fact_track cannot be turned on inside the testing contour (Testing / Testing review) — leave the test contour first"
+            )));
+        }
+        let fields = self.fields.load(number).await.map_err(|e| {
+            UsecaseError::Board(format!("edit #{number}: class flags unreadable — {e}"))
+        })?;
+        if fields.get(naming::F_DIRECT).is_some_and(|v| v == "on") {
+            return Err(UsecaseError::Board(format!(
+                "edit #{number}: direct and fact_track are mutually exclusive — the row already runs the direct pipe"
+            )));
+        }
+        Ok(())
+    }
+
     /// Контрольное чтение носителя после успешного edit (#1331): одно
     /// read_issue сверяет все записанные значения (тайтл/ветка/PR/приоритет/
-    /// automerge). Stale — громкая ошибка с перечнем несошедших; Blind —
+    /// automerge/fact_track). Stale — громкая ошибка с перечнем несошедших; Blind —
     /// warning (канон ADR-093: применённую мутацию не ретраят).
     async fn verify_edit_delivery(
         &self,
@@ -1768,7 +1871,7 @@ impl TaskWriteUseCase {
                 );
                 Err(UsecaseError::Board(format!(
                     "edit #{number}: the write was not confirmed by reading the carrier ({detail}\
-                     title/branch/PR/priority/automerge) — do not retry blindly, verify via task_get"
+                     title/branch/PR/priority/automerge/fact_track) — do not retry blindly, verify via task_get"
                 )))
             }
             Delivery::Blind => {
@@ -1946,7 +2049,8 @@ mod tests {
     #[async_trait]
     impl TaskBoardRepo for FakeBoard {
         async fn row_status(&self, _board: &str, _number: u64) -> UsecaseResult<Option<Status>> {
-            Ok(None)
+            let status = self.carrier.lock().expect("fake carrier").status;
+            Ok((status != Status::Empty).then_some(status))
         }
 
         async fn row_exists(&self, _board: &str, _number: u64) -> UsecaseResult<bool> {
@@ -2153,6 +2257,12 @@ mod tests {
         let board = Arc::new(FakeBoard {
             cells: std::sync::Mutex::default(),
             complexity_cells: std::sync::Mutex::default(),
+            // правка класса читает статус строки (#1989) — мок несёт
+            // живую строку, а не пустой носитель create-тестов
+            carrier: std::sync::Mutex::new(Carrier {
+                status: Status::InProgress,
+                ..Default::default()
+            }),
             phantom,
             read_err,
             ..Default::default()
@@ -2565,6 +2675,107 @@ mod tests {
             vec![(1, None, Some(false), None, None)],
             "edit direct не пишет — флаг create-only (#1357)"
         );
+    }
+
+    /// #1989: fact_track правится на живой строке через board-порт
+    /// (read-your-writes #1258) и подтверждается чтением носителя.
+    #[tokio::test]
+    async fn edit_patches_fact_track_and_verifies_carrier() {
+        let fields = Arc::new(FakeFields::default());
+        let (u, board) = writecase(fields);
+        board.carrier.lock().expect("fake carrier").status = Status::InProgress;
+        u.edit(
+            "uwuwu",
+            1,
+            TaskPatch {
+                fact_track: Some(true),
+                ..TaskPatch::default()
+            },
+        )
+        .await
+        .expect("edit fact_track");
+        assert_eq!(
+            board.cells.lock().expect("fake board").clone(),
+            vec![(1, None, None, None, Some(true))],
+            "класс строки пишется тем же портом, что direct на create"
+        );
+        assert!(board.carrier.lock().expect("fake carrier").fact_track);
+    }
+
+    /// #1989: фантомный edit(fact_track) — громкий отказ по контрольному
+    /// чтению, перечень называет новый ключ.
+    #[tokio::test]
+    async fn phantom_edit_fact_track_is_loud() {
+        let fields = Arc::new(FakeFields::default());
+        let u = writecase_carrier(fields, true, false);
+        let err = u
+            .edit(
+                "uwuwu",
+                1,
+                TaskPatch {
+                    fact_track: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect_err("фантомный edit fact_track — громкий отказ");
+        let text = err.to_string();
+        assert!(
+            text.contains("mismatched: fact_track"),
+            "перечень несошедших ключей: {text}"
+        );
+    }
+
+    /// #1989: отказ по классу Direct — на уровне юзкейса, до мутаций.
+    #[tokio::test]
+    async fn edit_fact_track_refused_on_direct_row() {
+        let fields = Arc::new(FakeFields::default());
+        fields
+            .stored
+            .lock()
+            .expect("fake fields")
+            .insert(naming::F_DIRECT.into(), "on".into());
+        let (u, board) = writecase(fields);
+        board.carrier.lock().expect("fake carrier").status = Status::InProgress;
+        let err = u
+            .edit(
+                "uwuwu",
+                1,
+                TaskPatch {
+                    fact_track: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect_err("direct + fact_track — отказ");
+        assert!(err.to_string().contains("mutually exclusive"), "{err}");
+        assert!(board.cells.lock().expect("fake board").is_empty());
+    }
+
+    /// #1989: отказ по классу Draft и по тест-контуру — тот же гард.
+    #[tokio::test]
+    async fn edit_fact_track_refused_on_draft_and_testing_rows() {
+        for (status, needle) in [
+            (Status::Draft, "Draft row"),
+            (Status::Testing, "testing contour"),
+            (Status::ReviewTesting, "testing contour"),
+        ] {
+            let (u, board) = writecase(Arc::new(FakeFields::default()));
+            board.carrier.lock().expect("fake carrier").status = status;
+            let err = u
+                .edit(
+                    "uwuwu",
+                    1,
+                    TaskPatch {
+                        fact_track: Some(true),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .expect_err("класс/стадия запрещают флаг");
+            assert!(err.to_string().contains(needle), "{status:?}: {err}");
+            assert!(board.cells.lock().expect("fake board").is_empty());
+        }
     }
 
     /// task_edit(priority) — тот же порт (#1258).
@@ -3162,6 +3373,29 @@ mod tests {
             .expect("доставленный коммент");
     }
 
+    // ==== общий предикат ленты: гард парности и срез не расходятся (#2156 Low) ====
+
+    #[test]
+    fn comments_tail_predicate_agrees_with_strip() {
+        let marker = "--- comments (latest 1 of 1) ---";
+        let without = format!("## П\n\n{marker}\n```\nнезакрытый фенс\n");
+        assert_eq!(
+            strip_comments_tail(&without),
+            without,
+            "маркер без записей остаётся телом"
+        );
+        let lines: Vec<&str> = without.lines().collect();
+        assert!(!comments_tail_starts_at(&lines, 2, false));
+
+        let with = format!("## П\n\n{marker}\n---\n2026-11-24T04:59:18Z\nкоммент\n");
+        let lines: Vec<&str> = with.lines().collect();
+        assert!(comments_tail_starts_at(&lines, 2, false));
+        assert!(
+            !strip_comments_tail(&with).contains("latest"),
+            "распознанная лента срезается"
+        );
+    }
+
     // ==== гарды write-path тел (#1572) — кромки юнит-уровня ====
 
     /// Порог сжатия: новое < 70% старого — отказ; ровно на пороге —
@@ -3236,6 +3470,71 @@ mod tests {
         assert!(text.contains("content: \"\""), "рецепт очистки: {text}");
         let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
         assert_eq!(stored, body, "носитель цел");
+    }
+
+    /// Гард парности (#2156): непарный контент отказывает до записи —
+    /// носитель байт-в-байт прежний (инстанс uwuwu#1993, путь секционной правки).
+    #[tokio::test]
+    async fn set_body_section_unpaired_fence_refuses_without_writing() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Критерии приёмки\nстарое\n\n## Риски и откат\nтекст\n";
+        u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+        let hash = md_section::body_hash(body);
+        let err = u
+            .set_body_section(
+                "uwuwu",
+                1,
+                SectionWrite {
+                    section: "Критерии приёмки",
+                    content: Some("```gherkin\nСценарий: x"),
+                    base_hash: &hash,
+                    confirm: false,
+                },
+            )
+            .await
+            .expect_err("непарный фенс отказывает");
+        let text = err.to_string();
+        assert!(text.contains("line 1"), "строка открытия: {text}");
+        assert!(text.contains("unaddressable"), "предупреждение: {text}");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, body, "носитель цел — записи не было");
+        assert_eq!(
+            md_section::body_hash(&stored),
+            hash,
+            "body_hash не сдвинулся"
+        );
+    }
+
+    /// Append в тело, оканчивающееся внутри незакрытого фенса, отказывает до
+    /// записи (ревью #2156 Common): иначе квитанция «Appended» обещала бы
+    /// секцию, которая легла бы в фенс и осталась недоступной.
+    #[tokio::test]
+    async fn set_body_section_append_into_unclosed_fence_refuses_without_writing() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Родитель\n```gherkin\nкод\n";
+        u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+        let hash = md_section::body_hash(body);
+        let err = u
+            .set_body_section(
+                "uwuwu",
+                1,
+                SectionWrite {
+                    section: "Новая",
+                    content: Some("контент\n"),
+                    base_hash: &hash,
+                    confirm: false,
+                },
+            )
+            .await
+            .expect_err("append в незакрытый фенс отказывает");
+        let text = err.to_string();
+        assert!(text.contains("unclosed"), "причина: {text}");
+        assert!(
+            text.contains("body line 2") && text.contains("```gherkin"),
+            "строка открытия и её база: {text}"
+        );
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, body, "носитель цел — записи не было");
     }
 
     /// Секция ровно на полу (1024 байта) под гардом сжатия; байтом ниже —
