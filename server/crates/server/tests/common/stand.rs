@@ -36,7 +36,7 @@ pub struct StandOptions<'a> {
     /// окружения, которое мок наследует от тест-процесса (запуск без
     /// `env_clear`: шелл и `MOCK_*` теста мок видит); сам харнес process-env
     /// не читает. `{port}` заменяется на порт сервера стенда (как у
-    /// `server_env`).
+    /// `config_extra`).
     pub mock_env: &'a [(&'a str, &'a str)],
 }
 
