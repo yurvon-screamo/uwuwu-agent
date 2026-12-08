@@ -1,6 +1,6 @@
 ---
 name: visual-diagrams
-description: Diagrams and visual explanations — mermaid and static SVG/HTML in uwuwu (hub: issues render mermaid natively, docs/*.md in uwuwu-hub render HTML/SVG as a file, JS is not executed anywhere). Use when a diagram/visualization is needed — on user request, when the text is unclear, for architecture conclusions.
+description: Diagrams and visual explanations — mermaid and static SVG/HTML in uwuwu (hub — issues render mermaid natively, docs/*.md in uwuwu-hub render HTML/SVG as a file, JS is not executed anywhere). Use when a diagram/visualization is needed — on user request, when the text is unclear, for architecture conclusions.
 ---
 
 # Visual Diagrams
