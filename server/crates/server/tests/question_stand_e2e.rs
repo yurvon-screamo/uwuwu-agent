@@ -36,9 +36,15 @@ const ROW: u64 = 903;
 /// Закрытая строка в Done: окно жизни сессии роли (UC-2).
 const ROW_CLOSED: u64 = 904;
 
-/// Открытый вопрос «нет сессии» для стенда с выключенным механизмом:
-/// закрыть его может только спрашивающий свежим прочтением. Момент вопроса —
-/// «сейчас», иначе гигиена снимает закрытую запись старше TTL + суток.
+/// Предсостояние стенда с выключенным механизмом. Две записи:
+/// * `q-1` — вопрос «нет сессии» (исход уже стоит, закрывает его только
+///   спрашивающий свежим прочтением);
+/// * `q-2` — открытый `Queued` с мёртвой целью: проходу есть работа даже
+///   при выключенном механизме (проба цели, исход, обратная нога), поэтому
+///   его молчание — падающая проверка, а не «нечего доставлять».
+///
+/// Момент вопроса — «сейчас», иначе гигиена снимает закрытую запись
+/// старше TTL + суток.
 fn disabled_state() -> String {
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -59,9 +65,21 @@ fn disabled_state() -> String {
       "priority": "medium",
       "state": {{"state": "unanswered", "reason": {{"reason": "no_session"}}, "at": {now_ms}}},
       "answer_notified": true
+    }}, {{
+      "qid": "q-2",
+      "role": "author",
+      "comment_id": "c_pre_queued",
+      "asked_ms": {now_ms},
+      "round_status": "Testing",
+      "asker_session": "ses_preall_asker",
+      "asker_executor": "mock",
+      "complexity": "regular",
+      "priority": "medium",
+      "state": {{"state": "queued", "target": "ses_gone"}},
+      "answer_notified": false
     }}]
   }},
-  "question_seq": {{"stand:903": 1}}
+  "question_seq": {{"stand:903": 2}}
 }}"#
     )
 }
@@ -113,6 +131,16 @@ fn has_event(log: &Path, event: &str) -> bool {
     last_event(log, event).is_some()
 }
 
+/// Число тиков в журнале: ожидание «тик после вызова» без гонки со стартом.
+fn tick_count(log: &Path) -> usize {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|v| v["fields"]["event"] == "tick.completed")
+        .count()
+}
+
 /// Внешняя сессия на моке, видимая union-скану: создаётся и получает
 /// завершённый ход (idle-проба доставки требует finished-ответа).
 async fn create_session(http: &reqwest::Client, mock_port: u16, dir: &Path, title: &str) -> String {
@@ -141,16 +169,24 @@ async fn create_session(http: &reqwest::Client, mock_port: u16, dir: &Path, titl
     id
 }
 
-/// Env мок-сессии стенда с живой петлёй. Тесты файла задают те же значения;
-/// сид и порты у каждого стенда свои через `server_env`/`spawn_stand`.
-fn live_mock_env() {
-    // Мок работает агентом (иначе plain-режим ход не разыгрывает).
-    std::env::set_var("MOCK_MODE", "agent");
-    // Мок ходит в сервер стенда: ответ роли публикуется через task_answer.
-    std::env::set_var("MOCK_MCP_URL", "http://127.0.0.1:{port}");
-    std::env::set_var("MOCK_MCP_TOKEN", BEARER);
-    std::env::set_var("MOCK_MCP_PROJECT", "stand");
-}
+/// Env мока живой петли для `StandOptions::mock_env`: мок работает агентом
+/// (иначе plain-режим ход не разыгрывает) и ходит в сервер стенда, чтобы
+/// ответ роли публиковался через `task_answer`. Порт стенда — маркер `{port}`.
+const LIVE_MOCK_ENV: &[(&str, &str)] = &[
+    ("MOCK_MODE", "agent"),
+    ("MOCK_MCP_URL", "http://127.0.0.1:{port}"),
+    ("MOCK_MCP_TOKEN", BEARER),
+    ("MOCK_MCP_PROJECT", "stand"),
+];
+
+/// То же плюс сценарный вердикт: тестер держит раунд, статус не двигается.
+const LIVE_MOCK_ENV_HOLD: &[(&str, &str)] = &[
+    ("MOCK_MODE", "agent"),
+    ("MOCK_MCP_URL", "http://127.0.0.1:{port}"),
+    ("MOCK_MCP_TOKEN", BEARER),
+    ("MOCK_MCP_PROJECT", "stand"),
+    ("MOCK_VERDICTS", "test:hold"),
+];
 
 #[tokio::test]
 async fn question_loop_delivers_without_the_owner() {
@@ -159,12 +195,11 @@ async fn question_loop_delivers_without_the_owner() {
         return;
     }
     // Тестер держит раунд: строка остаётся в Testing с живой idle-сессией.
-    std::env::set_var("MOCK_VERDICTS", "test:hold");
-    live_mock_env();
     let dir = unique_dir("live");
     let stand = spawn_stand(
         &dir,
         StandOptions {
+            mock_env: LIVE_MOCK_ENV_HOLD,
             config_extra: "",
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", "stand:903:Testing")],
@@ -271,7 +306,6 @@ async fn closed_row_question_loop_delivers_without_the_owner() {
         println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
         return;
     }
-    live_mock_env();
     // Терминальная строка: спавна не будет. Зависимость фикстуры —
     // `task_claim` пишет ячейку без проверки статуса (`tasks/write.rs`);
     // гард «клейм только для In Progress» потребует другого способа
@@ -280,6 +314,7 @@ async fn closed_row_question_loop_delivers_without_the_owner() {
     let stand = spawn_stand(
         &dir,
         StandOptions {
+            mock_env: LIVE_MOCK_ENV,
             config_extra: "",
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", "stand:904:Done")],
@@ -398,6 +433,7 @@ async fn disabled_mechanism_refuses_ask_and_closes_by_fresh_read() {
     let stand = spawn_stand_tweaked(
         &dir,
         StandOptions {
+            mock_env: &[],
             config_extra: "",
             pre_state: Some(&state),
             server_env: &[("UWUWU_MOCK_SEED", "stand:903:Testing")],
@@ -476,16 +512,33 @@ async fn disabled_mechanism_refuses_ask_and_closes_by_fresh_read() {
         "новый вопрос не публикуется при выключенном механизме"
     );
 
-    // 4. Проход молчит: ни доставки вопроса, ни обратной ноги.
-    assert!(
-        !has_event(&server_log, EV_QUESTION),
-        "выключенный механизм не доставляет вопросы\n{}",
-        log_tail(&server_log)
-    );
-    assert!(
-        !has_event(&server_log, EV_ANSWER),
-        "выключенный механизм не шлёт обратную ногу\n{}",
-        log_tail(&server_log)
-    );
+    // 4. Проход молчит. В предсостоянии есть открытый `q-2` с мёртвой
+    // целью — проходу есть работа: проб f цели хватит, чтобы сломать
+    // молчание событиями `question.target_gone` и `question.answer_undelivered`
+    // (мутация «гейт не читает выключатель» — красная). Ждём тик после
+    // вызова: гейт — первая строка прохода.
+    let ticks_before = tick_count(&server_log);
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while tick_count(&server_log) <= ticks_before {
+        assert!(
+            Instant::now() < deadline,
+            "тик не прошёл после вызова\n{}",
+            log_tail(&server_log)
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    for event in [
+        "question.target_gone",
+        "question.unanswered",
+        "question.answer_undelivered",
+        EV_QUESTION,
+        EV_ANSWER,
+    ] {
+        assert!(
+            !has_event(&server_log, event),
+            "выключенный механизм не должен эмитить {event}\n{}",
+            log_tail(&server_log)
+        );
+    }
     cleanup(stand, &dir);
 }

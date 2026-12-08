@@ -32,6 +32,10 @@ pub struct StandOptions<'a> {
     /// Нужен, чтобы увидеть модель, которую сервер кладёт в POST /api/session
     /// (сам mock_opencode модель в лог не пишет).
     pub capture_sessions: bool,
+    /// Env мока этого стенда: перекрывает значения process-env (`MOCK_*`)
+    /// и не зависит от соседних тестов; `{port}` заменяется на порт сервера
+    /// стенда (как у `server_env`).
+    pub mock_env: &'a [(&'a str, &'a str)],
 }
 
 pub struct Stand {
@@ -291,6 +295,11 @@ pub async fn spawn_stand_tweaked(
     }
     if let Ok(project) = std::env::var("MOCK_MCP_PROJECT") {
         mock_cmd.env("MOCK_MCP_PROJECT", project);
+    }
+    // Env стенда перекрывает process-env: тест задаёт режим мока сам и не
+    // зависит от переменных, которые выставил соседний тест того же бинаря.
+    for (name, value) in opts.mock_env {
+        mock_cmd.env(name, value.replace("{port}", &server_port.to_string()));
     }
     let mock = mock_cmd
         .stdout(Stdio::from(mock_log.try_clone().expect("mock log clone")))

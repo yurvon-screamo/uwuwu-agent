@@ -2335,7 +2335,7 @@ mod tests {
         assert!(s.asker_awaits("ses_asker"), "открыт вопрос другой строки");
         // Обе ноги доставлены — ожидание снято.
         close_question(&s, "B", 9, "q-2");
-        assert!(!s.asker_awaits("ses_asker"), "обе ноги доставлены");
+        assert!(!s.asker_awaits("ses_asker"), "все вопросы закрыты");
         std::fs::remove_dir_all(&dir).ok();
     }
 

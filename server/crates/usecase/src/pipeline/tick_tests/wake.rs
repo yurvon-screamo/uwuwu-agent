@@ -1026,6 +1026,34 @@ async fn inflight_comment_delivered_after_agent_reply() {
         .any(|p| p.contains("вердикт ревьювера")));
 }
 
+/// Геометрия хвоста wake-тестов: строка 61 с дев-сессией, курсор на `seen`,
+/// коммент `tail` после него; активность новее хвоста, ход завершён (idle).
+fn wake_tail(
+    state: Arc<MemState>,
+    seen: &str,
+    tail_id: &str,
+    tail_body: &str,
+) -> (TickUseCase, Arc<FakeSessions>, Arc<MemState>) {
+    wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![
+            CommentRef {
+                id: seen.into(),
+                created_ms: 1000,
+                body: "старое".into(),
+            },
+            CommentRef {
+                id: tail_id.into(),
+                created_ms: 3000,
+                body: tail_body.into(),
+            },
+        ],
+        Some(5000),
+        true,
+        state,
+    )
+}
+
 /// #2007 (тест-ревью Common): адресованный коммент (вопрос/ответ роли) —
 /// не материал будильника. Держатель на нём не просыпается, а курсор уходит
 /// за него: иначе Q&A всплывёт следующим тиком обычным wakeup'ом, и класс
@@ -1034,25 +1062,8 @@ async fn inflight_comment_delivered_after_agent_reply() {
 async fn addressed_comment_in_the_tail_wakes_nobody_and_moves_the_cursor() {
     let state = Arc::new(MemState(Mutex::default()));
     state.mark_addressed_comment("B", 61, "q-and-a");
-    state.set_last_comment_id_for("Задачи uwuwu", 61, Slot::Dev, "ses_dev_61", "old-seen");
-    let (u, sessions, state) = wake_usecase(
-        vec![dev_task(61, "ses_dev_61")],
-        vec![
-            CommentRef {
-                id: "old-seen".into(),
-                created_ms: 1000,
-                body: "старое".into(),
-            },
-            CommentRef {
-                id: "q-and-a".into(),
-                created_ms: 3000,
-                body: "**Вопрос q-1 к роли tester**".into(),
-            },
-        ],
-        Some(5000),
-        true,
-        state,
-    );
+    let (u, sessions, state) =
+        wake_tail(state, "old-seen", "q-and-a", "**Вопрос q-1 к роли tester**");
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 0, "адресованный коммент держателя не будит");
     assert!(
