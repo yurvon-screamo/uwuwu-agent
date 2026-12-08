@@ -26,7 +26,11 @@ const EV_SPAWN: &str = "spawn.done";
 const EV_QUESTION: &str = "question.delivered";
 const EV_ANSWER: &str = "question.answer_delivered";
 const EV_WAKE: &str = "wakeup.delivered";
+/// Живая строка в Testing: роль tester держит стадию.
 const ROW: u64 = 903;
+/// Закрытая строка в Done: окно жизни сессии роли (UC-2, слово владельца
+/// 07.12.2026 «Вариант А»). Сессия автора кладётся клеймом, спавна нет.
+const ROW_CLOSED: u64 = 904;
 
 /// Последнее событие JSON-лога сервера с данным event.
 fn last_event(log: &Path, event: &str) -> Option<Value> {
@@ -40,39 +44,52 @@ fn last_event(log: &Path, event: &str) -> Option<Value> {
         })
 }
 
-fn has_wakeup_for_row(log: &Path) -> bool {
+/// Последнее событие с данным event и номером строки: две строки стенда
+/// задают по вопросу, «последнее событие имени» их не различает.
+fn last_event_for(log: &Path, event: &str, number: u64) -> Option<Value> {
+    std::fs::read_to_string(log)
+        .ok()?
+        .lines()
+        .rev()
+        .find_map(|line| {
+            let v: Value = serde_json::from_str(line).ok()?;
+            (v["fields"]["event"] == event && v["fields"]["number"] == number).then_some(v)
+        })
+}
+
+fn has_wakeup_for_row(log: &Path, row: u64) -> bool {
     std::fs::read_to_string(log)
         .unwrap_or_default()
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .any(|v| v["fields"]["event"] == EV_WAKE && v["fields"]["number"] == ROW)
+        .any(|v| v["fields"]["event"] == EV_WAKE && v["fields"]["number"] == row)
 }
 
-/// Внешняя сессия-спрашивающий: создаётся на моке, union-скан её видит.
-async fn create_asker(http: &reqwest::Client, mock_port: u16, dir: &Path) -> String {
+/// Внешняя сессия на моке, видимая union-скану: создаётся и получает
+/// завершённый ход (idle-проба доставки требует finished-ответа).
+async fn create_session(http: &reqwest::Client, mock_port: u16, dir: &Path, title: &str) -> String {
     let resp = http
         .post(format!("http://127.0.0.1:{mock_port}/api/session"))
         .json(&json!({
             "agent": "developer",
-            "title": "asker",
+            "title": title,
             "location": { "directory": dir.join("checkout").display().to_string() },
             "model": { "providerID": "opencode-go", "id": "hy4-flash-free" }
         }))
         .timeout(Duration::from_secs(5))
         .send()
         .await
-        .expect("create asker session");
-    let body: Value = resp.json().await.expect("create asker JSON");
-    let id = body["data"]["id"].as_str().expect("asker id").to_string();
-    // Ход спрашивающего: idle-проба обратной ноги требует завершённого хода.
+        .expect("create session");
+    let body: Value = resp.json().await.expect("create session JSON");
+    let id = body["data"]["id"].as_str().expect("session id").to_string();
     http.post(format!(
         "http://127.0.0.1:{mock_port}/api/session/{id}/prompt"
     ))
-    .json(&json!({ "text": "wake up (stand asker)" }))
+    .json(&json!({ "text": format!("wake up (stand {title})") }))
     .timeout(Duration::from_secs(5))
     .send()
     .await
-    .expect("asker prompt");
+    .expect("session prompt");
     id
 }
 
@@ -97,7 +114,7 @@ async fn question_loop_delivers_without_the_owner() {
         StandOptions {
             config_extra: "",
             pre_state: None,
-            server_env: &[("UWUWU_MOCK_SEED", "stand:903:Testing")],
+            server_env: &[("UWUWU_MOCK_SEED", "stand:903:Testing;stand:904:Done")],
             capture_sessions: false,
         },
     )
@@ -124,7 +141,7 @@ async fn question_loop_delivers_without_the_owner() {
     };
 
     // 2. Спрашивающий: внешняя живая сессия.
-    let asker = create_asker(&http, stand.mock_port, &stand.dir).await;
+    let asker = create_session(&http, stand.mock_port, &stand.dir, "asker").await;
 
     // 3. Вопрос роли этой задачи.
     let receipt = mcp_call(
@@ -188,8 +205,94 @@ async fn question_loop_delivers_without_the_owner() {
 
     // 6. Держатель стадии на Q&A-комменты не будился.
     assert!(
-        !has_wakeup_for_row(&server_log),
+        !has_wakeup_for_row(&server_log, ROW),
         "адресованные комменты разбудили держателя\n{}",
+        log_tail(&server_log)
+    );
+
+    // 7. Закрытая строка (UC-2, слово владельца 07.12.2026 «Вариант А»):
+    // Done не отменяет вопрос, пока жива сессия роли. Спавна на терминальной
+    // строке нет — сессию автора кладём клеймом в дев-ячейку.
+    let author = create_session(&http, stand.mock_port, &stand.dir, "closed-row author").await;
+    let claim = mcp_call(
+        &http,
+        stand.port,
+        BEARER,
+        "task_claim",
+        json!({ "number": ROW_CLOSED, "project": "stand", "session": author }),
+    )
+    .await;
+    assert!(
+        claim.contains(&format!("dev slot claimed by {author}")),
+        "клейм автора на закрытой строке: {claim}"
+    );
+    let receipt = mcp_call(
+        &http,
+        stand.port,
+        BEARER,
+        "task_ask",
+        json!({
+            "number": ROW_CLOSED,
+            "project": "stand",
+            "role": "author",
+            "text": "Что с грамматикой и счётными суффиксами в отчёте?",
+            "session": asker,
+        }),
+    )
+    .await;
+    assert!(
+        receipt.contains(&format!("target {author} (live)")),
+        "закрытая строка: квитанция называет живого автора: {receipt}"
+    );
+    assert!(receipt.contains("q-1"), "{receipt}");
+    assert!(receipt.contains("rounds left 2"), "{receipt}");
+
+    // 8. Петля на закрытой строке замкнута: доставка и возврат ответа.
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        let delivered = last_event_for(&server_log, EV_QUESTION, ROW_CLOSED).is_some();
+        let answered = last_event_for(&server_log, EV_ANSWER, ROW_CLOSED).is_some();
+        if delivered && answered {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "петля на закрытой строке не замкнулась (delivered={delivered}, answered={answered})\n{}",
+            log_tail(&server_log)
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let delivered =
+        last_event_for(&server_log, EV_QUESTION, ROW_CLOSED).expect("доставка на закрытой строке");
+    assert_eq!(delivered["fields"]["session"], author.as_str());
+    assert_eq!(
+        delivered["fields"]["target_was_holder"], false,
+        "закрытая строка не держит стадию — цель не держатель"
+    );
+    let answered = last_event_for(&server_log, EV_ANSWER, ROW_CLOSED)
+        .expect("возврат ответа на закрытой строке");
+    assert_eq!(answered["fields"]["session"], asker.as_str());
+    assert_eq!(answered["fields"]["closed"], true);
+
+    // 9. Карточка закрытой строки несёт тот же носитель и цитату.
+    let card = mcp_call(
+        &http,
+        stand.port,
+        BEARER,
+        "task_get",
+        json!({ "number": ROW_CLOSED, "project": "stand" }),
+    )
+    .await;
+    assert!(card.contains("Вопрос q-1 к роли author"), "вопрос в ленте");
+    assert!(
+        card.contains("> **Вопрос q-1 к роли author**"),
+        "ответ цитирует вопрос"
+    );
+
+    // 10. На закрытой строке держателей нет — будить некого.
+    assert!(
+        !has_wakeup_for_row(&server_log, ROW_CLOSED),
+        "Q&A на закрытой строке разбудил держателя\n{}",
         log_tail(&server_log)
     );
 }
