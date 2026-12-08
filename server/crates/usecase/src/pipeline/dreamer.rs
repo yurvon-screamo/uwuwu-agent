@@ -15,6 +15,10 @@ use uwuwu_domain::{Agent, AgentSlot, PeakWindow};
 const IDLE_MS: u64 = 30 * 60_000;
 /// Дневной кап дример-спавнов (канон: ~раз в час).
 const DAY_CAP: u32 = 24;
+/// Страховка от вечного маркера `tool-calls` после оборванного хода:
+/// глубокий прогон может длиться часами, но маркер старше горизонта
+/// уже не удерживает пост-обработку (прецедент зомби-гарда session_busy).
+const TURN_STALE_MS: u64 = 6 * 60 * 60_000;
 
 /// Агенты, чьи сессии не являются «рабочими» для дримера.
 const SKIP_AGENTS: [Agent; 3] = [Agent::Dreamer, Agent::Analyst, Agent::AnalystReviewer];
@@ -110,12 +114,16 @@ impl DreamerUseCase {
             );
             return Ok(0);
         }
-        // Последовательный обход вместо `find`: живой джоб — асинхронная
-        // проба, поэтому «первый подходящий кандидат» проверяется целиком, а
-        // следующий берётся, если первый удержан (#2150).
+        // Последовательный обход вместо `find`: живой джоб и ход с тулой —
+        // асинхронные пробы, поэтому «первый подходящий кандидат»
+        // проверяется целиком, а следующий берётся, если первый удержан
+        // (#2150).
         let mut candidate = None;
         for s in &list {
-            if !self.is_fresh_candidate(s, now) || self.held_by_live_job(s).await {
+            if !self.is_fresh_candidate(s, now)
+                || self.held_by_live_job(s).await
+                || self.held_by_unfinished_turn(s, now).await
+            {
                 continue;
             }
             candidate = Some(s);
@@ -148,9 +156,10 @@ impl DreamerUseCase {
     /// watermark (#1306): UpTo-позиция ниже активности — сессия снова
     /// кандидат (revival); Forever — вечный скип (боты).
     fn is_fresh_candidate(&self, s: &SessionInfo, now: u64) -> bool {
-        // Ход в полёте (#2150): outcome — атрибут ПОСЛЕДНЕГО завершённого
-        // хода и при новом не очищается, живость выражает только busy
-        // (тот же признак, что в busy_count и спавн-гарде).
+        // Дефансивный busy-гард (#2150): outcome — атрибут ПОСЛЕДНЕГО
+        // завершённого хода, при новом не очищается. У opencode свежий
+        // busy несовместим с idle-порогом ниже, поэтому рабочий признак —
+        // хвост с tool-calls (held_by_unfinished_turn).
         if s.busy {
             return false;
         }
@@ -196,6 +205,42 @@ impl DreamerUseCase {
                     target = %s.id,
                     error = %e,
                     "Проба живых джобов недоступна — сессия берётся (fail-open)"
+                );
+                false
+            }
+        }
+    }
+
+    /// Ход с тулой в полёте (#2150) — признак, который переживает тишину:
+    /// `busy` исполнителя гаснет вместе с `time.updated` через 30 минут,
+    /// а хвост сообщения с `finish=tool-calls` остаётся до конца шага.
+    /// Оборванный маркер старше горизонта не запирает пост-обработку.
+    /// Отказ пробы — fail-open с warn-событием, как у пробы джобов.
+    async fn held_by_unfinished_turn(&self, s: &SessionInfo, now: u64) -> bool {
+        match self.sessions.last_assistant_reply_any(&s.id).await {
+            Ok(Some(reply)) => {
+                let in_flight = !reply.is_latest
+                    || !reply.finished
+                    || reply.finish.as_deref() == Some("tool-calls");
+                if in_flight && now.saturating_sub(reply.created_ms) < TURN_STALE_MS {
+                    tracing::info!(
+                        event = "dreamer.turn_in_flight_skip",
+                        target = %s.id,
+                        finish = ?reply.finish,
+                        age_min = now.saturating_sub(reply.created_ms) / 60_000,
+                        "Ход с тулой в полёте — пост-обработка отложена"
+                    );
+                    return true;
+                }
+                false
+            }
+            Ok(None) => false,
+            Err(e) => {
+                tracing::warn!(
+                    event = "dreamer.turn_probe_failed",
+                    target = %s.id,
+                    error = %e,
+                    "Проба хода недоступна — сессия берётся (fail-open)"
                 );
                 false
             }

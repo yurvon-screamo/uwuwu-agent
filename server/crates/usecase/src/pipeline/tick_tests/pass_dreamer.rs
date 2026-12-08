@@ -259,23 +259,61 @@ async fn dreamer_prune_drops_dead_session_state() {
 
 // ---- #2150: ход в полёте и живой фон не кандидаты пост-обработки ----
 
-/// Ход в полёте: outcome от прошлого финала жив, но busy держит сессию —
-/// срез раунда не должен уходить дримеру.
+/// Реальный срез инцидента: `time.updated` протух (37 мин), поэтому
+/// исполнитель отдаёт `busy=false`, а в хвосте висит assistant с
+/// `finish=tool-calls` — шаг с тулой ещё идёт. Этот маркер и удерживает
+/// сессию от дримера, даже когда calculated busy уже погас.
 #[tokio::test]
 async fn dreamer_skips_session_with_turn_in_flight() {
-    let sessions = Arc::new(FakeSessions::new());
+    let sessions = Arc::new(FakeSessions {
+        assistant_reply: Mutex::new(Some(crate::ports::AssistantReply {
+            created_ms: DREAM_NOW - 37 * 60_000,
+            text: String::new(),
+            finished: true,
+            is_latest: true,
+            finish: Some("tool-calls".into()),
+        })),
+        ..FakeSessions::new()
+    });
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(crate::ports::SessionInfo {
+            updated_ms: DREAM_NOW - 37 * 60_000,
+            ..fake_session("ses_inflight", "developer", "succeeded", 700, false)
+        });
+    let u = dreamer_uc(Arc::new(MemState(Mutex::default())), sessions.clone(), 7);
+    assert_eq!(u.tick().await.unwrap(), 0, "ход с тулой — дримера нет");
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+    assert!(sessions.spawned.lock().unwrap().is_empty());
+}
+
+/// Оборванный маркер старше горизонта не запирает пост-обработку:
+/// зомби-ход не должен держать сессию вечно.
+#[tokio::test]
+async fn dreamer_takes_session_after_stale_turn_marker() {
+    let sessions = Arc::new(FakeSessions {
+        assistant_reply: Mutex::new(Some(crate::ports::AssistantReply {
+            created_ms: DREAM_NOW - 7 * 60 * 60_000,
+            text: String::new(),
+            finished: true,
+            is_latest: true,
+            finish: Some("tool-calls".into()),
+        })),
+        ..FakeSessions::new()
+    });
     sessions
         .extra
         .lock()
         .unwrap()
         .push(crate::ports::SessionInfo {
             updated_ms: DREAM_NOW - 31 * 60_000,
-            ..fake_session("ses_inflight", "developer", "succeeded", 700, true)
+            ..fake_session("ses_stale_turn", "developer", "succeeded", 700, false)
         });
     let u = dreamer_uc(Arc::new(MemState(Mutex::default())), sessions.clone(), 7);
-    assert_eq!(u.tick().await.unwrap(), 0, "ход в полёте — дримера нет");
-    assert!(sessions.prompts.lock().unwrap().is_empty());
-    assert!(sessions.spawned.lock().unwrap().is_empty());
+    assert_eq!(u.tick().await.unwrap(), 1, "старый маркер сессию не держит");
+    assert_eq!(sessions.prompts.lock().unwrap().len(), 1);
 }
 
 /// Контроль к предыдущему пину: тот же срез, но ход завершён — спавн есть.
@@ -325,16 +363,23 @@ async fn dreamer_takes_session_without_job_or_after_job_horizon() {
     }
 }
 
-/// Первый в списке занят — берётся следующий свободный, обход не
-/// останавливается на первом прошедшем условия кандидате.
+/// Обход списка, а не `find`: первый кандидат проходит синхронный
+/// предикат, но удержан живым джобом — берётся второй. Старый `find`
+/// остановился бы на первом и дример получил бы сессию с джобом.
 #[tokio::test]
-async fn dreamer_picks_first_free_candidate_after_busy_one() {
-    let sessions = Arc::new(FakeSessions::new());
+async fn dreamer_picks_next_candidate_after_held_job() {
+    let sessions = Arc::new(FakeSessions {
+        background_busy_by_session: Mutex::new(std::collections::HashMap::from([(
+            "ses_held".to_string(),
+            20 * 60_000,
+        )])),
+        ..FakeSessions::new()
+    });
     {
         let mut extra = sessions.extra.lock().unwrap();
         extra.push(crate::ports::SessionInfo {
             updated_ms: DREAM_NOW - 31 * 60_000,
-            ..fake_session("ses_busy", "developer", "succeeded", 700, true)
+            ..fake_session("ses_held", "developer", "succeeded", 700, false)
         });
         extra.push(crate::ports::SessionInfo {
             updated_ms: DREAM_NOW - 32 * 60_000,
@@ -347,7 +392,7 @@ async fn dreamer_picks_first_free_candidate_after_busy_one() {
     assert_eq!(prompts.len(), 1);
     assert!(
         prompts[0].contains("ses_free"),
-        "взят первый свободный, а не первый в списке: {prompts:?}"
+        "взят следующий за удержанным: {prompts:?}"
     );
 }
 
@@ -398,5 +443,32 @@ async fn dreamer_job_probe_reaches_named_executor() {
         router.background_busy_any("ses_target").await.unwrap(),
         Some(20 * 60_000),
         "первый Ok выигрывает, отказ дефолта не маскирует живой джоб"
+    );
+}
+
+/// Все исполнители отказали — Err со списком причин, а не тихий
+/// «джобов нет»: решение fail-open принимает потребитель, факт виден.
+#[tokio::test]
+async fn dreamer_job_probe_aggregates_executor_failures() {
+    let err_gateway = || {
+        Arc::new(FakeSessions {
+            jobs_err_sessions: Mutex::new(vec!["ses_target".to_string()]),
+            ..FakeSessions::new()
+        })
+    };
+    let router = SessionRouter::new(
+        "default",
+        err_gateway(),
+        vec![("node-b".into(), err_gateway())],
+        std::collections::HashMap::new(),
+    );
+    let err = router
+        .background_busy_any("ses_target")
+        .await
+        .expect_err("все executor-ы отказали");
+    let text = err.to_string();
+    assert!(
+        text.contains("default") && text.contains("node-b"),
+        "{text}"
     );
 }

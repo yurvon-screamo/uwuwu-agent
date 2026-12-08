@@ -1316,6 +1316,32 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn assistant_reply_reads_tool_calls_finish_from_live_tail() {
+        // #2150: живой хвост шага с тулой — assistant с finish=tool-calls
+        // остаётся последним содержательным сообщением, пока идёт долгий
+        // foreground-шаг. Именно этот маркер переживает тишину ленты.
+        let tail = serde_json::json!({
+            "data": [{
+                "id": "msg_t", "type": "assistant", "finish": "tool-calls",
+                "content": [{"type": "text", "text": ""}],
+                "time": { "created": 1790000000000u64 }
+            }]
+        })
+        .to_string();
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", tail)]);
+        let reply = client(&base)
+            .last_assistant_reply("ses1")
+            .await
+            .expect("reply probe")
+            .expect("assistant message");
+        assert_eq!(reply.finish.as_deref(), Some("tool-calls"));
+        assert!(
+            reply.is_latest,
+            "последний содержательный блок — ассистент с tool-calls"
+        );
+    }
+
     #[test]
     fn message_activity_reads_live_203_shape() {
         // живой прод-ответ 17.11 (сессия #1202, хвост order=desc):

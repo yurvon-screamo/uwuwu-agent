@@ -4,7 +4,7 @@
 //! конвейера, его строки держит пер-проектное зрение/слепой hold (#1263).
 
 use crate::error::{UsecaseError, UsecaseResult};
-use crate::ports::{AgentSessionGateway, SessionInfo};
+use crate::ports::{AgentSessionGateway, AssistantReply, SessionInfo};
 use std::collections::HashMap;
 use std::sync::Arc;
 use uwuwu_domain::Agent;
@@ -185,6 +185,26 @@ impl SessionRouter {
         }
         Err(UsecaseError::Session(format!(
             "background_busy {session} — executors: {}",
+            failures.join("; ")
+        )))
+    }
+
+    /// Хвост assistant-сообщения с веером по исполнителям (#2150): первый
+    /// Ok выигрывает, все отказы — Err со списком причин. Служит признаку
+    /// «ход с тулой в полёте», который переживает тишину ленты.
+    pub async fn last_assistant_reply_any(
+        &self,
+        session: &str,
+    ) -> UsecaseResult<Option<AssistantReply>> {
+        let mut failures: Vec<String> = Vec::new();
+        for (name, gateway) in &self.all {
+            match gateway.last_assistant_reply(session).await {
+                Ok(reply) => return Ok(reply),
+                Err(e) => failures.push(format!("«{name}»: {e}")),
+            }
+        }
+        Err(UsecaseError::Session(format!(
+            "last_assistant_reply {session} — executors: {}",
             failures.join("; ")
         )))
     }
