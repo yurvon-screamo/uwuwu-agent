@@ -7,6 +7,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   applyFilters,
+  hiddenNotes,
   parseSarif,
   renderReport,
   SARIF_CONTRACT_FIELDS,
@@ -204,6 +205,62 @@ describe("applyFilters — paths и level", () => {
     expect(kept.some((x) => x.level === "note")).toBe(false)
   })
 
+  // Регресс origa#1082 / uwuwu#2186: форматтер отдаёт whole-file находку
+  // уровнем note; дефолтный порог low её режет, CI по ней красный. Вердикт
+  // обязан оговорить скрытое, а не выдавать «0 delta» как чистый.
+  test("дефолтный порог не выдаёт вердикт без оговорки о скрытых note-находках", () => {
+    const fmtNote = f({
+      path: "tts/x.py",
+      line: null,
+      level: "note",
+      ruleId: "ruff:fmt",
+      message: "Incorrect formatting, autoformat by running qlty fmt.",
+    })
+    // Сегодняшнее поведение: отсекается порогом low.
+    expect(applyFilters([fmtNote], { level: "low" })).toHaveLength(0)
+    // Оговорка несёт число скрытых находок и число форматтерных среди них.
+    const hidden = hiddenNotes([fmtNote], { level: "low" })
+    expect(hidden).toEqual({ total: 1, fmt: 1 })
+    const base = {
+      qltyVersion: "0.661.0",
+      scope: "diff" as const,
+      upstream: "origin/master",
+      directory: "/repo",
+      notes: [],
+    }
+    const clean = renderReport({ ...base, delta: [], smells: [], hidden })
+    expect(clean).not.toContain("✅ no new machine findings.")
+    expect(clean).not.toMatch(/Verdict: 0 delta \+ 0 smells\.$/m)
+    expect(clean).toContain("hidden note: 1")
+    expect(clean).toContain("fmt: 1")
+    const withSmell = renderReport({
+      ...base,
+      delta: [],
+      smells: [f({ ruleId: "qlty:similar-code", message: "similar code", level: "warning" })],
+      hidden,
+    })
+    expect(withSmell).not.toMatch(/Verdict: 0 delta \+ 1 smells\.$/m)
+    expect(withSmell).toContain("hidden note: 1 (fmt: 1)")
+  })
+
+  test("уровень note оговорку не добавляет: находки видимы, вердикт прежний", () => {
+    const fmtNote = f({ path: "tts/x.py", line: null, level: "note", ruleId: "ruff:fmt" })
+    expect(applyFilters([fmtNote], { level: "note" })).toHaveLength(1)
+    expect(hiddenNotes([fmtNote], { level: "note" })).toEqual({ total: 0, fmt: 0 })
+    const md = renderReport({
+      qltyVersion: "0.661.0",
+      scope: "diff",
+      upstream: "origin/master",
+      directory: "/repo",
+      notes: [],
+      delta: [fmtNote],
+      smells: [],
+      hidden: hiddenNotes([fmtNote], { level: "note" }),
+    })
+    expect(md).toContain("Verdict: 1 delta + 0 smells.")
+    expect(md).not.toContain("hidden note")
+  })
+
   test("paths-глоб: * не пересекает /, ** пересекает", () => {
     expect(applyFilters(findings, { paths: ["cli/src/*.ts"] })).toHaveLength(1)
     expect(applyFilters(findings, { paths: ["cli/**/*.ts"], level: "note" })).toHaveLength(2)
@@ -391,6 +448,33 @@ describe("runReview — оркестрация на fake-deps", () => {
     expect(r.qltyVersion).toBe("0.661.0")
     expect(r.delta).toBe(0)
     expect(r.smells).toBe(0)
+  })
+
+  test("дефолтный порог: whole-file ruff:fmt уровнем note — вердикт с оговоркой", async () => {
+    const fmtSarif = JSON.stringify({
+      runs: [
+        {
+          tool: { driver: { semanticVersion: "0.661.0" } },
+          results: [
+            {
+              ruleId: "ruff:fmt",
+              level: "note",
+              message: { text: "Incorrect formatting, autoformat by running qlty fmt." },
+              locations: [{ physicalLocation: { artifactLocation: { uri: "tts/x.py" } } }],
+            },
+          ],
+        },
+      ],
+    })
+    const repo: FakeRepo = {
+      git: { "merge-base origin/master HEAD": "abcbase123" },
+      qlty: (args) => (isSmellsCall(args) ? SMELLS_EMPTY : fmtSarif),
+    }
+    const r = await runReview({ scope: "diff", directory: "/repo" }, fakeDeps(repo))
+    expect(r.delta).toBe(0)
+    expect(r.smells).toBe(0)
+    expect(r.markdown).not.toContain("✅ no new machine findings.")
+    expect(r.markdown).toContain("Verdict: 0 delta + 0 smells — hidden note: 1 (fmt: 1).")
   })
 
   test("paths-фильтр режет дельту отчёта (считаются отфильтрованные)", async () => {
