@@ -256,4 +256,15 @@ for f in "$STAND_DIR"/*.sh; do
   fi
 done
 
+# ---- 5. пин запаса тика фазы 5 (#2155) ------------------------------------
+# Воспроизведение живёт в scratch, поэтому машинный пин читает оба числа
+# из носителей: MOCK_STEP_MS фазы 5 и poll_sec общего конфига стенда.
+step="$(awk '/# #2155:/{f=1} f && /MOCK_STEP_MS=/{if (match($0,/MOCK_STEP_MS=[0-9]+/)) print substr($0,RSTART+13,RLENGTH-13); exit}' "$STAND_DIR/e2e.sh")"
+poll="$(awk '$1=="poll_sec" && $2=="="{print $3; exit}' "$SERVER_DIR/ops/config.memory.toml")"
+if [[ "$step" =~ ^[0-9]+$ && "$poll" =~ ^[0-9]+$ ]] && [ $((step - poll * 1000)) -ge 5000 ]; then
+  ok "e2e.sh фаза 5: запас тика ${step} мс - ${poll} с >= 5 с"
+else
+  bad "e2e.sh фаза 5: запас тика менее 5 с (step=[$step], poll=[$poll])"
+fi
+
 finish
