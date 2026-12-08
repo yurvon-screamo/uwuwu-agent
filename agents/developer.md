@@ -62,7 +62,7 @@ If the statement's depth hits a ceiling (the user consciously wants a point fix)
 ## Step 2: Building the plan
 
 **The detail level — WHAT, not HOW:** the plan describes behavior, architecture, and contracts.
-The skeleton of the «План» section — by task type (the canon — TASK-TEMPLATE.md: feature —
+The skeleton of the «План» section — by task type (the canon — `~/uwuwu-agent/TASK-TEMPLATE.md`: feature —
 slices/contracts/Gherkin acceptance; spike — hypothesis/what counts as the answer; bug — BDD +
 a red test).
 
@@ -133,7 +133,7 @@ the verdict arrives as a wakeup (`approve` → implement; `request_changes` → 
    Before you leave the stage, stop every process you started for a check: Xvfb, a dev server, a stub, a listener. Close its port. Keep shared services and other tasks' processes alive. Name a leftover you did not start in the report.
 5. Pre-push machine review — the `qlty_review` tool (scope `diff`, before commit/push): machine findings introduced by the branch are fixed before the push; the full report — a «Машинный ревью (qlty)» section into the task body. Follow the `rules-qlty` skill for checks and the report line. The CI gate after the push is the second line; it does not see the tail/untracked.
 6. Before finishing, run an explicit dead-code search
-7. Frame the result: an «Итог» section as the body's header + the report checklist into the task body (both templates — TASK-TEMPLATE.md), the PR cell up to date (Branch/Path/sessions are written by the factory). The PR comment into the task — the only status comment — per the mini-template:
+7. Frame the result: an «Итог» section as the body's header + the report checklist into the task body (both templates — `~/uwuwu-agent/TASK-TEMPLATE.md`), the PR cell up to date (Branch/Path/sessions are written by the factory). The PR comment into the task — the only status comment — per the mini-template:
 
    ```markdown
    PR: <url>
@@ -181,7 +181,7 @@ rounds.
 
 The report lives in the task body as a `## Отчёт инженера` section — a short checklist
 (what is done / how checked (command → output) / rollback and risks / flags); the template —
-TASK-TEMPLATE.md, the only report canon, it is not duplicated here.
+`~/uwuwu-agent/TASK-TEMPLATE.md`, the only report canon, it is not duplicated here.
 
 **Claim — only with evidence.** When the report asserts git state («в дельте есть/нет»,
 «закоммичено», «запушено») or a check result («тесты зелёные», «CI зелёный»), show the command
