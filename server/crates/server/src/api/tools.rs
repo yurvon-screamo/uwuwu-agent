@@ -429,11 +429,14 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "docs_append",
-            "Returns a string: receipt with the slug and the resulting line \
-             count; not the doc. Append a line to the end of an EXISTING wiki doc \
-             (experience articles, doc appendices; ff-only commit). Never creates a \
-             file: a missing doc is refused append-nonexistent with suffix candidates \
-             and the hint to create via docs_write",
+            "Returns a string: receipt with the slug, the resulting line \
+             count and the fm branch; not the doc. Append a line to the end of an \
+             EXISTING wiki doc (experience articles, doc appendices; ff-only commit). \
+             The fm `lastmod` is refreshed at append when the header is readable; \
+             without fm the header is not invented, and an unreadable fm block is \
+             reported without blocking the line. Never creates a file: a missing doc \
+             is refused append-nonexistent with suffix candidates and the hint to \
+             create via docs_write",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "line": string("the whole line (markdown)"),
@@ -768,16 +771,32 @@ impl ToolHub {
         // слага обязана предшествовать проверке (#1613, пин тестера).
         cron_journal::refuse(&slug)?;
         let message = message_or(args, format!("append: {slug}"));
+        // #2154: третья ветка записи дока — штамп момента записи и честная
+        // квитанция о fm (освежён / шапки нет / fm нечитаем).
+        let now = jst_stamp(crate::clock::SystemClock.now_ms());
         // append не создаёт (#1613, развилка Б): несуществующий таргет —
         // доменный отказ писателя; кандидаты суффикса — best-effort из
         // дерева (сбой дерева → отказ без кандидатов, факт от дерева
         // не зависит: писатель читает авторитетно)
         match self
             .wiki
-            .append_doc(&slug, &arg_str(args, "line"), &message)
+            .append_doc(&slug, &arg_str(args, "line"), &message, &now)
             .await
         {
-            Ok(lines) => ok_text(format!("appended to «{slug}» — lines in the doc: {lines}")),
+            Ok(outcome) => {
+                let mut fact =
+                    format!("appended to «{slug}» — lines in the doc: {}", outcome.lines);
+                match outcome.fm {
+                    fm_guard::AppendFm::Refreshed => fact.push_str("; lastmod refreshed"),
+                    fm_guard::AppendFm::NoHeader => {
+                        fact.push_str("; no fm header — lastmod not refreshed")
+                    }
+                    fm_guard::AppendFm::Unreadable => {
+                        fact.push_str("; lastmod not refreshed — fm block unreadable")
+                    }
+                }
+                ok_text(fact)
+            }
             Err(UsecaseError::AppendMissing(_)) => {
                 let candidates = suffix_candidates_best_effort(self.wiki.as_ref(), &slug).await;
                 Err(append_missing_error(&slug, &candidates))

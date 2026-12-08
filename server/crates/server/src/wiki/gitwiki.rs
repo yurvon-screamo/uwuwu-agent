@@ -3,7 +3,9 @@
 //! Единый писатель — сервер (конвейер), конфликт ff громко отвергается.
 
 use serde_json::{json, Value};
-use uwuwu_usecase::{DocDeleteCommit, PostCheck, UsecaseError, UsecaseResult};
+use uwuwu_usecase::{
+    fm_guard::AppendFm, AppendOutcome, DocDeleteCommit, PostCheck, UsecaseError, UsecaseResult,
+};
 
 use crate::wiki::{append_to, encode_path};
 
@@ -290,19 +292,28 @@ impl GitWikiWriter {
     }
 
     /// Append строки в конец существующего файла (ff-only); возвращает
-    /// строк после записи (#1353). Несуществующий таргет — доменный
-    /// отказ AppendMissing (#1613: append не создаёт — создание остаётся
-    /// только у write-пути; писатель знает факт существования
-    /// авторитетно, до записи).
-    pub async fn append_line(&self, path: &str, line: &str, message: &str) -> UsecaseResult<usize> {
+    /// строк после записи (#1353) и исход fm-ветки (#2154). Несуществующий
+    /// таргет — доменный отказ AppendMissing (#1613: append не создаёт —
+    /// создание остаётся только у write-пути; писатель знает факт
+    /// существования авторитетно, до записи).
+    pub async fn append_line(
+        &self,
+        path: &str,
+        line: &str,
+        message: &str,
+        now: &str,
+    ) -> UsecaseResult<AppendOutcome> {
         let Some(current) = self.read(path).await? else {
             return Err(UsecaseError::AppendMissing(format!(
                 "doc does not exist: {path}"
             )));
         };
-        let next = append_to(current, line);
+        let (next, fm): (String, AppendFm) = append_to(current, line, now);
         self.commit_file(path, &next, message).await?;
-        Ok(next.lines().count())
+        Ok(AppendOutcome {
+            lines: next.lines().count(),
+            fm,
+        })
     }
 }
 

@@ -85,12 +85,21 @@ impl WikiRepo for FakeWiki {
             .insert(slug.into(), content.into());
         Ok(())
     }
-    async fn append_doc(&self, slug: &str, line: &str, _m: &str) -> UsecaseResult<usize> {
+    async fn append_doc(
+        &self,
+        slug: &str,
+        line: &str,
+        _m: &str,
+        _now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::AppendOutcome> {
         let mut docs = self.docs.lock().expect("wiki lock");
         let e = docs.entry(slug.into()).or_default();
         e.push('\n');
         e.push_str(line);
-        Ok(e.lines().count())
+        Ok(uwuwu_usecase::AppendOutcome {
+            lines: e.lines().count(),
+            fm: uwuwu_usecase::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 
