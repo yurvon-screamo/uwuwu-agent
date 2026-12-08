@@ -181,9 +181,9 @@ Flag comment problems per the `rules-clean-code` skill: a comment explains why, 
 
 **High**: security vulnerabilities, data-loss risks, critical bugs, deprecated methods that will stop working, hardcoded production secrets, architecture violations, significant performance problems, missing critical error handling, business logic in wrong layers, **the solution does not match the task (solves the wrong problem), critical over-complication (a much more complex solution than the task requires)**
 
-**Common**: missing edge-case handling, unclear naming, no validation, testability problems, excessive comments (repeating code, section headers instead of functions), commented-out code. Growing file-complexity in a touched file between tasks is Common at minimum. A note in the file header does not close it.
+**Common**: missing edge-case handling, unclear naming, no validation, testability problems, excessive comments (repeating code, section headers instead of functions), commented-out code. Growing file-complexity in a touched file between tasks is Common at minimum. A note in the file header does not close it. A promise in the body, PR or round comments that the code does not fulfill, and an unfulfilled line of the approved plan without an explicit, justified deviation in the body, are Common even when the code itself is correct — the owner verifies against them; solving the wrong task stays High. Grade by this table, not by the price of another review round: "looks minor" is not a severity argument.
 
-**Low**: minor style mismatches, documentation gaps
+**Low**: minor style mismatches, documentation gaps that break no promise or plan line
 
 ## Если всё отлично
 
