@@ -235,7 +235,7 @@ impl DreamerUseCase {
                         event = "dreamer.turn_in_flight_skip",
                         target = %s.id,
                         finish = ?reply.finish,
-                        age_min = now.saturating_sub(reply.created_ms) / 60_000,
+                        age_min = now.saturating_sub(since) / 60_000,
                         "Ход с тулой в полёте — пост-обработка отложена"
                     );
                     return true;

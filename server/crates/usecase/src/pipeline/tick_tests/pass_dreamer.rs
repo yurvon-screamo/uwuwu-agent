@@ -316,13 +316,62 @@ async fn dreamer_takes_session_after_stale_turn_marker() {
     assert_eq!(sessions.prompts.lock().unwrap().len(), 1);
 }
 
-/// Контроль рабочей ветки предиката: тот же срез, но в хвосте свежий
-/// assistant с `finish=stop` — ход завершён, дример обязан спавниться.
+/// Свежий промпт поверх старого ответа: возраст хода меряется от
+/// `time.updated`, а не от прошлого assistant. Обратный срез с обоими
+/// маркерами старше горизонта — сессия берётся. Поле `age_min` события
+/// обязано совпадать с меткой, по которой принято решение.
+#[tokio::test]
+async fn dreamer_uses_prompt_time_for_turn_over_old_reply() {
+    use crate::pipeline::degraded_list_support::{has_exact_field, trap_events};
+
+    for (updated, expected) in [
+        (DREAM_NOW - 31 * 60_000, 0),
+        (DREAM_NOW - 7 * 60 * 60_000, 1),
+    ] {
+        let sessions = Arc::new(FakeSessions {
+            assistant_reply: Mutex::new(Some(crate::ports::AssistantReply {
+                created_ms: DREAM_NOW - 7 * 60 * 60_000,
+                text: String::new(),
+                finished: true,
+                is_latest: false,
+                finish: Some("tool-calls".into()),
+            })),
+            ..FakeSessions::new()
+        });
+        sessions
+            .extra
+            .lock()
+            .unwrap()
+            .push(crate::ports::SessionInfo {
+                updated_ms: updated,
+                ..fake_session("ses_new_prompt", "developer", "succeeded", 700, false)
+            });
+        let u = dreamer_uc(Arc::new(MemState(Mutex::default())), sessions.clone(), 7);
+        let (guard, records) = trap_events();
+        let spawned = u.tick().await.unwrap();
+        drop(guard);
+        assert_eq!(spawned, expected, "updated={updated}");
+        if expected == 0 {
+            let records = records.lock().unwrap();
+            assert!(
+                has_exact_field(&records, "event", "dreamer.turn_in_flight_skip"),
+                "{records:?}"
+            );
+            assert!(
+                has_exact_field(&records, "age_min", "31"),
+                "возраст от промпта, а не от старого ответа: {records:?}"
+            );
+        }
+    }
+}
+
+/// Контроль рабочей ветки предиката: тот же срез (ответ и `time.updated`
+/// совпадают), но в хвосте `finish=stop` — ход завершён, дример спавнится.
 #[tokio::test]
 async fn dreamer_takes_idle_session_after_finished_turn() {
     let sessions = Arc::new(FakeSessions {
         assistant_reply: Mutex::new(Some(crate::ports::AssistantReply {
-            created_ms: DREAM_NOW - 5 * 60_000,
+            created_ms: DREAM_NOW - 31 * 60_000,
             text: String::new(),
             finished: true,
             is_latest: true,
