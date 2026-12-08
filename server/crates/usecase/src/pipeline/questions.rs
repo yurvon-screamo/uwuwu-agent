@@ -203,10 +203,11 @@ impl TickUseCase {
                         Ok(())
                     }),
                 );
-                if let Ok(Some(fresh)) = updated {
-                    *record = fresh;
-                    ctx.out.questions_unanswered += 1;
-                }
+                let Ok(Some(fresh)) = updated else {
+                    return Ok(());
+                };
+                *record = fresh;
+                ctx.out.questions_unanswered += 1;
                 tracing::warn!(
                     event = "question.target_gone",
                     number,

@@ -30,8 +30,6 @@ pub enum StatusDelivery {
     Unverified { reason: String },
 }
 
-/// Доска задач: чтение строк + мутации носителя (поля+fm синхронны —
-/// инвариант «fm ≡ поля» держит реализация).
 /// Правка записи вопроса под блокировкой store (#2007): замыкание
 /// возвращает отказ перехода — тогда запись не трогается.
 pub type QuestionMutator = Box<
@@ -41,6 +39,8 @@ pub type QuestionMutator = Box<
         + Send,
 >;
 
+/// Доска задач: чтение строк + мутации носителя (поля+fm синхронны —
+/// инвариант «fm ≡ поля» держит реализация).
 #[async_trait]
 pub trait TaskBoardRepo: Send + Sync {
     async fn read_board(&self, board: &str) -> UsecaseResult<Vec<Task>>;

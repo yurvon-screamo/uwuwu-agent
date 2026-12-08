@@ -52,13 +52,24 @@ fn fixture(
     record: QuestionRecord,
     clock: Arc<dyn Clock>,
 ) -> (TickUseCase, Arc<FakeSessions>, Arc<MemState>) {
+    fixture_at(rows, 7, record, clock)
+}
+
+/// Фикстура с вопросом на заданной строке — сценарии «вопрос про чужую
+/// строку» (#2007): строка пинга и строка вопроса различаются.
+fn fixture_at(
+    rows: Vec<Task>,
+    number: u64,
+    record: QuestionRecord,
+    clock: Arc<dyn Clock>,
+) -> (TickUseCase, Arc<FakeSessions>, Arc<MemState>) {
     let state = Arc::new(MemState(Mutex::default()));
     state
         .0
         .lock()
         .unwrap()
         .questions
-        .push(("B".into(), 7, record));
+        .push(("B".into(), number, record));
     let board = Arc::new(FakeBoard {
         rows: Mutex::new(rows),
         log: Mutex::default(),
@@ -463,20 +474,12 @@ async fn a_question_about_a_foreign_row_still_suppresses_the_asker_ping() {
         uwuwu_domain::SessionRef::parse("ses_tester").unwrap(),
     );
     t.apply_fields(f);
-    let (u, _sessions, state) = fixture(
+    let (u, _sessions, _state) = fixture_at(
         vec![t.clone()],
-        question("q-1", "author", Some("ses_dev"), "ses_tester", 100),
+        8,
+        question("q-8", "author", Some("ses_dev"), "ses_tester", 100),
         Arc::new(FixedClock),
     );
-    {
-        let mut g = state.0.lock().unwrap();
-        g.questions.clear();
-        g.questions.push((
-            "B".into(),
-            8,
-            question("q-8", "author", Some("ses_dev"), "ses_tester", 100),
-        ));
-    }
     let mut out = TickOutcome::default();
     let act = u
         .stall_pass(
@@ -518,7 +521,9 @@ fn delivery_never_overwrites_an_answer_that_arrived_first() {
 #[test]
 fn late_answer_is_not_marked_as_delivered() {
     let delivered = QuestionStateWire::Unanswered {
-        reason: uwuwu_usecase_unanswered_reason_silent(),
+        reason: crate::tasks::questions::UnansweredReasonWire::Silent {
+            target: "ses_tester".into(),
+        },
         at: 200,
     };
     let mut fresh = question("q-1", "tester", Some("ses_tester"), "ses_asker", 100);
@@ -541,12 +546,6 @@ fn late_answer_is_not_marked_as_delivered() {
     let snapshot = same.state.clone();
     crate::pipeline::questions::mark_answer_delivered(&mut same, &snapshot);
     assert!(same.answer_notified);
-}
-
-fn uwuwu_usecase_unanswered_reason_silent() -> crate::tasks::questions::UnansweredReasonWire {
-    crate::tasks::questions::UnansweredReasonWire::Silent {
-        target: "ses_tester".into(),
-    }
 }
 
 #[tokio::test]

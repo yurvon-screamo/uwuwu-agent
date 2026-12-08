@@ -2318,6 +2318,34 @@ mod tests {
     }
 
     #[test]
+    fn asker_awaits_sees_an_open_question_on_any_row() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-awaits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = store_at(dir.join("state.json"), 1_000);
+        // Сценарий инцидента: вопрос роли ЧУЖОЙ строки — ожидание его
+        // собственной строки, пинг подавлен (#2007, Common-1).
+        s.append_question("B", 8, question_record("q-1", 100, true));
+        assert!(s.asker_awaits("ses_asker"));
+        assert!(!s.asker_awaits("ses_other"));
+        // Доставленная обратная нога ожидание снимает.
+        s.append_question("B", 9, question_record("q-2", 100, false));
+        let mut g = s.state.lock().expect("state lock");
+        let closed = g
+            .questions
+            .get_mut("B:8")
+            .and_then(|records| records.first_mut())
+            .expect("открытый вопрос");
+        closed.set_state(uwuwu_domain::QuestionState::Answered {
+            comment_id: "c_a".into(),
+            by: uwuwu_domain::AnswerBy::Role,
+            at: 150,
+        });
+        closed.answer_notified = true;
+        drop(g);
+        assert!(!s.asker_awaits("ses_asker"), "обе ноги доставлены");
+    }
+
+    #[test]
     fn take_and_release_question_cap_move_the_pair_counter_atomically() {
         let dir = std::env::temp_dir().join(format!("uwuwu-cap-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

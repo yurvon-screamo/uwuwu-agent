@@ -569,17 +569,13 @@ impl QuestionsUseCase {
             &board,
             number,
             &qid,
-            Box::new(
-                move |fresh| match fresh.state().answer(&comment_id, by, now) {
-                    Ok(next) => {
-                        fresh.set_state(next);
-                        fresh.answer_notified = by == AnswerBy::FreshRead;
-                        fresh.answer_undelivered = false;
-                        Ok(())
-                    }
-                    Err(refusal) => Err(refusal),
-                },
-            ),
+            Box::new(move |fresh| {
+                let next = fresh.state().answer(&comment_id, by, now)?;
+                fresh.set_state(next);
+                fresh.answer_notified = by == AnswerBy::FreshRead;
+                fresh.answer_undelivered = false;
+                Ok(())
+            }),
         );
         match updated {
             Ok(Some(_)) => {}
