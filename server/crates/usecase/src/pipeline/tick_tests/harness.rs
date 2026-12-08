@@ -16,7 +16,7 @@ use super::kit::*;
 
 /// Гейтвей с N busy-сессиями union-скана — харнес held_cup-пинов
 /// сайдкаров (#1313): dreamer/analyst/analyst_review решают по busy.
-/// outcome задаёт кандидатность филлеров для дримера (is_fresh_candidate).
+/// Непустой outcome делает последнего филлера idle-кандидатом дримера: busy не кандидат (#2150).
 pub(crate) fn gateway_with_busy_sessions(
     count: usize,
     outcome: &str,
@@ -26,14 +26,14 @@ pub(crate) fn gateway_with_busy_sessions(
         let mut extra = sessions.extra.lock().unwrap();
         for i in 0..count {
             extra.push(crate::ports::SessionInfo {
-                id: format!("ses_busy_{i}"),
+                id: format!("ses_fill_{i}"),
                 title: String::new(),
                 agent: String::new(),
                 directory: String::new(),
                 updated_ms: 0,
                 outcome: outcome.to_string(),
                 total_tokens: 100,
-                busy: true,
+                busy: i + 1 < count || outcome.is_empty(),
             });
         }
     }
@@ -158,6 +158,8 @@ pub(super) fn fake_sessions(activity_ms: Option<u64>, idle_reply: bool) -> FakeS
         background_busy_age: None,
         jobs_err_sessions: Mutex::default(),
         jobs_calls: std::sync::atomic::AtomicUsize::new(0),
+        background_busy_by_session: Mutex::default(),
+        assistant_reply: Mutex::default(),
     }
 }
 

@@ -985,9 +985,6 @@ impl TaskWriter for TaskWriteUseCase {
                 },
             )?
         };
-        // Гард карточки стоит одной точкой — в `set_body`; собранное тело
-        // проходит через него, отдельной ветки в секционном пути нет
-        // (замечание Common ревью результата).
         let receipt = self.set_body(project, number, Some(&next)).await?;
         let (action, duplicates_removed) = match edit {
             md_section::SectionEdit::Replaced {
@@ -1134,6 +1131,27 @@ pub(crate) fn strip_comments_tail(input: &str) -> String {
     current
 }
 
+/// Строка открывает распознанную ленту task_get: маркер рендера карточки
+/// с хотя бы одной записью ниже. Общий предикат среза (`comments_tail_cut`)
+/// и гарда парности контента (`md_section::unclosed_fence_line`) — маркер
+/// без записей остаётся в теле, и его фенсы — настоящий контент, а не хвост
+/// (ревью #2156 Low); формат рендера задан в `api/tools.rs`.
+pub(crate) fn comments_tail_starts_at(lines: &[&str], index: usize, fence: bool) -> bool {
+    if fence {
+        return false;
+    }
+    let Some(&line) = lines.get(index) else {
+        return false;
+    };
+    if !line.starts_with("--- comments (latest") || !line.ends_with(") ---") {
+        return false;
+    }
+    // та же проверка записи, что и `entry_starts_at` в срезе: разделитель
+    // и штамп даты; без неё `comments_tail_end` возвращает None
+    (index + 1..lines.len().saturating_sub(1))
+        .any(|i| lines[i] == "---" && is_comment_stamp(lines[i + 1]))
+}
+
 /// Диапазон байт одной распознанной ленты: от пары переводов перед маркером
 /// до конца последней записи (или до пустой строки перед H2).
 fn comments_tail_cut(input: &str) -> Option<(usize, usize)> {
@@ -1145,11 +1163,12 @@ fn comments_tail_cut(input: &str) -> Option<(usize, usize)> {
         lines.push((at, body));
         at += piece.len();
     }
+    let plain: Vec<&str> = lines.iter().map(|&(_, line)| line).collect();
 
     let mut fence = false;
     for index in 0..lines.len() {
         let (start, line) = lines[index];
-        if !fence && line.starts_with("--- comments (latest") && line.ends_with(") ---") {
+        if comments_tail_starts_at(&plain, index, fence) {
             if let Some(end) = comments_tail_end(input.len(), &lines, index + 1) {
                 let from = if input[..start].ends_with("\r\n\r\n") {
                     start - 4
@@ -3346,6 +3365,29 @@ mod tests {
             .expect("доставленный коммент");
     }
 
+    // ==== общий предикат ленты: гард парности и срез не расходятся (#2156 Low) ====
+
+    #[test]
+    fn comments_tail_predicate_agrees_with_strip() {
+        let marker = "--- comments (latest 1 of 1) ---";
+        let without = format!("## П\n\n{marker}\n```\nнезакрытый фенс\n");
+        assert_eq!(
+            strip_comments_tail(&without),
+            without,
+            "маркер без записей остаётся телом"
+        );
+        let lines: Vec<&str> = without.lines().collect();
+        assert!(!comments_tail_starts_at(&lines, 2, false));
+
+        let with = format!("## П\n\n{marker}\n---\n2026-11-24T04:59:18Z\nкоммент\n");
+        let lines: Vec<&str> = with.lines().collect();
+        assert!(comments_tail_starts_at(&lines, 2, false));
+        assert!(
+            !strip_comments_tail(&with).contains("latest"),
+            "распознанная лента срезается"
+        );
+    }
+
     // ==== гарды write-path тел (#1572) — кромки юнит-уровня ====
 
     /// Порог сжатия: новое < 70% старого — отказ; ровно на пороге —
@@ -3641,6 +3683,71 @@ mod tests {
         assert!(text.contains("section «План»"), "секция в отказе: {text}");
         let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
         assert_eq!(stored, body, "носитель цел");
+    }
+
+    /// Гард парности (#2156): непарный контент отказывает до записи —
+    /// носитель байт-в-байт прежний (инстанс uwuwu#1993, путь секционной правки).
+    #[tokio::test]
+    async fn set_body_section_unpaired_fence_refuses_without_writing() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Критерии приёмки\nстарое\n\n## Риски и откат\nтекст\n";
+        u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+        let hash = md_section::body_hash(body);
+        let err = u
+            .set_body_section(
+                "uwuwu",
+                1,
+                SectionWrite {
+                    section: "Критерии приёмки",
+                    content: Some("```gherkin\nСценарий: x"),
+                    base_hash: &hash,
+                    confirm: false,
+                },
+            )
+            .await
+            .expect_err("непарный фенс отказывает");
+        let text = err.to_string();
+        assert!(text.contains("line 1"), "строка открытия: {text}");
+        assert!(text.contains("unaddressable"), "предупреждение: {text}");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, body, "носитель цел — записи не было");
+        assert_eq!(
+            md_section::body_hash(&stored),
+            hash,
+            "body_hash не сдвинулся"
+        );
+    }
+
+    /// Append в тело, оканчивающееся внутри незакрытого фенса, отказывает до
+    /// записи (ревью #2156 Common): иначе квитанция «Appended» обещала бы
+    /// секцию, которая легла бы в фенс и осталась недоступной.
+    #[tokio::test]
+    async fn set_body_section_append_into_unclosed_fence_refuses_without_writing() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Родитель\n```gherkin\nкод\n";
+        u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+        let hash = md_section::body_hash(body);
+        let err = u
+            .set_body_section(
+                "uwuwu",
+                1,
+                SectionWrite {
+                    section: "Новая",
+                    content: Some("контент\n"),
+                    base_hash: &hash,
+                    confirm: false,
+                },
+            )
+            .await
+            .expect_err("append в незакрытый фенс отказывает");
+        let text = err.to_string();
+        assert!(text.contains("unclosed"), "причина: {text}");
+        assert!(
+            text.contains("body line 2") && text.contains("```gherkin"),
+            "строка открытия и её база: {text}"
+        );
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, body, "носитель цел — записи не было");
     }
 
     /// Секция ровно на полу (1024 байта) под гардом сжатия; байтом ниже —
