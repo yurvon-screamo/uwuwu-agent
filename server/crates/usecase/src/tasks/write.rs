@@ -950,7 +950,9 @@ impl TaskWriter for TaskWriteUseCase {
         let (content, leading_headings_stripped) =
             md_section::strip_leading_section_heading(content, section)
                 .map_err(UsecaseError::Board)?;
-        let (next, edit) = md_section::replace_md_section(&current.body, section, content)
+        // Ведущие копии уже сняты выше, счётчик живёт в квитанции; подготовленный
+        // путь не снимает их второй раз — правило снятия работает в одной точке.
+        let (next, edit) = md_section::replace_md_section_prepared(&current.body, section, content)
             .map_err(UsecaseError::Board)?;
         // Гард радикального сжатия (#1409-класс, #1572 срез 3): секционная
         // дельта не срезает треть носителя / большую секцию; ошибочный
@@ -3518,8 +3520,8 @@ mod tests {
         }
     }
 
-    /// Чужой ведущий заголовок — отказ до записи: переименование секции
-    /// секционным путём не делается (фасттрек #2157, инстанс uwuwu#1993).
+    /// Ведущий заголовок с именем секции, но другим уровнем, — отказ до
+    /// записи: переименование секционным путём не делается (ревью Common).
     #[tokio::test]
     async fn foreign_leading_heading_refuses_before_write() {
         let (u, board) = writecase(Arc::new(FakeFields::default()));
@@ -3532,7 +3534,7 @@ mod tests {
                 1,
                 SectionWrite {
                     section: "### Срезы",
-                    content: Some("### Другое\nтекст\n"),
+                    content: Some("## Срезы\nтекст\n"),
                     base_hash: &hash,
                     confirm: false,
                 },
@@ -3543,6 +3545,36 @@ mod tests {
         assert!(
             err.to_string().contains("task_body"),
             "полная замена: {err}"
+        );
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, body, "носитель не тронут");
+    }
+
+    /// Ревью High: неполный срез из task_get (только строка заголовка)
+    /// отказывает до записи, а не очищает секцию молча в обход гарда сжатия.
+    #[tokio::test]
+    async fn heading_only_content_refuses_without_touching_carrier() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## План\n### Срезы\nстарое\n";
+        u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+        let hash = md_section::body_hash(body);
+        let err = u
+            .set_body_section(
+                "uwuwu",
+                1,
+                SectionWrite {
+                    section: "### Срезы",
+                    content: Some("### Срезы"),
+                    base_hash: &hash,
+                    confirm: false,
+                },
+            )
+            .await
+            .expect_err("только заголовок — не очистка, а отказ");
+        assert!(err.to_string().contains("clear"), "рецепт: {err}");
+        assert!(
+            err.to_string().contains("content"),
+            "рецепт полного контента: {err}"
         );
         let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
         assert_eq!(stored, body, "носитель не тронут");

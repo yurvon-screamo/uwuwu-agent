@@ -647,15 +647,43 @@ fn repeated_writes_with_leading_heading_do_not_accumulate() {
 #[test]
 fn leading_foreign_heading_refuses_rename_without_writing() {
     let md = "## План\n### Срезы\nстарое\n";
-    for content in [
-        "### Другое\nтекст\n",
-        "## Срезы\nтекст\n",
-        "#### Глубоко\nтекст\n",
-    ] {
+    let err = replace_md_section(md, "### Срезы", "## Срезы\nтекст\n").unwrap_err();
+    assert!(
+        err.contains("rename") && err.contains("task_body"),
+        "отказ с рецептом полной замены: {err}"
+    );
+}
+
+#[test]
+fn leading_subheading_below_pin_stays_legal() {
+    // Дескриптор обещает: подзаголовки глубже пина — легальное содержимое
+    // секции, в том числе в ведущей позиции (ревью Common).
+    let md = "## План\nтекст плана\n";
+    let (out, _) = replace_md_section(md, "## План", "### Шаг 1\nдетали\n").unwrap();
+    assert!(out.contains("## План\n### Шаг 1\nдетали"), "{out}");
+    assert_eq!(out.matches("## План").count(), 1);
+}
+
+#[test]
+fn leading_foreign_heading_at_pin_is_refused_by_level_guard() {
+    let md = "## План\n### Срезы\nстарое\n";
+    let err = replace_md_section(md, "### Срезы", "### Другое\nтекст\n").unwrap_err();
+    assert!(
+        err.contains("cut the slice"),
+        "гард #2166, а не ложный диагноз переименования: {err}"
+    );
+}
+
+#[test]
+fn heading_only_content_refuses_instead_of_clearing_section() {
+    // Ревью High: неполный срез из task_get (только строка заголовка) не
+    // должен стирать содержимое секции в обход гарда сжатия.
+    let md = "## План\n### Срезы\nстарое\n";
+    for content in ["### Срезы", "### Срезы\n\n", "### Срезы\n\n### Срезы\n"] {
         let err = replace_md_section(md, "### Срезы", content).unwrap_err();
         assert!(
-            err.contains("rename") && err.contains("task_body"),
-            "отказ с рецептом полной замены: {err}"
+            err.contains("clear") && err.contains("content"),
+            "только ведущая копия не очищает секцию: {content:?} → {err}"
         );
     }
 }

@@ -545,19 +545,21 @@ pub fn tool_descriptors() -> Value {
                                   («### X» — h3), bare/«## X» — default h2"),
                 "content": string("new section content without the heading; a leading copy \
                                   of that same heading (a block copied from task_get) is \
-                                  stripped before the write and named in the receipt; any \
-                                  other leading heading is refused — renaming a section goes \
+                                  stripped before the write and named in the receipt, but \
+                                  content consisting only of that copy is refused — no silent \
+                                  clearing; a leading heading with the section name at a \
+                                  different level is refused as a rename — renaming goes \
                                   through a full task_body; any other ATX heading at the \
                                   section level or above (level ≤ the pin) outside a code \
                                   fence is refused with the heading line and a fix: cut the \
                                   slice before the nearest such heading, edit the \
                                   neighbouring section in a separate call or replace the whole \
-                                  body; subheadings below the pin and headings inside code \
-                                  fences stay legal; a copied task_get comments tail is \
-                                  stripped after the body is assembled only when it carries \
-                                  no heading at the section level or above; ABSENT parameter \
-                                  is a loud refusal (write, not read); empty string — clear \
-                                  the section deliberately"),
+                                  body; subheadings below the pin, including in the leading \
+                                  position, and headings inside code fences stay legal; a \
+                                  copied task_get comments tail is stripped after the body is \
+                                  assembled only when it carries no heading at the section \
+                                  level or above; ABSENT parameter is a loud refusal (write, \
+                                  not read); empty string — clear the section deliberately"),
                 "base_hash": string("body_hash of the body at read time (fm block of \
                                     task_get or a prior receipt); required"),
                 "confirm": json!({"type":"boolean","description":"true — deliberately \
