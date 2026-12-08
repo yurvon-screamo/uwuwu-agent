@@ -9,24 +9,26 @@ Always run `qlty` in addition to manual review, inside a Git repository with qlt
 
 ## The N=0 trap
 
-`qlty check --no-fix --no-progress --upstream <main>` does not print a file count outside a TTY. Add `--verbose`. Read the `Checked N modified file(s)` line, for example `Checked 7 modified files`. Without `--verbose`, the output has no N. This also holds for `--filter=<plugin>` runs.
+`qlty check --no-fix --no-progress --upstream <main>` does not print a file count. Add `--verbose`. Read the `Checked N modified file(s)` line, for example `Checked 7 modified files`. Without `--verbose`, the output has no N. This also holds for `--filter=<plugin>` runs.
 
-- If N=0 (no `Checked` line under `--verbose` and an empty `git diff --name-only <main>...HEAD`) → do NOT trust «No issues»; use the native toolchain as the primary linter.
-- If N>0 → qlty is valid, trust it.
+- If N=0 — no `Checked` line under `--verbose` → do NOT trust «No issues»; use the native toolchain as the primary linter. Report `delta n/a`.
+- If N>0 → qlty is valid, trust it. Report `delta clean` only after you read N.
 
-The diagnostic «No modified files for checks were found on your branch» has one-way meaning in a tracked checkout. Its absence proves a real `--upstream` run. Its presence proves nothing: the same diagnostic appears next to a real run. Only `--upstream` controls scope. To confirm an empty delta, run `git diff --name-only <main>...HEAD`. Use `delta n/a` only when that diff is empty.
+N=0 means that qlty has no checkable targets. An empty diff, a pure-deletion delta, and a delta made only of excluded paths all give N=0. Check the count, not the diff.
+
+The diagnostic «No modified files for checks were found on your branch» is inconclusive. In qlty 0.668.0 it appears when the target set is empty. Its absence proves a real `--upstream` run. Its presence alone proves nothing. Only `--upstream` controls scope.
 
 ## Delta vs baseline (the check line of the report)
 
 The Lint row of the engineer report is one of these forms — a bare «qlty clean» is forbidden (it masks baseline debt):
 
-- `qlty: delta clean (upstream <main>)` — qlty reports «No issues» on the delta.
-- `qlty: delta n/a — no changed paths against upstream, baseline N` — docs-only / pure-deletion PR / synchronized branch.
+- `qlty: delta clean (upstream <main>, N files checked)` — qlty reports «No issues» and `--verbose` prints `Checked N modified file(s)` with N>0.
+- `qlty: delta n/a — no checkable targets (Checked line absent), baseline N` — empty diff, pure-deletion PR, excluded-only delta, synchronized branch.
 - `qlty: delta P findings, baseline N` — P = findings on PR lines; all fixed before the PR.
 
 Invocations:
 
-- **delta**: `qlty check --no-fix --no-progress --upstream <main>` — qlty detects changed paths against upstream itself and reports only findings in added/changed lines; a moved line counts as new («touched it — clean it»).
+- **delta**: `qlty check --no-fix --no-progress --verbose --upstream <main>` — qlty detects changed paths against upstream itself and reports only findings in added/changed lines; a moved line counts as new («touched it — clean it»). Read `Checked N modified file(s)` before you choose the report form.
 - **scope**: `--upstream` and PATHS are mutually exclusive in both `check` and `smells`. Use upstream for a delta, or PATHS for explicit files. Never combine them: `error: the argument '--upstream' cannot be used with specified [PATHS]`.
 - **smells**: `qlty smells --quiet --upstream <main>` — `smells` has no `--no-progress`. That flag gives `error: unexpected argument '--no-progress' found`. Use `--quiet` for clean output.
 - **baseline**: `qlty check --all` — the «N issues» counter, a snapshot at report time; the reviewer verifies by delta, not by N.
