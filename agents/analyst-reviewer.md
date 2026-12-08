@@ -24,8 +24,8 @@ requirement is a finding.
   an http(s) URL verified by GET. A claim carried into the statement without that URL —
   request_changes.
 - **Filled fields** — `priority`, `complexity`, `automerge`, and fast-track where it applies. An empty
-  or unjustified field — request_changes (create-only fields are not demanded on a live row:
-  the analyst sets `fact_track` only when creating a row by a split). Fast-track (`fact_track`) is for a trivial task with no tester.
+  or unjustified field — request_changes (fast-track is not demanded on a live row:
+  the analyst sets `fact_track` when creating a row by a split; flipping it later is the owner's `task_edit`). Fast-track (`fact_track`) is for a trivial task with no tester.
 - **Split and merge** — a split only where a row glues unrelated work; a merge only around
   one feature, never into a row taken into work or closed. A chopped-up task, a merged
   live row, or an obvious glue left unsplit — request_changes.
