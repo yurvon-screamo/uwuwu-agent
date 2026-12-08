@@ -55,7 +55,7 @@ describe("WebSocket через форвардер", () => {
     const upstream = startUpstreamWs()
     const proxy = startProxy()
     try {
-      const target = `${upstream.origin.replace("http:", "ws:")}/openai/v1/responses`
+      const target = `${upstream.origin}/openai/v1`
       const url = `${proxy.origin.replace("http:", "ws:")}/s/${encodeURIComponent(target)}/openai/v1/responses`
       const ws = new WebSocket(url)
       const first = await new Promise<string>((resolve, reject) => {
