@@ -52,7 +52,7 @@ describe("роль аналитика: записи требований в те
 
   test("analyst-reviewer.md: чек-лист «проверка → дефект»: источники, рамка, поля, склейка — request_changes", () => {
     expect(reviewer).toContain("An invented requirement, a record without a source")
-    expect(reviewer).toContain("the body follows the type's TASK-TEMPLATE skeleton")
+    expect(reviewer).toContain("the body follows the type's `~/uwuwu-agent/TASK-TEMPLATE.md` skeleton")
     expect(reviewer).toContain("**Filled fields**")
     expect(reviewer).toContain("**Split and merge**")
   })
