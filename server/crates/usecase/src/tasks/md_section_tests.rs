@@ -601,3 +601,56 @@ fn body_hash_is_stable_hex16() {
         "разные тела — разные хэши"
     );
 }
+
+// ——— чужой заголовок уровня секции внутри content (#2166) ———
+
+#[test]
+fn foreign_section_heading_in_content_is_refused() {
+    let md = "## Проверка\nпрежняя проверка\n\n## Границы\nвнешние границы\n\n## Отчёт инженера\nотчёт\n";
+    let content = "текст проверки\n\n## Границы\nчужая секция\n";
+    let err = replace_md_section(md, "## Проверка", content).unwrap_err();
+    assert!(err.contains("## Границы"), "имя чужого заголовка: {err}");
+    assert!(
+        err.contains("cut the slice"),
+        "рецепт среза до ближайшего заголовка: {err}"
+    );
+    assert!(
+        err.contains("full task_body"),
+        "рецепт отдельного вызова или полной замены: {err}"
+    );
+}
+
+#[test]
+fn foreign_h1_in_content_is_refused_too() {
+    let md = "## Проверка\nпрежняя проверка\n";
+    let err = replace_md_section(md, "Проверка", "текст\n\n# Титул\n").unwrap_err();
+    assert!(err.contains("# Титул"), "уровень не выше пина: {err}");
+}
+
+#[test]
+fn foreign_heading_in_content_refuses_append() {
+    let md = "## Проверка\nпрежняя проверка\n";
+    let err = replace_md_section(md, "Новая", "текст\n\n## Границы\n").unwrap_err();
+    assert!(err.contains("## Границы"), "append не плодит секции: {err}");
+}
+
+#[test]
+fn subheading_below_pin_in_content_stays_legal() {
+    let md = "## Проверка\nпрежняя проверка\n\n## Границы\nвнешние границы\n";
+    let content = "текст проверки\n\n### Подробности\nдетали\n";
+    let (out, _) = replace_md_section(md, "Проверка", content).unwrap();
+    assert!(out.contains("### Подробности\nдетали"), "h3 внутри h2 жив");
+    assert_eq!(out.matches("## Границы").count(), 1, "сосед не задвоен");
+}
+
+#[test]
+fn heading_inside_content_fence_stays_legal() {
+    let md = "## Проверка\nпрежняя проверка\n\n## Границы\nвнешние границы\n";
+    let content = "текст проверки\n\n```gherkin\n## Пример\nсценарий\n```\n";
+    let (out, _) = replace_md_section(md, "Проверка", content).unwrap();
+    assert!(
+        out.contains("## Пример"),
+        "строка внутри фенса не заголовок"
+    );
+    assert_eq!(out.matches("## Границы").count(), 1, "сосед не задвоен");
+}
