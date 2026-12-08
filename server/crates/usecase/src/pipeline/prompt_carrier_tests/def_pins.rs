@@ -158,7 +158,7 @@ fn developer_def_pins_final_full_rewrite_clause() {
     assert_clauses(
         &developer,
         "developer",
-        &["final formatting of a large body — one full rewrite from a fresh read with a snapshot in scratch (`## Итог` first, `## План` → `## Решение`) and an H2-list check before/after; the sectional path — for edits along the way"],
+        &["final formatting of a large body — one full rewrite from a fresh read with a snapshot in scratch (`## Итог` first, `## План` → `## Решение`) and an H2-list check against the expected layout after the rewrite; the sectional path — for edits along the way"],
     );
 }
 
