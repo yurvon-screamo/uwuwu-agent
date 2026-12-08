@@ -807,34 +807,14 @@ impl TaskWriter for TaskWriteUseCase {
         // инвариант на границе: тело без fm и без дисплей-шапки task_get
         // (агенты могут копировать старый канон — сервер держит «fm снесён»
         // сам, #1151; fm-стек инцидента #1331)
+        // Срез обёрток и гард композитной карточки собраны в `embedded_card`:
+        // здесь один вызов. Для `task_body_section` вводом служит собранное
+        // тело, поэтому номер строки в отказе указывает на строку собранного
+        // тела, а не на строку переданной дельты (замечание Low ревью).
         let clean: String = if explicit_clear {
             String::new()
         } else {
-            let no_card = strip_task_get_header(input);
-            let no_fm = crate::fm_lite::strip(no_card);
-            // Номер строки в отказе считается по вводу агента: ведущие
-            // обёртки срезаны, но их переводы строк учтены (замечание Low
-            // ревью результата — агент сверяется со своим вводом).
-            let header_lines = input[..input.len() - no_fm.len()]
-                .bytes()
-                .filter(|&byte| byte == b'\n')
-                .count();
-            let stripped = strip_comments_tail(no_fm);
-            // Гард вставки композитной карточки (#1798, #2149): ведущая
-            // шапка и хвостовая лента уже срезаны выше; здесь ловим след
-            // карточки, застрявший в середине, — до сети и записи.
-            // Номер строки — по вводу `task_body`; для `task_body_section`
-            // вводом служит уже собранное тело, поэтому номер указывает
-            // на строку собранного тела, а не на строку переданной дельты (замечание
-            // Low ревью фикс-раунда; имя секции и рецепт в отказе верны).
-            if let Some((line, section)) = embedded_card::signature(&stripped, header_lines) {
-                let place = match section {
-                    Some(name) => format!("section «{name}», line {line}"),
-                    None => format!("line {line}"),
-                };
-                return Err(embedded_card::refusal("body", number, &place));
-            }
-            stripped
+            embedded_card::clean(input, number)?
         };
         // Гард пустой записи судит по ЭФФЕКТИВНОМУ контенту — тому, что
         // уйдёт в replace_body (ревью #1572 Common-1): fm-блок или шапка
@@ -1140,7 +1120,7 @@ where
 /// Срез ограничен записями рендера, поэтому секции, дописанные после дампа,
 /// остаются на месте. Возвращает владельца: префикс и сохранённый хвост
 /// не образуют одного заимствованного среза.
-fn strip_comments_tail(input: &str) -> String {
+pub(crate) fn strip_comments_tail(input: &str) -> String {
     let mut current = input.to_string();
     while let Some((from, to)) = comments_tail_cut(&current) {
         current = format!("{}{}", &current[..from], &current[to..]);
@@ -1265,7 +1245,7 @@ fn is_comment_stamp(line: &str) -> bool {
 /// меняется — менять формы здесь; пин в tools_tests собран из
 /// реального рендера и краснеет при расхождении (#1604 — body_bytes;
 /// #1631 — fact_track).
-fn strip_task_get_header(md: &str) -> &str {
+pub(crate) fn strip_task_get_header(md: &str) -> &str {
     // Актуальный рендер (#1689): complexity между fact_track и type
     const KEYS: [&str; 9] = [
         "branch: ",
@@ -3438,6 +3418,37 @@ mod tests {
             text.contains("foreign heading") || text.contains("embedded"),
             "причина отказа: {text}"
         );
+        assert!(text.contains("section «План»"), "секция в отказе: {text}");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, body, "носитель цел");
+    }
+
+    /// Секционный случай без заголовков (Low ревью фикс-раунда 2): фрагмент
+    /// `--- fm ---` с тремя якорями не перехватывается гардом #2166 — отказ
+    /// обязан быть именно `embedded`, то есть детектором #2149.
+    #[tokio::test]
+    async fn set_body_section_refuses_headingless_card_fragment() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Постановка\n\nСвоё тело.\n\n## План\n\nСвой план.\n";
+        u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+        let hash = md_section::body_hash(body);
+        let fragment =
+            "--- fm ---\nbranch: work/task-1798\npr: —\nbody_hash: 0123456789abcdef\n\nЧужой фрагмент.\n";
+        let err = u
+            .set_body_section(
+                "uwuwu",
+                1,
+                SectionWrite {
+                    section: "План",
+                    content: Some(fragment),
+                    base_hash: &hash,
+                    confirm: false,
+                },
+            )
+            .await
+            .expect_err("фрагмент карточки без заголовков отклоняется");
+        let text = err.to_string();
+        assert!(text.contains("embedded"), "детектор #2149: {text}");
         assert!(text.contains("section «План»"), "секция в отказе: {text}");
         let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
         assert_eq!(stored, body, "носитель цел");

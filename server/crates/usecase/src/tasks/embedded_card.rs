@@ -1,16 +1,40 @@
 //! Детектор вставки композитной карточки `task_get` (#2149, инстанс
-//! #1798). Вынесен из `tasks::write`: в write-path остаётся один вызов
-//! `signature` и один `refusal`, сложность файла записи не растёт.
-//! Ведущая шапка и хвостовая лента срезаются вызывающим до `signature`.
+//! #1798). Здесь собраны срез ведущей обёртки и хвоста, расчёт номера
+//! строки, формирование места отказа и рецепт — в `set_body` остаётся
+//! один вызов `clean`.
 
-use crate::error::UsecaseError;
+use super::write::{strip_comments_tail, strip_task_get_header};
+use crate::error::{UsecaseError, UsecaseResult};
 use crate::tasks::md_section::{heading_of, toggles_fence};
+
+/// Срезает ведущую обёртку и хвостовую ленту, проверяет остаток на след
+/// карточки и возвращает чистый контент. Отказ до сети называет секцию,
+/// строку исходного ввода и рецепт.
+pub(crate) fn clean(input: &str, number: u64) -> UsecaseResult<String> {
+    let no_card = strip_task_get_header(input);
+    let no_fm = crate::fm_lite::strip(no_card);
+    // Номер строки считается по вводу агента: ведущие обёртки срезаны,
+    // но их переводы строк учтены.
+    let header_lines = input[..input.len() - no_fm.len()]
+        .bytes()
+        .filter(|&byte| byte == b'\n')
+        .count();
+    let stripped = strip_comments_tail(no_fm);
+    if let Some((line, section)) = signature(&stripped, header_lines) {
+        let place = match section {
+            Some(name) => format!("section «{name}», line {line}"),
+            None => format!("line {line}"),
+        };
+        return Err(refusal("body", number, &place));
+    }
+    Ok(stripped)
+}
 
 /// След вставленной карточки внутри контента: fm-шапка с ключами рендера
 /// либо маркер ленты комментов на верхнем уровне, вне код-фенсов.
 /// Возврат: номер строки с единицы (с учётом срезанных ведущих обёрток)
 /// и ближайший h2 как секция находки — без ATX-префикса.
-pub(crate) fn signature(content: &str, line_offset: usize) -> Option<(usize, Option<&str>)> {
+pub(crate) fn signature(content: &str, line_offset: usize) -> Option<(usize, Option<String>)> {
     let lines: Vec<&str> = content.lines().collect();
     let mut fence = false;
     let mut section = None;
@@ -23,9 +47,11 @@ pub(crate) fn signature(content: &str, line_offset: usize) -> Option<(usize, Opt
         if fence {
             continue;
         }
-        if let Some((level, _)) = heading_of(bare) {
+        // Нормализованный текст заголовка — тот же, по которому `md_section`
+        // матчит секцию: без ATX-префикса, двойных пробелов и `^block-id`.
+        if let Some((level, text)) = heading_of(bare) {
             if level == 2 {
-                section = Some(bare[level..].trim());
+                section = Some(text);
             }
         }
         let fm_card = bare == "--- fm ---" && fm_card_keys_follow(&lines, index);
