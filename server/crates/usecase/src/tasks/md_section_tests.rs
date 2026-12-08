@@ -585,14 +585,26 @@ fn unclosed_fence_line_counts_toggles() {
     assert_eq!(unclosed_fence_line("```\nкод\n```\n"), None, "парный фенс");
     assert_eq!(
         unclosed_fence_line("```gherkin\nСценарий: x\n  Дано y\n"),
-        Some(1),
+        Some((1, "```gherkin")),
         "открытие на первой строке контента"
     );
     assert_eq!(
         unclosed_fence_line("текст\n  ```\nкод"),
-        Some(2),
+        Some((2, "  ```")),
         "отступающий маркер — тот же переключатель"
     );
+}
+
+#[test]
+fn unclosed_fence_line_ignores_copied_comments_tail() {
+    // хвост из скопированной карточки в тело не попадает — непарный фенс
+    // внутри него не должен давать отказ по чужой причине (ревью #2156 Low)
+    let content =
+        "```gherkin\nСценарий: x\n```\n\n--- comments (latest 1 of 1) ---\n---\nдата\n```\n";
+    assert_eq!(unclosed_fence_line(content), None);
+    // маркер внутри фенса — часть контента, не хвост
+    let inside = "```\n--- comments (latest 1 of 1) ---\n```\n";
+    assert_eq!(unclosed_fence_line(inside), None);
 }
 
 #[test]
@@ -601,7 +613,10 @@ fn unpaired_fence_content_refuses_before_write_with_opening_line() {
     // фенс открыт на строке 1 контента и не закрыт
     let bad = "```gherkin\nСценарий: x\n  Дано y";
     let err = replace_md_section(md, "Критерии приёмки", bad).unwrap_err();
-    assert!(err.contains("line 1"), "строка открытия фенса: {err}");
+    assert!(
+        err.contains("content line 1") && err.contains("```gherkin"),
+        "строка открытия и её база: {err}"
+    );
     assert!(
         err.contains("unaddressable"),
         "предупреждение о недоступных заголовках: {err}"
@@ -615,7 +630,10 @@ fn unclosed_fence_above_heading_names_fence_instead_of_level_recipe() {
     // внутри него — скан заголовком не считает, отказ уводил лечить уровень
     let md = "### Критерии приёмки\nввод\n```gherkin\nСценарий: x\n### Риски и откат\nтекст\n";
     let err = replace_md_section(md, "### Риски и откат", "новое\n").unwrap_err();
-    assert!(err.contains("line 3"), "строка открытия фенса: {err}");
+    assert!(
+        err.contains("body line 3") && err.contains("```gherkin"),
+        "строка открытия и её база: {err}"
+    );
     assert!(err.contains("unclosed"), "причина — незакрытый фенс: {err}");
     assert!(
         err.contains("Риски и откат"),
@@ -628,6 +646,45 @@ fn unclosed_fence_above_heading_names_fence_instead_of_level_recipe() {
     assert!(
         !err.contains("check the level/name") && !err.contains("append is for h2 only"),
         "не уводим лечить уровень/имя: {err}"
+    );
+}
+
+#[test]
+fn namesake_inside_fence_is_named_at_any_pin_level() {
+    // bare-запрос пинит h2, а тёзка внутри фенса — h3: раньше уходил
+    // в «check the level/name» или тихий append
+    let md = "## Родитель\n```gherkin\n### Подсекция\nтекст\n";
+    let err = replace_md_section(md, "Подсекция", "новое\n").unwrap_err();
+    assert!(err.contains("### Подсекция"), "строка тёзки: {err}");
+    assert!(err.contains("body line 2"), "строка открытия: {err}");
+    assert!(
+        !err.contains("check the level/name") && !err.contains("append is for h2 only"),
+        "причина не в уровне/имени: {err}"
+    );
+
+    // h3-запрос, а тёзка внутри фенса — h2
+    let md = "## Родитель\n```gherkin\n## Подсекция\nтекст\n";
+    let err = replace_md_section(md, "### Подсекция", "новое\n").unwrap_err();
+    assert!(err.contains("## Подсекция"), "строка тёзки: {err}");
+    assert!(err.contains("body line 2"), "строка открытия: {err}");
+}
+
+#[test]
+fn append_into_body_ending_inside_unclosed_fence_refuses() {
+    // звено того же класса: искомого заголовка в теле нет, но append
+    // лёг бы внутрь незакрытого фенса и остался бы недоступным
+    let md = "## Родитель\n```gherkin\nкод\n";
+    let err = replace_md_section(md, "Новая", "контент\n").unwrap_err();
+    assert!(err.contains("unclosed"), "причина — незакрытый фенс: {err}");
+    assert!(
+        err.contains("body line 2") && err.contains("```gherkin"),
+        "строка открытия и её база: {err}"
+    );
+    assert!(err.contains("nothing was written"), "записи не было: {err}");
+    let err = replace_md_section(md, "### Новая", "контент\n").unwrap_err();
+    assert!(
+        err.contains("body line 2") && !err.contains("append is for h2 only"),
+        "не-h2 пин получает ту же причину: {err}"
     );
 }
 

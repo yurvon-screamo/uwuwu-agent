@@ -3258,6 +3258,38 @@ mod tests {
         );
     }
 
+    /// Append в тело, оканчивающееся внутри незакрытого фенса, отказывает до
+    /// записи (ревью #2156 Common): иначе квитанция «Appended» обещала бы
+    /// секцию, которая легла бы в фенс и осталась недоступной.
+    #[tokio::test]
+    async fn set_body_section_append_into_unclosed_fence_refuses_without_writing() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Родитель\n```gherkin\nкод\n";
+        u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+        let hash = md_section::body_hash(body);
+        let err = u
+            .set_body_section(
+                "uwuwu",
+                1,
+                SectionWrite {
+                    section: "Новая",
+                    content: Some("контент\n"),
+                    base_hash: &hash,
+                    confirm: false,
+                },
+            )
+            .await
+            .expect_err("append в незакрытый фенс отказывает");
+        let text = err.to_string();
+        assert!(text.contains("unclosed"), "причина: {text}");
+        assert!(
+            text.contains("body line 2") && text.contains("```gherkin"),
+            "строка открытия и её база: {text}"
+        );
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert_eq!(stored, body, "носитель цел — записи не было");
+    }
+
     /// Секция ровно на полу (1024 байта) под гардом сжатия; байтом ниже —
     /// полностью редактируема без confirm (граница пола зафиксирована).
     /// Носитель утяжелён: телесное плечо молчит — проверяется именно пол
