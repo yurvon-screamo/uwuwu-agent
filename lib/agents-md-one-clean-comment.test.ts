@@ -33,6 +33,13 @@ describe("AGENTS.md — один чистый комментарий на рау
     expect(reportBullet).toContain("not more than one correction per round")
   })
 
+  test("вопрос другому агенту по задаче — task_ask, решения — владельцу (#2007)", () => {
+    expect(reportBullet).toContain("a question to another agent on a task — `task_ask`")
+    expect(reportBullet).toContain("tools.uwuwu.task_ask({number, project, role, text, session})")
+    expect(reportBullet).toContain("echo $OPENCODE_SESSION_ID")
+    expect(reportBullet).toContain("decisions stay with the owner")
+  })
+
   test("прежнее правило канала сохранено, текст клаузы без подмены письменности", () => {
     expect(reportBullet).toContain("**the user does not read your session** — all communication only in uwuwu")
     expect(reportBullet).not.toMatch(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/)

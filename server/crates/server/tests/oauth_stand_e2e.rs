@@ -128,6 +128,7 @@ async fn oauth_client_connects_and_bearer_survives() {
     let stand = spawn_stand(
         &dir.0,
         StandOptions {
+            mock_env: &[],
             config_extra: &config_extra(),
             server_env: &server_env,
             pre_state: None,

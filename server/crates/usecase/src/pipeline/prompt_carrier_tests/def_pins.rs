@@ -149,6 +149,19 @@ fn developer_def_pins_no_design_fact_check_clause() {
     );
 }
 
+/// #2142: финальное оформление большого тела — одна полная перезапись;
+/// секционный путь не умеет ни переименовать заголовок, ни вставить секцию
+/// в начало. Пин держит клаузу целиком (прецедент #1828/#1978).
+#[test]
+fn developer_def_pins_final_full_rewrite_clause() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &["final formatting of a large body — one full rewrite from a fresh read with a snapshot in scratch (`## Итог` first, `## План` → `## Решение`) and an H2-list check against the expected layout after the rewrite; the sectional path — for edits along the way"],
+    );
+}
+
 #[test]
 fn code_reviewer_def_pins_low_only_fix_owner() {
     let reviewer = agent_doc("code-quality-reviewer");

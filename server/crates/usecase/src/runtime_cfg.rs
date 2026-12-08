@@ -218,6 +218,20 @@ pub mod pipeline {
     pub fn spawns_max_per_hour() -> usize {
         usize_of("pipeline", "spawns_max_per_hour")
     }
+    /// Вопросы между агентами по задаче (#2007): выключатель прохода
+    /// доставки. Тулы при выключенном механизме честно отказывают
+    /// (`task_answer` работает — заданный вопрос надо закрывать).
+    pub fn questions_enabled() -> bool {
+        bool_of("pipeline", "questions_enabled")
+    }
+    /// Кап вопросов на пару (строка × роль) за раунд стадии.
+    pub fn questions_round_cap() -> u32 {
+        u32_of("pipeline", "questions_round_cap")
+    }
+    /// TTL вопроса: исход «ответа нет» и снятие подавления пинга.
+    pub fn questions_ttl_ms() -> u64 {
+        u64_of("pipeline", "questions_ttl_ms")
+    }
 }
 
 pub mod github {
