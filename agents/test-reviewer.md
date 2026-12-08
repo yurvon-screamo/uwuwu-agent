@@ -77,6 +77,8 @@ against the tester's methodology, not against your taste.
 
 - Quote `file:line` for every finding
 - Check the report slots (severity + verdict + verification story) are all filled
+- Stop your own rigs and probes before the verdict; close their ports. A rig you did
+  not start is a Low remark in the report, not a process for you to kill
 - A mutation probe: verify at least one test fails if the main-path behavior is broken (read the assert,
   do not trust green)
 
@@ -101,7 +103,7 @@ against the tester's methodology, not against your taste.
    **Low** — `file:line` — nitpicking
 
    **Summary:** X high + Y common + Z low. [рекомендация]
-   **Verification & Operational Story:** [прогон тестов и machine layer; откат и риски]
+   **Verification & Operational Story:** [прогон тестов и machine layer; свои риги и пробы остановлены, порты закрыты; откат и риски]
    ```
 3. **The status after the verdict** — `uwuwu_task_edit`:
    - the tests are clean → `Review` (ball with the owner: merge/acceptance)

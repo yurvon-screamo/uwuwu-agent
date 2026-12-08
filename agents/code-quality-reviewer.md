@@ -135,6 +135,7 @@ X high + Y common + Z low. [Рекомендация: мерджить/треб�
 
 - Стратегия верификации выполнена: [да/нет, наблюдения]
 - Тесты и сборка: [проверены/зелёные/упали — результат самостоятельного прогона]
+- Свои процессы прогона остановлены, порты закрыты; общие сервисы и чужие задачи не трогать
 - Откат и идемпотентность: [безопасно / есть риски при сбое, ретрае или откате]
 - Связанный код вне diff (Blast Radius): [не затронут / список неизменённых файлов, которые стоит проверить или которые могут пострадать]
 ```
@@ -165,6 +166,7 @@ X high + Y common + Z low. [Рекомендация: мерджить/треб�
 - Provide a clear summary with counts and a recommendation
 - Reference project-specific rules where applicable
 - Count the author's/agent's self-assessment as insufficient evidence: «я проверил, работает» and «тесты зелёные» without an independent run — not verification. Demand independent methods: autotests, e2e, production data. Run tests, linters and other checks yourself.
+- Stop the processes you started for your checks before the verdict; close their ports. Keep shared services and other tasks' processes alive. Name a leftover you did not start in the report
 - Be ruthlessly honest about problems
 - Use the machine layer together with manual analysis; a manual qlty run — on suspicion
 - If unsure about something — say so directly and suggest research instead of guessing

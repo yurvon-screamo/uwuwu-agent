@@ -130,6 +130,7 @@ the verdict arrives as a wakeup (`approve` → implement; `request_changes` → 
 3. Implement the code per your plan
 4. Verify the code (build/lint/test etc.)
    When you fix a named root cause, grep the whole repository for that mechanism. Put unhandled occurrences into the report with a reason.
+   Before you leave the stage, stop every process you started for a check: Xvfb, a dev server, a stub, a listener. Close its port. Keep shared services and other tasks' processes alive. Name a leftover you did not start in the report.
 5. Pre-push machine review — the `qlty_review` tool (scope `diff`, before commit/push): machine findings introduced by the branch are fixed before the push; the full report — a «Машинный ревью (qlty)» section into the task body. Follow the `rules-qlty` skill for checks and the report line. The CI gate after the push is the second line; it does not see the tail/untracked.
 6. Before finishing, run an explicit dead-code search
 7. Frame the result: an «Итог» section as the body's header + the report checklist into the task body (both templates — TASK-TEMPLATE.md), the PR cell up to date (Branch/Path/sessions are written by the factory). The PR comment into the task — the only status comment — per the mini-template:

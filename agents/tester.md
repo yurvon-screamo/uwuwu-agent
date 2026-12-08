@@ -45,6 +45,10 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    pushed without the marker, make a fix commit with the marker. Name the unmarked
    commit in your report so the test reviewer sees the whole delta. A missing marker
    never turns a test commit into "no test commits" in step 8.
+   Before the verdict, stop every process you started for the run: an API, a stub,
+   a rig, or a listener. A process launched from the worktree's `bin/` holds its DLL;
+   the next agent's build fails. Keep shared services and other tasks' processes alive.
+   Drop temporary databases of your fixture, or name them in the report.
 7. **The report** — a comment on the task (`uwuwu_task_comment`): the main scenario (what
    was launched/clicked — commands, clicks, screenshots; the result) + what went beyond it; coverage by
    layers (the main path: unit/integration/e2e — which where; bug pins); other checks.
@@ -136,7 +140,7 @@ your improvement suggestions — not a verdict, a side line in the report.
 ### NEVER
 
 - Edit production code or «fix along the way» what you found — that is a bug report, not your fix
-- Set a verdict with a dirty worktree (unpushed test commits)
+- Set a verdict with a dirty worktree (unpushed test commits) or with your own run's processes alive (API, stubs, rigs, listeners)
 - Re-review the whole task in a delta round
 - Invent nonexistent bugs or guess under uncertainty: «it seems it might break» — say so and ask
   directly, a remark into the report, not a fail
