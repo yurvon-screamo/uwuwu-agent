@@ -501,8 +501,9 @@ pub fn tool_descriptors() -> Value {
             "Returns a string: receipt with body_hash and byte count; not the \
              new body — verify with task_get. Full replacement of the task body \
              (fm is not written into the body — fields are \
-             native; a copied task_get header and comments tail are stripped on write; edit \
-             large bodies sectionally via task_body_section). Write, not read: without body \
+             native; a copied task_get header and comments tail are stripped on write; a card \
+             copied into the body middle is refused — put quotes in a code fence; edit large \
+             bodies sectionally via task_body_section). Write, not read: without body \
              or body_blob — loud refusal; explicit empty string clears the body. For a large \
              body, body_blob names a blob_put object with the UTF-8 markdown: the server reads \
              it, so the agent never escapes a large literal (same channel as task_comment's \
@@ -513,7 +514,8 @@ pub fn tool_descriptors() -> Value {
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
                 "body": string("full markdown body (no fm); a copied task_get header and \
-                              comments tail are stripped on write; ABSENT parameter is a loud \
+                              comments tail are stripped on write; a card inside the body is \
+                              refused (wrap quotes in a code fence); ABSENT parameter is a loud \
                               refusal (read via task_get); empty or whitespace-only string — \
                               clear deliberately; fm/task_get-header-only input or a comments \
                               tail without body is refused (no effective content)"),
@@ -528,7 +530,8 @@ pub fn tool_descriptors() -> Value {
              body: a section delta instead of the full body \
              (large bodies — this path only); freshness — base_hash; radical shrink (a third \
              of the carrier or a big section cut) refuses — deliberate shrink repeats with \
-             confirm: true",
+             confirm: true; a card copied into the content is refused — wrap \
+             quotes in a code fence",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -536,7 +539,8 @@ pub fn tool_descriptors() -> Value {
                                   («### X» — h3), bare/«## X» — default h2"),
                 "content": string("new section content without the heading; a copied \
                                   task_get comments tail is stripped after the body is \
-                                  assembled; ABSENT parameter is a loud refusal (write, not \
+                                  assembled; a card inside the content is refused (wrap quotes \
+                                  in a code fence); ABSENT parameter is a loud refusal (write, not \
                                   read); empty string — clear the section deliberately"),
                 "base_hash": string("body_hash of the body at read time (fm block of \
                                     task_get or a prior receipt); required"),

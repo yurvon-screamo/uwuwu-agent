@@ -2162,7 +2162,7 @@ async fn task_body_crlf_fm_readback_is_clean_and_idempotent() {
 /// карточки не срезается. Гард #2149 её отклоняет: мусор в тело не пишется.
 /// Пин самой срезки живёт в юните `task_get_header_partial_or_foreign_is_kept`.
 #[tokio::test]
-async fn task_body_keeps_real_render_header_with_foreign_line() {
+async fn task_body_refuses_real_render_header_with_foreign_line() {
     let (tools, memory) = hub();
     let (number, _) = create_task(
         &tools,

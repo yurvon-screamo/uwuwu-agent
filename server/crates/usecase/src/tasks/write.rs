@@ -802,11 +802,20 @@ impl TaskWriter for TaskWriteUseCase {
         let clean: String = if explicit_clear {
             String::new()
         } else {
-            let stripped = strip_comments_tail(crate::fm_lite::strip(strip_task_get_header(input)));
+            let no_card = strip_task_get_header(input);
+            let no_fm = crate::fm_lite::strip(no_card);
+            // Номер строки в отказе считается по вводу агента: ведущие
+            // обёртки срезаны, но их переводы строк учтены (замечание Low
+            // ревью результата — агент сверяется со своим вводом).
+            let header_lines = input[..input.len() - no_fm.len()]
+                .bytes()
+                .filter(|&byte| byte == b'\n')
+                .count();
+            let stripped = strip_comments_tail(no_fm);
             // Гард вставки композитной карточки (#1798, #2149): ведущая
             // шапка и хвостовая лента уже срезаны выше; здесь ловим след
             // карточки, застрявший в середине, — до сети и записи.
-            if let Some((line, section)) = embedded_card_signature(&stripped) {
+            if let Some((line, section)) = embedded_card_signature(&stripped, header_lines) {
                 let place = match section {
                     Some(name) => format!("section «{name}», line {line}"),
                     None => format!("line {line}"),
@@ -940,16 +949,6 @@ impl TaskWriter for TaskWriteUseCase {
                  content: \"\""
             )));
         };
-        // Тот же гард на самой дельте (#2149): секционная запись — второй
-        // путь, которым композит попадал в середину тела. Судом по `content`
-        // отказ называет целевую секцию, а не секцию внутри вставленной
-        // карточки. Штатная шапка/лента в `content` — не легитимный вход.
-        if !content.trim().is_empty() {
-            if let Some((line, _)) = embedded_card_signature(content) {
-                let place = format!("section «{section}», line {line}");
-                return Err(embedded_card_refusal("section", number, &place));
-            }
-        }
         let (next, edit) = md_section::replace_md_section(&current.body, section, content)
             .map_err(UsecaseError::Board)?;
         // Гард радикального сжатия (#1409-класс, #1572 срез 3): секционная
@@ -984,6 +983,9 @@ impl TaskWriter for TaskWriteUseCase {
                 },
             )?
         };
+        // Гард карточки стоит одной точкой — в `set_body`; собранное тело
+        // проходит через него, отдельной ветки в секционном пути нет
+        // (замечание Common ревью результата).
         let receipt = self.set_body(project, number, Some(&next)).await?;
         let (action, duplicates_removed) = match edit {
             md_section::SectionEdit::Replaced {
@@ -1238,8 +1240,10 @@ fn is_comment_stamp(line: &str) -> bool {
 /// верхнем уровне, вне код-фенсов. Ведущая шапка и хвостовая лента
 /// срезаются вызывающим до вызова этого детектора — здесь ловим только
 /// застрявшую в середине склейку, ранее проходившую под Ok-квитанцией.
-/// Возврат: номер строки с единицы и ближайший h2 как секция находки.
-fn embedded_card_signature(content: &str) -> Option<(usize, Option<&str>)> {
+/// Возврат: номер строки с единицы (с учётом срезанных ведущих обёрток)
+/// и ближайший h2 как секция находки — без ATX-префикса (замечание Low
+/// ревью результата: «## Постановка» в отказе неудобно читать).
+fn embedded_card_signature(content: &str, line_offset: usize) -> Option<(usize, Option<&str>)> {
     let lines: Vec<&str> = content.lines().collect();
     let mut fence = false;
     let mut section = None;
@@ -1254,13 +1258,13 @@ fn embedded_card_signature(content: &str) -> Option<(usize, Option<&str>)> {
         }
         if let Some((level, _)) = md_section::heading_of(bare) {
             if level == 2 {
-                section = Some(bare.trim());
+                section = Some(bare[level..].trim());
             }
         }
         let fm_card = bare == "--- fm ---" && fm_card_keys_follow(&lines, index);
         let comments_card = bare.starts_with("--- comments (latest") && bare.ends_with(") ---");
         if fm_card || comments_card {
-            return Some((index + 1, section));
+            return Some((index + 1 + line_offset, section));
         }
     }
     None
