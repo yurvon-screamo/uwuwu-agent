@@ -356,8 +356,17 @@ impl WikiRepo for CronWiki {
     async fn write_doc(&self, _s: &str, _c: &str, _m: &str) -> UsecaseResult<()> {
         Ok(())
     }
-    async fn append_doc(&self, _s: &str, _l: &str, _m: &str) -> UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _s: &str,
+        _l: &str,
+        _m: &str,
+        _now: &str,
+    ) -> UsecaseResult<crate::AppendOutcome> {
+        Ok(crate::AppendOutcome {
+            lines: 0,
+            fm: crate::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 

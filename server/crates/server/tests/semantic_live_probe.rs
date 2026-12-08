@@ -174,7 +174,13 @@ impl WikiRepo for LiveWiki {
         Err(UsecaseError::Board("live probe wiki is read-only".into()))
     }
 
-    async fn append_doc(&self, _slug: &str, _line: &str, _message: &str) -> UsecaseResult<usize> {
+    async fn append_doc(
+        &self,
+        _slug: &str,
+        _line: &str,
+        _message: &str,
+        _now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::AppendOutcome> {
         Err(UsecaseError::Board("live probe wiki is read-only".into()))
     }
 }
@@ -203,7 +209,13 @@ impl WikiRepo for ProbeWiki {
     async fn write_doc(&self, _slug: &str, _content: &str, _message: &str) -> UsecaseResult<()> {
         Err(UsecaseError::Board("read-only".into()))
     }
-    async fn append_doc(&self, _slug: &str, _line: &str, _message: &str) -> UsecaseResult<usize> {
+    async fn append_doc(
+        &self,
+        _slug: &str,
+        _line: &str,
+        _message: &str,
+        _now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::AppendOutcome> {
         Err(UsecaseError::Board("read-only".into()))
     }
 }

@@ -263,7 +263,7 @@ pub fn tool_descriptors() -> Value {
                 "complexity": string("regular|high|low; default regular; shifts the model tier by 0/+1/-1"),
                 "automerge": json!({"type":"boolean","description":"automerge: merge the PR on entering Review, the row stays in Review; default true (direct — false)"}),
                 "direct": json!({"type":"boolean","description":"direct task (#1357): row goes straight to In Progress, the agent finalizes to Review itself bypassing factory stages. Set true when the owner's order is «here and now»/«сделай сейчас» — execution outside the full pipeline; unsure whether the order is direct → ask the owner BEFORE create: with the default false a direct order silently lands in Analys and runs the full pipeline. Only on the owner's direct order — verbatim quote of the order in the body; default false"}),
-                "fact_track": json!({"type":"boolean","description":"fact_track task (#1631): shortened pipe without Design and Testing — only In Progress → Result review → Review. Create-only, immutable, mutually exclusive with direct; default false"}),
+                "fact_track": json!({"type":"boolean","description":"fact_track task (#1631): shortened pipe without Design and Testing — only In Progress → Result review → Review. On create: true starts a flagged row (mutually exclusive with direct and draft); default false. On an existing row: set true/false with task_edit to switch the pipe without recreating it — the number, body and thread stay"}),
                 "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys/Todo/In Progress with owner_answer on task_edit. Closing/deleting a draft keeps the existing contours (task_close or the Draft → Deleted edge) — no owner-word gate. Mutually exclusive with direct and fact_track; default false"})
             }))
         ),
@@ -272,7 +272,7 @@ pub fn tool_descriptors() -> Value {
             "Returns a string: receipt with the task number and the status \
              confirmed on the carrier (or just «updated» for cell-only edits); \
              no field list — verify cells with task_get. Edit task cells: \
-             status/branch/PR/priority/title/type/complexity",
+             status/branch/PR/priority/title/type/complexity/automerge/fact_track",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -284,6 +284,7 @@ pub fn tool_descriptors() -> Value {
                 "title": string("new title"),
                 "type": string(&(type_enum_list() + "; empty — leave untouched")),
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
+                "fact_track": json!({"type":"boolean","description":"fact_track on/off on an existing row (#1989): turn the shortened pipe on/off in one edit, no recreation, number/body/thread stay. Refused on a Draft row, on a row with Direct on (classes are mutually exclusive) and while the row sits in Testing/Testing review. In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
                 "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body/thread first. Ignored with a note when no owner word is needed"),
                 "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; approve resets the round streak, request_changes and verdict-less transitions count into the round cap")
             }))
@@ -429,11 +430,14 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "docs_append",
-            "Returns a string: receipt with the slug and the resulting line \
-             count; not the doc. Append a line to the end of an EXISTING wiki doc \
-             (experience articles, doc appendices; ff-only commit). Never creates a \
-             file: a missing doc is refused append-nonexistent with suffix candidates \
-             and the hint to create via docs_write",
+            "Returns a string: receipt with the slug, the resulting line \
+             count and the fm branch; not the doc. Append a line to the end of an \
+             EXISTING wiki doc (experience articles, doc appendices; ff-only commit). \
+             The fm `lastmod` is refreshed at append when the header is readable; \
+             without fm the header is not invented, and an unreadable fm block is \
+             reported without blocking the line. Never creates a file: a missing doc \
+             is refused append-nonexistent with suffix candidates and the hint to \
+             create via docs_write",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "line": string("the whole line (markdown)"),
@@ -772,16 +776,32 @@ impl ToolHub {
         // слага обязана предшествовать проверке (#1613, пин тестера).
         cron_journal::refuse(&slug)?;
         let message = message_or(args, format!("append: {slug}"));
+        // #2154: третья ветка записи дока — штамп момента записи и честная
+        // квитанция о fm (освежён / шапки нет / fm нечитаем).
+        let now = jst_stamp(crate::clock::SystemClock.now_ms());
         // append не создаёт (#1613, развилка Б): несуществующий таргет —
         // доменный отказ писателя; кандидаты суффикса — best-effort из
         // дерева (сбой дерева → отказ без кандидатов, факт от дерева
         // не зависит: писатель читает авторитетно)
         match self
             .wiki
-            .append_doc(&slug, &arg_str(args, "line"), &message)
+            .append_doc(&slug, &arg_str(args, "line"), &message, &now)
             .await
         {
-            Ok(lines) => ok_text(format!("appended to «{slug}» — lines in the doc: {lines}")),
+            Ok(outcome) => {
+                let mut fact =
+                    format!("appended to «{slug}» — lines in the doc: {}", outcome.lines);
+                match outcome.fm {
+                    fm_guard::AppendFm::Refreshed => fact.push_str("; lastmod refreshed"),
+                    fm_guard::AppendFm::NoHeader => {
+                        fact.push_str("; no fm header — lastmod not refreshed")
+                    }
+                    fm_guard::AppendFm::Unreadable => {
+                        fact.push_str("; lastmod not refreshed — fm block unreadable")
+                    }
+                }
+                ok_text(fact)
+            }
             Err(UsecaseError::AppendMissing(_)) => {
                 let candidates = suffix_candidates_best_effort(self.wiki.as_ref(), &slug).await;
                 Err(append_missing_error(&slug, &candidates))
@@ -993,8 +1013,9 @@ impl ToolHub {
             .get("direct")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        // fact_track-класс (#1631): укороченный пайп; create-only,
-        // immutable; с direct взаимоисключающ — отказ ниже, в юзкейсе
+        // fact_track-класс (#1631): укороченный пайп; на create —
+        // начальное состояние, позже флаг правится task_edit (#1989);
+        // с direct/draft взаимоисключающ — отказ ниже, в юзкейсе
         let fact_track = args
             .get("fact_track")
             .and_then(|v| v.as_bool())
@@ -1057,6 +1078,9 @@ impl ToolHub {
         if owner_answer.is_some() && status.is_none() {
             return Err("owner_answer requires a status transition (Needs attention → source stage or Draft → pipeline stage)".into());
         }
+        // fact_track на существующей строке (#1989): класс меняется правкой,
+        // без пересоздания (строгость разбора — в parse_fact_track_arg).
+        let fact_track = parse_fact_track_arg(args)?;
         // Парность вердикта (#1837): вердикт описывает переход — легален
         // только в одном вызове со status, иначе громкий отказ (прецедент
         // owner_answer). Значение — из фиксированного набора; не-стринговый
@@ -1098,6 +1122,7 @@ impl ToolHub {
             complexity: parse_complexity_arg(args)?,
             title: str_arg(args, "title"),
             automerge: args.get("automerge").and_then(|v| v.as_bool()),
+            fact_track,
             owner_answer,
             verdict,
         };
@@ -1434,6 +1459,19 @@ fn parse_complexity_arg(args: &Value) -> Result<Option<String>, String> {
     uwuwu_usecase::parse_complexity_strict(raw)
         .map(|c| Some(uwuwu_usecase::complexity_name(c).to_string()))
         .map_err(|error| format!("complexity: {error}"))
+}
+
+/// Разбор аргумента `fact_track` на task_edit (#1989): отсутствие/null —
+/// None, boolean — новое состояние класса, мусор — громкий отказ до
+/// мутаций (класс конвейера не переключается по опечатке).
+fn parse_fact_track_arg(args: &Value) -> Result<Option<bool>, String> {
+    match args.get("fact_track") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(v)) => Ok(Some(*v)),
+        Some(other) => Err(format!(
+            "fact_track: expecting boolean, got {other} — a class change is never interpreted silently"
+        )),
+    }
 }
 
 /// Значение строкового аргумента: отсутствующий или не-строковый — пустая строка.
@@ -2055,11 +2093,12 @@ mod tests {
             &json!({ "number": 1, "text": "т", "project": "uwuwu" })
         )
         .is_ok());
-        // fact_track create-only (#1631): ключ вне схемы task_edit —
-        // чужой ключ отвергается гардом #1572 до мутации
-        let err = refuse_unknown_args("task_edit", &json!({ "number": 1, "fact_track": true }))
-            .expect_err("fact_track в task_edit — отказ");
-        assert!(err.contains("fact_track"), "чужой ключ назван: {err}");
+        // fact_track правится на существующей строке (#1989): ключ в схеме
+        // task_edit — гард #1572 его больше не режет
+        assert!(
+            refuse_unknown_args("task_edit", &json!({ "number": 1, "fact_track": true })).is_ok(),
+            "fact_track — легальный ключ task_edit"
+        );
     }
 
     /// Пин разбиения поверхности (ревью #1572, Common): каждый тул
