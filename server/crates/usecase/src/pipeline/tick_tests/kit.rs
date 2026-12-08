@@ -858,6 +858,15 @@ pub(super) struct MemStateInner {
 
     /// метки компакта мастер-привязок: (role, project, ms)
     pub(super) master_compact: Vec<(String, String, u64)>,
+
+    /// Вопросы агентов (#2007): (board, number, запись).
+    pub(super) questions: Vec<(String, u64, crate::tasks::questions::QuestionRecord)>,
+    /// Счётчики капа пары: «board:number:role» → (статус, вопросов).
+    pub(super) question_caps: BTreeMap<String, (String, u32)>,
+    /// Нумерация вопросов строки: «board:number» → номер.
+    pub(super) question_seq: BTreeMap<String, u64>,
+    /// Адресованные комменты: «board:number:id».
+    pub(super) addressed: BTreeMap<String, u64>,
 }
 pub(crate) struct MemState(pub(super) Mutex<MemStateInner>);
 
@@ -1225,6 +1234,152 @@ impl TickStateStore for MemState {
     fn mark_own_comment(&self, id: &str, posted_ms: u64) {
         self.0.lock().unwrap().own.insert(id.to_string(), posted_ms);
     }
+    fn questions(&self, board: &str, number: u64) -> Vec<crate::tasks::questions::QuestionRecord> {
+        self.0
+            .lock()
+            .unwrap()
+            .questions
+            .iter()
+            .filter(|(b, n, _)| b == board && *n == number)
+            .map(|(_, _, r)| r.clone())
+            .collect()
+    }
+    fn open_questions(&self) -> Vec<(String, u64, crate::tasks::questions::QuestionRecord)> {
+        self.0
+            .lock()
+            .unwrap()
+            .questions
+            .iter()
+            .filter(|(_, _, r)| r.is_open() || (!r.answer_notified && !r.answer_undelivered))
+            .cloned()
+            .collect()
+    }
+    fn append_question(
+        &self,
+        board: &str,
+        number: u64,
+        record: crate::tasks::questions::QuestionRecord,
+    ) {
+        self.0
+            .lock()
+            .unwrap()
+            .questions
+            .push((board.to_string(), number, record));
+    }
+    fn update_question(
+        &self,
+        board: &str,
+        number: u64,
+        record: crate::tasks::questions::QuestionRecord,
+    ) {
+        let mut g = self.0.lock().unwrap();
+        if let Some(slot) = g
+            .questions
+            .iter_mut()
+            .find(|(b, n, r)| b == board && *n == number && r.qid == record.qid)
+        {
+            slot.2 = record;
+        }
+    }
+    fn mutate_question(
+        &self,
+        board: &str,
+        number: u64,
+        qid: &str,
+        f: crate::ports::QuestionMutator,
+    ) -> Result<Option<crate::tasks::questions::QuestionRecord>, uwuwu_domain::TransitionError>
+    {
+        let mut g = self.0.lock().unwrap();
+        let Some(slot) = g
+            .questions
+            .iter_mut()
+            .find(|(b, n, r)| b == board && *n == number && r.qid == qid)
+        else {
+            return Ok(None);
+        };
+        f(&mut slot.2)?;
+        Ok(Some(slot.2.clone()))
+    }
+
+    fn take_question_cap(
+        &self,
+        board: &str,
+        number: u64,
+        role: &str,
+        round: &str,
+        cap: u32,
+    ) -> Option<u32> {
+        let key = format!("{board}:{number}:{role}");
+        let mut g = self.0.lock().unwrap();
+        let used = g
+            .question_caps
+            .get(&key)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| *count)
+            .unwrap_or(0);
+        if used >= cap {
+            return None;
+        }
+        g.question_caps.insert(key, (round.to_string(), used + 1));
+        Some(cap - used - 1)
+    }
+
+    fn release_question_cap(&self, board: &str, number: u64, role: &str, round: &str) {
+        let key = format!("{board}:{number}:{role}");
+        let mut g = self.0.lock().unwrap();
+        if let Some((stored, count)) = g.question_caps.get_mut(&key) {
+            if stored == round {
+                *count = count.saturating_sub(1);
+            }
+        }
+    }
+
+    fn question_cap(&self, board: &str, number: u64, role: &str) -> Option<(String, u32)> {
+        self.0
+            .lock()
+            .unwrap()
+            .question_caps
+            .get(&format!("{board}:{number}:{role}"))
+            .cloned()
+    }
+    fn set_question_cap(&self, board: &str, number: u64, role: &str, status: &str, count: u32) {
+        self.0.lock().unwrap().question_caps.insert(
+            format!("{board}:{number}:{role}"),
+            (status.to_string(), count),
+        );
+    }
+    fn next_qid(&self, board: &str, number: u64) -> u64 {
+        let mut g = self.0.lock().unwrap();
+        let slot = g
+            .question_seq
+            .entry(format!("{board}:{number}"))
+            .or_insert(0);
+        *slot += 1;
+        *slot
+    }
+    fn addressed_comment(&self, board: &str, number: u64, id: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .addressed
+            .contains_key(&format!("{board}:{number}:{id}"))
+    }
+    fn mark_addressed_comment(&self, board: &str, number: u64, id: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .addressed
+            .insert(format!("{board}:{number}:{id}"), 1);
+    }
+    fn asker_awaits(&self, session: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .questions
+            .iter()
+            .any(|(_, _, r)| r.asker_session == session && r.awaits_asker())
+    }
+
     fn master_binding(&self, role: &str, project: &str) -> Option<(String, String, String)> {
         self.0
             .lock()

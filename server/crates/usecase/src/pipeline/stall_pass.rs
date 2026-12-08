@@ -57,6 +57,21 @@ impl TickUseCase {
             );
             return Ok(StallAct::None);
         }
+        // Открытый вопрос спрашивающего (#2007): ожидание ответа роли —
+        // не тишина. Подавление до доставки обратной ноги (ответ/исход)
+        // или терминального исхода; при выключенном механизме не
+        // подавляем — иначе строка висит подавленной навсегда.
+        if crate::runtime_cfg::pipeline::questions_enabled() && self.state.asker_awaits(&session) {
+            out.stall_question_pending += 1;
+            tracing::debug!(
+                event = "stall.question_pending",
+                number = task.number(),
+                slot = naming::slot_key(slot),
+                session = %session,
+                "Сталл-пасс пропущен: у держателя открыт вопрос роли"
+            );
+            return Ok(StallAct::QuestionPending);
+        }
         // нет данных/ошибка чтения — не сталл (мёртвую сессию заберёт decide);
         // тишина короче мягкого порога — оба класса молчат, idle-пробу
         // (HTTP хвоста сообщений) не тратим на свежие строки

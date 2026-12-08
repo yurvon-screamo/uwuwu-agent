@@ -14,6 +14,7 @@ use uwuwu_usecase::CronRow;
 use uwuwu_usecase::CronRunTrack;
 use uwuwu_usecase::CronStateStore;
 use uwuwu_usecase::DreamerMark;
+use uwuwu_usecase::QuestionRecord;
 use uwuwu_usecase::TickStateStore;
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
@@ -164,6 +165,21 @@ struct StateFile {
     /// Мастер-привязки волн (#1634, форма роль:проект общая с #1607).
     #[serde(default)]
     master: BTreeMap<String, MasterRow>,
+    /// Вопросы агентов роли задачи (#2007): «board:number» → записи строки.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    questions: BTreeMap<String, Vec<QuestionRecord>>,
+    /// Счётчики капа пары (#2007): «board:number:role» → (статус раунда,
+    /// вопросов). Живут до смены статуса, GC записей не подчиняются.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    question_caps: BTreeMap<String, (String, u32)>,
+    /// Нумерация вопросов строки (#2007): «board:number» → последний номер.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    question_seq: BTreeMap<String, u64>,
+    /// Адресованные комменты (#2007): «board:number:comment_id» → ms.
+    /// Живут, пока строка на досках, — переживают GC записей: фильтрованный
+    /// хвост иначе не двигает курсор и Q&A всплывает обычным wakeup.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    addressed: BTreeMap<String, u64>,
 }
 
 /// Машинный учёт крона на носителе (срез #1480): SERDE-форма CronRow
@@ -963,6 +979,208 @@ impl TickStateStore for JsonStateStore {
             .expect("state lock")
             .own_comments
             .insert(id.to_string(), posted_ms);
+    }
+
+    fn questions(&self, board: &str, number: u64) -> Vec<QuestionRecord> {
+        let key = format!("{board}:{number}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .questions
+            .get(&key)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn open_questions(&self) -> Vec<(String, u64, QuestionRecord)> {
+        let guard = self.state.lock().expect("state lock");
+        let mut out = Vec::new();
+        for (key, records) in &guard.questions {
+            let Some((board, number)) = key.rsplit_once(':') else {
+                continue;
+            };
+            let Ok(number) = number.parse::<u64>() else {
+                continue;
+            };
+            for record in records {
+                // Незавершённая нога: открытый вопрос, неопубликованный
+                // исход или недоставленная обратная нога — один предикат
+                // с `asker_awaits` и `prune` (#2007).
+                if record.awaits_asker() {
+                    out.push((board.to_string(), number, record.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    fn append_question(&self, board: &str, number: u64, record: QuestionRecord) {
+        let key = format!("{board}:{number}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .questions
+            .entry(key)
+            .or_default()
+            .push(record);
+    }
+
+    fn update_question(&self, board: &str, number: u64, record: QuestionRecord) {
+        let key = format!("{board}:{number}");
+        let mut guard = self.state.lock().expect("state lock");
+        if let Some(records) = guard.questions.get_mut(&key) {
+            if let Some(slot) = records.iter_mut().find(|r| r.qid == record.qid) {
+                *slot = record;
+                return;
+            }
+        }
+        // Запись не найдена (потерянный append) — принимаем как новую.
+        guard.questions.entry(key).or_default().push(record);
+    }
+
+    fn mutate_question(
+        &self,
+        board: &str,
+        number: u64,
+        qid: &str,
+        f: uwuwu_usecase::QuestionMutator,
+    ) -> Result<Option<QuestionRecord>, uwuwu_domain::TransitionError> {
+        let key = format!("{board}:{number}");
+        let mut guard = self.state.lock().expect("state lock");
+        let Some(record) = guard
+            .questions
+            .get_mut(&key)
+            .and_then(|records| records.iter_mut().find(|r| r.qid == qid))
+        else {
+            return Ok(None);
+        };
+        f(record)?;
+        Ok(Some(record.clone()))
+    }
+
+    fn release_question_cap(&self, board: &str, number: u64, role: &str, round: &str) {
+        let key = format!("{board}:{number}:{role}");
+        let mut guard = self.state.lock().expect("state lock");
+        if let Some((stored, count)) = guard.question_caps.get_mut(&key) {
+            if stored == round {
+                *count = count.saturating_sub(1);
+            }
+        }
+    }
+
+    fn take_question_cap(
+        &self,
+        board: &str,
+        number: u64,
+        role: &str,
+        round: &str,
+        cap: u32,
+    ) -> Option<u32> {
+        let key = format!("{board}:{number}:{role}");
+        let mut guard = self.state.lock().expect("state lock");
+        let used = guard
+            .question_caps
+            .get(&key)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| *count)
+            .unwrap_or(0);
+        if used >= cap {
+            return None;
+        }
+        guard
+            .question_caps
+            .insert(key, (round.to_string(), used + 1));
+        Some(cap - used - 1)
+    }
+
+    fn question_cap(&self, board: &str, number: u64, role: &str) -> Option<(String, u32)> {
+        let key = format!("{board}:{number}:{role}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .question_caps
+            .get(&key)
+            .cloned()
+    }
+
+    fn set_question_cap(&self, board: &str, number: u64, role: &str, status: &str, count: u32) {
+        let key = format!("{board}:{number}:{role}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .question_caps
+            .insert(key, (status.to_string(), count));
+    }
+
+    fn next_qid(&self, board: &str, number: u64) -> u64 {
+        let key = format!("{board}:{number}");
+        let mut guard = self.state.lock().expect("state lock");
+        let slot = guard.question_seq.entry(key).or_insert(0);
+        *slot += 1;
+        *slot
+    }
+
+    fn addressed_comment(&self, board: &str, number: u64, id: &str) -> bool {
+        let key = format!("{board}:{number}:{id}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .addressed
+            .contains_key(&key)
+    }
+
+    fn mark_addressed_comment(&self, board: &str, number: u64, id: &str) {
+        let key = format!("{board}:{number}:{id}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .addressed
+            .insert(key, self.clock.now_ms());
+    }
+
+    fn asker_awaits(&self, session: &str) -> bool {
+        self.state
+            .lock()
+            .expect("state lock")
+            .questions
+            .values()
+            .flatten()
+            .any(|r| r.asker_session == session && r.awaits_asker())
+    }
+
+    fn prune_questions(&self, live: &std::collections::HashSet<String>) {
+        let ttl = uwuwu_usecase::runtime_cfg::pipeline::questions_ttl_ms();
+        let horizon = self
+            .clock
+            .now_ms()
+            .saturating_sub(ttl + 24 * 60 * 60 * 1000);
+        let mut guard = self.state.lock().expect("state lock");
+        let mut removed = 0usize;
+        guard.questions.retain(|key, records| {
+            if !live.contains(key) {
+                removed += records.len();
+                return false;
+            }
+            // Закрытый вопрос старше TTL + сутки — снимается; открытый
+            // живёт до исхода (проход тика его закроет).
+            records.retain(|r| r.awaits_asker() || r.asked_ms >= horizon);
+            !records.is_empty()
+        });
+        let prefix_live = |key: &str| {
+            key.rsplit_once(':')
+                .map(|(row, _)| live.contains(row))
+                .unwrap_or(false)
+        };
+        guard.question_caps.retain(|key, _| prefix_live(key));
+        guard.question_seq.retain(|key, _| live.contains(key));
+        guard.addressed.retain(|key, _| prefix_live(key));
+        if removed > 0 {
+            tracing::info!(
+                event = "question.gc",
+                removed,
+                "Записи вопросов строк, ушедших с досок, сняты"
+            );
+        }
     }
 
     fn master_binding(&self, role: &str, project: &str) -> Option<(String, String, String)> {
@@ -2012,6 +2230,202 @@ mod tests {
         assert!(
             s.master_binding("analyst-reviewer", "uwuwu").is_some(),
             "привязка доезжает после легаси-чтения"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn question_record(qid: &str, asked_ms: u64, open: bool) -> QuestionRecord {
+        let state = if open {
+            uwuwu_usecase::QuestionStateWire::Queued {
+                target: "ses_t".into(),
+            }
+        } else {
+            uwuwu_usecase::QuestionStateWire::Answered {
+                comment_id: "c_a".into(),
+                by: "role".into(),
+                at: asked_ms,
+            }
+        };
+        QuestionRecord {
+            qid: qid.into(),
+            role: "tester".into(),
+            comment_id: "c_q".into(),
+            asked_ms,
+            round_status: "Testing".into(),
+            asker_session: "ses_asker".into(),
+            asker_executor: "default".into(),
+            complexity: "regular".into(),
+            priority: "medium".into(),
+            state,
+            target_was_holder: false,
+            // Закрытый вопрос с доставленной обратной ногой — кандидат GC.
+            answer_notified: !open,
+            answer_undelivered: false,
+        }
+    }
+
+    #[test]
+    fn mutate_question_keeps_the_state_when_the_transition_is_refused() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-mutate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = store_at(dir.join("state.json"), 1_000);
+        s.append_question("B", 7, question_record("q-1", 100, true));
+
+        // Роль ответила в окне промпта доставки: ответ применяется.
+        let answered = s.mutate_question(
+            "B",
+            7,
+            "q-1",
+            Box::new(|rec| {
+                let next = rec
+                    .state()
+                    .answer("c_a", uwuwu_domain::AnswerBy::Role, 150)?;
+                rec.set_state(next);
+                Ok(())
+            }),
+        );
+        assert!(matches!(answered, Ok(Some(_))), "ответ применён");
+
+        // Доставка приходит следом: состояние уже не открыто — отказ,
+        // запись остаётся ответом (ядро правки Common-2).
+        let refused = s.mutate_question(
+            "B",
+            7,
+            "q-1",
+            Box::new(|rec| {
+                if !rec.is_open() {
+                    return Err(uwuwu_domain::TransitionError::Closed);
+                }
+                let next = rec
+                    .state()
+                    .deliver(5)
+                    .map_err(|_| uwuwu_domain::TransitionError::NotQueued)?;
+                rec.set_state(next);
+                Ok(())
+            }),
+        );
+        assert_eq!(refused, Err(uwuwu_domain::TransitionError::Closed));
+        assert!(
+            matches!(
+                s.questions("B", 7)[0].state,
+                uwuwu_usecase::QuestionStateWire::Answered { .. }
+            ),
+            "отказ перехода запись не трогает"
+        );
+
+        let missing = s.mutate_question("B", 7, "q-9", Box::new(|_| Ok(())));
+        assert_eq!(missing, Ok(None), "нет записи — честный None");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn asker_awaits_sees_an_open_question_on_any_row() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-awaits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = store_at(dir.join("state.json"), 1_000);
+        // Сценарий инцидента: вопрос роли ЧУЖОЙ строки — ожидание его
+        // собственной строки, пинг подавлен (#2007, Common-1). Ключ —
+        // сессия спрашивающего, поэтому ожидание видят все его строки.
+        s.append_question("B", 8, question_record("q-1", 100, true));
+        s.append_question("B", 9, question_record("q-2", 100, true));
+        assert!(s.asker_awaits("ses_asker"));
+        assert!(!s.asker_awaits("ses_other"));
+        // Закрытие одной строки ожидание другой не снимает.
+        close_question(&s, "B", 8, "q-1");
+        assert!(s.asker_awaits("ses_asker"), "открыт вопрос другой строки");
+        // Оба вопроса закрыты — ожидание снято.
+        close_question(&s, "B", 9, "q-2");
+        assert!(!s.asker_awaits("ses_asker"), "все вопросы закрыты");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Закрыть вопрос через мутатор store — тот же путь, что у `task_answer`
+    /// (прямая правка `state.lock()` обходила бы контракт перехода).
+    fn close_question(s: &JsonStateStore, board: &str, number: u64, qid: &str) {
+        let closed = s.mutate_question(
+            board,
+            number,
+            qid,
+            Box::new(|rec| {
+                let next = rec
+                    .state()
+                    .answer("c_a", uwuwu_domain::AnswerBy::Role, 150)?;
+                rec.set_state(next);
+                rec.answer_notified = true;
+                Ok(())
+            }),
+        );
+        assert!(matches!(closed, Ok(Some(_))), "вопрос {qid} закрыт");
+    }
+
+    #[test]
+    fn take_and_release_question_cap_move_the_pair_counter_atomically() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = store_at(dir.join("state.json"), 1_000);
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Testing", 3), Some(2));
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Testing", 3), Some(1));
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Testing", 3), Some(0));
+        assert_eq!(
+            s.take_question_cap("B", 7, "tester", "Testing", 3),
+            None,
+            "кап пары исчерпан"
+        );
+        // Неудачный пост возвращает слот, следующий вопрос проходит.
+        s.release_question_cap("B", 7, "tester", "Testing");
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Testing", 3), Some(0));
+        // Смена раунда начинает счёт заново; чужой раунд не сбрасывается.
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Review", 3), Some(2));
+        assert_eq!(
+            s.question_cap("B", 7, "tester"),
+            Some(("Review".to_string(), 1))
+        );
+        s.release_question_cap("B", 7, "tester", "Testing");
+        assert_eq!(
+            s.question_cap("B", 7, "tester"),
+            Some(("Review".to_string(), 1)),
+            "возврат чужого раунда счёт не трогает"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn prune_questions_keeps_open_ones_and_drops_rows_off_the_board() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-prune-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        // «Сейчас» далеко за горизонтом закрытых записей (TTL + сутки).
+        let s = store_at(path, 10 * 24 * 60 * 60 * 1000);
+        s.append_question("B", 7, question_record("q-1", 0, true));
+        s.append_question("B", 7, question_record("q-2", 0, false));
+        s.append_question("B", 9, question_record("q-3", 0, true));
+        s.set_question_cap("B", 7, "tester", "Testing", 2);
+        s.set_question_cap("B", 9, "tester", "Testing", 1);
+        s.next_qid("B", 7);
+        s.next_qid("B", 9);
+        s.mark_addressed_comment("B", 7, "c_q");
+        s.mark_addressed_comment("B", 9, "c_q");
+
+        let live: std::collections::HashSet<String> = ["B:7".to_string()].into_iter().collect();
+        s.prune_questions(&live);
+
+        let kept = s.questions("B", 7);
+        assert_eq!(kept.len(), 1, "открытый вопрос строки с доски жив");
+        assert_eq!(kept[0].qid, "q-1");
+        assert!(s.questions("B", 9).is_empty(), "строка ушла с доски");
+        assert!(
+            s.question_cap("B", 9, "tester").is_none(),
+            "кап ушедшей строки снят"
+        );
+        assert!(
+            s.question_cap("B", 7, "tester").is_some(),
+            "кап живой строки цел"
+        );
+        assert_eq!(s.next_qid("B", 9), 1, "нумерация ушедшей строки сброшена");
+        assert!(!s.addressed_comment("B", 9, "c_q"), "индекс ушедшей снят");
+        assert!(
+            s.addressed_comment("B", 7, "c_q"),
+            "индекс живой строки цел"
         );
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -336,6 +336,14 @@ pub struct PipelineCfg {
     pub sidecar_timeout_ms: u64,
     pub semantic_sync_timeout_ms: u64,
     pub task_env_gc_script: String,
+    /// Вопросы агентов роли задачи (#2007): выключатель прохода доставки.
+    /// Тулы при выключенном механизме честно отказывают (`task_answer`
+    /// работает — заданный вопрос надо закрывать).
+    pub questions_enabled: bool,
+    /// Кап вопросов на пару (строка × роль) за раунд стадии.
+    pub questions_round_cap: u32,
+    /// TTL вопроса: исход «ответа нет» и снятие подавления пинга.
+    pub questions_ttl_ms: u64,
 }
 
 /// MCP-слой и карточки задач.

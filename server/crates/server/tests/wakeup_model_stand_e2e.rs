@@ -123,6 +123,7 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
     let stand = spawn_stand(
         &dir,
         StandOptions {
+            mock_env: &[],
             config_extra: "",
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", "stand:903:In Progress")],
@@ -297,6 +298,7 @@ async fn wakeup_without_variant_does_not_loop_model_switch() {
     let stand = spawn_stand(
         &dir,
         StandOptions {
+            mock_env: &[],
             config_extra: MODELS_NO_VARIANT,
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", "stand:903:In Progress")],

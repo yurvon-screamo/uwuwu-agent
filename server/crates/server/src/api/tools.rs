@@ -32,6 +32,8 @@ pub struct ToolHub {
     pub blobs: Arc<BlobUseCase>,
     /// Реестр целей проекта (#1216): milestones hub, префикс [проект] в тайтле.
     pub goals: Arc<uwuwu_usecase::GoalsView>,
+    /// Вопросы агентов роли задачи (#2007): адресация «строка × роль».
+    pub questions: Arc<uwuwu_usecase::QuestionsUseCase>,
 }
 
 /// Дефолтный проект для инструментов без явного project — `[api] default_project` config.toml.
@@ -51,6 +53,8 @@ const MUTATION_TOOLS: &[&str] = &[
     "task_close",
     "task_clean",
     "task_undo",
+    "task_ask",
+    "task_answer",
     "board_status_rename",
     "task_body",
     "task_body_section",
@@ -78,6 +82,8 @@ pub(crate) const NUMBER_ADDRESSED_TOOLS: &[&str] = &[
     "task_claim",
     "task_comment",
     "task_close",
+    "task_ask",
+    "task_answer",
     "task_body",
     "task_body_section",
 ];
@@ -308,6 +314,47 @@ pub fn tool_descriptors() -> Value {
                                      (uploaded via blob_put; the server reads it — no manual \
                                      escaping)"),
                 "reply_to": string("quote anchor for thread reply (optional)")
+            }))
+        ),
+        tool(
+            "task_ask",
+            "Returns a string: receipt with the question id (q-<n>) and the resolved \
+             addressee — «target ses_… (live); delivery on a live tick; rounds left k» \
+             or «no session on #N» (then answer it yourself with a fresh read). Ask a \
+             ROLE of THIS task a factual question the report/code cannot answer: the \
+             question is posted as a comment addressed to that role and delivered into \
+             the role's session by the pipeline; the answer arrives as a wakeup. Roles: \
+             author | plan-reviewer | code-reviewer | tester | test-reviewer. Decisions \
+             (product/scope) are not questions for a role — they go to the owner via \
+             Needs attention. Cap: the `questions_round_cap` key of the server config per (row × \
+             role) per stage round (committed: 3). \
+             Your session id is required: in Code Mode process.env is unavailable — \
+             take it from the shell `echo $OPENCODE_SESSION_ID`",
+            object(json!({
+                "number": integer("task number"),
+                "project": string("project; default uwuwu"),
+                "role": string("addressed role: author | plan-reviewer | code-reviewer | tester | test-reviewer"),
+                "text": string("question text (inline; large — text_blob)"),
+                "text_blob": string("blob key holding the question text as UTF-8 bytes"),
+                "session": string("your session id (ses_…): from the shell `echo $OPENCODE_SESSION_ID`")
+            }))
+        ),
+        tool(
+            "task_answer",
+            "Returns a string: receipt «answer to q-<n> on #N posted …». Answer a \
+             question from the task feed: by=\"role\" (default) is accepted only from \
+             the addressed role session; by=\"fresh-read\" only from the asker who found \
+             the fact itself (then no wakeup is sent — the question is closed). The \
+             answer is posted as a comment quoting the question and returned to the \
+             asker as a wakeup",
+            object(json!({
+                "number": integer("task number"),
+                "project": string("project; default uwuwu"),
+                "qid": string("question id q-<n> from the task feed"),
+                "text": string("answer text (inline; large — text_blob)"),
+                "text_blob": string("blob key holding the answer text as UTF-8 bytes"),
+                "session": string("your session id (ses_…): from the shell `echo $OPENCODE_SESSION_ID`"),
+                "by": string("role (default) | fresh-read — who closes the question")
             }))
         ),
         tool(
@@ -582,6 +629,8 @@ impl ToolHub {
             "task_edit" => self.task_edit(&project, args).await,
             "task_claim" => self.task_claim(args).await,
             "task_comment" => self.task_comment(args).await,
+            "task_ask" => self.task_ask(&project, args).await,
+            "task_answer" => self.task_answer(&project, args).await,
             "task_close" => self.task_close(args).await,
             "task_clean" => self.task_clean(&project, args).await,
             "task_undo" => self.task_undo(&project, args).await,
@@ -1077,6 +1126,46 @@ impl ToolHub {
             .await
             .map_err(|e| e.to_string())?;
         ok_text(format!("comment posted to #{number} ({size} bytes)"))
+    }
+
+    async fn task_ask(&self, project: &str, args: &Value) -> Result<Value, String> {
+        let number = need_number(args)?;
+        let text = resolve_text(&self.blobs, args, "text", "text_blob")
+            .await?
+            .ok_or_else(|| text_source_error("text", "text_blob"))?;
+        let receipt = self
+            .questions
+            .ask(uwuwu_usecase::AskRequest {
+                project,
+                number,
+                role: &arg_str(args, "role"),
+                text: &text,
+                session: &arg_str(args, "session"),
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        ok_text(receipt)
+    }
+
+    async fn task_answer(&self, project: &str, args: &Value) -> Result<Value, String> {
+        let number = need_number(args)?;
+        let text = resolve_text(&self.blobs, args, "text", "text_blob")
+            .await?
+            .ok_or_else(|| text_source_error("text", "text_blob"))?;
+        let by = args.get("by").and_then(|v| v.as_str());
+        let receipt = self
+            .questions
+            .answer(uwuwu_usecase::AnswerRequest {
+                project,
+                number,
+                qid: &arg_str(args, "qid"),
+                text: &text,
+                session: &arg_str(args, "session"),
+                by,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        ok_text(receipt)
     }
 
     async fn task_close(&self, args: &Value) -> Result<Value, String> {
@@ -1851,6 +1940,8 @@ mod tests {
             "task_create",
             "task_edit",
             "task_comment",
+            "task_ask",
+            "task_answer",
             "task_close",
             "task_clean",
             "task_undo",
@@ -1873,7 +1964,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 25, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 27, "контракт поверхности: {names:?}");
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -1970,7 +2061,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 25, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 27, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);

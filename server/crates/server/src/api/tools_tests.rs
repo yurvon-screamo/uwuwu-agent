@@ -670,6 +670,15 @@ async fn fast_track_from_draft_and_todo() {
     let wiki: Arc<dyn uwuwu_usecase::WikiRepo> = Arc::new(StubWiki);
     let sessions: Arc<dyn uwuwu_usecase::AgentSessionGateway> = Arc::new(StubSessions);
     let boards = vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())];
+    let sessions_router = Arc::new(uwuwu_usecase::SessionRouter::uniform(sessions));
+    let tick_state: Arc<dyn uwuwu_usecase::TickStateStore> = Arc::new(StubState);
+    let writer = Arc::new(TaskWriteUseCase {
+        board: board.clone(),
+        fields,
+        boards: boards.clone(),
+        clock: Arc::new(SystemClock),
+        state: tick_state.clone(),
+    });
     let tools = Arc::new(ToolHub {
         tasks: Arc::new(TaskView::new(
             board.clone(),
@@ -683,12 +692,14 @@ async fn fast_track_from_draft_and_todo() {
         )),
         docs: Arc::new(DocsView::new(wiki.clone())),
         person: Arc::new(PersonView::new(wiki.clone())),
-        writer: Arc::new(TaskWriteUseCase {
+        writer: writer.clone(),
+        questions: Arc::new(uwuwu_usecase::QuestionsUseCase {
             board: board.clone(),
-            fields,
-            boards,
+            boards: boards.clone(),
+            sessions: sessions_router.clone(),
+            state: tick_state,
             clock: Arc::new(SystemClock),
-            state: Arc::new(StubState),
+            writer,
         }),
         clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
             clean: memory.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
@@ -703,7 +714,7 @@ async fn fast_track_from_draft_and_todo() {
             clock: Arc::new(SystemClock),
         }),
         wiki,
-        sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(sessions)),
+        sessions: sessions_router,
         search: Arc::new(SearchUseCase { semantic: None }),
         blobs: blob_usecase(),
         crons: Arc::new(uwuwu_usecase::CronUseCase::new(

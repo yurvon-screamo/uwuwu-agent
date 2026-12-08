@@ -24,6 +24,27 @@ fn board() -> BoardPlan {
 }
 
 #[test]
+fn turn_contract_names_the_question_to_another_role() {
+    // #2007: третий легальный выход хода во всех трёх носителях контракта —
+    // спросил другую роль задачи и завершил ход, ответ придёт wakeup'ом.
+    let task = Task::new(7, "t".into(), Status::Design);
+    let carriers = [
+        ("spawn", spawn_prompt(&board(), &task, Slot::Dev, "ses_pin")),
+        ("soft ping", soft_ping_prompt(&board(), 7, false)),
+        (
+            "tester re-entry",
+            crate::pipeline::actions::tester_reentry_prompt(7),
+        ),
+    ];
+    for (name, text) in carriers {
+        assert!(
+            text.contains("task_ask"),
+            "{name}: третье ребро хода (task_ask) потеряно"
+        );
+    }
+}
+
+#[test]
 fn stage_markers_are_unambiguous() {
     let markers: Vec<&str> = STAGE_PROMPTS.iter().map(|(_, m)| *m).collect();
     for (i, left) in markers.iter().enumerate() {

@@ -2348,6 +2348,8 @@ fn return_form_every_descriptor_declares_form() {
         ("task_edit", "Returns a string:"),
         ("task_claim", "Returns a string:"),
         ("task_comment", "Returns a string:"),
+        ("task_ask", "Returns a string:"),
+        ("task_answer", "Returns a string:"),
         ("task_close", "Returns a string:"),
         ("task_clean", "Returns a string:"),
         ("task_undo", "Returns a string:"),

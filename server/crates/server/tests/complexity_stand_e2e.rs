@@ -188,6 +188,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     let stand = spawn_stand(
         &dir.0,
         common::stand::StandOptions {
+            mock_env: &[],
             config_extra: CONFIG_EXTRA,
             pre_state: None,
             server_env: &[],
