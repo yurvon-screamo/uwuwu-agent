@@ -811,6 +811,33 @@ const parseProxyPath = (
 const PROXY_GUARD = Symbol.for("sticky-retry.proxy")
 const RPC_GUARD = Symbol.for("sticky-retry.rpc")
 const AUTO_CONTINUE_GUARD = Symbol.for("sticky-retry.auto-continue")
+const BYPASS_GUARD = Symbol.for("sticky-retry.bypass")
+
+/** opencode-go goes straight to the provider: owner's order 09.12.2026.
+ *  Its Responses WebSocket needs a workspace key we cannot supply, so the
+ *  plugin must not touch its baseURL, retry decision or auto-continue. */
+const BYPASS_PROVIDERS = new Set(["opencode-go"])
+
+export const isBypassedProvider = (providerID: string): boolean =>
+  BYPASS_PROVIDERS.has(providerID)
+
+export interface BypassTracker {
+  note(sessionID: string, providerID: string): void
+  has(sessionID: string): boolean
+}
+
+export const createBypassTracker = (): BypassTracker => {
+  const sessions = new Set<string>()
+  return {
+    note(sessionID, providerID) {
+      if (isBypassedProvider(providerID)) sessions.add(sessionID)
+      else sessions.delete(sessionID)
+    },
+    has(sessionID) {
+      return sessions.has(sessionID)
+    },
+  }
+}
 
 const AUTO_CONTINUE_DEDUPE_MS = 15_000
 const AUTO_CONTINUE_STATE_TTL_MS = 2 * 60 * 60_000
@@ -929,6 +956,10 @@ export default Plugin.define({
 
     const registrations: Array<{ dispose(): Promise<void> }> = []
 
+    const bypass =
+      (globals[BYPASS_GUARD] as BypassTracker | undefined) ?? createBypassTracker()
+    globals[BYPASS_GUARD] = bypass
+
     // The hook is registered in EVERY plugin instance (one per location) —
     // session events are only delivered to the matching location. The
     // rewrite itself is idempotent: an already-rewrapped baseURL (this or
@@ -938,6 +969,11 @@ export default Plugin.define({
       registrations.push(
         await ctx.session.hook("model.request", (event) => {
           try {
+            bypass.note(event.sessionID, event.model.providerID)
+            if (isBypassedProvider(event.model.providerID)) {
+              log(`bypass ${event.model.providerID}/${event.model.id} session=${event.sessionID}`)
+              return
+            }
             const base = event.baseURL
             if (base === undefined || base === "") return
             if (!/^https?:\/\//i.test(base)) return
@@ -958,6 +994,11 @@ export default Plugin.define({
     registrations.push(
       await ctx.session.hook("retry", (event) => {
         try {
+          bypass.note(event.sessionID, event.model.providerID)
+          if (isBypassedProvider(event.model.providerID)) {
+            log(`bypass retry ${event.model.providerID} session=${event.sessionID}`)
+            return
+          }
           const decision = decide({
             status: event.error.status,
             transportError: event.error.status === undefined,
@@ -1002,7 +1043,7 @@ export default Plugin.define({
           log("event-subscribe opening")
           for await (const event of ctx.event.subscribe({ signal: subscription.signal })) {
             try {
-              scheduleAutoContinue(ctx, state, event as unknown as SessionFailureEvent, subscription.signal, emitSupplier)
+              scheduleAutoContinue(ctx, state, event as unknown as SessionFailureEvent, subscription.signal, emitSupplier, bypass)
             } catch {
               // one bad event must never break the stream
             }
@@ -1041,9 +1082,14 @@ const scheduleAutoContinue = (
   event: SessionFailureEvent,
   subscriptionSignal: AbortSignal,
   emitSupplier: EmitSupplier,
+  bypass: BypassTracker,
 ): void => {
   const sessionID = event.data?.sessionID
   if (sessionID === undefined) return
+  if (bypass.has(sessionID)) {
+    log(`auto-continue skip session=${sessionID} opencode-go bypass`)
+    return
+  }
   state.sweep(Date.now())
 
   if (event.type === "session.execution.interrupted") {
