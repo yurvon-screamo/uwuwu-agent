@@ -9,7 +9,12 @@ use uwuwu_domain::{Agent, Slot, Status, Task};
 
 /// Мягкий пинг учит тому же вызову, что и спавн-промпт: проект доски и
 /// форма Code Mode — иначе агент чужой доски повторяет отказ по проекту.
-pub(crate) fn soft_ping_prompt(board: &BoardPlan, number: u64, no_holder_turn: bool) -> String {
+pub(crate) fn soft_ping_prompt(
+    board: &BoardPlan,
+    number: u64,
+    status: Status,
+    no_holder_turn: bool,
+) -> String {
     // #2016: после окна ожидания пинг всё равно уходит, но не обвиняет
     // держателя в незавершённом ходе, которого в этом раунде не было.
     let lead = if no_holder_turn {
@@ -17,14 +22,19 @@ pub(crate) fn soft_ping_prompt(board: &BoardPlan, number: u64, no_holder_turn: b
     } else {
         "the turn has finished without the status transition"
     };
+    // #2148: имя текущего статуса и явное «не закрывающий» — повтор того же
+    // статуса больше не выглядит исполнением контракта хода. Таблицы
+    // закрывающих статусов остаются в дефах агентов, сервер их не дублирует.
     format!(
-        "⏰ Soft ping: {lead} — row #{number} is stalled. Close the transaction per the turn contract: \
+        "⏰ Soft ping: {lead} — row #{number} is at status «{status}»; that status is not a closing transition. \
+         Close the transaction per the turn contract: \
          tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: <next stage>}}) \
          or ask the owner in a comment + Needs attention, or ask another role of this task \
          (tools.uwuwu.task_ask) and await the wakeup. \
          After an owner reply, fix it verbatim in the body/thread and pass \
          owner_answer with the source status when clearing Needs attention.",
         project = board.project,
+        status = naming::status_name(status),
     )
 }
 
@@ -188,7 +198,7 @@ impl TickUseCase {
             }
             gw.prompt(
                 session,
-                &soft_ping_prompt(board, task.number(), no_holder_turn),
+                &soft_ping_prompt(board, task.number(), task.status(), no_holder_turn),
             )
             .await?;
             self.state

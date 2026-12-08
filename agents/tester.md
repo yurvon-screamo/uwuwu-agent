@@ -74,6 +74,7 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
      yes → "Testing review" (the test delta goes to the test reviewer's review);
      no → `Review` (ball with the owner: merge/acceptance). Choose `no` only when the
      branch has no test commits at all; an unmarked commit is fixed per step 6.
+   - test reviewer `request_changes` → fix the remarks in your tests, push, publish the report, and set «Testing review» in the same turn (the delta round of the same reviewer). In the report state the route: `Testing` — not a closing transition; the row is already at `Testing`, re-setting it does not wake the reviewer.
    The test reviewer anchors on the branch commits after the last code-review approve.
    Without such an approve, they find test commits with `git log origin/<main>..HEAD --grep="(tester)"`.
    The literal is a naming agreement for test commits, not a filter: the grep also

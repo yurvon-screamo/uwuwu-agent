@@ -104,6 +104,7 @@ against the tester's methodology, not against your taste.
    **Low** — `file:line` — nitpicking
 
    **Summary:** X high + Y common + Z low. [рекомендация]
+   **Маршрут после фикса:** High/Common → «Testing» тестеру на фикс, после фикса — «Testing review» (ваш дельта-раунд); Low-only → «Testing» с `verdict: "approve"`, после фикса — «Testing review». В рекомендации называйте оба адреса явно: «Testing» — статус фикса, «Testing review» — закрывающий статус раунда.
    **Verification & Operational Story:** [прогон тестов и machine layer; свои риги и пробы остановлены, порты закрыты; откат и риски]
    ```
 3. **The status after the verdict** — `uwuwu_task_edit`:
