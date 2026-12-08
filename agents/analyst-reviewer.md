@@ -20,6 +20,9 @@ requirement is a finding.
   table missing — request_changes. Records are checked per TASK-TEMPLATE and by row type.
 - **Frame by type** — the body follows the type's TASK-TEMPLATE skeleton. A spike crushed by
   feature frames or a feature without acceptance criteria — request_changes.
+- **Attachments** — a file name (`image-….png`) is not a carrier: an attachment counts only with
+  an http(s) URL verified by GET. A claim carried into the statement without that URL —
+  request_changes.
 - **Filled fields** — `priority`, `complexity`, `automerge`, and fast-track where it applies. An empty
   or unjustified field — request_changes (create-only fields are not demanded on a live row:
   the analyst sets `fact_track` only when creating a row by a split). Fast-track (`fact_track`) is for a trivial task with no tester.
