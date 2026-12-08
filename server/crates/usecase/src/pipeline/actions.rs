@@ -131,7 +131,7 @@ impl TickUseCase {
                 bootstrap: false,
             })
             .await?;
-        let prompt = spawn_prompt(board, task, slot);
+        let prompt = spawn_prompt(board, task, slot, &work);
         if let Err(e) = sessions.prompt(&work, &prompt).await {
             // Сирота (#1163): сессия создана без промпта — работать ей не
             // дано, гасим (симметрично bootstrap-зачистке вызывающего).
@@ -203,7 +203,7 @@ impl TickUseCase {
             sessions.switch_agent(session, agent).await?;
         }
         sessions
-            .prompt(session, &spawn_prompt(board, task, slot))
+            .prompt(session, &spawn_prompt(board, task, slot, session))
             .await?;
         self.state
             .clear_round_reentry_pending(&board.board, task.number());
@@ -1195,7 +1195,9 @@ pub const STAGE_PROMPTS: &[(Slot, &str)] = &[
     (Slot::TestReview, "stage=test-reviewer"),
 ];
 
-pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String {
+/// Сессия известна фабрике до промпта — id уходит примером `task_claim`
+/// литералом: внутри Code Mode у агента нет `process.env` (#2116).
+pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: &str) -> String {
     let stage = STAGE_PROMPTS
         .iter()
         .find(|(s, _)| *s == slot)
@@ -1208,8 +1210,9 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
     // приписывает фабрика, и пример из шаблона не должен звать их туда.
     let claim_hint = match slot {
         Slot::Design | Slot::Dev => format!(
-            "\n- claim the dev slot: tools.uwuwu.task_claim({{number: {number}, session: your ses_…}})",
-            number = task.number()
+            "\n- claim the dev slot: tools.uwuwu.task_claim({{number: {number}, session: \"{session}\"}})",
+            number = task.number(),
+            session = session
         ),
         _ => String::new(),
     };

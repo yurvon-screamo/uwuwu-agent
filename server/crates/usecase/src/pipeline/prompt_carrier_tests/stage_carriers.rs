@@ -55,7 +55,7 @@ fn stage_markers_are_unambiguous() {
 #[test]
 fn spawn_prompt_carries_data_marker_pointer_and_contract() {
     let task = Task::new(7, "t".into(), Status::Design);
-    let prompt = spawn_prompt(&board(), &task, uwuwu_domain::Slot::Design);
+    let prompt = spawn_prompt(&board(), &task, uwuwu_domain::Slot::Design, "ses_pin");
 
     assert!(prompt.contains("#7") && prompt.contains(BOARD) && prompt.contains(PROJECT));
     assert!(prompt.contains("stage=developer/design"));
@@ -71,7 +71,7 @@ fn spawn_prompt_carries_data_marker_pointer_and_contract() {
 fn spawn_prompt_tool_examples_name_the_board_project() {
     let task = Task::new(7, "t".into(), Status::Design);
     for slot in [Slot::Design, Slot::Dev] {
-        let prompt = spawn_prompt(&board(), &task, slot);
+        let prompt = spawn_prompt(&board(), &task, slot, "ses_pin");
         assert!(
             prompt.contains(&format!(
                 "tools.uwuwu.task_edit({{number: 7, project: \"{PROJECT}\", status:"
@@ -90,7 +90,7 @@ fn spawn_prompt_tool_examples_name_the_board_project() {
 #[test]
 fn spawn_prompt_examples_use_code_mode_call_form() {
     let task = Task::new(7, "t".into(), Status::Design);
-    let prompt = spawn_prompt(&board(), &task, Slot::Dev);
+    let prompt = spawn_prompt(&board(), &task, Slot::Dev, "ses_pin");
 
     for call in [
         "tools.uwuwu.task_get({number: 7, project:",
@@ -123,7 +123,7 @@ fn spawn_prompt_examples_use_code_mode_call_form() {
 #[test]
 fn spawn_prompt_lists_project_docs_folder() {
     let task = Task::new(7, "t".into(), Status::Design);
-    let prompt = spawn_prompt(&board(), &task, Slot::Design);
+    let prompt = spawn_prompt(&board(), &task, Slot::Design, "ses_pin");
 
     assert!(
         prompt.contains("tools.uwuwu.docs_ls({path: \"Projects/proj-1647\"})"),
@@ -139,7 +139,7 @@ fn spawn_prompt_lists_project_docs_folder() {
 fn spawn_prompt_claim_hint_only_for_dev_family() {
     let task = Task::new(7, "t".into(), Status::Design);
     for slot in [Slot::Design, Slot::Dev] {
-        let prompt = spawn_prompt(&board(), &task, slot);
+        let prompt = spawn_prompt(&board(), &task, slot, "ses_pin");
         assert!(
             prompt.contains("task_claim"),
             "{slot:?}: дев-слот обязан уметь занять сессию"
@@ -151,10 +151,33 @@ fn spawn_prompt_claim_hint_only_for_dev_family() {
         Slot::Test,
         Slot::TestReview,
     ] {
-        let prompt = spawn_prompt(&board(), &task, slot);
+        let prompt = spawn_prompt(&board(), &task, slot, "ses_pin");
         assert!(
             !prompt.contains("task_claim"),
             "{slot:?}: ревью- и тест-слоту заявка дев-слота не нужна — сессию пишет фабрика"
+        );
+    }
+}
+
+#[test]
+fn spawn_prompt_claim_hint_names_the_session_literal() {
+    // #2116: плейсхолдер «your ses_…» заставляет агента вычислять id в Code
+    // Mode, где нет process.env, — и валит весь первый батч вызовов.
+    let task = Task::new(7, "t".into(), Status::Design);
+    let session = "ses_pin";
+
+    for slot in [Slot::Design, Slot::Dev] {
+        let prompt = spawn_prompt(&board(), &task, slot, "ses_pin");
+
+        assert!(
+            prompt.contains(&format!(
+                "tools.uwuwu.task_claim({{number: 7, session: \"{session}\"}})"
+            )),
+            "{slot:?}: пример заявки обязан нести литерал id сессии"
+        );
+        assert!(
+            !prompt.contains("your ses_") && !prompt.contains("process.env"),
+            "{slot:?}: в промпте не осталось плейсхолдера, который нельзя вычислить в Code Mode"
         );
     }
 }
