@@ -5,9 +5,11 @@
 //! опыта в write-path (канон «правило в доке — не барьер для агента»).
 //! Чистый предикат в usecase — по образцу fm_guard и slug_guard. Проводка —
 //! tasks::write: create, set_body (секционный путь через него) и comment.
-//! Триггер узкий: шаблон интейка `image-<8 hex>.png` либо ГЛАГОЛ заявления
-//! рядом с именем файла. Существительные «скриншот»/«вложение» не триггеры:
-//! тексты о доках, README и kittest-снимках заявлений не делают.
+//! Триггер узкий: шаблон интейка `image-<8 hex>.png`, глагол заявления
+//! (все формы, по границам слов) или метка «Скриншот: » рядом с именем файла.
+//! Существительные без двоеточия триггерами не являются: тексты о доках,
+//! README и kittest-снимках заявлений не делают; подстрочное совпадение
+//! «вложен» внутри «вложение» исключено границами слова.
 //! URL считается только рядом (окно 96 символов); имя внутри http(s)-URL —
 //! часть ссылки, а не заявление.
 
@@ -34,24 +36,15 @@ pub(crate) fn guard(body: &str) -> UsecaseResult<()> {
 /// ни URL, ни честной строки «снимок не сохранён». Доказательство только URL,
 /// проверенный GET: blob_get подписывает отсутствующий объект в течение TTL,
 /// «есть URL» само по себе доказательством не становится. Узкий триггер:
-/// шаблон интейка `image-<8 hex>.png` либо глагол заявления рядом с именем
-/// файла. Существительные «скриншот»/«вложение» не триггеры: обсуждение файла
-/// в доке, тесте или репозитории проходит — контроль ложных отказов.
+/// шаблон интейка `image-<8 hex>.png`, глагол заявления в любой форме
+/// (по границам слова) либо метка «Скриншот: » рядом с именем файла.
+/// Существительные без двоеточия не триггеры: обсуждение файла в доке,
+/// тесте или репозитории проходит — контроль ложных отказов.
 /// URL — буквально в окне 96 символов до/после имени (не где угодно в теле):
 /// ссылка непосредственно перед заявлением тоже снимает гард — проксимити
 /// интент не различает, это принятый остаточный обход. Имя внутри http(s)-URL
 /// (пресайн blob_put/GET) не считается заявлением.
 pub(crate) fn claims_attachment_without_url(body: &str) -> bool {
-    const CLAIM_WORDS: [&str; 7] = [
-        "приложен",
-        "приложена",
-        "приложено",
-        "прилагаю",
-        "прикрепляю",
-        "вложен",
-        "attached",
-    ];
-    const LOSS_PHRASES: [&str; 2] = ["снимок не сохранён", "снимок не сохранен"];
     for (dot, _) in body.match_indices('.') {
         let Some((start, end)) = image_filename_at(body, dot) else {
             continue;
@@ -66,12 +59,8 @@ pub(crate) fn claims_attachment_without_url(body: &str) -> bool {
         let after = window_after(body, end);
         let lower_before = before.to_lowercase();
         let lower_after = after.to_lowercase();
-        // честная потеря снимает только то заявление, рядом с которым стоит;
-        // оба написания («ё» и «е») — рядовая форма одного и того же смысла
-        if LOSS_PHRASES
-            .iter()
-            .any(|phrase| lower_before.contains(phrase) || lower_after.contains(phrase))
-        {
+        // честная потеря снимает только то заявление, рядом с которым стоит
+        if is_honest_loss(&lower_before, &lower_after) {
             continue;
         }
         // URL рядом с вложением — носитель; GET-сверка остаётся за ревью
@@ -81,14 +70,64 @@ pub(crate) fn claims_attachment_without_url(body: &str) -> bool {
         if is_intake_image_name(&body[start..end]) {
             return true;
         }
-        if CLAIM_WORDS
-            .iter()
-            .any(|word| lower_before.contains(word) || lower_after.contains(word))
+        if has_claim_word(&lower_before, &lower_after)
+            || has_claim_label(&lower_before, &lower_after)
         {
             return true;
         }
     }
     false
+}
+
+/// Все формы одного заявления: совершенный вид — обычная русская форма
+/// отчёта. Подстрочное совпадение не ловится: «вложен» внутри «вложение/
+/// вложенный» — ложный отказ на тексте о доках.
+fn has_claim_word(before: &str, after: &str) -> bool {
+    const WORDS: [&str; 22] = [
+        "приложен",
+        "приложена",
+        "приложено",
+        "приложил",
+        "приложила",
+        "приложили",
+        "прилагаю",
+        "прикреплен",
+        "прикреплён",
+        "прикреплена",
+        "прикреплено",
+        "прикрепил",
+        "прикрепила",
+        "прикрепили",
+        "прикрепляю",
+        "вложен",
+        "вложена",
+        "вложено",
+        "вложил",
+        "вложила",
+        "вложили",
+        "attached",
+    ];
+    WORDS
+        .iter()
+        .any(|word| contains_word(before, word) || contains_word(after, word))
+}
+
+/// Метка «Скриншот: screen.png» — заявление; то же слово без двоеточия
+/// в тексте о доках, README и тестах — обсуждение, не заявление.
+fn has_claim_label(before: &str, after: &str) -> bool {
+    const LABELS: [&str; 4] = ["скриншот", "screenshot", "вложение", "снимок"];
+    LABELS.iter().any(|label| {
+        let with_colon = format!("{label}:");
+        contains_word(before, &with_colon) || contains_word(after, &with_colon)
+    })
+}
+
+/// Оба написания («ё» и «е») — рядовая форма одного и того же смысла.
+fn is_honest_loss(before: &str, after: &str) -> bool {
+    const PHRASES: [&str; 2] = ["снимок не сохранён", "снимок не сохранен"];
+    PHRASES
+        .iter()
+        .any(|phrase| before.contains(phrase) || after.contains(phrase))
 }
 
 /// Имя внутри http(s)-URL — не заявление: пресайн из blob_put/GET может быть
@@ -132,6 +171,17 @@ fn window_after(body: &str, at: usize) -> String {
 
 fn has_url(window: &str) -> bool {
     window.contains("http://") || window.contains("https://")
+}
+
+/// Границы слова: «вложен» внутри «вложение/вложенный/вложенность» не считается
+/// заявлениями, равно как «приложен» внутри «приложение». Алфавитно-цифровой
+/// символ — по Unicode, кириллица в границах не ломает матч.
+fn contains_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + word.len()..].chars().next();
+        before.is_none_or(|c| !c.is_alphanumeric()) && after.is_none_or(|c| !c.is_alphanumeric())
+    })
 }
 
 const WINDOW_CHARS: usize = 96;
@@ -203,6 +253,23 @@ mod tests {
             "Прикрепляю скрин: out/report.png\n",
             "Screenshot attached — assets/pic.jpeg\n",
             "Скриншот: приложен к задаче (`image-27fb40c0.png`)\n",
+            // Common третьего круга: совершенный вид — та же форма заявления
+            "Прикрепил скрин: out/report.png\n",
+            "Скрин прикреплён: out/report.png\n",
+            "Скриншот вложил в задачу: screen.png\n",
+            "Скрин приложила: shot.png\n",
+        ] {
+            assert!(claims_attachment_without_url(body), "тело: {body}");
+        }
+    }
+
+    #[test]
+    fn claim_label_with_colon_is_refused() {
+        // Low третьего круга: метка с двоеточием — заявление, без метки — нет
+        for body in [
+            "Скриншот: screen.png\n",
+            "Screenshot: screen.png\n",
+            "Вложение:SCREEN.PNG\n",
         ] {
             assert!(claims_attachment_without_url(body), "тело: {body}");
         }
@@ -213,10 +280,13 @@ mod tests {
         for body in [
             "Обсуждаем файл assets/screen-final.png в репозитории.\n",
             "В репозитории лежит screen-final.png, он не доказательство.\n",
-            // Common второго круга: «скриншот» и «вложение» — существительные,
-            // а не заявление. Тексты о доках и тестах не должны отказываться.
+            // Существительные без двоеточия — не заявление; подстрочное
+            // совпадение «вложен» в «вложение/приложение» тоже не заявление.
             "Скриншот-тест пишет out/step-1.png, сравниваем побайтово\n",
             "Скриншот в README (docs/ui-main.png) устарел — обновить\n",
+            "Приложение пишет kittest-снимок ui/login.png\n",
+            "Вложенный в README снимок docs/ui-main.png устарел\n",
+            "Вложение docs/ui-main.png в README устарело\n",
         ] {
             assert!(!claims_attachment_without_url(body), "тело: {body}");
         }
@@ -224,7 +294,7 @@ mod tests {
 
     #[test]
     fn filename_inside_presigned_url_is_not_a_claim() {
-        // схема https:// farther 96 символов до имени — решается по токену URL
+        // схема https:// дальше 96 символов до имени — решается по токену URL
         let url = "https://uwuwu-blobs-long-bucket-name.tigrisstorage.example/blobs/uwuwu/1/a1b2c3d4-image-27fb40c0.png";
         assert!(!claims_attachment_without_url(&format!(
             "Ссылка на снимок: {url}\n"
