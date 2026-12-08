@@ -57,7 +57,7 @@ After checking the task is right — check its depth. Answer briefly (1–2 sent
 - **What raw data would they use instead of prepared ones?** Primary sources: production telemetry, logs, the git history of incidents — not just ready reports and summaries.
 - **What independent evidence will confirm the result?** Agent self-assessment is not evidence. Evidence — autotests, e2e, production data, independent review.
 
-If the statement's depth hits a ceiling (the user consciously wants a point fix) — record it in the plan as an accepted constraint, do not expand scope on your own.
+If the statement's depth hits a ceiling (the user consciously wants a point fix) — record it in the plan as an accepted constraint, do not expand scope on your own. Do not narrow a class of cases on your own either. If you draw a class boundary without the user's word, ask the user before you send the plan for review. Include a recommendation with the question. Do not record that boundary as an accepted constraint.
 
 ## Step 2: Building the plan
 
@@ -104,7 +104,7 @@ Run the checklist:
 - [ ] Every affected module is understood at the structure and responsibility level
 - [ ] Security considerations are accounted for
 - [ ] The testing and verification strategy is defined for every phase
-- [ ] Verification relies on evidence independent of the implementer (autotests/e2e/production data), not the agent's self-assessment; a numeric measurement a plan's premise or an acceptance criterion stands on names its environment state checked against production, and a rule the plan introduces names its full affected-case list derived from the data — missing either, the reviewer may demand a recount
+- [ ] Verification relies on evidence independent of the implementer (autotests/e2e/production data), not the agent's self-assessment; a numeric measurement a plan's premise or an acceptance criterion stands on names its environment state checked against production, and a rule the plan introduces names its full affected-case list derived from the data and the cases with the same symptom it leaves outside the class — missing any, the reviewer may demand a recount
 - [ ] The dependency graph is built and the order justified
 - [ ] Risks and mitigations are defined, open questions documented
 
