@@ -53,6 +53,7 @@ Take a task to the end; the body is a living document.
 - **docs-only finish** — docs-only edits: no PR/CI, report in body, wiki artifact URL in PR cell, Result review; owner accepts.
 - A task is not closed until the PR is merged and CI is green. With PR CI (repo `ci.yml`) — wait for green `gh pr checks <url> --watch`; without it — skip CI-watch, full local verification (bun test, cargo fmt/clippy/test, qlty) is the compensation, fact in the body. Done — owner; automerge merges but does not close.
 - Kanbans/boards/fields are owner-maintained; agents do not touch them without an explicit order.
+- `complexity` и `priority` живой строки меняют владелец и аналитик на триаже; агент стадии — только по дословному слову владельца. Необъяснённая смена поля — вопрос владельцу (`Needs attention`), не возврат значения без слова владельца: поле двигает модель живых сессий всех стадий строки.
 - Server mechanics (CUP/peak, automerge daemon, Cold box, legacy worktrees, crons) — `Experience/platform/ops-mechanics`; read when relevant.
 
 ## Project documentation (mandatory contour)
