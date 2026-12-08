@@ -645,6 +645,10 @@ impl TaskWriter for TaskWriteUseCase {
         if text.trim().is_empty() {
             return Err(UsecaseError::Board("the comment is empty".into()));
         }
+        // #2114: комментарий — штатный носитель вложений (скрины отчётов
+        // через blob_put). Тот же гард до post_comment: заявление именем
+        // файла без URL рядом не доказательство, молча писать нельзя.
+        crate::attachment_guard::guard(text)?;
         let body = match reply_to {
             Some(anchor) => format!("> {anchor}\n\n{text}"),
             None => text.to_string(),
@@ -3711,5 +3715,41 @@ mod tests {
             stored.contains("assets/screen-final.png"),
             "тело цело: {stored}"
         );
+    }
+
+    /// #2114 (Common-3 ревью): комментарий — такой же носитель вложений,
+    /// как тело. Заявление именем файла без URL рядом — отказ до поста.
+    #[tokio::test]
+    async fn comment_refuses_claimed_attachment_without_url() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let err = u
+            .comment(
+                1,
+                "Скриншот приложен (image-27fb40c0.png) — смотри отчёт",
+                None,
+            )
+            .await
+            .expect_err("комментарий с заявлением без URL — отказ");
+        assert!(
+            err.to_string().contains("blob_put"),
+            "рецепт в отказе: {err}"
+        );
+        let comments = board.latest_comments(1).await.unwrap();
+        assert!(comments.is_empty(), "поста не было");
+    }
+
+    /// Контроль: комментарий с URL рядом с заявленным вложением проходит.
+    #[tokio::test]
+    async fn comment_with_near_url_is_posted() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        u.comment(
+            1,
+            "Скриншот приложен (image-27fb40c0.png): https://host/x.png",
+            None,
+        )
+        .await
+        .expect("URL рядом — комментарий проходит");
+        let comments = board.latest_comments(1).await.unwrap();
+        assert_eq!(comments.len(), 1, "комментарий доставлен");
     }
 }

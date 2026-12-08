@@ -3,8 +3,8 @@
 //! доказательство утрачено, а ревью постановки засчитывает снимок по имени
 //! файла. Правило в AGENTS.md доказанно не сработало: гард переносит его из
 //! опыта в write-path (канон «правило в доке — не барьер для агента»).
-//! Чистый предикат в usecase, как fm_guard и slug_guard: Проводка —
-//! tasks::write (create и set_body, секционный путь через set_body).
+//! Чистый предикат в usecase — по образцу fm_guard и slug_guard. Проводка —
+//! tasks::write: create, set_body (секционный путь через него) и comment.
 
 use crate::error::{UsecaseError, UsecaseResult};
 
@@ -24,19 +24,16 @@ pub(crate) fn guard(body: &str) -> UsecaseResult<()> {
     Ok(())
 }
 
-/// Тело заявляет вложение именем файла-картинки и не несёт http(s)-URL.
-/// Доказательство только URL, проверенный GET: blob_get подписывает
-/// отсутствующий объект в течение TTL, «есть URL» само по себе доказательством
-/// не становится. Узкий триггер: шаблон интейка `image-<8 hex>.png` либо слово
-/// заявления рядом с именем файла. Обсуждение файла без заявления и честная
-/// потеря («снимок не сохранён») проходят — контроли от ложных отказов.
+/// Тело заявляет вложение именем файла-картинки, и рядом с этим именем нет
+/// ни URL, ни честной строки «снимок не сохранён». Доказательство только URL,
+/// проверенный GET: blob_get подписывает отсутствующий объект в течение TTL,
+/// «есть URL» само по себе доказательством не становится. Узкий триггер:
+/// шаблон интейка `image-<8 hex>.png` либо слово заявления рядом с именем
+/// файла. Обсуждение файла без заявления проходит — контроль ложных отказов.
+/// Посторонняя ссылка (PR, issue, цитата) в другом месте тела гард НЕ снимает:
+/// носитель должен быть рядом с заявлением, иначе доминирующая форма агентского
+/// тела «… PR: https://…» обходила бы барьер.
 pub(crate) fn claims_attachment_without_url(body: &str) -> bool {
-    if body.contains("http://") || body.contains("https://") {
-        return false;
-    }
-    if body.to_lowercase().contains("снимок не сохранён") {
-        return false;
-    }
     const CLAIM_WORDS: [&str; 8] = [
         "приложен",
         "приложена",
@@ -47,29 +44,32 @@ pub(crate) fn claims_attachment_without_url(body: &str) -> bool {
         "attached",
         "скриншот",
     ];
+    const LOSS_PHRASE: &str = "снимок не сохранён";
     for (dot, _) in body.match_indices('.') {
         let Some((start, end)) = image_filename_at(body, dot) else {
             continue;
         };
+        // «рядом» — окно по 96 символов до и после имени: заявление в той
+        // же строке ловится, упоминание файла в другой секции — нет.
+        let before = window_before(body, start);
+        let after = window_after(body, end);
+        let lower_before = before.to_lowercase();
+        let lower_after = after.to_lowercase();
+        // честная потеря снимает только то заявление, рядом с которым стоит;
+        // фраза в другом месте тела не прикрывает второе вложение без URL
+        if lower_before.contains(LOSS_PHRASE) || lower_after.contains(LOSS_PHRASE) {
+            continue;
+        }
+        // URL рядом с вложением — носитель; GET-сверка остаётся за ревью
+        if has_url(&before) || has_url(&after) {
+            continue;
+        }
         if is_intake_image_name(&body[start..end]) {
             return true;
         }
-        // «рядом» — окно по 96 символов до и после имени: заявление в той
-        // же строке ловится, упоминание файла в другой секции — нет.
-        let before: String = body[..start]
-            .chars()
-            .rev()
-            .take(96)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        let after: String = body[end..].chars().take(96).collect();
-        let before = before.to_lowercase();
-        let after = after.to_lowercase();
         if CLAIM_WORDS
             .iter()
-            .any(|word| before.contains(word) || after.contains(word))
+            .any(|word| lower_before.contains(word) || lower_after.contains(word))
         {
             return true;
         }
@@ -77,10 +77,34 @@ pub(crate) fn claims_attachment_without_url(body: &str) -> bool {
     false
 }
 
+/// Окно в 96 символов до и после имени файла (границы по символам,
+/// не по байтам — кириллица в теле не сдвигает окно).
+fn window_before(body: &str, at: usize) -> String {
+    body[..at]
+        .chars()
+        .rev()
+        .take(WINDOW_CHARS)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect()
+}
+
+fn window_after(body: &str, at: usize) -> String {
+    body[at..].chars().take(WINDOW_CHARS).collect()
+}
+
+fn has_url(window: &str) -> bool {
+    window.contains("http://") || window.contains("https://")
+}
+
+const WINDOW_CHARS: usize = 96;
+
 /// Имя файла-картинки с точкой в `dot`: границы имени и расширения.
 /// Расширение — полное, после имени не продолжается (не `x.png.bak`);
-/// префикс имени — ascii-символы пути/файла, кириллица в имени не режет
-/// границу (`скрин.png` и `screen-final.png` оба ловятся).
+/// префикс имени — любые алфавитно-цифровые символы (включая кириллицу),
+/// дефис, подчёркивание и точка: `скрин.png`, `скрин-final.png` и
+/// `screen-final.png` ловятся одинаково.
 fn image_filename_at(body: &str, dot: usize) -> Option<(usize, usize)> {
     let rest = &body[dot + 1..];
     let ext = ["png", "jpg", "jpeg", "gif", "webp", "bmp"]
@@ -99,7 +123,7 @@ fn image_filename_at(body: &str, dot: usize) -> Option<(usize, usize)> {
     }
     let mut start = dot;
     for (i, c) in body[..dot].char_indices().rev() {
-        if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
+        if c.is_alphanumeric() || matches!(c, '_' | '-' | '.') {
             start = i;
         } else {
             break;
@@ -158,20 +182,62 @@ mod tests {
     }
 
     #[test]
-    fn honest_loss_is_kept() {
+    fn cyrillic_filename_with_claim_is_refused() {
+        for body in [
+            "Скриншот приложен (скрин.png)\n",
+            "Скриншот приложен: скрин-final.png\n",
+            "Скриншот приложен: screen-final.png\n",
+        ] {
+            assert!(claims_attachment_without_url(body), "тело: {body}");
+        }
+        // имя без заявления всё ещё проходит
         assert!(!claims_attachment_without_url(
-            "Снимок не сохранён, доказательств нет.\n"
+            "В репозитории лежит скрин.png, он не доказательство.\n"
         ));
     }
 
     #[test]
-    fn url_in_body_closes_both_triggers() {
+    fn honest_loss_is_kept_only_next_to_its_claim() {
+        assert!(!claims_attachment_without_url(
+            "Снимок не сохранён, доказательств нет.\n"
+        ));
+        assert!(!claims_attachment_without_url(
+            "Скриншот приложен (image-27fb40c0.png), но снимок не сохранён.\n"
+        ));
+        // честная фраза при одном заявлении не прикрывает другое в другой части тела
+        let body = format!(
+            "Скриншот приложен (image-27fb40c0.png), но снимок не сохранён.\n\n\
+             ## Отчёт\n\n{}\n\nСкриншот приложен: screen-final.png\n",
+            "x".repeat(120)
+        );
+        assert!(
+            claims_attachment_without_url(&body),
+            "второе заявление: {body}"
+        );
+    }
+
+    #[test]
+    fn url_near_claim_closes_both_triggers() {
         for body in [
             "Скриншот приложен: image-27fb40c0.png\nhttp://host/x.png\n",
             "Screenshot attached (screen-final.png) — https://host/y.png\n",
         ] {
             assert!(!claims_attachment_without_url(body), "тело: {body}");
         }
+    }
+
+    #[test]
+    fn unrelated_url_does_not_hide_a_claim() {
+        // доминирующая форма агентского тела: заявление без URL + ссылка на PR
+        // в другом месте — ссылка не доказательство вложения
+        let body = format!(
+            "Скриншот приложен: image-27fb40c0.png\n\n## Отчёт\n\n{}\n\nPR: https://github.com/o/r/pull/1\n",
+            "x".repeat(120)
+        );
+        assert!(
+            claims_attachment_without_url(&body),
+            "посторонний URL: {body}"
+        );
     }
 
     #[test]
