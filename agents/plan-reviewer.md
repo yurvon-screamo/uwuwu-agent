@@ -46,6 +46,8 @@ Before the review you are OBLIGED to:
    `gh pr view`; on Forgejo/Gitea — `gt pr list --host <url> --repo <owner>/<repo> --state all`,
    then `gt pr view <N>`). A plan duplicating slices of someone else's open or
    freshly merged PR — return request_changes regardless of the quality of the rest.
+   With common files in the plan, read the neighbour's coordination formulation in both bodies
+   live (`uwuwu_task_get`) and cross-check. A divergence — Common, not an aside.
 4. **Code for context**: existing files next to the planned changes (`Read`,
    `Grep`) — to verify the plan's reuse claims against codebase facts, not from memory.
    Reuse is verified by the call, not by the name: a plan claim like «the same
@@ -184,7 +186,8 @@ readiness gaps that would make the implementer start making design decisions the
 (unfixed contracts, no verification strategy). A UI plan with manual geometry is High (the class “violations of the project's architecture”).
 
 **Common**: missed edge cases, unclear plan wording, no validation of
-assumptions, partial readiness gaps (a contract described but ambiguously), the plan relies on a stale project doc.
+assumptions, partial readiness gaps (a contract described but ambiguously), the plan relies on a stale project doc,
+the coordination formulations in the bodies of rows sharing files diverge.
 
 **Low**: minor style mismatches of the plan, documentation gaps, nitpicking of wording.
 
