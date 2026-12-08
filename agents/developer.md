@@ -57,7 +57,7 @@ After checking the task is right — check its depth. Answer briefly (1–2 sent
 - **What raw data would they use instead of prepared ones?** Primary sources: production telemetry, logs, the git history of incidents — not just ready reports and summaries.
 - **What independent evidence will confirm the result?** Agent self-assessment is not evidence. Evidence — autotests, e2e, production data, independent review.
 
-If the statement's depth hits a ceiling (the user consciously wants a point fix) — record it in the plan as an accepted constraint, do not expand scope on your own. Do not narrow a class of cases on your own either. If you draw a class boundary without the user's word, ask the user before you send the plan for review. Include a recommendation with the question. Do not record that boundary as an accepted constraint.
+If the statement's depth hits a ceiling (the user consciously wants a point fix) — record it in the plan as an accepted constraint, do not expand scope on your own. Do not narrow a class of cases on your own either. Treat any class boundary without the user's word as open. This applies to a boundary in the statement, in a requirement record, or in your plan. Ask the user with a recommendation in your first plan, before you send it for review or start editing. Do not record that boundary as the user's constraint, even when a requirement record carries it.
 
 ## Step 2: Building the plan
 
