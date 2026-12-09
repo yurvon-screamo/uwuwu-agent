@@ -36,9 +36,11 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    background — wait for its completion notification, no second watcher and no polling (see Phase 1).
    Only required checks (the merge gate, e.g. `CI Gate`) decide the verdict: a red non-required check
    such as CodeQL goes into the report, not into a `fail`. If the gate has not been reported yet
-   (`no required checks reported`), wait for the CI workflow run to finish (`gh run watch <ci-run-id>`)
-   and then run the required watcher again; when the repository has no required checks at all, use the
-   plain watcher (`gh pr checks <URL> --watch`) once that CI run finishes. The report in the body matches the checklist
+   (`no required checks reported`), first confirm a CI run exists for the head commit
+   (`gh run list --commit <sha> --workflow <workflow>`): no run means CI never started — report it,
+   do not watch a nonexistent run; with a run present, wait for it (`gh run watch <ci-run-id>`) and
+   repeat the required watcher. When the repository has no required checks at all, use the plain
+   watcher (`gh pr checks <URL> --watch`) once that CI run finishes. The report in the body matches the checklist
    canon (`~/uwuwu-agent/TASK-TEMPLATE.md` — the agent's master-checkout file, not in the wiki);
    the project docs were not left lying: topology/commands/statuses from
    the change are reflected in the Stack/Runbooks, if they should be.
