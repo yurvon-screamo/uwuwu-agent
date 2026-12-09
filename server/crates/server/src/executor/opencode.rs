@@ -224,6 +224,33 @@ fn starts_with_ci(haystack: &str, needle: &[u8]) -> bool {
             .all(|(b, n)| b.to_ascii_lowercase() == *n)
 }
 
+/// Класс транспортного отказа (#1980, срез 0): reqwest-строка
+/// «error sending request for url» не различает обрыв установки соединения
+/// и таймаут, поэтому класс уходит отдельным structured-полем.
+fn transport_error_kind(error: &reqwest::Error) -> &'static str {
+    if error.is_connect() {
+        "connect"
+    } else if error.is_timeout() {
+        "timeout"
+    } else if error.is_request() {
+        "request"
+    } else {
+        "other"
+    }
+}
+
+/// Последнее звено цепи cause — причина, которой нет в Display reqwest
+/// (#1980): Connection timed out / Connection reset by peer и т. п.
+fn transport_error_source(error: &reqwest::Error) -> String {
+    let mut source = std::error::Error::source(error);
+    let mut detail = String::new();
+    while let Some(cause) = source {
+        detail = cause.to_string();
+        source = cause.source();
+    }
+    detail
+}
+
 impl OpencodeClient {
     /// gate_cookie — значение Cookie-хедера целиком (oc_gate=...):
     /// потребляется в дефолтные хедеры клиента, полем не хранится.
@@ -271,10 +298,17 @@ impl OpencodeClient {
         if let Some(b) = body {
             req = req.json(&b);
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| UsecaseError::Session(format!("transport {path}: {e}")))?;
+        let resp = req.send().await.map_err(|e| {
+            tracing::warn!(
+                event = "executor.transport_failed",
+                base = %self.base,
+                path = %path,
+                error_kind = transport_error_kind(&e),
+                error_source = %transport_error_source(&e),
+                "Транспортный отказ исполнителя до HTTP-ответа"
+            );
+            UsecaseError::ExecutorTransport(format!("{path}: {e}"))
+        })?;
         let status = resp.status();
         // content-type в owned-строку до text() (он потребляет resp)
         let content_type = resp
@@ -282,10 +316,19 @@ impl OpencodeClient {
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| UsecaseError::Session(format!("body {path}: {e}")))?;
+        let text = resp.text().await.map_err(|e| {
+            // Обрыв посередине ответа — тот же транспортный класс, что и
+            // отказ до HTTP-ответа (#1980): мутация могла примениться.
+            tracing::warn!(
+                event = "executor.transport_failed",
+                base = %self.base,
+                path = %path,
+                error_kind = transport_error_kind(&e),
+                error_source = %transport_error_source(&e),
+                "Обрыв чтения тела ответа исполнителя"
+            );
+            UsecaseError::ExecutorTransport(format!("body {path}: {e}"))
+        })?;
         // HTML-ответ гейта (без-cookie заглушка «Войти») — отказ пробы,
         // не данные: молчаливый Null здесь давал Ok(пусто) в списке
         // сессий, ложный Alive/Dead в liveness и «успешную» недоставку
@@ -2185,6 +2228,36 @@ mod tests {
         );
         let h = hits.lock().expect("hits");
         assert_eq!(h.iter().filter(|l| l.ends_with("/model")).count(), 2);
+    }
+
+    #[tokio::test]
+    async fn refused_send_is_typed_transport_with_structured_cause() {
+        // #1980, срез 0: единственный продюсер класса ExecutorTransport —
+        // reqwest::send(). Закрытый порт даёт connect-ошибку без инфраструктуры.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        drop(listener);
+        let url = format!("http://127.0.0.1:{port}/api/session");
+
+        let raw = reqwest::Client::new()
+            .get(&url)
+            .send()
+            .await
+            .expect_err("закрытый порт");
+        assert_eq!(transport_error_kind(&raw), "connect");
+        assert!(
+            !transport_error_source(&raw).is_empty(),
+            "причина из цепи cause видна structured-полем"
+        );
+
+        let err = client(&format!("http://127.0.0.1:{port}"))
+            .list_sessions()
+            .await
+            .expect_err("транспортный отказ");
+        assert!(
+            matches!(err, UsecaseError::ExecutorTransport(_)),
+            "send-ошибка — транспортный класс, не логический Session: {err}"
+        );
     }
 }
 

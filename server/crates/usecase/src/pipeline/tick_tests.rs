@@ -30,6 +30,7 @@ mod fixtures;
 mod harness;
 mod kit;
 mod limit;
+mod loss;
 mod lost;
 mod pass_analyst;
 mod pass_compact;

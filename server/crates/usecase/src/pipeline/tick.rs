@@ -66,6 +66,13 @@ pub struct TickPlan {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct TickOutcome {
     pub actions_failed: usize,
+    /// Транспортные отказы исполнителя (#1980): уходят в громкость потерь
+    /// работы. GitHub-мутации и логические отказы ответа сюда не попадают.
+    /// Счёт ведётся в точке `log_action_failed`, отдельно от `actions_failed`.
+    pub transport_losses: usize,
+    /// Номера строк транспортных отказов — один коммент на строку на эпизод
+    /// публикует tick_loop; дедуп по номеру хранится там же.
+    pub transport_loss_rows: Vec<u64>,
     pub rows_total: usize,
     pub spawns_allowed: usize,
     pub spawns_done: usize,
@@ -1102,7 +1109,7 @@ impl TickUseCase {
             }
             Err(e) => {
                 effects.out.actions_failed += 1;
-                self.log_action_failed(view.task_ref, e);
+                self.log_action_failed(effects.out, view.task_ref, e);
             }
         }
     }
@@ -1144,7 +1151,7 @@ impl TickUseCase {
                 .project(&view.board.project)
                 .delete_session(&session)
                 .await;
-            self.log_action_failed(view.task_ref, e);
+            self.log_action_failed(effects.out, view.task_ref, e);
         } else {
             effects.out.spawns_done += 1;
             // свежая сессия в ячейке — счётчик прошлой устарел (#1288)
@@ -1165,7 +1172,12 @@ impl TickUseCase {
     /// нужен. Отказ чтения ленты не глушит причину (fail-open), отказ
     /// поста уходит в лог через общий `action.failed`. `Pending` (NFT-2)
     /// сюда не попадает: это норма без следа.
-    async fn report_automerge_probe_failure(&self, task: &Task, message: &str) {
+    async fn report_automerge_probe_failure(
+        &self,
+        out: &mut TickOutcome,
+        task: &Task,
+        message: &str,
+    ) {
         let body = Self::automerge_probe_failure_comment(message);
         match self.board.latest_comments(task.number()).await {
             Ok(comments) if comments.last().is_some_and(|last| last.body == body) => return,
@@ -1178,7 +1190,7 @@ impl TickUseCase {
             ),
         }
         if let Err(e) = self.board.post_comment(task.number(), &body).await {
-            self.log_action_failed(task, e);
+            self.log_action_failed(out, task, e);
         }
     }
 
@@ -1209,9 +1221,10 @@ impl TickUseCase {
                 // (Board/Session) под этот текст не попадают: там проба
                 // прошла и «проба PR отказала» было бы ложью
                 if let UsecaseError::Pr(message) = &e {
-                    self.report_automerge_probe_failure(task, message).await;
+                    self.report_automerge_probe_failure(effects.out, task, message)
+                        .await;
                 }
-                return Err(self.log_action_failed(task, e));
+                return Err(self.log_action_failed(effects.out, task, e));
             }
         };
         if merged {
@@ -1423,7 +1436,7 @@ impl TickUseCase {
         out: &mut TickOutcome,
     ) {
         match self
-            .wakeup_if_fresh(board, plan.policy, task, *active_now, ctx)
+            .wakeup_if_fresh(board, plan.policy, task, *active_now, ctx, out)
             .await
         {
             Ok(WakeAct::Woke) => {
@@ -1506,7 +1519,7 @@ impl TickUseCase {
     ) {
         if !matches!(e, UsecaseError::SessionNotFound(_)) {
             out.actions_failed += 1;
-            self.log_action_failed(task, e);
+            self.log_action_failed(out, task, e);
             return;
         }
         tracing::warn!(
@@ -1516,7 +1529,7 @@ impl TickUseCase {
             "Доставка в сессию стадии отклонена (dead-session) — маршрутизация потери"
         );
         match self
-            .session_lost_pass(board, plan, task, *active_now, ctx)
+            .session_lost_pass(board, plan, task, *active_now, ctx, out)
             .await
         {
             Ok(LostAct::Respawned) => {
@@ -1532,7 +1545,7 @@ impl TickUseCase {
             Ok(LostAct::Counted) => {}
             Err(e) => {
                 out.actions_failed += 1;
-                self.log_action_failed(task, e);
+                self.log_action_failed(out, task, e);
             }
         }
     }
@@ -1606,7 +1619,7 @@ impl TickUseCase {
             Ok(cleared) => cleared,
             Err(e) => {
                 out.actions_failed += 1;
-                self.log_action_failed(task, e);
+                self.log_action_failed(out, task, e);
                 None
             }
         }
@@ -1652,12 +1665,12 @@ impl TickUseCase {
             .await
         {
             out.actions_failed += 1;
-            self.log_action_failed(task, e);
+            self.log_action_failed(out, task, e);
             return false;
         }
         if let Err(e) = self.board.post_comment(task.number(), &digest).await {
             out.actions_failed += 1;
-            self.log_action_failed(task, e);
+            self.log_action_failed(out, task, e);
         }
         self.state.set_review_rounds(&board.board, task.number(), 0);
         // инкремент после set_status: отказ паркинга не насчитывает
@@ -1673,8 +1686,17 @@ impl TickUseCase {
         self.models.for_stage(slot, task.complexity())
     }
 
-    pub(crate) fn log_action_failed(&self, task: &Task, e: UsecaseError) -> UsecaseError {
+    pub(crate) fn log_action_failed(
+        &self,
+        out: &mut TickOutcome,
+        task: &Task,
+        e: UsecaseError,
+    ) -> UsecaseError {
         tracing::error!(event = "action.failed", number = task.number(), error = %e, "Action failed");
+        if e.is_executor_transport() {
+            out.transport_losses += 1;
+            out.transport_loss_rows.push(task.number());
+        }
         e
     }
 }
