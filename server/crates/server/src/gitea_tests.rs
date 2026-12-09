@@ -73,7 +73,8 @@ fn classifies_pr_body() {
         classify_pr(&json!({ "state": "open", "mergeable": true })),
         PrState::Open {
             mergeable: true,
-            ci_green: true
+            ci_green: true,
+            base_fresh: true
         },
         "#1848 (решение 3): required-чеки держит форж — фабрика CI не читает, зелёный"
     );
@@ -81,7 +82,8 @@ fn classifies_pr_body() {
         classify_pr(&json!({ "state": "open", "mergeable": false })),
         PrState::Open {
             mergeable: false,
-            ci_green: true
+            ci_green: true,
+            base_fresh: true
         }
     );
     assert_eq!(

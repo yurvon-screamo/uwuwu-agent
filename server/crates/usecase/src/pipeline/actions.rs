@@ -299,6 +299,7 @@ impl TickUseCase {
         task: &Task,
         global_active: usize,
         ctx: &RowContext<'_>,
+        out: &mut TickOutcome,
     ) -> UsecaseResult<WakeAct> {
         let now = self.clock.utc_minute();
         let Some(slot) = task.stage_slot() else {
@@ -487,7 +488,7 @@ impl TickUseCase {
                     // сессии) — не возвращается в маршрутизацию потери;
                     // лог и ретрай следующим тиком
                     Err(e) => {
-                        self.log_action_failed(task, e);
+                        self.log_action_failed(out, task, e);
                         return Ok(WakeAct::None);
                     }
                 }
@@ -849,6 +850,7 @@ impl TickUseCase {
         task: &Task,
         global_active: usize,
         ctx: &RowContext<'_>,
+        out: &mut TickOutcome,
     ) -> UsecaseResult<LostAct> {
         // обе Err-ветки — stage-пути со слотом и сессией в ячейке;
         // раскладка вне контракта — no-op исход (исход учтён логом Err)
@@ -934,7 +936,7 @@ impl TickUseCase {
             Ok(false) => Ok(LostAct::Counted),
             // анти-ре-энтри: отказ респавна не возвращается в маршрутизацию
             Err(e) => {
-                self.log_action_failed(task, e);
+                self.log_action_failed(out, task, e);
                 Ok(LostAct::Counted)
             }
         }
@@ -1092,6 +1094,31 @@ impl TickUseCase {
             PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                base_fresh: false,
+            } => {
+                // #2189: зелёный чек — снимок merge-рефа на момент рана.
+                // Базовая ветка ушла после него (имя — из base.ref адаптера,
+                // ADR-077: не везде master): текстового конфликта может не
+                // быть, но проверенного сочетания «голова + текущая база»
+                // нет — мерж не выполняется, строка уходит обновлять ветку
+                tracing::info!(
+                    event = "automerge.stale_base",
+                    number = task.number(),
+                    "Automerge: базовая ветка ушла после рана — свежесть не доказана, мерж пропущен"
+                );
+                self.bounce(
+                    board,
+                    task,
+                    "базовая ветка ушла после рана — обнови ветку, верни в Review",
+                    out,
+                )
+                .await?;
+                Ok(false)
+            }
+            PrState::Open {
+                mergeable: true,
+                ci_green: true,
+                base_fresh: true,
             } => {
                 // Дозаполнение canonical PR-ячейки (#1519): вердикт о
                 // конкретном PR есть, ячейка пуста или несёт протухший URL —

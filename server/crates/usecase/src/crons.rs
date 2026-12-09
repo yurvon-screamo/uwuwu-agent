@@ -296,13 +296,67 @@ impl CronUseCase {
         }
     }
 
+    /// Контрольное чтение после отказа `create_session` (#1980, NFT-2):
+    /// точное совпадение с усечённым полным заголовком файра плюс свежесть
+    /// сессии — `updated_ms` не старше минуты до текущего файра. Префикс
+    /// мастера не годится: для длинных заголовков он матчит любую прошлую
+    /// сессию. Допущение: часы исполнителя и сервера расходятся меньше
+    /// минуты (NTP); при большом отставании возможен дубль файра — принятый
+    /// риск. None — чтение отказало; Some(None) — сессии нет.
+    async fn created_session(
+        &self,
+        project: &str,
+        slug: &str,
+        full_title: &str,
+        fresh_since_ms: u64,
+    ) -> Option<Option<String>> {
+        let list = match self.sessions.project(project).list_sessions().await {
+            Ok(list) => list,
+            Err(e) => {
+                tracing::warn!(event = "cron.control_read_failed", cron = %slug,
+                    project = %project, error = %e,
+                    "Контрольное чтение сессий отказало — слот файра не возвращается");
+                return None;
+            }
+        };
+        let exact: String = full_title.chars().take(64).collect();
+        Some(
+            list.iter()
+                .find(|s| s.title == exact && s.updated_ms >= fresh_since_ms)
+                .map(|s| s.id.clone()),
+        )
+    }
+
+    /// Контрольное чтение после отказа `prompt` (#1980, NFT-2): маркер
+    /// рана в ленте сессии отличает «промпт применён, ответ потерян» от
+    /// «промпт не дошёл». None — чтение отказало, повтор не делается.
+    async fn prompt_applied(
+        &self,
+        project: &str,
+        slug: &str,
+        session: &str,
+        marker: &str,
+    ) -> Option<bool> {
+        let transcript = match self.sessions.project(project).export_session(session).await {
+            Ok(transcript) => transcript,
+            Err(e) => {
+                tracing::warn!(event = "cron.control_read_failed", cron = %slug,
+                    session = %session, error = %e,
+                    "Лента сессии недоступна — повтор промпта не делается");
+                return None;
+            }
+        };
+        Some(transcript.contains(marker))
+    }
+
     /// Файр одного мастера: state-запись до спавна (crash-семантика
     /// прежней журнальной строки: краш между записью и спавном оставляет
     /// трек без сессии — тишина-детект поднимет сигнал по порогу),
     /// спавн рана на его проект-исполнителе. None — спавн не удался
-    /// (create/prompt Err): last_fire остаётся (слот расписания
-    /// израсходован), run-трек сбрасывается, сигнал — сразу; остальные
-    /// мастера тика продолжаются.
+    /// (create/prompt Err): при транспортном отказе и отсутствии сессии
+    /// контрольным чтением `last_fire_ms` возвращается к предыдущему
+    /// значению, следующий тик файрит заново; остальные отказы считают
+    /// слот израсходованным. Сигнал — сразу в любом случае.
     async fn fire_run(
         &self,
         master: &CronMaster,
@@ -336,18 +390,55 @@ impl CronUseCase {
             bootstrap: false,
         };
         let sessions = self.sessions.project(&master.project);
+        let marker = run_marker(&slug, prev_fire);
         let session = match sessions.create_session(&spec).await {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!(event = "cron.fire_failed", cron = %slug,
                     project = %master.project, error = %e,
                     "Спавн крон-рана не удался — остальные мастера тика продолжаются");
-                row.run = None;
                 row.fails += 1;
-                self.state.set_cron_row(name, row.clone());
-                self.state.save()?;
-                self.signal(&slug, "спавн крон-рана не удался").await;
-                return Ok(None);
+                let mut rearm = false;
+                let session = if e.is_executor_transport() {
+                    match self
+                        .created_session(
+                            &master.project,
+                            &slug,
+                            &spec.title,
+                            now.saturating_sub(60_000),
+                        )
+                        .await
+                    {
+                        // Сессия создана, ответ потерян: промпт ещё не
+                        // доставлялся — завершаем файр в найденной сессии.
+                        Some(Some(adopted)) => {
+                            tracing::warn!(event = "cron.session_adopted", cron = %slug,
+                                session = %adopted,
+                                "Найдена сессия рана — промпт идёт в неё (ответ создания мог потеряться)");
+                            adopted
+                        }
+                        Some(None) => {
+                            rearm = true;
+                            String::new()
+                        }
+                        None => String::new(),
+                    }
+                } else {
+                    String::new()
+                };
+                if session.is_empty() {
+                    row.run = None;
+                    if rearm {
+                        row.last_fire_ms = prev_fire;
+                        tracing::warn!(event = "cron.fire_rearmed", cron = %slug,
+                            "Сессии рана нет — слот возвращён, следующий тик файрит заново");
+                    }
+                    self.state.set_cron_row(name, row.clone());
+                    self.state.save()?;
+                    self.signal(&slug, "спавн крон-рана не удался").await;
+                    return Ok(None);
+                }
+                session
             }
         };
         if let Err(e) = sessions.prompt(&session, &prompt).await {
@@ -356,6 +447,19 @@ impl CronUseCase {
                 "Промпт крон-рана не доставлен — остальные мастера тика продолжаются");
             row.run = None;
             row.fails += 1;
+            // Наличие сессии ничего не говорит о доставке промпта:
+            // контрольное чтение ищет маркер рана в ленте.
+            if e.is_executor_transport()
+                && self
+                    .prompt_applied(&master.project, &slug, &session, &marker)
+                    .await
+                    == Some(false)
+            {
+                row.last_fire_ms = prev_fire;
+                tracing::warn!(event = "cron.fire_rearmed", cron = %slug,
+                    session = %session,
+                    "Маркера рана в ленте нет — слот возвращён, следующий тик файрит заново");
+            }
             self.state.set_cron_row(name, row.clone());
             self.state.save()?;
             self.signal(&slug, "промпт крон-рана не доставлен").await;
@@ -547,6 +651,12 @@ pub fn jst_stamp(ms: u64) -> String {
 /// Промпт рана: тело мастера (декларация) + машинные факты учёта
 /// (#1480). Журнала нет — окна аудита отсчитываются от штампа
 /// последнего файра, переданного демоном.
+/// Маркер доставки рана (#1980): контрольное чтение ленты ищет его,
+/// чтобы отличить «промпт применён, ответ потерян» от «промпт не дошёл».
+fn run_marker(slug: &str, last_fire_ms: Option<u64>) -> String {
+    format!("Cron-run-id: {slug} @ {}", last_fire_ms.unwrap_or_default())
+}
+
 fn run_prompt(project: &str, master: &CronMaster, last_fire_ms: Option<u64>) -> String {
     let last = match last_fire_ms {
         Some(ms) => format!("{} (JST)", jst_stamp(ms)),
@@ -556,9 +666,11 @@ fn run_prompt(project: &str, master: &CronMaster, last_fire_ms: Option<u64>) -> 
         "Cron run «{title}» (project {project}).\n\n\
          ## Master instruction\n\n{body}\n\n\
          ## Machine accounting\n\n\
+         {marker}\n\
          Last fire: {last}. Run autonomously.",
         title = master.title,
         body = master.body,
+        marker = run_marker(&master.slug, last_fire_ms),
         last = last,
     )
 }
@@ -613,6 +725,7 @@ mod tests {
     use super::*;
     use crate::ports::WikiRepo;
 
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
     /// Гейтвей отказного исполнителя: list_sessions всегда Err.
@@ -1659,5 +1772,351 @@ mod tests {
         let uwuwu_only = u.masters(Some("uwuwu")).await.unwrap();
         assert_eq!(uwuwu_only.len(), 1);
         assert_eq!(uwuwu_only[0].project, "uwuwu");
+    }
+
+    /// Транспортный отказ create/prompt (#1980, NFT-2): контрольное чтение
+    /// списка сессий и ленты решает, продолжать ли файр в найденной сессии.
+    struct TransportSessions {
+        existing: Mutex<Vec<crate::ports::SessionInfo>>,
+        transcript: Mutex<String>,
+        fail_create: AtomicBool,
+        fail_prompt: AtomicBool,
+        /// Сессия создана, ответ потерян: точное совпадение заголовка
+        /// текущего файра должно найти её контрольным чтением.
+        created_but_lost: AtomicBool,
+        /// `updated_ms` создаваемых сессий: часы теста в момент файра,
+        /// тест прошлого файра ставит старое значение.
+        session_updated_ms: Mutex<u64>,
+        /// Фактическая доставка: (сессия, промпт).
+        prompts: Mutex<Vec<(String, String)>>,
+    }
+    #[async_trait::async_trait]
+    impl crate::ports::AgentSessionGateway for TransportSessions {
+        async fn create_session(&self, spec: &crate::ports::SessionSpec) -> UsecaseResult<String> {
+            let fail = self.fail_create.load(Ordering::SeqCst);
+            let id = "ses_transport".to_string();
+            let title: String = spec.title.chars().take(64).collect();
+            if fail {
+                // Ответ потерян после применения: сессия есть, id нет.
+                if self.created_but_lost.load(Ordering::SeqCst) {
+                    self.existing
+                        .lock()
+                        .unwrap()
+                        .push(crate::ports::SessionInfo {
+                            id: id.clone(),
+                            title,
+                            agent: String::new(),
+                            directory: String::new(),
+                            updated_ms: *self.session_updated_ms.lock().unwrap(),
+                            outcome: String::new(),
+                            total_tokens: 0,
+                            busy: true,
+                        });
+                }
+                return Err(crate::error::UsecaseError::ExecutorTransport(
+                    if self.created_but_lost.load(Ordering::SeqCst) {
+                        "create_session: response lost"
+                    } else {
+                        "create_session: transport error"
+                    }
+                    .into(),
+                ));
+            }
+            self.existing
+                .lock()
+                .unwrap()
+                .push(crate::ports::SessionInfo {
+                    id: id.clone(),
+                    title,
+                    agent: String::new(),
+                    directory: String::new(),
+                    updated_ms: *self.session_updated_ms.lock().unwrap(),
+                    outcome: String::new(),
+                    total_tokens: 0,
+                    busy: true,
+                });
+            Ok(id)
+        }
+        async fn prompt(&self, s: &str, text: &str) -> UsecaseResult<()> {
+            self.prompts
+                .lock()
+                .unwrap()
+                .push((s.to_string(), text.to_string()));
+            if self.fail_prompt.load(Ordering::SeqCst) {
+                Err(crate::error::UsecaseError::ExecutorTransport(
+                    "prompt s: transport error".into(),
+                ))
+            } else {
+                Ok(())
+            }
+        }
+        async fn run_command(&self, _s: &str, _n: &str, _a: &str, _b: u64) -> UsecaseResult<()> {
+            Ok(())
+        }
+        async fn liveness(&self, _s: &str) -> crate::ports::Liveness {
+            crate::ports::Liveness::Alive
+        }
+        async fn delete_session(&self, _s: &str) -> UsecaseResult<()> {
+            Ok(())
+        }
+        async fn last_activity_ms(&self, _s: &str) -> UsecaseResult<Option<u64>> {
+            Ok(None)
+        }
+        async fn last_assistant_reply(
+            &self,
+            _s: &str,
+        ) -> UsecaseResult<Option<crate::ports::AssistantReply>> {
+            Ok(None)
+        }
+        async fn list_sessions(&self) -> UsecaseResult<Vec<crate::ports::SessionInfo>> {
+            Ok(self.existing.lock().unwrap().clone())
+        }
+        async fn export_session(&self, _s: &str) -> UsecaseResult<String> {
+            Ok(self.transcript.lock().unwrap().clone())
+        }
+    }
+
+    fn transport_uc(
+        sessions: Arc<TransportSessions>,
+        clock: Arc<SettableClock>,
+        state: Arc<MemCronState>,
+    ) -> CronUseCase {
+        CronUseCase::new(
+            master_wiki(),
+            Arc::new(SessionRouter::uniform(sessions)),
+            clock,
+            Arc::new(crate::spawn_models::SpawnModels::canonical()),
+            std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
+            7,
+            state,
+            None,
+        )
+    }
+
+    fn transport_uc_with_wiki(
+        wiki: Arc<MemWiki>,
+        sessions: Arc<TransportSessions>,
+        clock: Arc<SettableClock>,
+        state: Arc<MemCronState>,
+    ) -> CronUseCase {
+        CronUseCase::new(
+            wiki,
+            Arc::new(SessionRouter::uniform(sessions)),
+            clock,
+            Arc::new(crate::spawn_models::SpawnModels::canonical()),
+            std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
+            7,
+            state,
+            None,
+        )
+    }
+
+    fn transport_sessions(fail_create: bool, fail_prompt: bool) -> Arc<TransportSessions> {
+        Arc::new(TransportSessions {
+            existing: Mutex::new(Vec::new()),
+            transcript: Mutex::new(String::new()),
+            fail_create: fail_create.into(),
+            fail_prompt: fail_prompt.into(),
+            created_but_lost: false.into(),
+            session_updated_ms: Mutex::new(epoch_ms(20780, 1, 5, 0)),
+            prompts: Mutex::new(Vec::new()),
+        })
+    }
+
+    #[tokio::test]
+    async fn create_transport_failure_without_session_rearms_and_refires_next_tick() {
+        let sessions = transport_sessions(true, false);
+        let clock = SettableClock::at(epoch_ms(20780, 1, 0, 0));
+        let state = MemCronState::new();
+        let u = transport_uc(sessions.clone(), clock.clone(), state.clone());
+        u.tick().await.unwrap();
+        let before = state.row("тест").last_fire_ms;
+        clock.set(epoch_ms(20780, 1, 5, 0));
+        assert!(u.tick().await.unwrap().is_empty());
+        assert_eq!(state.row("тест").last_fire_ms, before, "слот возвращён");
+        sessions.fail_create.store(false, Ordering::SeqCst);
+        clock.set(epoch_ms(20780, 1, 10, 0));
+        assert_eq!(u.tick().await.unwrap().len(), 1, "следующий тик файрит ран");
+    }
+
+    #[tokio::test]
+    async fn create_transport_failure_adopts_found_session_and_delivers_prompt() {
+        let sessions = transport_sessions(false, false);
+        let clock = SettableClock::at(epoch_ms(20780, 1, 0, 0));
+        let state = MemCronState::new();
+        let u = transport_uc(sessions.clone(), clock.clone(), state.clone());
+        u.tick().await.unwrap(); // якорь первой встречи
+        sessions.fail_create.store(true, Ordering::SeqCst);
+        sessions.created_but_lost.store(true, Ordering::SeqCst);
+        clock.set(epoch_ms(20780, 1, 5, 0));
+        let fired = u.tick().await.unwrap();
+        assert_eq!(fired.len(), 1, "сессия текущего файра найдена и принята");
+        assert_eq!(fired[0].session, "ses_transport");
+        assert_eq!(sessions.existing.lock().unwrap().len(), 1, "сироты нет");
+        let delivered = sessions.prompts.lock().unwrap();
+        assert_eq!(delivered.len(), 1, "промпт доставлен ровно один раз");
+        assert_eq!(delivered[0].0, "ses_transport");
+        assert!(
+            delivered[0]
+                .1
+                .contains(&run_marker("cron/тест/README", None)),
+            "в промпте маркер текущего файра"
+        );
+    }
+
+    #[tokio::test]
+    async fn long_master_title_is_matched_by_the_same_64_char_truncation() {
+        let title = "QA: еженедельный аудит кода ai-toolbox на всех проектах";
+        let docs = std::collections::HashMap::from([(
+            "cron/тест/README".to_string(),
+            format!("---\ntitle: {title}\nschedule: 5m\nproject: uwuwu\n---\nТело"),
+        )]);
+        let wiki = Arc::new(MemWiki(Mutex::new(docs)));
+        let sessions = transport_sessions(false, false);
+        let clock = SettableClock::at(epoch_ms(20780, 1, 0, 0));
+        let state = MemCronState::new();
+        let u = transport_uc_with_wiki(wiki, sessions.clone(), clock.clone(), state);
+        u.tick().await.unwrap();
+        sessions.fail_create.store(true, Ordering::SeqCst);
+        sessions.created_but_lost.store(true, Ordering::SeqCst);
+        clock.set(epoch_ms(20780, 1, 5, 0));
+        assert_eq!(
+            u.tick().await.unwrap().len(),
+            1,
+            "заголовок длиннее 64 символов находится по усечённой форме"
+        );
+    }
+
+    #[tokio::test]
+    async fn freshness_window_uses_milliseconds_and_rejects_stale_session() {
+        let sessions = transport_sessions(false, false);
+        let now = epoch_ms(20780, 1, 5, 0);
+        let state = MemCronState::new();
+        let u = transport_uc(sessions.clone(), SettableClock::at(now), state.clone());
+        let title = "⏰ Тест · stamp";
+        sessions
+            .existing
+            .lock()
+            .unwrap()
+            .push(crate::ports::SessionInfo {
+                id: "ses_fresh".into(),
+                title: title.into(),
+                agent: String::new(),
+                directory: String::new(),
+                updated_ms: now - 59_000,
+                outcome: String::new(),
+                total_tokens: 0,
+                busy: true,
+            });
+
+        assert_eq!(
+            u.created_session("uwuwu", "cron/тест/README", title, now - 60_000)
+                .await,
+            Some(Some("ses_fresh".into())),
+            "59 с — свежая (миллисекунды, не секунды)"
+        );
+        sessions.existing.lock().unwrap()[0].updated_ms = now - 61_000;
+        assert_eq!(
+            u.created_session("uwuwu", "cron/тест/README", title, now - 60_000)
+                .await,
+            Some(None),
+            "61 с — прошлая сессия, слот возвращается"
+        );
+    }
+
+    #[tokio::test]
+    async fn previous_run_session_is_not_adopted_for_short_title() {
+        let sessions = transport_sessions(false, false);
+        let clock = SettableClock::at(epoch_ms(20780, 1, 0, 0));
+        let state = MemCronState::new();
+        let u = transport_uc(sessions.clone(), clock.clone(), state.clone());
+        u.tick().await.unwrap();
+        clock.set(epoch_ms(20780, 1, 5, 0));
+        u.tick().await.unwrap(); // сессия прошлого файра
+        let before = state.row("тест").last_fire_ms;
+        sessions.fail_create.store(true, Ordering::SeqCst);
+        clock.set(epoch_ms(20780, 1, 10, 0));
+        assert!(u.tick().await.unwrap().is_empty());
+        assert_eq!(
+            state.row("тест").last_fire_ms,
+            before,
+            "прошлый файр не принимается"
+        );
+    }
+
+    #[tokio::test]
+    async fn long_title_previous_session_is_not_adopted_when_stale() {
+        let title = "QA: еженедельный аудит кода ai-toolbox на всех проектах";
+        let docs = std::collections::HashMap::from([(
+            "cron/тест/README".to_string(),
+            format!("---\ntitle: {title}\nschedule: 5m\nproject: uwuwu\n---\nТело"),
+        )]);
+        let wiki = Arc::new(MemWiki(Mutex::new(docs)));
+        let sessions = transport_sessions(false, false);
+        let clock = SettableClock::at(epoch_ms(20780, 1, 0, 0));
+        let state = MemCronState::new();
+        let u = transport_uc_with_wiki(wiki, sessions.clone(), clock.clone(), state.clone());
+        u.tick().await.unwrap();
+        clock.set(epoch_ms(20780, 1, 5, 0));
+        u.tick().await.unwrap(); // сессия прошлого файра
+        let before = state.row("тест").last_fire_ms;
+        for session in sessions.existing.lock().unwrap().iter_mut() {
+            session.updated_ms = epoch_ms(20780, 1, 5, 0);
+        }
+        sessions.fail_create.store(true, Ordering::SeqCst);
+        clock.set(epoch_ms(20780, 1, 10, 0));
+        assert!(u.tick().await.unwrap().is_empty());
+        assert_eq!(state.row("тест").last_fire_ms, before, "слот возвращён");
+        assert!(
+            sessions.prompts.lock().unwrap().len() <= 2,
+            "промпт не ушёл в сессию прошлого файра"
+        );
+    }
+
+    #[tokio::test]
+    async fn prompt_transport_failure_with_marker_keeps_slot_consumed() {
+        let sessions = transport_sessions(false, true);
+        let clock = SettableClock::at(epoch_ms(20780, 1, 0, 0));
+        let state = MemCronState::new();
+        let u = transport_uc(sessions.clone(), clock.clone(), state.clone());
+        u.tick().await.unwrap();
+        let prev = state.row("тест").last_fire_ms;
+        *sessions.transcript.lock().unwrap() = run_marker("cron/тест/README", prev)
+            + "\n"
+            + &run_prompt(
+                "uwuwu",
+                &parse_master(
+                    "cron/тест/README",
+                    "---\ntitle: Тест\nschedule: 5m\nproject: uwuwu\n---\nТело",
+                )
+                .unwrap(),
+                prev,
+            );
+        clock.set(epoch_ms(20780, 1, 5, 0));
+        assert!(u.tick().await.unwrap().is_empty());
+        assert!(
+            state.row("тест").last_fire_ms > prev,
+            "маркер в ленте — промпт применён, повтор не делается"
+        );
+    }
+
+    #[tokio::test]
+    async fn prompt_transport_failure_without_marker_rearms_and_refires() {
+        let sessions = transport_sessions(false, true);
+        let clock = SettableClock::at(epoch_ms(20780, 1, 0, 0));
+        let state = MemCronState::new();
+        let u = transport_uc(sessions.clone(), clock.clone(), state.clone());
+        u.tick().await.unwrap();
+        let prev = state.row("тест").last_fire_ms;
+        clock.set(epoch_ms(20780, 1, 5, 0));
+        assert!(u.tick().await.unwrap().is_empty());
+        assert_eq!(
+            state.row("тест").last_fire_ms,
+            prev,
+            "маркера нет — слот возвращён"
+        );
+        sessions.fail_prompt.store(false, Ordering::SeqCst);
+        clock.set(epoch_ms(20780, 1, 10, 0));
+        assert_eq!(u.tick().await.unwrap().len(), 1, "ран файрится заново");
     }
 }
