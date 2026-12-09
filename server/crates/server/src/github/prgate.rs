@@ -65,9 +65,9 @@ query PrRequiredChecks($owner: String!, $repo: String!, $number: Int!, $prId: ID
 /// Узлы `statusCheckRollup.contexts` → вердикт по required-чекам:
 /// Some(true) — все required зелёные (или required-чеков нет),
 /// Some(false) — красный, None — required ещё в работе или узел неизвестного типа.
-/// Не-required чеки (например, CodeQL) в вердикт не входят: они не
-/// блокируют мерж по правилам GitHub, поэтому не должны возвращать
-/// строку в работу (origa#2052).
+/// Не-required чеки (CodeQL, Analyze) в вердикт не входят: финальное
+/// разрешение мержа адаптер берёт у GitHub из `mergeable_state` PR,
+/// а не из собственной догадки о правилах репозитория (origa#2052).
 fn classify_required_checks(contexts: &[Value]) -> Option<bool> {
     let mut any_red = false;
     for node in contexts {
@@ -96,9 +96,56 @@ fn classify_required_checks(contexts: &[Value]) -> Option<bool> {
     Some(!any_red)
 }
 
-/// Общий разбор ответа GitHub: классификация 403/429 и не-JSON —
-/// громкая ошибка с адресом вызова; пустое тело — Null (как в REST,
-/// так и в GraphQL-ветке адаптера).
+/// GraphQL node id PR лежит в `node_id`, а не в числовом `id`
+/// (проверено на живом `GET /pulls/{n}`: `id` — число, `node_id` — строка).
+fn pr_node_id(pr: &Value) -> UsecaseResult<&str> {
+    pr["node_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| UsecaseError::Pr("probe pulls: нет node_id PR".into()))
+}
+
+/// `mergeable_state` — собственный вердикт GitHub о готовности PR к мержу
+/// (с учётом ruleset и code quality). `unstable` означает, что required
+/// satisfied, а красные чеки не-required — мерж разрешён. Остальные
+/// состояния (`blocked`, `behind`, `dirty`, `unknown`) — не зелёный:
+/// адаптер ждёт следующий тик, а не получает 405 от merge API.
+fn merge_state_allows(state: &str) -> bool {
+    matches!(state, "clean" | "unstable")
+}
+
+/// Разбор тела GraphQL: не-JSON/нет `data` — ошибка, а не зелёный;
+/// `hasNextPage` — неполный вердикт (None = pending).
+fn graphql_contexts(body: &Value) -> UsecaseResult<Option<Vec<Value>>> {
+    let data = body.get("data").filter(|d| d.is_object());
+    let pr = data
+        .and_then(|d| d.get("repository"))
+        .and_then(|r| r.get("pullRequest"))
+        .filter(|p| p.is_object());
+    let Some(pr) = pr else {
+        return Err(UsecaseError::Pr("pr gate graphql: нет PR в data".into()));
+    };
+    // Нет rollup/contexts — чеки ещё не зарепорчены: пустой набор, а не
+    // ошибка и не зелёный вердикт сам по себе — финальное решение
+    // принимает mergeable_state.
+    let Some(contexts) = pr
+        .get("statusCheckRollup")
+        .and_then(|s| s.get("contexts"))
+        .filter(|c| c.is_object())
+    else {
+        return Ok(Some(Vec::new()));
+    };
+    if contexts["pageInfo"]["hasNextPage"].as_bool() == Some(true) {
+        return Ok(None);
+    }
+    Ok(Some(
+        contexts["nodes"].as_array().cloned().unwrap_or_default(),
+    ))
+}
+
+/// Общий разбор ответа GitHub: классификация 403/429 — громкая ошибка
+/// с адресом вызова; пустое/не-JSON тело — Null (легально для REST,
+/// GraphQL-ветка требует JSON и падает отдельно в `graphql`).
 fn decode_response(
     status: reqwest::StatusCode,
     headers: reqwest::header::HeaderMap,
@@ -174,6 +221,9 @@ impl GhPrGateway {
                 errors[0]["message"].as_str().unwrap_or("unknown")
             )));
         }
+        if !body.is_object() || body.get("data").is_none() {
+            return Err(UsecaseError::Pr("pr gate graphql: не-JSON ответ".into()));
+        }
         Ok(body)
     }
 
@@ -199,12 +249,10 @@ impl GhPrGateway {
                 }),
             )
             .await?;
-        let contexts = &body["data"]["repository"]["pullRequest"]["statusCheckRollup"]["contexts"];
-        if contexts["pageInfo"]["hasNextPage"].as_bool() == Some(true) {
+        let Some(nodes) = graphql_contexts(&body)? else {
             // больше страницы чеков — вердикт неполный, лучше pending
             return Ok(None);
-        }
-        let nodes = contexts["nodes"].as_array().cloned().unwrap_or_default();
+        };
         Ok(classify_required_checks(&nodes))
     }
 
@@ -236,11 +284,18 @@ impl GhPrGateway {
         let Some(mergeable) = pr["mergeable"].as_bool() else {
             return Ok(Some(PrState::Pending));
         };
-        let pr_node_id = pr["id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| UsecaseError::Pr(format!("probe pulls/{number}: нет node id")))?;
-        let Some(ci_green) = self.ci_verdict(owner, repo, number, pr_node_id).await? else {
+        let pr_node_id = pr_node_id(&pr)?;
+        // `mergeable_state` — verdict GitHub; required-чеки адаптера дают
+        // красный/pending, но зелёный ветки не должен оборачиваться в
+        // 405 и bounce, пока GitHub держит PR (gate ещё не отрепорчен,
+        // code quality, устаревшая база).
+        let state = pr["mergeable_state"].as_str().unwrap_or("unknown");
+        let ci_green = match self.ci_verdict(owner, repo, number, pr_node_id).await? {
+            Some(false) => Some(false),
+            Some(true) if merge_state_allows(state) => Some(true),
+            Some(true) | None => None,
+        };
+        let Some(ci_green) = ci_green else {
             return Ok(Some(PrState::Pending));
         };
         Ok(Some(PrState::Open {
@@ -506,6 +561,109 @@ mod tests {
             parse_pr_url("https://github.com/a/b/pull/293/files"),
             None,
             "хвост за номером — не canonical"
+        );
+    }
+
+    #[test]
+    fn reads_graphql_node_id_from_rest_pull_body() {
+        // Живой ответ GET /pulls/{n}: `id` — число базы, `node_id` — строка
+        let pr = json!({
+            "id": 5724744167_u64,
+            "node_id": "PR_kwDOP7B5Xc8AAAABVTip5w"
+        });
+        assert_eq!(
+            pr_node_id(&pr).expect("node_id из REST"),
+            "PR_kwDOP7B5Xc8AAAABVTip5w"
+        );
+        assert!(pr_node_id(&json!({ "id": 5724744167_u64 })).is_err());
+    }
+
+    #[test]
+    fn merge_state_allows_only_github_mergeable_states() {
+        assert!(merge_state_allows("clean"));
+        assert!(merge_state_allows("unstable"));
+        for state in ["blocked", "behind", "dirty", "unknown", ""] {
+            assert!(!merge_state_allows(state), "state={state}");
+        }
+    }
+
+    #[test]
+    fn graphql_contexts_rejects_missing_data_and_incomplete_pages() {
+        assert!(graphql_contexts(&Value::Null).is_err());
+        assert!(graphql_contexts(&json!({ "errors": [{ "message": "boom" }] })).is_err());
+        assert!(graphql_contexts(&json!({ "data": {} })).is_err());
+        let no_rollup = json!({ "data": { "repository": { "pullRequest": {
+            "statusCheckRollup": null
+        } } } });
+        assert_eq!(
+            graphql_contexts(&no_rollup).expect("read"),
+            Some(Vec::new())
+        );
+        let incomplete = json!({
+            "data": { "repository": { "pullRequest": { "statusCheckRollup": {
+                "contexts": { "pageInfo": { "hasNextPage": true }, "nodes": [] }
+            } } } }
+        });
+        assert_eq!(graphql_contexts(&incomplete).expect("read"), None);
+        let complete = json!({
+            "data": { "repository": { "pullRequest": { "statusCheckRollup": {
+                "contexts": { "pageInfo": { "hasNextPage": false }, "nodes": [
+                    { "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS" }
+                ] }
+            } } } }
+        });
+        assert_eq!(
+            graphql_contexts(&complete).expect("read").map(|n| n.len()),
+            Some(1)
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "живой read-only прогон: GH_TOKEN + api.github.com; REST pulls → GraphQL required"]
+    async fn live_probe_reads_open_pr_through_the_adapter() {
+        let token = std::env::var("GH_TOKEN").expect("GH_TOKEN для живого прогона");
+        let gateway = GhPrGateway::new(token);
+        let url = "https://github.com/yurvon-screamo/origa/pull/1096";
+        let probe = gateway
+            .probe("yurvon-screamo/origa", Some(url), None)
+            .await
+            .expect("probe на открытом PR");
+        assert_eq!(
+            probe.state,
+            PrState::Open {
+                mergeable: true,
+                ci_green: true
+            },
+            "зелёный PR с required-чеком должен читаться адаптером как Open"
+        );
+
+        // gate ещё не отрепорчен: GitHub держит PR (blocked), зелёного быть не должно
+        let pending = gateway
+            .probe(
+                "yurvon-screamo/origa",
+                Some("https://github.com/yurvon-screamo/origa/pull/1039"),
+                None,
+            )
+            .await
+            .expect("probe с ожидающим gate");
+        assert_eq!(pending.state, PrState::Pending, "blocked PR не зелёный");
+
+        // красный required-чек остаётся красным (bounce по CI)
+        let red = gateway
+            .probe(
+                "yurvon-screamo/origa",
+                Some("https://github.com/yurvon-screamo/origa/pull/1082"),
+                None,
+            )
+            .await
+            .expect("probe с красным gate");
+        assert_eq!(
+            red.state,
+            PrState::Open {
+                mergeable: true,
+                ci_green: false
+            },
+            "красный CI Gate не должен считаться зелёным"
         );
     }
 }
