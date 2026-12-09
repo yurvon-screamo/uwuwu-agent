@@ -85,6 +85,9 @@ export { RETRY_AFTER_CAP_MS } from "./contract"
 
 const LOG_DIR = `${process.env.HOME ?? "."}/.local/share/opencode/log`
 const LOG_PATH = `${LOG_DIR}/sticky-retry.log`
+/** Test seam: a sink installed here replaces the file write, so tests never
+ *  touch the real incident log (same singleton pattern as the other guards). */
+const LOG_SINK_GUARD = Symbol.for("sticky-retry.log-sink")
 
 /** Delay schedule in ms: 1, 2, 3, 5, 7, 10, 15 min — then 15 min forever. */
 export const SCHEDULE_MS = [60_000, 120_000, 180_000, 300_000, 420_000, 600_000, 900_000] as const
@@ -136,6 +139,13 @@ export const eventLogSuffix = (event: RetryStatusEvent): string => {
 }
 
 const log = (message: string): void => {
+  const sink = (globalThis as { [key: symbol]: unknown })[LOG_SINK_GUARD] as
+    | ((line: string) => void)
+    | undefined
+  if (sink !== undefined) {
+    sink(message)
+    return
+  }
   try {
     appendFileSync(LOG_PATH, `${new Date().toISOString()} ${message}\n`)
   } catch {
@@ -822,8 +832,9 @@ export const isBypassedProvider = (providerID: string): boolean =>
   BYPASS_PROVIDERS.has(providerID)
 
 export interface BypassTracker {
-  /** true только при первом входе сессии в обход — по этому признаку пишется
-   *  одна строка на сессию, а не на каждый запрос или событие. */
+  /** true только при первом входе сессии в обход; признак нужен тестам и
+   *  диагностике — саму строку журнала пишет `note` через сток, а хуки
+   *  возвращаемое значение не используют. */
   note(sessionID: string, providerID: string, modelID?: string): boolean
   has(sessionID: string): boolean
 }
