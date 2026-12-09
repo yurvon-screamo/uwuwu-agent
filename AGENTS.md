@@ -13,6 +13,7 @@ ALWAYS RESPOND IN RUSSIAN.
 - Before a destructive or irreversible operation (delete, move/overwrite, force-push, DB migration), make a backup. Normal edits are not destructive.
 - Before complicating a solution for a hypothetical race or unlikely security scenario, explain the problem, probability and cost, get consent. Do not expand scope for theoretical robustness.
 - Statuses for the owner — concise: a table, bullets or a list, not a long report.
+- Инструмент ищется `command -v <tool>` и листингом известных bin-каталогов; дотфайлы (`.bashrc`, `.profile`, `.config/*`) в сессии не читаются — там креды; имя переменной — `grep -o -E 'export [A-Z_]+' <файл>`.
 
 ## MCP uwuwu
 

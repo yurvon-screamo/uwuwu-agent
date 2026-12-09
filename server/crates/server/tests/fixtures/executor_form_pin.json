@@ -1,7 +1,7 @@
 {
-  "opencode_version": "2.4.2",
-  "probed_at": "2026-11-29",
-  "source": "проба #1779 на изолированном serve 2.4.2 (basic-auth, throwaway HOME): OpenAPI 2.3.2 vs 2.4.2 — потребляемые поверхности (session/message/shell/agent/compact/command/prompt/model/export) без изменений схем, только описания и новые experimental-схемы (automation/push/machine/skill-file, Model.experimental.speed); живые формы 2.4.2: POST /session → {data}, хвост → {data,cursor}, POST shell → 204 + type shell без content, POST agent → 204 + персист, resume:false уходит в inbox мимо ленты; серверный потребитель обеих форм уже толерантен — оси пина без изменений + эталон пробы #1249 и ось shell #1526",
+  "opencode_version": "2.4.6",
+  "probed_at": "2026-12-09",
+  "source": "проба #2214 на живом serve 2.4.6 (под юнитом opencode-serve, basic-auth): POST /session → {data}, хвост → {data,cursor}, assistant time created/firstToken/streamed/completed без updated, idle — только created, POST shell → 204 и type shell с command/status/exit/output.output без content; list — {data,cursor}, item time created/updated/busy/idle/viewed — новая ось viewed зафиксирована по живому полю; формы 2.4.2 из пробы #1779 в остальном сохранены",
   "rule": "пин = дефолтная форма исполнителя; env-ручки-режимы стенда вне контракта",
   "refresh": "после апгрейда opencode — повторная проба по ранбуку «Проба формы executor-API (пин-файл)»",
   "message_tail": {
@@ -19,7 +19,7 @@
   "session_list": {
     "wrapper": "data",
     "cursor": true,
-    "item_time": ["busy", "created", "idle", "updated"],
+    "item_time": ["busy", "created", "idle", "updated", "viewed"],
     "default_session": {"agent_key": "absent", "outcome": "null"},
     "role_session": {"agent_key": "string"}
   }
