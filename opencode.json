@@ -48,6 +48,7 @@
   },
   "providers": {
     "opencode-go": {
+      "settings": { "apiKey": "{env:OPENCODE_GO_API_KEY}" },
       "models": {
         "hy4-flash": {
           "limit": {
