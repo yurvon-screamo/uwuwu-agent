@@ -114,6 +114,30 @@ fn merge_state_allows(state: &str) -> bool {
     matches!(state, "clean" | "unstable")
 }
 
+/// Чистая композиция ответа адаптера из трёх величин: `mergeable` из REST,
+/// `mergeable_state` GitHub и вердикта required-чеков. Конфликт остаётся
+/// открытым PR — его bounce делает потребитель по `mergeable: false`;
+/// `blocked` при зелёных required — ожидание, не зелёный и не bounce.
+fn compose_pr_state(mergeable: bool, merge_state: &str, verdict: Option<bool>) -> PrState {
+    if !mergeable {
+        return PrState::Open {
+            mergeable: false,
+            ci_green: verdict.unwrap_or(false),
+        };
+    }
+    match verdict {
+        Some(false) => PrState::Open {
+            mergeable: true,
+            ci_green: false,
+        },
+        Some(true) if merge_state_allows(merge_state) => PrState::Open {
+            mergeable: true,
+            ci_green: true,
+        },
+        _ => PrState::Pending,
+    }
+}
+
 /// Разбор тела GraphQL: не-JSON/нет `data` — ошибка, а не зелёный;
 /// `hasNextPage` — неполный вердикт (None = pending).
 fn graphql_contexts(body: &Value) -> UsecaseResult<Option<Vec<Value>>> {
@@ -229,8 +253,8 @@ impl GhPrGateway {
 
     /// CI-вердикт по required-чекам PR: Some(true) — зелёный,
     /// Some(false) — красный, None — required ещё в работе (pending).
-    /// Не-required чеки в вердикт не входят — GitHub и так не ждёт их
-    /// при мерже (origa#2052).
+    /// Не-required чеки в вердикт не входят; разрешение мержа адаптер
+    /// берёт из `mergeable_state`, а не из догадок о правилах репозитория.
     async fn ci_verdict(
         &self,
         owner: &str,
@@ -290,18 +314,8 @@ impl GhPrGateway {
         // 405 и bounce, пока GitHub держит PR (gate ещё не отрепорчен,
         // code quality, устаревшая база).
         let state = pr["mergeable_state"].as_str().unwrap_or("unknown");
-        let ci_green = match self.ci_verdict(owner, repo, number, pr_node_id).await? {
-            Some(false) => Some(false),
-            Some(true) if merge_state_allows(state) => Some(true),
-            Some(true) | None => None,
-        };
-        let Some(ci_green) = ci_green else {
-            return Ok(Some(PrState::Pending));
-        };
-        Ok(Some(PrState::Open {
-            mergeable,
-            ci_green,
-        }))
+        let verdict = self.ci_verdict(owner, repo, number, pr_node_id).await?;
+        Ok(Some(compose_pr_state(mergeable, state, verdict)))
     }
 
     async fn probe_by_branch(
@@ -588,6 +602,36 @@ mod tests {
     }
 
     #[test]
+    fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
+        // Таблица состояний: конфликт — открытый PR (bounce потребителя),
+        // красный required — красный, blocked/unknown — ожидание.
+        let open = |mergeable, ci_green| PrState::Open {
+            mergeable,
+            ci_green,
+        };
+        let cases = [
+            (false, "dirty", Some(true), open(false, true)),
+            (false, "dirty", None, open(false, false)),
+            (false, "dirty", Some(false), open(false, false)),
+            (true, "clean", Some(true), open(true, true)),
+            (true, "unstable", Some(true), open(true, true)),
+            (true, "clean", Some(false), open(true, false)),
+            (true, "blocked", Some(true), PrState::Pending),
+            (true, "blocked", None, PrState::Pending),
+            (true, "blocked", Some(false), open(true, false)),
+            (true, "behind", Some(true), PrState::Pending),
+            (true, "unknown", Some(true), PrState::Pending),
+        ];
+        for (mergeable, state, verdict, expected) in cases {
+            assert_eq!(
+                compose_pr_state(mergeable, state, verdict),
+                expected,
+                "mergeable={mergeable} state={state} verdict={verdict:?}"
+            );
+        }
+    }
+
+    #[test]
     fn graphql_contexts_rejects_missing_data_and_incomplete_pages() {
         assert!(graphql_contexts(&Value::Null).is_err());
         assert!(graphql_contexts(&json!({ "errors": [{ "message": "boom" }] })).is_err());
@@ -623,38 +667,36 @@ mod tests {
     async fn live_probe_reads_open_pr_through_the_adapter() {
         let token = std::env::var("GH_TOKEN").expect("GH_TOKEN для живого прогона");
         let gateway = GhPrGateway::new(token);
-        let url = "https://github.com/yurvon-screamo/origa/pull/1096";
+        let probe_url = |name: &str| {
+            std::env::var(name)
+                .unwrap_or_else(|_| panic!("{name}=https://github.com/<owner>/<repo>/pull/<N>"))
+        };
+        let green = probe_url("UWUWU_PR_GREEN");
         let probe = gateway
-            .probe("yurvon-screamo/origa", Some(url), None)
+            .probe("yurvon-screamo/origa", Some(&green), None)
             .await
             .expect("probe на открытом PR");
         assert_eq!(
             probe.state,
             PrState::Open {
                 mergeable: true,
-                ci_green: true
+                ci_green: true,
             },
-            "зелёный PR с required-чеком должен читаться адаптером как Open"
+            "URL: {green}"
         );
 
         // gate ещё не отрепорчен: GitHub держит PR (blocked), зелёного быть не должно
+        let pending_url = probe_url("UWUWU_PR_PENDING");
         let pending = gateway
-            .probe(
-                "yurvon-screamo/origa",
-                Some("https://github.com/yurvon-screamo/origa/pull/1039"),
-                None,
-            )
+            .probe("yurvon-screamo/origa", Some(&pending_url), None)
             .await
             .expect("probe с ожидающим gate");
-        assert_eq!(pending.state, PrState::Pending, "blocked PR не зелёный");
+        assert_eq!(pending.state, PrState::Pending, "URL: {pending_url}");
 
         // красный required-чек остаётся красным (bounce по CI)
+        let red_url = probe_url("UWUWU_PR_RED");
         let red = gateway
-            .probe(
-                "yurvon-screamo/origa",
-                Some("https://github.com/yurvon-screamo/origa/pull/1082"),
-                None,
-            )
+            .probe("yurvon-screamo/origa", Some(&red_url), None)
             .await
             .expect("probe с красным gate");
         assert_eq!(
@@ -663,7 +705,24 @@ mod tests {
                 mergeable: true,
                 ci_green: false
             },
-            "красный CI Gate не должен считаться зелёным"
+            "URL: {red_url}"
+        );
+        // конфликт — открытый PR с mergeable: false, bounce делает потребитель
+        let conflict = probe_url("UWUWU_PR_CONFLICT");
+        let probe = gateway
+            .probe("yurvon-screamo/origa", Some(&conflict), None)
+            .await
+            .expect("probe конфликтного PR");
+        assert!(
+            matches!(
+                probe.state,
+                PrState::Open {
+                    mergeable: false,
+                    ..
+                }
+            ),
+            "конфликт не должен становиться Pending: {conflict} → {:?}",
+            probe.state
         );
     }
 }
