@@ -15,12 +15,10 @@ use std::sync::{Arc, Mutex};
 use uwuwu_domain::{
     decide, gate_with_high_bypass, spawn_guard, Action, Awaits, Gate, LoopOutcome, Priority,
     ReviewRoundStep, SessionSighting, Slot, SpawnGuard, SpawnLoop, SpawnPolicy, Status, Task,
-    REVIEW_ROUND_CAP,
 };
 
 /// Режим конвейера: observe — только решения в лог; live — исполнение.
 /// Кулдаун спавна слота строки: 15 минут (анти-шторм любого происхождения).
-pub const SPAWN_COOLDOWN_MS: u64 = 15 * 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -196,15 +194,8 @@ impl CupGate {
     }
 }
 
-/// Полоса отказов пробы за тик, при которой тик сигнализирует деградацию
-/// пробы одним громким событием (прецедент ограниченной деградации
-/// ADR-086); обработка остальных строк не останавливается — изоляция
-/// построчная (#1281).
-pub const PROBE_DEGRADE_MIN_ROWS: usize = 5;
-
-/// Порог потерянных доставок до парковки (#1288): тик ≈ 3–5 мин, три
-/// неудачи подряд ≈ 9–15 мин; один сбой не паркуем (урок #1281).
-pub const SESSION_LOST_ESCALATE_AFTER: u32 = 3;
+// Полоса отказов пробы и порог потерянных доставок читаются из `[pipeline]`
+// через runtime_values (uwuwu#1798); прежние константы сняты.
 
 /// Оркестратор тика: порты внедряются извне (композиция в uwuwu-server).
 pub struct TickUseCase {
@@ -407,7 +398,14 @@ impl TickUseCase {
         let Some(list) = ctx.sightings else {
             return Some(SpawnHold::BlindScan);
         };
-        if spawn_guard(list, &board.env_dir(task.number()), slot, now_ms) == SpawnGuard::Hold {
+        if spawn_guard(
+            list,
+            &board.env_dir(task.number()),
+            slot,
+            now_ms,
+            crate::runtime_values::slot_session_live_ms(),
+        ) == SpawnGuard::Hold
+        {
             Some(SpawnHold::Live)
         } else {
             None
@@ -669,7 +667,7 @@ impl TickUseCase {
                         continue;
                     }
                     let model = self.models.for_stage(slot, t.complexity());
-                    if !crate::spawn_models::peak_applies(&model) {
+                    if !crate::spawn_models::peak_applies(&model, self.models.peak_provider()) {
                         continue;
                     }
                     victims.push(PeakAbortCandidate {
@@ -724,7 +722,7 @@ impl TickUseCase {
         // Полоса отказов пробы за тик — одно громкое событие деградации
         // (массовый Err = класс гейт-окна #1160); обработка строк при этом
         // не останавливалась — изоляция построчная (#1281).
-        if out.probe_failed >= PROBE_DEGRADE_MIN_ROWS {
+        if out.probe_failed >= crate::runtime_values::probe_degrade_min_rows() {
             tracing::error!(
                 event = "stall.probe_degraded",
                 probe_failed = out.probe_failed,
@@ -917,7 +915,11 @@ impl TickUseCase {
         // работают в окне. CUP и исключение High остаются в доменном gate.
         let complexity = task.complexity();
         let slot_model = self.models.for_stage(slot, complexity);
-        let policy = crate::spawn_models::peak_policy_for_model(view.plan.policy, &slot_model);
+        let policy = crate::spawn_models::peak_policy_for_model(
+            view.plan.policy,
+            &slot_model,
+            self.models.peak_provider(),
+        );
         let high_bypass = crate::spawn_models::peak_high_bypass(slot);
         let mut gated = gate_with_high_bypass(
             task,
@@ -997,7 +999,7 @@ impl TickUseCase {
             last.map(|ts| self.clock.now_ms().saturating_sub(ts))
                 .unwrap_or(u64::MAX)
         };
-        if cooldown_left < SPAWN_COOLDOWN_MS {
+        if cooldown_left < crate::runtime_values::spawn_cooldown_ms() {
             effects.out.observed += 1;
             return None;
         }
@@ -1502,7 +1504,7 @@ impl TickUseCase {
     /// домен, счётчик — персистентный state тика. Считаются переходы
     /// «ревьювер вернул строку в работу» (ReviewResult→InProgress /
     /// ReviewPlan→Design — констатация request_changes без парсинга
-    /// вердиктов, ADR-106); кап — REVIEW_ROUND_CAP. Кап достигнут —
+    /// вердиктов, ADR-106); кап — [pipeline] review_round_cap. Кап достигнут —
     /// эскалация: Needs attention + структурный дайджест вместо раунда
     /// N+1, конвейер бросает строку. Возвращает true — строка снята
     /// с тика (вызывающему: continue).
@@ -1530,7 +1532,13 @@ impl TickUseCase {
         } else {
             Slot::ResultReview
         };
-        match uwuwu_domain::review_round_step(prev, task.status(), rounds, verdict) {
+        match uwuwu_domain::review_round_step(
+            prev,
+            task.status(),
+            rounds,
+            verdict,
+            crate::runtime_values::review_round_cap(),
+        ) {
             ReviewRoundStep::Count { escalate } => {
                 let next = rounds + 1;
                 self.state
@@ -1590,7 +1598,7 @@ impl TickUseCase {
             event = "review.rounds_escalated",
             number = task.number(),
             rounds = next,
-            cap = REVIEW_ROUND_CAP,
+            cap = crate::runtime_values::review_round_cap(),
             "Кап ревью-раундов: подряд request_changes без approve"
         );
         // дайджест: id последней ревью-сессии из слота строки
@@ -1602,9 +1610,10 @@ impl TickUseCase {
             .unwrap_or_else(|| "—".into());
         let digest = format!(
             "⚠︎ Review-round cap: the {next}th request_changes in a row without an approve \
-             (the {REVIEW_ROUND_CAP} threshold) — round {} is not assigned, the row is in \
+             (the {} threshold) — round {} is not assigned, the row is in \
              Needs attention, owner's triage. The findings and verdicts — in the thread \
              above; the last review session: {last}.",
+            crate::runtime_values::review_round_cap(),
             next + 1
         );
         if let Err(e) = self

@@ -10,7 +10,7 @@
 
 use crate::error::UsecaseResult;
 use crate::naming;
-use crate::pipeline::incident::{IncidentLoudness, INCIDENT_COOLDOWN_MS};
+use crate::pipeline::incident::IncidentLoudness;
 use crate::ports::{Clock, CronRow, CronRunTrack, CronStateStore, SessionSpec, WikiRepo};
 use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
@@ -20,19 +20,9 @@ use uwuwu_domain::{
     JstTime, Schedule, ScheduleKind,
 };
 
-/// Верхний уровень конфигурации кронов (#1214): дети — подпапки кронов,
-/// мастер — `cron/<имя>/README.md`, ассеты — рядом.
-pub const CRON_DIR: &str = "cron";
-
-/// Порог тишины рана (UC-02/ADR-103, паритет ADR-073): файр состоялся,
-/// завершения нет дольше порога — счётчик отказов + ТГ владельцу. Замена
-/// прежнего 2-часового журнального warn (#1480).
-pub const RUN_SILENCE_MS: u64 = 6 * 3_600_000;
-
-/// Анти-повтор кроновых сигналов: один ТГ на эпизод сбоя (IncidentLoudness
-/// с порогом 1 + cooldown; ин-мемори — рестарт = свежее окно, философия
-/// инцидент-контура #1281).
-pub const FIRE_SIGNAL_COOLDOWN_MS: u64 = INCIDENT_COOLDOWN_MS;
+// Директория кронов, порог тишины рана (UC-02/ADR-103) и анти-повтор
+// сигналов — [pipeline] cron_dir / cron_run_silence_ms / incident_cooldown_ms
+// загруженного конфига (uwuwu#1798). Ин-мемори cooldown: рестарт = свежее окно.
 
 pub struct CronUseCase {
     pub wiki: Arc<dyn WikiRepo>,
@@ -102,8 +92,8 @@ impl CronUseCase {
             notify,
             loudness: std::sync::Mutex::new(IncidentLoudness::new(
                 1,
-                FIRE_SIGNAL_COOLDOWN_MS,
-                FIRE_SIGNAL_COOLDOWN_MS,
+                crate::runtime_values::incident_cooldown_ms(),
+                crate::runtime_values::incident_cooldown_ms(),
             )),
         }
     }
@@ -154,10 +144,14 @@ impl CronUseCase {
             let now = self.clock.now_ms();
             // 2. Тишина рана (UC-02): файр был, завершения нет > порога.
             if let Some(run) = row.run.take() {
-                if now.saturating_sub(run.fired_ms) > RUN_SILENCE_MS {
+                if now.saturating_sub(run.fired_ms) > crate::runtime_values::cron_run_silence_ms() {
                     row.fails += 1;
-                    self.signal(&master.slug, "ран не завершился дольше 6 ч (тишина рана)")
-                        .await;
+                    let hours = crate::runtime_values::cron_run_silence_ms() / 3_600_000;
+                    self.signal(
+                        &master.slug,
+                        &format!("ран не завершился дольше {hours} ч (тишина рана)"),
+                    )
+                    .await;
                 } else {
                     row.run = Some(run);
                 }
@@ -174,16 +168,26 @@ impl CronUseCase {
                 self.state.set_cron_row(&name, row);
                 continue;
             }
-            let due = master.schedule.is_due(now, effective);
+            let due = master.schedule.is_due(
+                now,
+                effective,
+                crate::runtime_values::cron_late_fire_window_ms(),
+            );
             // 3. Пропущенный файр: due держится, файр отложен > порога.
             if due {
                 match row.deferred_since_ms {
-                    Some(since) if now.saturating_sub(since) > RUN_SILENCE_MS => {
+                    Some(since)
+                        if now.saturating_sub(since)
+                            > crate::runtime_values::cron_run_silence_ms() =>
+                    {
                         row.fails += 1;
                         row.deferred_since_ms = None;
+                        let hours = crate::runtime_values::cron_run_silence_ms() / 3_600_000;
                         self.signal(
                             &master.slug,
-                            "файр по расписанию не состоялся дольше 6 ч (отложение)",
+                            &format!(
+                                "файр по расписанию не состоялся дольше {hours} ч (отложение)"
+                            ),
                         )
                         .await;
                     }
@@ -393,8 +397,13 @@ impl CronUseCase {
     /// Слаги мастеров: `cron/<имя>/README`, имя без вложенных сегментов.
     async fn master_slugs(&self) -> UsecaseResult<Vec<String>> {
         let mut out = Vec::new();
-        for slug in self.wiki.list_docs(CRON_DIR).await? {
-            let Some(rest) = slug.strip_prefix(&format!("{CRON_DIR}/")) else {
+        for slug in self
+            .wiki
+            .list_docs(&crate::runtime_values::cron_dir())
+            .await?
+        {
+            let Some(rest) = slug.strip_prefix(&format!("{}/", crate::runtime_values::cron_dir()))
+            else {
                 continue;
             };
             let Some(name) = rest.strip_suffix("/README") else {
@@ -494,7 +503,7 @@ fn parse_cron_expr(raw: &str) -> Option<CronSchedule> {
 /// Имя крона из слага мастера `cron/<имя>/README` — средний сегмент
 /// (не хвост: слаг кончается README). Публично для cron_list (#1480).
 pub fn cron_name(slug: &str) -> &str {
-    slug.strip_prefix(CRON_DIR)
+    slug.strip_prefix(&crate::runtime_values::cron_dir())
         .and_then(|r| r.strip_prefix('/'))
         .and_then(|r| r.strip_suffix("/README"))
         .filter(|n| !n.is_empty() && !n.contains('/'))
@@ -981,7 +990,7 @@ mod tests {
             wiki,
             Arc::new(SessionRouter::uniform(sessions)),
             Arc::new(TicksClock),
-            Arc::new(crate::spawn_models::SpawnModels::canonical()),
+            Arc::new(crate::spawn_models::models_fixture()),
             std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
             cup,
             state.clone(),
@@ -1041,7 +1050,7 @@ mod tests {
             wiki,
             Arc::new(SessionRouter::uniform(sessions)),
             Arc::new(TicksClock),
-            Arc::new(crate::spawn_models::SpawnModels::canonical()),
+            Arc::new(crate::spawn_models::models_fixture()),
             std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
             7,
             state.clone(),
@@ -1076,7 +1085,7 @@ mod tests {
                 std::collections::HashMap::new(),
             )),
             clock.clone(),
-            Arc::new(crate::spawn_models::SpawnModels::canonical()),
+            Arc::new(crate::spawn_models::models_fixture()),
             std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
             7,
             state.clone(),
@@ -1141,7 +1150,7 @@ mod tests {
             wiki,
             Arc::new(SessionRouter::uniform(sessions)),
             clock,
-            Arc::new(crate::spawn_models::SpawnModels::canonical()),
+            Arc::new(crate::spawn_models::models_fixture()),
             std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
             cup,
             state,
@@ -1244,7 +1253,7 @@ mod tests {
             master_wiki(),
             Arc::new(router),
             Arc::new(FixedClock(now_ms)),
-            Arc::new(crate::spawn_models::SpawnModels::canonical()),
+            Arc::new(crate::spawn_models::models_fixture()),
             std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
             cup,
             state.clone(),
@@ -1384,7 +1393,11 @@ mod tests {
         let (u, state) = cron_uc_scan(vec![sess("ses_1", "succeeded", false)], now);
         state.set_cron_row(
             "тест",
-            run_track("", now - RUN_SILENCE_MS - 1, now - RUN_SILENCE_MS - 1),
+            run_track(
+                "",
+                now - crate::runtime_values::cron_run_silence_ms() - 1,
+                now - crate::runtime_values::cron_run_silence_ms() - 1,
+            ),
         );
         u.tick().await.unwrap();
         let row = state.row("тест");
@@ -1406,7 +1419,11 @@ mod tests {
         let (u, state) = cron_uc_scan(vec![sess("ses_1", "", true)], now);
         state.set_cron_row(
             "тест",
-            run_track("ses_1", now - RUN_SILENCE_MS - 1, now - 60_000),
+            run_track(
+                "ses_1",
+                now - crate::runtime_values::cron_run_silence_ms() - 1,
+                now - 60_000,
+            ),
         );
         u.tick().await.unwrap();
         let row = state.row("тест");
@@ -1420,7 +1437,11 @@ mod tests {
         let (u, state) = cron_uc_scan(vec![sess("ses_1", "", true)], now);
         state.set_cron_row(
             "тест",
-            run_track("ses_1", now - RUN_SILENCE_MS + 60_000, now - 60_000),
+            run_track(
+                "ses_1",
+                now - crate::runtime_values::cron_run_silence_ms() + 60_000,
+                now - 60_000,
+            ),
         );
         u.tick().await.unwrap();
         assert!(state.row("тест").run.is_some(), "до порога ран жив");
@@ -1443,8 +1464,8 @@ mod tests {
             "тест",
             CronRow {
                 last_fire_ms: None,
-                anchor_ms: Some(now - RUN_SILENCE_MS - 60_000),
-                deferred_since_ms: Some(now - RUN_SILENCE_MS - 1),
+                anchor_ms: Some(now - crate::runtime_values::cron_run_silence_ms() - 60_000),
+                deferred_since_ms: Some(now - crate::runtime_values::cron_run_silence_ms() - 1),
                 run: None,
                 fails: 0,
             },

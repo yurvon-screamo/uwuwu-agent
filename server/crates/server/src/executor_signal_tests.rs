@@ -124,14 +124,16 @@ async fn notify_off_stays_log_only() {
 
 /// Лимитное окно (#1477): threshold 1 + cooldown ≥ окна — один сигнал на
 /// окно исчерпания подписки (L2 ревью плана). Провайдер-специфичный
-/// cooldown живёт в композиции (main.rs), тест крутит те же константы.
+/// cooldown живёт в композиции (main.rs), тест читает [pipeline] ключи.
 #[tokio::test]
 async fn limit_window_signals_once_per_cooldown() {
-    const COOLDOWN_MS: u64 = super::LIMIT_SIGNAL_COOLDOWN_MS;
     let tg = Arc::new(FakeTg::new(false));
     let notify = Some((tg.clone() as Arc<dyn TelegramGateway>, 42));
-    let mut loudness =
-        uwuwu_usecase::IncidentLoudness::new(super::LIMIT_SIGNAL_THRESHOLD, 60 * MIN, COOLDOWN_MS);
+    let mut loudness = uwuwu_usecase::IncidentLoudness::new(
+        uwuwu_usecase::runtime_values::limit_signal_threshold(),
+        60 * MIN,
+        uwuwu_usecase::runtime_values::limit_signal_cooldown_ms(),
+    );
 
     super::limit_pause_signal(&notify, &mut loudness, 0, 3).await;
     assert_eq!(
@@ -145,9 +147,21 @@ async fn limit_window_signals_once_per_cooldown() {
         1,
         "повторные паузы в окне сигнал не дублируют"
     );
-    super::limit_pause_signal(&notify, &mut loudness, COOLDOWN_MS - MIN, 4).await;
+    super::limit_pause_signal(
+        &notify,
+        &mut loudness,
+        uwuwu_usecase::runtime_values::limit_signal_cooldown_ms() - MIN,
+        4,
+    )
+    .await;
     assert_eq!(tg.sent.lock().unwrap().len(), 1, "cooldown держит");
-    super::limit_pause_signal(&notify, &mut loudness, COOLDOWN_MS + MIN, 2).await;
+    super::limit_pause_signal(
+        &notify,
+        &mut loudness,
+        uwuwu_usecase::runtime_values::limit_signal_cooldown_ms() + MIN,
+        2,
+    )
+    .await;
     assert_eq!(
         tg.sent.lock().unwrap().len(),
         2,
@@ -161,8 +175,11 @@ async fn limit_window_signals_once_per_cooldown() {
 async fn limit_signal_text_is_provider_agnostic() {
     let tg = Arc::new(FakeTg::new(false));
     let notify = Some((tg.clone() as Arc<dyn TelegramGateway>, 42));
-    let mut loudness =
-        uwuwu_usecase::IncidentLoudness::new(super::LIMIT_SIGNAL_THRESHOLD, 60 * MIN, 60 * MIN);
+    let mut loudness = uwuwu_usecase::IncidentLoudness::new(
+        uwuwu_usecase::runtime_values::limit_signal_threshold(),
+        60 * MIN,
+        60 * MIN,
+    );
     super::limit_pause_signal(&notify, &mut loudness, 0, 1).await;
     let sent = tg.sent.lock().unwrap();
     let (chat_id, text) = sent.first().expect("сигнал доставлен");

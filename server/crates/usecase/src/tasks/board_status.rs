@@ -83,7 +83,7 @@ pub trait BoardStatusRepo: Send + Sync {
 /// минутного масштаба (ADR-113) — лаг-форма не отказ (см. VerifyOutcome).
 /// Один ключ `[pipeline] verify_attempts` на оба сайта (uwuwu#1726).
 pub fn verify_attempts() -> usize {
-    crate::runtime_cfg::pipeline::verify_attempts()
+    crate::runtime_values::verify_attempts()
 }
 
 /// Ожидаемый набор после rename: pre-image с одним изменённым именем
@@ -434,7 +434,7 @@ impl BoardStatusRenameUseCase {
             if attempt > 0 {
                 // пауза между контрольными чтениями — [pipeline] verify_pause_ms
                 self.clock
-                    .sleep_ms(crate::runtime_cfg::pipeline::verify_pause_ms());
+                    .sleep_ms(crate::runtime_values::verify_pause_ms());
             }
             // контрольное чтение после УЖЕ применённой мутации: транспортный
             // отказ не «ничего не произошло» — рамка журнала обязательна
