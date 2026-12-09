@@ -183,6 +183,9 @@ fn every_snapshot_field_follows_override() {
     check_field!(stale_update_ms);
     check_field!(poll_limit);
     check_field!(list_limit);
+    check_field!(questions_enabled);
+    check_field!(questions_round_cap);
+    check_field!(questions_ttl_ms);
 }
 
 // Поведение потребителей на изменённом значении ключа (чистые функции и
