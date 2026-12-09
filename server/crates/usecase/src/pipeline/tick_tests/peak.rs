@@ -40,7 +40,7 @@ fn dreamer_peak_window() -> PeakWindow {
 }
 
 /// #2113: в пике не спавнится новый носитель и не будится существующий —
-/// оба дрим-действия откладываются, watermark и дневной кап не пишутся.
+/// оба дрим-действия откладываются, watermark не пишется.
 #[tokio::test]
 async fn dreamer_defers_spawn_and_wakeup_in_peak_2113() {
     let state = Arc::new(MemState(Mutex::default()));

@@ -1,10 +1,13 @@
 //! Дример-волна: привязки и cleaned-хвосты.
 
 use super::*;
+use crate::pipeline::degraded_list_support::trap_events;
 
 #[tokio::test]
 async fn dreamer_held_when_cup_full() {
     // Дример-спавн — тоже запуск хода: при полном капе откладывается.
+    use crate::pipeline::degraded_list_support::has_exact_field;
+
     struct BigClock;
     impl Clock for BigClock {
         fn utc_minute(&self) -> UtcMinute {
@@ -44,9 +47,16 @@ async fn dreamer_held_when_cup_full() {
         cup: 1,
         peak: PeakWindow::default(),
     };
+    let (guard, records) = trap_events();
     let spawned = u.tick().await.unwrap();
+    drop(guard);
     assert_eq!(spawned, 0, "дример-спавн при полном капе отложен");
     assert!(sessions.spawned.lock().unwrap().is_empty());
+    let records = records.lock().unwrap();
+    assert!(
+        has_exact_field(&records, "event", "dreamer.held_cup"),
+        "CUP-гвард остался единственным агрегатным барьером: {records:?}"
+    );
 }
 
 #[tokio::test]
@@ -169,36 +179,52 @@ async fn dreamer_first_run_links_created_session() {
 }
 
 #[tokio::test]
-async fn dreamer_repeat_run_counts_into_day_cap() {
-    // Повторный прогон — такой же запуск хода: дневной кап его считает.
-    let state = Arc::new(MemState(Mutex::default()));
-    state.mark_dreamer("ses_target", DreamerMark::UpTo(DREAM_NOW - 40 * 60_000));
-    state.link_dreamer_session("ses_target", "ses_dream");
+async fn dreamer_day_cap_never_blocks_spawns() {
+    // NFT-1: дневной кап снят — 25-й и 40-й прогон за сутки идут как первый.
+    use crate::pipeline::degraded_list_support::has_exact_field;
+
     let day = crate::pipeline::dreamer::jst_day_key(DREAM_NOW);
-    for _ in 0..24 {
-        state.mark_dreamer_spawn(&day);
+    for prior in [24, 39] {
+        let state = Arc::new(MemState(Mutex::default()));
+        state.mark_dreamer("ses_target", DreamerMark::UpTo(DREAM_NOW - 40 * 60_000));
+        state.link_dreamer_session("ses_target", "ses_dream");
+        for _ in 0..prior {
+            state.mark_dreamer_spawn(&day);
+        }
+        let sessions = Arc::new(FakeSessions::new());
+        sessions.extra.lock().unwrap().push(revived_target());
+        sessions.extra.lock().unwrap().push(fake_session(
+            "ses_dream",
+            "dreamer",
+            "succeeded",
+            9_000,
+            false,
+        ));
+        let u = dreamer_uc(state, sessions.clone(), 7);
+        let (guard, records) = trap_events();
+        let spawned = u.tick().await.unwrap();
+        drop(guard);
+        assert_eq!(
+            spawned,
+            1,
+            "прогон №{} за сутки не держится капом",
+            prior + 1
+        );
+        assert_eq!(sessions.prompts.lock().unwrap().len(), 1);
+        let records = records.lock().unwrap();
+        assert!(
+            !has_exact_field(&records, "event", "dreamer.day_cap"),
+            "событие day_cap ушло из кода: {records:?}"
+        );
     }
-    let sessions = Arc::new(FakeSessions::new());
-    sessions.extra.lock().unwrap().push(revived_target());
-    sessions.extra.lock().unwrap().push(fake_session(
-        "ses_dream",
-        "dreamer",
-        "succeeded",
-        9_000,
-        false,
-    ));
-    let u = dreamer_uc(state, sessions.clone(), 7);
-    assert_eq!(
-        u.tick().await.unwrap(),
-        0,
-        "исчерпанный дневной кап держит и повторный прогон"
-    );
-    assert!(sessions.prompts.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn dreamer_busy_dreamer_blocks_repeat_wakeup() {
-    // Живой дример (ход в полёте) блокирует и wakeup-путь — ≤1 живого.
+async fn dreamer_busy_dreamer_does_not_block_wakeup() {
+    // NFT-2: сессия аудита/живой дример не занимает слот — wakeup идёт,
+    // хотя в списке есть busy-дример. Событие alive_skip ушло из кода.
+    use crate::pipeline::degraded_list_support::has_exact_field;
+
     let state = Arc::new(MemState(Mutex::default()));
     state.mark_dreamer("ses_target", DreamerMark::UpTo(DREAM_NOW - 40 * 60_000));
     state.link_dreamer_session("ses_target", "ses_dream");
@@ -212,12 +238,36 @@ async fn dreamer_busy_dreamer_blocks_repeat_wakeup() {
         true,
     ));
     let u = dreamer_uc(state, sessions.clone(), 7);
-    assert_eq!(
-        u.tick().await.unwrap(),
-        0,
-        "живой дример — спавна и wakeup нет"
+    let (guard, records) = trap_events();
+    let spawned = u.tick().await.unwrap();
+    drop(guard);
+    assert_eq!(spawned, 1, "живой дример не блокирует пост-обработку");
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1);
+    assert!(prompts[0].starts_with("ses_dream|"), "{prompts:?}");
+    drop(prompts);
+    let records = records.lock().unwrap();
+    assert!(
+        !has_exact_field(&records, "event", "dreamer.alive_skip"),
+        "alive-гард снят: {records:?}"
     );
+}
+
+#[tokio::test]
+async fn dreamer_busy_target_is_not_spawned_twice() {
+    // #1231 не возвращается: снятие alive-гарда не снимает пер-сессионный
+    // busy-предикат — сессия с ходом в полёте не становится кандидатом.
+    let sessions = Arc::new(FakeSessions {
+        extra: Mutex::new(vec![crate::ports::SessionInfo {
+            busy: true,
+            ..revived_target()
+        }]),
+        ..FakeSessions::new()
+    });
+    let u = dreamer_uc(Arc::new(MemState(Mutex::default())), sessions.clone(), 7);
+    assert_eq!(u.tick().await.unwrap(), 0, "busy-сессия не кандидат");
     assert!(sessions.prompts.lock().unwrap().is_empty());
+    assert!(sessions.spawned.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
