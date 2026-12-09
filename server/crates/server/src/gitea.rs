@@ -51,6 +51,9 @@ pub(crate) fn classify_pr(body: &Value) -> PrState {
     PrState::Open {
         mergeable,
         ci_green: true,
+        // ADR-112: базу и required-чеки держит сам форж; проба свежести
+        // GitHub-merge-рефа к Gitea неприменима — конвенция true
+        base_fresh: true,
     }
 }
 

@@ -54,6 +54,7 @@ async fn branchless_real_pull_url_also_waits_for_owner() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
     );
     u.run(&plan(Mode::Live, 7)).await.unwrap();

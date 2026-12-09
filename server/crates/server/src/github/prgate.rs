@@ -50,6 +50,27 @@ fn classify_check_runs(runs: &[Value]) -> Option<bool> {
     Some(!any_red)
 }
 
+/// Свежесть базы (#2189): зелёный чек — снимок merge-рефа на момент рана.
+/// Снимок базы — первый родитель test-мержа `merge_commit_sha` (при null —
+/// `base.sha` из ответа pulls/{n}); свежий он ровно тогда, когда совпадает с
+/// текущим концом базовой ветки. Недочитанный снимок/конец — false: не
+/// доказанное сочетание «голова + текущий master» не мержим. Чистая функция
+/// без HTTP (ADR-110): вендорная проба остаётся в адаптере.
+fn classify_base_fresh(pr: &Value, merge_parent: Option<&str>, current_tip: Option<&str>) -> bool {
+    let Some(tip) = current_tip else {
+        return false;
+    };
+    if pr["merge_commit_sha"].as_str().is_some() {
+        // test-мерж собран: его первый родитель — база на момент сборки
+        // merge-рефа; падение чтения родителя здесь уже false
+        return merge_parent == Some(tip);
+    }
+    match pr["base"]["sha"].as_str() {
+        Some(base) => base == tip,
+        None => false,
+    }
+}
+
 impl GhPrGateway {
     pub fn new(token: String) -> Self {
         Self {
@@ -104,6 +125,43 @@ impl GhPrGateway {
         Ok(classify_check_runs(&runs))
     }
 
+    /// Свежесть базы по снимку рана против текущего конца ветки (#2189):
+    /// первый родитель `merge_commit_sha` (при null — `base.sha`), конец —
+    /// `git/ref/heads/{base}`. Два дополнительных GET только когда мерж уже
+    /// напрашивается (mergeable и CI зелёные). Ошибки транспорта — Err, как
+    /// у остальных проб; недочитанный JSON/404 — false (fail-closed).
+    async fn base_fresh(&self, owner: &str, repo: &str, pr: &Value) -> UsecaseResult<bool> {
+        let Some(base_ref) = pr["base"]["ref"].as_str() else {
+            return Ok(false);
+        };
+        let (ref_status, ref_body) = self
+            .get(&format!("/repos/{owner}/{repo}/git/ref/heads/{base_ref}"))
+            .await?;
+        let current_tip = if ref_status.is_success() {
+            ref_body["object"]["sha"].as_str()
+        } else {
+            None
+        };
+        let merge_parent = match pr["merge_commit_sha"].as_str() {
+            Some(sha) => {
+                let (status, commit) = self
+                    .get(&format!("/repos/{owner}/{repo}/commits/{sha}"))
+                    .await?;
+                if status.is_success() {
+                    commit["parents"][0]["sha"].as_str().map(str::to_string)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        Ok(classify_base_fresh(
+            pr,
+            merge_parent.as_deref(),
+            current_tip,
+        ))
+    }
+
     async fn probe_pull(
         &self,
         owner: &str,
@@ -136,9 +194,17 @@ impl GhPrGateway {
         let Some(ci_green) = self.ci_verdict(owner, repo, &sha).await? else {
             return Ok(Some(PrState::Pending));
         };
+        // Свежесть базы проверяем только при «мерж напрашивается»: конфликт
+        // и красный CI и так закрывают вердикт, лишние GET не нужны.
+        let base_fresh = if mergeable && ci_green {
+            self.base_fresh(owner, repo, &pr).await?
+        } else {
+            true
+        };
         Ok(Some(PrState::Open {
             mergeable,
             ci_green,
+            base_fresh,
         }))
     }
 
@@ -323,6 +389,46 @@ mod tests {
         assert_eq!(classify_check_runs(&runs), None);
         let queued = vec![json!({ "status": "queued", "conclusion": null })];
         assert_eq!(classify_check_runs(&queued), None);
+    }
+
+    #[test]
+    fn base_fresh_when_test_merge_parent_is_current_tip() {
+        // merge_commit_sha — test-мерж: его первый родитель — база на момент
+        // сборки merge-рефа; совпадает с концом ветки — сочетание проверено
+        let pr = json!({ "merge_commit_sha": "test-merge", "base": { "sha": "old-base" } });
+        assert!(classify_base_fresh(&pr, Some("base-now"), Some("base-now")));
+    }
+
+    #[test]
+    fn base_stale_when_test_merge_parent_lags_current_tip() {
+        // #2189: инцидент origa#1067 — master ушёл после рана, текстового
+        // конфликта нет; первый родитель позади конца ветки — не мержим
+        let pr = json!({ "merge_commit_sha": "test-merge", "base": { "sha": "old-base" } });
+        assert!(!classify_base_fresh(
+            &pr,
+            Some("base-at-run"),
+            Some("base-now")
+        ));
+    }
+
+    #[test]
+    fn base_fresh_falls_back_to_base_sha_without_test_merge() {
+        // merge_commit_sha ещё null — свежесть берём из base.sha ответа pulls
+        let pr = json!({ "merge_commit_sha": null, "base": { "sha": "base-now" } });
+        assert!(classify_base_fresh(&pr, None, Some("base-now")));
+        let stale = json!({ "merge_commit_sha": null, "base": { "sha": "base-at-open" } });
+        assert!(!classify_base_fresh(&stale, None, Some("base-now")));
+    }
+
+    #[test]
+    fn base_fresh_fail_closed_on_missing_data() {
+        // Недочитанный родитель/конец ветки — свежесть не доказана; при
+        // наличии test-мержа не подменяем его устаревшим base.sha
+        let pr = json!({ "merge_commit_sha": "test-merge", "base": { "sha": "base-now" } });
+        assert!(!classify_base_fresh(&pr, None, Some("base-now")));
+        assert!(!classify_base_fresh(&pr, Some("base-now"), None));
+        let empty = json!({});
+        assert!(!classify_base_fresh(&empty, None, Some("base-now")));
     }
 
     #[test]

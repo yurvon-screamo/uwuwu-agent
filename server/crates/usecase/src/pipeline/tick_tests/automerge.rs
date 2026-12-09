@@ -103,6 +103,7 @@ async fn automerge_green_open_without_url_bounces_defensively() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
     );
 
@@ -144,6 +145,7 @@ async fn automerge_merge_failure_bounces_with_counter() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
     );
     prs.merge_fails.store(true, Ordering::Relaxed);
@@ -169,6 +171,7 @@ async fn automerge_red_ci_bounces_to_in_progress() {
         PrState::Open {
             mergeable: true,
             ci_green: false,
+            base_fresh: true,
         },
     );
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -199,6 +202,7 @@ async fn automerge_green_merges_row_stays_review() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
     );
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/5".into());
@@ -219,6 +223,44 @@ async fn automerge_green_merges_row_stays_review() {
 }
 
 #[tokio::test]
+async fn automerge_stale_base_bounces_without_merge() {
+    // #2189: зелёный CI считался на merge-рефе с базой на момент рана, а
+    // master с тех пор ушёл. Текстового конфликта нет, но checked-сочетания
+    // «голова + текущий master» не существует — мерж по устаревшему снимку
+    // недопустим, строка уходит в работу обновлять ветку
+    let mut t = task(12, Status::UserReview);
+    carrier(&mut t, 12, true);
+    let (u, board, _, prs) = usecase(
+        vec![t],
+        PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            base_fresh: false,
+        },
+    );
+    *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/12".into());
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.automerge_accepted, 0, "мерж по устаревшему merge-рефу");
+    assert_eq!(prs.merges.lock().unwrap().len(), 0, "merge-API не зовётся");
+    assert_eq!(
+        out.automerge_bounced, 1,
+        "старая база — bounce как конфликт"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter().any(|l| l.contains("status#12=InProgress")),
+        "строка уходит обновлять ветку: {log:?}"
+    );
+    assert!(
+        log.iter().any(|l| {
+            l.contains("comment#12=")
+                && l.contains("master ушёл после рана — обнови ветку, верни в Review")
+        }),
+        "коммент называет причину и лечение: {log:?}"
+    );
+}
+
+#[tokio::test]
 async fn automerge_fills_empty_pr_cell_from_probe_before_merge() {
     // #1519 (дефект 2, скорректированная премиса): пустая canonical
     // PR-ячейка + PR найден веточной пробой — демон дозаполняет ячейку
@@ -232,6 +274,7 @@ async fn automerge_fills_empty_pr_cell_from_probe_before_merge() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
     );
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/77".into());
@@ -266,6 +309,7 @@ async fn automerge_repairs_stale_pr_cell_from_probe() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
     );
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/99".into());
@@ -298,6 +342,7 @@ async fn automerge_cell_fill_failure_bounces_without_merge() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
     );
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/79".into());
@@ -327,6 +372,7 @@ async fn automerge_conflict_bounces_to_in_progress() {
         PrState::Open {
             mergeable: false,
             ci_green: true,
+            base_fresh: true,
         },
     );
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();

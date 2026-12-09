@@ -1080,6 +1080,30 @@ impl TickUseCase {
             PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                base_fresh: false,
+            } => {
+                // #2189: зелёный чек — снимок merge-рефа на момент рана.
+                // master ушёл после него: текстового конфликта может не быть,
+                // но проверенного сочетания «голова + текущий master» нет —
+                // мерж не выполняется, строка уходит обновлять ветку
+                tracing::info!(
+                    event = "automerge.stale_base",
+                    number = task.number(),
+                    "Automerge: master ушёл после рана — база не свежая, мерж пропущен"
+                );
+                self.bounce(
+                    board,
+                    task,
+                    "master ушёл после рана — обнови ветку, верни в Review",
+                    out,
+                )
+                .await?;
+                Ok(false)
+            }
+            PrState::Open {
+                mergeable: true,
+                ci_green: true,
+                base_fresh: true,
             } => {
                 // Дозаполнение canonical PR-ячейки (#1519): вердикт о
                 // конкретном PR есть, ячейка пуста или несёт протухший URL —
