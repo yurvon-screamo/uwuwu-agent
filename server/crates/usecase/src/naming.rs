@@ -203,11 +203,37 @@ pub fn parse_depth_strict(raw: &str) -> Result<Depth, String> {
     }
 }
 
-/// Мягкое чтение носителя: пустое/неизвестное → Full. Не испускает
-/// событий — сайты с номером задачи вызывают strict сами и логируют
-/// только непустой мусор (#2163, семейство complexity).
+/// Мягкое чтение носителя: пустое/неизвестное → Full. Событий не
+/// испускает — warn живёт в `depth_from_carrier` (там известен номер
+/// строки), семейство `complexity.unknown_value` (#2163).
 pub fn parse_depth(raw: &str) -> Depth {
     parse_depth_strict(raw).unwrap_or(Depth::Full)
+}
+
+/// Глубина с носителя — единственная копия правила чтения (#2163):
+/// `Depth` есть → мягкий разбор; нет → фоллбек по легаси-флагу `FactTrack`
+/// (`on` = Fast). Тик, `task_edit` и REST-обогащение зовут её, чтобы не
+/// разойтись зрением (класс #1933). Неизвестное непустое значение —
+/// warn с номером строки, применён Полный.
+pub fn depth_from_carrier(
+    depth: Option<&str>,
+    fact_track_legacy: Option<&str>,
+    number: u64,
+) -> Depth {
+    match depth {
+        Some(raw) => {
+            if !raw.trim().is_empty() && parse_depth_strict(raw).is_err() {
+                tracing::warn!(
+                    event = "depth.unknown_value",
+                    number,
+                    raw_value = %raw,
+                    "Глубина: неизвестное значение, применён Полный"
+                );
+            }
+            parse_depth(raw)
+        }
+        None => Depth::from_fact_track(fact_track_legacy.is_some_and(|v| v == "on")),
+    }
 }
 
 /// Имя нативного поля issue со сложностью задачи (#1689). Опции
@@ -317,6 +343,31 @@ mod tests {
         assert_eq!(parse_priority("LOW"), Priority::Low);
         assert_eq!(parse_priority(""), Priority::Empty);
         assert_eq!(parse_priority("что-то-иное"), Priority::Empty);
+    }
+
+    /// #2163: строгий разбор глубины — канон и русские формы, регистр и
+    /// пробелы не влияют; пустое и мусор — ошибка (граница MCP).
+    #[test]
+    fn depth_parsing_strict_and_soft() {
+        assert_eq!(parse_depth_strict("full"), Ok(Depth::Full));
+        assert_eq!(parse_depth_strict(" Lite "), Ok(Depth::Lite));
+        assert_eq!(parse_depth_strict("FAST"), Ok(Depth::Fast));
+        assert_eq!(parse_depth_strict("полный"), Ok(Depth::Full));
+        assert_eq!(parse_depth_strict("Упрощённый"), Ok(Depth::Lite));
+        assert_eq!(parse_depth_strict("упрощенный"), Ok(Depth::Lite));
+        assert_eq!(parse_depth_strict("быстрый"), Ok(Depth::Fast));
+        assert!(parse_depth_strict("").is_err(), "пустое — ошибка");
+        assert!(parse_depth_strict("средний").is_err(), "чужое слово");
+        assert_eq!(parse_depth(""), Depth::Full, "мягкое чтение — Полный");
+        assert_eq!(parse_depth("мусор"), Depth::Full);
+        assert_eq!(depth_name(Depth::Fast), "fast");
+        assert_eq!(depth_name(Depth::Lite), "lite");
+        assert_eq!(depth_name(Depth::Full), "full");
+        // правило чтения одно: Depth сильнее легаси-флага, флаг — фоллбек
+        assert_eq!(depth_from_carrier(Some("lite"), Some("on"), 7), Depth::Lite);
+        assert_eq!(depth_from_carrier(None, Some("on"), 7), Depth::Fast);
+        assert_eq!(depth_from_carrier(None, Some("off"), 7), Depth::Full);
+        assert_eq!(depth_from_carrier(None, None, 7), Depth::Full);
     }
 
     #[test]

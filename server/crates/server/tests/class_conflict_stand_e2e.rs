@@ -65,8 +65,8 @@ async fn class_pair_is_explained_once_and_parked() {
         "ровно одно объяснение в ленте: {card}"
     );
     assert!(
-        card.contains("FactTrack") && card.contains("In Progress"),
-        "объяснение называет флаги и рецепт: {card}"
+        card.contains("`Depth=full`") && card.contains("`Direct`") && card.contains("In Progress"),
+        "объяснение называет поле глубины, direct и рецепт: {card}"
     );
     let log = std::fs::read_to_string(&server_log).unwrap_or_default();
     assert!(

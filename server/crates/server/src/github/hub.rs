@@ -942,7 +942,7 @@ fn parse_page(items: &[Value], meta: &mut BoardMeta) -> Vec<Task> {
             task.set_complexity(uwuwu_usecase::parse_complexity(&v.complexity));
             task.set_automerge(v.automerge);
             task.set_direct(v.direct);
-            task.set_depth(v.depth_value());
+            task.set_depth(v.depth_value(number));
             // тип — нативный issue Type на issue-узле (не ячейка доски;
             // #1271): null/Task/неизвестное имя → None; слитый legacy
             // читается алиасом (#2163) — только на чтении носителя
@@ -1000,14 +1000,14 @@ struct ItemValues {
 }
 
 impl ItemValues {
-    /// Глубина строки из снапшота: Depth, иначе фоллбек по FactTrack.
-    fn depth_value(&self) -> uwuwu_domain::Depth {
-        match &self.depth {
-            Some(raw) => uwuwu_usecase::parse_depth(raw),
-            None => uwuwu_domain::Depth::from_fact_track(
-                self.fact_track_legacy.as_deref() == Some("on"),
-            ),
-        }
+    /// Глубина строки из снапшота: правило чтения одно на все сайты
+    /// (`naming::depth_from_carrier`, #2163).
+    fn depth_value(&self, number: u64) -> uwuwu_domain::Depth {
+        uwuwu_usecase::depth_from_carrier(
+            self.depth.as_deref(),
+            self.fact_track_legacy.as_deref(),
+            number,
+        )
     }
 }
 
@@ -1056,7 +1056,7 @@ fn trunc(s: &str) -> String {
 /// Маппинг сырых имён полей → типизированный TaskFields (домен не знает имён;
 /// невалидные значения полей (не-ses_ id, не-http URL) → None: мусор в ячейке
 /// не становится заявкой — валидация в value-объектах домена).
-fn map_task_fields(raw: &Fields) -> uwuwu_domain::TaskFields {
+fn map_task_fields(raw: &Fields, number: u64) -> uwuwu_domain::TaskFields {
     use uwuwu_domain::{Slot, TaskFields, Vcs};
     let s = |v: Option<&String>| v.and_then(|s| uwuwu_domain::SessionRef::parse(s));
     // Слоты выводятся из единого разворота github/fields.rs: три
@@ -1130,18 +1130,14 @@ fn map_task_fields(raw: &Fields) -> uwuwu_domain::TaskFields {
     let mut fields = TaskFields::new(assignments, vcs, priority, direct);
     fields.set_complexity(complexity);
     // Глубина (#2163, ранее fact_track #1933): тот же канонический
-    // источник, что у direct. Depth есть → parse; нет → фоллбек по
-    // легаси-флагу FactTrack (on = Fast). Поле Depth код пишет с #2163,
-    // старое поле не пишет — фоллбек уходит вместе с его сносом.
-    let depth = match raw.get(uwuwu_usecase::F_DEPTH) {
-        Some(value) => uwuwu_usecase::parse_depth(value),
-        None => uwuwu_domain::Depth::from_fact_track(
-            raw.get(uwuwu_usecase::F_FACT_TRACK)
-                .map(|v| v == "on")
-                .unwrap_or(false),
-        ),
-    };
-    fields.set_depth(depth);
+    // источник, что у direct. Правило чтения — одно на все сайты
+    // (`naming::depth_from_carrier`): Depth сильнее легаси-флага, warn на
+    // неизвестное значение с номером строки.
+    fields.set_depth(uwuwu_usecase::depth_from_carrier(
+        raw.get(uwuwu_usecase::F_DEPTH).map(String::as_str),
+        raw.get(uwuwu_usecase::F_FACT_TRACK).map(String::as_str),
+        number,
+    ));
     fields
 }
 
@@ -1385,7 +1381,7 @@ impl TaskBoardRepo for GitHubHub {
         let raw = parse_field_values(&issue);
         warn_complexity_if_unknown(raw.get(crate::github::fields::F_COMPLEXITY), number);
         let mut task = Task::new(number, title, status);
-        task.apply_fields(map_task_fields(&raw));
+        task.apply_fields(map_task_fields(&raw, 2));
         // automerge с носителя (fm-вью честен, баг-репорт тестировщика #1232:
         // read_issue не мапил значение — task_get врал automerge: false);
         // тик-путь (snapshot item_values) уже читал, это REST-путь MCP
@@ -1495,7 +1491,7 @@ impl TaskBoardRepo for GitHubHub {
             .await?;
         let raw = parse_field_values(&issue);
         warn_complexity_if_unknown(raw.get(crate::github::fields::F_COMPLEXITY), number);
-        Ok(map_task_fields(&raw))
+        Ok(map_task_fields(&raw, number))
     }
 
     async fn rename_issue(&self, number: u64, title: &str) -> UsecaseResult<()> {
@@ -3525,11 +3521,11 @@ mod tests {
         let mut on = Fields::new();
         on.insert(uwuwu_usecase::F_DIRECT.to_string(), "on".into());
         assert!(
-            map_task_fields(&on).direct(),
+            map_task_fields(&on, 1).direct(),
             "REST Direct=on → TaskFields.direct"
         );
         assert!(
-            !map_task_fields(&Fields::new()).direct(),
+            !map_task_fields(&Fields::new(), 1).direct(),
             "нет поля — не direct (дефолт false)"
         );
     }
@@ -3543,14 +3539,14 @@ mod tests {
         let mut depth = Fields::new();
         depth.insert(uwuwu_usecase::F_DEPTH.to_string(), "lite".into());
         assert_eq!(
-            map_task_fields(&depth).depth(),
+            map_task_fields(&depth, 1).depth(),
             uwuwu_domain::Depth::Lite,
             "REST Depth=lite → TaskFields.depth"
         );
         let mut legacy = Fields::new();
         legacy.insert(uwuwu_usecase::F_FACT_TRACK.to_string(), "on".into());
         assert_eq!(
-            map_task_fields(&legacy).depth(),
+            map_task_fields(&legacy, 1).depth(),
             uwuwu_domain::Depth::Fast,
             "легаси FactTrack=on → фоллбек Fast"
         );
@@ -3558,12 +3554,12 @@ mod tests {
         both.insert(uwuwu_usecase::F_DEPTH.to_string(), "full".into());
         both.insert(uwuwu_usecase::F_FACT_TRACK.to_string(), "on".into());
         assert_eq!(
-            map_task_fields(&both).depth(),
+            map_task_fields(&both, 1).depth(),
             uwuwu_domain::Depth::Full,
             "явное Depth сильнее легаси-флага"
         );
         assert_eq!(
-            map_task_fields(&Fields::new()).depth(),
+            map_task_fields(&Fields::new(), 1).depth(),
             uwuwu_domain::Depth::Full,
             "нет полей — Полный (дефолт)"
         );
@@ -3589,19 +3585,19 @@ mod tests {
             })
         };
         assert_eq!(
-            item_values(&item("fast")).depth_value(),
+            item_values(&item("fast")).depth_value(1),
             uwuwu_domain::Depth::Fast
         );
         assert_eq!(
-            item_values(&item("lite")).depth_value(),
+            item_values(&item("lite")).depth_value(1),
             uwuwu_domain::Depth::Lite
         );
         assert_eq!(
-            item_values(&item("full")).depth_value(),
+            item_values(&item("full")).depth_value(1),
             uwuwu_domain::Depth::Full
         );
         assert_eq!(
-            item_values(&item("мусор")).depth_value(),
+            item_values(&item("мусор")).depth_value(1),
             uwuwu_domain::Depth::Full,
             "чужая опция глубину не поднимает (парсинг строгий, дефолт Полный)"
         );
@@ -3611,7 +3607,7 @@ mod tests {
                 { "name": "In Progress", "field": { "name": "Status" } },
             ]}
         });
-        assert_eq!(item_values(&bare).depth_value(), uwuwu_domain::Depth::Full);
+        assert_eq!(item_values(&bare).depth_value(1), uwuwu_domain::Depth::Full);
     }
 
     /// Легаси-поле FactTrack читается фоллбеком, когда ячейки Depth нет:
@@ -3627,15 +3623,15 @@ mod tests {
             })
         };
         assert_eq!(
-            item_values(&item("on")).depth_value(),
+            item_values(&item("on")).depth_value(1),
             uwuwu_domain::Depth::Fast
         );
         assert_eq!(
-            item_values(&item("off")).depth_value(),
+            item_values(&item("off")).depth_value(1),
             uwuwu_domain::Depth::Full
         );
         assert_eq!(
-            item_values(&item("true")).depth_value(),
+            item_values(&item("true")).depth_value(1),
             uwuwu_domain::Depth::Full,
             "чужая опция фоллбек не поднимает"
         );
@@ -3950,7 +3946,7 @@ mod slot_mapping_tests {
         // читалась без сессии → тик спамил спавн-дублей (бюджет маскировал)
         let mut raw = Fields::new();
         raw.insert("Сессия dev".into(), "ses_abc123".into());
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         let t = uwuwu_domain::Task::new(1, "t".into(), uwuwu_domain::Status::Design);
         let mut task = t;
         task.apply_fields(f);
@@ -3972,7 +3968,7 @@ mod slot_mapping_tests {
         let mut raw = Fields::new();
         raw.insert("Сессия ревью тестов".into(), "ses_testrev".into());
         let mut task = uwuwu_domain::Task::new(2, "t".into(), uwuwu_domain::Status::ReviewTesting);
-        task.apply_fields(map_task_fields(&raw));
+        task.apply_fields(map_task_fields(&raw, 2));
         assert_eq!(
             task.session_of(uwuwu_domain::Slot::TestReview),
             Some("ses_testrev")
@@ -4028,7 +4024,7 @@ mod slot_mapping_tests {
         ] {
             assert!(raw.contains_key(name), "поле {name} не записано в Arrange");
         }
-        let prod = map_task_fields(&raw);
+        let prod = map_task_fields(&raw, 1);
         let mock = hub.issue_fields(99).await.expect("поля мока");
 
         // Act + Assert: по слоту, чтобы падение называло носитель и сессию.
@@ -4058,7 +4054,7 @@ mod slot_mapping_tests {
         raw.insert("Сессия ревью тестов".into(), "ses_test".into());
         // Act
         let mut task = uwuwu_domain::Task::new(6, "t".into(), uwuwu_domain::Status::ReviewTesting);
-        task.apply_fields(map_task_fields(&raw));
+        task.apply_fields(map_task_fields(&raw, 2));
         // Assert
         assert_eq!(
             task.session_of(uwuwu_domain::Slot::PlanReview),
@@ -4085,7 +4081,7 @@ mod slot_mapping_tests {
         let mut raw = Fields::new();
         raw.insert("Сессия план-ревью".into(), "ses_plan".into());
         let mut task = uwuwu_domain::Task::new(3, "t".into(), uwuwu_domain::Status::ReviewResult);
-        task.apply_fields(map_task_fields(&raw));
+        task.apply_fields(map_task_fields(&raw, 2));
         assert_eq!(
             task.session_of(uwuwu_domain::Slot::PlanReview),
             Some("ses_plan")
@@ -4105,7 +4101,7 @@ mod slot_mapping_tests {
         let mut raw = Fields::new();
         raw.insert("Сессия ревью".into(), "ses_old".into());
         let mut task = uwuwu_domain::Task::new(4, "t".into(), uwuwu_domain::Status::ReviewResult);
-        task.apply_fields(map_task_fields(&raw));
+        task.apply_fields(map_task_fields(&raw, 2));
         assert_eq!(
             task.session_of(uwuwu_domain::Slot::PlanReview),
             Some("ses_old")
@@ -4121,7 +4117,7 @@ mod slot_mapping_tests {
         raw.insert("Сессия план-ревью".into(), "ses_plan".into());
         raw.insert("Сессия ревью".into(), "ses_old".into());
         let mut task = uwuwu_domain::Task::new(5, "t".into(), uwuwu_domain::Status::ReviewPlan);
-        task.apply_fields(map_task_fields(&raw));
+        task.apply_fields(map_task_fields(&raw, 2));
         assert_eq!(
             task.session_of(uwuwu_domain::Slot::PlanReview),
             Some("ses_plan")
@@ -4192,18 +4188,18 @@ mod slot_mapping_tests {
         let mut raw = Fields::new();
         raw.insert(uwuwu_usecase::F_COMPLEXITY.into(), "высокая".into());
         assert_eq!(
-            map_task_fields(&raw).complexity(),
+            map_task_fields(&raw, 1).complexity(),
             uwuwu_domain::Complexity::High,
             "русский алиас с носителя мапится в домен"
         );
         assert_eq!(
-            map_task_fields(&Fields::new()).complexity(),
+            map_task_fields(&Fields::new(), 1).complexity(),
             uwuwu_domain::Complexity::Regular,
             "отсутствующее поле — общая сложность"
         );
         raw.insert(uwuwu_usecase::F_COMPLEXITY.into(), "мусор".into());
         assert_eq!(
-            map_task_fields(&raw).complexity(),
+            map_task_fields(&raw, 1).complexity(),
             uwuwu_domain::Complexity::Regular,
             "мусор на носителе не роняет резолв"
         );
@@ -4212,7 +4208,7 @@ mod slot_mapping_tests {
     #[test]
     fn priority_field_absent_maps_empty() {
         // отсутствующее поле — самый частый кейс доски: не High и не паника
-        let f = map_task_fields(&Fields::new());
+        let f = map_task_fields(&Fields::new(), 1);
         assert_eq!(f.priority(), uwuwu_domain::Priority::Empty);
     }
 
@@ -4228,7 +4224,11 @@ mod slot_mapping_tests {
         ] {
             let mut raw = Fields::new();
             raw.insert(crate::github::fields::F_PRIORITY.into(), value.into());
-            assert_eq!(map_task_fields(&raw).priority(), expected, "value: {value}");
+            assert_eq!(
+                map_task_fields(&raw, 1).priority(),
+                expected,
+                "value: {value}"
+            );
         }
     }
 
@@ -4238,20 +4238,20 @@ mod slot_mapping_tests {
         // иначе гейт пика морозил ВСЕ спавны, включая high
         let mut raw = Fields::new();
         raw.insert("Приоритет".into(), "high".into());
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         assert_eq!(f.priority(), uwuwu_domain::Priority::High);
 
         let mut raw = Fields::new();
         raw.insert("Приоритет".into(), "Medium".into());
         assert_eq!(
-            map_task_fields(&raw).priority(),
+            map_task_fields(&raw, 1).priority(),
             uwuwu_domain::Priority::Medium
         );
 
         let mut raw = Fields::new();
         raw.insert("Приоритет".into(), "что-то-иное".into());
         assert_eq!(
-            map_task_fields(&raw).priority(),
+            map_task_fields(&raw, 1).priority(),
             uwuwu_domain::Priority::Empty
         );
     }
@@ -4271,7 +4271,7 @@ mod vcs_mapping_tests {
             "https://github.com/yurvon-screamo/uwuwu-hub/blob/main/docs/Projects/uwuwu/Design%20Spec.md"
                 .into(),
         );
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         assert!(
             f.pr().is_some(),
             "безветочный артефакт-URL обязан рендериться в fm"
@@ -4288,7 +4288,7 @@ mod vcs_mapping_tests {
             "PR".into(),
             "https://git.saas.example/saas-project/deploy/pulls/9".into(),
         );
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         assert!(f.pr().is_some(), "чужовендорный pull без ветки — рендер");
         assert!(f.branch().is_none());
     }
@@ -4301,7 +4301,7 @@ mod vcs_mapping_tests {
             "PR".into(),
             "https://github.com/yurvon-screamo/uwuwu-agent/pull/293".into(),
         );
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         assert!(f.pr().is_some());
         assert_eq!(f.branch().map(|b| b.as_str()), Some("work/task-1"));
     }
@@ -4316,7 +4316,7 @@ mod vcs_mapping_tests {
             "PR".into(),
             "https://github.com/yurvon-screamo/uwuwu-hub/blob/main/docs/x.md".into(),
         );
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         assert!(f.pr().is_some());
         assert_eq!(f.branch().map(|b| b.as_str()), Some("main"));
     }
@@ -4325,14 +4325,14 @@ mod vcs_mapping_tests {
     fn branch_without_pr_maps_branch() {
         let mut raw = Fields::new();
         raw.insert("Branch".into(), "work/task-2".into());
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         assert!(f.pr().is_none());
         assert_eq!(f.branch().map(|b| b.as_str()), Some("work/task-2"));
     }
 
     #[test]
     fn empty_vcs_fields_map_local() {
-        let f = map_task_fields(&Fields::new());
+        let f = map_task_fields(&Fields::new(), 1);
         assert!(f.pr().is_none());
         assert!(f.branch().is_none());
     }

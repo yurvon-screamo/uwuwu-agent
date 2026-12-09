@@ -53,7 +53,7 @@ only, so an unfixable hole in the sources is a verdict, not a speculation.
   the task carries a new or changed requirement. A record without a source of
   any class is a wave defect. The owner's ideas are elaborated to feature level.
 - Fill in every field of the task: `complexity`, `priority`, `automerge` and `depth` (the server gates the Analys exit on priority + automerge). **Pipeline depth** — the matrix below; pass `depth` from the matrix to `task_create` for every new row. The matrix is a recommendation for triage, not a ban: a deviation is legal, fix the reason in the body. Change the depth of a live row only by the owner's word (`task_edit(depth: …)`); a non-full depth is mutually exclusive with direct and draft. `fast` rows enter In Progress only from the owner's hand; do not promote them.
-- **Depth matrix → type** (recommendation):
+- **Type → depth matrix** (recommendation):
 
   | Type | Depth | Why |
   | --- | --- | --- |

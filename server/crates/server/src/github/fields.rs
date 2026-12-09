@@ -342,14 +342,6 @@ fn ensure_field_body(name: &str) -> Value {
             body["data_type"] = json!("single_select");
             body
         }
-        // fact_track-класс (#1631): legacy-поле, код его не пишет с #2163;
-        // ensure остаётся ради старых сред (поле уже есть — 422 гасится)
-        uwuwu_usecase::F_FACT_TRACK => {
-            let mut body = on_off("blue");
-            body["name"] = json!(name);
-            body["data_type"] = json!("single_select");
-            body
-        }
         // глубина пайпа (#2163): три опции, заменили булев fact_track;
         // priority в каждой — обязателен, иначе GitHub 422 (#1357)
         uwuwu_usecase::F_DEPTH => json!({
@@ -439,12 +431,7 @@ mod tests {
     /// на свежей среде (баг-репорт #1357 круг 1; семья — Automerge и Direct).
     #[test]
     fn ensure_field_body_options_carry_priority() {
-        for name in [
-            "Automerge",
-            "Autodone",
-            uwuwu_usecase::F_DIRECT,
-            uwuwu_usecase::F_FACT_TRACK,
-        ] {
+        for name in ["Automerge", "Autodone", uwuwu_usecase::F_DIRECT] {
             let body = ensure_field_body(name);
             assert_eq!(body["name"], *name, "{name}: имя поля в теле");
             assert_eq!(body["data_type"], "single_select");
@@ -459,6 +446,23 @@ mod tests {
                 );
             }
         }
+        // Глубина (#2163): три опции лестницы, priority в каждой —
+        // без него GitHub 422 (#1357)
+        let depth = ensure_field_body(uwuwu_usecase::F_DEPTH);
+        assert_eq!(depth["name"], uwuwu_usecase::F_DEPTH);
+        assert_eq!(depth["data_type"], "single_select");
+        let options = depth["options"].as_array().expect("options");
+        assert_eq!(options.len(), 3, "full/lite/fast");
+        for (i, opt) in options.iter().enumerate() {
+            assert_eq!(opt["priority"].as_u64(), Some((i + 1) as u64));
+            assert!(
+                opt["color"].as_str().is_some_and(|c| !c.is_empty()),
+                "опция {} без цвета",
+                opt["name"]
+            );
+        }
+        let names: Vec<&str> = options.iter().filter_map(|o| o["name"].as_str()).collect();
+        assert_eq!(names, ["full", "lite", "fast"]);
         // «Тип» снят с ensure (#1271): тип живёт в нативном issue Type,
         // ensure-минт пересоздал бы снесённое владельцем поле (self-heal
         // store) — arm удалён, имя уходит в текстовую ветку как прочий мусор

@@ -1578,7 +1578,7 @@ mod tests {
 
     #[test]
     fn parse_seeds_reads_class_flags_tail() {
-        // #1933: пару `Direct`+`FactTrack` инвариант записи не пропускает
+        // #1933/#2163: пару `Direct` + укороченная глубина инвариант записи не пропускает
         // (create и task_edit), стенду она нужна входом гарда — хвост
         // сида. Оба написания класса (`ft` из доки, `fact_track`) — одно.
         let rows = parse_seeds(

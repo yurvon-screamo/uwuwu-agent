@@ -186,7 +186,7 @@ fn refuse_unknown_args(name: &str, args: &Value) -> Result<(), String> {
                 .find(|(tool, key_name, _)| *tool == name && *key_name == key.as_str())
             {
                 return Err(format!(
-                    "argument «{key}» is retired for {name} (#2163): use {recipe} — the write                      is REFUSED, the carrier is untouched"
+                    "argument «{key}» is retired for {name} (#2163): use {recipe} — the write is REFUSED, the carrier is untouched"
                 ));
             }
             unknown.push(key.as_str());
@@ -309,7 +309,7 @@ pub fn tool_descriptors() -> Value {
                 "title": string("new title"),
                 "type": string(&(type_enum_list() + "; empty — leave untouched")),
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
-                "depth": string("full|lite|fast: pipeline depth on an existing row (#2163, replaces fact_track): switch full/lite/fast in one edit, no recreation, number/body/thread stay. Refused: a non-full value on a Draft row, on a row with Direct on, and inside Testing/Testing review; fast on a row in Design/Review plan (move it in one call with status: \"In Progress\"). In a combined depth+status edit both the pair and the transition are checked against the NEW values (patch value wins over the carrier)"),
+                "depth": string("full|lite|fast: pipeline depth on an existing row (#2163, replaces fact_track): switch full/lite/fast in one edit, no recreation, number/body/thread stay. Refused: a non-full value on a Draft row, on a row with Direct on, and inside Testing/Testing review; fast on a row in Design/Plan review (move it in one call with status: \"In Progress\"). In a combined depth+status edit both the pair and the transition are checked against the NEW values (patch value wins over the carrier)"),
                 "direct": json!({"type":"boolean","description":"direct on/off on an existing row: switch the direct pipe without recreating the row — number/body/thread stay. Refused on a Draft row and on a row whose depth is not full (classes are mutually exclusive). In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
                 "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body/thread first. Ignored with a note when no owner word is needed"),
                 "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; approve resets the round streak, request_changes and verdict-less transitions count into the round cap")
@@ -1059,7 +1059,7 @@ impl ToolHub {
         // Глубина пайпа (#2163): заменила булев fact_track. На create —
         // начальное состояние (None — ячейка не пишется, читается как
         // Полный), позже правится task_edit; с direct/draft не-Полная
-        // взаимоисключающа — отказ ниже, в юзкейсе.
+        // несовместима — отказ ниже, в юзкейсе.
         let depth = parse_depth_arg(args)?;
         // draft-класс (#1922): агентский черновик вне пайплайна; подъём —
         // только по слову владельца (owner_answer на task_edit). Взаимоисключён

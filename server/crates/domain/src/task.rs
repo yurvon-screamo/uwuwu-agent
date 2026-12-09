@@ -260,7 +260,6 @@ impl Depth {
             Self::Full
         }
     }
-
 }
 
 impl Complexity {

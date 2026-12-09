@@ -33,7 +33,7 @@ pub struct NewTask {
     pub direct: bool,
     /// Глубина пайпа (#2163): Full / Lite / Fast. None — аргумент не
     /// передан, ячейка Depth не пишется (пустая = Полный по правилу
-    /// чтения). На create не-Full глубина взаимоисключающа с direct и
+    /// чтения). На create не-Full глубина несовместима с direct и
     /// draft. На существующей строке глубина правится task_edit
     /// (depth в TaskPatch) — пересоздание строки не нужно.
     pub depth: Option<Depth>,
@@ -1311,6 +1311,21 @@ pub(crate) fn strip_task_get_header(md: &str) -> &str {
         "body_hash: ",
         "body_bytes: ",
     ];
+    // Легаси-рендер #1689..#2163: девять ключей с fact_track и complexity.
+    // Поколение, жившее до #2163, — карточки в контексте агентов ещё
+    // цитируются; без набора такой вход не срезается (Common код-ревью
+    // раунда 1 #2163), а embedded_card отвечает отказом на вставку.
+    const LEGACY_KEYS_DEPTH_9: [&str; 9] = [
+        "branch: ",
+        "pr: ",
+        "automerge: ",
+        "direct: ",
+        "fact_track: ",
+        "complexity: ",
+        "type: ",
+        "body_hash: ",
+        "body_bytes: ",
+    ];
     // Легаси-рендер #1604+#1631: без complexity, с body_bytes
     const LEGACY_KEYS_8: [&str; 8] = [
         "branch: ",
@@ -1350,6 +1365,7 @@ pub(crate) fn strip_task_get_header(md: &str) -> &str {
         pos,
         &[
             &KEYS[..],
+            &LEGACY_KEYS_DEPTH_9[..],
             &LEGACY_KEYS_8[..],
             &LEGACY_KEYS[..],
             &LEGACY_KEYS_6[..],
@@ -1771,17 +1787,13 @@ impl TaskWriteUseCase {
                     .get(naming::F_DIRECT)
                     .map(|v| v == "on")
                     .unwrap_or(false),
-                // Глубина: Depth есть → parse; нет → фоллбек по легаси-флагу
-                // FactTrack (on = Fast), как в загрузчике носителя.
-                match fields.get(naming::F_DEPTH) {
-                    Some(v) => naming::parse_depth(v),
-                    None => Depth::from_fact_track(
-                        fields
-                            .get(naming::F_FACT_TRACK)
-                            .map(|v| v == "on")
-                            .unwrap_or(false),
-                    ),
-                },
+                // Глубина: правило чтения одно на все сайты
+                // (`naming::depth_from_carrier`), тот же источник, что у тика.
+                naming::depth_from_carrier(
+                    fields.get(naming::F_DEPTH).map(String::as_str),
+                    fields.get(naming::F_FACT_TRACK).map(String::as_str),
+                    number,
+                ),
             ),
             // чтение полей упало — классы неизвестны: классовые рёбра
             // закрыты (консервативно), отказ громкий на следующем
@@ -1852,15 +1864,11 @@ impl TaskWriteUseCase {
             UsecaseError::Board(format!("edit #{number}: class flags unreadable — {e}"))
         })?;
         let carrier_direct = fields.get(naming::F_DIRECT).is_some_and(|v| v == "on");
-        let carrier_depth = match fields.get(naming::F_DEPTH) {
-            Some(v) => naming::parse_depth(v),
-            None => Depth::from_fact_track(
-                fields
-                    .get(naming::F_FACT_TRACK)
-                    .map(|v| v == "on")
-                    .unwrap_or(false),
-            ),
-        };
+        let carrier_depth = naming::depth_from_carrier(
+            fields.get(naming::F_DEPTH).map(String::as_str),
+            fields.get(naming::F_FACT_TRACK).map(String::as_str),
+            number,
+        );
         let direct = patch.direct.unwrap_or(carrier_direct);
         let depth = patch.depth.unwrap_or(carrier_depth);
 
@@ -1886,7 +1894,7 @@ impl TaskWriteUseCase {
                 && matches!(resulting_stage, Status::Design | Status::ReviewPlan)
             {
                 return Err(UsecaseError::Board(format!(
-                    "edit #{number}: depth \"fast\" is refused on a row in Design / Review plan — the fast route has no Design; move the row with task_edit(depth: \"fast\", status: \"In Progress\")"
+                    "edit #{number}: depth \"fast\" is refused on a row in Design / Plan review — the fast route has no Design; move the row with task_edit(depth: \"fast\", status: \"In Progress\")"
                 )));
             }
         }
@@ -3119,19 +3127,37 @@ mod tests {
         assert_eq!(strip_task_get_header(&md), "## Тело");
     }
 
-    /// Карточка актуального рендера (#1604+#1631): восемь ключей,
-    /// `body_bytes` последним. Прежние фикстуры формы B — легаси-7;
-    /// без этого пина актуальная форма держится только tools-зеркалом.
-    fn card_copy_fresh_with_title(title: &str) -> String {
+    /// Карточка актуального рендера (#2163): девять ключей, `body_bytes`
+    /// последним, `depth` на месте `fact_track`.
+    fn card_copy_current(title: &str) -> String {
         format!(
             "{title}\n\n--- fm ---\nbranch: b\npr: —\nautomerge: true\ndirect: \
              false\ndepth: full\ncomplexity: regular\ntype: bug\nbody_hash: h\nbody_bytes: 42\n\n## Постановка\nтекст"
         )
     }
 
+    /// Карточка поколения #1689..#2163 — `fact_track` + `complexity`.
+    /// Поколение живое: сессии, заспавненные до деплоя, цитируют такие
+    /// карточки, и правка тела по ним обязана срезаться молча.
+    fn card_copy_previous(title: &str) -> String {
+        format!(
+            "{title}\n\n--- fm ---\nbranch: b\npr: —\nautomerge: true\ndirect: \
+             false\nfact_track: false\ncomplexity: regular\ntype: bug\nbody_hash: h\nbody_bytes: 42\n\n## Постановка\nтекст"
+        )
+    }
+
     #[test]
     fn task_get_fresh_render_card_copy_is_stripped() {
-        let md = card_copy_fresh_with_title("#1632 t — In Progress");
+        let md = card_copy_current("#1632 t — In Progress");
+        assert_eq!(strip_task_get_header(&md), "## Постановка\nтекст");
+    }
+
+    /// Карточка предыдущего поколения (с `fact_track`) — под отдельным
+    /// пином: зеркало рендера обязано срезать каждое поколение, а не
+    /// только актуальное.
+    #[test]
+    fn task_get_previous_render_with_fact_track_is_stripped() {
+        let md = card_copy_previous("#1689 t — In Progress");
         assert_eq!(strip_task_get_header(&md), "## Постановка\nтекст");
     }
 
@@ -3591,7 +3617,7 @@ mod tests {
          pr: —\n\
          automerge: true\n\
          direct: false\n\
-         depth: fast\n\
+         fact_track: true\n\
          complexity: low\n\
          type: bug\n\
          body_hash: 0123456789abcdef\n\
@@ -3662,6 +3688,27 @@ mod tests {
             .expect("цитата в фенсе проходит");
         let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
         assert_eq!(stored, body, "тело записано байт-в-байт");
+    }
+
+    /// Актуальное поколение карточки (`depth`) срезается тем же путём,
+    /// что и предыдущее: оба поколения держит `strip_task_get_header`.
+    #[tokio::test]
+    async fn set_body_strips_current_render_card() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let input = format!(
+            "{}## Постановка\n\nСвоё тело.\n",
+            card_copy_current("#2163 t — In Progress")
+        );
+        u.set_body("uwuwu", 1, Some(&input))
+            .await
+            .expect("актуальная карточка срезается");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert!(stored.contains("## Постановка\n\nСвоё тело."), "{stored}");
+        assert!(!stored.contains("--- fm ---"), "шапка ушла: {stored}");
+        assert!(
+            !stored.contains("depth: full"),
+            "ключ глубины ушёл: {stored}"
+        );
     }
 
     /// Маркер ленты сам по себе — второй признак склейки: в середине тела

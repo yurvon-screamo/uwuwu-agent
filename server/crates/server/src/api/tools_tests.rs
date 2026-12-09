@@ -1799,6 +1799,103 @@ async fn task_edit_retired_fact_track_names_depth_recipe() {
     assert!(err.contains("depth: \"fast\""), "рецепт замены: {err}");
 }
 
+/// #2163: `fast` на строке в `Plan review` — тот же отказ, что в Design
+/// (стадия Design закрыта словом владельца, `Plan review` — её продолжение).
+#[tokio::test]
+async fn task_edit_fast_depth_refused_on_plan_review_row() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "fast на Plan review", "body": "б", "priority": "medium" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    for status in ["Review Analys", "Todo", "Design", "Plan review"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": status }),
+        )
+        .await
+        .expect("канонный ход");
+    }
+    let err = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "depth": "fast" }),
+    )
+    .await
+    .expect_err("fast на Plan review отклонён");
+    assert!(err.contains("Plan review"), "стадия названа: {err}");
+    // рецепт исполним и здесь: та же правка со статусом In Progress
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "depth": "fast", "status": "In Progress" }),
+    )
+    .await
+    .expect("depth fast + In Progress проходит");
+}
+
+/// #2163: правка глубины и статуса одной рукой — `Testing → Review` с
+/// `depth: lite` проходит: результирующая стадия вне тест-контура, пара
+/// классов не противоречит.
+#[tokio::test]
+async fn task_edit_lite_depth_with_review_status_in_one_call() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "lite + Review одной рукой", "body": "б", "priority": "medium" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    for status in ["In Progress", "Testing"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": status }),
+        )
+        .await
+        .expect("ход {status} легален");
+    }
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "depth": "lite", "status": "Review" }),
+    )
+    .await
+    .expect("результирующая стадия вне тест-контура — правка проходит");
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(card.contains("depth: lite"), "глубина записана: {card}");
+    assert!(
+        card.lines().next().is_some_and(|l| l.contains("Review")),
+        "статус Review: {card}"
+    );
+}
+
+/// #2163: выведенный `fact_track` на create тоже получает рецепт depth.
+#[tokio::test]
+async fn task_create_retired_fact_track_names_depth_recipe() {
+    let (tools, _memory) = hub();
+    let err = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "retired create", "body": "б", "fact_track": true }),
+    )
+    .await
+    .expect_err("выведенный ключ — отказ");
+    assert!(
+        err.contains("retired") && err.contains("depth: \"fast\""),
+        "{err}"
+    );
+}
+
 /// direct + не-Полная глубина взаимоисключащи (#2163): create с обоими —
 /// громкий отказ, строка не рождается.
 #[tokio::test]

@@ -726,7 +726,7 @@ async fn fact_track_testing_refusal_names_the_recipe_per_edge() {
         .await
         .expect_err("ReviewResult → Review без флага закрыт");
     assert!(
-        !err.to_string().contains("fact_track row"),
+        !err.to_string().contains("lite/fast row"),
         "обычная строка рецепта не получает: {err}"
     );
 }
