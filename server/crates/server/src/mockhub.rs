@@ -1005,6 +1005,26 @@ impl uwuwu_usecase::WikiRepo for MemoryHub {
         self.with_state(|state| Ok(state.docs.get(slug).cloned()))
     }
 
+    /// Снимок стенда для точного поиска: sha фиктивен, содержимое живое.
+    async fn read_docs(
+        &self,
+        prefix: &str,
+    ) -> UsecaseResult<(String, Vec<uwuwu_usecase::BulkDoc>)> {
+        let _ = prefix; // отбор по сегментам делает юзкейс
+        self.with_state(|state| {
+            let mut docs: Vec<_> = state
+                .docs
+                .iter()
+                .map(|(slug, content)| uwuwu_usecase::BulkDoc {
+                    slug: slug.clone(),
+                    content: content.clone(),
+                })
+                .collect();
+            docs.sort_by(|a, b| a.slug.cmp(&b.slug));
+            Ok(("0000000000000000000000000000000000000000".into(), docs))
+        })
+    }
+
     async fn read_doc_with_sha(
         &self,
         slug: &str,

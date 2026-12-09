@@ -10,13 +10,15 @@ use uwuwu_usecase::docs_delete::{
 };
 use uwuwu_usecase::{
     cron_journal, fm_guard, jst_stamp, sanitize_slug, slug_guard, BlobPlace, BlobUseCase, Clock,
-    DocsView, PersonView, PostCheck, SectionWrite, TaskView, TaskWriteUseCase, TaskWriter,
-    UsecaseError,
+    DocsGrepUseCase, DocsView, GrepRequest, PersonView, PostCheck, SectionWrite, TaskView,
+    TaskWriteUseCase, TaskWriter, UsecaseError,
 };
 
 pub struct ToolHub {
     pub tasks: Arc<TaskView>,
     pub docs: Arc<DocsView>,
+    /// Точный литеральный поиск по содержимому вики (#2053, NFT-1).
+    pub grep: Arc<DocsGrepUseCase>,
     pub person: Arc<PersonView>,
     pub writer: Arc<TaskWriteUseCase>,
     /// Батч-снос строк доски (#1158): guard-вердикты + write-ahead undo.
@@ -99,6 +101,7 @@ const READ_TOOLS: &[&str] = &[
     "task_get",
     "docs_ls",
     "docs_read",
+    "docs_grep",
     "person_show",
     "goal_list",
     "projects",
@@ -221,6 +224,24 @@ pub fn tool_descriptors() -> Value {
             "docs_read",
             "Returns a string: doc markdown by slug (without docs/ and .md)",
             object(json!({ "slug": string("slug: Projects/uwuwu/README, Experience/...") }))
+        ),
+        tool(
+            "docs_grep",
+            "Returns a string: tab-separated lines with a summary header; not an object. \
+             Exact literal substring search across all wiki docs (case-sensitive, no regex): \
+             the header carries the 40-hex commit sha, exact match count, line count, shown, \
+             truncated, docs_seen and optional ws_normalized; each following line is \
+             slug<TAB>line<TAB>column<TAB>fragment. Column is a Unicode-scalar offset, not bytes; \
+             line numbers start at 1; the fragment window is 160 scalars on each side of the \
+             needle. Counts are exact even when output is capped at top hits (default 50, max \
+             200); a prefix with no matches returns matches: 0, while an empty archive or a \
+             broken/capped read is a loud refusal with numbers, never a false empty result. \
+             One tarball of one commit is fetched per call",
+            object(json!({
+                "pattern": string("literal substring (case-sensitive; regex is not supported)"),
+                "path": string("optional slug prefix, e.g. Projects/uwuwu; empty — whole wiki"),
+                "top": json!({"type":"integer","description":"max shown occurrences; default 50, max 200"})
+            }))
         ),
         tool(
             "person_show",
@@ -647,6 +668,7 @@ impl ToolHub {
             "task_get" => self.task_get(&project, args).await,
             "docs_ls" => self.docs_ls(args).await,
             "docs_read" => self.docs_read(args).await,
+            "docs_grep" => self.docs_grep(args).await,
             "person_show" => self.person_show().await,
             "goal_list" => self.goal_list(&project).await,
             "docs_append" => self.docs_append(args).await,
@@ -760,6 +782,33 @@ impl ToolHub {
             .await
             .map_err(view_err)?;
         ok_text(md)
+    }
+
+    async fn docs_grep(&self, args: &Value) -> Result<Value, String> {
+        let pattern = arg_str(args, "pattern");
+        if pattern.is_empty() {
+            return Err("pattern is required".into());
+        }
+        if pattern.chars().count() > uwuwu_usecase::docs_grep::MAX_PATTERN_CHARS {
+            return Err("pattern exceeds 256 chars".into());
+        }
+        let top = match args.get("top") {
+            None => uwuwu_usecase::docs_grep::DEFAULT_TOP,
+            Some(v) => match v.as_i64() {
+                Some(n) if n > 0 => n as usize,
+                _ => return Err("top must be a positive integer".into()),
+            },
+        };
+        let report = self
+            .grep
+            .run(&GrepRequest {
+                pattern,
+                prefix: arg_str(args, "path"),
+                top,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        ok_text(uwuwu_usecase::docs_grep::format_report(&report))
     }
 
     async fn person_show(&self) -> Result<Value, String> {
@@ -2069,6 +2118,7 @@ mod tests {
             "blob_get",
             "docs_ls",
             "docs_read",
+            "docs_grep",
             "docs_write",
             "docs_append",
             "docs_delete",
@@ -2081,7 +2131,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 27, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 28, "контракт поверхности: {names:?}");
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -2183,7 +2233,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 27, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 28, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);

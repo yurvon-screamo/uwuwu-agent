@@ -32,6 +32,8 @@ pub(crate) fn committed_configs_root() -> std::path::PathBuf {
 fn committed_configs_http_timeouts_are_seconds_scale() {
     let keys = [
         ("github", "http_timeout_secs"),
+        ("github", "docs_grep_timeout_secs"),
+        ("github", "docs_grep_deadline_secs"),
         ("bots", "tg_http_timeout_secs"),
         ("bots", "gate_http_timeout_secs"),
         ("search", "connect_secs"),

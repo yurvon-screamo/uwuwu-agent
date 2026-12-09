@@ -254,6 +254,27 @@ pub mod github {
     pub fn max_pages() -> usize {
         usize_of("github", "max_pages")
     }
+    /// Повтор транспорта: пауза уже живёт в конфиге, аксессора не было.
+    pub fn transport_retry_pause_ms() -> u64 {
+        u64_of("github", "transport_retry_pause_ms")
+    }
+    pub fn transport_retry_attempts() -> u32 {
+        u32_of("github", "transport_retry_attempts")
+    }
+    /// Точный поиск по вике (#2053): таймаут загрузки tarball.
+    pub fn docs_grep_timeout_secs() -> u64 {
+        u64_of("github", "docs_grep_timeout_secs")
+    }
+    /// Общий дедлайн вызова (загрузка + разбор), повтор внутри него.
+    pub fn docs_grep_deadline_secs() -> u64 {
+        u64_of("github", "docs_grep_deadline_secs")
+    }
+    pub fn docs_grep_docs_cap() -> usize {
+        usize_of("github", "docs_grep_docs_cap")
+    }
+    pub fn docs_grep_text_cap_bytes() -> usize {
+        usize_of("github", "docs_grep_text_cap_bytes")
+    }
 }
 
 pub mod blob {

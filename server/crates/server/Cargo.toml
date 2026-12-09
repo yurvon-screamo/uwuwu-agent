@@ -20,6 +20,7 @@ async-trait = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
 chrono = { workspace = true }
+flate2 = { workspace = true }
 reqwest = { workspace = true }
 rusty-s3 = { workspace = true }
 serde = { workspace = true }
@@ -35,6 +36,7 @@ lancedb = "0.41.0"
 oauth-as = { version = "1.1", features = ["http", "axum", "resource-metadata"] }
 subtle = { workspace = true }
 sha2 = { workspace = true }
+tar = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]

@@ -315,6 +315,22 @@ pub trait WikiRepo: Send + Sync {
             blob_sha: String::new(),
         }))
     }
+    /// Снимок одного коммита для точного поиска (#2053, NFT-1): sha из
+    /// префикса архива и все доки `docs/**/*.md` (слаги без docs/.md).
+    /// Префикс — подсказка адаптеру; отбор по сегментам делает юзкейс,
+    /// поэтому префикс без совпадений остаётся честным нулём, а пустой
+    /// снимок — громким отказом. Дефолт громкий: адаптер без снимка не
+    /// должен выдавать «ничего не найдено».
+    async fn read_docs(
+        &self,
+        prefix: &str,
+    ) -> UsecaseResult<(String, Vec<crate::docs_grep::BulkDoc>)> {
+        let _ = prefix;
+        Err(UsecaseError::Board(
+            "wiki: read_docs is not implemented".into(),
+        ))
+    }
+
     /// Пути .md под префиксом (напр. «Projects/uwuwu»), без docs/.
     async fn list_docs(&self, prefix: &str) -> UsecaseResult<Vec<String>>;
     /// Слаги + git blob-sha всех доков (одно дерево): инкрементальный

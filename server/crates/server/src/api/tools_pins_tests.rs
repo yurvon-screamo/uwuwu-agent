@@ -2704,6 +2704,10 @@ fn return_form_every_descriptor_declares_form() {
         ("task_get", "Returns a string:"),
         ("docs_ls", "Returns a string:"),
         ("docs_read", "Returns a string:"),
+        (
+            "docs_grep",
+            "Returns a string: tab-separated lines with a summary header; not an object",
+        ),
         ("person_show", "Returns a string:"),
         ("goal_list", "Returns a string:"),
         ("projects", "Returns a string:"),
@@ -2770,6 +2774,17 @@ fn return_form_trap_hints_present() {
         ),
         ("blob_get", &["receipt with a fresh URL", "not an object"]),
         ("task_list", &["rows", "null"]),
+        (
+            "docs_grep",
+            &[
+                "not an object",
+                "40-hex commit sha",
+                "Unicode-scalar offset",
+                "tab-separated",
+                "truncated",
+                "docs_seen",
+            ],
+        ),
     ];
     let catalog = super::tools::tool_descriptors();
     let tools = catalog.as_array().expect("каталог — массив");
@@ -2786,4 +2801,75 @@ fn return_form_trap_hints_present() {
             );
         }
     }
+}
+
+/// Живой диспетчер на мок-хабе: сводка первой строкой и ровно три
+/// табуляции в строке хита (форма возврата #2010, NFT-1).
+#[tokio::test]
+async fn docs_grep_dispatcher_returns_header_and_parseable_hits() {
+    let tools = hub();
+    call(
+        &tools,
+        "docs_write",
+        json!({
+            "slug": "Projects/uwuwu/Grep fixture 2053",
+            "content": "# T\n\nMARKER2053 строка\n"
+        }),
+    )
+    .await
+    .expect("seed doc");
+    let out = call(
+        &tools,
+        "docs_grep",
+        json!({ "pattern": "MARKER2053", "path": "Projects/uwuwu" }),
+    )
+    .await
+    .expect("grep");
+    let mut lines = out.lines();
+    let head = lines.next().expect("summary header");
+    assert!(
+        head.starts_with("sha: 0000000000000000000000000000000000000000"),
+        "sha в заголовке: {head}"
+    );
+    assert!(head.contains("matches: 1") && head.contains("lines: 1"));
+    assert!(head.contains("docs_seen: 1") && head.contains("truncated: no"));
+    let hit = lines.next().expect("hit line");
+    assert_eq!(hit.split('\t').count(), 4, "три табуляции: {hit}");
+    assert!(hit.starts_with("Projects/uwuwu/Grep fixture 2053\t"));
+    assert!(hit.contains("MARKER2053"));
+}
+
+#[tokio::test]
+async fn docs_grep_refuses_empty_pattern_and_nonpositive_top() {
+    let tools = hub();
+    let empty = call(&tools, "docs_grep", json!({}))
+        .await
+        .expect_err("отказ до чтения");
+    assert_eq!(empty, "pattern is required");
+    let top = call(&tools, "docs_grep", json!({ "pattern": "x", "top": 0 }))
+        .await
+        .expect_err("отказ до чтения");
+    assert_eq!(top, "top must be a positive integer");
+}
+
+#[tokio::test]
+async fn docs_grep_prefix_miss_is_zero_not_a_refusal() {
+    let tools = hub();
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": "Projects/uwuwu/Grep fixture 2053", "content": "MARKER2053\n" }),
+    )
+    .await
+    .expect("seed doc");
+    let out = call(
+        &tools,
+        "docs_grep",
+        json!({ "pattern": "MARKER2053", "path": "Projects/nonexistent" }),
+    )
+    .await
+    .expect("честный ноль");
+    assert!(out.starts_with("sha: "), "сводка: {out}");
+    assert!(out.contains("matches: 0") && out.contains("docs_seen: 0"));
+    assert_eq!(out.lines().count(), 1, "хитов нет");
 }

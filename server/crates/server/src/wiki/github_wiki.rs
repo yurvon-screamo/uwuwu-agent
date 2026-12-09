@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use uwuwu_usecase::{DocDeleteCommit, DocSnapshot, WikiRepo};
+use uwuwu_usecase::{BulkDoc, DocDeleteCommit, DocSnapshot, WikiRepo};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
 pub struct GitHubWiki {
@@ -14,6 +14,9 @@ pub struct GitHubWiki {
     branch: String,
     token: String,
     http: reqwest::Client,
+    /// Отдельный клиент для tarball (#2053): короткий таймаут на запрос,
+    /// обычный `http` не тронут, чтобы не сломать Contents API.
+    grep_http: reqwest::Client,
     tree_cache: Mutex<Option<(Instant, Vec<String>)>>,
     #[allow(clippy::type_complexity)]
     shas_cache: Mutex<Option<(Instant, Vec<(String, String)>)>>,
@@ -37,6 +40,13 @@ impl GitHubWiki {
                 .user_agent(concat!("uwuwu-server/", env!("CARGO_PKG_VERSION")))
                 .build()
                 .expect("reqwest client"),
+            grep_http: reqwest::Client::builder()
+                .user_agent(concat!("uwuwu-server/", env!("CARGO_PKG_VERSION")))
+                .timeout(Duration::from_secs(
+                    uwuwu_usecase::runtime_cfg::github::docs_grep_timeout_secs(),
+                ))
+                .build()
+                .expect("reqwest tarball client"),
             tree_cache: Mutex::new(None),
             shas_cache: Mutex::new(None),
             ttl: Duration::from_secs(uwuwu_usecase::runtime_cfg::github::wiki_cache_ttl_secs()),
@@ -203,6 +213,15 @@ impl GitHubWiki {
 impl WikiRepo for GitHubWiki {
     async fn read_doc(&self, slug: &str) -> UsecaseResult<Option<String>> {
         Ok(self.fetch_doc(slug).await?.map(|doc| doc.content))
+    }
+
+    /// Один GET tarball одного коммита (#2053). Префикс — подсказка
+    /// адаптеру; отбор по сегментам делает юзкейс, чтобы префикс без
+    /// совпадений оставался честным нулём, а пустой архив — отказом.
+    async fn read_docs(&self, prefix: &str) -> UsecaseResult<(String, Vec<BulkDoc>)> {
+        tracing::debug!(event = "wiki.bulk.read", prefix, "tarball snapshot");
+        super::tarball_grep::fetch_snapshot(&self.grep_http, &self.token, &self.repo, &self.branch)
+            .await
     }
 
     async fn read_doc_with_sha(&self, slug: &str) -> UsecaseResult<Option<DocSnapshot>> {
@@ -403,6 +422,44 @@ mod tests {
         assert!(
             out.iter().any(|l| l == "Projects/uwuwu/README"),
             "неколлизионный файл — голый слаг без пометки"
+        );
+    }
+
+    /// Живая проба снимка (#2053): один tarball, sha из префикса, все
+    /// слаги — под запрошенным префиксом. Команда:
+    /// `cargo test -p uwuwu-server docs_grep_live_tarball_snapshot -- --ignored`.
+    #[tokio::test]
+    #[ignore] // GH_TOKEN + сеть; read-only
+    async fn docs_grep_live_tarball_snapshot() {
+        let token = std::env::var("GH_TOKEN").expect("GH_TOKEN");
+        let wiki = GitHubWiki::with_writer(
+            "yurvon-screamo/uwuwu-hub".into(),
+            "main".into(),
+            token,
+            None,
+        );
+        let (sha, docs) = wiki
+            .read_docs("Projects/uwuwu")
+            .await
+            .expect("живой снимок tarball");
+        assert_eq!(sha.len(), 40, "sha из префикса архива: {sha}");
+        assert!(sha.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(!docs.is_empty(), "живой архив несёт доки");
+        // Адаптер отдаёт полный снимок: отбор по сегментам — задача
+        // юзкейса, иначе префикс без совпадений не отличим от пустого архива.
+        assert!(
+            docs.iter()
+                .any(|d| d.slug == "Projects/uwuwu" || d.slug.starts_with("Projects/uwuwu/")),
+            "снимок несёт доки запрошенного префикса"
+        );
+        assert!(
+            docs.iter()
+                .all(|d| !d.slug.starts_with("docs/") && !d.slug.ends_with(".md")),
+            "слаги нормализованы"
+        );
+        assert!(
+            docs.iter().any(|d| d.content.contains("env:false")),
+            "контрольная строка гейта #2023 жива"
         );
     }
 }

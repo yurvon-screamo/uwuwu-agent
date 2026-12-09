@@ -9,6 +9,7 @@ pub mod bots;
 pub mod cron_journal;
 mod crons;
 pub mod docs_delete;
+pub mod docs_grep;
 mod error;
 pub mod fm_guard;
 mod fm_lite;
@@ -48,6 +49,10 @@ pub use crons::{
 };
 pub use docs_delete::{
     DeleteGuard, DeleteReceipt, DeleteRefusal, DeleteRequest, DocsDeleteUseCase,
+};
+pub use docs_grep::{
+    format_report, prefix_matches, BulkDoc, DocsGrepUseCase, GrepError, GrepHit, GrepReport,
+    GrepRequest, DEFAULT_TOP, MAX_PATTERN_CHARS, MAX_TOP,
 };
 pub use error::{UsecaseError, UsecaseResult, ViewError};
 pub use goals::{gist_of, Goal, GoalsRepo, GoalsView};
