@@ -293,14 +293,15 @@ impl CronUseCase {
     }
 
     /// Контрольное чтение после отказа `create_session` (#1980, NFT-2):
-    /// ищем сессию по стабильному префиксу заголовка — штамп файра в конце
-    /// меняется от тика к тику, а префикс мастера нет. Сравнение идёт по
-    /// той же обрезке в 64 символа, что и `create_session_body`.
+    /// сначала точное совпадение с усечённым полным заголовком файра —
+    /// штамп отделяет текущий файр от прошлого. Префикс мастера — фолбэк
+    /// для заголовков длиннее 64 символов, где штамп обрезан созданием.
     /// None — чтение отказало; Some(None) — сессии нет; Some(Some(id)) — найдена.
     async fn created_session(
         &self,
         project: &str,
         slug: &str,
+        full_title: &str,
         master_title: &str,
     ) -> Option<Option<String>> {
         let list = match self.sessions.project(project).list_sessions().await {
@@ -312,10 +313,19 @@ impl CronUseCase {
                 return None;
             }
         };
-        let needle: String = format!("⏰ {master_title} ·").chars().take(64).collect();
+        let exact: String = full_title.chars().take(64).collect();
+        if let Some(session) = list.iter().find(|s| s.title == exact) {
+            return Some(Some(session.id.clone()));
+        }
+        // Фолбэк только для заголовков длиннее 64: там штамп обрезан
+        // самим созданием, и точное совпадение невозможно в принципе.
+        if full_title.chars().count() <= 64 {
+            return Some(None);
+        }
+        let prefix: String = format!("⏰ {master_title} ·").chars().take(64).collect();
         Some(
             list.iter()
-                .find(|s| s.title.starts_with(&needle))
+                .find(|s| s.title.starts_with(&prefix))
                 .map(|s| s.id.clone()),
         )
     }
@@ -394,7 +404,7 @@ impl CronUseCase {
                 let mut rearm = false;
                 let session = if e.is_executor_transport() {
                     match self
-                        .created_session(&master.project, &slug, &master.title)
+                        .created_session(&master.project, &slug, &spec.title, &master.title)
                         .await
                     {
                         // Сессия создана, ответ потерян: промпт ещё не
@@ -402,7 +412,7 @@ impl CronUseCase {
                         Some(Some(adopted)) => {
                             tracing::warn!(event = "cron.session_adopted", cron = %slug,
                                 session = %adopted,
-                                "Сессия создана, ответ потерян — промпт идёт в неё");
+                                "Найдена сессия рана — промпт идёт в неё (ответ создания мог потеряться)");
                             adopted
                         }
                         Some(None) => {
@@ -1752,17 +1762,42 @@ mod tests {
         transcript: Mutex<String>,
         fail_create: AtomicBool,
         fail_prompt: AtomicBool,
+        /// Сессия создана, ответ потерян: точное совпадение заголовка
+        /// текущего файра должно найти её контрольным чтением.
+        created_but_lost: AtomicBool,
     }
     #[async_trait::async_trait]
     impl crate::ports::AgentSessionGateway for TransportSessions {
         async fn create_session(&self, spec: &crate::ports::SessionSpec) -> UsecaseResult<String> {
-            if self.fail_create.load(Ordering::SeqCst) {
-                return Err(crate::error::UsecaseError::ExecutorTransport(
-                    "create_session: transport error".into(),
-                ));
-            }
+            let fail = self.fail_create.load(Ordering::SeqCst);
             let id = "ses_transport".to_string();
             let title: String = spec.title.chars().take(64).collect();
+            if fail {
+                // Ответ потерян после применения: сессия есть, id нет.
+                if self.created_but_lost.load(Ordering::SeqCst) {
+                    self.existing
+                        .lock()
+                        .unwrap()
+                        .push(crate::ports::SessionInfo {
+                            id: id.clone(),
+                            title,
+                            agent: String::new(),
+                            directory: String::new(),
+                            updated_ms: 0,
+                            outcome: String::new(),
+                            total_tokens: 0,
+                            busy: true,
+                        });
+                }
+                return Err(crate::error::UsecaseError::ExecutorTransport(
+                    if self.created_but_lost.load(Ordering::SeqCst) {
+                        "create_session: response lost"
+                    } else {
+                        "create_session: transport error"
+                    }
+                    .into(),
+                ));
+            }
             self.existing
                 .lock()
                 .unwrap()
@@ -1854,6 +1889,7 @@ mod tests {
             transcript: Mutex::new(String::new()),
             fail_create: fail_create.into(),
             fail_prompt: fail_prompt.into(),
+            created_but_lost: false.into(),
         })
     }
 
@@ -1879,13 +1915,12 @@ mod tests {
         let clock = SettableClock::at(epoch_ms(20780, 1, 0, 0));
         let state = MemCronState::new();
         let u = transport_uc(sessions.clone(), clock.clone(), state.clone());
-        u.tick().await.unwrap();
-        clock.set(epoch_ms(20780, 1, 5, 0));
-        u.tick().await.unwrap(); // первого файра: сессия создана
+        u.tick().await.unwrap(); // якорь первой встречи
         sessions.fail_create.store(true, Ordering::SeqCst);
-        clock.set(epoch_ms(20780, 1, 10, 0));
+        sessions.created_but_lost.store(true, Ordering::SeqCst);
+        clock.set(epoch_ms(20780, 1, 5, 0));
         let fired = u.tick().await.unwrap();
-        assert_eq!(fired.len(), 1, "найденная сессия принята, промпт доставлен");
+        assert_eq!(fired.len(), 1, "сессия текущего файра найдена и принята");
         assert_eq!(fired[0].session, "ses_transport");
         assert_eq!(sessions.existing.lock().unwrap().len(), 1, "сироты нет");
     }
@@ -1903,14 +1938,33 @@ mod tests {
         let state = MemCronState::new();
         let u = transport_uc_with_wiki(wiki, sessions.clone(), clock.clone(), state);
         u.tick().await.unwrap();
-        clock.set(epoch_ms(20780, 1, 5, 0));
-        u.tick().await.unwrap();
         sessions.fail_create.store(true, Ordering::SeqCst);
-        clock.set(epoch_ms(20780, 1, 10, 0));
+        sessions.created_but_lost.store(true, Ordering::SeqCst);
+        clock.set(epoch_ms(20780, 1, 5, 0));
         assert_eq!(
             u.tick().await.unwrap().len(),
             1,
             "заголовок длиннее 64 символов находится по усечённой форме"
+        );
+    }
+
+    #[tokio::test]
+    async fn previous_run_session_is_not_adopted_for_short_title() {
+        let sessions = transport_sessions(false, false);
+        let clock = SettableClock::at(epoch_ms(20780, 1, 0, 0));
+        let state = MemCronState::new();
+        let u = transport_uc(sessions.clone(), clock.clone(), state.clone());
+        u.tick().await.unwrap();
+        clock.set(epoch_ms(20780, 1, 5, 0));
+        u.tick().await.unwrap(); // сессия прошлого файра
+        let before = state.row("тест").last_fire_ms;
+        sessions.fail_create.store(true, Ordering::SeqCst);
+        clock.set(epoch_ms(20780, 1, 10, 0));
+        assert!(u.tick().await.unwrap().is_empty());
+        assert_eq!(
+            state.row("тест").last_fire_ms,
+            before,
+            "прошлый файр не принимается"
         );
     }
 
