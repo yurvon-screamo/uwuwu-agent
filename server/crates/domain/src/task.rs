@@ -30,6 +30,20 @@ pub enum Status {
 }
 
 impl Status {
+    /// Слот стадии по статусу: общий резолв для задачи и для других
+    /// носителей (например, статуса на момент вопроса спрашивающего).
+    pub fn stage_slot(self) -> Option<Slot> {
+        match self {
+            Self::Design => Some(Slot::Design),
+            Self::ReviewPlan => Some(Slot::PlanReview),
+            Self::InProgress => Some(Slot::Dev),
+            Self::ReviewResult => Some(Slot::ResultReview),
+            Self::Testing => Some(Slot::Test),
+            Self::ReviewTesting => Some(Slot::TestReview),
+            _ => None,
+        }
+    }
+
     /// LLM-тратящий статус: занимает слот CUP.
     pub fn is_active(self) -> bool {
         matches!(
@@ -756,15 +770,7 @@ impl Task {
 
     /// Слот стадии статуса: чья сессия ведёт строку сейчас.
     pub fn stage_slot(&self) -> Option<Slot> {
-        match self.status {
-            Status::Design => Some(Slot::Design),
-            Status::ReviewPlan => Some(Slot::PlanReview),
-            Status::InProgress => Some(Slot::Dev),
-            Status::ReviewResult => Some(Slot::ResultReview),
-            Status::Testing => Some(Slot::Test),
-            Status::ReviewTesting => Some(Slot::TestReview),
-            _ => None,
-        }
+        self.status.stage_slot()
     }
 
     /// Стадии без сессии ждут спавна агента.

@@ -1413,6 +1413,49 @@ async fn aborted_glm_turn_resumes_in_same_session_after_peak_2206() {
     );
 }
 
+/// Low/empty-жертва CUP, погашенная пиком, не добивается тем же тиком
+/// преемпшеном: abort ровно один, delete и clear_session не вызываются.
+#[tokio::test]
+async fn peak_aborted_low_victim_not_preempted_again_2206() {
+    let busy = Arc::new(FakeSessions::new());
+    live_busy(&busy, "ses_v");
+    live_busy(&busy, "ses_keep");
+    let (u, board, sessions, _) = fixture_usecase_with_models(
+        vec![
+            row_with_session(1, "ses_v", Priority::Low),
+            row_with_session(2, "ses_keep", Priority::High),
+            high_design(3),
+        ],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakClock),
+        FakeSessions {
+            live: busy.live.lock().unwrap().clone().into(),
+            busy_ids: busy.busy_ids.lock().unwrap().clone().into(),
+            ..FakeSessions::new()
+        },
+        glm_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 1)).await.unwrap();
+
+    assert_eq!(out.peak_aborts, 1);
+    assert_eq!(out.preempts, 0, "жертва снята из пула преемпшена");
+    assert_eq!(sessions.aborted.lock().unwrap().as_slice(), ["ses_v"]);
+    assert!(
+        sessions.deleted.lock().unwrap().is_empty(),
+        "delete не зовётся"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("clear#")),
+        "ячейка цела"
+    );
+}
+
 // ── #2206, уточнение владельца: ревьюер-стадии не имеют high-обходa пика ──
 
 /// High-ревьюер на GLM не спавнится в окне: право high-обходa снято

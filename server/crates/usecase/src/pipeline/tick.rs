@@ -98,7 +98,9 @@ pub struct TickOutcome {
     pub stall_pings: usize,
     /// Мягких пингов (idle-сессия, прямой промпт — санкция владельца 16.11).
     pub soft_pings: usize,
-    /// Мягких пингов, отложенных CUP-капом (#1313): пинг — запуск хода,
+    /// Мягких пингов, отложенных гейтом запуска: CUP-кап (#1313) или
+    /// пик-окно целевого провайдера (#2206). Причина различима в логе
+    /// событиями `stall.soft_ping_held_cup` / `stall.soft_ping_held_peak`;
     /// слот не выдан, mark не пишется — ретрай следующим тиком.
     pub soft_pings_deferred: usize,
     /// Строк, переведённых в Needs attention сталл-детектом.
@@ -273,6 +275,17 @@ impl PreemptPool {
     /// минимальный ранг, при равенстве — свежее заспавненная (контекст
     /// младше — дешевле потерять). Достаёт из пула (повторное гашение
     /// одной жертвы в тике невозможно).
+    /// Снять уже погашенную пиком сессию из пула преемпшена (#2206):
+    /// одна и та же busy-жертва не гасится дважды за тик — иначе второе
+    /// гашение (`delete` + `clear_session`) ломает инвариант пика
+    /// «сессия и ячейка живы» и дважды вычитает слот из капа.
+    fn drop_session(&self, session: &str) {
+        self.candidates
+            .lock()
+            .unwrap()
+            .retain(|c| c.session != session);
+    }
+
     fn take(&self, waiter: &Task) -> Option<PreemptCandidate> {
         let mut cands = self.candidates.lock().unwrap();
         let idx = cands
@@ -634,6 +647,10 @@ impl TickUseCase {
             let mut victims = Vec::new();
             for (bp, tasks) in boards.iter() {
                 for t in tasks.iter() {
+                    // Low #2206: дебаг-гейт одной строки изолирует и пик.
+                    if only.is_some_and(|n| t.number() != n) {
+                        continue;
+                    }
                     if !t.status().is_active() || t.direct() {
                         continue;
                     }
@@ -667,7 +684,7 @@ impl TickUseCase {
         } else {
             Vec::new()
         };
-        self.peak_abort_pass(&peak_victims, &mut active_now, &mut out)
+        self.peak_abort_pass(&peak_victims, &preempt_pool, &mut active_now, &mut out)
             .await;
         let rows = collect_candidates(&mut boards, only);
         // Вопросы агентов (#2007): проход до обхода строк — слот из общего
@@ -1197,6 +1214,7 @@ impl TickUseCase {
     async fn peak_abort_pass(
         &self,
         victims: &[PeakAbortCandidate],
+        preempts: &PreemptPool,
         active_now: &mut usize,
         out: &mut TickOutcome,
     ) {
@@ -1208,6 +1226,9 @@ impl TickUseCase {
                 .await
             {
                 Ok(()) => {
+                    // Снять с погашенной сессии право CUP-преемпшена:
+                    // повторный abort+delete в этом же тике недопустим.
+                    preempts.drop_session(&victim.session);
                     *active_now = active_now.saturating_sub(1);
                     out.peak_aborts += 1;
                     tracing::info!(

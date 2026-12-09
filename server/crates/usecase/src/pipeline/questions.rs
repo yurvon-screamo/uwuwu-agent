@@ -310,8 +310,8 @@ impl TickUseCase {
     }
 
     /// Обратная нога: ответ или исход — спрашивающему, его шлюзом.
-    /// Модель спрашивающего не трогается, пик не применяется (провайдер
-    /// неизвестен) — только CUP и порядок его собственной строки.
+    /// Пик применяется по модели слота спрашивающего (#2206): доставка
+    /// ответа тоже запускает ход, и обход окна здесь недопустим.
     async fn answer_leg(
         &self,
         ctx: &mut Pass<'_>,
@@ -340,6 +340,29 @@ impl TickUseCase {
                 return Ok(());
             }
             Liveness::Alive => {}
+        }
+        // #2206: обратная нога — тоже запуск хода. Слот спрашивающего
+        // берётся из статуса на момент вопроса, модель и приоритет — живые
+        // (как на ноге вопроса); high-обход снят для ревьюер-стадий.
+        let asker_slot = naming::parse_status(&record.round_status)
+            .stage_slot()
+            .unwrap_or(Slot::Dev);
+        let fields = self.board.issue_fields(number).await?;
+        let model = self.models.for_stage(asker_slot, fields.complexity());
+        let policy = peak_policy_for_model(ctx.plan.policy, &model);
+        if policy.peak.holds(self.clock.utc_minute())
+            && (fields.priority() != Priority::High
+                || !crate::spawn_models::peak_high_bypass(asker_slot))
+        {
+            ctx.out.answers_deferred += 1;
+            tracing::info!(
+                event = "question.answer_deferred_peak",
+                number,
+                qid = %record.qid,
+                slot = naming::slot_key(asker_slot),
+                "Ответ спрашивающему отложен: пик-окно целевого провайдера"
+            );
+            return Ok(());
         }
         if self.order_deferred(ctx, number, record, &asker, Leg::Answer) {
             return Ok(());

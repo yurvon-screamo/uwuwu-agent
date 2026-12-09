@@ -4,8 +4,9 @@
 #
 # Фазы (чек-лист V1–V4 юнит-матрицы tick_tests/, живьём):
 #   фаза 1 (пик): medium-кандидат отложен (spawn.deferred_peak), high
-#     спавнится сквозь пик, busy-сессия medium в env не прерывается
-#     (гард second source #1163 держит, abort-рута молчит);
+#     спавнится сквозь пик, busy-сессия medium без ячейки не прерывается
+#     (гард second source #1163 держит, abort-рута для неё молчит);
+#     живая GLM-сессия строки с ячейкой гасится (#2206, peak.abort_busy);
 #   фаза 2 (ребут ноды): исполнитель убит — тик живёт, спавны держатся
 #     (spawn.held_blind_scan #1263); мок возвращается — high-строка
 #     с мёртвой ячейкой респавнится (пик high не держит), medium
@@ -55,12 +56,18 @@ STATE="$RUN_DIR/state.json"
 SEED_BUSY=2060   # medium In Progress: ход «в полёте» (сессия в env, #1163)
 SEED_M=2061      # medium Design: спавн-кандидат — deferred_peak
 SEED_H=2062      # high Design: спавн сквозь пик
+SEED_P=2063      # medium In Progress с ячейкой: живой GLM-ход гасится в пике
 CONFIG="$RUN_DIR/config.peak.toml"
 CONFIG_OFF="$RUN_DIR/config.nopeak.toml"
 MOCK_PID=""; SRV_PID=""
 
 say()  { printf '\033[1;34m[e2e-peak]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[e2e-peak FAIL]\033[0m %s\n' "$*"; KEEP=1; exit 1; }
+mcp()  { # MCP-вызов на локальный сервер (нужен только для claims ячейки #2206)
+  curl -s --max-time 10 -X POST "http://127.0.0.1:$PORT_SRV/mcp" \
+    -H "Authorization: Bearer $BEARER" -H 'Content-Type: application/json' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"
+}
 
 say "порты: сервер $PORT_SRV, мок $PORT_MOCK"
 
@@ -150,16 +157,27 @@ start_mock
 # ход «в полёте»: живая сессия в env строки 2060 (second source #1163) —
 # busy по union-скану; строка без ячейки — спавн держится гардом, не гейтом
 ENV_DIR="/home/operator/agents-env/$SEED_BUSY"
-curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session" \
+BUSY_SID=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session" \
   -H 'Content-Type: application/json' \
-  -d "{\"title\":\"turn-2060\",\"location\":{\"directory\":\"$ENV_DIR\"}}" >/dev/null
+  -d "{\"title\":\"turn-2060\",\"location\":{\"directory\":\"$ENV_DIR\"}}" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])')
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
   UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
-  UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_BUSY:In Progress:Medium;Задачи uwuwu:$SEED_M:Design:Medium;Задачи uwuwu:$SEED_H:Design:High" \
+  UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_BUSY:In Progress:Medium;Задачи uwuwu:$SEED_M:Design:Medium;Задачи uwuwu:$SEED_H:Design:High;Задачи uwuwu:$SEED_P:In Progress:Medium" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV" 2>&1 &
 SRV_PID=$!
-sleep 25   # 2+ тика в пике
+sleep 2
+# Ячейка Dev строки 2063 — живая busy-сессия; пик обязан прервать её ход.
+PEAK_SID=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session" \
+  -H 'Content-Type: application/json' \
+  -d "{\"title\":\"turn-2063\",\"location\":{\"directory\":\"/home/operator/agents-env/$SEED_P\"}}" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])')
+# ход в полёте: prompt в busy-режиме мока ставит busy=true (#1231)
+curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session/$PEAK_SID/prompt" \
+  -H 'Content-Type: application/json' -d '{"text":"turn in flight"}' >/dev/null
+mcp task_claim "{\"number\":$SEED_P,\"session\":\"$PEAK_SID\"}" >/dev/null
+sleep 23   # 2+ тика в пике
 grep -q '"event":"spawn.deferred_peak","number":'$SEED_M "$LOG_SRV" \
   || fail "medium-кандидат $SEED_M не отложен пиком (spawn.deferred_peak нет)"
 grep -q '"event":"spawn.done","number":'$SEED_H "$LOG_SRV" \
@@ -168,9 +186,14 @@ M_SPAWN=$(grep -oE '"event":"spawn.done","number":'$SEED_M "$LOG_SRV" | wc -l ||
 [ "$M_SPAWN" -eq 0 ] || fail "medium $SEED_M заспавнен В ПИКЕ: $M_SPAWN"
 grep -q '"event":"spawn.held_live_session"' "$LOG_SRV" \
   || fail "ход 2060 не держится гардом second source (#1163)"
-grep -qa 'mock.session_aborted' "$LOG_MOCK" \
-  && fail "abort-рута дёрнулась — пик прервал ход в полёте"
-say "фаза 1 ок: 2061 deferred, 2062 спавнен, ход 2060 жив (held_live), абортов нет"
+if grep 'mock.session_aborted' "$LOG_MOCK" | grep -q "\"id\":\"$BUSY_SID\""; then
+  fail "ход $SEED_BUSY без ячейки не должен прерываться (second source #1163)"
+fi
+grep -q "\"event\":\"peak.abort_busy\",\"number\":$SEED_P" "$LOG_SRV" \
+  || fail "живой GLM-ход $SEED_P не погашен пиком (peak.abort_busy нет)"
+grep 'mock.session_aborted' "$LOG_MOCK" | grep -q "\"id\":\"$PEAK_SID\"" \
+  || fail "abort-рута для $SEED_P не дёрнулась"
+say "фаза 1 ок: 2061 deferred, 2062 спавнен, ход 2060 жив (held_live), ход 2063 погашен пиком"
 
 say "фаза 2: ребут ноды — исполнитель умирает вместе с сессиями"
 kill "$MOCK_PID" 2>/dev/null || true; wait "$MOCK_PID" 2>/dev/null || true; MOCK_PID=""
@@ -195,7 +218,7 @@ sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG_OFF UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
   UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
-  UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_BUSY:In Progress:Medium;Задачи uwuwu:$SEED_M:Design:Medium;Задачи uwuwu:$SEED_H:Design:High" \
+  UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_BUSY:In Progress:Medium;Задачи uwuwu:$SEED_M:Design:Medium;Задачи uwuwu:$SEED_H:Design:High;Задачи uwuwu:$SEED_P:In Progress:Medium" \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV" 2>&1 &
 SRV_PID=$!
 sleep 25   # первый тик после конца окна
