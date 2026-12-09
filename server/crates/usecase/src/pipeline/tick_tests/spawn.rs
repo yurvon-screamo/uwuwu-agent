@@ -291,6 +291,7 @@ async fn one_tick_keeps_all_branch_outcomes_and_carrier_writes() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
         state,
     );

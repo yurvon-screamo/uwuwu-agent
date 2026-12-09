@@ -163,6 +163,7 @@ mod tests {
             PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                base_fresh: true,
             },
             PrState::Foreign,
         );
