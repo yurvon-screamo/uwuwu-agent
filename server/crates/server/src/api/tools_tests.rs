@@ -1707,7 +1707,7 @@ async fn task_edit_resets_depth_to_full_and_reopens_testing() {
     .expect("обычный контур снова открыт");
 }
 
-/// #2163: fast-глубину не поставить на строке в Design/Review plan —
+/// #2163: fast-глубину не поставить на строке в Design/Plan review —
 /// отказ называет рецепт одной правки; та же правка вместе со статусом
 /// In Progress проходит (результирующая стадия судит, патч сильнее).
 #[tokio::test]
@@ -1896,7 +1896,7 @@ async fn task_create_retired_fact_track_names_depth_recipe() {
     );
 }
 
-/// direct + не-Полная глубина взаимоисключащи (#2163): create с обоими —
+/// direct + не-Полная глубина взаимоисключающи (#2163): create с обоими —
 /// громкий отказ, строка не рождается.
 #[tokio::test]
 async fn task_create_direct_and_fast_depth_are_mutually_exclusive() {

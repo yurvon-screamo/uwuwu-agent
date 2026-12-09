@@ -1381,7 +1381,7 @@ impl TaskBoardRepo for GitHubHub {
         let raw = parse_field_values(&issue);
         warn_complexity_if_unknown(raw.get(crate::github::fields::F_COMPLEXITY), number);
         let mut task = Task::new(number, title, status);
-        task.apply_fields(map_task_fields(&raw, 2));
+        task.apply_fields(map_task_fields(&raw, number));
         // automerge с носителя (fm-вью честен, баг-репорт тестировщика #1232:
         // read_issue не мапил значение — task_get врал automerge: false);
         // тик-путь (snapshot item_values) уже читал, это REST-путь MCP
@@ -4171,6 +4171,45 @@ mod slot_mapping_tests {
             logged
                 .iter()
                 .any(|r| r.contains("complexity.unknown_value")),
+            "мусор породил warn: {logged:?}"
+        );
+        assert!(
+            logged.iter().any(|r| r == "number=77"),
+            "событие несёт номер задачи: {logged:?}"
+        );
+        assert!(
+            !logged.iter().any(|r| r == "number=78" || r == "number=79"),
+            "пустое/отсутствующее значение молча: {logged:?}"
+        );
+    }
+
+    /// #2163: warn семейства глубины — событие несёт номер строки,
+    /// пустое и отсутствующее значение молчат. Семейный близнец complexity.
+    #[test]
+    fn depth_unknown_value_warns_but_empty_stays_silent() {
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let guard = tracing::dispatcher::set_default(&tracing::Dispatch::new(EventTrap(
+            Arc::clone(&records),
+        )));
+        let garbage = "мусор".to_string();
+        assert_eq!(
+            uwuwu_usecase::depth_from_carrier(Some(&garbage), None, 77),
+            uwuwu_domain::Depth::Full,
+            "мусор читается Полным"
+        );
+        assert_eq!(
+            uwuwu_usecase::depth_from_carrier(Some(""), None, 78),
+            uwuwu_domain::Depth::Full
+        );
+        assert_eq!(
+            uwuwu_usecase::depth_from_carrier(None, Some("on"), 79),
+            uwuwu_domain::Depth::Fast,
+            "флаг-фоллбек"
+        );
+        drop(guard);
+        let logged = records.lock().expect("trap lock").clone();
+        assert!(
+            logged.iter().any(|r| r.contains("depth.unknown_value")),
             "мусор породил warn: {logged:?}"
         );
         assert!(

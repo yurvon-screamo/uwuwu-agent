@@ -705,7 +705,7 @@ async fn fact_track_testing_refusal_names_the_recipe_per_edge() {
             "отказ {from:?} несёт рецепт ребра: {text}"
         );
     }
-    // Обычная строка подсказку про fact_track не получает.
+    // Обычная строка подсказку про укороченную глубину не получает.
     let board = Arc::new(StaleBoard {
         snapshot: vec![StaleBoard::task(11, Status::ReviewResult)],
         carrier: vec![StaleBoard::task(11, Status::ReviewResult)],

@@ -203,11 +203,11 @@ async fn single_short_depth_row_is_not_guarded() {
     let log = board.log.lock().unwrap();
     assert!(
         !log.iter().any(|l| l.starts_with("comment#46=")),
-        "одиночный fact_track не объясняется: {log:?}"
+        "одиночная укороченная глубина не объясняется: {log:?}"
     );
     assert!(
         !log.iter().any(|l| l == "status#46=NeedsAttention"),
-        "одиночный fact_track не паркуется: {log:?}"
+        "одиночная укороченная глубина не паркуется: {log:?}"
     );
 }
 

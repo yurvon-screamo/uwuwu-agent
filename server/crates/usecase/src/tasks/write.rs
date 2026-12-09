@@ -1315,7 +1315,7 @@ pub(crate) fn strip_task_get_header(md: &str) -> &str {
     // Поколение, жившее до #2163, — карточки в контексте агентов ещё
     // цитируются; без набора такой вход не срезается (Common код-ревью
     // раунда 1 #2163), а embedded_card отвечает отказом на вставку.
-    const LEGACY_KEYS_DEPTH_9: [&str; 9] = [
+    const LEGACY_KEYS_FACT_TRACK_9: [&str; 9] = [
         "branch: ",
         "pr: ",
         "automerge: ",
@@ -1365,7 +1365,7 @@ pub(crate) fn strip_task_get_header(md: &str) -> &str {
         pos,
         &[
             &KEYS[..],
-            &LEGACY_KEYS_DEPTH_9[..],
+            &LEGACY_KEYS_FACT_TRACK_9[..],
             &LEGACY_KEYS_8[..],
             &LEGACY_KEYS[..],
             &LEGACY_KEYS_6[..],
@@ -1838,7 +1838,7 @@ impl TaskWriteUseCase {
     /// - direct + не-Полная глубина несовместимы (direct минует стадии);
     /// - черновик вне пайпа: не-Полная глубина на Draft отклоняется;
     /// - тест-контур закрыт для не-Полной глубины (Testing/Testing review);
-    /// - Fast не ставится на строку в Design/Review plan (слово владельца,
+    /// - Fast не ставится на строку в Design/Plan review (слово владельца,
     ///   развилка 2 #2163): маршрут Fast без Design — рецепт одной правки
     ///   глубины вместе со статусом In Progress.
     ///
@@ -2630,7 +2630,7 @@ mod tests {
         assert_eq!(carrier.depth.as_deref(), Some("fast"));
     }
 
-    /// direct + не-Полная глубина взаимоисключащи (#2163): отказ громкий,
+    /// direct + не-Полная глубина взаимоисключающи (#2163): отказ громкий,
     /// строка не рождается.
     #[tokio::test]
     async fn create_direct_and_short_depth_conflict() {
