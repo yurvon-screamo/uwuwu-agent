@@ -296,7 +296,9 @@ impl CronUseCase {
     /// точное совпадение с усечённым полным заголовком файра плюс свежесть
     /// сессии — `updated_ms` не старше минуты до текущего файра. Префикс
     /// мастера не годится: для длинных заголовков он матчит любую прошлую
-    /// сессию. None — чтение отказало; Some(None) — сессии нет.
+    /// сессию. Допущение: часы исполнителя и сервера расходятся меньше
+    /// минуты (NTP); при большом отставании возможен дубль файра — принятый
+    /// риск. None — чтение отказало; Some(None) — сессии нет.
     async fn created_session(
         &self,
         project: &str,
@@ -1761,7 +1763,7 @@ mod tests {
         /// Сессия создана, ответ потерян: точное совпадение заголовка
         /// текущего файра должно найти её контрольным чтением.
         created_but_lost: AtomicBool,
-        /// `updated_ms` создаваемых сессий: по умолчанию «свежая»,
+        /// `updated_ms` создаваемых сессий: часы теста в момент файра,
         /// тест прошлого файра ставит старое значение.
         session_updated_ms: Mutex<u64>,
         /// Фактическая доставка: (сессия, промпт).
@@ -1895,7 +1897,7 @@ mod tests {
             fail_create: fail_create.into(),
             fail_prompt: fail_prompt.into(),
             created_but_lost: false.into(),
-            session_updated_ms: Mutex::new(u64::MAX),
+            session_updated_ms: Mutex::new(epoch_ms(20780, 1, 5, 0)),
             prompts: Mutex::new(Vec::new()),
         })
     }
@@ -1961,6 +1963,43 @@ mod tests {
             u.tick().await.unwrap().len(),
             1,
             "заголовок длиннее 64 символов находится по усечённой форме"
+        );
+    }
+
+    #[tokio::test]
+    async fn freshness_window_uses_milliseconds_and_rejects_stale_session() {
+        let sessions = transport_sessions(false, false);
+        let now = epoch_ms(20780, 1, 5, 0);
+        let state = MemCronState::new();
+        let u = transport_uc(sessions.clone(), SettableClock::at(now), state.clone());
+        let title = "⏰ Тест · stamp";
+        sessions
+            .existing
+            .lock()
+            .unwrap()
+            .push(crate::ports::SessionInfo {
+                id: "ses_fresh".into(),
+                title: title.into(),
+                agent: String::new(),
+                directory: String::new(),
+                updated_ms: now - 59_000,
+                outcome: String::new(),
+                total_tokens: 0,
+                busy: true,
+            });
+
+        assert_eq!(
+            u.created_session("uwuwu", "cron/тест/README", title, now - 60_000)
+                .await,
+            Some(Some("ses_fresh".into())),
+            "59 с — свежая (миллисекунды, не секунды)"
+        );
+        sessions.existing.lock().unwrap()[0].updated_ms = now - 61_000;
+        assert_eq!(
+            u.created_session("uwuwu", "cron/тест/README", title, now - 60_000)
+                .await,
+            Some(None),
+            "61 с — прошлая сессия, слот возвращается"
         );
     }
 
