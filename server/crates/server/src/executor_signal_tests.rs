@@ -8,11 +8,28 @@
 use std::sync::{Arc, Mutex};
 
 use uwuwu_usecase::bots::{TelegramGateway, TgUpdate};
-use uwuwu_usecase::{ExecutorLoudness, UsecaseError, UsecaseResult};
+use uwuwu_usecase::{ExecutorLoudness, IncidentLoudness, UsecaseError, UsecaseResult};
 
-use super::executor_unavailable_signal;
+use super::{executor_unavailable_signal, transport_loss_signal};
 
 const MIN: u64 = 60_000;
+
+#[tokio::test]
+async fn first_work_loss_signals_and_cooldown_holds_the_next_one() {
+    let tg = Arc::new(FakeTg::new(false));
+    let notify = Some((tg.clone() as Arc<dyn TelegramGateway>, 42));
+    let mut loudness = IncidentLoudness::new(1, 60 * MIN, 60 * MIN);
+
+    assert!(transport_loss_signal(&notify, &mut loudness, 0, 1).await);
+    assert!(
+        !transport_loss_signal(&notify, &mut loudness, 10 * MIN, 2).await,
+        "второй отказ эпизода — коммент на строке, но не второй TG"
+    );
+
+    let sent = tg.sent.lock().expect("lock");
+    assert_eq!(sent.len(), 1, "один сигнал на эпизод");
+    assert!(sent[0].1.contains("потеря работы"));
+}
 
 #[derive(Default)]
 struct FakeTg {

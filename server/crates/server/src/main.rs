@@ -47,7 +47,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 use uwuwu_usecase::{
-    Clock as _, ExecutorLoudness, IncidentLoudness, TickOutcome, TickUseCase,
+    Clock as _, ExecutorLoudness, IncidentLoudness, TaskBoardRepo, TickOutcome, TickUseCase,
     EXECUTOR_UNAVAILABLE_COOLDOWN_MS, EXECUTOR_UNAVAILABLE_THRESHOLD,
     EXECUTOR_UNAVAILABLE_WINDOW_MS, INCIDENT_COOLDOWN_MS, INCIDENT_THRESHOLD, INCIDENT_WINDOW_MS,
 };
@@ -59,6 +59,10 @@ use uwuwu_usecase::{
 /// композиции, не в ядре (привязка не жёсткая — требование владельца).
 const LIMIT_SIGNAL_THRESHOLD: usize = 1;
 const LIMIT_SIGNAL_COOLDOWN_MS: u64 = 6 * 60 * 60_000;
+
+/// Потери работы (#1980): одна потеря = эпизод. Порог 3 сталл-контура
+/// здесь не годится — инстансы 04.12 разнесены на 86 мин.
+const LOSS_SIGNAL_THRESHOLD: usize = 1;
 
 #[derive(Debug, thiserror::Error)]
 enum BootError {
@@ -846,6 +850,7 @@ async fn run(
         plan,
         usecase,
         shared,
+        board: board.clone(),
         sidecars: Arc::new(sidecars),
         notify,
         clock,
@@ -1054,6 +1059,8 @@ struct TickLoopArgs {
     plan: Arc<uwuwu_usecase::TickPlan>,
     usecase: Arc<TickUseCase>,
     shared: Arc<std::sync::RwLock<TickOutcome>>,
+    /// Коммент на строку при потере работы (#1980): один на эпизод.
+    board: Arc<dyn TaskBoardRepo>,
     sidecars: Arc<Vec<Sidecar>>,
     /// ТГ-сигнализация инцидентов сталл-детекта (#1281); None — off.
     notify: Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
@@ -1180,6 +1187,74 @@ async fn executor_unavailable_signal(
     }
 }
 
+/// Потеря работы конвейера (#1980): транспортный отказ действия, который
+/// дошёл до `action.failed`. Один сигнал на эпизод; `[notify]` не настроен —
+/// честная строка `loss.unnotified`, не «доставлено».
+async fn transport_loss_signal(
+    notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    loudness: &mut IncidentLoudness,
+    now_ms: u64,
+    losses: usize,
+) -> bool {
+    if !loudness.register(now_ms) {
+        return false;
+    }
+    let text = format!(
+        "⚠︎ uwuwu: потеря работы — {losses} транспортных отказов исполнителя \
+         за {} мин. Действие конвейера не выполнено; разбор — в логе `action.failed` \
+         и `executor.transport_failed`.",
+        INCIDENT_WINDOW_MS / 60_000,
+    );
+    match notify {
+        Some((tg, chat)) => match tg.send_message(*chat, &text).await {
+            Ok(()) => tracing::warn!(
+                event = "loss.signal_sent",
+                losses = losses,
+                "Сигнал потери работы отправлен владельцу"
+            ),
+            Err(e) => tracing::error!(
+                event = "loss.signal_failed",
+                losses = losses,
+                error = %e,
+                "Сигнал потери работы не отправлен"
+            ),
+        },
+        None => tracing::warn!(
+            event = "loss.unnotified",
+            losses = losses,
+            losses_in_window = loudness.escalations_in_window(),
+            "Потеря работы: [notify] не настроен — сигнала нет"
+        ),
+    }
+    true
+}
+
+/// Видимость потери на самой строке (#1980): один коммент на строку на
+/// эпизод. Тик-коммент для wake-пути чужой — следующем тике строка получит
+/// ход; текст явно снимает требование действия от агента.
+async fn post_transport_loss_comments(
+    board: &Arc<dyn TaskBoardRepo>,
+    rows: &[u64],
+    commented: &mut std::collections::HashSet<u64>,
+) {
+    for number in rows {
+        if !commented.insert(*number) {
+            continue;
+        }
+        let body = "⚠︎ Transport failure: an executor action failed before the HTTP \
+                    response; the work item may not have been performed. Information only — \
+                    no agent action is required (positional control read is in the log).";
+        if let Err(e) = board.post_comment(*number, body).await {
+            tracing::error!(
+                event = "loss.comment_failed",
+                number = *number,
+                error = %e,
+                "Коммент о потере работы не опубликован"
+            );
+        }
+    }
+}
+
 /// Давка CUP (#1412): серия гашений low/empty-жертв за скользящее окно —
 /// один ТГ-сигнал владельцу через тот же инцидент-контур #1281. Гашение
 /// перестало быть «смертью» для луп-гварда (#1412), серия гашений —
@@ -1227,6 +1302,7 @@ async fn tick_loop(args: TickLoopArgs) {
         plan,
         usecase,
         shared,
+        board,
         sidecars,
         notify,
         clock,
@@ -1260,6 +1336,14 @@ async fn tick_loop(args: TickLoopArgs) {
         INCIDENT_WINDOW_MS,
         LIMIT_SIGNAL_COOLDOWN_MS,
     );
+    // Потери работы (#1980): порог 1 — каждый первый отказ эпизода громкий;
+    // строки, уже прокомментированные в эпизоде, хранятся здесь же.
+    let mut loss_loudness = IncidentLoudness::new(
+        LOSS_SIGNAL_THRESHOLD,
+        INCIDENT_WINDOW_MS,
+        INCIDENT_COOLDOWN_MS,
+    );
+    let mut loss_commented: std::collections::HashSet<u64> = std::collections::HashSet::new();
     loop {
         let started = std::time::Instant::now();
         match usecase.run(&plan).await {
@@ -1285,6 +1369,25 @@ async fn tick_loop(args: TickLoopArgs) {
                         &mut limit_loudness,
                         clock.now_ms(),
                         outcome.limit_paused,
+                    )
+                    .await;
+                }
+                if outcome.transport_losses > 0 {
+                    if transport_loss_signal(
+                        &notify,
+                        &mut loss_loudness,
+                        clock.now_ms(),
+                        outcome.transport_losses,
+                    )
+                    .await
+                    {
+                        // Новый эпизод — счёт комментариев начинается заново.
+                        loss_commented.clear();
+                    }
+                    post_transport_loss_comments(
+                        &board,
+                        &outcome.transport_loss_rows,
+                        &mut loss_commented,
                     )
                     .await;
                 }
