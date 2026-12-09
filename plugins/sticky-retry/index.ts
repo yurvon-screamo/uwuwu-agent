@@ -822,16 +822,24 @@ export const isBypassedProvider = (providerID: string): boolean =>
   BYPASS_PROVIDERS.has(providerID)
 
 export interface BypassTracker {
-  note(sessionID: string, providerID: string): void
+  /** true только при первом входе сессии в обход — по этому признаку пишется
+   *  одна строка на сессию, а не на каждый запрос или событие. */
+  note(sessionID: string, providerID: string, modelID?: string): boolean
   has(sessionID: string): boolean
 }
 
-export const createBypassTracker = (): BypassTracker => {
+export const createBypassTracker = (sink: (line: string) => void = log): BypassTracker => {
   const sessions = new Set<string>()
   return {
-    note(sessionID, providerID) {
-      if (isBypassedProvider(providerID)) sessions.add(sessionID)
-      else sessions.delete(sessionID)
+    note(sessionID, providerID, modelID) {
+      if (!isBypassedProvider(providerID)) {
+        sessions.delete(sessionID)
+        return false
+      }
+      if (sessions.has(sessionID)) return false
+      sessions.add(sessionID)
+      sink(`bypass ${providerID}${modelID === undefined ? "" : `/${modelID}`} session=${sessionID}`)
+      return true
     },
     has(sessionID) {
       return sessions.has(sessionID)
@@ -969,11 +977,8 @@ export default Plugin.define({
       registrations.push(
         await ctx.session.hook("model.request", (event) => {
           try {
-            bypass.note(event.sessionID, event.model.providerID)
-            if (isBypassedProvider(event.model.providerID)) {
-              log(`bypass ${event.model.providerID}/${event.model.id} session=${event.sessionID}`)
-              return
-            }
+            bypass.note(event.sessionID, event.model.providerID, event.model.id)
+            if (isBypassedProvider(event.model.providerID)) return
             const base = event.baseURL
             if (base === undefined || base === "") return
             if (!/^https?:\/\//i.test(base)) return
@@ -995,10 +1000,7 @@ export default Plugin.define({
       await ctx.session.hook("retry", (event) => {
         try {
           bypass.note(event.sessionID, event.model.providerID)
-          if (isBypassedProvider(event.model.providerID)) {
-            log(`bypass retry ${event.model.providerID} session=${event.sessionID}`)
-            return
-          }
+          if (isBypassedProvider(event.model.providerID)) return
           const decision = decide({
             status: event.error.status,
             transportError: event.error.status === undefined,
@@ -1086,10 +1088,7 @@ const scheduleAutoContinue = (
 ): void => {
   const sessionID = event.data?.sessionID
   if (sessionID === undefined) return
-  if (bypass.has(sessionID)) {
-    log(`auto-continue skip session=${sessionID} opencode-go bypass`)
-    return
-  }
+  if (bypass.has(sessionID)) return
   state.sweep(Date.now())
 
   if (event.type === "session.execution.interrupted") {

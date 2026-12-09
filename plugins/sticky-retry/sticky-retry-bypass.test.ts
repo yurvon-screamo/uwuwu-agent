@@ -38,6 +38,26 @@ describe("opencode-go bypass", () => {
     expect(tracker.has("ses_two")).toBe(false)
   })
 
+  test("первый заход в обход пишется один раз на сессию, а не на каждый event", () => {
+    const lines: string[] = []
+    const tracker = createBypassTracker((line) => lines.push(line))
+    const model = "deepseek-v4.1-flash"
+    expect(tracker.note("ses_first", "opencode-go", model)).toBe(true)
+    expect(tracker.note("ses_first", "opencode-go", model)).toBe(false)
+    expect(tracker.note("ses_first", "opencode-go", model)).toBe(false)
+    expect(lines).toEqual([`bypass opencode-go/${model} session=ses_first`])
+    expect(tracker.note("ses_second", "opencode-go", model)).toBe(true)
+    expect(lines).toHaveLength(2)
+  })
+
+  test("обычный провайдер не пишет в журнал обхода", () => {
+    const lines: string[] = []
+    const tracker = createBypassTracker((line) => lines.push(line))
+    expect(tracker.note("ses_normal", "zai-coding-plan")).toBe(false)
+    expect(tracker.has("ses_normal")).toBe(false)
+    expect(lines).toEqual([])
+  })
+
   test("хуки не меняют запрос и решение retry у opencode-go", async () => {
     const hooks = new Map<string, (event: HookEvent) => void>()
     const ctx = {
