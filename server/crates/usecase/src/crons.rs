@@ -293,16 +293,16 @@ impl CronUseCase {
     }
 
     /// Контрольное чтение после отказа `create_session` (#1980, NFT-2):
-    /// сначала точное совпадение с усечённым полным заголовком файра —
-    /// штамп отделяет текущий файр от прошлого. Префикс мастера — фолбэк
-    /// для заголовков длиннее 64 символов, где штамп обрезан созданием.
-    /// None — чтение отказало; Some(None) — сессии нет; Some(Some(id)) — найдена.
+    /// точное совпадение с усечённым полным заголовком файра плюс свежесть
+    /// сессии — `updated_ms` не старше минуты до текущего файра. Префикс
+    /// мастера не годится: для длинных заголовков он матчит любую прошлую
+    /// сессию. None — чтение отказало; Some(None) — сессии нет.
     async fn created_session(
         &self,
         project: &str,
         slug: &str,
         full_title: &str,
-        master_title: &str,
+        fresh_since_ms: u64,
     ) -> Option<Option<String>> {
         let list = match self.sessions.project(project).list_sessions().await {
             Ok(list) => list,
@@ -314,18 +314,9 @@ impl CronUseCase {
             }
         };
         let exact: String = full_title.chars().take(64).collect();
-        if let Some(session) = list.iter().find(|s| s.title == exact) {
-            return Some(Some(session.id.clone()));
-        }
-        // Фолбэк только для заголовков длиннее 64: там штамп обрезан
-        // самим созданием, и точное совпадение невозможно в принципе.
-        if full_title.chars().count() <= 64 {
-            return Some(None);
-        }
-        let prefix: String = format!("⏰ {master_title} ·").chars().take(64).collect();
         Some(
             list.iter()
-                .find(|s| s.title.starts_with(&prefix))
+                .find(|s| s.title == exact && s.updated_ms >= fresh_since_ms)
                 .map(|s| s.id.clone()),
         )
     }
@@ -404,7 +395,12 @@ impl CronUseCase {
                 let mut rearm = false;
                 let session = if e.is_executor_transport() {
                     match self
-                        .created_session(&master.project, &slug, &spec.title, &master.title)
+                        .created_session(
+                            &master.project,
+                            &slug,
+                            &spec.title,
+                            now.saturating_sub(60_000),
+                        )
                         .await
                     {
                         // Сессия создана, ответ потерян: промпт ещё не
@@ -1765,6 +1761,11 @@ mod tests {
         /// Сессия создана, ответ потерян: точное совпадение заголовка
         /// текущего файра должно найти её контрольным чтением.
         created_but_lost: AtomicBool,
+        /// `updated_ms` создаваемых сессий: по умолчанию «свежая»,
+        /// тест прошлого файра ставит старое значение.
+        session_updated_ms: Mutex<u64>,
+        /// Фактическая доставка: (сессия, промпт).
+        prompts: Mutex<Vec<(String, String)>>,
     }
     #[async_trait::async_trait]
     impl crate::ports::AgentSessionGateway for TransportSessions {
@@ -1783,7 +1784,7 @@ mod tests {
                             title,
                             agent: String::new(),
                             directory: String::new(),
-                            updated_ms: 0,
+                            updated_ms: *self.session_updated_ms.lock().unwrap(),
                             outcome: String::new(),
                             total_tokens: 0,
                             busy: true,
@@ -1806,14 +1807,18 @@ mod tests {
                     title,
                     agent: String::new(),
                     directory: String::new(),
-                    updated_ms: 0,
+                    updated_ms: *self.session_updated_ms.lock().unwrap(),
                     outcome: String::new(),
                     total_tokens: 0,
                     busy: true,
                 });
             Ok(id)
         }
-        async fn prompt(&self, _s: &str, _t: &str) -> UsecaseResult<()> {
+        async fn prompt(&self, s: &str, text: &str) -> UsecaseResult<()> {
+            self.prompts
+                .lock()
+                .unwrap()
+                .push((s.to_string(), text.to_string()));
             if self.fail_prompt.load(Ordering::SeqCst) {
                 Err(crate::error::UsecaseError::ExecutorTransport(
                     "prompt s: transport error".into(),
@@ -1890,6 +1895,8 @@ mod tests {
             fail_create: fail_create.into(),
             fail_prompt: fail_prompt.into(),
             created_but_lost: false.into(),
+            session_updated_ms: Mutex::new(u64::MAX),
+            prompts: Mutex::new(Vec::new()),
         })
     }
 
@@ -1923,6 +1930,15 @@ mod tests {
         assert_eq!(fired.len(), 1, "сессия текущего файра найдена и принята");
         assert_eq!(fired[0].session, "ses_transport");
         assert_eq!(sessions.existing.lock().unwrap().len(), 1, "сироты нет");
+        let delivered = sessions.prompts.lock().unwrap();
+        assert_eq!(delivered.len(), 1, "промпт доставлен ровно один раз");
+        assert_eq!(delivered[0].0, "ses_transport");
+        assert!(
+            delivered[0]
+                .1
+                .contains(&run_marker("cron/тест/README", None)),
+            "в промпте маркер текущего файра"
+        );
     }
 
     #[tokio::test]
@@ -1965,6 +1981,35 @@ mod tests {
             state.row("тест").last_fire_ms,
             before,
             "прошлый файр не принимается"
+        );
+    }
+
+    #[tokio::test]
+    async fn long_title_previous_session_is_not_adopted_when_stale() {
+        let title = "QA: еженедельный аудит кода ai-toolbox на всех проектах";
+        let docs = std::collections::HashMap::from([(
+            "cron/тест/README".to_string(),
+            format!("---\ntitle: {title}\nschedule: 5m\nproject: uwuwu\n---\nТело"),
+        )]);
+        let wiki = Arc::new(MemWiki(Mutex::new(docs)));
+        let sessions = transport_sessions(false, false);
+        let clock = SettableClock::at(epoch_ms(20780, 1, 0, 0));
+        let state = MemCronState::new();
+        let u = transport_uc_with_wiki(wiki, sessions.clone(), clock.clone(), state.clone());
+        u.tick().await.unwrap();
+        clock.set(epoch_ms(20780, 1, 5, 0));
+        u.tick().await.unwrap(); // сессия прошлого файра
+        let before = state.row("тест").last_fire_ms;
+        for session in sessions.existing.lock().unwrap().iter_mut() {
+            session.updated_ms = epoch_ms(20780, 1, 5, 0);
+        }
+        sessions.fail_create.store(true, Ordering::SeqCst);
+        clock.set(epoch_ms(20780, 1, 10, 0));
+        assert!(u.tick().await.unwrap().is_empty());
+        assert_eq!(state.row("тест").last_fire_ms, before, "слот возвращён");
+        assert!(
+            sessions.prompts.lock().unwrap().len() <= 2,
+            "промпт не ушёл в сессию прошлого файра"
         );
     }
 
