@@ -68,9 +68,7 @@ fn seeded_comment(number: u64, error: &str) -> CommentRef {
     CommentRef {
         id: format!("c-automerge-{number}"),
         created_ms: 2,
-        body: TickUseCase::automerge_probe_failure_comment(
-            &UsecaseError::Pr(error.to_string()).to_string(),
-        ),
+        body: TickUseCase::automerge_probe_failure_comment(error),
     }
 }
 
@@ -572,6 +570,27 @@ async fn automerge_probe_error_same_error_does_not_repeat_comment() {
     assert!(
         !log.iter().any(|l| l.starts_with("comment#91=")),
         "второй тик с той же ошибкой не пишет: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_bounce_write_failure_does_not_post_probe_comment() {
+    // Ревью Low (#2212): отказ записи в bounce — не отказ пробы: текст
+    // «проба PR отказала» там лгал бы (проба прошла, статус уже переводится)
+    let mut t = task(93, Status::UserReview);
+    carrier(&mut t, 93, true);
+    let (u, board, _, _) = usecase(vec![t], PrState::Closed);
+    board
+        .status_fails
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+
+    let err = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
+
+    assert!(!matches!(err, UsecaseError::Pr(_)), "{err:?}");
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.contains("проба PR отказала")),
+        "отказ bounce не комментируется текстом отказа пробы: {log:?}"
     );
 }
 

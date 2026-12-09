@@ -1165,8 +1165,8 @@ impl TickUseCase {
     /// нужен. Отказ чтения ленты не глушит причину (fail-open), отказ
     /// поста уходит в лог через общий `action.failed`. `Pending` (NFT-2)
     /// сюда не попадает: это норма без следа.
-    async fn report_automerge_probe_failure(&self, task: &Task, error: &UsecaseError) {
-        let body = Self::automerge_probe_failure_comment(&error.to_string());
+    async fn report_automerge_probe_failure(&self, task: &Task, message: &str) {
+        let body = Self::automerge_probe_failure_comment(message);
         match self.board.latest_comments(task.number()).await {
             Ok(comments) if comments.last().is_some_and(|last| last.body == body) => return,
             Ok(_) => {}
@@ -1203,10 +1203,14 @@ impl TickUseCase {
         let merged = match self.automerge(view.board, task, effects.out).await {
             Ok(merged) => merged,
             Err(e) => {
-                // NFT-1 (#2212): отказ пробы — не bounce и не смена статуса,
-                // но причина обязана дойти до задачи: иначе строка висит в
-                // Review без следа (инстанс origa#2052)
-                self.report_automerge_probe_failure(task, &e).await;
+                // NFT-1 (#2212): только отказ пробы (Pr) даёт коммент —
+                // причина обязана дойти до задачи, иначе строка висит в
+                // Review без следа (инстанс origa#2052). Отказы bounce
+                // (Board/Session) под этот текст не попадают: там проба
+                // прошла и «проба PR отказала» было бы ложью
+                if let UsecaseError::Pr(message) = &e {
+                    self.report_automerge_probe_failure(task, message).await;
+                }
                 return Err(self.log_action_failed(task, e));
             }
         };
