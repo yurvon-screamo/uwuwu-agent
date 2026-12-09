@@ -93,6 +93,13 @@ impl DocsGrepUseCase {
         if req.pattern.is_empty() {
             return Err(GrepError::Input("pattern is required".into()));
         }
+        // Строки режутся по `\n` с отбрасыванием `\r`: многострочная игла
+        // не может совпасть, а «чистый ноль» для неё — ложное отсутствие.
+        if req.pattern.contains(['\n', '\r']) {
+            return Err(GrepError::Input(
+                "pattern must be a single line (no newline or carriage return)".into(),
+            ));
+        }
         if req.pattern.chars().count() > MAX_PATTERN_CHARS {
             return Err(GrepError::Input(format!(
                 "pattern exceeds {MAX_PATTERN_CHARS} chars"
@@ -104,7 +111,7 @@ impl DocsGrepUseCase {
         let prefix = sanitize_slug(&req.prefix);
         let (sha, docs) = self
             .wiki
-            .read_docs(&prefix)
+            .read_docs()
             .await
             .map_err(|e: UsecaseError| GrepError::Source(e.to_string()))?;
         if !is_sha40(&sha) {
@@ -113,9 +120,7 @@ impl DocsGrepUseCase {
         // Пустой снимок — отказ при любом префиксе; префикс без совпадений
         // при живом снимке даёт честный ноль с `docs_seen: 0`.
         if docs.is_empty() {
-            return Err(GrepError::Source(
-                "wiki tarball has no .md docs under docs/".into(),
-            ));
+            return Err(GrepError::Source("wiki snapshot has no docs".into()));
         }
         Ok(grep_bulk(&docs, &req.pattern, &prefix, req.top, &sha))
     }
@@ -202,7 +207,7 @@ fn fragment(line: &str, byte_at: usize, pattern: &str) -> String {
     out
 }
 
-/// Таб и перевод строки вwire-поле ломают разбор по табуляциям.
+/// Таб и перевод строки в полях ломают разбор по табуляциям.
 fn clean_ws(slug: &str, fragment: &str) -> (String, String, usize) {
     let scrub = |s: &str| -> (String, usize) {
         let mut n = 0;
@@ -440,6 +445,20 @@ mod tests {
                 .await
                 .expect_err("отказ");
             assert_eq!(zero, GrepError::Input("top must be >= 1".into()));
+            for needle in ["env:false\nx", "env:false\r", "a\nb"] {
+                let multiline = usecase
+                    .run(&GrepRequest {
+                        pattern: needle.into(),
+                        prefix: String::new(),
+                        top: 50,
+                    })
+                    .await
+                    .expect_err("многострочная игла — отказ до чтения");
+                assert!(
+                    matches!(&multiline, GrepError::Input(m) if m.contains("single line")),
+                    "{needle:?}: {multiline:?}"
+                );
+            }
         });
     }
 

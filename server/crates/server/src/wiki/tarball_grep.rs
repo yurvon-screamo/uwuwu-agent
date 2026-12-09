@@ -1,9 +1,9 @@
 //! Серверное чтение вики одним GET tarball коммита (uwuwu#2053).
 //!
 //! Один запрос на вызов, sha из префикса архива, codeload-редирект идёт
-//! внутри reqwest. Никаких HTTP-моков (ADR-110): здесь живут только
-//! чистые функции построения URL/отбора/predicate повтора и адаптер,
-//! проверяемый живым `#[ignore]`-тестом.
+//! внутри reqwest. Никаких HTTP-моков (ADR-110): здесь живут чистые функции
+//! URL/отбора/предиката повтора и разбора, проверяемые на архивах из памяти,
+//! плюс адаптер с живым `#[ignore]`-тестом.
 
 use reqwest::StatusCode;
 use std::io::Read;
@@ -12,9 +12,9 @@ use uwuwu_usecase::runtime_cfg::github as cfg;
 use uwuwu_usecase::{sanitize_slug, BulkDoc, UsecaseError, UsecaseResult};
 
 /// Все рабочие числа приходят из `[github]` config.toml (uwuwu#1726).
+/// Таймаута здесь нет: он задан один раз на HTTP-клиенте адаптера.
 struct BulkCfg {
     url: String,
-    timeout: Duration,
     deadline: Duration,
     pause: Duration,
     attempts: u32,
@@ -26,7 +26,6 @@ impl BulkCfg {
     fn from_runtime(repo: &str, branch: &str) -> Self {
         Self {
             url: tarball_url(repo, branch),
-            timeout: Duration::from_secs(cfg::docs_grep_timeout_secs()),
             deadline: Duration::from_secs(cfg::docs_grep_deadline_secs()),
             pause: Duration::from_millis(cfg::transport_retry_pause_ms()),
             attempts: cfg::transport_retry_attempts().max(1),
@@ -41,14 +40,34 @@ pub(crate) fn tarball_url(repo: &str, branch: &str) -> String {
     format!("https://api.github.com/repos/{repo}/tarball/{branch}")
 }
 
-/// Повтор — только на быстрый отказ транспорта/short-lived 5xx.
+/// Причина отказа, по которой решается повтор. Таймаут не ретраится:
+/// после него бюджет уже израсходован, вызов всё равно упрется в дедлайн.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RetryKind {
+    Transport,
+    Timeout,
+    Status(StatusCode),
+}
+
+/// Повтор — только на быстрый обрыв транспорта и short-lived 5xx.
 /// 403/429 классифицируются `gherr` до этого и никогда не ретраятся;
-/// ошибка разбора архива тоже не ретраится (отказ без частичного ответа).
-pub(crate) fn should_retry(status: Option<StatusCode>) -> bool {
-    match status {
-        None => true,
-        Some(s) => matches!(s.as_u16(), 502 | 504),
+/// ошибка разбора архива не ретраится (отказ без частичного ответа).
+pub(crate) fn should_retry(kind: RetryKind) -> bool {
+    match kind {
+        RetryKind::Transport => true,
+        RetryKind::Timeout => false,
+        RetryKind::Status(s) => matches!(s.as_u16(), 502 | 504),
     }
+}
+
+/// Повтор возможен, только если осталось время и на паузу, и на саму
+/// попытку: иначе лог обещает «один короткий повтор», которого не будет.
+fn retry_allowed(kind: RetryKind, attempt: u32, conf: &BulkCfg, elapsed: Duration) -> bool {
+    attempt < conf.attempts
+        && should_retry(kind)
+        && elapsed
+            .checked_add(conf.pause)
+            .is_some_and(|after_pause| after_pause < conf.deadline)
 }
 
 /// Sha — последние 40 hex-знаков первого компонента пути архива.
@@ -98,11 +117,11 @@ async fn fetch_body(
         if started.elapsed() > conf.deadline {
             return Err(deadline_error(&conf.deadline, started.elapsed()));
         }
+        // Таймаут задан на клиенте, здесь запрос его не переопределяет.
         let sent = http
             .get(&conf.url)
             .bearer_auth(token)
             .header("Accept", "application/vnd.github+json")
-            .timeout(conf.timeout)
             .send()
             .await;
         let resp = match sent {
@@ -110,9 +129,14 @@ async fn fetch_body(
             Err(e) => {
                 // URL редиректа codeload несёт подписанный token — в текст
                 // ошибки он не попадает (reqwest 0.12 печатает URL в Error).
+                let kind = if e.is_timeout() {
+                    RetryKind::Timeout
+                } else {
+                    RetryKind::Transport
+                };
                 let clean = e.without_url().to_string();
-                if should_retry(None) && attempt < conf.attempts {
-                    retry_warn(attempt, None, &clean);
+                if retry_allowed(kind, attempt, conf, started.elapsed()) {
+                    retry_warn(attempt, kind, &clean);
                     tokio::time::sleep(conf.pause).await;
                     continue;
                 }
@@ -126,8 +150,9 @@ async fn fetch_body(
         if let Some(fail) = crate::gherr::classify(status, &headers) {
             return Err(UsecaseError::Board(format!("wiki tarball: {fail}")));
         }
-        if should_retry(Some(status)) && attempt < conf.attempts {
-            retry_warn(attempt, Some(status), "");
+        let kind = RetryKind::Status(status);
+        if retry_allowed(kind, attempt, conf, started.elapsed()) {
+            retry_warn(attempt, kind, "");
             tokio::time::sleep(conf.pause).await;
             continue;
         }
@@ -139,9 +164,14 @@ async fn fetch_body(
         match resp.bytes().await {
             Ok(bytes) => return Ok(bytes.to_vec()),
             Err(e) => {
+                let kind = if e.is_timeout() {
+                    RetryKind::Timeout
+                } else {
+                    RetryKind::Transport
+                };
                 let clean = e.without_url().to_string();
-                if attempt < conf.attempts {
-                    retry_warn(attempt, None, &clean);
+                if retry_allowed(kind, attempt, conf, started.elapsed()) {
+                    retry_warn(attempt, kind, &clean);
                     tokio::time::sleep(conf.pause).await;
                     continue;
                 }
@@ -155,17 +185,19 @@ async fn fetch_body(
     )))
 }
 
-fn retry_warn(attempt: u32, status: Option<StatusCode>, error: &str) {
+fn retry_warn(attempt: u32, kind: RetryKind, error: &str) {
     tracing::warn!(
         event = "wiki.bulk.retry",
         attempt,
-        ?status,
+        ?kind,
         error,
         "tarball refused or broke before decoding; one short retry"
     );
 }
 
 /// Архив читается потоком; сжатое тело (~7.6 МБ) уже в памяти.
+/// Позиция записи в итераторе — единственный доступный адрес отказа до
+/// чтения пути; после `entry.path()` в сообщении есть сам путь/слаг.
 fn decode_snapshot(
     body: &[u8],
     conf: &BulkCfg,
@@ -183,18 +215,18 @@ fn decode_snapshot(
     let mut sha: Option<String> = None;
     let mut docs: Vec<BulkDoc> = Vec::new();
     let mut text_bytes = 0usize;
-    for entry in entries {
+    for (index, entry) in entries.enumerate() {
         if started.elapsed() > conf.deadline {
             return Err(deadline_error(&conf.deadline, started.elapsed()));
         }
         let mut entry = entry.map_err(|e| {
             UsecaseError::Board(format!(
-                "wiki tarball: failed to read an archive entry: {e}"
+                "wiki tarball: failed to read archive entry #{index}: {e}"
             ))
         })?;
         let path = entry
             .path()
-            .map_err(|e| UsecaseError::Board(format!("wiki tarball path: {e}")))?
+            .map_err(|e| UsecaseError::Board(format!("wiki tarball path at #{index}: {e}")))?
             .to_string_lossy()
             .into_owned();
         // Служебная запись PAX: sha-префикса нет; живой архив хаба её несёт.
@@ -221,7 +253,7 @@ fn decode_snapshot(
         if docs.len() >= conf.docs_cap {
             tracing::warn!(event = "wiki.bulk.cap", kind = "docs", cap = conf.docs_cap);
             return Err(UsecaseError::Board(format!(
-                "wiki tarball: docs cap {} exceeded",
+                "wiki tarball: docs cap {} exceeded at «{slug}»",
                 conf.docs_cap
             )));
         }
@@ -235,7 +267,7 @@ fn decode_snapshot(
         if text_bytes > conf.text_cap {
             tracing::warn!(event = "wiki.bulk.cap", kind = "text", cap = conf.text_cap);
             return Err(UsecaseError::Board(format!(
-                "wiki tarball: text cap {} bytes exceeded",
+                "wiki tarball: text cap {} bytes exceeded at «{slug}»",
                 conf.text_cap
             )));
         }
@@ -267,6 +299,123 @@ fn deadline_error(deadline: &Duration, elapsed: Duration) -> UsecaseError {
 mod tests {
     use super::*;
 
+    const SHA: &str = "ba9fbdbf0123456789abcdef0123456789abcdef";
+
+    /// Архив из памяти: тот же формат, что отдаёт GitHub, без сети (ADR-110).
+    fn gz_tar(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        {
+            let mut builder = tar::Builder::new(&mut gz);
+            for (path, body) in entries {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(body.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                builder
+                    .append_data(&mut header, path, *body)
+                    .expect("append");
+            }
+            builder.finish().expect("tar finish");
+        }
+        gz.finish().expect("gzip finish")
+    }
+
+    fn cfg(docs_cap: usize, text_cap: usize) -> BulkCfg {
+        BulkCfg {
+            url: tarball_url("repo", "main"),
+            deadline: Duration::from_secs(30),
+            pause: Duration::from_millis(1),
+            attempts: 1,
+            docs_cap,
+            text_cap,
+        }
+    }
+
+    fn err_text(res: UsecaseResult<(String, Vec<BulkDoc>)>) -> String {
+        res.expect_err("отказ").to_string()
+    }
+
+    #[test]
+    fn full_snapshot_keeps_long_pax_paths_and_skips_service_entries() {
+        let root = format!("yurvon-screamo-uwuwu-hub-{SHA}");
+        let long =
+            "Experience/Длинный путь с \"кавычкой\" и \\ обратной косой/длинное имя файла.md";
+        let long_slug = &long[..long.len() - ".md".len()];
+        let bytes = gz_tar(&[
+            ("pax_global_header", b"service"),
+            (
+                &format!("{root}/docs/Projects/uwuwu/ADR.md"),
+                b"env:false\n",
+            ),
+            (&format!("{root}/docs/{long}"), b"env:false\n"),
+            (&format!("{root}/docs/a.txt"), b"env:false\n"),
+            (&format!("{root}/LICENSE"), b"env:false\n"),
+        ]);
+        let (sha, docs) =
+            decode_snapshot(&bytes, &cfg(100, 1_000_000), Instant::now()).expect("полный снимок");
+        assert_eq!(sha, SHA);
+        assert_eq!(docs.len(), 2, "служебная запись и не-.md пропущены");
+        assert!(docs.iter().any(|d| d.slug == "Projects/uwuwu/ADR"));
+        assert!(docs.iter().any(|d| d.slug == long_slug), "длинный PAX-путь");
+    }
+
+    #[test]
+    fn truncation_inside_gzip_data_is_a_refusal_without_partial_docs() {
+        let root = format!("yurvon-screamo-uwuwu-hub-{SHA}");
+        let body = "env:false\n".repeat(20_000);
+        let bytes = gz_tar(&[(
+            &format!("{root}/docs/Projects/uwuwu/Big.md"),
+            body.as_bytes(),
+        )]);
+        let cut = bytes.len() / 2;
+        let msg = err_text(decode_snapshot(
+            &bytes[..cut],
+            &cfg(100, 10_000_000),
+            Instant::now(),
+        ));
+        assert!(msg.contains("wiki tarball"), "{msg}");
+    }
+
+    #[test]
+    fn html_and_empty_bodies_are_refusals() {
+        let html = b"<html><body>rate limit</body></html>";
+        assert!(
+            err_text(decode_snapshot(html, &cfg(100, 1000), Instant::now()))
+                .contains("wiki tarball")
+        );
+        assert!(
+            err_text(decode_snapshot(b"", &cfg(100, 1000), Instant::now()))
+                .contains("wiki tarball")
+        );
+    }
+
+    #[test]
+    fn mixed_commit_prefixes_are_a_refusal() {
+        let other = "0000000000000000000000000000000000000000";
+        let bytes = gz_tar(&[
+            (&format!("yurvon-screamo-uwuwu-hub-{SHA}/docs/A.md"), b"x"),
+            (&format!("yurvon-screamo-uwuwu-hub-{other}/docs/B.md"), b"y"),
+        ]);
+        let msg = err_text(decode_snapshot(&bytes, &cfg(100, 1000), Instant::now()));
+        assert!(msg.contains("mixed commit prefixes"), "{msg}");
+    }
+
+    #[test]
+    fn docs_cap_and_text_cap_refuse_before_a_partial_answer() {
+        let root = format!("yurvon-screamo-uwuwu-hub-{SHA}");
+        let bytes = gz_tar(&[
+            (&format!("{root}/docs/Projects/uwuwu/A.md"), b"contents"),
+            (&format!("{root}/docs/Projects/uwuwu/B.md"), b"contents"),
+        ]);
+        let docs_err = err_text(decode_snapshot(&bytes, &cfg(1, 1000), Instant::now()));
+        assert!(docs_err.contains("docs cap 1 exceeded"), "{docs_err}");
+        let text_err = err_text(decode_snapshot(&bytes, &cfg(100, 10), Instant::now()));
+        assert!(
+            text_err.contains("text cap 10 bytes exceeded"),
+            "{text_err}"
+        );
+    }
+
     #[test]
     fn url_is_one_rest_call() {
         assert_eq!(
@@ -276,32 +425,62 @@ mod tests {
     }
 
     #[test]
-    fn retry_predicate_excludes_rate_limits_and_parse_errors() {
+    fn retry_predicate_covers_only_502_504_and_broken_transport() {
         // 403, 429 и 404 — не ретрай; 502/504 и обрыв без статуса — ретрай.
         for code in [200u16, 403, 404, 429, 500, 503] {
             let s = StatusCode::from_u16(code).expect("valid status");
-            assert!(!should_retry(Some(s)), "{code} must not retry");
+            assert!(!should_retry(RetryKind::Status(s)), "{code} must not retry");
         }
         for code in [502u16, 504] {
             let s = StatusCode::from_u16(code).expect("valid status");
-            assert!(should_retry(Some(s)), "{code} must retry");
+            assert!(should_retry(RetryKind::Status(s)), "{code} must retry");
         }
-        assert!(should_retry(None));
+        assert!(should_retry(RetryKind::Transport));
+        assert!(!should_retry(RetryKind::Timeout));
+    }
+
+    #[test]
+    fn retry_needs_budget_for_pause_after_a_timeout_is_excluded() {
+        let mut conf = cfg(100, 1000);
+        conf.attempts = 2;
+        assert!(retry_allowed(
+            RetryKind::Transport,
+            1,
+            &conf,
+            Duration::from_secs(1)
+        ));
+        // Осталось меньше паузы — повтора нет, лог обещать его не должен.
+        assert!(!retry_allowed(
+            RetryKind::Transport,
+            1,
+            &conf,
+            Duration::from_millis(29_999)
+        ));
+        assert!(!retry_allowed(
+            RetryKind::Timeout,
+            1,
+            &conf,
+            Duration::from_secs(1)
+        ));
+        assert!(!retry_allowed(
+            RetryKind::Status(StatusCode::BAD_GATEWAY),
+            2,
+            &conf,
+            Duration::from_secs(1)
+        ));
     }
 
     #[test]
     fn sha_is_the_last_40_hex_of_the_archive_root() {
-        let sha = "ba9fbdbf0123456789abcdef0123456789abcdef";
-        let path = format!("yurvon-screamo-uwuwu-hub-{sha}/docs/Projects/uwuwu/README.md");
-        assert_eq!(sha_from_path(&path).as_deref(), Ok(sha));
+        let path = format!("yurvon-screamo-uwuwu-hub-{SHA}/docs/Projects/uwuwu/README.md");
+        assert_eq!(sha_from_path(&path).as_deref(), Ok(SHA));
         assert!(sha_from_path("missing-root/docs/a.md").is_err());
         assert!(sha_from_path(&format!("root-{}/docs/a.md", "z".repeat(40))).is_err());
     }
 
     #[test]
     fn only_regular_md_under_docs_become_slugs() {
-        let sha = "ba9fbdbf0123456789abcdef0123456789abcdef";
-        let root = format!("yurvon-screamo-uwuwu-hub-{sha}");
+        let root = format!("yurvon-screamo-uwuwu-hub-{SHA}");
         assert_eq!(
             doc_slug_from_path(&format!("{root}/docs/Projects/uwuwu/ADR.md"), &root).as_deref(),
             Some("Projects/uwuwu/ADR")

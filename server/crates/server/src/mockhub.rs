@@ -1006,11 +1006,7 @@ impl uwuwu_usecase::WikiRepo for MemoryHub {
     }
 
     /// Снимок стенда для точного поиска: sha фиктивен, содержимое живое.
-    async fn read_docs(
-        &self,
-        prefix: &str,
-    ) -> UsecaseResult<(String, Vec<uwuwu_usecase::BulkDoc>)> {
-        let _ = prefix; // отбор по сегментам делает юзкейс
+    async fn read_docs(&self) -> UsecaseResult<(String, Vec<uwuwu_usecase::BulkDoc>)> {
         self.with_state(|state| {
             let mut docs: Vec<_> = state
                 .docs

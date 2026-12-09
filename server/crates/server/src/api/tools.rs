@@ -233,10 +233,14 @@ pub fn tool_descriptors() -> Value {
              truncated, docs_seen and optional ws_normalized; each following line is \
              slug<TAB>line<TAB>column<TAB>fragment. Column is a Unicode-scalar offset, not bytes; \
              line numbers start at 1; the fragment window is 160 scalars on each side of the \
-             needle. Counts are exact even when output is capped at top hits (default 50, max \
-             200); a prefix with no matches returns matches: 0, while an empty archive or a \
-             broken/capped read is a loud refusal with numbers, never a false empty result. \
-             One tarball of one commit is fetched per call",
+             needle. The needle must be a single line: a newline or carriage return is refused. \
+             Counts are exact even when output is capped at top hits (default 50, max 200); with \
+             truncated: yes, shown is the first top hits in slug order, not a sample. \
+             docs_seen is the number of docs named by path: 0 means the prefix matched no doc \
+             (check for a typo), while matches: 0 with docs_seen > 0 is an honest absence. \
+             Tabs/newlines in slugs and fragments become <WS> and add ws_normalized to the \
+             header. An empty archive or a broken/capped read is a loud refusal, never a false \
+             empty result. One tarball of one commit is fetched per call",
             object(json!({
                 "pattern": string("literal substring (case-sensitive; regex is not supported)"),
                 "path": string("optional slug prefix, e.g. Projects/uwuwu; empty — whole wiki"),
@@ -785,19 +789,13 @@ impl ToolHub {
     }
 
     async fn docs_grep(&self, args: &Value) -> Result<Value, String> {
+        // Здесь только разбор типов аргументов; инварианты (пустая,
+        // многострочная и слишком длинная игла, top) держит юзкейс — его
+        // сообщения и уходят наружу через `e.to_string()`.
         let pattern = arg_str(args, "pattern");
-        if pattern.is_empty() {
-            return Err("pattern is required".into());
-        }
-        if pattern.chars().count() > uwuwu_usecase::docs_grep::MAX_PATTERN_CHARS {
-            return Err("pattern exceeds 256 chars".into());
-        }
         let top = match args.get("top") {
             None => uwuwu_usecase::docs_grep::DEFAULT_TOP,
-            Some(v) => match v.as_i64() {
-                Some(n) if n > 0 => n as usize,
-                _ => return Err("top must be a positive integer".into()),
-            },
+            Some(v) => v.as_u64().unwrap_or(0) as usize,
         };
         let report = self
             .grep

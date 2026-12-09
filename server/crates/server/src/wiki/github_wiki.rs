@@ -215,11 +215,11 @@ impl WikiRepo for GitHubWiki {
         Ok(self.fetch_doc(slug).await?.map(|doc| doc.content))
     }
 
-    /// Один GET tarball одного коммита (#2053). Префикс — подсказка
-    /// адаптеру; отбор по сегментам делает юзкейс, чтобы префикс без
+    /// Один GET tarball одного коммита (#2053). Адаптер отдаёт полный
+    /// снимок; отбор по сегментам делает юзкейс, чтобы префикс без
     /// совпадений оставался честным нулём, а пустой архив — отказом.
-    async fn read_docs(&self, prefix: &str) -> UsecaseResult<(String, Vec<BulkDoc>)> {
-        tracing::debug!(event = "wiki.bulk.read", prefix, "tarball snapshot");
+    async fn read_docs(&self) -> UsecaseResult<(String, Vec<BulkDoc>)> {
+        tracing::debug!(event = "wiki.bulk.read", "tarball snapshot");
         super::tarball_grep::fetch_snapshot(&self.grep_http, &self.token, &self.repo, &self.branch)
             .await
     }
@@ -438,10 +438,7 @@ mod tests {
             token,
             None,
         );
-        let (sha, docs) = wiki
-            .read_docs("Projects/uwuwu")
-            .await
-            .expect("живой снимок tarball");
+        let (sha, docs) = wiki.read_docs().await.expect("живой снимок tarball");
         assert_eq!(sha.len(), 40, "sha из префикса архива: {sha}");
         assert!(sha.bytes().all(|b| b.is_ascii_hexdigit()));
         assert!(!docs.is_empty(), "живой архив несёт доки");

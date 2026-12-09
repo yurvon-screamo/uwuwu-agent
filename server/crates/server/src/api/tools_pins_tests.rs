@@ -2783,6 +2783,8 @@ fn return_form_trap_hints_present() {
                 "tab-separated",
                 "truncated",
                 "docs_seen",
+                "single line",
+                "<WS>",
             ],
         ),
     ];
@@ -2840,16 +2842,27 @@ async fn docs_grep_dispatcher_returns_header_and_parseable_hits() {
 }
 
 #[tokio::test]
-async fn docs_grep_refuses_empty_pattern_and_nonpositive_top() {
+async fn docs_grep_refuses_bad_input_before_reading_the_port() {
     let tools = hub();
-    let empty = call(&tools, "docs_grep", json!({}))
-        .await
-        .expect_err("отказ до чтения");
-    assert_eq!(empty, "pattern is required");
-    let top = call(&tools, "docs_grep", json!({ "pattern": "x", "top": 0 }))
-        .await
-        .expect_err("отказ до чтения");
-    assert_eq!(top, "top must be a positive integer");
+    let cases = [
+        (json!({}), "pattern is required"),
+        (json!({ "pattern": "x", "top": 0 }), "top must be >= 1"),
+        (json!({ "pattern": "x", "top": -3 }), "top must be >= 1"),
+        (
+            json!({ "pattern": "env:false\nx" }),
+            "pattern must be a single line",
+        ),
+        (
+            json!({ "pattern": "x".repeat(257) }),
+            "pattern exceeds 256 chars",
+        ),
+    ];
+    for (args, expected) in cases {
+        let err = call(&tools, "docs_grep", args)
+            .await
+            .expect_err("отказ до чтения");
+        assert!(err.contains(expected), "{expected}: {err}");
+    }
 }
 
 #[tokio::test]
