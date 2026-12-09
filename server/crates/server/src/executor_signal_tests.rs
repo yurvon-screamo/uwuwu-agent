@@ -8,11 +8,36 @@
 use std::sync::{Arc, Mutex};
 
 use uwuwu_usecase::bots::{TelegramGateway, TgUpdate};
-use uwuwu_usecase::{ExecutorLoudness, IncidentLoudness, UsecaseError, UsecaseResult};
+use uwuwu_usecase::{
+    ExecutorLoudness, IncidentLoudness, TaskBoardRepo, UsecaseError, UsecaseResult,
+};
 
-use super::{executor_unavailable_signal, transport_loss_signal};
+use super::{executor_unavailable_signal, post_transport_loss_comments, transport_loss_signal};
 
 const MIN: u64 = 60_000;
+
+#[tokio::test]
+async fn work_loss_without_notify_reports_unnotified_and_keeps_cooldown() {
+    let mut loudness = IncidentLoudness::new(1, 60 * MIN, 60 * MIN);
+
+    assert!(
+        transport_loss_signal(&None, &mut loudness, 0, 1, &[42]).await,
+        "[notify] off — эпизод всё равно регистрируется (лог `loss.unnotified`)"
+    );
+    assert!(!transport_loss_signal(&None, &mut loudness, 10 * MIN, 1, &[43]).await);
+}
+
+#[tokio::test]
+async fn loss_comment_is_posted_once_per_row_per_episode() {
+    let board = Arc::new(crate::mockhub::MemoryHub::from_env()) as Arc<dyn TaskBoardRepo>;
+    let mut commented = std::collections::HashSet::new();
+
+    post_transport_loss_comments(&board, &[42, 42, 43], &mut commented).await;
+    post_transport_loss_comments(&board, &[42, 43], &mut commented).await;
+
+    assert_eq!(board.latest_comments(42).await.expect("comment").len(), 1);
+    assert_eq!(board.latest_comments(43).await.expect("comment").len(), 1);
+}
 
 #[tokio::test]
 async fn first_work_loss_signals_and_cooldown_holds_the_next_one() {
@@ -20,9 +45,9 @@ async fn first_work_loss_signals_and_cooldown_holds_the_next_one() {
     let notify = Some((tg.clone() as Arc<dyn TelegramGateway>, 42));
     let mut loudness = IncidentLoudness::new(1, 60 * MIN, 60 * MIN);
 
-    assert!(transport_loss_signal(&notify, &mut loudness, 0, 1).await);
+    assert!(transport_loss_signal(&notify, &mut loudness, 0, 1, &[42]).await);
     assert!(
-        !transport_loss_signal(&notify, &mut loudness, 10 * MIN, 2).await,
+        !transport_loss_signal(&notify, &mut loudness, 10 * MIN, 2, &[43, 44]).await,
         "второй отказ эпизода — коммент на строке, но не второй TG"
     );
 

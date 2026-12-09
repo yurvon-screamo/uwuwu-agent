@@ -1195,33 +1195,39 @@ async fn transport_loss_signal(
     loudness: &mut IncidentLoudness,
     now_ms: u64,
     losses: usize,
+    rows: &[u64],
 ) -> bool {
     if !loudness.register(now_ms) {
         return false;
     }
     let text = format!(
         "⚠︎ uwuwu: потеря работы — {losses} транспортных отказов исполнителя \
-         за {} мин. Действие конвейера не выполнено; разбор — в логе `action.failed` \
-         и `executor.transport_failed`.",
-        INCIDENT_WINDOW_MS / 60_000,
+         в этом тике (строки {rows:?}). Действие конвейера не выполнено; разбор — \
+         в логе `action.failed` и `executor.transport_failed`.",
     );
     match notify {
         Some((tg, chat)) => match tg.send_message(*chat, &text).await {
             Ok(()) => tracing::warn!(
                 event = "loss.signal_sent",
-                losses = losses,
+                source = "action",
+                count = losses,
+                numbers = ?rows,
                 "Сигнал потери работы отправлен владельцу"
             ),
             Err(e) => tracing::error!(
                 event = "loss.signal_failed",
-                losses = losses,
+                source = "action",
+                count = losses,
+                numbers = ?rows,
                 error = %e,
                 "Сигнал потери работы не отправлен"
             ),
         },
         None => tracing::warn!(
             event = "loss.unnotified",
-            losses = losses,
+            source = "action",
+            count = losses,
+            numbers = ?rows,
             losses_in_window = loudness.escalations_in_window(),
             "Потеря работы: [notify] не настроен — сигнала нет"
         ),
@@ -1230,7 +1236,7 @@ async fn transport_loss_signal(
 }
 
 /// Видимость потери на самой строке (#1980): один коммент на строку на
-/// эпизод. Тик-коммент для wake-пути чужой — следующем тике строка получит
+/// эпизод. Тик-коммент для wake-пути чужой — на следующем тике строка получит
 /// ход; текст явно снимает требование действия от агента.
 async fn post_transport_loss_comments(
     board: &Arc<dyn TaskBoardRepo>,
@@ -1378,6 +1384,7 @@ async fn tick_loop(args: TickLoopArgs) {
                         &mut loss_loudness,
                         clock.now_ms(),
                         outcome.transport_losses,
+                        &outcome.transport_loss_rows,
                     )
                     .await
                     {
