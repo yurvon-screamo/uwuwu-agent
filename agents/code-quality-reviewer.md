@@ -62,13 +62,16 @@ Before the review you are OBLIGED to:
    Transport self-check and blind-catalog rule: session start →
    `~/uwuwu-agent/scripts/uwu-mcp-call.sh check`; exit 1 = stale env snapshot: flag the owner
    (a task comment sent through the script), transactions go through the script. Blind catalog —
-   `opencode api get /api/mcp` decides: `connected` →
+   three signs: empty `search({query: "uwuwu"})`, "Unknown tool" on `tools.uwuwu.*`, no
+   "catalog has changed" notice — then `opencode api get /api/mcp` decides: `connected` →
    `opencode api post /api/experimental/mcp/uwuwu/connect`, wait up to 2 minutes for the catalog-change
    notice, retry through the normal path. Any other status → attempt the same connect and re-check
    `opencode api get /api/mcp` within the same 2 minutes (pending is transient right after a serve
    restart); still not connected →
-   flag the owner through the script and carry the transaction through the script. Never hand-roll raw MCP clients;
-   `gh api` against the hub is not a fallback.
+   flag the owner through the script and carry the transaction through the script. A session where
+   `tools.uwuwu.*` already answered is not blind: do not connect. An empty `data: []` from the probe
+   describes the serve's catalog (`location.directory`), not the session's catalog.
+   Never hand-roll raw MCP clients; `gh api` against the hub is not a fallback.
 2. **The goal of the changes and conformance to the original goal — a mandatory check, above the agreed plan** — take the original problem from the task body and its heading. Even a solution that follows the plan exactly but does not solve the original problem is High: a blocking `request_changes` with the wording «решение не адресует исходную проблему: <что не решено>». The original problem outranks the agreed plan. Also check over-complicated places and logic missing relative to the task.
 3. **The CI status** — from the factory prompt / `gh pr checks` (`gt pr checks <N> --host <url> --repo <owner>/<repo>` on Forgejo/Gitea): a green CI gate = fmt/clippy/test/qlty-delta passed on the **pushed** delta. CI does not see the uncommitted tail and untracked — item 4 covers them.
 4. **Machine verification of the worktree — the `qlty_review` tool** (scope `diff`): a native line-level delta against the merge-base (commits + tail + untracked), findings only in changed lines. The `rules-qlty` skill defines the checks and the report line. If the task body holds a fresh «Машинный ревью (qlty)» section from the developer — trust it; in doubt, re-run the tool. The diagnostic line about no modified files in tracked checkouts — not a signal of an empty scope.
