@@ -10,8 +10,8 @@ use crate::pipeline::tick::{
 use crate::ports::{CommentRef, Liveness, SessionSpec};
 use crate::router::Gateway;
 use uwuwu_domain::{
-    gate, sighting_known, Action, Agent, AgentSlot, Gate, LoopOutcome, Priority, Slot, SpawnLoop,
-    SpawnPolicy, Status, Task,
+    gate_with_high_bypass, sighting_known, Action, Agent, AgentSlot, Gate, LoopOutcome, Priority,
+    Slot, SpawnLoop, SpawnPolicy, Status, Task,
 };
 
 /// Итог попытки будильника/респавна stage-сессии.
@@ -325,7 +325,10 @@ impl TickUseCase {
                 let complexity = task.complexity();
                 let slot_model = self.models.for_stage(slot, complexity);
                 let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model);
-                if slot_policy.peak.holds(now) && task.priority() != Priority::High {
+                if slot_policy.peak.holds(now)
+                    && (task.priority() != Priority::High
+                        || !crate::spawn_models::peak_high_bypass(slot))
+                {
                     tracing::info!(
                         event = "wakeup.deferred_peak",
                         number = task.number(),
@@ -447,7 +450,15 @@ impl TickUseCase {
                 let complexity = task.complexity();
                 let slot_model = self.models.for_stage(slot, complexity);
                 let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model);
-                if gate(task, &spawn, slot_policy, global_active, now) != Gate::Allowed {
+                if gate_with_high_bypass(
+                    task,
+                    &spawn,
+                    slot_policy,
+                    global_active,
+                    now,
+                    crate::spawn_models::peak_high_bypass(slot),
+                ) != Gate::Allowed
+                {
                     tracing::info!(
                         event = "respawn.held_by_policy",
                         number = task.number(),
@@ -882,12 +893,13 @@ impl TickUseCase {
         let complexity = task.complexity();
         let slot_model = self.models.for_stage(slot, complexity);
         let slot_policy = crate::spawn_models::peak_policy_for_model(plan.policy, &slot_model);
-        if gate(
+        if gate_with_high_bypass(
             task,
             &spawn,
             slot_policy,
             global_active,
             self.clock.utc_minute(),
+            crate::spawn_models::peak_high_bypass(slot),
         ) != Gate::Allowed
         {
             tracing::info!(

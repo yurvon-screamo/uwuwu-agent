@@ -249,7 +249,9 @@ impl TickUseCase {
         }
         let model = self.models.for_stage(role.slot(), complexity);
         let policy = peak_policy_for_model(ctx.plan.policy, &model);
-        if policy.peak.holds(self.clock.utc_minute()) && priority != Priority::High {
+        if policy.peak.holds(self.clock.utc_minute())
+            && (priority != Priority::High || !crate::spawn_models::peak_high_bypass(role.slot()))
+        {
             ctx.out.questions_deferred += 1;
             return Ok(());
         }

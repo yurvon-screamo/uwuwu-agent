@@ -13,8 +13,9 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{
-    decide, gate, spawn_guard, Action, Awaits, Gate, LoopOutcome, Priority, ReviewRoundStep,
-    SessionSighting, Slot, SpawnGuard, SpawnLoop, SpawnPolicy, Status, Task, REVIEW_ROUND_CAP,
+    decide, gate_with_high_bypass, spawn_guard, Action, Awaits, Gate, LoopOutcome, Priority,
+    ReviewRoundStep, SessionSighting, Slot, SpawnGuard, SpawnLoop, SpawnPolicy, Status, Task,
+    REVIEW_ROUND_CAP,
 };
 
 /// Режим конвейера: observe — только решения в лог; live — исполнение.
@@ -633,12 +634,17 @@ impl TickUseCase {
             let mut victims = Vec::new();
             for (bp, tasks) in boards.iter() {
                 for t in tasks.iter() {
-                    if !t.status().is_active() || t.direct() || t.priority() == Priority::High {
+                    if !t.status().is_active() || t.direct() {
                         continue;
                     }
                     let Some(slot) = t.stage_slot() else {
                         continue;
                     };
+                    // #2206: high обходит пик везде, кроме ревьюер-стадий —
+                    // их идущий ход тоже гасится до конца окна.
+                    if t.priority() == Priority::High && !slot.is_review() {
+                        continue;
+                    }
                     let Some(session) = t.session_of(slot) else {
                         continue;
                     };
@@ -895,14 +901,29 @@ impl TickUseCase {
         let complexity = task.complexity();
         let slot_model = self.models.for_stage(slot, complexity);
         let policy = crate::spawn_models::peak_policy_for_model(view.plan.policy, &slot_model);
-        let mut gated = gate(task, action, policy, *effects.active_now, view.now);
+        let high_bypass = crate::spawn_models::peak_high_bypass(slot);
+        let mut gated = gate_with_high_bypass(
+            task,
+            action,
+            policy,
+            *effects.active_now,
+            view.now,
+            high_bypass,
+        );
         if matches!(gated, Gate::HeldCup { .. })
             && view.plan.mode == Mode::Live
             && self
                 .try_preempt(view.board, task, view.ctx, effects.active_now, effects.out)
                 .await
         {
-            gated = gate(task, action, policy, *effects.active_now, view.now);
+            gated = gate_with_high_bypass(
+                task,
+                action,
+                policy,
+                *effects.active_now,
+                view.now,
+                high_bypass,
+            );
         }
         match gated {
             Gate::Allowed => {

@@ -773,6 +773,7 @@ async fn blind_hold_charges_no_state_recovery_respawn_passes() {
 async fn low_complexity_lost_resurrection_passes_peak() {
     // #1689: resurrection потерянной сессии ревьювера low тоже идёт
     // через отфильтрованный пик-гейт (третий переписанный гейт).
+    // #2206: high-ревьюер на smart не воскреснет до конца окна.
     for (number, priority, complexity) in [
         (45, Priority::Medium, uwuwu_domain::Complexity::Low),
         (46, Priority::High, uwuwu_domain::Complexity::Regular),
@@ -801,8 +802,19 @@ async fn low_complexity_lost_resurrection_passes_peak() {
 
         let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
 
-        assert_eq!(out.lost_deferred, 0, "{number}: resurrection не отложена");
-        assert_eq!(out.spawns_done, 1, "{number}: resurrect-спавн состоялся");
+        if complexity == uwuwu_domain::Complexity::Low {
+            assert_eq!(out.lost_deferred, 0, "{number}: resurrection не отложена");
+            assert_eq!(out.spawns_done, 1, "{number}: resurrect-спавн состоялся");
+        } else {
+            assert_eq!(
+                out.spawns_done, 0,
+                "{number}: high-ревьюер не стартует; out={out:?}"
+            );
+            assert_eq!(
+                out.wakeups_deferred, 1,
+                "{number}: high-ревьюер ждёт конца окна"
+            );
+        }
     }
 }
 

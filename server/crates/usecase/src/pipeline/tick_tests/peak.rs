@@ -415,8 +415,8 @@ async fn low_complexity_moves_reviewer_out_of_peak_gate() {
 
 #[tokio::test]
 async fn low_complexity_wakeup_passes_peak() {
-    // #1689: alive-wakeup ревьювера low (smart→common) не держится GLM-окном;
-    // High по-прежнему проходит.
+    // #1689: alive-wakeup ревьювера low (smart→common) не держится GLM-окном.
+    // #2206: high-ревьюер на smart обход потерял — ждёт конца окна.
     for (number, priority, complexity) in [
         (41, Priority::Medium, uwuwu_domain::Complexity::Low),
         (42, Priority::High, uwuwu_domain::Complexity::Regular),
@@ -448,15 +448,25 @@ async fn low_complexity_wakeup_passes_peak() {
 
         let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
 
-        assert_eq!(out.wakeups_deferred, 0, "{number}: будильник не отложен");
-        assert_eq!(out.wakeups, 1, "{number}: будильник доставлен");
-        assert!(!sessions.prompts.lock().unwrap().is_empty());
+        if complexity == uwuwu_domain::Complexity::Low {
+            assert_eq!(out.wakeups_deferred, 0, "{number}: будильник не отложен");
+            assert_eq!(out.wakeups, 1, "{number}: будильник доставлен");
+            assert!(!sessions.prompts.lock().unwrap().is_empty());
+        } else {
+            assert_eq!(
+                out.wakeups_deferred, 1,
+                "{number}: high-ревьюер ждёт конца окна"
+            );
+            assert_eq!(out.wakeups, 0);
+            assert!(sessions.prompts.lock().unwrap().is_empty());
+        }
     }
 }
 
 #[tokio::test]
 async fn low_complexity_dead_respawn_passes_peak() {
     // #1689: dead-respawn ревьювера low уходит на common в окне GLM.
+    // #2206: high-ревьюер на smart не респавнится до конца окна.
     for (number, priority, complexity) in [
         (43, Priority::Medium, uwuwu_domain::Complexity::Low),
         (44, Priority::High, uwuwu_domain::Complexity::Regular),
@@ -485,11 +495,19 @@ async fn low_complexity_dead_respawn_passes_peak() {
 
         let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
 
-        assert_eq!(out.wakeups_deferred, 0, "{number}: респавн не отложен");
-        assert!(
-            !sessions.spawned.lock().unwrap().is_empty(),
-            "{number}: респавн состоялся"
-        );
+        if complexity == uwuwu_domain::Complexity::Low {
+            assert_eq!(out.wakeups_deferred, 0, "{number}: респавн не отложен");
+            assert!(
+                !sessions.spawned.lock().unwrap().is_empty(),
+                "{number}: респавн состоялся"
+            );
+        } else {
+            assert_eq!(
+                out.wakeups_deferred, 1,
+                "{number}: high-ревьюер не респавнится в пике"
+            );
+            assert!(sessions.spawned.lock().unwrap().is_empty());
+        }
     }
 }
 
@@ -644,20 +662,22 @@ async fn server_restart_in_peak_loses_nothing_deferred_recomputed_from_clock() {
     );
 }
 
-/// V5: high завершается в пике — следующий спавн high-цепочки (ревьювер
-/// плана) немедленный (AGENTS: «high продолжают работать»).
+/// V5, уточнённый #2206: high завершается в пике, но следующий спавн
+/// high-цепочки — это ревьювер на GLM, поэтому он ждёт конца окна;
+/// после 10:00 UTC выезжает в ту же стадию тем же агентом.
 #[tokio::test]
-async fn high_chain_next_stage_spawn_is_immediate_in_peak() {
+async fn high_chain_next_stage_reviewer_waits_for_peak_end_2206() {
     let state = Arc::new(MemState(Mutex::default()));
     let mut t = task(340, Status::ReviewPlan);
     t.set_priority(Priority::High);
-    let (u, _, sessions, _, _) = matrix_usecase(vec![t], Vec::new(), state, false);
+    let (u, _, sessions, _, clock) = matrix_usecase(vec![t], Vec::new(), state, false);
     let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(
-        out.spawns_done, 1,
-        "следующий спавн high-цепочки не ждёт конца окна"
-    );
-    assert_eq!(out.deferred_peak, 0);
+    assert_eq!(out.spawns_done, 0, "ревьюер high не стартует до конца окна");
+    assert_eq!(out.deferred_peak, 1);
+
+    clock.in_peak.store(false, Ordering::SeqCst);
+    let after = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(after.spawns_done, 1, "после окна ревьюер выезжает");
     let specs = sessions.specs.lock().unwrap();
     let work = specs.last().expect("сессия ревьювера");
     assert!(
@@ -1391,4 +1411,61 @@ async fn aborted_glm_turn_resumes_in_same_session_after_peak_2206() {
             .any(|line| line.starts_with("clear#")),
         "ячейка не снималась"
     );
+}
+
+// ── #2206, уточнение владельца: ревьюер-стадии не имеют high-обходa пика ──
+
+/// High-ревьюер на GLM не спавнится в окне: право high-обходa снято
+/// для стадий ревью, остальные high-этапы продолжают работать.
+#[tokio::test]
+async fn high_glm_reviewer_spawn_defers_in_peak_2206() {
+    let mut t = task(2213, Status::ReviewPlan);
+    t.set_priority(Priority::High);
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![t],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        glm_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.deferred_peak, 1, "ревьюер high ждёт конца окна");
+    assert_eq!(out.spawns_done, 0, "ревьюер в пике не создаётся");
+    assert!(sessions.spawned.lock().unwrap().is_empty());
+}
+
+/// Идущий high-ход ревьюера на GLM гасится в окне наравне с не-high:
+/// обход сохранён только для не-ревьюер-стадий.
+#[tokio::test]
+async fn high_glm_reviewer_busy_turn_aborted_in_peak_2206() {
+    let mut t = plan_review_task(2214, "ses_glm_reviewer_high");
+    t.set_priority(Priority::High);
+    let (u, board, sessions, _) = fixture_usecase_with_models(
+        vec![t],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        glm_models(),
+    );
+    live_busy(&sessions, "ses_glm_reviewer_high");
+    u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_glm_reviewer_high"],
+        "ревьюер high гасится в пике"
+    );
+    assert!(
+        sessions.deleted.lock().unwrap().is_empty(),
+        "сессия жива — продолжение после окна"
+    );
+    assert!(!board
+        .log
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|line| line.starts_with("clear#")));
 }

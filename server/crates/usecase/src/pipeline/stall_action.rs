@@ -175,10 +175,13 @@ impl TickUseCase {
             }
             // #2206: мягкий пинг — запуск хода, как будильник и респавн.
             // Пик держит не-high только этапов целевого провайдера;
-            // high и opencode-go будятся в окне без отложек.
+            // high обходит окно везде, кроме ревьюер-стадий.
             let model = self.stage_model(slot, task);
             let policy = crate::spawn_models::peak_policy_for_model(cup.policy, &model);
-            if policy.peak.holds(self.clock.utc_minute()) && task.priority() != Priority::High {
+            if policy.peak.holds(self.clock.utc_minute())
+                && (task.priority() != Priority::High
+                    || !crate::spawn_models::peak_high_bypass(slot))
+            {
                 tracing::info!(
                     event = "stall.soft_ping_held_peak",
                     number = task.number(),
