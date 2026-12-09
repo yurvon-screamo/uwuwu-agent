@@ -60,8 +60,10 @@ pub(crate) fn should_retry(kind: RetryKind) -> bool {
     }
 }
 
-/// Повтор возможен, только если осталось время и на паузу, и на саму
-/// попытку: иначе лог обещает «один короткий повтор», которого не будет.
+/// Повтор возможен, только если осталось время на паузу; перед самой
+/// попыткой цикл ещё раз сверит дедлайн. Полный таймаут клиента на втором
+/// запросе не перекрывается: при `timeout == deadline` повтор после быстрого
+/// отказа может довести вызов до `pause + timeout`, а не до дедлайна.
 fn retry_allowed(kind: RetryKind, attempt: u32, conf: &BulkCfg, elapsed: Duration) -> bool {
     attempt < conf.attempts
         && should_retry(kind)
@@ -140,9 +142,13 @@ async fn fetch_body(
                     tokio::time::sleep(conf.pause).await;
                     continue;
                 }
-                return Err(UsecaseError::Board(format!(
-                    "wiki tarball transport: {clean}"
-                )));
+                return Err(fetch_error(
+                    "transport",
+                    kind,
+                    clean,
+                    &conf.deadline,
+                    started.elapsed(),
+                ));
             }
         };
         let status = resp.status();
@@ -175,7 +181,13 @@ async fn fetch_body(
                     tokio::time::sleep(conf.pause).await;
                     continue;
                 }
-                return Err(UsecaseError::Board(format!("wiki tarball body: {clean}")));
+                return Err(fetch_error(
+                    "body",
+                    kind,
+                    clean,
+                    &conf.deadline,
+                    started.elapsed(),
+                ));
             }
         }
     }
@@ -183,6 +195,21 @@ async fn fetch_body(
         "wiki tarball: {} attempts exhausted",
         conf.attempts
     )))
+}
+
+/// Таймаут клиента — это тот же бюджет вызова: отказ обязан нести число и
+/// событие дедлайна, а не текст reqwest «error decoding response body».
+fn fetch_error(
+    stage: &str,
+    kind: RetryKind,
+    detail: String,
+    deadline: &Duration,
+    elapsed: Duration,
+) -> UsecaseError {
+    if kind == RetryKind::Timeout {
+        return deadline_error(deadline, elapsed);
+    }
+    UsecaseError::Board(format!("wiki tarball {stage}: {detail}"))
 }
 
 fn retry_warn(attempt: u32, kind: RetryKind, error: &str) {
@@ -310,10 +337,54 @@ mod tests {
                 let mut header = tar::Header::new_gnu();
                 header.set_size(body.len() as u64);
                 header.set_mode(0o644);
+                if *path == "pax_global_header" {
+                    // В живом архиве служебная запись имеет тип `g`.
+                    header.set_entry_type(tar::EntryType::new(b'g'));
+                }
                 header.set_cksum();
                 builder
                     .append_data(&mut header, path, *body)
                     .expect("append");
+            }
+            builder.finish().expect("tar finish");
+        }
+        gz.finish().expect("gzip finish")
+    }
+
+    /// Живой хаб пишет длинное имя не GNU `L`, а расширением PAX `x` с
+    /// `path=`, оставляя в ustar-поле заглушку `<sha1>.data`. Так же
+    /// записываем здесь, чтобы тест держал ветку `pax_extensions`, а не
+    /// `long_pathname` крейта (90d2db55: 508 таких записей из 1734).
+    fn gz_tar_github(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        {
+            let mut builder = tar::Builder::new(&mut gz);
+            for (path, body) in entries {
+                let mut len = format!("0 path={path}\n").len();
+                loop {
+                    let next = format!("{len} path={path}\n").len();
+                    if next == len {
+                        break;
+                    }
+                    len = next;
+                }
+                let pax = format!("{len} path={path}\n");
+                let mut ph = tar::Header::new_ustar();
+                ph.set_size(pax.len() as u64);
+                ph.set_mode(0o644);
+                ph.set_entry_type(tar::EntryType::XHeader);
+                ph.set_cksum();
+                builder
+                    .append_data(&mut ph, "././@PaxHeader", pax.as_bytes())
+                    .expect("pax path");
+
+                let stub = format!("{}.data", "a".repeat(40));
+                let mut fh = tar::Header::new_ustar();
+                fh.set_size(body.len() as u64);
+                fh.set_mode(0o644);
+                fh.set_entry_type(tar::EntryType::Regular);
+                fh.set_cksum();
+                builder.append_data(&mut fh, stub, *body).expect("file");
             }
             builder.finish().expect("tar finish");
         }
@@ -336,27 +407,63 @@ mod tests {
     }
 
     #[test]
-    fn full_snapshot_keeps_long_pax_paths_and_skips_service_entries() {
+    fn snapshot_keeps_github_pax_names_and_three_live_paths() {
         let root = format!("yurvon-screamo-uwuwu-hub-{SHA}");
         let long =
             "Experience/Длинный путь с \"кавычкой\" и \\ обратной косой/длинное имя файла.md";
-        let long_slug = &long[..long.len() - ".md".len()];
-        let bytes = gz_tar(&[
-            ("pax_global_header", b"service"),
-            (
-                &format!("{root}/docs/Projects/uwuwu/ADR.md"),
-                b"env:false\n",
-            ),
-            (&format!("{root}/docs/{long}"), b"env:false\n"),
-            (&format!("{root}/docs/a.txt"), b"env:false\n"),
-            (&format!("{root}/LICENSE"), b"env:false\n"),
-        ]);
+        let live = [
+            "Experience/dotnet/.NET Regex — \\b Word Boundary Works Only for ASCII.md",
+            "Experience/llm-local/d3 (vLLM Semantic Router, Ollama∕v1∕systemone) как предрелизный \"мануа.md",
+            "Projects/uwuwu/ADR/ADR-024: Триаж — стирт ТГ-сообщений в активный ход через нативный delivery:\"steer\", инкрементальная доставка ответов.md",
+        ];
+        let expected: Vec<String> = std::iter::once(long)
+            .chain(live)
+            .map(|p| p.strip_suffix(".md").expect(".md").to_string())
+            .chain(std::iter::once("Projects/uwuwu/ADR".to_string()))
+            .collect();
+        let mut entries: Vec<(String, &[u8])> = vec![
+            ("pax_global_header".into(), b""),
+            (format!("{root}/docs/Projects/uwuwu/ADR.md"), b"env:false\n"),
+            (format!("{root}/docs/a.txt"), b"env:false\n"),
+            (format!("{root}/LICENSE"), b"env:false\n"),
+        ];
+        for path in std::iter::once(long).chain(live) {
+            entries.push((format!("{root}/docs/{path}"), b"env:false\n"));
+        }
+        let refs: Vec<(&str, &[u8])> = entries.iter().map(|(p, b)| (p.as_str(), *b)).collect();
+        let bytes = gz_tar_github(&refs);
         let (sha, docs) =
             decode_snapshot(&bytes, &cfg(100, 1_000_000), Instant::now()).expect("полный снимок");
         assert_eq!(sha, SHA);
-        assert_eq!(docs.len(), 2, "служебная запись и не-.md пропущены");
-        assert!(docs.iter().any(|d| d.slug == "Projects/uwuwu/ADR"));
-        assert!(docs.iter().any(|d| d.slug == long_slug), "длинный PAX-путь");
+        assert_eq!(docs.len(), 5, "служебная запись и не-.md пропущены");
+        for slug in expected {
+            assert!(docs.iter().any(|d| d.slug == slug), "потерян слаг {slug}");
+        }
+    }
+
+    #[test]
+    fn timeout_refusal_names_the_deadline_instead_of_a_decode_error() {
+        let timeout = fetch_error(
+            "body",
+            RetryKind::Timeout,
+            "error decoding response body".into(),
+            &Duration::from_secs(30),
+            Duration::from_millis(30_012),
+        );
+        assert_eq!(
+            timeout.to_string(),
+            "board: wiki tarball: deadline 30s exceeded at 30012ms"
+        );
+        let broken = fetch_error(
+            "body",
+            RetryKind::Transport,
+            "connection reset".into(),
+            &Duration::from_secs(30),
+            Duration::from_millis(1_000),
+        );
+        assert!(broken
+            .to_string()
+            .contains("wiki tarball body: connection reset"));
     }
 
     #[test]

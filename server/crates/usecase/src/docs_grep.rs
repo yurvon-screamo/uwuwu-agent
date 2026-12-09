@@ -33,7 +33,9 @@ pub struct GrepRequest {
     /// Префикс слага; пусто — вся вика.
     pub prefix: String,
     /// Кап показываемых вхождений (счёт при этом остаётся полным).
-    pub top: usize,
+    /// None — аргумент не разбирается как целое; проверка значения здесь же,
+    /// чтобы все тексты отказа приходили из одного места.
+    pub top: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,7 +107,10 @@ impl DocsGrepUseCase {
                 "pattern exceeds {MAX_PATTERN_CHARS} chars"
             )));
         }
-        if req.top == 0 {
+        let Some(top) = req.top else {
+            return Err(GrepError::Input("top must be a positive integer".into()));
+        };
+        if top < 1 {
             return Err(GrepError::Input("top must be >= 1".into()));
         }
         let prefix = sanitize_slug(&req.prefix);
@@ -122,7 +127,7 @@ impl DocsGrepUseCase {
         if docs.is_empty() {
             return Err(GrepError::Source("wiki snapshot has no docs".into()));
         }
-        Ok(grep_bulk(&docs, &req.pattern, &prefix, req.top, &sha))
+        Ok(grep_bulk(&docs, &req.pattern, &prefix, top as usize, &sha))
     }
 }
 
@@ -431,7 +436,7 @@ mod tests {
                 .run(&GrepRequest {
                     pattern: String::new(),
                     prefix: String::new(),
-                    top: 50,
+                    top: Some(50),
                 })
                 .await
                 .expect_err("отказ");
@@ -440,17 +445,29 @@ mod tests {
                 .run(&GrepRequest {
                     pattern: "x".into(),
                     prefix: String::new(),
-                    top: 0,
+                    top: Some(0),
                 })
                 .await
                 .expect_err("отказ");
             assert_eq!(zero, GrepError::Input("top must be >= 1".into()));
+            let not_int = usecase
+                .run(&GrepRequest {
+                    pattern: "x".into(),
+                    prefix: String::new(),
+                    top: None,
+                })
+                .await
+                .expect_err("нецелое — отказ до чтения");
+            assert_eq!(
+                not_int,
+                GrepError::Input("top must be a positive integer".into())
+            );
             for needle in ["env:false\nx", "env:false\r", "a\nb"] {
                 let multiline = usecase
                     .run(&GrepRequest {
                         pattern: needle.into(),
                         prefix: String::new(),
-                        top: 50,
+                        top: Some(50),
                     })
                     .await
                     .expect_err("многострочная игла — отказ до чтения");
@@ -500,7 +517,7 @@ mod tests {
         let err = rt.block_on(usecase.run(&GrepRequest {
             pattern: "env:false".into(),
             prefix: "Projects/uwuwu".into(),
-            top: 50,
+            top: Some(50),
         }));
         assert!(matches!(err, Err(GrepError::Source(_))), "{err:?}");
     }

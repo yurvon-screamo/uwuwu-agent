@@ -235,7 +235,8 @@ pub fn tool_descriptors() -> Value {
              line numbers start at 1; the fragment window is 160 scalars on each side of the \
              needle. The needle must be a single line: a newline or carriage return is refused. \
              Counts are exact even when output is capped at top hits (default 50, max 200); with \
-             truncated: yes, shown is the first top hits in slug order, not a sample. \
+             truncated: yes, shown is the first top hits in commit-tree file order, not a \
+             sample. \
              docs_seen is the number of docs named by path: 0 means the prefix matched no doc \
              (check for a typo), while matches: 0 with docs_seen > 0 is an honest absence. \
              Tabs/newlines in slugs and fragments become <WS> and add ws_normalized to the \
@@ -794,8 +795,8 @@ impl ToolHub {
         // сообщения и уходят наружу через `e.to_string()`.
         let pattern = arg_str(args, "pattern");
         let top = match args.get("top") {
-            None => uwuwu_usecase::docs_grep::DEFAULT_TOP,
-            Some(v) => v.as_u64().unwrap_or(0) as usize,
+            None => Some(uwuwu_usecase::docs_grep::DEFAULT_TOP as i64),
+            Some(v) => v.as_i64(),
         };
         let report = self
             .grep

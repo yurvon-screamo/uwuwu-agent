@@ -2849,6 +2849,18 @@ async fn docs_grep_refuses_bad_input_before_reading_the_port() {
         (json!({ "pattern": "x", "top": 0 }), "top must be >= 1"),
         (json!({ "pattern": "x", "top": -3 }), "top must be >= 1"),
         (
+            json!({ "pattern": "x", "top": 2.5 }),
+            "top must be a positive integer",
+        ),
+        (
+            json!({ "pattern": "x", "top": "10" }),
+            "top must be a positive integer",
+        ),
+        (
+            json!({ "pattern": "x", "top": 1e20 }),
+            "top must be a positive integer",
+        ),
+        (
             json!({ "pattern": "env:false\nx" }),
             "pattern must be a single line",
         ),
