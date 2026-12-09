@@ -539,18 +539,37 @@ async fn automerge_probe_error_leaves_one_comment_with_reason() {
     let (u, board) = probe_failing_usecase(90, "GET /pull/90 → HTTP 500", vec![]);
     let err = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
     assert!(matches!(err, UsecaseError::Pr(_)), "{err:?}");
+    // Ревью Low: пин полного текста — возврат к error.to_string()
+    // (двойной префикс «pr:») этот тест больше не пропустит
+    let expected = format!(
+        "comment#90={}",
+        TickUseCase::automerge_probe_failure_comment("GET /pull/90 → HTTP 500")
+    );
     let log = board.log.lock().unwrap();
     assert!(
-        log.iter().any(|l| {
-            l.starts_with("comment#90=")
-                && l.contains("проба PR отказала")
-                && l.contains("HTTP 500")
-        }),
+        log.iter().any(|l| l.as_str() == expected),
         "причина отказа в задаче: {log:?}"
     );
     assert!(
         !log.iter().any(|l| l.contains("status#90")),
         "статус не меняется: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_error_posts_when_comment_feed_read_fails() {
+    // Ревью Low: fail-open — отказ чтения ленты не глушит причину:
+    // warn в лог, коммент публикуется
+    let (u, board) = probe_failing_usecase(94, "GET /pull/94 → HTTP 500", vec![]);
+    board.comments_fails.store(true, Ordering::Relaxed);
+
+    let _ = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
+
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("comment#94=") && l.contains("HTTP 500")),
+        "причина опубликована при отказе чтения: {log:?}"
     );
 }
 
