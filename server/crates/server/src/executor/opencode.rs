@@ -224,6 +224,33 @@ fn starts_with_ci(haystack: &str, needle: &[u8]) -> bool {
             .all(|(b, n)| b.to_ascii_lowercase() == *n)
 }
 
+/// Класс транспортного отказа (#1980, срез 0): reqwest-строка
+/// «error sending request for url» не различает обрыв установки соединения
+/// и таймаут, поэтому класс уходит отдельным structured-полем.
+fn transport_error_kind(error: &reqwest::Error) -> &'static str {
+    if error.is_connect() {
+        "connect"
+    } else if error.is_timeout() {
+        "timeout"
+    } else if error.is_request() {
+        "request"
+    } else {
+        "other"
+    }
+}
+
+/// Последнее звено цепи cause — причина, которой нет в Display reqwest
+/// (#1980): Connection timed out / Connection reset by peer и т. п.
+fn transport_error_source(error: &reqwest::Error) -> String {
+    let mut source = std::error::Error::source(error);
+    let mut detail = String::new();
+    while let Some(cause) = source {
+        detail = cause.to_string();
+        source = cause.source();
+    }
+    detail
+}
+
 impl OpencodeClient {
     /// gate_cookie — значение Cookie-хедера целиком (oc_gate=...):
     /// потребляется в дефолтные хедеры клиента, полем не хранится.
@@ -271,10 +298,17 @@ impl OpencodeClient {
         if let Some(b) = body {
             req = req.json(&b);
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| UsecaseError::Session(format!("transport {path}: {e}")))?;
+        let resp = req.send().await.map_err(|e| {
+            tracing::warn!(
+                event = "executor.transport_failed",
+                base = %self.base,
+                path = %path,
+                error_kind = transport_error_kind(&e),
+                error_source = %transport_error_source(&e),
+                "Транспортный отказ исполнителя до HTTP-ответа"
+            );
+            UsecaseError::ExecutorTransport(format!("{path}: {e}"))
+        })?;
         let status = resp.status();
         // content-type в owned-строку до text() (он потребляет resp)
         let content_type = resp
