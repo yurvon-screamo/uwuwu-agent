@@ -30,24 +30,88 @@ pub fn parse_pr_url(url: &str) -> Option<(String, String, u64)> {
     Some((owner, repo, number))
 }
 
-/// Чек-раны → вердикт: Some(true) зелёный, Some(false) красный, None —
-/// есть незавершённые раны (pending). Пусто (CI выключен/не настроен) —
-/// зелёный: мерж-гейт только CI-red. Ран без conclusion (queued/
-/// in_progress) — pending, не зелёный (#1232: прежний `unwrap_or(true)`
-/// пропускал мерж при бегущих чеках).
-fn classify_check_runs(runs: &[Value]) -> Option<bool> {
-    if runs.is_empty() {
-        return Some(true);
+/// GraphQL-запрос required-чеков PR. `isRequired` — то же понятие, что
+/// GitHub проверяет при мерже (classic branch protection и rulesets);
+/// REST `/check-runs` такого поля не отдаёт. node id PR нужен аргументом
+/// поля, он читается из ответа `GET /pulls/{n}`.
+const REQUIRED_CHECKS_QUERY: &str = r#"
+query PrRequiredChecks($owner: String!, $repo: String!, $number: Int!, $prId: ID!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      statusCheckRollup {
+        contexts(first: 100) {
+          pageInfo { hasNextPage }
+          nodes {
+            __typename
+            ... on CheckRun {
+              name
+              isRequired(pullRequestId: $prId)
+              status
+              conclusion
+            }
+            ... on StatusContext {
+              context
+              isRequired(pullRequestId: $prId)
+              state
+            }
+          }
+        }
+      }
     }
+  }
+}
+"#;
+
+/// Узлы `statusCheckRollup.contexts` → вердикт по required-чекам:
+/// Some(true) — все required зелёные (или required-чеков нет),
+/// Some(false) — красный, None — required ещё в работе или узел неизвестного типа.
+/// Не-required чеки (например, CodeQL) в вердикт не входят: они не
+/// блокируют мерж по правилам GitHub, поэтому не должны возвращать
+/// строку в работу (origa#2052).
+fn classify_required_checks(contexts: &[Value]) -> Option<bool> {
     let mut any_red = false;
-    for r in runs {
-        match r["conclusion"].as_str() {
-            Some("success") | Some("skipped") | Some("neutral") => {}
-            Some(_) => any_red = true,
-            None => return None,
+    for node in contexts {
+        if node["isRequired"].as_bool() != Some(true) {
+            continue;
+        }
+        match node["__typename"].as_str() {
+            Some("CheckRun") => match node["status"].as_str() {
+                Some("COMPLETED") => match node["conclusion"].as_str() {
+                    Some("SUCCESS") | Some("NEUTRAL") | Some("SKIPPED") => {}
+                    Some(_) => any_red = true,
+                    None => return None,
+                },
+                _ => return None,
+            },
+            Some("StatusContext") => match node["state"].as_str() {
+                Some("SUCCESS") => {}
+                Some("FAILURE") | Some("ERROR") => any_red = true,
+                _ => return None,
+            },
+            // Неизвестный узел не трактуем как зелёный: лучше pending,
+            // чем ложный мерж по неполному вердикту.
+            _ => return None,
         }
     }
     Some(!any_red)
+}
+
+/// Общий разбор ответа GitHub: классификация 403/429 и не-JSON —
+/// громкая ошибка с адресом вызова; пустое тело — Null (как в REST,
+/// так и в GraphQL-ветке адаптера).
+fn decode_response(
+    status: reqwest::StatusCode,
+    headers: reqwest::header::HeaderMap,
+    text: String,
+    context: &str,
+) -> UsecaseResult<Value> {
+    if let Some(fail) = crate::gherr::classify(status, &headers) {
+        return Err(UsecaseError::Pr(format!("{context}: {fail}")));
+    }
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
 }
 
 impl GhPrGateway {
@@ -77,31 +141,71 @@ impl GhPrGateway {
             .text()
             .await
             .map_err(|e| UsecaseError::Pr(format!("body {path}: {e}")))?;
-        if let Some(fail) = crate::gherr::classify(status, &headers) {
-            return Err(UsecaseError::Pr(format!("pr gate {path}: {fail}")));
-        }
-        let value = if text.trim().is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_str(&text).unwrap_or(Value::Null)
-        };
+        let value = decode_response(status, headers, text, &format!("pr gate {path}"))?;
         Ok((status, value))
     }
 
-    /// CI-вердикт по чек-ранам head-коммита: Some(true) — зелёный,
-    /// Some(false) — красный, None — есть незавершённые раны (pending).
-    async fn ci_verdict(&self, owner: &str, repo: &str, sha: &str) -> UsecaseResult<Option<bool>> {
-        let (status, body) = self
-            .get(&format!("/repos/{owner}/{repo}/commits/{sha}/check-runs"))
-            .await?;
+    async fn graphql(&self, query: &str, variables: Value) -> UsecaseResult<Value> {
+        let resp = self
+            .http
+            .post("https://api.github.com/graphql")
+            .bearer_auth(&self.token)
+            .header("Accept", "application/vnd.github+json")
+            .json(&json!({ "query": query, "variables": variables }))
+            .send()
+            .await
+            .map_err(|e| UsecaseError::Pr(format!("graphql transport: {e}")))?;
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| UsecaseError::Pr(format!("graphql body: {e}")))?;
+        let body = decode_response(status, headers, text, "pr gate graphql")?;
         if !status.is_success() {
-            // 403 сюда не доходит — gherr::classify выше отдаёт громкий Err
-            // (rate limit/permission); ветка осмысленна для 404 и прочих
-            // не-success: нет чеков — считаем зелёным (мерж-гейт только CI-ред)
-            return Ok(Some(true));
+            return Err(UsecaseError::Pr(format!("pr gate graphql: HTTP {status}")));
         }
-        let runs = body["check_runs"].as_array().cloned().unwrap_or_default();
-        Ok(classify_check_runs(&runs))
+        if let Some(fail) = crate::gherr::classify_gql_errors(&body) {
+            return Err(UsecaseError::Pr(format!("pr gate graphql: {fail}")));
+        }
+        if let Some(errors) = body["errors"].as_array().filter(|e| !e.is_empty()) {
+            return Err(UsecaseError::Pr(format!(
+                "pr gate graphql errors: {}",
+                errors[0]["message"].as_str().unwrap_or("unknown")
+            )));
+        }
+        Ok(body)
+    }
+
+    /// CI-вердикт по required-чекам PR: Some(true) — зелёный,
+    /// Some(false) — красный, None — required ещё в работе (pending).
+    /// Не-required чеки в вердикт не входят — GitHub и так не ждёт их
+    /// при мерже (origa#2052).
+    async fn ci_verdict(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u64,
+        pr_node_id: &str,
+    ) -> UsecaseResult<Option<bool>> {
+        let body = self
+            .graphql(
+                REQUIRED_CHECKS_QUERY,
+                json!({
+                    "owner": owner,
+                    "repo": repo,
+                    "number": number,
+                    "prId": pr_node_id,
+                }),
+            )
+            .await?;
+        let contexts = &body["data"]["repository"]["pullRequest"]["statusCheckRollup"]["contexts"];
+        if contexts["pageInfo"]["hasNextPage"].as_bool() == Some(true) {
+            // больше страницы чеков — вердикт неполный, лучше pending
+            return Ok(None);
+        }
+        let nodes = contexts["nodes"].as_array().cloned().unwrap_or_default();
+        Ok(classify_required_checks(&nodes))
     }
 
     async fn probe_pull(
@@ -132,8 +236,11 @@ impl GhPrGateway {
         let Some(mergeable) = pr["mergeable"].as_bool() else {
             return Ok(Some(PrState::Pending));
         };
-        let sha = pr["head"]["sha"].as_str().unwrap_or_default().to_string();
-        let Some(ci_green) = self.ci_verdict(owner, repo, &sha).await? else {
+        let pr_node_id = pr["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| UsecaseError::Pr(format!("probe pulls/{number}: нет node id")))?;
+        let Some(ci_green) = self.ci_verdict(owner, repo, number, pr_node_id).await? else {
             return Ok(Some(PrState::Pending));
         };
         Ok(Some(PrState::Open {
@@ -287,42 +394,89 @@ mod tests {
     }
 
     #[test]
-    fn classify_check_runs_empty_is_green() {
-        // CI выключен/не настроен — мерж-гейт только CI-red (#1232,
-        // биллинг Actions снят: чеков нет, автомерж не молчит)
-        assert_eq!(classify_check_runs(&[]), Some(true));
+    fn no_required_checks_is_green() {
+        // CI выключен/репо без правил — GitHub не ждёт чеков при мерже
+        assert_eq!(classify_required_checks(&[]), Some(true));
     }
 
     #[test]
-    fn classify_check_runs_success_skipped_neutral_is_green() {
-        let runs = vec![
-            json!({ "conclusion": "success" }),
-            json!({ "conclusion": "skipped" }),
-            json!({ "conclusion": "neutral" }),
+    fn required_success_skipped_neutral_is_green() {
+        let contexts = vec![
+            json!({ "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS" }),
+            json!({ "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "SKIPPED" }),
+            json!({ "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "NEUTRAL" }),
         ];
-        assert_eq!(classify_check_runs(&runs), Some(true));
+        assert_eq!(classify_required_checks(&contexts), Some(true));
     }
 
     #[test]
-    fn classify_check_runs_failure_is_red() {
-        let runs = vec![
-            json!({ "conclusion": "success" }),
-            json!({ "conclusion": "failure" }),
+    fn required_failure_is_red() {
+        let contexts = vec![
+            json!({ "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS" }),
+            json!({ "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "FAILURE" }),
         ];
-        assert_eq!(classify_check_runs(&runs), Some(false));
+        assert_eq!(classify_required_checks(&contexts), Some(false));
     }
 
     #[test]
-    fn classify_check_runs_unfinished_is_pending() {
-        // queued/in_progress — ран без conclusion: вердикт следующего
-        // прогона, не зелёный (баг #1232: unwrap_or(true) пропускал мерж)
-        let runs = vec![
-            json!({ "conclusion": "success" }),
-            json!({ "status": "in_progress" }),
+    fn required_unfinished_is_pending() {
+        // queued/in_progress — вердикт следующего прогона, не зелёный
+        let contexts = vec![
+            json!({ "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS" }),
+            json!({ "__typename": "CheckRun", "isRequired": true, "status": "IN_PROGRESS" }),
         ];
-        assert_eq!(classify_check_runs(&runs), None);
-        let queued = vec![json!({ "status": "queued", "conclusion": null })];
-        assert_eq!(classify_check_runs(&queued), None);
+        assert_eq!(classify_required_checks(&contexts), None);
+        let queued = vec![json!({
+            "__typename": "CheckRun",
+            "isRequired": true,
+            "status": "QUEUED",
+            "conclusion": null
+        })];
+        assert_eq!(classify_required_checks(&queued), None);
+    }
+
+    #[test]
+    fn unrequired_red_and_pending_checks_do_not_block_merge() {
+        // CodeQL (и любой другой не-required чек) не должен ни краснить,
+        // ни откладывать вердикт — иначе лёгкий пуш ждёт его ран (origa#2052)
+        let contexts = vec![
+            json!({ "__typename": "CheckRun", "name": "CI Gate", "isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS" }),
+            json!({ "__typename": "CheckRun", "name": "CodeQL", "isRequired": false, "status": "COMPLETED", "conclusion": "FAILURE" }),
+            json!({ "__typename": "CheckRun", "name": "Docker Build", "isRequired": false, "status": "IN_PROGRESS" }),
+        ];
+        assert_eq!(classify_required_checks(&contexts), Some(true));
+    }
+
+    #[test]
+    fn required_status_context_classified_by_state() {
+        let green = vec![json!({
+            "__typename": "StatusContext",
+            "context": "qlty check",
+            "isRequired": true,
+            "state": "SUCCESS"
+        })];
+        assert_eq!(classify_required_checks(&green), Some(true));
+        let red = vec![json!({
+            "__typename": "StatusContext",
+            "context": "legacy gate",
+            "isRequired": true,
+            "state": "ERROR"
+        })];
+        assert_eq!(classify_required_checks(&red), Some(false));
+        let pending = vec![json!({
+            "__typename": "StatusContext",
+            "context": "legacy gate",
+            "isRequired": true,
+            "state": "PENDING"
+        })];
+        assert_eq!(classify_required_checks(&pending), None);
+    }
+
+    #[test]
+    fn unknown_required_node_is_pending() {
+        // будущий тип чека не должен молча считаться зелёным
+        let contexts = vec![json!({ "__typename": "FutureCheck", "isRequired": true })];
+        assert_eq!(classify_required_checks(&contexts), None);
     }
 
     #[test]
