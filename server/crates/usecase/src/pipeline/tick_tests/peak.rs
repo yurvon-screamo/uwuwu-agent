@@ -1298,3 +1298,97 @@ async fn stall_soft_ping_passes_peak_for_off_provider_2206() {
         .iter()
         .any(|p| p.contains("Soft ping")));
 }
+
+/// Часы с переключаемой фазой окна: тот же now_ms, другая оценка пика.
+struct TogglePeakClock {
+    in_peak: AtomicBool,
+}
+impl Clock for TogglePeakClock {
+    fn utc_minute(&self) -> UtcMinute {
+        if self.in_peak.load(Ordering::SeqCst) {
+            UtcMinute {
+                minute_of_day: 400,
+                weekday: 3,
+            }
+        } else {
+            UtcMinute {
+                minute_of_day: 700,
+                weekday: 3,
+            }
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        100_000_000
+    }
+}
+
+/// Вопрос владельца: погашенная сессия поднимается сама после окна?
+/// Да — гейты пересчитываются из часов тика, ячейка цела, новая сессия
+/// не создаётся: тик после 10:00 UTC доставляет мягкий пинг в ту же сессию.
+#[tokio::test]
+async fn aborted_glm_turn_resumes_in_same_session_after_peak_2206() {
+    let clock = Arc::new(TogglePeakClock {
+        in_peak: AtomicBool::new(true),
+    });
+    let sessions = FakeSessions {
+        activity_ms: Some(100_000_000 - 16 * 60_000),
+        idle_reply: true,
+        ..FakeSessions::new()
+    };
+    sessions.live.lock().unwrap().push(LiveSighting {
+        id: "ses_glm_resume".into(),
+        agent: String::new(),
+        directory: String::new(),
+        outcome: String::new(),
+        updated_ms: 0,
+        total_tokens: 0,
+    });
+    sessions
+        .busy_ids
+        .lock()
+        .unwrap()
+        .push("ses_glm_resume".into());
+    let (u, board, sessions, _) = fixture_usecase_with_models(
+        vec![row_with_session(2211, "ses_glm_resume", Priority::Medium)],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        clock.clone(),
+        sessions,
+        glm_models(),
+    );
+
+    let in_peak = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(in_peak.peak_aborts, 1, "ход прерван в окне");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "в окне промпта нет"
+    );
+
+    // исполнитель подтвердил останов хода: busy снят, сессия жива
+    sessions.busy_ids.lock().unwrap().clear();
+    clock.in_peak.store(false, Ordering::SeqCst);
+    let after = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(after.soft_pings, 1, "после окна сессия поднимается сама");
+    assert!(
+        sessions
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.contains("Soft ping")),
+        "пинг ушёл в ту же сессию"
+    );
+    assert!(
+        sessions.spawned.lock().unwrap().is_empty(),
+        "новая сессия не создана — продолжение в старом контексте"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("clear#")),
+        "ячейка не снималась"
+    );
+}
