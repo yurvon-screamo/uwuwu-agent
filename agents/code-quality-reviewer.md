@@ -68,9 +68,10 @@ Before the review you are OBLIGED to:
    notice, retry through the normal path. Any other status → attempt the same connect and re-check
    `opencode api get /api/mcp` within the same 2 minutes (pending is transient right after a serve
    restart); still not connected →
-   flag the owner through the script and carry the transaction through the script. A session where
-   `tools.uwuwu.*` already answered is not blind: do not connect. An empty `data: []` from the probe
-   describes the serve's catalog (`location.directory`), not the session's catalog.
+   flag the owner through the script and carry the transaction through the script. If the last
+   `tools.uwuwu.*` call answered and none of the three signs is present, no connect is needed.
+   If a sign is present, the branch above applies even mid-session. An empty `data: []` from the
+   probe describes the serve's catalog (`location.directory`), not the session's catalog.
    Never hand-roll raw MCP clients; `gh api` against the hub is not a fallback.
 2. **The goal of the changes and conformance to the original goal — a mandatory check, above the agreed plan** — take the original problem from the task body and its heading. Even a solution that follows the plan exactly but does not solve the original problem is High: a blocking `request_changes` with the wording «решение не адресует исходную проблему: <что не решено>». The original problem outranks the agreed plan. Also check over-complicated places and logic missing relative to the task.
 3. **The CI status** — from the factory prompt / `gh pr checks` (`gt pr checks <N> --host <url> --repo <owner>/<repo>` on Forgejo/Gitea): a green CI gate = fmt/clippy/test/qlty-delta passed on the **pushed** delta. CI does not see the uncommitted tail and untracked — item 4 covers them.

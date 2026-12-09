@@ -11,7 +11,7 @@ Always run `qlty` in addition to manual review, inside a Git repository with qlt
 
 `qlty check --no-fix --no-progress --upstream <main>` does not print a file count. Add `--verbose`. Read the `Checked N modified file(s)` line, for example `Checked 7 modified files`. Without `--verbose`, the output has no N. This also holds for `--filter=<plugin>` runs.
 
-N is the sum of the Targets column, not the number of files in the delta. One file counts once per matching plugin. Read the file count from `git diff --name-status`; do not compare it with N.
+N is the sum over all plugins, including cached plugins absent from the table, not the number of files in the delta. One file counts once per matching plugin. Read the file count from `git diff --name-status`; do not compare it with N.
 
 - If N=0 — no `Checked` line under `--verbose` → do NOT trust «No issues»; use the native toolchain as the primary linter. Report `delta n/a`.
 - If N>0 → qlty is valid, trust it. Report `delta clean` only after you read N.
