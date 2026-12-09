@@ -30,6 +30,20 @@ pub enum Status {
 }
 
 impl Status {
+    /// Слот стадии по статусу: общий резолв для задачи и для других
+    /// носителей (например, статуса на момент вопроса спрашивающего).
+    pub fn stage_slot(self) -> Option<Slot> {
+        match self {
+            Self::Design => Some(Slot::Design),
+            Self::ReviewPlan => Some(Slot::PlanReview),
+            Self::InProgress => Some(Slot::Dev),
+            Self::ReviewResult => Some(Slot::ResultReview),
+            Self::Testing => Some(Slot::Test),
+            Self::ReviewTesting => Some(Slot::TestReview),
+            _ => None,
+        }
+    }
+
     /// LLM-тратящий статус: занимает слот CUP.
     pub fn is_active(self) -> bool {
         matches!(
@@ -52,8 +66,9 @@ impl Status {
     /// рёбра пайплайна + Needs attention из любой рабочей стадии; Done —
     /// только через close владельца (не task_edit); Done/Deleted/Empty —
     /// без исходящих рёбер (реопен/легаси — владелец в UI, мимо MCP).
-    /// Fast-track (#1135, развилка 6): Draft/Analys/Todo → In Progress —
-    /// владелец тащит простые задачи сразу в работу.
+    /// Fast-track (#1135, развилка 6): Analys/Todo → In Progress —
+    /// владелец тащит простые задачи сразу в работу. Драфт (#1922) входит
+    /// в пайплайн только со словом владельца — см. can_transition_with_answer.
     pub fn can_transition(from: Self, to: Self) -> bool {
         use Status as S;
         if from == to {
@@ -82,7 +97,7 @@ impl Status {
         }
         matches!(
             (from, to),
-            (S::Draft, S::Todo | S::Analys | S::InProgress | S::Deleted)
+            (S::Draft, S::Deleted)
                 | (
                     S::Analys,
                     S::ReviewAnalys | S::InProgress | S::NeedsAttention | S::Deleted
@@ -169,7 +184,14 @@ impl Status {
         owner_answer: Option<&str>,
     ) -> bool {
         let answered = owner_answer.is_some_and(|text| !text.trim().is_empty());
+        // #1922: драфт агента лежит вне пайплайна; слово владельца —
+        // единственный вход в Analys/Todo/ fast-track. Self-attested:
+        // актеры MCP неразличимы, ответ — дословная цитата слова владельца.
+        let draft_promotion = from == Self::Draft
+            && answered
+            && matches!(to, Self::Analys | Self::Todo | Self::InProgress);
         Self::can_transition_with(from, to, direct, fact_track)
+            || draft_promotion
             || (from == Self::NeedsAttention && answered && Self::can_resume_after_answer(to))
     }
 }
@@ -219,6 +241,10 @@ impl Complexity {
 }
 
 /// Слот сессии стадии (ячейки «Сессия dev/ревью/тест»).
+///
+/// Инвариант: новый вариант обязан попасть в `Slot::ALL`, затем в
+/// канонические владельцы полей и пины `server/github/fields.rs`.
+/// Компилятор укажет только на `emoji()` и разворот полей, не на список.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Slot {
     Design,
@@ -230,6 +256,17 @@ pub enum Slot {
 }
 
 impl Slot {
+    /// Все варианты — вход пина полноты разворота полей носителя.
+    /// Носит только знания домена: имён полей здесь нет.
+    pub const ALL: [Slot; 6] = [
+        Slot::Design,
+        Slot::Dev,
+        Slot::PlanReview,
+        Slot::ResultReview,
+        Slot::Test,
+        Slot::TestReview,
+    ];
+
     /// Ревью-слоты — носители мастер-сессий ревьюверов (#1626, владелец
     /// 25.11.2026: «1 задача = 1 сессия на каждый этап ревью и между
     /// циклами мы их не меняем»): живая сессия ведёт все циклы задачи
@@ -277,6 +314,10 @@ pub struct TaskFields {
     /// честен на любой доске); Pv2-скан ненадёжен — колонка Direct не
     /// прилинкована ни к одной доске (#1616).
     direct: bool,
+    /// Флаг fact_track (#1631): укороченный пайп. Едет тем же путём,
+    /// что direct (#1933): REST-носитель каноничен, Pv2-скан — проекция
+    /// того же issue-поля. Конвейер читает флаг классовой пары строки.
+    fact_track: bool,
 }
 
 /// VCS-состояние задачи: без ветки → ветка → PR. Кодовый инвариант:
@@ -306,6 +347,7 @@ impl Default for TaskFields {
             priority: Priority::Empty,
             complexity: Complexity::Regular,
             direct: false,
+            fact_track: false,
         }
     }
 }
@@ -324,6 +366,7 @@ impl TaskFields {
             priority,
             complexity: Complexity::Regular,
             direct,
+            fact_track: false,
         }
     }
 
@@ -350,6 +393,17 @@ impl TaskFields {
     /// Запись флага с носителя (мутации инкапсулирует сущность).
     pub fn set_direct(&mut self, direct: bool) {
         self.direct = direct;
+    }
+
+    /// Флаг fact_track с носителя (классовая пара строки, #1933).
+    pub fn fact_track(&self) -> bool {
+        self.fact_track
+    }
+
+    /// Запись флага fact_track с носителя (как `set_complexity`: сигнатура
+    /// `new` не растёт, редкое поле ставится отдельно).
+    pub fn set_fact_track(&mut self, fact_track: bool) {
+        self.fact_track = fact_track;
     }
 
     /// Сессия слота (None — слот не назначен: явная пустота карты).
@@ -515,9 +569,9 @@ pub struct Task {
     /// (дыра дубль-спавна #1616).
     direct: bool,
     /// Укороченный пайп (#1631): строка без Design и без тестирования —
-    /// только In Progress → Result review → Review. Create-only, immutable
-    /// (как direct): пишется на носитель явно (create), task_edit его
-    /// не принимает.
+    /// только In Progress → Result review → Review. Пишется на носитель
+    /// явно (create или task_edit, #1989); в отличие от direct, флаг
+    /// меняется на живой строке, но не включает тест-контур.
     fact_track: bool,
     /// Тип задачи (нативный issue Type — единственный носитель, #1271):
     /// None — не задан (native-null строки, неизвестное имя, дефолт Task).
@@ -599,7 +653,7 @@ impl Task {
         self.direct
     }
 
-    /// Флаг fact_track (create-only, immutable, #1631): укороченный пайп.
+    /// Флаг fact_track (#1631, правится правкой #1989): укороченный пайп.
     pub fn fact_track(&self) -> bool {
         self.fact_track
     }
@@ -666,11 +720,20 @@ impl Task {
     }
 
     /// Кандидат env-gc (#1431): терминальная строка, чей env подлежит
-    /// сносу — issue закрыт строго старше `age_days` суток. Тот же
-    /// домен-рулет, что у клина холодного ящика: дата закрытия —
-    /// доказательство, без даты — консервативный пропуск.
-    pub fn is_env_gc_candidate(&self, now_ms: u64, age_days: u32) -> bool {
-        self.status.is_terminal() && self.closed_older_than(now_ms, age_days)
+    /// сносу — issue закрыт строго старше `age_hours` часов. В отличие
+    /// от клина холодного ящика (сутки), порог сноса — часовой: решение
+    /// владельца 27.11, env не должен висеть сутками после закрытия.
+    /// Дата закрытия — доказательство, без даты — консервативный пропуск.
+    pub fn is_env_gc_candidate(&self, now_ms: u64, age_hours: u32) -> bool {
+        self.status.is_terminal() && self.closed_older_than_hours(now_ms, age_hours)
+    }
+
+    /// Issue закрыт строго старше `age_hours` часов; без даты — false.
+    fn closed_older_than_hours(&self, now_ms: u64, age_hours: u32) -> bool {
+        let Some(closed) = self.closed_at else {
+            return false;
+        };
+        now_ms.saturating_sub(closed) > u64::from(age_hours) * 3_600_000
     }
 
     /// Issue закрыт строго старше `age_days` суток; без даты — false.
@@ -707,15 +770,7 @@ impl Task {
 
     /// Слот стадии статуса: чья сессия ведёт строку сейчас.
     pub fn stage_slot(&self) -> Option<Slot> {
-        match self.status {
-            Status::Design => Some(Slot::Design),
-            Status::ReviewPlan => Some(Slot::PlanReview),
-            Status::InProgress => Some(Slot::Dev),
-            Status::ReviewResult => Some(Slot::ResultReview),
-            Status::Testing => Some(Slot::Test),
-            Status::ReviewTesting => Some(Slot::TestReview),
-            _ => None,
-        }
+        self.status.stage_slot()
     }
 
     /// Стадии без сессии ждут спавна агента.
@@ -742,6 +797,10 @@ impl Task {
         // всегда false), REST-носитель каноничен; Pv2-колонка, если
         // когда-нибудь прилинкуют, — проекция того же issue-поля
         self.direct = fields.direct;
+        // fact_track — тем же правилом (#1933): пока флаг жил только в
+        // снапшот-скане, на доске без колонки конвейер слеп, а `task_edit`
+        // видел значение. Один канонический путь — REST-обогащение.
+        self.fact_track = fields.fact_track;
         self.fields = fields;
     }
 
@@ -884,7 +943,10 @@ mod tests {
         assert!(!pull("https://github.com/o/r/blob/main/docs/x.md"));
         // #1269: Gitea /pulls/<n> — вторая грубая форма (Gitea/Forgejo
         // семейство): гейт пускает, вендор-разбор — в адаптере
-        assert!(pull("https://git.l4a.ru/o/r/pulls/7"), "#1269: Gitea-форма");
+        assert!(
+            pull("https://git.example.invalid/o/r/pulls/7"),
+            "#1269: Gitea-форма"
+        );
         // мусорные хвосты: строгий слой их отвергнет — гейт не пускает
         assert!(!pull("https://github.com/o/r/pull/"), "пустой номер");
         assert!(!pull("https://github.com/o/r/pull/abc"), "нецифровой номер");
@@ -963,7 +1025,6 @@ mod tests {
         use Status as S;
         // рёбра пайпа
         for (from, to) in [
-            (S::Draft, S::Todo),
             (S::Draft, S::Deleted),
             (S::Todo, S::Design),
             (S::Todo, S::InProgress),
@@ -989,7 +1050,6 @@ mod tests {
             (S::UserReview, S::InProgress),
             (S::NeedsAttention, S::InProgress),
             // аналитика (#1135): вход потока и цикл с ревью
-            (S::Draft, S::Analys),
             (S::Analys, S::ReviewAnalys),
             (S::Analys, S::NeedsAttention),
             (S::Analys, S::Deleted),
@@ -999,8 +1059,7 @@ mod tests {
             (S::Todo, S::Analys),
             (S::Wait, S::Analys),
             (S::NeedsAttention, S::Analys),
-            // fast-track (развилка 6): Draft/Analys/Todo → In Progress
-            (S::Draft, S::InProgress),
+            // fast-track (развилка 6): Analys/Todo → In Progress
             (S::Analys, S::InProgress),
         ] {
             assert!(
@@ -1147,6 +1206,55 @@ mod tests {
     }
 
     #[test]
+    fn owner_word_promotes_draft_into_pipeline() {
+        use Status as S;
+        for target in [S::Analys, S::Todo, S::InProgress] {
+            assert!(
+                !S::can_transition(S::Draft, target),
+                "без слова владельца драфт не входит в пайплайн: {target:?}"
+            );
+            assert!(
+                !S::can_transition_with_answer(S::Draft, target, false, false, None),
+                "пустое слово владельца не открывает {target:?}"
+            );
+            assert!(
+                !S::can_transition_with_answer(S::Draft, target, false, false, Some("   "),),
+                "пробелы не считаются словом владельца: {target:?}"
+            );
+            assert!(
+                S::can_transition_with_answer(
+                    S::Draft,
+                    target,
+                    false,
+                    false,
+                    Some("владелец: подними"),
+                ),
+                "слово владельца открывает {target:?}"
+            );
+        }
+        assert!(
+            S::can_transition(S::Draft, S::Deleted),
+            "снос драфта не требует подъёма"
+        );
+        assert!(
+            !S::can_transition(S::Draft, S::Wait),
+            "Draft → Wait по-прежнему вне канона"
+        );
+    }
+
+    #[test]
+    fn draft_has_no_stage_slot_or_cup_slot() {
+        let draft = Task::new(11, "черновик агента".into(), Status::Draft);
+        assert_eq!(draft.stage_slot(), None, "у драфта нет сессионного слота");
+        assert_eq!(
+            draft.stage_needs_spawn(),
+            None,
+            "фабрика не спавнит по драфту"
+        );
+        assert!(!draft.status().is_active(), "драфт не держит слот CUP");
+    }
+
+    #[test]
     fn direct_review_edge_is_flag_gated() {
         use Status as S;
         // direct-ребро (#1357): In Progress → Review только с флагом
@@ -1182,6 +1290,10 @@ mod tests {
         assert!(
             S::can_transition_with(S::ReviewResult, S::UserReview, false, true),
             "fact_track-строка после код-ревью — сразу на приёмку"
+        );
+        assert!(
+            S::can_transition_with(S::ReviewResult, S::NeedsAttention, false, true),
+            "ребро вопроса владельца достижимо без снятия флага"
         );
         // без флага ребро закрыто — канон UC-01 побайтово
         assert!(
@@ -1275,6 +1387,24 @@ mod tests {
         assert_eq!(t.priority(), Priority::Empty);
     }
 
+    /// #1933: обогащение несёт fact_track тем же правилом, что direct —
+    /// безусловная перезапись. Иначе флаг пары сбрасывался бы на каждом
+    /// тике, и гард пары видел бы строку без класса.
+    #[test]
+    fn apply_fields_carries_fact_track() {
+        let mut t = task(Status::InProgress);
+        assert!(!t.fact_track(), "по умолчанию флага нет");
+        let mut fields = TaskFields::default();
+        fields.set_fact_track(true);
+        t.apply_fields(fields);
+        assert!(t.fact_track(), "флаг приехал обогащением");
+        t.apply_fields(TaskFields::default());
+        assert!(
+            !t.fact_track(),
+            "снятый на носителе флаг не держится в памяти"
+        );
+    }
+
     #[test]
     fn apply_fields_carries_priority() {
         // #1170: приоритет с носителя обязан доезжать до задачи — гейт пика
@@ -1359,15 +1489,15 @@ mod tests {
 
     #[test]
     fn env_gc_candidate_strictly_older_than_threshold() {
-        // Граница боевого порога 2 суток = «строго больше 48 ч» (#1431):
-        // 47 ч — нет, 49 ч — да
+        // Граница боевого порога 1 ч = «строго больше 60 мин» (решение
+        // владельца 27.11): 59 мин — нет, 61 мин — да
         let now = 1_800_000_000_000;
         let mut fresh = task(Status::Done);
-        fresh.set_closed_at(now - 47 * 3_600_000);
-        assert!(!fresh.is_env_gc_candidate(now, 2), "47 ч — свежая");
+        fresh.set_closed_at(now - 59 * 60_000);
+        assert!(!fresh.is_env_gc_candidate(now, 1), "59 мин — свежая");
         let mut mature = task(Status::Done);
-        mature.set_closed_at(now - 49 * 3_600_000);
-        assert!(mature.is_env_gc_candidate(now, 2), "49 ч — кандидат");
+        mature.set_closed_at(now - 61 * 60_000);
+        assert!(mature.is_env_gc_candidate(now, 1), "61 мин — кандидат");
     }
 
     #[test]
@@ -1393,16 +1523,16 @@ mod tests {
         // в тот же env), даже при закрытом issue давнем
         let mut active = task(Status::UserReview);
         active.set_closed_at(old);
-        assert!(!active.is_env_gc_candidate(now, 2));
+        assert!(!active.is_env_gc_candidate(now, 1));
         // Без даты закрытия — консервативный пропуск
         let deleted = task(Status::Deleted);
-        assert!(!deleted.is_env_gc_candidate(now, 2));
+        assert!(!deleted.is_env_gc_candidate(now, 1));
         // Терминальные с датой — кандидаты
         let mut done = task(Status::Done);
         done.set_closed_at(old);
-        assert!(done.is_env_gc_candidate(now, 2));
+        assert!(done.is_env_gc_candidate(now, 1));
         let mut soft = task(Status::Deleted);
         soft.set_closed_at(old);
-        assert!(soft.is_env_gc_candidate(now, 2));
+        assert!(soft.is_env_gc_candidate(now, 1));
     }
 }

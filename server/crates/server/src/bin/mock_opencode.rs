@@ -1,7 +1,7 @@
 //! mock-opencode: эмулятор исполнителя для безопасного дебага конвейера
 //! uwuwu-server (без LLM, без Railway, на лаптопе). Контракты — 1:1 с
-//! OpencodeClient (crates/server/src/opencode.rs, openapi 2.3.0 + пин
-//! агента слота из 2.3.2, #1300).
+//! OpencodeClient (crates/server/src/executor/opencode.rs, openapi 2.4.2,
+//! перепроверка #1779 + пин агента слота из 2.3.2, #1300).
 //!
 //! Пин дрейфа (#1329): маршруты пинятся tests/mock_route_coverage.rs
 //! (манифест src/mock_routes.rs + проб реального бинаря) — новый вызов
@@ -30,6 +30,9 @@
 //!     классе lost: GET 200 (probe Alive), list скрывает, prompt/
 //!     switch_agent → 404 — lost-resurrection-ветка (юнит-класс T2
 //!     живьём); включается ПОСЛЕ успешного спавна.
+//!   POST /api/session/{id}/compaction {"ms": age} — незавершённая
+//!     компакция (#1857): running-сообщение свежайшим в хвосте
+//!     (сталл-гейт компакции); {"ms": 0} — маркер снят.
 //!
 //! Env: MOCK_MODE (деф. plain), MOCK_PORT (8099 — дефолт standalone-ручного
 //!      запуска; скрипты стенда порт подбирают/передают явно, #1304),
@@ -64,6 +67,8 @@ struct MockSession {
     directory: String,
     /// Модель сессии `provider/id` из create-тела — каталог /model (#1221).
     model: String,
+    /// Вариант модели из create-тела — GET /session (:model-switched #1923).
+    model_variant: Option<String>,
     updated_ms: u64,
     outcome: String,
     tokens_in: u64,
@@ -87,6 +92,13 @@ struct MockSession {
     /// opencode 2.3.2 — POST /session/:id/shell → 204, в ленте type shell
     /// со stdout; user-сообщений и assistant-поворота нет, токены 0.
     shell_messages: Vec<(u64, String, String)>,
+    /// Незавершённая компакция (#1857, контроль-ручка e2e): created_ms
+    /// running-компакции — свежайшее сообщение хвоста (сталл-гейт
+    /// компакции видит маркер). None — компакции нет.
+    compaction_ms: Option<u64>,
+    /// Завершённая компакция (#1993): сообщение type compaction в хвосте
+    /// уводит активность сессии вперёд вердикта (геометрия саммари).
+    compacted_ms: Option<u64>,
 }
 
 #[derive(Default)]
@@ -413,6 +425,18 @@ async fn main() {
             }),
         )
         .route(
+            // Компакция-ручка #1857 (динамическая): {"ms": age} — running-
+            // компакция возраста age становится свежайшим сообщением хвоста
+            // (сталл-гейт компакции видит маркер); {"ms": 0} — снята.
+            "/api/session/{id}/compaction",
+            post({
+                let store = store.clone();
+                move |Path(id): Path<String>, Json(body): Json<Value>| {
+                    set_compaction_marker(store, id, body)
+                }
+            }),
+        )
+        .route(
             "/api/session/{id}/interrupt",
             post({
                 let store = store.clone();
@@ -556,6 +580,22 @@ async fn main() {
             }),
         )
         .route(
+            "/api/session/{id}/model",
+            post({
+                let store = store.clone();
+                let mode = mode.clone();
+                move |Path(id): Path<String>, Json(body): Json<Value>| {
+                    let store = store.clone();
+                    async move {
+                        if mode == "gate" {
+                            return gate_post_reject();
+                        }
+                        switch_model(store, id, body).await.into_response()
+                    }
+                }
+            }),
+        )
+        .route(
             "/api/session/{id}/message",
             get({
                 let store = store.clone();
@@ -577,6 +617,35 @@ async fn main() {
             get({
                 let store = store.clone();
                 move |Path(id): Path<String>| export(store, id)
+            }),
+        )
+        .route(
+            "/api/experimental/job",
+            get(|Query(params): Query<HashMap<String, String>>| async move {
+                // Живые фоновые джобы (#1823): MOCK_JOBS_FILE — ручка
+                // стенда: путь к JSON-файлу выдачи, читается на КАЖДЫЙ
+                // запрос (стенд переписывает файл между тиками без
+                // рестарта мока — прецедент per-request MOCK_CMD_DELAY_MS;
+                // env здесь не годится: процесс мока отдельный).
+                // Файл отсутствует/не задан — `{data: []}` (джобов нет).
+                // Штамп time.started — на совести стенда: свежий штамп =
+                // молодой джоб (подавление), древний = старый (пинг).
+                // Допущение single-session: sessionID из query логируется,
+                // но файл отдаётся как есть — мок односессионный, как и
+                // стенд; многосессионному стенду нужен per-session файл.
+                let session_id = params.get("sessionID").cloned().unwrap_or_default();
+                match std::env::var("MOCK_JOBS_FILE")
+                    .ok()
+                    .filter(|p| !p.is_empty())
+                    .and_then(|p| std::fs::read_to_string(p).ok())
+                    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                {
+                    Some(body) => {
+                        tracing::info!(event = "mock.job", session_id, "GET /experimental/job (file)");
+                        (StatusCode::OK, Json(body)).into_response()
+                    }
+                    None => (StatusCode::OK, Json(json!({ "data": [] }))).into_response(),
+                }
             }),
         );
 
@@ -657,6 +726,34 @@ async fn switch_agent(store: Arc<Store>, id: String, body: Value) -> StatusCode 
     }
 }
 
+/// Смена модели живой сессии (#1923, контракт opencode 2.4.4): 204,
+/// модель персистится и отдаётся GET /session. lost-ручка #1288 — 404,
+/// как у прочих записей в сессию (доставка ретраится тиком).
+async fn switch_model(store: Arc<Store>, id: String, body: Value) -> StatusCode {
+    let provider = body["model"]["providerID"].as_str().unwrap_or_default();
+    let model_id = body["model"]["id"].as_str().unwrap_or_default();
+    let variant = body["model"]["variant"].as_str();
+    let target = format!(
+        "{provider}/{model_id}{}",
+        variant.map(|v| format!("#{v}")).unwrap_or_default()
+    );
+    let mut sessions = store.sessions.lock().expect("store");
+    match sessions.get_mut(&id) {
+        Some(s) => {
+            if session_is_lost(&store, &s.directory) {
+                tracing::warn!(event = "mock.model_lost", %id, "lost-directory ручка: switch_model → 404");
+                return StatusCode::NOT_FOUND;
+            }
+            s.model = format!("{provider}/{model_id}");
+            s.model_variant = variant.map(str::to_string);
+            s.updated_ms = now_ms();
+            tracing::info!(event = "mock.model_switched", %id, %target, "POST /session/:id/model");
+            StatusCode::NO_CONTENT
+        }
+        None => StatusCode::NOT_FOUND,
+    }
+}
+
 async fn create_session(
     store: Arc<Store>,
     counter: Arc<AtomicU64>,
@@ -689,6 +786,7 @@ async fn create_session(
             .unwrap_or_default()
             .to_string(),
         model,
+        model_variant: body["model"]["variant"].as_str().map(str::to_string),
         updated_ms,
         outcome: String::new(),
         tokens_in: 0,
@@ -702,6 +800,8 @@ async fn create_session(
         reply: None,
         turn_ms: None,
         shell_messages: Vec::new(),
+        compaction_ms: None,
+        compacted_ms: None,
     };
     tracing::info!(event = "mock.session_created", id = %id,
         agent = %session.agent, title = %session.title, "POST /session");
@@ -796,6 +896,20 @@ fn session_json(s: &MockSession) -> Value {
     if !s.agent.is_empty() {
         v["agent"] = json!(s.agent);
     }
+    // Session.Info.model живой формы (#1923): источник текущей модели
+    // для идемпотентного switch_model (совпадающая модель — без POST).
+    if !s.model.is_empty() {
+        let (provider, id) = s.model.split_once('/').unwrap_or((&s.model, ""));
+        // Живая форма 2.4.4 (ревью Common-1): opencode нормализует
+        // отсутствующий вариант в "default" — мок обязан отдавать то же,
+        // иначе стенд не ловит вечный POST на карте без #variant.
+        let m = json!({
+            "providerID": provider,
+            "id": id,
+            "variant": s.model_variant.as_deref().unwrap_or("default")
+        });
+        v["model"] = m;
+    }
     v
 }
 
@@ -843,6 +957,7 @@ async fn compact_session(store: Arc<Store>, id: String) -> Resp {
     match sessions.get_mut(&id) {
         Some(s) => {
             s.updated_ms = now_ms();
+            s.compacted_ms = Some(s.updated_ms);
             store.compacts.lock().expect("compacts").push(id.clone());
             tracing::info!(event = "mock.session_compacted", %id, "POST /session/{id}/compact");
             (StatusCode::OK, Json(json!({})))
@@ -904,6 +1019,29 @@ async fn age_session(store: Arc<Store>, id: String, body: Value) -> Resp {
             (
                 StatusCode::OK,
                 Json(json!({ "data": { "id": id, "updated": updated } })),
+            )
+        }
+        None => (StatusCode::NOT_FOUND, Json(json!({ "status": "404" }))),
+    }
+}
+
+/// Незавершённая компакция (#1857, контроль-ручка e2e): {"ms": age} —
+/// running-компакция возраста age становится свежайшим сообщением хвоста
+/// (сталл-гейт компакции видит маркер); {"ms": 0} — маркер снят
+/// (компакция завершилась). created = now - age: возраст растёт реальным
+/// временем, как у живого журнала.
+async fn set_compaction_marker(store: Arc<Store>, id: String, body: Value) -> Resp {
+    let ms = body["ms"].as_u64().unwrap_or(0);
+    let marker = (ms > 0).then(|| now_ms().saturating_sub(ms));
+    let mut sessions = store.sessions.lock().expect("store");
+    match sessions.get_mut(&id) {
+        Some(s) => {
+            s.compaction_ms = marker;
+            tracing::info!(event = "mock.compaction_marker", %id, ms,
+                marker_set = marker.is_some(), "POST /session/{id}/compaction");
+            (
+                StatusCode::OK,
+                Json(json!({ "data": { "id": id, "compaction": marker } })),
             )
         }
         None => (StatusCode::NOT_FOUND, Json(json!({ "status": "404" }))),
@@ -1063,6 +1201,46 @@ async fn work_like_agent(
         }
         args
     };
+    // Вопрос роли (#2007): промпт вопроса — не стадия. Мок отвечает
+    // task_answer и НЕ двигает статус строки (контракт хода сохранён).
+    if let Some(rest) = prompt_text.strip_prefix(uwuwu_usecase::QUESTION_PROMPT_MARKER) {
+        let qid = format!(
+            "q-{}",
+            rest.split(" to your role")
+                .next()
+                .unwrap_or_default()
+                .trim()
+        );
+        let number = rest.split("on task #").nth(1).and_then(|tail| {
+            let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse::<u64>().ok()
+        });
+        if let Some(number) = number {
+            tracing::info!(event = "mock.question_answer", qid = %qid, number,
+                "мок отвечает на вопрос роли");
+            mcp_call(
+                &mcp_url,
+                &mcp_token,
+                "task_answer",
+                project_of(json!({
+                    "number": number,
+                    "qid": qid,
+                    "text": "[мок] ответ роли по существу",
+                    "by": "role",
+                    "session": session.id,
+                })),
+            )
+            .await;
+        }
+        let mut sessions = store.sessions.lock().expect("store");
+        if let Some(s) = sessions.get_mut(&session.id) {
+            s.busy = false;
+            s.updated_ms = now_ms();
+            s.idle_ms = now_ms();
+            s.outcome = "succeeded".into();
+        }
+        return;
+    }
     let (stage, mut status, mut verdict) =
         stage_action_of_prompt(&prompt_text).unwrap_or(("other", "", "сводка (мок)"));
     // test:hold — тихий ход (#1607): пост в ленту не пишется, статус не
@@ -1149,7 +1327,16 @@ async fn work_like_agent(
     }
     if silent_hold {
         // тихий ход: завершён, постов нет — будить нечем, выходим до
-        // task_comment/task_edit (лента и статус не тронуты).
+        // task_comment/task_edit (лента и статус не тронуты). Ход при
+        // этом закрыт: busy снят, idle поставлен — следующий промпт
+        // (вопрос роли, #2007) обязан найти сессию свободной.
+        let mut sessions = store.sessions.lock().expect("store");
+        if let Some(s) = sessions.get_mut(&session.id) {
+            s.busy = false;
+            s.updated_ms = now_ms();
+            s.idle_ms = now_ms();
+            s.outcome = "succeeded".into();
+        }
         return;
     }
     if wave_numbers(&prompt_text).is_empty() {
@@ -1308,7 +1495,7 @@ async fn message_tail(store: Arc<Store>, id: String) -> Resp {
                 store.turn_stream_ms,
                 store.turn_trap_ms,
             );
-            (StatusCode::OK, Json(stamp_activity_age(tail)))
+            (StatusCode::OK, Json(tail))
         }
         Some(s) => {
             // Форма — живой опенкод 2.3 (пин #1254): хвост обёрнут
@@ -1341,6 +1528,36 @@ async fn message_tail(store: Arc<Store>, id: String) -> Resp {
                     })
                 })
                 .collect();
+            // Завершённая компакция (#1993): ход саммари пишет сообщение
+            // в хвост и уводит активность вперёд вердикта — wakeup-срез
+            // считает старый вердикт своим. Порядок desc: свежее первым.
+            if let Some(created_ms) = s.compacted_ms {
+                tail.insert(
+                    0,
+                    json!({
+                        "id": "msg_compacted",
+                        "type": "compaction",
+                        "status": "completed",
+                        "reason": "manual",
+                        "time": { "created": created_ms, "completed": created_ms },
+                    }),
+                );
+            }
+            // Незавершённая компакция (#1857): свежайшее сообщение хвоста
+            // (desc — первым) — running-компакция; форма — живая схема
+            // исполнителя 2.4.3 (Session.Message.Compaction.Running)
+            if let Some(created_ms) = s.compaction_ms {
+                tail.insert(
+                    0,
+                    json!({
+                        "id": "msg_comp_running",
+                        "type": "compaction",
+                        "status": "running",
+                        "reason": "manual",
+                        "time": { "created": created_ms },
+                    }),
+                );
+            }
             let msg = if let Some((created_ms, text)) = &s.reply {
                 json!({
                     "type": "assistant",
@@ -1364,48 +1581,22 @@ async fn message_tail(store: Arc<Store>, id: String) -> Resp {
                     "time": { "created": s.updated_ms },
                 })
             };
-            tail.push(msg);
-            (
-                StatusCode::OK,
-                Json(stamp_activity_age(json!({ "data": tail }))),
-            )
+            // Активность хвоста — свежайшее сообщение: ответ ассистента
+            // после компакции должен стоять перед compaction-записью,
+            // иначе активность сессии застывает на времени компакции.
+            let reply_after_compaction = s
+                .reply
+                .as_ref()
+                .is_some_and(|(created, _)| s.compacted_ms.is_none_or(|c| *created > c));
+            if reply_after_compaction {
+                tail.insert(0, msg);
+            } else {
+                tail.push(msg);
+            }
+            (StatusCode::OK, Json(json!({ "data": tail })))
         }
         None => (StatusCode::NOT_FOUND, Json(json!({ "status": "404" }))),
     }
-}
-
-/// MOCK_ACTIVITY_AGE_MS (стенд судьи #1364): активность насильно старая —
-/// тишина сессии фиксированно глубока, сталл-контур (и судья) срабатывает
-/// в первых тиках стенда. Пост-стамп на ОБА ветвления хвоста (turn-фазы и
-/// idle-реплай): свежий штамп любого ветвления обнулял бы тишину —
-/// silent None сталл-контура (три красных прогона e2e 14a, 20.11).
-/// Форма 2.3 (пин #1254, merge раунда 4): хвост обёрнут {data:[...]},
-/// time.updated в событиях нет — проба активности читает цепочку
-/// completed/streamed/firstToken/created (приоритет пробы), штампуются
-/// все отметки времени каждого сообщения.
-fn stamp_activity_age(mut tail: Value) -> Value {
-    let age = cfg("MOCK_ACTIVITY_AGE_MS", "0").parse::<u64>().unwrap_or(0);
-    if age == 0 {
-        return tail;
-    }
-    let old = now_ms().saturating_sub(age);
-    // обе формы хвоста: голый массив (turn-ветка исторически) и обёртка
-    // {data:[...]} (пин #1254) — неожиданная форма проходит без штампа
-    let msgs = if tail.is_array() {
-        tail.as_array_mut()
-    } else {
-        tail.get_mut("data").and_then(Value::as_array_mut)
-    };
-    if let Some(msgs) = msgs {
-        for m in msgs.iter_mut() {
-            if let Some(t) = m.get_mut("time") {
-                for key in ["updated", "completed", "streamed", "firstToken", "created"] {
-                    t[key] = json!(old);
-                }
-            }
-        }
-    }
-    tail
 }
 
 async fn export(store: Arc<Store>, id: String) -> Resp {

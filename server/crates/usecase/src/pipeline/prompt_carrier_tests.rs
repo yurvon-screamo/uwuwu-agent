@@ -2,13 +2,22 @@
 //! данные, маркер и указатель. Дефы читаются по пути внутри репо, а не
 //! через HOME-симлинк исполнителя (урок «тесты против машины»).
 //! Клаузы, перенесённые из Rust-промптов в дефы (uwuwu#1647), закреплены
-//! здесь: удаление клаузы из дефа должно делать тест красным.
+//! в этом семействе модулей: удаление клаузы из дефа должно делать тест
+//! красным. Контракт шапки действует на каждом носителе.
+//!
+//! Носители разнесены по потребителю пина и лимиту строк (#1858, #2013):
+//! - `def_pins` — пины конкретных дефов `agents/*.md`;
+//! - `def_pins_dedup` — пины дедуп-срезов шага 5 дримера, вынесены отдельным файлом для читаемости;
+//! - `def_pins_test_review_return` — маршрут возврата после `request_changes` тест-ревьюера;
+//! - `gate_pins` — кросс-дефовые гейты спавна и корневой канон AGENTS.md;
+//! - `stage_carriers` — то, что сервер шлёт сам: маркеры стадий,
+//!   контракт спавна, волны аналитика.
 
-use crate::pipeline::actions::{spawn_prompt, STAGE_PROMPTS};
-use crate::pipeline::analyst::analyst_prompt;
-use crate::pipeline::analyst_review::analyst_review_prompt;
-use crate::pipeline::tick::BoardPlan;
-use uwuwu_domain::{Status, Task};
+mod def_pins;
+mod def_pins_dedup;
+mod def_pins_test_review_return;
+mod gate_pins;
+mod stage_carriers;
 
 fn agent_doc(name: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -24,168 +33,60 @@ fn assert_clauses(doc: &str, agent: &str, clauses: &[&str]) {
     }
 }
 
-const BOARD: &str = "BOARD-1647";
-const PROJECT: &str = "proj-1647";
-
-fn board() -> BoardPlan {
-    BoardPlan {
-        board: BOARD.into(),
-        project: PROJECT.into(),
-        repo: "a/c".into(),
-        checkout: "/tmp/checkout".into(),
-        env_root: "/tmp/env".into(),
-    }
-}
-
+/// uwuwu#2013: файл пина живёт, только пока родитель его подключил. Снятая
+/// строка `mod` оставляет файл тестов на диске, но тест не исполняется:
+/// семейство зелёное, а гарантия клаузы мертва.
+///
+/// Контракт носителя: голая строка `mod <stem>;` либо `pub mod <stem>;`.
+/// Атрибут `#[…]` над объявлением (строки `//` и `///` при подъёме
+/// пропускаются) объявлением не считается: `cfg` гард не вычисляет,
+/// а `allow` и прочие кладутся внутрь файла носителя. `pub(crate) mod`
+/// вне контракта — тоже красный: видимость в семействе одна.
+///
+/// Остатки, которые гард не разбирает: `mod` в тексте вне кода — блочный
+/// комментарий или строковый литерал; блочный комментарий `/* … */` между
+/// атрибутом и объявлением — отдельной строкой или перед `#[` в той же
+/// строке (подъём останавливается на нём, атрибут не виден); атрибут,
+/// растянутый на несколько строк (rustfmt переносит длинный `cfg(any(…))`:
+/// над объявлением стоит `))]`, а не `#[`); носитель во вложенном каталоге
+/// `prompt_carrier_tests/<имя>/` без подключения в промежуточном модуле.
 #[test]
-fn analyst_def_pins_clauses_migrated_from_rust_prompts() {
-    let analyst = agent_doc("analyst");
-    assert_clauses(
-        &analyst,
-        "analyst",
-        &[
-            "`task_get` each — the request body in full",
-            "A requirement enters the statement **only from a source**",
-            "Invented content is marked",
-            "The elaboration artifact — **the reworked task body**",
-            "per the TASK-TEMPLATE skeleton",
-            "Proportionality of frames by type",
-            "US/UC/NFT: local ID · frame · source",
-            "a reproduction frame (you do not diagnose causes, no records)",
-            "«what counts as the answer»",
-            "Verdicts: elaborated",
-            "into **Review Analys**",
-            "duplicate/garbage →",
-            "a real blocker →",
-            "a fork outside FT/NFT →",
-            "You do not implement the task",
-            "do not write into the project's Design Spec",
-            "You do not create tasks",
-        ],
+fn every_carrier_module_file_is_declared_in_parent() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/pipeline");
+    let root = dir.join("prompt_carrier_tests");
+    let parent = dir.join("prompt_carrier_tests.rs");
+    let parent_src = std::fs::read_to_string(&parent)
+        .unwrap_or_else(|e| panic!("{} unreadable: {e}", parent.display()));
+    let mut files: Vec<String> = std::fs::read_dir(&root)
+        .unwrap_or_else(|e| panic!("{} unreadable: {e}", root.display()))
+        .map(|entry| entry.expect("carrier dir entry unreadable"))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".rs"))
+        .collect();
+    files.sort();
+    assert!(
+        !files.is_empty(),
+        "каталог носителей пуст: {}",
+        root.display()
     );
-}
-
-#[test]
-fn analyst_reviewer_def_pins_clauses_migrated_from_rust_prompts() {
-    let reviewer = agent_doc("analyst-reviewer");
-    assert_clauses(
-        &reviewer,
-        "analyst-reviewer",
-        &[
-            "**Sourcing (the main optic, ADR-102):**",
-            "Invented = request_changes.",
-            "**Form/dedup:**",
-            "**Proportionality:**",
-            "**Readiness:**",
-            "`task_get` — the reworked body; verify against the request's sources",
-            "Verdicts: approve",
-            "into **Todo**",
-            "request_changes →",
-            "**Needs attention**",
-            "The report — one comment per row",
-            "no separate wave summary posts",
-        ],
-    );
-}
-
-#[test]
-fn dreamer_def_pins_clauses_migrated_from_rust_prompts() {
-    let dreamer = agent_doc("dreamer");
-    assert_clauses(
-        &dreamer,
-        "dreamer",
-        &[
-            "Per-session run: the dump in full — the command from the prompt",
-            "### 4. Project documentation hygiene",
-            "Read the project docs **live**",
-            "### 5. Experience (always)",
-            "- ADR: if the session shows an accepted architectural decision",
-            "Extract transferable knowledge",
-            "**mandatory dedup**",
-            "A close article exists —",
-            "none — create one",
-            "Nothing to take — a normal",
-        ],
-    );
-}
-
-#[test]
-fn developer_def_maps_both_stage_markers_to_phases() {
-    // Arrange
-    let developer = agent_doc("developer");
-
-    // Act — позиции клауз и обоих заголовков фаз.
-    let planning = developer.find("# PHASE: PLANNING").unwrap();
-    let implementation = developer.find("# PHASE: IMPLEMENTATION").unwrap();
-    let design = developer.find("stage=developer/design").unwrap();
-    let dev = developer.find("stage=developer/dev").unwrap();
-
-    // Assert — перестановка маркеров между фазами ломает пин.
-    assert!(planning < design && design < implementation);
-    assert!(implementation < dev);
-}
-
-#[test]
-fn tester_def_pins_reentry_delta_mode() {
-    let tester = agent_doc("tester");
-    assert_clauses(
-        &tester,
-        "tester",
-        &["**Delta mode (a re-entry after the bug loop)**"],
-    );
-}
-
-#[test]
-fn stage_markers_are_unambiguous() {
-    let markers: Vec<&str> = STAGE_PROMPTS.iter().map(|(_, m)| *m).collect();
-    for (i, left) in markers.iter().enumerate() {
-        for right in markers.iter().skip(i + 1) {
-            assert!(!left.contains(right) && !right.contains(left));
-        }
-        let status_names = [
-            "Draft",
-            "Analys",
-            "Review Analys",
-            "Todo",
-            "Design",
-            "Plan review",
-            "In Progress",
-            "Result review",
-            "Testing",
-            "Testing review",
-            "Review",
-            "Done",
-            "Needs attention",
-            "Wait",
-            "Deleted",
-        ];
-        assert!(!status_names.contains(left));
-    }
-    assert_eq!(markers.len(), 6);
-}
-
-#[test]
-fn spawn_prompt_carries_data_marker_pointer_and_contract() {
-    let task = Task::new(7, "t".into(), Status::Design);
-    let prompt = spawn_prompt(&board(), &task, uwuwu_domain::Slot::Design);
-
-    assert!(prompt.contains("#7") && prompt.contains(BOARD) && prompt.contains(PROJECT));
-    assert!(prompt.contains("stage=developer/design"));
-    assert!(prompt.contains("Methodology: agents/developer.md"));
-    assert!(prompt.contains("SLEEPS after the reply"));
-    assert!(prompt.contains("uwuwu_person_show") && prompt.contains("uwuwu_docs_read"));
-}
-
-#[test]
-fn analyst_waves_point_to_their_defs_and_keep_owner_answer() {
-    let task = Task::new(9, "t".into(), Status::Analys);
-    let wave = analyst_prompt("p", &[&task]);
-    let wave_review = analyst_review_prompt("p", &[&task]);
-
-    assert!(wave.contains("Methodology: agents/analyst.md"));
-    assert!(wave_review.contains("Methodology: agents/analyst-reviewer.md"));
-    assert!(wave.contains("Analytics wave") && wave_review.contains("Analytics review"));
-    for prompt in [&wave, &wave_review] {
-        assert!(prompt.contains("owner_answer") && prompt.contains("verbatim"));
+    let declared: Vec<&str> = parent_src.lines().map(str::trim).collect();
+    for name in files {
+        let stem = name
+            .strip_suffix(".rs")
+            .expect("carrier file without .rs suffix");
+        let decl = format!("mod {stem};");
+        let found = (0..declared.len()).any(|i| {
+            let bare = declared[i].strip_prefix("pub ").unwrap_or(declared[i]);
+            let attributed = declared[..i]
+                .iter()
+                .rev()
+                .find(|line| !line.is_empty() && !line.starts_with("//"))
+                .is_some_and(|line| line.starts_with("#["));
+            bare.starts_with(&decl) && !attributed
+        });
+        assert!(
+            found,
+            "{name}: файл не подключён голым объявлением `{decl}` (допустим префикс `pub `, атрибуты запрещены) — его тесты не исполняются"
+        );
     }
 }

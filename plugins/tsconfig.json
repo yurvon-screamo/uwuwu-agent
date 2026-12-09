@@ -23,6 +23,8 @@
     "qlty-review.ts",
     "../lib/qlty-review.ts",
     "../lib/qlty-review.test.ts",
+    "../lib/qlty-review-directory.ts",
+    "../lib/qlty-review-directory.test.ts",
     "screen-review.ts",
     "../lib/screen-review.ts",
     "../lib/screen-review-core.ts",

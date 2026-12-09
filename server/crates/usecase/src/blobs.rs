@@ -11,8 +11,10 @@ use std::sync::Arc;
 use uuid::Uuid;
 use uwuwu_domain::BlobKey;
 
-/// Потолок файла: прецедент UC-06 (Bot API getFile ≤ 20 MiB).
-pub const BLOB_MAX_BYTES: usize = 20 * 1024 * 1024;
+/// Потолок файла хранилища — `[blob] max_bytes` (uwuwu#1726).
+pub fn blob_max_bytes() -> usize {
+    crate::runtime_cfg::blob::max_bytes()
+}
 
 /// Потолок SigV4: presigned URL живёт максимум 7 суток (604 800 с) —
 /// больше SigV4 не подписывает.
@@ -30,10 +32,13 @@ pub struct BlobPlace {
     pub filename: String,
 }
 
-/// S3-носитель blob-канала: запись объекта + локальная presign-подпись.
+/// S3-носитель blob-канала: запись/чтение объекта + локальная presign-подпись.
 #[async_trait]
 pub trait BlobStore: Send + Sync {
     async fn put(&self, key: &BlobKey, content_type: &str, bytes: &[u8]) -> UsecaseResult<()>;
+    /// Чтение байтов по ключу: серверный приём текста из blob-канала
+    /// (`task_comment`/`task_body`), без presigned GET вовне.
+    async fn get(&self, key: &BlobKey) -> UsecaseResult<Vec<u8>>;
     /// Presign — локальная подпись, сетевых вызовов нет: URL на
     /// несуществующий ключ вернётся успешно (упадёт 403 при открытии).
     fn presign_get_url(&self, key: &BlobKey) -> String;
@@ -99,11 +104,12 @@ impl BlobUseCase {
     /// Повторный put тех же байтов даёт тот же ключ (идемпотентно).
     pub async fn place(&self, target: &BlobPlace, bytes: &[u8]) -> UsecaseResult<BlobPutReceipt> {
         let store = self.store()?;
-        if bytes.len() > BLOB_MAX_BYTES {
+        let max_bytes = blob_max_bytes();
+        if bytes.len() > max_bytes {
             return Err(UsecaseError::BlobTooBig(format!(
-                "{} bytes over the {} limit (the UC-06 precedent)",
+                "{} bytes over the {} limit ([blob] max_bytes)",
                 bytes.len(),
-                BLOB_MAX_BYTES
+                max_bytes
             )));
         }
         let sha8 = sha8_hex(bytes);
@@ -139,6 +145,39 @@ impl BlobUseCase {
     /// URL в теле/комменте/доке делает агент текстовыми тулами.
     pub fn fresh_url(&self, key: &BlobKey) -> UsecaseResult<String> {
         Ok(self.store()?.presign_get_url(key))
+    }
+
+    /// Приём текста из blob-канала: ключ → байты → UTF-8. Байты грузятся
+    /// сервером, а не через контекст агента; лимит и гард ключа — те же,
+    /// что у put-пути. Отказ громкий: неверный ключ, нет объекта, не UTF-8,
+    /// пустой объект. Последнее критично для task_body: пустая строка там
+    /// означает «явно очистить тело», а пустой файл или потерянный
+    /// --data-binary — это промах, а не намерение (#1915, High-ревью).
+    pub async fn read_text(&self, key: &str) -> UsecaseResult<String> {
+        let store = self.store()?;
+        let key = BlobKey::parse_read(key).ok_or_else(|| {
+            UsecaseError::BlobBadKey(format!("the text blob key failed the guard: {key}"))
+        })?;
+        let bytes = store.get(&key).await?;
+        let max_bytes = blob_max_bytes();
+        if bytes.len() > max_bytes {
+            return Err(UsecaseError::BlobTooBig(format!(
+                "{} bytes over the {} limit ([blob] max_bytes)",
+                bytes.len(),
+                max_bytes
+            )));
+        }
+        let text = String::from_utf8(bytes).map_err(|e| {
+            UsecaseError::Blob(format!("text blob {} is not UTF-8: {e}", key.as_str()))
+        })?;
+        if text.trim().is_empty() {
+            return Err(UsecaseError::Blob(format!(
+                "text blob {} is empty or whitespace-only — refusing to publish empty \
+                 content: an empty blob must not count as an explicit clear",
+                key.as_str()
+            )));
+        }
+        Ok(text)
     }
 }
 

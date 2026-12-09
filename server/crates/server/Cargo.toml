@@ -32,7 +32,13 @@ tracing-subscriber = { workspace = true }
 futures = "0.3.34"
 # LanceDB embedded: проток нужен lance-стеку (prost-build) — ставится в CI/Docker
 lancedb = "0.41.0"
+oauth-as = { version = "1.1", features = ["http", "axum", "resource-metadata"] }
+subtle = { workspace = true }
+sha2 = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 http-body-util = { workspace = true }
 tower = { workspace = true }
+# start_paused у #[tokio::test]: виртуальное время для пина таймаута (#1831)
+tokio = { workspace = true, features = ["test-util"] }

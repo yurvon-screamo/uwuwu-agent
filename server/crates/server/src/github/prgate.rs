@@ -1,6 +1,6 @@
 //! PR-шлюз проекта: GitHub REST (пробы/мерж) — реализация PrGateway.
 
-use super::HTTP_TIMEOUT;
+use super::http_timeout;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use uwuwu_usecase::{PrGateway, PrProbe, PrState};
@@ -56,7 +56,7 @@ impl GhPrGateway {
             token,
             http: reqwest::Client::builder()
                 .user_agent(concat!("uwuwu-server/", env!("CARGO_PKG_VERSION")))
-                .timeout(HTTP_TIMEOUT)
+                .timeout(http_timeout())
                 .build()
                 .expect("reqwest client"),
         }
@@ -344,7 +344,7 @@ mod tests {
             "число в пути без pull больше не парсится"
         );
         assert_eq!(
-            parse_pr_url("https://git.true-wash.com/a/b/pulls/9"),
+            parse_pr_url("https://git.saas.example/a/b/pulls/9"),
             None,
             "чужой вендор"
         );

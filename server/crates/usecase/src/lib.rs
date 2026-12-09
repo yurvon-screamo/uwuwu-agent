@@ -3,6 +3,7 @@
 //! pub use из lib. Папки: pipeline/ (тик, действия, триаж, дример),
 //! tasks/ (запись, вьюхи), crons/, search/.
 
+mod attachment_guard;
 pub mod blobs;
 pub mod bots;
 pub mod cron_journal;
@@ -21,6 +22,7 @@ mod ports;
 mod router;
 #[cfg(test)]
 mod router_tests;
+pub mod runtime_cfg;
 mod search;
 #[cfg(test)]
 mod search_tests;
@@ -33,12 +35,12 @@ pub mod spawn_models;
 mod tasks;
 
 pub use blobs::{
-    BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase, BLOB_MAX_BYTES,
+    blob_max_bytes, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase,
     BLOB_PRESIGN_PUT_TTL_SECS, BLOB_PRESIGN_TTL_SECS,
 };
 pub use bots::{
-    build_prompt, chunk_reply, classify_message, parse_bot_doc, plan_action, BotStateStore,
-    TelegramGateway, TgMessage, TgUpdate,
+    build_prompt, chunk_reply, classify_message, parse_bot_doc, parse_bot_doc_with_aliases,
+    plan_action, BotStateStore, TelegramGateway, TgMessage, TgUpdate,
 };
 pub use crons::{
     cron_name, jst_stamp, parse_schedule_text, CronUseCase, FireOutcome, CRON_DIR,
@@ -64,30 +66,34 @@ pub use pipeline::{
     incident::IncidentLoudness, incident::INCIDENT_COOLDOWN_MS, incident::INCIDENT_THRESHOLD,
     incident::INCIDENT_WINDOW_MS, AnalystBoard, AnalystReviewUseCase, AnalystUseCase, BoardPlan,
     DreamerUseCase, Mode, TickOutcome, TickPlan, TickUseCase, ANALYST_REVIEW_WAVE_MARKER,
-    ANALYST_WAVE_MARKER, STAGE_PROMPTS,
+    ANALYST_WAVE_MARKER, QUESTION_PROMPT_MARKER, STAGE_PROMPTS,
 };
 pub use ports::{
-    AgentSessionGateway, AssistantReply, Clock, CommentRef, CronRow, CronRunTrack, CronStateStore,
-    DecisionJudge, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueDigest,
-    IssueFieldStore, IssueIndexSource, IssueView, JudgeCfg, JudgeContext, JudgeSessionTail,
-    Liveness, PostCheck, PrGateway, PrProbe, PrState, QuotaProbe, QuotaSnapshot, SessionInfo,
-    SessionSpec, StatusDelivery, TaskBoardRepo, TickStateStore, WikiRepo,
+    AgentSessionGateway, AppendOutcome, AssistantReply, Clock, CommentRef, CronRow, CronRunTrack,
+    CronStateStore, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueDigest,
+    IssueFieldStore, IssueIndexSource, IssueView, Liveness, PostCheck, PrGateway, PrProbe, PrState,
+    QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery,
+    TaskBoardRepo, TickStateStore, WikiRepo,
 };
 pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
 pub use spawn_models::SpawnModels;
 pub use tasks::board_status::{
-    BoardStatusRenameUseCase, BoardStatusRepo, RenameReport, StatusFieldImage, StatusOption,
-    StatusPreImage, StatusPreImageStore, VERIFY_ATTEMPTS,
+    verify_attempts, BoardStatusRenameUseCase, BoardStatusRepo, RenameReport, StatusFieldImage,
+    StatusOption, StatusPreImage, StatusPreImageStore,
 };
-pub use tasks::body_hash;
 pub use tasks::clean::{
-    CleanBoardRepo, CleanExecReport, CleanJournal, CleanJournalStore, CleanRow, CleanRowReport,
-    CleanVerdict, IssueProbe, RowBinding, TaskCleanUseCase, UndoOutcome, UndoReport,
-    CLEAN_BATCH_CAP,
+    clean_batch_cap, CleanBoardRepo, CleanExecReport, CleanJournal, CleanJournalStore, CleanRow,
+    CleanRowReport, CleanVerdict, IssueProbe, RowBinding, TaskCleanUseCase, UndoOutcome,
+    UndoReport,
+};
+pub use tasks::questions::{
+    AnswerRequest, AskRequest, QuestionRecord, QuestionStateWire, QuestionsUseCase,
+    UnansweredReasonWire,
 };
 pub use tasks::views::{sanitize_slug, DocsView, PersonView, TaskView};
 pub use tasks::write::{
-    BodyWriteReceipt, NewTask, SectionAction, SectionEditReport, SectionWrite, TaskPatch,
-    TaskWriteUseCase, TaskWriter,
+    BodyWriteReceipt, EditReceipt, NewTask, SectionAction, SectionEditReport, SectionWrite,
+    TaskPatch, TaskWriteUseCase, TaskWriter,
 };
+pub use tasks::{atx_heading_level, body_hash};

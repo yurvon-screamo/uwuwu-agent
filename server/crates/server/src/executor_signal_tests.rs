@@ -60,16 +60,16 @@ async fn threshold_failure_sends_named_alert_with_remedy() {
     let tg = Arc::new(FakeTg::new(false));
     let notify = Some((tg.clone() as Arc<dyn TelegramGateway>, 42));
     let mut incidents = ExecutorLoudness::new(3, 60 * MIN, 60 * MIN);
-    incidents.register_failure("redmi", 0);
-    incidents.register_failure("redmi", MIN);
+    incidents.register_failure("node-b", 0);
+    incidents.register_failure("node-b", MIN);
 
-    executor_unavailable_signal(&notify, &mut incidents, "redmi", 2 * MIN).await;
+    executor_unavailable_signal(&notify, &mut incidents, "node-b", 2 * MIN).await;
 
     let sent = tg.sent.lock().expect("lock");
     assert_eq!(sent.len(), 1, "порог достигнут — один сигнал");
     let (chat, text) = &sent[0];
     assert_eq!(*chat, 42, "чат владельца из [notify]");
-    assert!(text.contains("redmi"), "сигнал называет виновника: {text}");
+    assert!(text.contains("node-b"), "сигнал называет виновника: {text}");
     assert!(
         text.contains("rathole"),
         "текст несёт лечение (рестарт rathole-клиента): {text}"
@@ -81,9 +81,9 @@ async fn below_threshold_sends_nothing() {
     let tg = Arc::new(FakeTg::new(false));
     let notify = Some((tg.clone() as Arc<dyn TelegramGateway>, 42));
     let mut incidents = ExecutorLoudness::new(3, 60 * MIN, 60 * MIN);
-    incidents.register_failure("redmi", 0);
+    incidents.register_failure("node-b", 0);
 
-    executor_unavailable_signal(&notify, &mut incidents, "redmi", MIN).await;
+    executor_unavailable_signal(&notify, &mut incidents, "node-b", MIN).await;
 
     assert!(
         tg.sent.lock().expect("lock").is_empty(),
@@ -96,11 +96,11 @@ async fn send_failure_is_contained_and_cooldown_holds() {
     let tg = Arc::new(FakeTg::new(true));
     let notify = Some((tg.clone() as Arc<dyn TelegramGateway>, 42));
     let mut incidents = ExecutorLoudness::new(3, 60 * MIN, 60 * MIN);
-    incidents.register_failure("kisa", 0);
-    incidents.register_failure("kisa", MIN);
+    incidents.register_failure("node-a", 0);
+    incidents.register_failure("node-a", MIN);
 
-    executor_unavailable_signal(&notify, &mut incidents, "kisa", 2 * MIN).await;
-    executor_unavailable_signal(&notify, &mut incidents, "kisa", 3 * MIN).await;
+    executor_unavailable_signal(&notify, &mut incidents, "node-a", 2 * MIN).await;
+    executor_unavailable_signal(&notify, &mut incidents, "node-a", 3 * MIN).await;
 
     assert!(
         tg.sent.lock().expect("lock").is_empty(),
@@ -111,13 +111,13 @@ async fn send_failure_is_contained_and_cooldown_holds() {
 #[tokio::test]
 async fn notify_off_stays_log_only() {
     let mut incidents = ExecutorLoudness::new(3, 60 * MIN, 60 * MIN);
-    incidents.register_failure("redmi", 0);
-    incidents.register_failure("redmi", MIN);
+    incidents.register_failure("node-b", 0);
+    incidents.register_failure("node-b", MIN);
 
-    executor_unavailable_signal(&None, &mut incidents, "redmi", 2 * MIN).await;
+    executor_unavailable_signal(&None, &mut incidents, "node-b", 2 * MIN).await;
 
     assert!(
-        incidents.register_failure("redmi", 3 * MIN).is_none(),
+        incidents.register_failure("node-b", 3 * MIN).is_none(),
         "сигнал ущёл в лог, cooldown держит анти-повтор — громкость жива"
     );
 }

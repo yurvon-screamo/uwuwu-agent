@@ -10,9 +10,9 @@ mod bot;
 mod budget;
 mod cron;
 mod guard;
-mod judge;
 mod pipeline;
 mod project;
+mod question;
 mod task;
 mod task_type;
 
@@ -29,14 +29,15 @@ pub use guard::{
     SLOT_SESSION_LIVE_MS,
 };
 pub use project::{Goal, Persona, Project, ProjectName};
+pub use question::{AnswerBy, QuestionRole, QuestionState, TransitionError, UnansweredReason};
 pub use task::{BranchName, PrUrl, SessionRef, Slot, Status, Task, TaskFields, Vcs};
 pub use task::{Complexity, Priority};
 pub use task_type::TaskType;
 
 // внутренние виды расписания — параметр Schedule::new (парсер юзкейс-слоя)
 pub use cron::ScheduleKind;
-pub use judge::{judge_stage, judge_step, verdict_target, JudgeStatus, JudgeStep, JudgeVerdict};
 pub use pipeline::{
-    awaits, can_preempt, decide, gate, is_continuation, review_round_step, Action, Awaits, Gate,
-    LoopOutcome, PeakWindow, ReviewRoundStep, SpawnLoop, SpawnPolicy, UtcMinute, REVIEW_ROUND_CAP,
+    awaits, can_preempt, decide, gate, gate_with_high_bypass, is_continuation, review_round_step,
+    Action, Awaits, Gate, LoopOutcome, PeakWindow, ReviewRoundStep, ReviewVerdict, SpawnLoop,
+    SpawnPolicy, UtcMinute, REVIEW_ROUND_CAP,
 };

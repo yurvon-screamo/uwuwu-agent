@@ -1,9 +1,10 @@
 //! opencode-исполнитель: REST-клиент, реализация AgentSessionGateway.
-//! Endpoints сверен с openapi опенкода 2.3.0.
+//! Endpoints сверены с openapi опенкода 2.4.2 (перепроверка #1779: было
+//! 2.3.0, изменений потребляемых поверхностей нет).
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uwuwu_domain::ModelRef;
 use uwuwu_usecase::{AgentSessionGateway, AssistantReply, Liveness, SessionInfo, SessionSpec};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
@@ -21,7 +22,16 @@ pub struct OpencodeClient {
     /// (Err) не кэшируется — ретрай следующим тиком (фиксация ревью
     /// круга 1 ADR-082).
     model_limits: std::sync::Mutex<std::collections::HashMap<String, Option<u64>>>,
+    /// Тело GET /session от liveness-пробы (#1923 ревью Low-2): тот же
+    /// документ нужен switch_model для сверки модели. Короткий TTL — только
+    /// внутри одного тика: не шлём второй GET и не создаём лишнее окно 404
+    /// между liveness и сменой. Смена модели запись инвалидирует.
+    session_docs: std::sync::Mutex<std::collections::HashMap<String, (Instant, Value)>>,
 }
+
+/// Возраст документа liveness-пробы, в течение которого он годится для
+/// сверки модели в том же тике (poll_sec конфига — минуты).
+const SESSION_DOC_TTL: Duration = Duration::from_secs(2);
 
 /// Активность сообщения (ms): opencode 2.3 не несёт `time.updated` в
 /// message-ответе — живые поля created/firstToken/streamed/completed
@@ -228,10 +238,13 @@ impl OpencodeClient {
             password,
             http: reqwest::Client::builder()
                 .default_headers(headers)
-                .timeout(Duration::from_secs(20))
+                .timeout(Duration::from_secs(
+                    uwuwu_usecase::runtime_cfg::bots::gate_http_timeout_secs(),
+                ))
                 .build()
                 .expect("reqwest client"),
             model_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
+            session_docs: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -343,6 +356,19 @@ fn create_session_body(spec: &SessionSpec) -> Value {
     body
 }
 
+/// Тело POST /session/:id/model (#1923): та же модель, что кладётся в
+/// спавн, — provider/id и variant из карты сервера.
+fn switch_model_body(model: &uwuwu_domain::SpawnModel) -> Value {
+    let mut m = json!({
+        "providerID": model.model.provider(),
+        "id": model.model.id(),
+    });
+    if let Some(variant) = &model.variant {
+        m["variant"] = json!(variant);
+    }
+    json!({ "model": m })
+}
+
 #[async_trait]
 impl AgentSessionGateway for OpencodeClient {
     async fn create_session(&self, spec: &SessionSpec) -> UsecaseResult<String> {
@@ -391,6 +417,77 @@ impl AgentSessionGateway for OpencodeClient {
         Self::check_session(status, &format!("switch agent {session}"))
     }
 
+    /// Актуализация модели живой сессии по текущей карте (#1923): живая
+    /// проба 2.4.4 — GET /session/:id несёт Session.Info.model, POST
+    /// /session/:id/model меняет модель со следующего model call (204).
+    /// Совпадающая модель — без POST: opencode пишет модель в ленту
+    /// model-switched, лишний переход сдвигал бы активность wakeup-логики.
+    async fn switch_model(
+        &self,
+        session: &str,
+        model: uwuwu_domain::SpawnModel,
+    ) -> UsecaseResult<bool> {
+        // Документ liveness-пробы этого тика уже содержит модель — второй
+        // GET не нужен (ревью Low-2). Кэш живёт SESSION_DOC_TTL и сбрасы-
+        // вается успешной сменой, поэтому сравнение всегда свежее.
+        let cached = self
+            .session_docs
+            .lock()
+            .expect("session_docs")
+            .get(session)
+            .filter(|(at, _)| at.elapsed() <= SESSION_DOC_TTL)
+            .map(|(_, doc)| doc.clone());
+        let resp = match cached {
+            Some(doc) => doc,
+            None => {
+                let (status, resp) = self
+                    .call(
+                        None,
+                        &format!("/session/{session}"),
+                        reqwest::Method::GET,
+                        None,
+                    )
+                    .await?;
+                Self::check_session(status, &format!("switch model probe {session}"))?;
+                resp
+            }
+        };
+        // Обе формы ответа живы: прод кладёт сессию в data (openapi 2.4),
+        // мок-харнесс отвечает голым объектом (как create_session).
+        let current = if resp["data"]["model"].is_null() {
+            &resp["model"]
+        } else {
+            &resp["data"]["model"]
+        };
+        // Живая проба 2.4.4: модель без variant нормализуется opencode в
+        // "default" и в GET /session, и после POST без варианта. Сравниваем
+        // эффективные значения, иначе карта без #variant шлёт POST каждый
+        // тик и сдвигает активность ленты (ревью Common-1).
+        let same = current["providerID"].as_str() == Some(model.model.provider())
+            && current["id"].as_str() == Some(model.model.id())
+            && current["variant"].as_str().unwrap_or("default")
+                == model.variant.as_deref().unwrap_or("default");
+        if same {
+            return Ok(false);
+        }
+        let (status, _) = self
+            .call(
+                None,
+                &format!("/session/{session}/model"),
+                reqwest::Method::POST,
+                Some(switch_model_body(&model)),
+            )
+            .await?;
+        // 404 между liveness-пробой и сменой — честный SessionNotFound:
+        // seen-маркер не пишется, доставка ретраится тиком (#1288).
+        Self::check_session(status, &format!("switch model {session}"))?;
+        self.session_docs
+            .lock()
+            .expect("session_docs")
+            .remove(session);
+        Ok(true)
+    }
+
     /// Slash-команда сессии. POST /command синхронен (проба #1526): ответ
     /// после полного завершения shell-блока, поэтому per-request таймаут
     /// = budget_ms от юзкейса (батч env-gc — 15 мин); общий клиентский
@@ -424,7 +521,15 @@ impl AgentSessionGateway for OpencodeClient {
             )
             .await
         {
-            Ok((status, _)) => liveness_of_status(status),
+            Ok((status, resp)) => {
+                if status.is_success() {
+                    self.session_docs
+                        .lock()
+                        .expect("session_docs")
+                        .insert(session.to_string(), (Instant::now(), resp));
+                }
+                liveness_of_status(status)
+            }
             Err(_) => Liveness::Unknown,
         }
     }
@@ -440,6 +545,10 @@ impl AgentSessionGateway for OpencodeClient {
             .await?;
         // 404 = уже нет — идемпотентно ок
         if status.is_success() || status.as_u16() == 404 {
+            self.session_docs
+                .lock()
+                .expect("session_docs")
+                .remove(session);
             Ok(())
         } else {
             Err(UsecaseError::Session(format!(
@@ -496,18 +605,20 @@ impl AgentSessionGateway for OpencodeClient {
         // слепая зона «новейших-100» прятала ходы в полёте с тишиной
         // провайдера (#1150: 72 мин без движения time.updated) от second
         // source и env-гарда: churn спавнов кладёт новые сессии наверх.
-        const PAGE_LIMIT: usize = 1000;
-        const MAX_PAGES: usize = 100;
+        // uwuwu#1726: лимиты страниц списка сессий — [bots] session_page_limit
+        // и session_max_pages, не константы в коде.
+        let page_limit = uwuwu_usecase::runtime_cfg::bots::session_page_limit();
+        let max_pages = uwuwu_usecase::runtime_cfg::bots::session_max_pages();
         let mut out = Vec::new();
         let mut cursor: Option<String> = None;
-        for _ in 0..MAX_PAGES {
-            let mut url = format!("/session?limit={PAGE_LIMIT}");
+        for _ in 0..max_pages {
+            let mut url = format!("/session?limit={page_limit}");
             if let Some(c) = &cursor {
                 url.push_str(&format!("&cursor={c}"));
             }
             let (status, resp) = self.call(None, &url, reqwest::Method::GET, None).await?;
             Self::check(status, "list sessions")?;
-            let (page, next) = parse_session_page(&resp, PAGE_LIMIT);
+            let (page, next) = parse_session_page(&resp, page_limit);
             out.extend(page);
             let Some(next) = next else {
                 return Ok(out);
@@ -515,7 +626,8 @@ impl AgentSessionGateway for OpencodeClient {
             cursor = Some(next);
         }
         Err(UsecaseError::Session(format!(
-            "list sessions: пагинация не сошлась за {MAX_PAGES} страниц — список искажён, тик пропустит"
+            "list sessions: пагинация не сошлась за {} страниц — список искажён, тик пропустит",
+            max_pages
         )))
     }
 
@@ -554,6 +666,40 @@ impl AgentSessionGateway for OpencodeClient {
         Ok(message_array(&resp)
             .and_then(|msgs| msgs.first())
             .and_then(message_activity_ms))
+    }
+
+    /// Маркер незавершённой компакции (#1857): свежайшее сообщение хвоста
+    /// (limit=1, order=desc) — compaction со status=running. Форма
+    /// сообщения — живая схема исполнителя (opencode 2.4.3,
+    /// Session.Message.Compaction.Running: type/status/reason, time
+    /// содержит только created). Завершённая/упавшая компакция маркером
+    /// не считается — ходы сессии снова свободны. Обе формы ответа
+    /// (массив и {data:[...]}) — иначе вечное Ok(None) (инцидент 17.11).
+    /// Голова compaction/running БЕЗ читаемого времени — Err, не Ok(None):
+    /// «маркер есть, проба недостоверна» (ProbeFailed у гейта, #1281);
+    /// None означал бы «маркера нет» — ту самую ложную парковку.
+    async fn compaction_running_ms(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        let (status, resp) = self
+            .call(
+                None,
+                &format!("/session/{session}/message?limit=1&order=desc"),
+                reqwest::Method::GET,
+                None,
+            )
+            .await?;
+        Self::check(status, &format!("compaction tail {session}"))?;
+        message_array(&resp)
+            .and_then(|msgs| msgs.first())
+            .filter(|msg| msg["type"] == "compaction" && msg["status"] == "running")
+            .map(|msg| {
+                message_activity_ms(msg).ok_or_else(|| {
+                    UsecaseError::Session(format!(
+                        "compaction running без читаемого времени — \
+                         маркер есть, проба недостоверна ({session})"
+                    ))
+                })
+            })
+            .transpose()
     }
 
     /// Форма хвоста сверена живой пробой опенкода 2.3.0 (задача #1150):
@@ -684,6 +830,60 @@ impl AgentSessionGateway for OpencodeClient {
             .await?;
         Self::check(status, &format!("compact {session}"))
     }
+
+    /// Живые фоновые джобы сессии (#1823):
+    /// `GET /experimental/job?sessionID={id}&status=running` — вид живой,
+    /// не БД (завершённые исчезают из выдачи сразу, рестарт сервиса
+    /// убивает джобы). Ok(None) — running-джобов нет; Ok(Some(age)) —
+    /// возраст старейшего (now − Job.Time.started). Вид не фильтруется:
+    /// любой running-джоб = жизнь (живой Job.Kind: shell | subagent |
+    /// image | video | codemode — сверено по openapi 02.12). Неуспех /
+    /// не-массив data / SessionNotFound — Err: гейт деградирует к
+    /// прежней механике, не тихий Ok(None).
+    async fn background_busy(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        let (status, resp) = self
+            .call(
+                None,
+                &format!("/experimental/job?sessionID={session}&status=running"),
+                reqwest::Method::GET,
+                None,
+            )
+            .await?;
+        Self::check(status, &format!("job {session}"))?;
+        let jobs = resp.get("data").and_then(|d| d.as_array()).ok_or_else(|| {
+            UsecaseError::Session(format!("job {session}: неожиданная форма ответа"))
+        })?;
+        if jobs.is_empty() {
+            return Ok(None);
+        }
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        // Строгость намеренная (#1823, ревью Low): started — required
+        // по openapi; джоб без started молча дропался бы из min и мог
+        // оказаться старейшим (возраст занижен → лишнее подавление).
+        // Дрейф формы = Err (философия пробы), не угадывание возраста.
+        let mut oldest: Option<u64> = None;
+        for job in jobs {
+            let Some(started) = job
+                .get("time")
+                .and_then(|t| t.get("started"))
+                .and_then(|s| s.as_u64())
+            else {
+                return Err(UsecaseError::Session(format!(
+                    "job {session}: нет time.started в выдаче"
+                )));
+            };
+            oldest = Some(oldest.map_or(started, |m: u64| m.min(started)));
+        }
+        let Some(started) = oldest else {
+            return Err(UsecaseError::Session(format!(
+                "job {session}: пустая выдача после парсинга"
+            )));
+        };
+        Ok(Some(now_ms.saturating_sub(started)))
+    }
 }
 
 impl OpencodeClient {
@@ -750,7 +950,7 @@ impl OpencodeClient {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
-    use uwuwu_domain::{Agent, AgentSlot, ModelRef};
+    use uwuwu_domain::{Agent, AgentSlot, ModelRef, SpawnModel};
 
     /// Мульти-запросный стаб (#1221): canned-ответы по одному на
     /// соединение, каждый (METHOD path) записывается — строгий pathname-
@@ -849,6 +1049,117 @@ mod tests {
         assert_eq!(
             without["model"]["id"], "glm-5.4",
             "модель в теле всегда (карта сервера)"
+        );
+    }
+
+    /// Тело смены модели несёт ровно ту модель, что и спавн (#1923):
+    /// карта сервера, вариант — из алиаса, без деф-агентских моделей.
+    #[test]
+    fn switch_model_body_carries_server_map_model() {
+        let with =
+            switch_model_body(&SpawnModel::parse("opencode-go/hy4-flash-free#high").unwrap());
+        assert_eq!(with["model"]["providerID"], "opencode-go");
+        assert_eq!(with["model"]["id"], "hy4-flash-free");
+        assert_eq!(with["model"]["variant"], "high");
+
+        let without = switch_model_body(&SpawnModel::parse("zai-coding-plan/glm-5.4").unwrap());
+        assert!(
+            without["model"].get("variant").is_none(),
+            "без варианта — поле не шлём"
+        );
+    }
+
+    /// Идемпотентность (#1923): совпадающая модель — только GET пробы,
+    /// POST смены не шлём (лишний model-switched сдвинул бы активность
+    /// и мог съесть свежесть коммента на wakeup).
+    #[tokio::test]
+    async fn switch_model_skips_post_when_session_already_current() {
+        let (base, hits) = stub_multi(vec![(
+            "HTTP/1.1 200 OK",
+            r#"{"data":{"model":{"providerID":"p","id":"m","variant":"high"}}}"#.into(),
+        )]);
+        let client = OpencodeClient::new(base, "pw".into(), None);
+        let changed = client
+            .switch_model("ses_x", SpawnModel::parse("p/m#high").unwrap())
+            .await
+            .expect("switch_model");
+        assert!(!changed, "совпадающая модель не менялась");
+        assert_eq!(
+            hits.lock().unwrap().as_slice(),
+            ["GET /api/session/ses_x"],
+            "совпадающая модель — без POST /model"
+        );
+    }
+
+    /// Живая форма 2.4.4 (ревью Common-1): модель карты без #variant
+    /// нормализуется исполнителем в "default" — сверка не должна слать
+    /// POST вечно и сдвигать активность ленты каждые poll_sec.
+    #[tokio::test]
+    async fn switch_model_skips_post_when_default_variant_matches() {
+        let (base, hits) = stub_multi(vec![(
+            "HTTP/1.1 200 OK",
+            r#"{"data":{"model":{"providerID":"p","id":"m","variant":"default"}}}"#.into(),
+        )]);
+        let client = OpencodeClient::new(base, "pw".into(), None);
+        let changed = client
+            .switch_model("ses_x", SpawnModel::parse("p/m").unwrap())
+            .await
+            .expect("switch_model");
+        assert!(!changed, "вариант без #variant = default — POST не нужен");
+        assert_eq!(
+            hits.lock().unwrap().as_slice(),
+            ["GET /api/session/ses_x"],
+            "модель без варианта: только GET пробы"
+        );
+    }
+
+    /// Расхождение — POST с моделью карты, результат честно сообщает,
+    /// что модель сменена (для лог-события с номером задачи).
+    #[tokio::test]
+    async fn switch_model_posts_and_reports_change_when_stale() {
+        let (base, hits) = stub_multi(vec![
+            (
+                "HTTP/1.1 200 OK",
+                r#"{"data":{"model":{"providerID":"p","id":"old","variant":"default"}}}"#.into(),
+            ),
+            ("HTTP/1.1 204 No Content", "".into()),
+        ]);
+        let client = OpencodeClient::new(base, "pw".into(), None);
+        let changed = client
+            .switch_model("ses_x", SpawnModel::parse("p/new").unwrap())
+            .await
+            .expect("switch_model");
+        assert!(changed, "расхождение модели — POST и факт смены");
+        assert_eq!(
+            hits.lock().unwrap().as_slice(),
+            ["GET /api/session/ses_x", "POST /api/session/ses_x/model"]
+        );
+    }
+
+    /// 404 между liveness-пробой и сменой модели (#1923/#1288):
+    /// классифицированный SessionNotFound, без тихой доставки промпта.
+    #[tokio::test]
+    async fn switch_model_classifies_404_between_liveness_and_switch() {
+        let (base, hits) = stub_multi(vec![
+            (
+                "HTTP/1.1 200 OK",
+                r#"{"data":{"model":{"providerID":"p","id":"old"}}}"#.into(),
+            ),
+            ("HTTP/1.1 404 Not Found", "{}".into()),
+        ]);
+        let client = OpencodeClient::new(base, "pw".into(), None);
+        let err = client
+            .switch_model("ses_x", SpawnModel::parse("p/new#high").unwrap())
+            .await
+            .expect_err("404 — отказ, не тишина");
+        assert!(
+            matches!(err, UsecaseError::SessionNotFound(_)),
+            "expected SessionNotFound, got {err:?}"
+        );
+        assert_eq!(
+            hits.lock().unwrap().as_slice(),
+            ["GET /api/session/ses_x", "POST /api/session/ses_x/model"],
+            "источник текущей модели — GET, смена — POST"
         );
     }
 
@@ -1002,6 +1313,32 @@ mod tests {
         assert!(
             !session_busy(&no_updated, now),
             "без time.updated слот не держится"
+        );
+    }
+
+    #[tokio::test]
+    async fn assistant_reply_reads_tool_calls_finish_from_live_tail() {
+        // #2150: живой хвост шага с тулой — assistant с finish=tool-calls
+        // остаётся последним содержательным сообщением, пока идёт долгий
+        // foreground-шаг. Именно этот маркер переживает тишину ленты.
+        let tail = serde_json::json!({
+            "data": [{
+                "id": "msg_t", "type": "assistant", "finish": "tool-calls",
+                "content": [{"type": "text", "text": ""}],
+                "time": { "created": 1790000000000u64 }
+            }]
+        })
+        .to_string();
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", tail)]);
+        let reply = client(&base)
+            .last_assistant_reply("ses1")
+            .await
+            .expect("reply probe")
+            .expect("assistant message");
+        assert_eq!(reply.finish.as_deref(), Some("tool-calls"));
+        assert!(
+            reply.is_latest,
+            "последний содержательный блок — ассистент с tool-calls"
         );
     }
 
@@ -1373,6 +1710,142 @@ mod tests {
         );
     }
 
+    // ——— #1823: проба живых фоновых джобов — pathname и семантика ———
+
+    /// Живой ответ исполнителя (форма openapi 2.4.3, Jobs.Shell/CodeMode):
+    /// running shell + codemode — оба держат подавление, вид не важен.
+    fn jobs_live_body(started_shell: u64, started_codemode: u64) -> String {
+        serde_json::json!({
+            "data": [
+                { "kind": "shell", "id": "job_sh", "sessionID": "ses_x",
+                  "status": "running", "title": "cargo test",
+                  "time": { "started": started_shell },
+                  "shellID": "sh_1", "command": "cargo test --workspace" },
+                { "kind": "codemode", "id": "job_cm", "sessionID": "ses_x",
+                  "status": "running", "title": "execute",
+                  "time": { "started": started_codemode } }
+            ]
+        })
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn background_busy_running_shell_and_codemode_returns_oldest_age() {
+        // вид джоба не фильтруется: shell + codemode — оба running;
+        // возраст — старейшего (min started)
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let (base, _hits) = stub_multi(vec![(
+            "HTTP/1.1 200 OK",
+            jobs_live_body(now_ms - 20 * 60_000, now_ms - 5 * 60_000),
+        )]);
+        let c = OpencodeClient::new(base, "p".into(), None);
+        let age = c.background_busy("ses_x").await.unwrap();
+        let age_ms = age.expect("running-джобы есть — Some");
+        assert!(
+            (19 * 60_000..=21 * 60_000).contains(&age_ms),
+            "возраст старейшего ~20 мин: {age_ms}"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_fixture_shape_parses() {
+        // фикстура живой формы — контракт адаптер↔форма под тестом
+        let body = include_str!("../../tests/fixtures/job_fixture.json");
+        let base = stub_server("HTTP/1.1 200 OK", "application/json", body);
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert!(
+            c.background_busy("ses_x").await.unwrap().is_some(),
+            "живая выдача с running shell+codemode — Some"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_empty_returns_none() {
+        let base = stub_server("HTTP/1.1 200 OK", "application/json", "{\"data\":[]}");
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert_eq!(
+            c.background_busy("ses_x").await.unwrap(),
+            None,
+            "джобов нет — тихий None, не Err"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_500_is_err_not_none() {
+        // неуспех — Err (деградация гейта к прежней механике), не None
+        let base = stub_server(
+            "HTTP/1.1 500 Internal Server Error",
+            "application/json",
+            "{}",
+        );
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert!(
+            c.background_busy("ses_x").await.is_err(),
+            "500 не должен выглядеть как отсутствие джобов"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_session_not_found_is_err() {
+        // сессия удалена между сканами — Err, прежняя механика
+        let base = stub_server(
+            "HTTP/1.1 404 Not Found",
+            "application/json",
+            "{\"_tag\":\"SessionNotFoundError\",\"sessionID\":\"ses_x\"}",
+        );
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert!(
+            c.background_busy("ses_x").await.is_err(),
+            "404 не должен выглядеть как отсутствие джобов"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_unexpected_shape_is_err() {
+        // дрейф формы (нет массива data) — Err, не тихий None
+        let base = stub_server("HTTP/1.1 200 OK", "application/json", "{\"jobs\":[]}");
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert!(
+            c.background_busy("ses_x").await.is_err(),
+            "неожиданная форма не должна выглядеть как отсутствие джобов"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_missing_started_is_err() {
+        // джоб без time.started — возраст не вычислить: Err, не угадываем
+        let base = stub_server(
+            "HTTP/1.1 200 OK",
+            "application/json",
+            "{\"data\":[{\"kind\":\"shell\",\"status\":\"running\"}]}",
+        );
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert!(
+            c.background_busy("ses_x").await.is_err(),
+            "джоб без started не должен молча подавлять сталл"
+        );
+    }
+
+    #[tokio::test]
+    async fn background_busy_mixed_shape_is_err() {
+        // #1823, ревью Low: смешанная выдача (один джоб со started,
+        // второй без) — Err целиком, а не min по валидным: джоб без
+        // started может быть старейшим, возраст был бы занижен
+        let base = stub_server(
+            "HTTP/1.1 200 OK",
+            "application/json",
+            "{\"data\":[{\"kind\":\"shell\",\"status\":\"running\",\"time\":{\"started\":1}},{\"kind\":\"video\",\"status\":\"running\"}]}",
+        );
+        let c = OpencodeClient::new(base, "p".into(), None);
+        assert!(
+            c.background_busy("ses_x").await.is_err(),
+            "частичный started не должен давать частичный возраст"
+        );
+    }
+
     // ——— #1221: компакт-ручки клиента — pathname и семантика ———
 
     fn assistant_msg(input: u64) -> serde_json::Value {
@@ -1416,6 +1889,183 @@ mod tests {
         let (base, hits) = stub_multi(vec![("HTTP/1.1 500 Internal Server Error", "{}".into())]);
         assert!(client(&base).compact_session("ses1").await.is_err());
         assert_eq!(hits.lock().expect("hits").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn compact_404_is_session_class_not_loss() {
+        // #1993: компакция — адмиссия, не session-scoped доставка. 404
+        // обязан идти в UsecaseError::Session (счётчик отказов границы),
+        // а не в SessionNotFound (маршрутизация потери сессии).
+        let (base, hits) = stub_multi(vec![("HTTP/1.1 404 Not Found", "{}".into())]);
+        let err = client(&base)
+            .compact_session("ses1")
+            .await
+            .expect_err("404 — отказ компакции");
+        assert!(
+            matches!(err, UsecaseError::Session(_)),
+            "404 компакции — класс Session, не loss: {err}"
+        );
+        assert_eq!(hits.lock().expect("hits").len(), 1);
+    }
+
+    // ——— #1857: проба маркера незавершённой компакции ———
+
+    #[tokio::test]
+    async fn compaction_marker_probe_reads_running_compaction_head() {
+        // форма живой схемы исполнителя (opencode 2.4.3,
+        // Session.Message.Compaction.Running): type compaction,
+        // status running, reason manual, time только created
+        let head = serde_json::json!([{
+            "id": "msg_c", "type": "compaction",
+            "status": "running", "reason": "manual",
+            "time": { "created": 1_700_000_000_000u64 }
+        }])
+        .to_string();
+        let (base, hits) = stub_multi(vec![("HTTP/1.1 200 OK", head)]);
+        let ms = client(&base)
+            .compaction_running_ms("ses1")
+            .await
+            .expect("probe")
+            .expect("маркер виден");
+        assert_eq!(ms, 1_700_000_000_000);
+        assert_eq!(
+            hits.lock().expect("hits").as_slice(),
+            ["GET /api/session/ses1/message?limit=1&order=desc"],
+            "хвост limit=1 desc — свежайшее сообщение"
+        );
+    }
+
+    #[tokio::test]
+    async fn compaction_marker_probe_data_wrapped_shape() {
+        // data-обёртка opencode 2.3+ (пин #1254): без неё вечное Ok(None)
+        let head = serde_json::json!({
+            "data": [{
+                "id": "msg_c", "type": "compaction",
+                "status": "running", "reason": "auto",
+                "time": { "created": 42u64 }
+            }]
+        })
+        .to_string();
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", head)]);
+        assert_eq!(
+            client(&base)
+                .compaction_running_ms("ses1")
+                .await
+                .expect("probe"),
+            Some(42)
+        );
+    }
+
+    #[tokio::test]
+    async fn compaction_marker_probe_ignores_completed_and_other_types() {
+        // завершённая компакция — ходы свободны, маркера нет
+        let completed = serde_json::json!({
+            "data": [{
+                "id": "msg_c", "type": "compaction",
+                "status": "completed", "reason": "manual",
+                "summary": "## Objective", "time": { "created": 7u64 }
+            }]
+        })
+        .to_string();
+        // свежайшее сообщение — не компакция (assistant-ответ поверх)
+        let assistant_head = serde_json::json!({
+            "data": [{
+                "id": "msg_a", "type": "assistant",
+                "finish": "stop",
+                "time": { "created": 9u64, "completed": 12u64 }
+            }]
+        })
+        .to_string();
+        // упавшая компакция — не running
+        let failed = serde_json::json!({
+            "data": [{
+                "id": "msg_c", "type": "compaction",
+                "status": "failed", "reason": "auto",
+                "time": { "created": 5u64 }
+            }]
+        })
+        .to_string();
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", completed)]);
+        assert_eq!(
+            client(&base)
+                .compaction_running_ms("ses1")
+                .await
+                .expect("probe"),
+            None,
+            "завершённая компакция — не маркер"
+        );
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", assistant_head)]);
+        assert_eq!(
+            client(&base)
+                .compaction_running_ms("ses1")
+                .await
+                .expect("probe"),
+            None,
+            "свежайшее сообщение не компакция — не маркер"
+        );
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", failed)]);
+        assert_eq!(
+            client(&base)
+                .compaction_running_ms("ses1")
+                .await
+                .expect("probe"),
+            None,
+            "упавшая компакция — не маркер"
+        );
+        // команда в полёте — реальный сосед маркера в хвосте (2.4.3
+        // Session.Message.Shell несёт верхнеуровневый status:
+        // running|exited|timeout|killed): фильтр по type обязан её
+        // отсечь — «любой running» это не компакция (ревью Common-2)
+        let shell_running = serde_json::json!({
+            "data": [{
+                "id": "msg_s", "type": "shell", "status": "running",
+                "command": "cargo test", "time": { "created": 11u64 }
+            }]
+        })
+        .to_string();
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", shell_running)]);
+        assert_eq!(
+            client(&base)
+                .compaction_running_ms("ses1")
+                .await
+                .expect("probe"),
+            None,
+            "running у shell-сообщения — не компакция (фильтр по type)"
+        );
+    }
+
+    #[tokio::test]
+    async fn compaction_marker_probe_gate_html_stub_is_error_not_none() {
+        // #1160-класс: заглушка гейта не выглядит как «маркера нет» —
+        // сталл-логике нужен Err, слепой вердикт недопустим
+        let base = stub_server(
+            "HTTP/1.1 200 OK",
+            "text/html; charset=utf-8",
+            GATE_STUB_BODY,
+        );
+        let res = client(&base).compaction_running_ms("ses_x").await;
+        assert!(
+            res.is_err(),
+            "HTML-заглушка не должна выглядеть как отсутствие маркера: {res:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn compaction_marker_head_without_time_is_err_not_none() {
+        // ревью #1857 Low-3: голова compaction/running без читаемого
+        // времени — «маркер есть, проба недостоверна» (Err → ProbeFailed),
+        // не Ok(None) «маркера нет» — иначе та самая ложная парковка
+        let head = serde_json::json!([{
+            "id": "msg_c", "type": "compaction",
+            "status": "running", "reason": "manual"
+        }])
+        .to_string();
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", head)]);
+        let res = client(&base).compaction_running_ms("ses1").await;
+        assert!(
+            res.is_err(),
+            "маркер без времени не должен выглядеть как отсутствие маркера: {res:?}"
+        );
     }
 
     #[tokio::test]
@@ -1537,3 +2187,7 @@ mod tests {
         assert_eq!(h.iter().filter(|l| l.ends_with("/model")).count(), 2);
     }
 }
+
+#[cfg(test)]
+#[path = "gate_timeout_pin_tests.rs"]
+mod gate_timeout_pin;

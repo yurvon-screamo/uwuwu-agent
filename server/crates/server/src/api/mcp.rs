@@ -3,6 +3,7 @@
 //! клиенты обязаны это переваривать. Auth — bearer (тот же, что /health).
 
 use crate::api::tools::ToolHub;
+use crate::api::OauthGate;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -22,6 +23,8 @@ pub const BODY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
 pub struct McpState {
     pub bearer: Arc<String>,
     pub tools: Arc<ToolHub>,
+    /// OAuth-гейт (#1814): None — выключен, поведение как раньше.
+    pub oauth: Option<Arc<super::OauthGate>>,
 }
 
 pub fn router(state: Arc<McpState>) -> Router {
@@ -35,6 +38,32 @@ async fn reject() -> impl IntoResponse {
     (StatusCode::METHOD_NOT_ALLOWED, "stateless MCP: POST only")
 }
 
+/// OAuth-ветка гейта (#1814): вызывается только при включённом OAuth.
+async fn oauth_deny(gate: &OauthGate, token: &str) -> Option<Response> {
+    let verdict = gate.authorize(token).await;
+    tracing::debug!(
+        event = "mcp.oauth",
+        verdict = super::oauth::verdict_label(&verdict)
+    );
+    match verdict {
+        super::OauthVerdict::Authorized => None,
+        super::OauthVerdict::Unauthorized => Some(json_error_www_authenticate(
+            None,
+            -32000,
+            "unauthorized",
+            StatusCode::UNAUTHORIZED,
+            &gate.unauthorized_header(),
+        )),
+        super::OauthVerdict::InsufficientScope => Some(json_error_www_authenticate(
+            None,
+            -32000,
+            "insufficient_scope",
+            StatusCode::FORBIDDEN,
+            &gate.scope_header(),
+        )),
+    }
+}
+
 async fn handle(
     State(state): State<Arc<McpState>>,
     headers: HeaderMap,
@@ -45,7 +74,15 @@ async fn handle(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     if auth.strip_prefix("Bearer ").unwrap_or_default() != *state.bearer {
-        return json_error(None, -32000, "unauthorized");
+        // Статичный bearer мимо — второй шанс: OAuth-токен (#1814).
+        // OAuth выключен — прежний 401 без challenge, как до задачи.
+        let token = auth.strip_prefix("Bearer ").unwrap_or_default();
+        let Some(gate) = &state.oauth else {
+            return json_error(None, -32000, "unauthorized");
+        };
+        if let Some(deny) = oauth_deny(gate, token).await {
+            return deny;
+        }
     }
     let msg: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
@@ -130,6 +167,26 @@ fn json_error(id: Option<Value>, code: i64, message: &str) -> Response {
         .expect("static response")
 }
 
+/// OAuth-отказ (#1814): тот же JSON-RPC-конверт, плюс challenge
+/// `WWW-Authenticate` с `resource_metadata` (RFC 9728 §5.1).
+fn json_error_www_authenticate(
+    id: Option<Value>,
+    code: i64,
+    message: &str,
+    status: StatusCode,
+    www_authenticate: &str,
+) -> Response {
+    Response::builder()
+        .status(status)
+        .header("content-type", "application/json")
+        .header("www-authenticate", www_authenticate)
+        .body(axum::body::Body::from(
+            json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+                .to_string(),
+        ))
+        .expect("static response")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +206,7 @@ mod tests {
         let state = Arc::new(McpState {
             bearer: Arc::new("test-bearer".to_string()),
             tools,
+            oauth: None,
         });
         (router(state), memory)
     }
@@ -197,7 +255,7 @@ mod tests {
 
     /// Приёмка #1572 на проводе — то, что видит живой MCP-клиент: мутация
     /// без контента (task_body без body) и с контентом в чужих параметрах
-    /// (task_body_section find/replace — дословный инстанс foilcap #31)
+    /// (task_body_section find/replace — дословный инстанс tool-project #31)
     /// приезжают HTTP 200 без jsonrpc-ошибки, но с isError: true и текстом
     /// отказа (точная длина носителя, рецепт хода, перечень чужих ключей);
     /// носитель цел следующим чтением по тому же проводу и в самом хабе —

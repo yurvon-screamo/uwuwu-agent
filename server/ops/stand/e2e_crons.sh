@@ -63,7 +63,7 @@ python3 - /tmp/uwuwu-stand-crons-seed.json <<'PY'
 import json, sys
 seed = {
  "cron/Проба-крон/README": "---\ntitle: Проба-крон\nschedule: 1m\nagent: tester\nproject: uwuwu\n---\n\nИнструкция рана: допиши итог одной строкой в журнал.\n",
- "cron/Чужой/README": "---\ntitle: Чужой крон\nschedule: 1m\nagent: tester\nproject: foilcap\n---\n\nproject вне карты [[project]] конфига стенда.\n",
+ "cron/Чужой/README": "---\ntitle: Чужой крон\nschedule: 1m\nagent: tester\nproject: tool-project\n---\n\nproject вне карты [[project]] конфига стенда.\n",
  "cron/Битый/README": "---\ntitle: Битый крон\nschedule: 1m\n---\n\nfm без project — мастер невалиден.\n",
 }
 open(sys.argv[1], "w", encoding="utf-8").write(json.dumps(seed, ensure_ascii=False))
@@ -87,7 +87,7 @@ sleep 2
 say "инвентарь cron_list…"
 LIST=$(mcp cron_list)
 echo "$LIST" | grep -q 'Проба-крон \[uwuwu\]' || fail "cron_list не видит валидный мастер: $LIST"
-echo "$LIST" | grep -q 'Чужой крон \[foilcap\]' || fail "cron_list не видит мастера с чужим project: $LIST"
+echo "$LIST" | grep -q 'Чужой крон \[tool-project\]' || fail "cron_list не видит мастера с чужим project: $LIST"
 echo "$LIST" | grep -q 'Битый' && fail "битый fm попал в cron_list: $LIST"
 say "инвентарь: валидные мастера видны, битый fm отфильтрован"
 
@@ -95,8 +95,8 @@ say "фильтр cron_list project=uwuwu…"
 FILTER=$(mcp cron_list '{"project":"uwuwu"}')
 echo "$FILTER" | grep -q 'Проба-крон' || fail "фильтр uwuwu потерял Проба-крона: $FILTER"
 echo "$FILTER" | grep -q 'Чужой' && fail "фильтр uwuwu протянул чужой project: $FILTER"
-EMPTY=$(mcp cron_list '{"project":"origa"}')
-echo "$EMPTY" | grep -q 'no crons for project origa' || fail "пустой фильтр не внятно пуст: $EMPTY"
+EMPTY=$(mcp cron_list '{"project":"demo-project"}')
+echo "$EMPTY" | grep -q 'no crons for project demo-project' || fail "пустой фильтр не внятно пуст: $EMPTY"
 say "фильтр project работает: свой — есть, чужой — нет, пустой — внятно пуст"
 
 # ---------- файр по расписанию (1m) + журнальная строка ----------
@@ -117,7 +117,7 @@ echo "$JOURNAL" | grep -q '2026-..-..T..:..:..+09:00' || fail "штамп жур
 say "журнал на cron/Проба-крон/Журнал: строка запуска с JST-штампом"
 
 # ---------- несчастья контура ----------
-grep -q '"event":"cron.project_unknown","cron":"cron/Чужой/README","project":"foilcap"' "$LOG_SRV" \
+grep -q '"event":"cron.project_unknown","cron":"cron/Чужой/README","project":"tool-project"' "$LOG_SRV" \
   || fail "project вне карты — нет warn cron.project_unknown (skip+warn)"
 NOJ=$(mcp docs_read '{"slug":"cron/Чужой/Журнал"}')
 echo "$NOJ" | grep -q '"isError":true' || fail "у крона вне карты появился журнал — он файрится?!: $NOJ"

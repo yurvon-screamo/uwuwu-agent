@@ -8,6 +8,8 @@ mod api;
 mod bots;
 mod clean_journal;
 mod clock;
+#[cfg(test)]
+mod committed_configs_tests;
 mod config;
 mod diag;
 #[cfg(test)]
@@ -22,7 +24,6 @@ mod gitea;
 #[cfg(test)]
 mod gitea_tests;
 mod github;
-mod judge;
 mod mockhub;
 mod prgate;
 mod quota;
@@ -120,7 +121,7 @@ fn main() -> Result<(), BootError> {
 
 /// Композиция исполнителей и роутера «проект → executor» (#1203):
 /// дефолтный [executor]/UWUWU_EXECUTOR_URL + клиенты именованных
-/// [[executors]]; basic-пароль и гейт-кука общие (redmi использует тот же
+/// [[executors]]; basic-пароль и гейт-кука общие (именованный исполнитель использует тот же
 /// UWUWU_OPENCODE_PASSWORD). Спавн-бюджет — один на все per-project
 /// хэндлы; UWUWU_SPAWNS_MAX_PER_HOUR=0 — kill-switch (деф. 10).
 fn build_sessions(
@@ -143,7 +144,7 @@ fn build_sessions(
     let spawn_cap: usize = std::env::var("UWUWU_SPAWNS_MAX_PER_HOUR")
         .ok()
         .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(10);
+        .unwrap_or(uwuwu_usecase::runtime_cfg::pipeline::spawns_max_per_hour());
     let shared_budget = Arc::new(std::sync::Mutex::new(uwuwu_domain::SpawnBudget::new(
         spawn_cap,
     )));
@@ -299,34 +300,6 @@ async fn run(
         cfg.executor.model_aliases.as_ref(),
         cfg.executor.models.as_ref(),
     )?);
-    // Судья (#1364): opt-in владельца ([judge].enabled) + живой ключ.
-    // Нет ключа — громкий warn и контур off (тик живёт старой механикой).
-    let (judge, judge_cfg): (
-        Option<Arc<dyn uwuwu_usecase::DecisionJudge>>,
-        uwuwu_usecase::JudgeCfg,
-    ) = match cfg.judge.as_ref() {
-        Some(j) if j.enabled => {
-            let judge_cfg = uwuwu_usecase::JudgeCfg::from(j.clone());
-            match crate::judge::GeminiJudge::from_env(j.model.clone(), j.rpm_limit, clock.clone()) {
-                Some(judge) => {
-                    tracing::info!(
-                        event = "judge.enabled",
-                        model = j.model.as_deref().unwrap_or("gemini-decision-1"),
-                        "Судья включена: сталл- и кап-точки под вердиктом"
-                    );
-                    (Some(Arc::new(judge)), judge_cfg)
-                }
-                None => {
-                    tracing::warn!(
-                        event = "judge.no_key",
-                        "Судья включена в конфиге, но GEMINI_API_KEY нет — контур off"
-                    );
-                    (None, judge_cfg)
-                }
-            }
-        }
-        _ => (None, uwuwu_usecase::JudgeCfg::default()),
-    };
     // Проба квоты подписки провайдера (#1477): opt-in владельца ([quota]).
     // Секция без ключа-env — громкий старт-отказ (прецедент [notify]:
     // включённая секция молча без ключа — «док врёт»).
@@ -350,8 +323,6 @@ async fn run(
         state: state.clone(),
         models: spawn_models.clone(),
         boot_ms: clock.now_ms(),
-        judge,
-        judge_cfg,
         quota,
     });
 
@@ -369,6 +340,7 @@ async fn run(
     let task_view = Arc::new(uwuwu_usecase::TaskView::new(
         board.clone(),
         boards_cfg.clone(),
+        cfg.hub.repo.clone(),
     ));
     // Реестр целей (#1216): milestones hub-репо, префикс [проект] в
     // тайтле; memory-стенд отвечает «не заведены» (GoalsRepo мок-реализация).
@@ -417,10 +389,8 @@ async fn run(
         .filter(|v| !v.is_empty());
     let semantic_backend: Option<Arc<dyn uwuwu_usecase::SemanticBackend>> = match embed_url {
         Some(url) => {
-            let embed: Arc<dyn search::Embedder> = Arc::new(search::OllamaEmbeddings::new(
-                url,
-                search::EMBED_MODEL.to_string(),
-            ));
+            let embed: Arc<dyn search::Embedder> =
+                Arc::new(search::OllamaEmbeddings::new(url, search::embed_model()));
             // github-хаб индексирует и задачи (юзер-стори «по вики/задачам»)
             let issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>> = github_hub
                 .clone()
@@ -449,19 +419,32 @@ async fn run(
     // Blob-канал (#1292): сборка из env — см. build_blob_usecase.
     let blobs_usecase = build_blob_usecase()?;
 
+    // Писатель один: комментарий вопроса/ответа публикуется тем же
+    // write-путём, что и обычный коммент (#2007).
+    let task_writer = Arc::new(uwuwu_usecase::TaskWriteUseCase {
+        board: board.clone(),
+        fields: field_store,
+        boards: boards_cfg.clone(),
+        clock: clock.clone(),
+        state: state.clone(),
+    });
+    let questions = Arc::new(uwuwu_usecase::QuestionsUseCase {
+        board: board.clone(),
+        boards: boards_cfg.clone(),
+        sessions: sessions.clone(),
+        state: state.clone(),
+        clock: clock.clone(),
+        writer: task_writer.clone(),
+    });
+
     let tool_hub = Arc::new(api::ToolHub {
         blobs: blobs_usecase,
         tasks: task_view,
         goals: goals_view,
         docs: Arc::new(uwuwu_usecase::DocsView::new(wiki.clone())),
         person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
-        writer: Arc::new(uwuwu_usecase::TaskWriteUseCase {
-            board: board.clone(),
-            fields: field_store,
-            boards: boards_cfg.clone(),
-            clock: clock.clone(),
-            state: state.clone(),
-        }),
+        writer: task_writer,
+        questions,
         clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
             // driver-независимо: gh-хаб и memory-хаб несут CleanBoardRepo
             clean: match &memory_hub {
@@ -508,11 +491,28 @@ async fn run(
         mode: mode_label,
         tick: shared.clone(),
     });
+    // OAuth 2.1 для MCP-клиентов (#1814): секция [oauth] отсутствует —
+    // None, поведение сети как раньше. Секция без env не доезжает сюда:
+    // secrets() громко отказал на старте.
+    let mut app = api::http_router(http_state);
+    let mut mcp_oauth = None;
+    if let (Some(oauth_cfg), Some(password)) = (&cfg.oauth, &secrets.oauth_login_password) {
+        let (oauth_routes, gate) = api::build_oauth(
+            oauth_cfg,
+            password,
+            clock.clone(),
+            &cfg.state_path(&config_path),
+        )
+        .await?;
+        app = app.merge(oauth_routes);
+        mcp_oauth = Some(gate);
+    }
     let mcp_state = Arc::new(api::McpState {
         bearer: Arc::new(secrets.bearer.clone()),
         tools: tool_hub,
+        oauth: mcp_oauth,
     });
-    let app = api::http_router(http_state).merge(api::mcp_router(mcp_state));
+    let app = app.merge(api::mcp_router(mcp_state));
 
     // ТГ-сигнализация инцидентов и кроновых сбоев (#1281, UC-02): строится
     // до сайдкаров — крон-сайдкар несёт notify в CronUseCase (#1480).
@@ -567,7 +567,7 @@ async fn run(
 
         sidecars.push(Sidecar {
             name: "cron".to_string(),
-            timeout: Some(SIDECAR_TIMEOUT),
+            timeout: Some(sidecar_timeout()),
             tick: Box::new(move || {
                 let cron = cron.clone();
                 Box::pin(async move {
@@ -642,10 +642,11 @@ async fn run(
                 .map(|(_, _, checkout)| checkout.clone())
                 .unwrap_or_default(),
             cup: plan.policy.cup,
+            peak: plan.policy.peak,
         });
         sidecars.push(Sidecar {
             name: "analys".into(),
-            timeout: Some(SIDECAR_TIMEOUT),
+            timeout: Some(sidecar_timeout()),
             tick: Box::new(move || {
                 let a = analyst.clone();
                 Box::pin(async move {
@@ -658,7 +659,7 @@ async fn run(
         });
         sidecars.push(Sidecar {
             name: "analys-review".into(),
-            timeout: Some(SIDECAR_TIMEOUT),
+            timeout: Some(sidecar_timeout()),
             tick: Box::new(move || {
                 let r = analyst_review.clone();
                 Box::pin(async move {
@@ -671,7 +672,7 @@ async fn run(
         });
         sidecars.push(Sidecar {
             name: "dreamer".into(),
-            timeout: Some(SIDECAR_TIMEOUT),
+            timeout: Some(sidecar_timeout()),
             tick: Box::new(move || {
                 let d = dreamer.clone();
                 Box::pin(async move {
@@ -703,10 +704,13 @@ async fn run(
         );
         // Политика построена выше (общая для ботов и аналитики, #1607).
         bot_supervisor.compact = compact_policy;
+        // Алиасы fm ботов — та же карта [executor.model_aliases], что и у
+        // агентов (#1767); raw-модель задана один раз.
+        bot_supervisor.model_aliases = spawn_models.aliases().clone();
         let bot_supervisor = Arc::new(bot_supervisor);
         sidecars.push(Sidecar {
             name: "bots".into(),
-            timeout: Some(SIDECAR_TIMEOUT),
+            timeout: Some(sidecar_timeout()),
             tick: Box::new(move || {
                 let s = bot_supervisor.clone();
                 Box::pin(async move {
@@ -734,7 +738,7 @@ async fn run(
             let sweep_clock = clock.clone();
             sidecars.push(Sidecar {
                 name: "sweeper".into(),
-                timeout: Some(SIDECAR_TIMEOUT),
+                timeout: Some(sidecar_timeout()),
                 tick: Box::new(move || {
                     let board = sweep_board_repo.clone();
                     let boards = sweep_boards.clone();
@@ -773,21 +777,21 @@ async fn run(
 
     // env-gc (#1431): снос env терминальных строк по доскам конфига.
     // Отдельная tokio-задача, не Sidecar: rm мульти-ГБ каталогов идёт
-    // за 120-секундным капом сайдкар-тика. env_gc_days = 0 — kill-switch:
+    // за 120-секундным капом сайдкар-тика. env_gc_hours = 0 — kill-switch:
     // задача вообще не заводится; observe-гейт — до live-флипа (срез 4).
-    if cfg.env_gc_days > 0 {
+    if cfg.env_gc_hours > 0 {
         let gc_observe = is_observe || cfg.env_gc_observe;
         tokio::spawn(env_gc_loop(EnvGcLoopArgs {
             usecase: usecase.clone(),
             boards: plan.boards.clone(),
             clock: clock.clone(),
-            days: cfg.env_gc_days,
+            hours: cfg.env_gc_hours,
             observe: gc_observe,
             poll_sec: cfg.poll_sec,
         }));
         tracing::info!(
             event = "env.gc.enabled",
-            days = cfg.env_gc_days,
+            hours = cfg.env_gc_hours,
             observe = gc_observe,
             boards = plan.boards.len(),
             "env-gc: снос env терминальных строк включён"
@@ -816,12 +820,14 @@ async fn run(
                     if now < *backoff.lock().expect("backoff lock") {
                         return Ok(());
                     }
-                    // Емкостный гард тика: docs/sync, 120 с сайдкара и соседние
-                    // модели на Ollama (#1687); квотных гейтов больше нет.
-                    match b.sync_index(search::SEMANTIC_SYNC_BUDGET).await {
+                    // Емкостный гард тика: docs/sync, бюджет из конфига
+                    // (uwuwu#1726), квотных гейтов нет (#1687). semantic-sync
+                    // идёт до завершения (#1730); остальные сайдкары ограничены
+                    // `[pipeline] sidecar_timeout_ms`.
+                    match b.sync_index(search::semantic_sync_budget()).await {
                         Ok(_) => Ok(()),
                         Err(e) => {
-                            let until = now + 3_600_000;
+                            let until = now + uwuwu_usecase::runtime_cfg::search::backoff_ms();
                             *backoff.lock().expect("backoff lock") = until;
                             tracing::warn!(event = "semantic.backoff",
                                 until_ms = until, error = %e,
@@ -867,7 +873,7 @@ struct EnvGcLoopArgs {
     usecase: Arc<TickUseCase>,
     boards: Vec<uwuwu_usecase::BoardPlan>,
     clock: Arc<dyn uwuwu_usecase::Clock>,
-    days: u32,
+    hours: u32,
     observe: bool,
     poll_sec: u64,
 }
@@ -881,7 +887,7 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
         usecase,
         boards,
         clock,
-        days,
+        hours,
         observe,
         poll_sec,
     } = args;
@@ -902,7 +908,7 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
             };
             let policy = uwuwu_usecase::env_gc::EnvGcPolicy {
                 now_ms: clock.now_ms(),
-                age_days: days,
+                age_hours: hours,
                 observe,
             };
             let sessions = usecase.sessions.project(&b.project);
@@ -988,13 +994,18 @@ async fn serve(port: u16, app: axum::Router) {
         }
     };
     tracing::info!(event = "http.listening", port, "Http listening");
-    if let Err(e) = axum::serve(listener, app).await {
+    // ConnectInfo — честный peer для per-IP лимитеров OAuth (#1814);
+    // за Railway peer — сам прокси, ключом служит X-Real-IP.
+    let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    if let Err(e) = axum::serve(listener, service).await {
         tracing::error!(event = "http.failed", error = %e, "Http server failed");
     }
 }
 
 /// Сателлит тика: имя + замыкание-проход (мягкая изоляция отказов).
-const SIDECAR_TIMEOUT: Duration = Duration::from_secs(120);
+fn sidecar_timeout() -> Duration {
+    Duration::from_millis(uwuwu_usecase::runtime_cfg::pipeline::sidecar_timeout_ms())
+}
 
 struct Sidecar {
     name: String,

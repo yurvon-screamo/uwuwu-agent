@@ -156,6 +156,49 @@ impl BlobHttpFake {
     }
 }
 
+/// Носитель поверх BlobHttpFake для обеих MCP-приёмок пресайна (#1537)
+/// и приёма текста по ключу (#1915): одна реализация BlobStore вместо
+/// двух копий в tools_tests (ревью раунд 1, Low-3).
+pub(crate) struct HttpBlobStore {
+    pub fake: BlobHttpFake,
+}
+
+#[async_trait]
+impl uwuwu_usecase::BlobStore for HttpBlobStore {
+    async fn put(
+        &self,
+        key: &uwuwu_domain::BlobKey,
+        content_type: &str,
+        bytes: &[u8],
+    ) -> UsecaseResult<()> {
+        self.fake.objects.lock().expect("lock").insert(
+            key.as_str().to_string(),
+            (bytes.to_vec(), content_type.to_string()),
+        );
+        Ok(())
+    }
+
+    async fn get(&self, key: &uwuwu_domain::BlobKey) -> UsecaseResult<Vec<u8>> {
+        self.fake
+            .objects
+            .lock()
+            .expect("lock")
+            .get(key.as_str())
+            .map(|(bytes, _)| bytes.clone())
+            .ok_or_else(|| {
+                uwuwu_usecase::UsecaseError::Blob(format!("get {}: no such object", key.as_str()))
+            })
+    }
+
+    fn presign_get_url(&self, key: &uwuwu_domain::BlobKey) -> String {
+        self.fake.agent_get_url(key.as_str())
+    }
+
+    fn presign_put_url(&self, key: &uwuwu_domain::BlobKey, _content_type: &str) -> String {
+        self.fake.agent_put_url(key.as_str())
+    }
+}
+
 fn fetch(objects: &BlobObjects, key: &str) -> Response {
     match objects.lock().expect("lock").get(key).cloned() {
         Some((bytes, ctype)) => blob_response(StatusCode::OK, Some(ctype), bytes),
@@ -206,12 +249,45 @@ pub(crate) fn tool_hub_on_board(
     board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
     aux: Arc<MemoryHub>,
 ) -> (Arc<ToolHub>, Arc<MemoryHub>) {
+    tool_hub_on_boards(
+        wiki,
+        blobs,
+        crons_state,
+        board,
+        aux,
+        vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+    )
+}
+
+/// Та же сборка с явным списком досок (#1812): топология инстанса (тёзки
+/// на доске проекта при пустой дефолтной) собирается общей фабрикой, а не
+/// копией разводки ToolHub.
+pub(crate) fn tool_hub_on_boards(
+    wiki: Arc<dyn WikiRepo>,
+    blobs: Arc<uwuwu_usecase::BlobUseCase>,
+    crons_state: Arc<dyn uwuwu_usecase::CronStateStore>,
+    board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
+    aux: Arc<MemoryHub>,
+    boards: Vec<(String, String)>,
+) -> (Arc<ToolHub>, Arc<MemoryHub>) {
     let fields: Arc<dyn uwuwu_usecase::IssueFieldStore> = aux.clone();
     let clean_repo: Arc<dyn uwuwu_usecase::CleanBoardRepo> = aux.clone();
+    let sessions_router = Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+        StubSessions,
+    )));
+    let tick_state: Arc<dyn uwuwu_usecase::TickStateStore> = Arc::new(StubState);
+    let writer = Arc::new(TaskWriteUseCase {
+        board: board.clone(),
+        fields,
+        boards: boards.clone(),
+        clock: Arc::new(SystemClock),
+        state: tick_state.clone(),
+    });
     let tools = Arc::new(ToolHub {
         tasks: Arc::new(TaskView::new(
             board.clone(),
-            vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+            boards.clone(),
+            "acme/hub".to_string(),
         )),
         goals: Arc::new(uwuwu_usecase::GoalsView::new(
             aux.clone(),
@@ -220,29 +296,29 @@ pub(crate) fn tool_hub_on_board(
         )),
         docs: Arc::new(uwuwu_usecase::DocsView::new(wiki.clone())),
         person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
-        writer: Arc::new(TaskWriteUseCase {
+        writer: writer.clone(),
+        questions: Arc::new(uwuwu_usecase::QuestionsUseCase {
             board: board.clone(),
-            fields,
-            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+            boards: boards.clone(),
+            sessions: sessions_router.clone(),
+            state: tick_state,
             clock: Arc::new(SystemClock),
-            state: Arc::new(StubState),
+            writer,
         }),
         clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
             clean: clean_repo,
             journals: Arc::new(StubJournals::default()),
-            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+            boards: boards.clone(),
             clock: Arc::new(SystemClock),
         }),
         status: Arc::new(uwuwu_usecase::BoardStatusRenameUseCase {
             repo: aux.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
             journal: Arc::new(StubPreImages),
-            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+            boards,
             clock: Arc::new(SystemClock),
         }),
         wiki: wiki.clone(),
-        sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
-            StubSessions,
-        ))),
+        sessions: sessions_router,
         search: Arc::new(uwuwu_usecase::SearchUseCase { semantic: None }),
         blobs,
         crons: Arc::new(uwuwu_usecase::CronUseCase::new(
@@ -336,8 +412,17 @@ impl WikiRepo for StubWiki {
     async fn write_doc(&self, _: &str, _: &str, _: &str) -> UsecaseResult<()> {
         Ok(())
     }
-    async fn append_doc(&self, _: &str, _: &str, _: &str) -> UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::AppendOutcome> {
+        Ok(uwuwu_usecase::AppendOutcome {
+            lines: 0,
+            fm: uwuwu_usecase::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 
@@ -490,14 +575,14 @@ impl AgentSessionGateway for StubSessions {
 pub(crate) struct StubState;
 
 impl TickStateStore for StubState {
-    fn last_comment_id(&self, _: &str, _: u64) -> Option<String> {
+    fn last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str) -> Option<String> {
         None
     }
+    fn set_last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str, _: &str) {}
     fn last_seen_status(&self, _: &str, _: u64) -> Option<Status> {
         None
     }
     fn set_last_seen_status(&self, _: &str, _: u64, _: Status) {}
-    fn set_last_comment_id(&self, _: &str, _: u64, _: &str) {}
     fn dreamer_mark(&self, _: &str) -> Option<DreamerMark> {
         None
     }
@@ -521,6 +606,10 @@ impl TickStateStore for StubState {
     }
     fn set_round_reentry_pending(&self, _: &str, _: u64) {}
     fn clear_round_reentry_pending(&self, _: &str, _: u64) {}
+    fn dev_boundary(&self, _: &str, _: u64) -> Option<(u32, bool)> {
+        None
+    }
+    fn set_dev_boundary(&self, _: &str, _: u64, _: Option<(u32, bool)>) {}
     fn last_analys_ms(&self, _: &str, _: u64) -> Option<u64> {
         None
     }
@@ -550,6 +639,10 @@ impl TickStateStore for StubState {
     }
     fn mark_lost_session(&self, _: &str, _: u64, _: Status) {}
     fn clear_lost_session(&self, _: &str, _: u64) {}
+    fn class_conflict_explained(&self, _: &str, _: u64) -> bool {
+        false
+    }
+    fn set_class_conflict_explained(&self, _: &str, _: u64, _: bool) {}
     fn spawn_loop(&self, _: &str, _: u64, _: Slot) -> Option<(Status, u32)> {
         None
     }
@@ -560,6 +653,10 @@ impl TickStateStore for StubState {
         0
     }
     fn set_review_rounds(&self, _: &str, _: u64, _: u32) {}
+    fn review_verdict(&self, _: &str, _: u64) -> Option<uwuwu_domain::ReviewVerdict> {
+        None
+    }
+    fn set_review_verdict(&self, _: &str, _: u64, _: Option<uwuwu_domain::ReviewVerdict>) {}
     fn own_comment(&self, _: &str) -> bool {
         false
     }

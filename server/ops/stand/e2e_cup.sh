@@ -61,6 +61,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Срез секций рантайма — общий хелпер stand_config.sh (#1822): allow-list
+# обязательных секций validate_runtime; секции активации ([quota] и
+# следующие) в конфиг стенда не едут — стенды «без GitHub/LLM».
+# shellcheck disable=SC1091
+source "$(dirname "$0")/stand_config.sh"
+
 mk_config() { # $1 — файл
   cat > "$1" <<EOF
 mode = "live"
@@ -72,11 +78,11 @@ repo = "yurvon-screamo/uwuwu-hub"
 driver = "memory"
 
 [executor]
-name = "kisa-mock"
+name = "node-a-mock"
 url = "http://127.0.0.1:$PORT_A"
 
 [[executors]]
-name = "redmi-mock"
+name = "node-b-mock"
 url = "http://127.0.0.1:$PORT_B"
 
 [policy]
@@ -87,17 +93,18 @@ peak = { enabled = false, start_min = 0, end_min = 0 }
 name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
 
 [[project]]
 name = "p2"
 board = "Доска p2"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
-executor = "redmi-mock"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
+executor = "node-b-mock"
 EOF
+  stand_append_runtime_sections "$1"
 }
 mk_config "$CONFIG"
 SRV_PID=""

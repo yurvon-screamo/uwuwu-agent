@@ -2,12 +2,9 @@
 //! портов без мутаций. Презентация (MCP) зовёт только их.
 
 use crate::error::ViewError;
-use crate::ports::{IssueView, TaskBoardRepo, WikiRepo};
+use crate::ports::{IssueView, RowRef, TaskBoardRepo, WikiRepo};
 use std::sync::Arc;
 use uwuwu_domain::Task;
-
-/// Сколько последних комментов несёт карточка задачи.
-const CARD_COMMENTS: usize = 10;
 
 /// Карточка task_get (#1604): носитель + `comments_fetched` — сколько
 /// комментов прочитано с носителя до среза хвоста (страница фетча, ≤100;
@@ -21,11 +18,23 @@ pub struct CardView {
 pub struct TaskView {
     board: Arc<dyn TaskBoardRepo>,
     boards: Vec<(String, String)>, // (project, board)
+    /// Хаб-репозиторий: number-адресуемые MCP-тулы читают/пишут issue
+    /// именно здесь, поэтому строка из другого репозитория не адресуема
+    /// по номеру (#1812).
+    hub_repo: String,
 }
 
 impl TaskView {
-    pub fn new(board: Arc<dyn TaskBoardRepo>, boards: Vec<(String, String)>) -> Self {
-        Self { board, boards }
+    pub fn new(
+        board: Arc<dyn TaskBoardRepo>,
+        boards: Vec<(String, String)>,
+        hub_repo: String,
+    ) -> Self {
+        Self {
+            board,
+            boards,
+            hub_repo,
+        }
     }
 
     pub fn projects(&self) -> Vec<String> {
@@ -37,6 +46,29 @@ impl TaskView {
             .iter()
             .find(|(p, _)| p == project)
             .map(|(_, b)| b.as_str())
+    }
+
+    /// Адресация строки по номеру (#1812): номер адресует issue только в
+    /// хаб-репозитории. Опасность — число глобальное (чужая строка с этим
+    /// номером на любой доске), поэтому скан идёт по всем доскам
+    /// независимо от значения `project`: явный проект на доске без строки
+    /// гард не отключает. Первая Ambiguous побеждает; все NotFound —
+    /// строке нет нигде.
+    pub async fn address_any(&self, number: u64) -> Result<RowRef, ViewError> {
+        let mut found: Option<RowRef> = None;
+        for (_, board) in &self.boards {
+            let rows = self.board.rows_with_number(board, number).await?;
+            match disambiguate(board, number, rows, &self.hub_repo) {
+                Ok(row) => {
+                    if found.is_none() {
+                        found = Some(row);
+                    }
+                }
+                Err(ViewError::NotFound(_)) => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        found.ok_or_else(|| ViewError::NotFound(format!("task #{number} on any board")))
     }
 
     /// Список строк доски проекта (сводка).
@@ -63,13 +95,65 @@ impl TaskView {
             .comments
             .into_iter()
             .rev()
-            .take(CARD_COMMENTS)
+            .take(crate::runtime_cfg::api::card_comments())
             .rev()
             .collect();
         Ok(CardView {
             issue: IssueView { comments, ..view },
             comments_fetched,
         })
+    }
+}
+
+/// Чистая часть адресации. Опасность — несовпадение носителя адресованной
+/// строки с хаб-репозиторием, по которому MCP читает/пишет issue. Поэтому
+/// отказ нужен и для одной строки чужого репозитория: иначе
+/// task_get/task_comment/task_body молча мутируют хаб-issue того же номера.
+/// Сравнение репозиториев — без учёта регистра и краевых пробелов: несовпадение
+/// написания не должно ни пропускать чужую строку, ни отклонять свою.
+pub fn disambiguate(
+    board: &str,
+    number: u64,
+    rows: Vec<RowRef>,
+    hub_repo: &str,
+) -> Result<RowRef, ViewError> {
+    fn same_repo(a: &str, b: &str) -> bool {
+        a.trim().eq_ignore_ascii_case(b.trim())
+    }
+    let foreign = rows.iter().find(|row| {
+        !hub_repo.is_empty() && !row.repo.is_empty() && !same_repo(&row.repo, hub_repo)
+    });
+    if let Some(foreign) = foreign {
+        return Err(ViewError::Ambiguous(format!(
+            "task #{number}: a row on board «{board}» belongs to repo {} while MCP addresses \
+             issue #{number} in the hub repo {} — NO read or write is applied; the row is not \
+             addressable by number. Candidates: {}",
+            foreign.repo,
+            hub_repo,
+            rows.iter()
+                .map(RowRef::describe)
+                .collect::<Vec<_>>()
+                .join("; ")
+        )));
+    }
+    match rows.len() {
+        0 => Err(ViewError::NotFound(format!(
+            "task #{number} on board «{board}»"
+        ))),
+        1 => rows
+            .into_iter()
+            .next()
+            .ok_or_else(|| ViewError::NotFound(format!("task #{number} on board «{board}»"))),
+        _ => Err(ViewError::Ambiguous(format!(
+            "task #{number} on board «{board}» is shared by {} rows — a number is unique only \
+             within one issue space; NO read or write is applied; the row is not addressable \
+             by number: {}",
+            rows.len(),
+            rows.iter()
+                .map(RowRef::describe)
+                .collect::<Vec<_>>()
+                .join("; ")
+        ))),
     }
 }
 
@@ -131,8 +215,11 @@ pub struct PersonView {
     wiki: Arc<dyn WikiRepo>,
 }
 
-/// Слаг персоны (верхний уровень конфигурации, #1214: docs/person/README.md).
-pub const PERSON_SLUG: &str = "person/README";
+/// Слаг персоны — `[api] person_slug` (uwuwu#1726). Именованный доступ,
+/// чтобы не держать копию значения в коде.
+fn person_slug() -> String {
+    crate::runtime_cfg::api::person_slug()
+}
 
 impl PersonView {
     pub fn new(wiki: Arc<dyn WikiRepo>) -> Self {
@@ -141,7 +228,7 @@ impl PersonView {
 
     pub async fn show(&self) -> Result<String, ViewError> {
         self.wiki
-            .read_doc(PERSON_SLUG)
+            .read_doc(&person_slug())
             .await?
             .ok_or_else(|| ViewError::NotFound("persona (PERSON)".into()))
     }

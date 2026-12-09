@@ -6,7 +6,7 @@
 //! не краснит тест — он виден как Err → гейт отдаёт старую механику.
 
 use crate::config::QuotaCfg;
-use crate::github::HTTP_TIMEOUT;
+use crate::github::http_timeout;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use uwuwu_usecase::{QuotaProbe, QuotaSnapshot, UsecaseError, UsecaseResult};
@@ -15,7 +15,7 @@ use uwuwu_usecase::{QuotaProbe, QuotaSnapshot, UsecaseError, UsecaseResult};
 /// несколько строк за тик — один вызов на окно кэша, не на строку.
 const CACHE_TTL: Duration = Duration::from_secs(300);
 /// Таймаут одного вызова пробы (вызов идёт внутри тика: зависание — не
-/// Err, ограничиваем на клиенте и на вызове; прецедент judge.rs).
+/// Err, ограничиваем на клиенте и на вызове).
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn quota_probe_from_cfg(cfg: &QuotaCfg) -> UsecaseResult<Arc<dyn QuotaProbe>> {
@@ -60,7 +60,7 @@ impl ZaiQuotaProbe {
         Self {
             http: reqwest::Client::builder()
                 .user_agent(concat!("uwuwu-server/", env!("CARGO_PKG_VERSION")))
-                .timeout(HTTP_TIMEOUT)
+                .timeout(http_timeout())
                 .build()
                 .expect("reqwest client"),
             url,

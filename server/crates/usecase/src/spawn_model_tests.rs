@@ -16,11 +16,38 @@ use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
-use uwuwu_domain::{Agent, PeakWindow, Slot, SpawnModel, Status, Task};
+use uwuwu_domain::{Agent, Complexity, PeakWindow, Slot, SpawnModel, Status, Task};
 
 /// Канон-карта владельца (единственный механизм моделей — #1154).
 fn models() -> Arc<SpawnModels> {
     Arc::new(SpawnModels::canonical())
+}
+
+/// Единственный резолв модели этапа (#1923 ревью раунд 2 Low-1):
+/// слот — модель своего агента со сдвигом сложности, нет агента — default.
+/// Один вызов на спавн/wakeup/пинг, копий в pipeline больше нет.
+#[test]
+fn stage_model_resolution_is_single_and_shifted() {
+    let models = models();
+    for complexity in [Complexity::Low, Complexity::Regular, Complexity::High] {
+        for slot in Slot::ALL {
+            let expected = Agent::of_slot(slot)
+                .map(|agent| models.for_agent_shifted(agent, complexity))
+                .unwrap_or_else(|| models.for_default());
+            assert_eq!(
+                models.for_stage(slot, complexity),
+                expected,
+                "{slot:?}/{complexity:?}"
+            );
+            // alias и model лога считаются из одного уровня карты (#1923
+            // ревью раунда 3): alias_for_stage указывает на ту же модель.
+            let alias = models.alias_for_stage(slot, complexity);
+            assert_eq!(
+                models.for_stage(slot, complexity),
+                *models.model_for_alias(alias)
+            );
+        }
+    }
 }
 
 /// Захватывающий шлюз: спеки create_session + выдача list_sessions.
@@ -93,14 +120,14 @@ impl Clock for TestClock {
 struct NoopState;
 
 impl TickStateStore for NoopState {
-    fn last_comment_id(&self, _b: &str, _n: u64) -> Option<String> {
+    fn last_comment_id_for(&self, _b: &str, _n: u64, _s: Slot, _session: &str) -> Option<String> {
         None
     }
+    fn set_last_comment_id_for(&self, _b: &str, _n: u64, _s: Slot, _session: &str, _id: &str) {}
     fn last_seen_status(&self, _b: &str, _n: u64) -> Option<Status> {
         None
     }
     fn set_last_seen_status(&self, _b: &str, _n: u64, _s: Status) {}
-    fn set_last_comment_id(&self, _b: &str, _n: u64, _id: &str) {}
     fn dreamer_mark(&self, _s: &str) -> Option<DreamerMark> {
         None
     }
@@ -128,12 +155,20 @@ impl TickStateStore for NoopState {
     }
     fn mark_lost_session(&self, _: &str, _: u64, _: Status) {}
     fn clear_lost_session(&self, _: &str, _: u64) {}
+    fn class_conflict_explained(&self, _: &str, _: u64) -> bool {
+        false
+    }
+    fn set_class_conflict_explained(&self, _: &str, _: u64, _: bool) {}
     fn clear_spawn_ms(&self, _b: &str, _n: u64, _s: Slot) {}
     fn round_reentry_pending(&self, _b: &str, _n: u64) -> bool {
         false
     }
     fn set_round_reentry_pending(&self, _b: &str, _n: u64) {}
     fn clear_round_reentry_pending(&self, _b: &str, _n: u64) {}
+    fn dev_boundary(&self, _b: &str, _n: u64) -> Option<(u32, bool)> {
+        None
+    }
+    fn set_dev_boundary(&self, _b: &str, _n: u64, _: Option<(u32, bool)>) {}
     /// Аналитика: кулдауны волн/ревью и цикл-гварды (#1135).
     fn last_analys_ms(&self, _b: &str, _n: u64) -> Option<u64> {
         None
@@ -164,6 +199,10 @@ impl TickStateStore for NoopState {
         0
     }
     fn set_review_rounds(&self, _b: &str, _n: u64, _r: u32) {}
+    fn review_verdict(&self, _b: &str, _n: u64) -> Option<uwuwu_domain::ReviewVerdict> {
+        None
+    }
+    fn set_review_verdict(&self, _b: &str, _n: u64, _v: Option<uwuwu_domain::ReviewVerdict>) {}
     fn own_comment(&self, _id: &str) -> bool {
         false
     }
@@ -317,8 +356,17 @@ impl WikiRepo for CronWiki {
     async fn write_doc(&self, _s: &str, _c: &str, _m: &str) -> UsecaseResult<()> {
         Ok(())
     }
-    async fn append_doc(&self, _s: &str, _l: &str, _m: &str) -> UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _s: &str,
+        _l: &str,
+        _m: &str,
+        _now: &str,
+    ) -> UsecaseResult<crate::AppendOutcome> {
+        Ok(crate::AppendOutcome {
+            lines: 0,
+            fm: crate::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 
@@ -358,10 +406,11 @@ async fn analyst_review_spawn_carries_model_from_server_map() {
 
     // Assert
     assert!(spawned >= 1, "ревью-спавн состоялся");
+    let aliases = crate::runtime_cfg::executor::aliases();
     assert_model(
         sessions.spec_of(),
         "ревью-спавн аналитики",
-        "zai-coding-plan/glm-5.4#high",
+        &aliases["common"],
     );
 }
 
@@ -399,11 +448,8 @@ async fn analyst_spawn_carries_model_from_server_map() {
 
     // Assert
     assert!(spawned >= 1, "аналитик-спавн состоялся");
-    assert_model(
-        sessions.spec_of(),
-        "аналитик-спавн",
-        "opencode-go/hy4-flash-free#high",
-    );
+    let aliases = crate::runtime_cfg::executor::aliases();
+    assert_model(sessions.spec_of(), "аналитик-спавн", &aliases["common"]);
 }
 
 #[tokio::test]
@@ -426,6 +472,7 @@ async fn dreamer_spawn_carries_model_from_server_map() {
         models: models(),
         checkout: "/tmp".into(),
         cup: 7,
+        peak: PeakWindow::default(),
     };
 
     // Act
@@ -433,11 +480,8 @@ async fn dreamer_spawn_carries_model_from_server_map() {
 
     // Assert
     assert_eq!(spawned, 1, "дример-спавн состоялся");
-    assert_model(
-        sessions.spec_of(),
-        "дример-спавн",
-        "opencode-go/muse-spark-1.3-contributor#high",
-    );
+    let aliases = crate::runtime_cfg::executor::aliases();
+    assert_model(sessions.spec_of(), "дример-спавн", &aliases["smart"]);
 }
 
 #[tokio::test]
@@ -471,39 +515,38 @@ async fn cron_run_carries_model_from_server_map() {
     // Assert
     assert_eq!(fired.len(), 1, "крон-файр состоялся");
     // мастер без fm agent — Default-слот → default-модель карты
-    assert_model(
-        sessions.spec_of(),
-        "крон-спавн",
-        "opencode-go/hy4-flash-free#high",
-    );
+    let aliases = crate::runtime_cfg::executor::aliases();
+    assert_model(sessions.spec_of(), "крон-спавн", &aliases["common"]);
 }
 
 #[test]
 fn peak_gate_applies_only_to_glm_provider_1680() {
     let models = SpawnModels::canonical();
-    // ревьюверы — GLM: peak держит их этапы
+    // GLM-провайдер: peak держит их этапы (#1919: flash/common ушли на opencode-go,
+    // под peak остался только smart — ревьюверы и дример).
     for agent in [
         Agent::PlanReviewer,
         Agent::CodeQualityReviewer,
         Agent::TestReviewer,
-        Agent::AnalystReviewer,
+        Agent::Dreamer,
     ] {
         assert!(
             crate::spawn_models::peak_applies(&models.for_agent(agent)),
             "GLM-этап должен попадать под peak: {agent:?}"
         );
     }
-    // остальные этапы — opencode-go: в окне работают без отложек
+    // flash и common — opencode-go: без отложек.
     for agent in [
         Agent::Developer,
         Agent::Tester,
         Agent::Analyst,
-        Agent::Dreamer,
+        Agent::AnalystReviewer,
     ] {
         assert!(
             !crate::spawn_models::peak_applies(&models.for_agent(agent)),
             "не-GLM этап не должен попадать под peak: {agent:?}"
         );
     }
+    // default — common (#1833): тоже не-GLM.
     assert!(!crate::spawn_models::peak_applies(&models.for_default()));
 }

@@ -36,6 +36,50 @@ fn snapshot_documents_never_join_items_into_project_search() {
     );
 }
 
+#[test]
+fn snapshot_query_requests_the_issue_repository_as_the_second_address_key() {
+    // Без репозитория item строки с одним номером неразличимы (#1812).
+    assert!(
+        BOARD_ITEMS_QUERY.contains("repository{ nameWithOwner }"),
+        "{BOARD_ITEMS_QUERY}"
+    );
+}
+
+#[tokio::test]
+async fn snapshot_keeps_both_rows_with_the_same_number_and_their_repos() {
+    // Arrange: хаб-эпик и issue репозитория проекта — один номер, два item'а
+    let page = json!({
+        "node": {
+            "title": BOARD,
+            "field": { "id": "PVTSSF_status", "options": [{ "id": "o1", "name": "Todo" }] },
+            "items": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [
+                { "id": "PVTI_hub", "content": { "__typename": "Issue", "number": 1028,
+                    "title": "хаб-эпик", "state": "OPEN",
+                    "repository": { "nameWithOwner": "yurvon-screamo/uwuwu-hub" } },
+                  "fieldValues": { "nodes": [] } },
+                { "id": "PVTI_repo", "content": { "__typename": "Issue", "number": 1028,
+                    "title": "issue проекта", "state": "OPEN",
+                    "repository": { "nameWithOwner": "yurvon-screamo/demo-project" } },
+                  "fieldValues": { "nodes": [] } }
+            ] }
+        }
+    });
+    let gql = staged(&[(BOARD_ID, BOARD)], &[page]);
+
+    // Act
+    let (rows, meta) = read(&gql).await.expect("снимок прочитан");
+
+    // Assert: number-only карта items теряет тёзку, но rows — полная
+    let candidates: Vec<&uwuwu_usecase::RowRef> =
+        meta.rows.iter().filter(|row| row.number == 1028).collect();
+    assert_eq!(candidates.len(), 2, "{:?}", meta.rows);
+    assert_eq!(candidates[0].item_id, "PVTI_hub");
+    assert_eq!(candidates[0].repo, "yurvon-screamo/uwuwu-hub");
+    assert_eq!(candidates[1].item_id, "PVTI_repo");
+    assert_eq!(candidates[1].repo, "yurvon-screamo/demo-project");
+    assert_eq!(rows.len(), 2);
+}
+
 #[tokio::test]
 async fn board_resolves_by_exact_title_not_by_search_match() {
     // Arrange: чужая доска с тем же словом «Задачи» стоит первой
@@ -114,15 +158,15 @@ async fn items_page_carries_the_bounded_page_size() {
     // Assert: страница держится в секундах — запас к лимиту шлюза
     assert_eq!(
         gql.call(1).1["first"].as_u64(),
-        Some(50),
-        "размер страницы снимка изменился — проверь запас к лимиту шлюза"
+        Some(page_size() as u64),
+        "запрос несёт размер страницы из конфига"
     );
 }
 
 #[tokio::test]
 async fn endless_pagination_stops_at_the_page_guard() {
     // Arrange: каждая страница обещает следующую
-    let pages = vec![items_page(1, 1, Some("same")); MAX_PAGES];
+    let pages = vec![items_page(1, 1, Some("same")); max_pages()];
     let gql = staged(&[(BOARD_ID, BOARD)], &pages);
 
     // Act
@@ -155,13 +199,9 @@ async fn live_snapshot_reads_configured_boards() {
     let token = std::env::var("GH_TOKEN").unwrap_or_default();
     assert!(!token.is_empty(), "UWUWU_E2E=1: нужен GH_TOKEN");
     let hub = GitHubHub::new("yurvon-screamo/uwuwu-hub".into(), token);
-    for board in [
-        "Задачи uwuwu",
-        "Задачи origa",
-        "Задачи true-washing",
-        "Задачи foilcap",
-        "Задачи 1xgames",
-    ] {
+    let boards = std::env::var("UWUWU_E2E_BOARDS")
+        .expect("UWUWU_E2E=1: нужны живые доски через UWUWU_E2E_BOARDS (через запятую)");
+    for board in boards.split(',').map(str::trim) {
         let started = std::time::Instant::now();
         let rows = hub
             .read_board(board)

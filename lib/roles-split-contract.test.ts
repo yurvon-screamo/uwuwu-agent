@@ -20,7 +20,7 @@ function flat(s: string): string {
   return s.replace(/\s+/g, " ")
 }
 
-const template = flat(read("agents/TASK-TEMPLATE.md"))
+const template = flat(read("TASK-TEMPLATE.md"))
 const analyst = flat(read("agents/analyst.md"))
 const reviewer = flat(read("agents/analyst-reviewer.md"))
 const canon = flat(read("AGENTS.md"))
@@ -28,17 +28,17 @@ const dreamer = flat(read("agents/dreamer.md"))
 const all = [template, analyst, reviewer, canon, dreamer].join(" ")
 
 describe("роль аналитика: записи требований в теле задачи (#1630)", () => {
-  test("TASK-TEMPLATE несёт форму записей (ID · рамка · источник · класс) и классы (а)/(б)/(в)", () => {
-    expect(template).toContain("Requirement records (uwuwu#1630")
-    expect(template).toContain("a table in `## Постановка` (local ID · frame · source · class)")
+  test("TASK-TEMPLATE несёт форму записей (ID · рамка · источник) и классы (а)/(б)/(в)", () => {
+    expect(template).toContain("Requirement records")
+    expect(template).toContain("puts US/UC/NFT records in `## Постановка` as a table (local ID · frame · source)")
     expect(template).toContain("(а) a verbatim owner quote covering the formulation")
     expect(template).toContain("(б) a link to an existing spec record")
-    expect(template).toContain("(в) a canon doc (ADR/README/spec)")
+    expect(template).toContain("(в) a canon doc with the canon mark when derived")
   })
 
-  test("переходная отсечка привязана к мержу PR, а не к плавающей дате", () => {
-    expect(template).toContain("before the merge of PR uwuwu-agent#517")
-    expect(canon).toContain("before the merge of this rule (PR uwuwu-agent#517)")
+  test("переходная отсечка — правило без номеров: строка до правила планируется от постановки", () => {
+    expect(template).toContain("Rows that left analytics before this rule go as is")
+    expect(canon).toContain("a row that left analytics before this rule is planned from the statement")
   })
 
   test("direct/fast-track формулируют записи из дословного заказа владельца", () => {
@@ -50,10 +50,11 @@ describe("роль аналитика: записи требований в те
     expect(analyst).toContain("A record without a source of any class is a wave defect")
   })
 
-  test("analyst-reviewer.md: запись без источника и feature без таблицы — request_changes", () => {
-    expect(reviewer).toContain("Requirement records in the body")
-    expect(reviewer).toContain("without a source of any class = request_changes")
-    expect(reviewer).toContain("a post-rule feature row without the records table = request_changes")
+  test("analyst-reviewer.md: чек-лист «проверка → дефект»: источники, рамка, поля, склейка — request_changes", () => {
+    expect(reviewer).toContain("An invented requirement, a record without a source")
+    expect(reviewer).toContain("the body follows the type's `~/uwuwu-agent/TASK-TEMPLATE.md` skeleton")
+    expect(reviewer).toContain("**Filled fields**")
+    expect(reviewer).toContain("**Split and merge**")
   })
 })
 
@@ -75,7 +76,7 @@ describe("роль дизайна: технический план против 
 
 describe("роль дримера: перенос записей по факту AS-IS", () => {
   test("скан — своя задача, проект — из шапки спавна, не из cwd", () => {
-    expect(dreamer).toContain("requirement records transfer (uwuwu#1630")
+    expect(dreamer).toContain("requirement records transfer (the owner's rule")
     expect(dreamer).toContain("the analyzed session's own task only")
     expect(dreamer).toContain("from the session's spawn header in the dump, never from cwd")
   })
@@ -95,7 +96,7 @@ describe("роль дримера: перенос записей по факту
   test("квалификация источника и ключ сопоставления едут в спеке вместе с записью", () => {
     expect(dreamer).toContain("Source qualification travels")
     expect(dreamer).toContain("the spec record's source carries «<project>#<task> <local ID>»")
-    expect(dreamer).toContain("uwuwu#1630 US-1")
+    expect(dreamer).toContain("example: a task number and US-1")
   })
 
   test("дисциплина записи: байтовый пре-имидж, sha256, запрет model-retyped копии", () => {
@@ -105,7 +106,7 @@ describe("роль дримера: перенос записей по факту
   })
 
   test("carve-out поведенческой сверки: записи тела — TO-BE по замыслу, не «поведение без записи»", () => {
-    expect(dreamer).toContain("requirement records there are TO-BE by design (uwuwu#1630) and are not a defect")
+    expect(dreamer).toContain("requirement records there are TO-BE by design and are not a defect")
     expect(canon).toContain("code behavior without a record in the spec or the task body")
   })
 })

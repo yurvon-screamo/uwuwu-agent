@@ -3,7 +3,8 @@
 //! bare/h2-кейсы, переписанные под пин, новые пин-кейсы, body_hash.
 
 use super::md_section::{
-    body_hash, heading_of, normalize_heading_query, replace_md_section, toggles_fence, SectionEdit,
+    body_hash, heading_of, normalize_heading_query, replace_md_section,
+    strip_leading_section_heading, toggles_fence, unclosed_fence_line, SectionEdit,
 };
 
 // ——— примитивы md_heading (порт без изменений) ———
@@ -576,6 +577,318 @@ fn bare_query_with_live_h3_twin_and_no_h2_guards() {
     );
 }
 
+// ——— ведущая копия заголовка в content (фасттрек #2157) ———
+
+#[test]
+fn leading_heading_copy_is_stripped_not_written_twice() {
+    let md = "## План\n### Срезы\nстарое\n";
+    let (out, _) = replace_md_section(md, "### Срезы", "### Срезы\n\nновый текст\n").unwrap();
+    assert_eq!(
+        out.matches("### Срезы").count(),
+        1,
+        "ведущая копия заголовка из content не пишется второй раз: {out}"
+    );
+    assert!(
+        out.contains("### Срезы\nновый текст"),
+        "контент на месте, заголовок один: {out}"
+    );
+    let (effective, stripped) =
+        strip_leading_section_heading("### Срезы\n\nновый текст\n", "### Срезы").unwrap();
+    assert_eq!(
+        effective, "новый текст",
+        "эффективный контент без заголовка"
+    );
+    assert_eq!(stripped, 1, "снятие называется отдельно от дублей тела");
+}
+
+#[test]
+fn several_leading_copies_and_normalized_spelling_are_stripped() {
+    let (effective, stripped) = strip_leading_section_heading(
+        "###  Срезы ^20261208120000-ab12cd\n\n### Срезы\n\nтекст\n",
+        "### Срезы",
+    )
+    .unwrap();
+    assert_eq!(effective, "текст");
+    assert_eq!(
+        stripped, 2,
+        "все ведущие копии снимаются, матч нормализован"
+    );
+}
+
+#[test]
+fn append_with_leading_heading_strips_it_too() {
+    let (out, _) = replace_md_section("## План\nввод\n", "## Новая", "## Новая\nтекст\n").unwrap();
+    assert_eq!(
+        out.matches("## Новая").count(),
+        1,
+        "append не удваивает: {out}"
+    );
+    assert!(out.contains("## Новая\nтекст"));
+}
+
+#[test]
+fn repeated_writes_with_leading_heading_do_not_accumulate() {
+    let mut body = "## План\n### Срезы\nстарое\n".to_string();
+    for text in ["первый", "второй", "третий"] {
+        let content = format!("### Срезы\n\n{text}\n");
+        let (next, _) = replace_md_section(&body, "### Срезы", &content).unwrap();
+        assert_eq!(
+            next.matches("### Срезы").count(),
+            1,
+            "запись «{text}» не копит заголовки: {next}"
+        );
+        body = next;
+    }
+    assert!(body.contains("третий"));
+    assert!(!body.contains("первый"));
+    assert!(!body.contains("второй"));
+}
+
+#[test]
+fn leading_foreign_heading_refuses_rename_without_writing() {
+    let md = "## План\n### Срезы\nстарое\n";
+    let err = replace_md_section(md, "### Срезы", "## Срезы\nтекст\n").unwrap_err();
+    assert!(
+        err.contains("rename") && err.contains("task_body"),
+        "отказ с рецептом полной замены: {err}"
+    );
+}
+
+#[test]
+fn leading_subheading_below_pin_stays_legal() {
+    // Дескриптор обещает: подзаголовки глубже пина — легальное содержимое
+    // секции, в том числе в ведущей позиции (ревью Common).
+    let md = "## План\nтекст плана\n";
+    let (out, _) = replace_md_section(md, "## План", "### Шаг 1\nдетали\n").unwrap();
+    assert!(out.contains("## План\n### Шаг 1\nдетали"), "{out}");
+    assert_eq!(out.matches("## План").count(), 1);
+}
+
+#[test]
+fn leading_foreign_heading_at_pin_is_refused_by_level_guard() {
+    let md = "## План\n### Срезы\nстарое\n";
+    let err = replace_md_section(md, "### Срезы", "### Другое\nтекст\n").unwrap_err();
+    assert!(
+        err.contains("cut the slice"),
+        "гард #2166, а не ложный диагноз переименования: {err}"
+    );
+}
+
+// ——— парность фенсов (#2156): контент и нижележащие заголовки ———
+
+#[test]
+fn unclosed_fence_line_counts_toggles() {
+    assert_eq!(unclosed_fence_line(""), None);
+    assert_eq!(unclosed_fence_line("```\nкод\n```\n"), None, "парный фенс");
+    assert_eq!(
+        unclosed_fence_line("```gherkin\nСценарий: x\n  Дано y\n"),
+        Some((1, "```gherkin")),
+        "открытие на первой строке контента"
+    );
+    assert_eq!(
+        unclosed_fence_line("текст\n  ```\nкод"),
+        Some((2, "  ```")),
+        "отступающий маркер — тот же переключатель"
+    );
+}
+
+#[test]
+fn unclosed_fence_line_ignores_copied_comments_tail() {
+    // хвост из скопированной карточки в тело не попадает — непарный фенс
+    // внутри него не должен давать отказ по чужой причине (ревью #2156 Low)
+    let content = "```gherkin\nСценарий: x\n```\n\n--- comments (latest 1 of 1) ---\n\
+                   ---\n2026-11-24T04:59:18Z\nлента\n```\n";
+    assert_eq!(unclosed_fence_line(content), None);
+    // маркер внутри фенса — часть контента, не хвост
+    let inside = "```\n--- comments (latest 1 of 1) ---\n```\n";
+    assert_eq!(unclosed_fence_line(inside), None);
+}
+
+#[test]
+fn unpaired_fence_content_refuses_before_write_with_opening_line() {
+    let md = "## Критерии приёмки\nстарое\n\n## Риски и откат\nтекст\n";
+    // фенс открыт на строке 1 контента и не закрыт
+    let bad = "```gherkin\nСценарий: x\n  Дано y";
+    let err = replace_md_section(md, "Критерии приёмки", bad).unwrap_err();
+    assert!(
+        err.contains("content line 1") && err.contains("```gherkin"),
+        "строка открытия и её база: {err}"
+    );
+    assert!(
+        err.contains("unaddressable"),
+        "предупреждение о недоступных заголовках: {err}"
+    );
+    assert!(err.contains("task_body"), "рецепт полной замены: {err}");
+}
+
+#[test]
+fn unclosed_fence_above_heading_names_fence_instead_of_level_recipe() {
+    // инстанс uwuwu#1993: фенс открыт строкой 3, «### Риски и откат» (строка 5)
+    // внутри него — скан заголовком не считает, отказ уводил лечить уровень
+    let md = "### Критерии приёмки\nввод\n```gherkin\nСценарий: x\n### Риски и откат\nтекст\n";
+    let err = replace_md_section(md, "### Риски и откат", "новое\n").unwrap_err();
+    assert!(
+        err.contains("body line 3") && err.contains("```gherkin"),
+        "строка открытия и её база: {err}"
+    );
+    assert!(err.contains("unclosed"), "причина — незакрытый фенс: {err}");
+    assert!(
+        err.contains("Риски и откат"),
+        "заголовок, попавший в фенс: {err}"
+    );
+    assert!(
+        err.contains("close the fence") || err.contains("Close the fence"),
+        "рецепт — закрыть фенс: {err}"
+    );
+    assert!(
+        !err.contains("check the level/name") && !err.contains("append is for h2 only"),
+        "не уводим лечить уровень/имя: {err}"
+    );
+}
+
+#[test]
+fn heading_only_content_refuses_instead_of_clearing_section() {
+    // Ревью High: неполный срез из task_get (только строка заголовка) не
+    // должен стирать содержимое секции в обход гарда сжатия.
+    let md = "## План\n### Срезы\nстарое\n";
+    for content in ["### Срезы", "### Срезы\n\n", "### Срезы\n\n### Срезы\n"] {
+        let err = replace_md_section(md, "### Срезы", content).unwrap_err();
+        assert!(
+            err.contains("clear") && err.contains("content"),
+            "только ведущая копия не очищает секцию: {content:?} → {err}"
+        );
+    }
+}
+
+#[test]
+fn content_without_leading_heading_keeps_previous_behavior() {
+    let md = "## План\n### Срезы\nстарое\n";
+    let (out, edit) = replace_md_section(md, "### Срезы", "новый текст\n").unwrap();
+    assert_eq!(out.matches("### Срезы").count(), 1);
+    assert!(out.contains("### Срезы\nновый текст"));
+    assert_eq!(
+        edit,
+        SectionEdit::Replaced {
+            duplicates_removed: 0,
+            old_content_len: 12,
+        }
+    );
+    let (effective, stripped) =
+        strip_leading_section_heading("новый текст\n", "### Срезы").unwrap();
+    assert_eq!(effective, "новый текст");
+    assert_eq!(stripped, 0, "без ведущего заголовка поведение прежнее");
+}
+
+#[test]
+fn leading_copy_is_stripped_before_foreign_heading_guard() {
+    // Порядок #2157 → #2166: ведущая копия своего заголовка снимается,
+    // но чужой заголовок уровня пина, оставшийся в контенте, отказывает.
+    let md = "## План\n### Срезы\nстарое\n\n## Другое\nхвост\n";
+    let err = replace_md_section(
+        md,
+        "### Срезы",
+        "### Срезы\n\nтекст\n\n## Другое\nчужая секция\n",
+    )
+    .unwrap_err();
+    assert!(err.contains("## Другое"), "имя чужого заголовка: {err}");
+    assert!(
+        err.contains("cut the slice"),
+        "рецепт #2166 сохранён: {err}"
+    );
+}
+
+#[test]
+fn namesake_inside_fence_is_named_at_any_pin_level() {
+    // bare-запрос пинит h2, а тёзка внутри фенса — h3: раньше уходил
+    // в «check the level/name» или тихий append
+    let md = "## Родитель\n```gherkin\n### Подсекция\nтекст\n";
+    let err = replace_md_section(md, "Подсекция", "новое\n").unwrap_err();
+    assert!(err.contains("### Подсекция"), "строка тёзки: {err}");
+    assert!(err.contains("body line 2"), "строка открытия: {err}");
+    assert!(
+        !err.contains("check the level/name") && !err.contains("append is for h2 only"),
+        "причина не в уровне/имени: {err}"
+    );
+
+    // h3-запрос, а тёзка внутри фенса — h2
+    let md = "## Родитель\n```gherkin\n## Подсекция\nтекст\n";
+    let err = replace_md_section(md, "### Подсекция", "новое\n").unwrap_err();
+    assert!(err.contains("## Подсекция"), "строка тёзки: {err}");
+    assert!(err.contains("body line 2"), "строка открытия: {err}");
+}
+
+#[test]
+fn append_into_body_ending_inside_unclosed_fence_refuses() {
+    // звено того же класса: искомого заголовка в теле нет, но append
+    // лёг бы внутрь незакрытого фенса и остался бы недоступным
+    let md = "## Родитель\n```gherkin\nкод\n";
+    let err = replace_md_section(md, "Новая", "контент\n").unwrap_err();
+    assert!(err.contains("unclosed"), "причина — незакрытый фенс: {err}");
+    assert!(
+        err.contains("body line 2") && err.contains("```gherkin"),
+        "строка открытия и её база: {err}"
+    );
+    assert!(err.contains("nothing was written"), "записи не было: {err}");
+    let err = replace_md_section(md, "### Новая", "контент\n").unwrap_err();
+    assert!(
+        err.contains("body line 2") && !err.contains("append is for h2 only"),
+        "не-h2 пин получает ту же причину: {err}"
+    );
+}
+
+#[test]
+fn paired_fence_content_keeps_following_headings_addressable() {
+    let md = "### Критерии приёмки\nстарое\n\n### Риски и откат\nтекст\n";
+    let good = "```gherkin\nСценарий: x\n  Дано y\n```\n";
+    let (out, _) = replace_md_section(md, "### Критерии приёмки", good).unwrap();
+    assert!(out.contains("```gherkin"), "фенс записан: {out}");
+    assert!(
+        out.contains("```\n\n### Риски и откат"),
+        "закрытие на месте, нижележащий заголовок доступен: {out}"
+    );
+    let (out2, _) = replace_md_section(&out, "### Риски и откат", "новое\n").unwrap();
+    assert!(
+        out2.contains("### Риски и откат\nновое"),
+        "секция ниже фенса правится секционно: {out2}"
+    );
+}
+
+#[test]
+fn marker_quote_without_entries_does_not_hide_unpaired_fence() {
+    // ревью #2156 Low: маркер без записей остаётся в теле (strip его не срежет)
+    let content = "--- comments (latest 1 of 1) ---\n```gherkin\nСценарий: x\n";
+    assert_eq!(
+        unclosed_fence_line(content),
+        Some((2, "```gherkin")),
+        "маркер-цитата без записей — не хвост, фенс подлежит гарду"
+    );
+    let with_entries = "--- comments (latest 1 of 1) ---\n---\n2026-11-24T04:59:18Z\nлента\n```\n";
+    assert_eq!(
+        unclosed_fence_line(with_entries),
+        None,
+        "распознанная лента в тело не попадает"
+    );
+}
+
+#[test]
+fn unpaired_fence_after_marker_quote_refuses_section_write() {
+    let md = "## А\nстарое\n\n## Б\nвторое\n";
+    let content = "--- comments (latest 1 of 1) ---\n```gherkin\nСценарий: x";
+    let err = replace_md_section(md, "А", content).unwrap_err();
+    assert!(err.contains("unclosed"), "причина: {err}");
+    assert!(err.contains("content line 2"), "строка открытия: {err}");
+}
+
+#[test]
+fn leading_copy_is_stripped_before_fence_pairing_guard() {
+    // Порядок #2157 → #2166 → #2156: ведущая копия снимается, гард чужого
+    // заголовка молчит, незакрытый фенс эффективного контента отказывает.
+    let md = "## План\n### Срезы\nстарое\n";
+    let err =
+        replace_md_section(md, "### Срезы", "### Срезы\n\n```gherkin\nСценарий: x\n").unwrap_err();
+    assert!(err.contains("unclosed code fence"), "{err}");
+}
+
 // ——— body_hash (FNV-1a 64) ———
 
 #[test]
@@ -600,4 +913,67 @@ fn body_hash_is_stable_hex16() {
         body_hash("тело Б"),
         "разные тела — разные хэши"
     );
+}
+
+// ——— чужой заголовок уровня секции внутри content (#2166) ———
+
+#[test]
+fn foreign_section_heading_in_content_is_refused() {
+    let md = "## Проверка\nпрежняя проверка\n\n## Границы\nвнешние границы\n\n## Отчёт инженера\nотчёт\n";
+    let content = "текст проверки\n\n## Границы\nчужая секция\n";
+    let err = replace_md_section(md, "## Проверка", content).unwrap_err();
+    assert!(err.contains("## Границы"), "имя чужого заголовка: {err}");
+    assert!(
+        err.contains("cut the slice"),
+        "рецепт среза до ближайшего заголовка: {err}"
+    );
+    assert!(
+        err.contains("full task_body"),
+        "рецепт отдельного вызова или полной замены: {err}"
+    );
+}
+
+#[test]
+fn foreign_h1_in_content_is_refused_too() {
+    let md = "## Проверка\nпрежняя проверка\n";
+    let err = replace_md_section(md, "Проверка", "текст\n\n# Титул\n").unwrap_err();
+    assert!(err.contains("# Титул"), "уровень не выше пина: {err}");
+}
+
+#[test]
+fn foreign_h3_in_content_of_h3_section_is_refused() {
+    // origa#2005: h3-секция, срезанная до H2, глотала соседние h3 —
+    // гард обязан сравнивать уровень с пином секции, а не с константой h2
+    let md = "## Р\n### Секция\nстарое\n\n### Сосед\nживой сосед\n";
+    let err = replace_md_section(md, "### Секция", "текст\n### Сосед\n").unwrap_err();
+    assert!(err.contains("### Сосед"), "имя чужого h3: {err}");
+    assert!(err.contains("pin h3"), "пин секции в отказе: {err}");
+}
+
+#[test]
+fn foreign_heading_in_content_refuses_append() {
+    let md = "## Проверка\nпрежняя проверка\n";
+    let err = replace_md_section(md, "Новая", "текст\n\n## Границы\n").unwrap_err();
+    assert!(err.contains("## Границы"), "append не плодит секции: {err}");
+}
+
+#[test]
+fn subheading_below_pin_in_content_stays_legal() {
+    let md = "## Проверка\nпрежняя проверка\n\n## Границы\nвнешние границы\n";
+    let content = "текст проверки\n\n### Подробности\nдетали\n";
+    let (out, _) = replace_md_section(md, "Проверка", content).unwrap();
+    assert!(out.contains("### Подробности\nдетали"), "h3 внутри h2 жив");
+    assert_eq!(out.matches("## Границы").count(), 1, "сосед не задвоен");
+}
+
+#[test]
+fn heading_inside_content_fence_stays_legal() {
+    let md = "## Проверка\nпрежняя проверка\n\n## Границы\nвнешние границы\n";
+    let content = "текст проверки\n\n```gherkin\n## Пример\nсценарий\n```\n";
+    let (out, _) = replace_md_section(md, "Проверка", content).unwrap();
+    assert!(
+        out.contains("## Пример"),
+        "строка внутри фенса не заголовок"
+    );
+    assert_eq!(out.matches("## Границы").count(), 1, "сосед не задвоен");
 }

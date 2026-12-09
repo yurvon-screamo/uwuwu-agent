@@ -3,7 +3,7 @@
 //! живого, событие `<role>.list_degraded` пишется. Сверка с существующим
 //! покрытием (ревью #1609): слияние списков — router_tests::
 //! reachable_union_degrades_when_executor_down, поведение волны аналитика —
-//! tick_tests::analyst_wave_degrades_on_partial_outage. Поэтому analyst-тест
+//! tick_tests::degraded::analyst_wave_degrades_on_partial_outage. Поэтому analyst-тест
 //! здесь пинит только событие роли, не дублируя поведенческие ассерты.
 //! dreamer-тест дополнительно пинит отложенный prune при частичном зрении.
 
@@ -73,11 +73,12 @@ fn dreamer(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>) -> Drea
         models: Arc::new(SpawnModels::canonical()),
         checkout: "/tmp/checkout".into(),
         cup: 7,
+        peak: PeakWindow::default(),
     }
 }
 
 /// Поведение волны при частичном отказе уже пинится в
-/// tick_tests::analyst_wave_degrades_on_partial_outage; здесь — только событие роли.
+/// tick_tests::degraded::analyst_wave_degrades_on_partial_outage; здесь — только событие роли.
 #[tokio::test]
 async fn analyst_wave_logs_degradation() {
     let (guard, records) = trap_events();

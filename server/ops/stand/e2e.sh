@@ -15,7 +15,7 @@
 #     спавн держится вторым источником (spawn.held_live_session), после
 #     удаления сироты спавн происходит;
 #   фаза 5 (self-эхо #1204 в прод-геометрии #1237): медленный мок
-#     (акт 11с при тике 10с) — собственный хвост срезается живьём,
+#     (акт 16с при тике 10с — запас #2155) — собственный хвост срезается живьём,
 #     единственная доставка — чужой вердикт продолжающейся сессии.
 #   фаза 6 (слепой hold #1263): исполнитель недоступен — спавн держится
 #     (spawn.held_blind_scan, спавнов 0), после возврата исполнителя
@@ -29,8 +29,6 @@
 #   фаза 14 (env-gc #1431, батч #1526): observe логирует кандидатов, live
 #     сносит кандидатов ОДНОЙ командой по вердиктам мока; реальный
 #     task-env-gc.sh на фикстурах (батч-вызов, FAIL/abort-изоляция строки).
-#   фаза 15 (судья #1364): wake без переноса на шуме, паркинг вердиктом,
-#     fallback на старую механику при отказе decision-API.
 #   фаза 16 (#1607): мастер-сессия тестера (1 спавн + re-entry wake в ту же
 #     сессию, без компакта) + мастер-сессия аналитика (волна пачкой →
 #     привязка в state.json → вторая волна reuse) + компакт-проход
@@ -38,6 +36,13 @@
 #   фаза 17 (#1619): вопрос из Design → Needs attention; ответ владельца
 #     через агента (аргумент owner_answer) возвращает строку в Design без
 #     ручного флипа; без ответа и с пробелами — громкий отказ гейта.
+#   фаза 18 (#1837): вердикт-канал счётчика раундов — Low-only approve
+#     (status+verdict) не двигает счётчик, request_changes — инкремент,
+#     stale-вердикт стирается статусной записью без вердикта.
+#   фаза 19 (#1884): кап ревью-раундов 7 на живом тике — шесть request_changes
+#     считаются и назначают следующий раунд, седьмой паркует строку в Needs
+#     attention с дайджестом без восьмого раунда; легаси-секция [judge] и
+#     GEMINI_API_KEY в окружении не оживляют выпиленный контур.
 #
 # Запуск: server/ops/stand/e2e.sh   (из каталога server; cargo build сам)
 # Выход: 0 — ок; 1 — провал с диагнозом. Логи/state/config — mktemp-рандир
@@ -49,22 +54,30 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."   # server/
+
+# Срез секций рантайма — общий хелпер stand_config.sh (#1822): allow-list
+# обязательных секций validate_runtime; секции активации ([quota] и
+# следующие) в конфиг стенда не едут — стенды «без GitHub/LLM». Гард
+# #1837 (секция уже в цели — не дописывать) живёт в хелпере.
+# shellcheck disable=SC1091
+source "$(dirname "$0")/stand_config.sh"
 # stand_ports.sh подключается по пути рантайма ($(dirname "$0")) — статически
 # не следует; сам файл валиден отдельно (SC1091 off на этой строке, #1304)
 # shellcheck disable=SC1091
 source "$(dirname "$0")/stand_ports.sh"
 # Порты: оверрайд задан — как есть; не задан — свободные из пробы-бинда
 # (подбор в переменную: отказ stand_pick_ports роняет прогон здесь —
-# set -e на присваивании; пустые порты дальше не едут). Судейская пара
-# фазы 15 — те же контракты (PORT_JUDGE — мок судьи, PORT_JUDGE_DOWN —
-# намеренно глухой порт пробы fallback; деривация PORT_JUDGE+1 снесена —
-# при параллельном прогоне могла попасть в живой порт соседа)
-ports="$(stand_pick_ports 5)"
-read -r PORT_SRV_D PORT_MOCK_D MOCK2_PORT_D PORT_JUDGE_D PORT_JUDGE_DOWN_D <<<"$ports"
+# set -e на присваивании; пустые порты дальше не едут).
+ports="$(stand_pick_ports 3)"
+read -r PORT_SRV_D PORT_MOCK_D MOCK2_PORT_D <<<"$ports"
 PORT_MOCK="${PORT_MOCK:-$PORT_MOCK_D}"; PORT_SRV="${PORT_SRV:-$PORT_SRV_D}"
 MOCK2_PORT="${MOCK2_PORT:-$MOCK2_PORT_D}"
-PORT_JUDGE="${PORT_JUDGE:-$PORT_JUDGE_D}"; PORT_JUDGE_DOWN="${PORT_JUDGE_DOWN:-$PORT_JUDGE_DOWN_D}"
 BEARER="${UWUWU_SERVER_BEARER:-stand-e2e-bearer}"
+# config.secrets() валидирует GH_TOKEN безусловно (non_empty_env), хотя
+# observe/live-стенд GitHub не зовёт (моки): без ручки скрипт молча
+# полагается на GH_TOKEN окружения хоста; тут — явная ручка (паттерн
+# e2e_peak.sh/e2e_cup.sh, #1822)
+export GH_TOKEN="${GH_TOKEN:-stand-e2e-dummy}"
 SEED_N=2046
 # Рандир логов/state: /tmp по умолчанию; UWUWU_STAND_RUN_DIR — оверрайд
 # (параллельные прогоны и внешние чистки /tmp — изоляция в scratch канона)
@@ -73,6 +86,9 @@ mkdir -p "$RUN_DIR"
 LOG_MOCK="$RUN_DIR/mock.log"
 LOG_SRV_OBS="$RUN_DIR/server-observe.log"
 LOG_SRV_LIVE="$RUN_DIR/server-live.log"
+# Фаза 4 перезапускает сервер с другим state; свой лог, чтобы > не стёр
+# фазу 2 в сохранённом при fail() рандире (#2155)
+LOG_SRV_P4="$RUN_DIR/server-live-phase4.log"
 LOG_SRV_ECHO="$RUN_DIR/server-echo.log"
 STATE="$RUN_DIR/state.json"
 # конфиг под рандир: executor url → порт фазового мока, state.json — рядом
@@ -80,15 +96,15 @@ STATE="$RUN_DIR/state.json"
 CONFIG="$RUN_DIR/config.memory.toml"
 sed "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|" \
   ops/config.memory.toml > "$CONFIG"
-MOCK_PID=""; SRV_PID=""; MOCK2_PID=""; MOCK_JUDGE_PID=""
+MOCK_PID=""; SRV_PID=""; MOCK2_PID=""
 
 say()  { printf '\033[1;34m[e2e]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[e2e FAIL]\033[0m %s\n' "$*"; KEEP=1; exit 1; }
 
-say "порты: сервер $PORT_SRV, мок $PORT_MOCK, мок-2 $MOCK2_PORT, судья $PORT_JUDGE (глухой $PORT_JUDGE_DOWN)"
+say "порты: сервер $PORT_SRV, мок $PORT_MOCK, мок-2 $MOCK2_PORT"
 
 cleanup() { # только СВОИ процессы (pid-scoped): параллельные стенды не трогаем
-  for pid in "$SRV_PID" "$MOCK_PID" "$MOCK2_PID" "$MOCK_JUDGE_PID"; do
+  for pid in "$SRV_PID" "$MOCK_PID" "$MOCK2_PID"; do
     [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
   done
   # пер-ран бинари тяжёлые (~2.2 ГБ debug-сборка) — снимаются ВСЕГДА:
@@ -186,9 +202,91 @@ DEV_SPAWNS=$(grep -oE '"event":"spawn.done","number":'$SEED_N',"slot":"Dev"' "$L
 DESIGN_SPAWNS=$(grep -oE '"event":"spawn.done","number":'$SEED_N',"slot":"Design"' "$LOG_SRV_LIVE" | wc -l || true)
 [ "$DEV_SPAWNS" -eq 1 ] || fail "семейство-непрерывность сломана (дев-спавнов: $DEV_SPAWNS, ожидается 1 — respawn после +die)"
 [ "$DESIGN_SPAWNS" -eq 1 ] || fail "design-спавнов: $DESIGN_SPAWNS (ожидается 1)"
-DELIVERED=$(grep -c '"event":"wakeup.delivered"' "$LOG_SRV_LIVE" || true)
+DELIVERED=$(grep -cE '"event":"(wakeup\.delivered|stage\.dev_boundary_prompt_delivered)"' "$LOG_SRV_LIVE" || true)
 [ "$DELIVERED" -ge 1 ] || fail "чужой вердикт не разбудил продолжающуюся сессию (delivered: $DELIVERED)"
-say "фаза 2 ок: ре-энтри + семейство-непрерывность (design: $DESIGN_SPAWNS, dev-respawn: $DEV_SPAWNS, wake: $DELIVERED), эскалаций нет"
+# #1993: на approve плана дев получает вердикт в том же вызове, что и
+# компакция — событие своей ветки, не wakeup.delivered; мок пишет
+# compaction-сообщение в хвост (геометрия саммари).
+BOUNDARY=$(grep -c '"event":"stage.dev_boundary_prompt_delivered"' "$LOG_SRV_LIVE" || true)
+[ "$BOUNDARY" -ge 1 ] || fail "доставка границы дева не зафиксирована (stage.dev_boundary_prompt_delivered: $BOUNDARY)"
+COMPACTS=$(grep -c '"event":"mock.session_compacted"' "$LOG_MOCK" || true)
+[ "$COMPACTS" -ge 1 ] || fail "компакция дева не дошла до исполнителя (mock.session_compacted: $COMPACTS)"
+# Ровно одна компакция сессии границы: стенд также компактит респавненную
+# сессию в фазе 16-geometry, поэтому считаем по id из события адмиссии.
+BOUND_SESSION=$(grep -o "\"event\":\"stage.dev_boundary_compact_admitted\",\"number\":$SEED_N,\"session\":\"[^\"]*\"" \
+  "$LOG_SRV_LIVE" | sed -E 's/.*"session":"([^"]*)".*/\1/' | head -1 || true)
+[ -n "$BOUND_SESSION" ] || fail "фаза 2: нет сессии адмиссии границы"
+BOUND_COMPACTS=$(grep -c "\"event\":\"mock.session_compacted\",\"id\":\"$BOUND_SESSION\"" "$LOG_MOCK" || true)
+[ "$BOUND_COMPACTS" -eq 1 ] || fail "фаза 2: компакций сессии границы $BOUND_COMPACTS, ожидается ровно одна"
+say "фаза 2 ок: ре-энтри + семейство-непрерывность (design: $DESIGN_SPAWNS, dev-respawn: $DEV_SPAWNS, wake: $DELIVERED, boundary: $BOUNDARY, compact: $COMPACTS), эскалаций нет"
+
+say "фаза 2b: граница дева при CUP=1 — одна компакция, без лишнего спавна (#1993)"
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+sleep 1
+rm -f "$STATE"
+CONFIG_BOUND="$RUN_DIR/config.boundary.toml"
+cat > "$CONFIG_BOUND" <<EOF
+mode = "live"
+poll_sec = 10
+port = $PORT_SRV
+
+[hub]
+repo = "yurvon-screamo/uwuwu-hub"
+driver = "memory"
+
+[executor]
+name = "local-mock"
+url = "http://127.0.0.1:$PORT_MOCK"
+
+[policy]
+cup = 1
+peak = { enabled = false, start_min = 0, end_min = 0 }
+
+[[project]]
+name = "uwuwu"
+board = "Задачи uwuwu"
+repo = "yurvon-screamo/uwuwu-agent"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
+EOF
+stand_append_runtime_sections "$CONFIG_BOUND"
+LOG_MOCK_BOUND="$RUN_DIR/mock-boundary.log"
+LOG_SRV_BOUND="$RUN_DIR/server-boundary.log"
+MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
+  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 MOCK_VERDICTS="plan:approve" \
+  "$BIN_MOCK" >"$LOG_MOCK_BOUND" 2>&1 &
+MOCK_PID=$!
+sleep 1
+UWUWU_SERVER_CONFIG=$CONFIG_BOUND UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+  UWUWU_SERVER_MODE=live \
+  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_MOCK_SEED="2100:Design" RUST_LOG=info \
+  "$BIN_SRV" >"$LOG_SRV_BOUND" 2>&1 &
+SRV_PID=$!
+SEEN=0
+while [ $SEEN -lt 40 ]; do
+  SEEN=$((SEEN + 1))
+  sleep 5
+  grep -q '"event":"stage.dev_boundary_prompt_delivered","number":2100' "$LOG_SRV_BOUND" && break
+done
+grep -q '"event":"stage.dev_boundary_prompt_delivered","number":2100' "$LOG_SRV_BOUND" \
+  || fail "фаза 2b: доставка границы при CUP=1 не случилась (лог: $LOG_SRV_BOUND)"
+COMPACTS=$(grep -c '"event":"mock.session_compacted"' "$LOG_MOCK_BOUND" || true)
+[ "$COMPACTS" -eq 1 ] || fail "фаза 2b: компакций $COMPACTS, ожидается ровно одна"
+DEV_SPAWNS=$(grep -c '"event":"spawn.done","number":2100,"slot":"Dev"' "$LOG_SRV_BOUND" || true)
+[ "$DEV_SPAWNS" -eq 0 ] || fail "фаза 2b: лишний спавн дева ($DEV_SPAWNS)"
+DESIGN_SPAWNS=$(grep -c '"event":"spawn.done","number":2100,"slot":"Design"' "$LOG_SRV_BOUND" || true)
+[ "$DESIGN_SPAWNS" -eq 1 ] || fail "фаза 2b: design-спавнов $DESIGN_SPAWNS (ожидается 1)"
+grep -q '"event":"stage.dev_boundary_compact_admitted","number":2100' "$LOG_SRV_BOUND" \
+  || fail "фаза 2b: нет адмиссии компакции"
+say "фаза 2b ок: CUP=1, компакция 1, спавнов дева 0, design 1, адмиссия зафиксирована"
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+sleep 1
+rm -f "$STATE"
 
 say "фаза 3: мульти-экзекьютор — маршрутизация проект → executor + отказ исполнителя (#1203)"
 # фаза 2 оставила свой стек — чистим ЯВНО по pid (чужие прогоны не трогаем)
@@ -230,7 +328,7 @@ sed "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|; s|http://127.0.0.1:80
   ops/config.memory-multi.toml > "$CONFIG_MULTI"
 UWUWU_SERVER_CONFIG=$CONFIG_MULTI UWUWU_SERVER_MODE=live PORT=$PORT_SRV \
   UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
-  UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_N:Design;Задачи 1xgames-mock:2047:Design" \
+  UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_N:Design;Задачи game-project-mock:2047:Design" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_MULTI" 2>&1 &
 SRV_PID=$!
 sleep 25   # 2+ тика: оба проекта спавнятся каждый на своём исполнителе
@@ -239,10 +337,10 @@ sleep 25   # 2+ тика: оба проекта спавнятся каждый 
 # grep по номеру строки — tracing рендерит поля с ANSI-кодами)
 M1="$(grep -c "#$SEED_N" "$LOG_MOCK" 2>/dev/null || true)"; M2="$(grep -c "#2047" "$LOG_MOCK2" 2>/dev/null || true)"
 [ "$M1" -ge 1 ] || fail "мок-1 не получил сессию uwuwu (дефолт-маршрут сломан): журналов #$SEED_N нет"
-[ "$M2" -ge 1 ] || fail "мок-2 не получил сессию 1xgames-mock (маршрутизация не работает): журналов #2047 нет"
-grep -q "#2047" "$LOG_MOCK" && fail "кросс-маршрут: 1xgames-mock ушел на дефолтный исполнитель"
+[ "$M2" -ge 1 ] || fail "мок-2 не получил сессию game-project-mock (маршрутизация не работает): журналов #2047 нет"
+grep -q "#2047" "$LOG_MOCK" && fail "кросс-маршрут: game-project-mock ушел на дефолтный исполнитель"
 grep -q "#$SEED_N" "$LOG_MOCK2" && fail "кросс-маршрут: uwuwu ушел на mock2"
-say "маршрутизация ок: uwuwu → мок-1, 1xgames-mock → мок-2 (без кроссов)"
+say "маршрутизация ок: uwuwu → мок-1, game-project-mock → мок-2 (без кроссов)"
 
 # Инвариант lifecycle (#1248): create + начальный prompt — ОДИН исполнитель.
 # Промпт в чужую сессию — HTTP 404 → action.failed в логе сервера (мок
@@ -298,7 +396,7 @@ for _ in $(seq 1 18); do
   if grep -q 'loop_escalated' "$LOG_SRV_MULTI" 2>/dev/null; then ESCALATED=1; break; fi
 done
 [ "$ESCALATED" -eq 1 ] || fail "нет loop_escalated за 90с (семантика респавн-петли красного исполнителя сломана)"
-S2047="$(task_status_num 2047 1xgames-mock)"
+S2047="$(task_status_num 2047 game-project-mock)"
 case "$S2047" in
   *attention*|*Needs*) say "красный executor: 2047 → Needs attention (луп-гвард сработал)" ;;
   *) fail "2047 не эскалировал в Needs attention, статус: [$S2047]" ;;
@@ -332,7 +430,7 @@ rm -f "$STATE"
 # вторым источником — list_sessions матчит директорию <env_root>/<row>.
 # MOCK_PAGE_LIMIT=1: сервер итерирует пагинацию list (ревью Common-1) —
 # гард обязан видеть сироту и в многостраничном списке
-ENV_DIR="/home/yurvon/agents-env/$SEED_N"
+ENV_DIR="/home/operator/agents-env/$SEED_N"
 MOCK_MODE=plain MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=1500 MOCK_PAGE_LIMIT=1 \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
@@ -355,17 +453,17 @@ sed "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|; s|http://127.0.0.1:80
 UWUWU_SERVER_CONFIG=$CONFIG_P4 PORT=$PORT_SRV UWUWU_SERVER_MODE=live \
   UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:In Progress" RUST_LOG=info \
-  "$BIN_SRV" >"$LOG_SRV_LIVE" 2>&1 &
+  "$BIN_SRV" >"$LOG_SRV_P4" 2>&1 &
 SRV_PID=$!
 sleep 25   # 2+ тика: спавн держится гардом
-SPAWNS=$(grep -oE '"event":"spawn.done","number":'$SEED_N "$LOG_SRV_LIVE" | wc -l || true)
+SPAWNS=$(grep -oE '"event":"spawn.done","number":'$SEED_N "$LOG_SRV_P4" | wc -l || true)
 [ "$SPAWNS" -eq 0 ] || fail "спавн случился поверх живой сессии env (гард молчит): $SPAWNS"
-grep -q '"event":"spawn.held_live_session"' "$LOG_SRV_LIVE" || fail "нет spawn.held_live_session (гард не сработал)"
+grep -q '"event":"spawn.held_live_session"' "$LOG_SRV_P4" || fail "нет spawn.held_live_session (гард не сработал)"
 say "гард держит: сирота в env, спавнов 0"
 # релиз: удаляем сироту — спавн происходит
 curl -s --max-time 5 -X DELETE "http://127.0.0.1:$PORT_MOCK/api/session/$ORPHAN_ID" >/dev/null
 sleep 25   # тик после релиза
-grep -q '"event":"spawn.done","number":'$SEED_N "$LOG_SRV_LIVE" || fail "спавна нет после удаления сироты (гард перегораживает)"
+grep -q '"event":"spawn.done","number":'$SEED_N "$LOG_SRV_P4" || fail "спавна нет после удаления сироты (гард перегораживает)"
 kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
@@ -374,7 +472,7 @@ say "фаза 4 ок: гард держит спавн при живой сес�
 
 say "фаза 5: self-эхо в прод-геометрии — свой хвост срезается, чужой вердикт будит держащую сессию (#1204, #1237)"
 # Гасим СВОИ остатки (pid-scoped: параллельные стенды соседних сессий
-# не трогаем) и поднимаем медленный мок (акт 11с при тике 10с) — тайминг
+# не трогаем) и поднимаем медленный мок (акт 16с при тике 10с) — тайминг
 # own-теста: свежий сеанс на первом wake-тике видит хвост из коммента
 # предшественника (создан раньше его активности) — срезается тихо.
 # Прод-геометрия (#1237): дев-сессия переезжает из Design в In Progress
@@ -384,8 +482,12 @@ wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
 sleep 1
 rm -f "$STATE"
+# #2155: акт мока на 11 с при тике 10 с давал запас около секунды —
+# опоздавший тик терял срез, два опоздания роняли пре-регистр. Тик 5 с
+# недоступен: validate_runtime держит poll_sec >= 10; тот же запас 6 с
+# достигается сдвигом акта на 16 с. Ассерт и пре-регистр не трогаем.
 MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=11000 \
+  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=16000 \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 sleep 1
@@ -398,7 +500,9 @@ SRV_PID=$!
 # Цикл Design → … → Review на дефолтных approve с лагом актов: дев-сессия
 # продолжается в In Progress (семейная ячейка), собственные комменты
 # срезаются на wake-тиках (wakeup.self_echo_sliced), чужой вердикт
-# план-ревью доезжает до продолжающейся сессии (wakeup.delivered).
+# план-ревью доезжает до продолжающейся сессии: на границе дева — событием
+# своей ветки stage.dev_boundary_prompt_delivered, в остальных раундах —
+# wakeup.delivered (#1993).
 SEEN_OK=0
 while [ $SEEN_OK -lt 72 ]; do
   SEEN_OK=$((SEEN_OK + 1))
@@ -416,11 +520,35 @@ sleep 12   # окно эха: тик после idle-фазы последних
 # sliced >= 3 (свой план-коммент в первом wake-тике продолжающейся сессии +
 # хвосты свежих result/тест-сессий). Иное число — разбор причины, не правка
 # ассерта.
-DELIVERED=$(grep -c '"event":"wakeup.delivered"' "$LOG_SRV_ECHO" || true)
+DELIVERED=$(grep -cE '"event":"(wakeup\.delivered|stage\.dev_boundary_prompt_delivered)"' "$LOG_SRV_ECHO" || true)
 SLICED=$(grep -c '"event":"wakeup.self_echo_sliced"' "$LOG_SRV_ECHO" || true)
 [ "$SLICED" -ge 3 ] || fail "own-срезов: $SLICED (ожидалось >=3 — план-коммент + хвосты свежих result/тест-сессий)"
-[ "$DELIVERED" -eq 1 ] || fail "wake-доставок: $DELIVERED (ожидается ровно 1 — вердикт план-ревью продолжающейся сессии; 0 = per-slot-регресс, >1 = эхо)"
+[ "$DELIVERED" -eq 1 ] || fail "доставок: $DELIVERED (ожидается ровно 1 — вердикт план-ревью продолжающейся сессии; 0 = per-slot-регресс, >1 = эхо)"
 say "фаза 5 ок: sliced=$SLICED, delivered=$DELIVERED — свой хвост срезается, чужой вердикт будит держащую сессию"
+
+# #1710: изоляция ревью-стадий на живом цикле — три независимых поля-носителя
+# дают три разные сессии; тайтл каждой несёт эмодзи своей стадии (#1212).
+REVIEW_SESS=""
+for SLOT in PlanReview ResultReview TestReview; do
+  SPAWNS=$(grep -c '"event":"spawn.done","number":'$SEED_N',"slot":"'$SLOT'"' "$LOG_SRV_ECHO" || true)
+  [ "$SPAWNS" -eq 1 ] || fail "$SLOT-спавнов: $SPAWNS (ожидается 1 — #1710)"
+  ID=$(grep -o '"event":"spawn.done","number":'$SEED_N',"slot":"'$SLOT'"[^}]*' "$LOG_SRV_ECHO" \
+    | head -1 | grep -o '"session":"[^"]*"' | head -1 | sed 's/"session":"//;s/"//' || true)
+  [ -n "$ID" ] || fail "$SLOT-сессия не заспавнена (#1710)"
+  REVIEW_SESS="$REVIEW_SESS $ID"
+done
+set -- $REVIEW_SESS
+[ "$1" != "$2" ] && [ "$1" != "$3" ] && [ "$2" != "$3" ] \
+  || fail "ревью-стадии шарят сессию (#1710): $REVIEW_SESS"
+curl -s --max-time 5 "http://127.0.0.1:$PORT_MOCK/api/session" >"$RUN_DIR/sessions-1710.json"
+python3 - "$RUN_DIR/sessions-1710.json" "$1" "$2" "$3" <<'PY' || fail "тайтлы ревью-сессий не соответствуют стадиям (#1710)"
+import json, sys
+by_id = {s["id"]: s.get("title", "") for s in json.load(open(sys.argv[1])).get("data", [])}
+for session_id, emoji in zip(sys.argv[2:], ("🔍", "🔬", "🧫")):
+    title = by_id.get(session_id, "")
+    assert emoji in title, f"{session_id}: {title!r} без маркера {emoji}"
+PY
+say "фаза 5+#1710 ок: три разные ревью-сессии с маркерами 🔍/🔬/🧫"
 
 say "фаза 6: слепой hold — список исполнителя недоступен, спавн без зрения невозможен (#1263)"
 # Гасим СВОИ остатки (pid-scoped); мок НЕ поднимаем — union-скан падает
@@ -527,9 +655,10 @@ peak = { enabled = false, start_min = 0, end_min = 0 }
 name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
 EOF
+stand_append_runtime_sections "$CONFIG_PREEMPT"
 rm -f "$STATE"
 LOG_SRV_PRE="$RUN_DIR/server-preempt.log"
 MOCK_MODE=busy MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=1500 \
@@ -612,6 +741,14 @@ grep -q '"event":"cup.preempt","waiter":2050,"victim":2049' "$LOG_SRV_PRE" \
   || fail "третья волна: waiter/victim не 2050/2049"
 grep -q '"event":"spawn.done","number":2050,"slot":"Dev"' "$LOG_SRV_PRE" \
   || fail "кандидат 2050 не получил слот после третьей волны"
+# Сигнал IncidentLoudness пишется тем же тиком, что и третий преемпшен,
+# но строкой позже: прямая проба сразу после cup.preempt ловит окно между
+# записями лога и краснеет на зелёном контуре (проба тестера #1884).
+SEEN=0
+while [ $SEEN -lt 12 ]; do
+  SEEN=$((SEEN + 1)); sleep 1
+  grep -q '"event":"cup.preempt_unnotified"' "$LOG_SRV_PRE" && break
+done
 grep -q '"event":"cup.preempt_unnotified"' "$LOG_SRV_PRE" \
   || fail "IncidentLoudness не достиг порога 3 (cup.preempt_unnotified отсутствует)"
 grep -q 'loop_escalated' "$LOG_SRV_PRE" && fail "луп-гвард эскалировал на третьей волне (фикс сломан)"
@@ -646,9 +783,10 @@ peak = { enabled = false, start_min = 0, end_min = 0 }
 name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
 EOF
+stand_append_runtime_sections "$CONFIG_SWEEP"
 # 2049 закрыта 14 суток назад (кандидат), 2050 — сутки назад (свежая);
 # done-сиды не занимают слоты CUP — мок-исполнитель не нужен живым ходам,
 # но sidecar sweeper дергает только хаб (без исполнителя)
@@ -707,9 +845,9 @@ wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
 say "фаза 9 ок: 2049 ушла в архив и из task_list, 2050 свежая осталась"
 
-say "фаза 9c: kill-switch — конфиг БЕЗ sweep_days (serde-дефолт 0): клина нет"
+say "фаза 9c: kill-switch — явный sweep_days = 0: клина нет"
 CONFIG_NOSWEEP="$RUN_DIR/config.nosweep.toml"
-grep -v '^sweep_days' "$CONFIG_SWEEP" > "$CONFIG_NOSWEEP"
+sed 's/^sweep_days = .*/sweep_days = 0/' "$CONFIG_SWEEP" > "$CONFIG_NOSWEEP"
 rm -f "$STATE"
 LOG_SRV_NOSWEEP="$RUN_DIR/server-nosweep.log"
 MOCK_MODE=idle MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=100 \
@@ -732,7 +870,7 @@ echo "$NOSWEEP_LIST" | grep -q '2051' \
 kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
-say "фаза 9c ок: конфиг без sweep_days — sweeper структурно выключен, 2051 на доске"
+say "фаза 9c ок: sweep_days = 0 — sweeper структурно выключен, 2051 на доске"
 
 say "фаза 10: дример #1306 — revival отдрименной сессии даёт повторный прогон в ту же дример-сессию (ADR-005 1:1)"
 # Свой стек: свежий мок (agent — ходы завершаются с outcome+токенами),
@@ -1034,7 +1172,7 @@ grep -q '"event":"spawn.done","number":'$SEED_N "$LOG_SRV_LRES" \
   || fail "спавна нет в lost-resurrection-фазе: лог $LOG_SRV_LRES"
 curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/lost" \
   -H 'Content-Type: application/json' \
-  -d "{\"directory\": \"/home/yurvon/agents-env/$SEED_N\"}" >/dev/null
+  -d "{\"directory\": \"/home/operator/agents-env/$SEED_N/repo\"}" >/dev/null
 LOST_SESSION=$(grep -oE '"session":"ses_mock[0-9a-f]+"' "$LOG_SRV_LRES" | head -1 | cut -d'"' -f4)
 curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session/$LOST_SESSION/age" \
   -H 'Content-Type: application/json' -d '{"ms": 1900000}' >/dev/null
@@ -1071,7 +1209,7 @@ say "фаза 13 ок: lost-resurrection через lost-руку, луп-гва
 
 say "фаза 14: env-gc #1431 — observe логирует кандидатов, live сносит по вердикту мока"
 
-# env-gc: candidates из снапшота доски (терминальная + закрытие > 48 ч),
+# env-gc: candidates из снапшота доски (терминальная + закрытие > часа),
 # снос — bootstrap в чекауте + прямой shell скрипта (без slash-команд
 # и LLM-поворотов, #1526 — user-сообщения «ENV-GC …» вырезаны), вердикты —
 # stdout shell-сообщения (parse-all).
@@ -1082,7 +1220,7 @@ cat > "$CONFIG_EGC" <<EOF
 mode = "live"
 poll_sec = 10
 sweep_days = 7
-env_gc_days = 1
+env_gc_hours = 1
 env_gc_observe = false
 port = $PORT_SRV
 
@@ -1102,9 +1240,10 @@ peak = { enabled = false, start_min = 0, end_min = 0 }
 name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
 EOF
+stand_append_runtime_sections "$CONFIG_EGC"
 EGC_SEED="Задачи uwuwu:2060:Done:low:3;Задачи uwuwu:2061:Done:low:0;Задачи uwuwu:2062:Done:low:3"
 
 # 14a: observe-гейт (env_gc_observe = true): кандидаты в логе, команд нет
@@ -1253,138 +1392,6 @@ GC_ABORT=$( ( cd "$GC_FIX/checkout" && UWUWU_ENV_ROOT="$GC_FIX/envs" bash "$GC_A
 echo "$GC_ABORT" | grep -q '^ENV-GC 990018 FAIL' || fail "abort-строка не изолирована FAIL: «$GC_ABORT»"
 echo "$GC_ABORT" | grep -q '^ENV-GC 990019 SWEPT$' || fail "после abort строки цикл потерял остальные: «$GC_ABORT»"
 say "14c ок: реальный скрипт вернул все вердикты, батч-вызов полный, FAIL/abort строки изолированы, повтор ABSENT"
-
-say "фаза 15: судья #1364 — wake без переноса на шуме, паркинг вердиктом, fallback при отказе"
-# PORT_JUDGE / PORT_JUDGE_DOWN заданы наверху скрипта (подбор/оверрайд):
-# сосед-деривация PORT_MOCK+4 и PORT_JUDGE+1 снесены (#1304, диспозиция #1364)
-JUDGE_SEED=2070
-export MOCK_JUDGE_PORT=$PORT_JUDGE
-MOCK_JUDGE_PORT=$PORT_JUDGE python3 ops/stand/mock_decisions.py >"$RUN_DIR/mock-judge.log" 2>&1 &
-MOCK_JUDGE_PID=$!
-sleep 1
-CONFIG_JUDGE="$RUN_DIR/config.judge.toml"
-cat > "$CONFIG_JUDGE" <<EOF
-mode = "live"
-poll_sec = 10
-port = $PORT_SRV
-
-[hub]
-repo = "yurvon-screamo/uwuwu-hub"
-driver = "memory"
-
-[executor]
-name = "local-mock"
-url = "http://127.0.0.1:$PORT_MOCK"
-
-[policy]
-cup = 1
-peak = { enabled = false, start_min = 0, end_min = 0 }
-
-[[project]]
-name = "uwuwu"
-board = "Задачи uwuwu"
-repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
-
-[judge]
-enabled = true
-every_ms = 15000
-escalate_after = 3
-rpm_limit = 30
-EOF
-rm -f "$STATE"
-LOG_SRV_JUDGE="$RUN_DIR/server-judge.log"
-task_status_n() { # статус строки по номеру через task_get
-  mcp task_get "{\"number\":$1}" | python3 -c "
-import json,sys
-t = json.load(sys.stdin)['result']['content'][0]['text']
-print(t.split(chr(10))[0].split('— ')[-1])" 2>/dev/null
-}
-# мок-исполнитель: idle-реплаи, активность насильно 90 мин старая — тишина
-# глубока с первого тика, судья срабатывает без ожидания часов
-MOCK_MODE=idle MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=100 MOCK_ACTIVITY_AGE_MS=5400000 \
-  "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
-MOCK_PID=$!
-sleep 1
-UWUWU_SERVER_CONFIG=$CONFIG_JUDGE UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
-  UWUWU_MOCK_SEED="$JUDGE_SEED:Design" \
-  GEMINI_API_KEY=stand-test-key UWUWU_JUDGE_URL="http://127.0.0.1:$PORT_JUDGE/decisions" \
-  RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_JUDGE" 2>&1 &
-SRV_PID=$!
-SEEN=0
-while [ $SEEN -lt 15 ]; do
-  SEEN=$((SEEN + 1))
-  sleep 4
-  grep -q '"event":"judge.wake"' "$LOG_SRV_JUDGE" && break
-done
-grep -q '"event":"judge.wake"' "$LOG_SRV_JUDGE" \
-  || fail "нет judge.wake за 60с (судья не сработала на сталл-точке)"
-CALLS=$(curl -s "http://127.0.0.1:$PORT_JUDGE/calls" | python3 -c "import json,sys; print(json.load(sys.stdin)['calls'])")
-[ "$CALLS" -ge 1 ] || fail "мок-decisions не принял вызов: $CALLS"
-S=$(task_status_n $JUDGE_SEED)
-case "$S" in
-  *Design*) say "15a ок: вердикт «текущий статус» — wake без переноса ($S), вызовов: $CALLS" ;;
-  *) fail "вердикт Design должен оставить строку в Design: $S" ;;
-esac
-# 15b: вердикт Needs attention → паркинг с дайджестом
-curl -s -X PUT "http://127.0.0.1:$PORT_JUDGE/set" \
-  -H 'Content-Type: application/json' -d '{"status":"NeedsAttention"}' >/dev/null
-SEEN=0
-while [ $SEEN -lt 15 ]; do
-  SEEN=$((SEEN + 1))
-  sleep 4
-  grep -q '"event":"judge.moved"' "$LOG_SRV_JUDGE" && break
-done
-grep -q '"event":"judge.moved"' "$LOG_SRV_JUDGE" \
-  || fail "нет judge.moved (паркинг вердиктом не состоялся)"
-S=$(task_status_n $JUDGE_SEED)
-case "$S" in
-  *attention*|*Needs*) say "15b ок: вердикт Needs attention — строка запаркована ($S)" ;;
-  *) fail "строка не в Needs attention после вердикта: $S" ;;
-esac
-mcp task_get "{\"number\":$JUDGE_SEED}" | grep -q '⚖︎ Judge' \
-  || fail "нет дайджеста вердикта в ленте строки"
-# 15c: судья недоступна — fallback на старую механику (свежая строка)
-JUDGE_SEED2=2071
-kill "$SRV_PID" 2>/dev/null || true
-wait "$SRV_PID" 2>/dev/null || true
-kill "$MOCK_JUDGE_PID" 2>/dev/null || true
-wait "$MOCK_JUDGE_PID" 2>/dev/null || true
-MOCK_JUDGE_PID=""
-rm -f "$STATE"
-UWUWU_SERVER_CONFIG=$CONFIG_JUDGE UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
-  UWUWU_MOCK_SEED="$JUDGE_SEED2:Design" \
-  GEMINI_API_KEY=stand-test-key UWUWU_JUDGE_URL="http://127.0.0.1:$PORT_JUDGE_DOWN" \
-  RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_JUDGE" 2>&1 &
-SRV_PID=$!
-SEEN=0
-while [ $SEEN -lt 15 ]; do
-  SEEN=$((SEEN + 1))
-  sleep 4
-  grep -q '"event":"judge.err"' "$LOG_SRV_JUDGE" && break
-done
-grep -q '"event":"judge.err"' "$LOG_SRV_JUDGE" \
-  || fail "нет judge.err при мёртвой decision-API"
-SEEN=0
-while [ $SEEN -lt 15 ]; do
-  SEEN=$((SEEN + 1))
-  sleep 4
-  grep -q '"event":"stall.soft_pinged"' "$LOG_SRV_JUDGE" && break
-done
-grep -q '"event":"stall.soft_pinged"' "$LOG_SRV_JUDGE" \
-  || fail "нет мягкого пинга после fallback (старая механика не сработала)"
-say "15c ок: судья недоступна — fallback на мягкий пинг старой механики"
-kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
-wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
-SRV_PID=""; MOCK_PID=""
-if [ -n "$MOCK_JUDGE_PID" ]; then kill "$MOCK_JUDGE_PID" 2>/dev/null || true; fi
-sleep 1
-say "фаза 15 ок: judge wake без переноса + паркинг вердиктом + fallback при отказе API"
 
 say "фаза 16: мастер-сессии тестера/аналитика + компакт-проход (#1607)"
 # Свой стек: свежий мок (test:hold — тестер отрабатывает ход, но строку
@@ -1552,4 +1559,166 @@ SRV_PID=""; MOCK_PID=""
 sleep 1
 say "фаза 17 ок: NA → Design с owner_answer без ручного флипа; без ответа и с пробелами — отказ"
 
-say "ИТОГ: E2E зелёный (observe-чистота + полный цикл с ре-энтри и семейство-непрерывностью сессий #1237 + мульти-экзекьютор + гард #1163 + self-эхо в прод-геометрии #1237 + слепой hold #1263 + преемпшен CUP #1259 + давка-волна #1412 + клин #1293 + дример #1306 + phantom-квитанции #1331 + lost-сессия #1288: десинк-парковка + lost-resurrection + env-gc #1431 + судья #1364 + мастер-сессии и компакт #1607 + ответ владельца из NA #1619); логи: $RUN_DIR"
+# фаза 18 (#1837): счётчик раундов различает вердикт. Канал — структурированный
+# ключ verdict на task_edit: Low-only approve на счётной паре сбрасывает серию
+# (парковки нет), request_changes — инкремент; статусная запись без вердикта
+# стирает отложенный вердикт (окно A→B→A закрыто на стороне записи).
+# Наблюдаемое — review_rounds/review_verdicts в state-файле после тика.
+state_int() { # $1 — state-файл, $2 — python-выражение над корнем json;
+  # сбой чтения (нет файла/python/битый json) не схлопывается в число —
+  # текст отказа называет реальную причину, а не винит счётчик
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    print(eval(sys.argv[2], {"d": d}))
+except Exception as e:
+    print(f"STATE_READ_FAILED: {type(e).__name__}: {e}")
+PY
+}
+wait_new_tick() { # $1 — лог сервера: ждём tick.completed новее счётчика
+  local before after
+  before=$(grep -c '"event":"tick.completed"' "$1" 2>/dev/null || true)
+  for _ in $(seq 1 12); do
+    sleep 5
+    after=$(grep -c '"event":"tick.completed"' "$1" 2>/dev/null || true)
+    [ "$after" -gt "$before" ] && return 0
+  done
+  return 1
+}
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+sleep 1
+rm -f "$STATE"
+LOG_SRV_1837="$RUN_DIR/server-1837.log"
+MOCK_MODE=plain MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
+  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 \
+  "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
+MOCK_PID=$!
+sleep 1
+UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+  UWUWU_SERVER_MODE=live \
+  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_MOCK_SEED="2064:Result review" \
+  RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_1837" 2>&1 &
+SRV_PID=$!
+sleep 5
+mcp task_get '{"number":2064}' | grep -q '"isError":false' \
+  || fail "сид 2064 не прочитан (фаза 18)"
+wait_new_tick "$LOG_SRV_1837" || fail "первый тик не пришёл (фаза 18)"
+NEG_PAIR=$(mcp task_edit '{"number":2064,"project":"uwuwu","verdict":"approve"}')
+printf '%s' "$NEG_PAIR" | grep -q '"isError":true' \
+  || fail "verdict без status принят (фаза 18)"
+NEG_SET=$(mcp task_edit '{"number":2064,"project":"uwuwu","status":"In Progress","verdict":"hold"}')
+printf '%s' "$NEG_SET" | grep -q '"isError":true' \
+  || fail "неизвестное значение verdict принято (фаза 18)"
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"In Progress","verdict":"approve"}' | grep -q '"isError":false' \
+  || fail "переход с verdict: approve отклонён (фаза 18)"
+wait_new_tick "$LOG_SRV_1837" || fail "тик после approve не пришёл (фаза 18)"
+[ "$(state_int "$STATE" "sum(d.get('review_rounds', {}).values())")" = "0" ] \
+  || fail "approve посчитан в счётчик — ложный кап воспроизвёлся (фаза 18)"
+[ "$(state_int "$STATE" "len(d.get('review_verdicts', {}))")" = "0" ] \
+  || fail "тик не потребил отложенный вердикт (фаза 18)"
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"Result review"}' | grep -q '"isError":false' \
+  || fail "возврат дева в Result review отклонён (фаза 18)"
+wait_new_tick "$LOG_SRV_1837" || fail "тик после возврата не пришёл (фаза 18)"
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"In Progress","verdict":"request_changes"}' | grep -q '"isError":false' \
+  || fail "request_changes-переход отклонён (фаза 18)"
+wait_new_tick "$LOG_SRV_1837" || fail "тик после request_changes не пришёл (фаза 18)"
+[ "$(state_int "$STATE" "sum(d.get('review_rounds', {}).values())")" = "1" ] \
+  || fail "request_changes не посчитан — калибровка капа сломана (фаза 18)"
+# окно A→B→A: stale approve стирается статусной записью без вердикта —
+# следующий ход без вердикта (владелец/фабрика) считается как раньше
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"Result review","verdict":"approve"}' | grep -q '"isError":false' \
+  || fail "approve-вердикт на возврате отклонён (фаза 18)"
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"In Progress"}' | grep -q '"isError":false' \
+  || fail "ход без вердикта отклонён (фаза 18)"
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"Result review"}' | grep -q '"isError":false' \
+  || fail "второй возврат дева отклонён (фаза 18)"
+wait_new_tick "$LOG_SRV_1837" || fail "тик после второго возврата не пришёл (фаза 18)"
+mcp task_edit '{"number":2064,"project":"uwuwu","status":"In Progress"}' | grep -q '"isError":false' \
+  || fail "ход владельца без вердикта отклонён (фаза 18)"
+wait_new_tick "$LOG_SRV_1837" || fail "тик после хода владельца не пришёл (фаза 18)"
+[ "$(state_int "$STATE" "sum(d.get('review_rounds', {}).values())")" = "2" ] \
+  || fail "stale approve маскировал счёт: ожидался раунд 2 (фаза 18)"
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+sleep 1
+say "фаза 18 ок: approve не двигает счётчик, request_changes — инкремент, stale-вердикт стирается записью без вердикта"
+
+# фаза 19 (#1884): кап ревью-раундов на живом тике и модель вне контура.
+# Шесть подряд request_changes считаются и назначают следующий раунд;
+# седьмой паркует строку в Needs attention с дайджестом, без восьмого
+# раунда и без вызова модели. Легаси-секция [judge] в конфиге и
+# GEMINI_API_KEY в окружении — регресс-проба: сервер стартует и работает
+# механически, модельный контур не оживает.
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+sleep 1
+rm -f "$STATE"
+LOG_SRV_1884="$RUN_DIR/server-1884.log"
+CONFIG_1884="$RUN_DIR/config-1884.toml"
+cp "$CONFIG" "$CONFIG_1884"
+cat >>"$CONFIG_1884" <<'TOML'
+
+# Легаси-секция после выпилки контура (#1884): неизвестный ключ игнорируется.
+[judge]
+enabled = true
+model = "gemini-2.5-flash"
+TOML
+MOCK_MODE=plain MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
+  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 \
+  "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
+MOCK_PID=$!
+sleep 1
+UWUWU_SERVER_CONFIG=$CONFIG_1884 UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+  UWUWU_SERVER_MODE=live UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_MOCK_SEED="2065:Result review" GEMINI_API_KEY=stand-unused-judge-key \
+  RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_1884" 2>&1 &
+SRV_PID=$!
+wait_srv || fail "сервер 19-й фазы не поднялся (health тишина)"
+grep -q '"event":"http.listening"' "$LOG_SRV_1884" \
+  || fail "сервер не стартовал с легаси-секцией [judge] (фаза 19)"
+mcp task_get '{"number":2065}' | grep -q '"isError":false' \
+  || fail "сид 2065 не прочитан (фаза 19)"
+wait_new_tick "$LOG_SRV_1884" || fail "первый тик не пришёл (фаза 19)"
+
+for round in $(seq 1 7); do
+  # База спавнов — перед седьмым rc: раньше в контуре легально спавнятся
+  # ревьюер и дев, сравнение с их числом дало бы ложный «восьмой раунд».
+  if [ "$round" -eq 7 ]; then
+    SPAWNS_BEFORE=$(grep -c '"event":"spawn.done","number":2065' "$LOG_SRV_1884" || true)
+  fi
+  mcp task_edit '{"number":2065,"project":"uwuwu","status":"In Progress","verdict":"request_changes"}' \
+    | grep -q '"isError":false' || fail "rc-переход $round отклонён (фаза 19)"
+  wait_new_tick "$LOG_SRV_1884" || fail "тик после rc $round не пришёл (фаза 19)"
+  if [ "$round" -lt 7 ]; then
+    [ "$(state_int "$STATE" "sum(d.get('review_rounds', {}).values())")" = "$round" ] \
+      || fail "счётчик после rc $round ≠ $round (фаза 19)"
+    mcp task_edit '{"number":2065,"project":"uwuwu","status":"Result review"}' \
+      | grep -q '"isError":false' || fail "возврат в ревью $round отклонён (фаза 19)"
+    wait_new_tick "$LOG_SRV_1884" || fail "тик после возврата $round не пришёл (фаза 19)"
+  fi
+done
+[ "$(task_status 2065 2>/dev/null || true)" = "Needs attention" ] \
+  || fail "7-й rc не запарковал строку (фаза 19)"
+grep -q '"event":"review.rounds_escalated","number":2065,"rounds":7,"cap":7' "$LOG_SRV_1884" \
+  || fail "нет события капа 7 (фаза 19)"
+mcp task_get '{"number":2065}' | grep -q 'Review-round cap' \
+  || fail "дайджест капа не posted (фаза 19)"
+[ "$(state_int "$STATE" "sum(d.get('review_rounds', {}).values())")" = "0" ] \
+  || fail "счётчик не сброшен после паркинга (фаза 19)"
+[ "$(grep -c '"event":"spawn.done","number":2065' "$LOG_SRV_1884" || true)" = "$SPAWNS_BEFORE" ] \
+  || fail "после капа назначен восьмой раунд (фаза 19)"
+if grep -Eqi 'judge|GEMINI' "$LOG_SRV_1884"; then
+  fail "модельный контур активировался с легаси-конфигом (фаза 19)"
+fi
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+say "фаза 19 ок: 6 раундов считаются, 7-й паркует с дайджестом без 8-го раунда; [judge]+GEMINI_API_KEY не оживают"
+
+say "ИТОГ: E2E зелёный (observe-чистота + полный цикл с ре-энтри и семейство-непрерывностью сессий #1237 + мульти-экзекьютор + гард #1163 + self-эхо в прод-геометрии #1237 + слепой hold #1263 + преемпшен CUP #1259 + давка-волна #1412 + клин #1293 + дример #1306 + phantom-квитанции #1331 + lost-сессия #1288: десинк-парковка + lost-resurrection + env-gc #1431 + мастер-сессии и компакт #1607 + ответ владельца из NA #1619 + вердикт-канал счётчика #1837 + кап 7 и модель вне контура #1884); логи: $RUN_DIR"

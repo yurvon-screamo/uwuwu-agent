@@ -102,6 +102,67 @@ fn default_quota_path() -> String {
     "/api/monitor/usage/quota/limit".into()
 }
 
+/// OAuth 2.1 для MCP-клиентов (#1814): issuer и resource — канон сети,
+/// секрет — env, не конфиг. Секция отсутствует — OAuth выключен.
+#[derive(Debug, Clone, Deserialize)]
+pub struct OauthCfg {
+    /// Канонический issuer AS (https; http — только loopback для стенда).
+    pub issuer: String,
+    /// Канонический URL MCP-ресурса (тот же origin, что issuer).
+    pub resource: String,
+    /// Имя env-переменной с паролем владельца для /oauth/login.
+    #[serde(default = "default_oauth_password_env")]
+    pub password_env: String,
+    /// Скоупы из фиксированного списка (дефолт — только mcp:tools).
+    #[serde(default = "default_oauth_scopes")]
+    pub scopes: Vec<String>,
+    /// Лимитер POST /register: попыток за окно (дефолт 10/15).
+    #[serde(default = "default_oauth_limit")]
+    pub register_limit: u32,
+    #[serde(default = "default_oauth_window_min")]
+    pub register_window_min: u64,
+    /// Лимитер POST /oauth/login: попыток за окно на IP (дефолт 10/15).
+    #[serde(default = "default_oauth_limit")]
+    pub login_limit: u32,
+    #[serde(default = "default_oauth_window_min")]
+    pub login_window_min: u64,
+    /// TTL регистраций без единой авторизации, сутки (дефолт 30).
+    #[serde(default = "default_oauth_client_ttl_days")]
+    pub client_ttl_days: u64,
+}
+
+/// Имя env с паролем владельца: значение ставит владелец, в доке —
+/// только имя (канон секретов, #1814).
+pub const DEFAULT_OAUTH_PASSWORD_ENV: &str = "UWUWU_OAUTH_LOGIN_PASSWORD";
+/// Фиксированный список скоупов OAuth (#1814): конфиг обязан быть
+/// подмножеством, лишнее — громкий старт, а не тихий отказ клиентам.
+pub const OAUTH_SCOPES: &[&str] = &["mcp:tools"];
+/// Канонический скоуп MCP-ресурса: гейт /mcp требует его наличия.
+pub const OAUTH_SCOPE_MCP: &str = "mcp:tools";
+/// Кап постоянных регистраций DCR (#1814): только новые записи;
+/// при достижении — пустой 500 с событием, сброс — по ранбуку.
+pub const OAUTH_CLIENT_CAP: usize = 100;
+
+fn default_oauth_password_env() -> String {
+    DEFAULT_OAUTH_PASSWORD_ENV.into()
+}
+
+fn default_oauth_scopes() -> Vec<String> {
+    vec![OAUTH_SCOPE_MCP.into()]
+}
+
+fn default_oauth_limit() -> u32 {
+    10
+}
+
+fn default_oauth_window_min() -> u64 {
+    15
+}
+
+fn default_oauth_client_ttl_days() -> u64 {
+    30
+}
+
 /// Автокомпакт вечных сессий ботов (#1221, ADR-082): нативный compact
 /// по idle-политике в тике супервизора. Секция отсутствует — механика
 /// off (safe default, откат = снять секцию); провенанс дефолтов:
@@ -158,10 +219,10 @@ pub struct Config {
     #[serde(default)]
     pub sweep_days: u32,
     /// env-gc (#1431): снос env терминальных строк, чей issue закрыт
-    /// строго старше этого числа суток (боевой 2 = «строго больше 48 ч»).
+    /// строго старше этого числа часов (боевой 1 = «строго больше 1 ч»).
     /// 0 = выключен (дефолт кода — kill-switch).
     #[serde(default)]
-    pub env_gc_days: u32,
+    pub env_gc_hours: u32,
     /// observe-гейт env-gc (#1431, срез 4 плана): кандидаты в лог,
     /// команд нет — флип в false после пробы. Дефолт true (safe default:
     /// деструктивная механика стартует только наблюдением).
@@ -183,78 +244,176 @@ pub struct Config {
     /// Автокомпакт вечных сессий ботов (#1221); нет секции — off.
     #[serde(default)]
     pub compact: Option<CompactCfg>,
-    /// Судья конвейера (#1364); нет секции — off (opt-in владельца).
-    #[serde(default)]
-    pub judge: Option<JudgeToml>,
     /// Проба квоты подписки провайдера (#1477); нет секции — off.
     #[serde(default)]
     pub quota: Option<QuotaCfg>,
-}
-
-/// Секция `[judge]` (#1364): порты вызовов и тримы контекста. Ключ —
-/// env `GEMINI_API_KEY` (секреты не в конфиге).
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct JudgeToml {
-    /// Opt-in: без явного true контур судьи не работает.
+    /// OAuth 2.1 для MCP-клиентов (#1814); нет секции — off, поведение
+    /// сети как раньше. Секция есть, а env с паролем пуст — громкий
+    /// отказ старта (канон секретов, как [notify]/[quota]).
     #[serde(default)]
-    pub enabled: bool,
-    /// Модель decision API (дефолт кода — gemini-decision-1).
+    pub oauth: Option<OauthCfg>,
+    /// Операционные значения рантайма (аудит uwuwu#1726). Секции обязательны
+    /// в загружаемом файле: `Config::load` отказывает старт с именем секции.
+    /// `Option` здесь — шов для тестовых inline-конфигов, не второй механизм.
     #[serde(default)]
-    pub model: Option<String>,
-    /// Интервал повторных вызовов на одной тишине (ms).
-    #[serde(default = "default_judge_every_ms")]
-    pub every_ms: u64,
-    /// Гвард сверху судьи: вызовов без смены статуса до принудительного
-    /// паркинга (слово владельца «порог 3»).
-    #[serde(default = "default_judge_escalate_after")]
-    pub escalate_after: u32,
-    #[serde(default = "default_judge_comments_tail")]
-    pub comments_tail: usize,
-    #[serde(default = "default_judge_comment_chars")]
-    pub comment_max_chars: usize,
-    #[serde(default = "default_judge_body_chars")]
-    pub body_max_chars: usize,
-    #[serde(default = "default_judge_msg_chars")]
-    pub msg_max_chars: usize,
-    /// Полоса вызовов (в минуту) — квоты тира волны (#1362/#1363).
-    #[serde(default = "default_judge_rpm")]
-    pub rpm_limit: usize,
+    pub search: Option<SearchCfg>,
+    #[serde(default)]
+    pub pipeline: Option<PipelineCfg>,
+    #[serde(default)]
+    pub api: Option<ApiCfg>,
+    #[serde(default)]
+    pub github: Option<GithubCfg>,
+    #[serde(default)]
+    pub blob: Option<BlobCfg>,
+    #[serde(default)]
+    pub bots: Option<BotsCfg>,
 }
 
-fn default_judge_every_ms() -> u64 {
-    2 * 60 * 60_000
-}
-fn default_judge_escalate_after() -> u32 {
-    3
-}
-fn default_judge_comments_tail() -> usize {
-    4
-}
-fn default_judge_comment_chars() -> usize {
-    1500
-}
-fn default_judge_body_chars() -> usize {
-    6000
-}
-fn default_judge_msg_chars() -> usize {
-    800
-}
-fn default_judge_rpm() -> usize {
-    5
+/// Поиск и эмбеддинги: единственный носитель значений — `[search]` TOML.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct SearchCfg {
+    pub semantic_sync_budget: usize,
+    pub embed_model: String,
+    pub embed_dims: usize,
+    pub embed_batch: usize,
+    pub connect_secs: u64,
+    pub query_total_secs: u64,
+    pub batch_total_secs: u64,
+    pub chunk_chars: usize,
+    pub digest_chars: usize,
+    pub recent_issues_cap: usize,
+    pub query_overfetch_factor: usize,
+    pub retention_secs: u64,
+    pub sync_backoff_ms: u64,
 }
 
-impl From<JudgeToml> for uwuwu_usecase::JudgeCfg {
-    fn from(j: JudgeToml) -> Self {
-        uwuwu_usecase::JudgeCfg {
-            enabled: j.enabled,
-            every_ms: j.every_ms,
-            escalate_after: j.escalate_after,
-            comments_tail: j.comments_tail,
-            comment_max_chars: j.comment_max_chars,
-            body_max_chars: j.body_max_chars,
-            msg_max_chars: j.msg_max_chars,
-        }
-    }
+/// Значения конвейера: капы, пороги, таймауты, окна.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct PipelineCfg {
+    pub peak_provider: String,
+    pub sweep_batch_cap: usize,
+    pub budget_floor: u64,
+    pub env_gc_batch_cap: usize,
+    pub env_gc_verdict_deadline_ms: u64,
+    pub env_gc_bootstrap_delete_attempts: u32,
+    pub clean_batch_cap: usize,
+    pub slot_session_live_ms: u64,
+    pub review_round_cap: u32,
+    pub clean_journal_cap: usize,
+    pub spawn_cooldown_ms: u64,
+    pub stall_silence_ms: u64,
+    pub stall_ping_every_ms: u64,
+    pub stall_max_pings: u32,
+    pub stall_soft_silence_ms: u64,
+    pub stall_soft_every_ms: u64,
+    pub probe_degrade_min_rows: usize,
+    pub session_lost_escalate_after: u32,
+    pub limit_signal_threshold: usize,
+    pub limit_signal_cooldown_ms: u64,
+    pub analyst_wave_cooldown_ms: u64,
+    pub analyst_cycle_limit: u32,
+    pub analyst_review_cooldown_ms: u64,
+    pub dreamer_idle_ms: u64,
+    pub dreamer_day_cap: u32,
+    pub cron_dir: String,
+    pub cron_run_silence_ms: u64,
+    pub cron_late_fire_window_ms: u64,
+    pub incident_threshold: usize,
+    pub incident_window_ms: u64,
+    pub incident_cooldown_ms: u64,
+    pub executor_unavailable_threshold: usize,
+    pub executor_unavailable_window_ms: u64,
+    pub executor_unavailable_cooldown_ms: u64,
+    pub task_env_command_budget_ms: u64,
+    pub verify_attempts: usize,
+    pub verify_pause_ms: u64,
+    pub state_cap: usize,
+    pub spawns_max_per_hour: usize,
+    pub spawn_budget_window_ms: u64,
+    pub memory_snapshot_period_ms: u64,
+    pub sidecar_timeout_ms: u64,
+    pub semantic_sync_timeout_ms: u64,
+    pub task_env_gc_script: String,
+    /// Вопросы агентов роли задачи (#2007): выключатель прохода доставки.
+    /// Тулы при выключенном механизме честно отказывают (`task_answer`
+    /// работает — заданный вопрос надо закрывать).
+    pub questions_enabled: bool,
+    /// Кап вопросов на пару (строка × роль) за раунд стадии.
+    pub questions_round_cap: u32,
+    /// TTL вопроса: исход «ответа нет» и снятие подавления пинга.
+    pub questions_ttl_ms: u64,
+}
+
+/// MCP-слой и карточки задач.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct ApiCfg {
+    pub default_project: String,
+    pub card_comments: usize,
+    pub section_guard_floor: usize,
+    pub title_max_chars: usize,
+    pub goal_gist_glyphs: usize,
+    pub person_slug: String,
+    pub post_retention_days: u64,
+}
+
+/// REST-клиенты GitHub/Gitea.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct GithubCfg {
+    pub http_timeout_secs: u64,
+    pub page_size: usize,
+    pub max_pages: usize,
+    pub verify_gql_attempts: usize,
+    pub verify_gql_pause_ms: u64,
+    pub transport_retry_pause_ms: u64,
+    pub transport_retry_attempts: u32,
+    pub item_pages: usize,
+    pub items_ttl_secs: u64,
+    pub meta_ttl_secs: u64,
+    pub status_ttl_secs: u64,
+    pub snap_cache_ttl_secs: u64,
+    pub status_cache_ttl_secs: u64,
+    pub gql_backoff_secs: u64,
+    pub wiki_cache_ttl_secs: u64,
+    pub gql_budget_low: u64,
+    pub rest_per_page: usize,
+}
+
+/// Blob-канал (Tigris/S3).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct BlobCfg {
+    pub max_bytes: usize,
+    pub presign_ttl_secs: u64,
+    pub presign_put_ttl_secs: u64,
+    pub put_sign_ttl_secs: u64,
+}
+
+/// Боты и опенкод-клиент.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct BotsCfg {
+    pub tg_poll_sec: u64,
+    pub retry_pause_ms: u64,
+    pub tg_http_timeout_secs: u64,
+    pub guard_backoff_base_ms: u64,
+    pub guard_backoff_cap_ms: u64,
+    pub guard_healthy_ms: u64,
+    pub reply_cap_ms: u64,
+    pub reply_poll_ms: u64,
+    pub asset_name_max_bytes: usize,
+    pub chunk_reply_chars: usize,
+    pub bot_debounce_ms: u64,
+    pub user_msg_poll_ms: u64,
+    pub stale_update_ms: u64,
+    pub session_page_limit: usize,
+    pub session_max_pages: usize,
+    pub gate_http_timeout_secs: u64,
+    pub poll_limit: usize,
+    pub list_limit: usize,
 }
 
 fn default_poll() -> u64 {
@@ -280,6 +439,9 @@ pub struct Secrets {
     /// Gitea-токены PR-гейта: host → token (#1269).
     pub gitea_tokens: HashMap<String, String>,
     pub bearer: String,
+    /// Пароль владельца для /oauth/login (#1814): Some — секция [oauth]
+    /// есть и env задан; None — OAuth выключен, страница логина 404.
+    pub oauth_login_password: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -331,7 +493,178 @@ impl Config {
             source,
         })?;
         cfg.validate()?;
+        cfg.validate_runtime()?;
+        // Общий конфиг процесса устанавливается только после успешной
+        // проверки: отклонённый файл не должен менять поведение соседних
+        // тестов/вызовов (uwuwu#1726).
+        uwuwu_usecase::runtime_cfg::init_from_str(&raw).map_err(ConfigError::Validation)?;
         Ok(cfg)
+    }
+
+    /// Обязательность секций рантайма (uwuwu#1726): отсутствие = отказ старта
+    /// с именем секции, а не тихий дефолт из кода. Вызывается только на пути
+    /// файловой загрузки; inline-конфиги тестов собираются через билдер.
+    fn validate_runtime(&self) -> Result<(), ConfigError> {
+        for (name, present) in [
+            ("search", self.search.is_some()),
+            ("pipeline", self.pipeline.is_some()),
+            ("api", self.api.is_some()),
+            ("github", self.github.is_some()),
+            ("blob", self.blob.is_some()),
+            ("bots", self.bots.is_some()),
+        ] {
+            if !present {
+                return Err(ConfigError::Validation(format!(
+                    "отсутствует обязательная секция [{name}]"
+                )));
+            }
+        }
+        let p = self.pipeline.as_ref().expect("validated");
+        // Карты моделей: единственный носитель — [executor]; отсутствие или
+        // неполная карта — отказ старта с именем ключа (uwuwu#1726).
+        let Some(aliases) = self.executor.model_aliases.as_ref() else {
+            return Err(ConfigError::Validation(
+                "отсутствует обязательная секция [executor.model_aliases]".into(),
+            ));
+        };
+        for key in ["flash", "common", "smart"] {
+            if !aliases.contains_key(key) {
+                return Err(ConfigError::Validation(format!(
+                    "[executor.model_aliases].{key}: нет алиаса"
+                )));
+            }
+        }
+        let Some(models) = self.executor.models.as_ref() else {
+            return Err(ConfigError::Validation(
+                "отсутствует обязательная секция [executor.models]".into(),
+            ));
+        };
+        // uwuwu#1726: имена агентов выводим из доменного Agent через
+        // канонический agent_name — строковый дрейф теперь ловится компилятором.
+        for agent in [
+            uwuwu_domain::Agent::Developer,
+            uwuwu_domain::Agent::PlanReviewer,
+            uwuwu_domain::Agent::CodeQualityReviewer,
+            uwuwu_domain::Agent::Tester,
+            uwuwu_domain::Agent::TestReviewer,
+            uwuwu_domain::Agent::Analyst,
+            uwuwu_domain::Agent::AnalystReviewer,
+            uwuwu_domain::Agent::Dreamer,
+        ] {
+            let name = uwuwu_usecase::agent_name(agent);
+            if !models.contains_key(name) {
+                return Err(ConfigError::Validation(format!(
+                    "[executor.models].{name}: нет назначения"
+                )));
+            }
+        }
+        // "default" — базовый слот, не вариант Agent.
+        if !models.contains_key("default") {
+            return Err(ConfigError::Validation(
+                "[executor.models].default: нет назначения".into(),
+            ));
+        }
+        let b = self.blob.as_ref().expect("validated");
+        if b.presign_ttl_secs > 7 * 24 * 60 * 60 {
+            return Err(ConfigError::Validation(
+                "[blob] presign_ttl_secs > 7 суток: подпись SigV4 не живёт дольше".into(),
+            ));
+        }
+        let s = self.search.as_ref().expect("validated");
+        let a = self.api.as_ref().expect("validated");
+        if a.person_slug.trim().is_empty() {
+            return Err(ConfigError::Validation(
+                "[api] person_slug не может быть пустым".into(),
+            ));
+        }
+        for (name, ok) in [
+            ("semantic_sync_budget", s.semantic_sync_budget > 0),
+            ("embed_dims", s.embed_dims > 0),
+            ("embed_batch", s.embed_batch > 0),
+            ("connect_secs", s.connect_secs > 0),
+            ("query_total_secs", s.query_total_secs > 0),
+            ("batch_total_secs", s.batch_total_secs > 0),
+        ] {
+            if !ok {
+                return Err(ConfigError::Validation(format!(
+                    "[search] {name} должен быть > 0"
+                )));
+            }
+        }
+        let g = self.github.as_ref().expect("validated");
+        // Аргумент `first` GraphQL GitHub обязан лежать в 1..100 — страницу
+        // больше 100 шлюз не вернёт (документация «Using pagination in the
+        // GraphQL API»). Верхняя граница держит запас к лимиту шлюза.
+        if g.page_size > 100 {
+            return Err(ConfigError::Validation(
+                "[github] page_size > 100: GraphQL GitHub принимает first в 1..100".into(),
+            ));
+        }
+        for (name, ok) in [
+            ("http_timeout_secs", g.http_timeout_secs > 0),
+            ("wiki_cache_ttl_secs", g.wiki_cache_ttl_secs > 0),
+            ("gql_budget_low", g.gql_budget_low > 0),
+            ("page_size", g.page_size > 0),
+            ("max_pages", g.max_pages > 0),
+        ] {
+            if !ok {
+                return Err(ConfigError::Validation(format!(
+                    "[github] {name} должен быть > 0"
+                )));
+            }
+        }
+        let bots = self.bots.as_ref().expect("validated");
+        for (name, ok) in [
+            ("tg_poll_sec", bots.tg_poll_sec > 0),
+            ("retry_pause_ms", bots.retry_pause_ms > 0),
+            ("tg_http_timeout_secs", bots.tg_http_timeout_secs > 0),
+            ("gate_http_timeout_secs", bots.gate_http_timeout_secs > 0),
+            ("guard_backoff_base_ms", bots.guard_backoff_base_ms > 0),
+            ("guard_backoff_cap_ms", bots.guard_backoff_cap_ms > 0),
+            ("guard_healthy_ms", bots.guard_healthy_ms > 0),
+            ("reply_cap_ms", bots.reply_cap_ms > 0),
+            ("reply_poll_ms", bots.reply_poll_ms > 0),
+            ("bot_debounce_ms", bots.bot_debounce_ms > 0),
+            ("session_page_limit", bots.session_page_limit > 0),
+            ("session_max_pages", bots.session_max_pages > 0),
+        ] {
+            if !ok {
+                return Err(ConfigError::Validation(format!(
+                    "[bots] {name} должен быть > 0"
+                )));
+            }
+        }
+        for (section, name, ok) in [
+            ("pipeline", "sidecar_timeout_ms", p.sidecar_timeout_ms > 0),
+            (
+                "pipeline",
+                "env_gc_verdict_deadline_ms",
+                p.env_gc_verdict_deadline_ms > 0,
+            ),
+            ("pipeline", "budget_floor", p.budget_floor > 0),
+            ("search", "sync_backoff_ms", s.sync_backoff_ms > 0),
+            ("pipeline", "sweep_batch_cap", p.sweep_batch_cap > 0),
+            ("pipeline", "env_gc_batch_cap", p.env_gc_batch_cap > 0),
+            ("pipeline", "clean_batch_cap", p.clean_batch_cap > 0),
+            ("pipeline", "verify_attempts", p.verify_attempts > 0),
+            ("pipeline", "verify_pause_ms", p.verify_pause_ms > 0),
+            ("api", "card_comments", a.card_comments > 0),
+            ("api", "section_guard_floor", a.section_guard_floor > 0),
+            ("blob", "max_bytes", b.max_bytes > 0),
+            ("blob", "put_sign_ttl_secs", b.put_sign_ttl_secs > 0),
+        ] {
+            if !ok {
+                return Err(ConfigError::Validation(format!(
+                    "[{section}] {name} должен быть > 0"
+                )));
+            }
+        }
+        if g.status_ttl_secs < g.items_ttl_secs {
+            return Err(ConfigError::Validation(
+                "[github] status_ttl_secs < items_ttl_secs: инвариант #1346".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
@@ -351,13 +684,17 @@ impl Config {
                 return Err(ConfigError::Validation("[quota] base_url пуст".into()));
             }
         }
+        self.validate_oauth()?;
         // env-gc (#1431): снос обязан успевать до архивации строки в
         // холодный ящик — иначе env уходит в сироты вне досягаемости
         // доски. sweep_days = 0 (клин выключен) — инвариант не применим.
-        if self.env_gc_days > 0 && self.sweep_days > 0 && self.env_gc_days >= self.sweep_days {
+        if self.env_gc_hours > 0
+            && self.sweep_days > 0
+            && u64::from(self.env_gc_hours) >= u64::from(self.sweep_days) * 24
+        {
             return Err(ConfigError::Validation(format!(
-                "env_gc_days ({}) обязан быть меньше sweep_days ({}): снос env должен успеть до архивации строки",
-                self.env_gc_days, self.sweep_days
+                "env_gc_hours ({}) обязан быть меньше sweep_days ({}) × 24: снос env должен успеть до архивации строки",
+                self.env_gc_hours, self.sweep_days
             )));
         }
         if !self.executor.url.starts_with("http") {
@@ -390,6 +727,77 @@ impl Config {
                         p.name, target
                     )));
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// [oauth] (#1814): issuer — https (http только loopback для
+    /// стенда), resource — абсолютный URL того же origin без фрагмента,
+    /// скоупы — подмножество фиксированного списка, лимиты/TTL > 0.
+    fn validate_oauth(&self) -> Result<(), ConfigError> {
+        let Some(o) = &self.oauth else {
+            return Ok(());
+        };
+        Self::validate_oauth_cfg(o)
+    }
+
+    /// Шов ради юнит-тестов (#1814): ассоциированная функция без self.
+    pub(crate) fn validate_oauth_cfg(o: &OauthCfg) -> Result<(), ConfigError> {
+        let issuer_https = o.issuer.strip_prefix("https://");
+        let issuer_loopback = uri_host(&o.issuer)
+            .filter(|_| o.issuer.starts_with("http://"))
+            .filter(|host| is_loopback_host(host));
+        if issuer_https.is_none() && issuer_loopback.is_none() {
+            return Err(ConfigError::Validation(
+                "[oauth] issuer обязан быть https (http — только loopback для стенда)".into(),
+            ));
+        }
+        let origin_of = |url: &str| {
+            let rest = url
+                .strip_prefix("https://")
+                .or_else(|| url.strip_prefix("http://"))?;
+            let host_port = rest.split('/').next()?;
+            if host_port.is_empty() || url.contains('#') {
+                return None;
+            }
+            let scheme = if url.starts_with("https://") {
+                "https"
+            } else {
+                "http"
+            };
+            Some(format!("{scheme}://{host_port}"))
+        };
+        let (Some(issuer_origin), Some(resource_origin)) =
+            (origin_of(&o.issuer), origin_of(&o.resource))
+        else {
+            return Err(ConfigError::Validation(
+                "[oauth] issuer/resource обязаны быть абсолютными URL без фрагмента".into(),
+            ));
+        };
+        if issuer_origin != resource_origin {
+            return Err(ConfigError::Validation(
+                "[oauth] resource обязан быть того же origin, что issuer".into(),
+            ));
+        }
+        if o.scopes.is_empty() || o.scopes.iter().any(|s| !OAUTH_SCOPES.contains(&s.as_str())) {
+            return Err(ConfigError::Validation(format!(
+                "[oauth] scopes — подмножество фиксированного списка {OAUTH_SCOPES:?}"
+            )));
+        }
+        // Ненулевые лимиты и окна: ноль — «выключенный» лимитер, а не
+        // строгий; тихая смена семантики хуже громкого старта.
+        for (name, v) in [
+            ("register_limit", u64::from(o.register_limit)),
+            ("register_window_min", o.register_window_min),
+            ("login_limit", u64::from(o.login_limit)),
+            ("login_window_min", o.login_window_min),
+            ("client_ttl_days", o.client_ttl_days),
+        ] {
+            if v == 0 {
+                return Err(ConfigError::Validation(format!(
+                    "[oauth] {name} обязан быть > 0"
+                )));
             }
         }
         Ok(())
@@ -444,12 +852,24 @@ impl Config {
                 "{ENV_OPENCODE_PASSWORD} обязателен в live-режиме (спавны)"
             )));
         }
+        // [oauth] (#1814): секция без пароля — громкий старт, как
+        // [notify]/[quota]; секция отсутствует — None, OAuth выключен.
+        let oauth_login_password = match &self.oauth {
+            None => None,
+            Some(o) => Some(non_empty_env(&o.password_env).ok_or_else(|| {
+                ConfigError::Validation(format!(
+                    "{} обязателен (секция [oauth] включена, вход владельца)",
+                    o.password_env
+                ))
+            })?),
+        };
         Ok(Secrets {
             gh_token,
             opencode_password,
             opencode_gate_cookie,
             gitea_tokens,
             bearer,
+            oauth_login_password,
         })
     }
 
@@ -536,6 +956,41 @@ pub(crate) fn non_empty_env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
 }
 
+/// Хост URL для allowlist-проверок (#1814): схема и путь отрезаются,
+/// userinfo — часть после последнего `@`, порт отрезается (IPv6 —
+/// в скобках), регистр гасится. `None` — не абсолютный URI.
+pub(crate) fn uri_host(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map(|(_, r)| r)?;
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || url.contains('#') {
+        return None;
+    }
+    let host_port = authority.rsplit('@').next().unwrap_or("");
+    if host_port.is_empty() {
+        return None;
+    }
+    let host = if let Some(v6) = host_port.strip_prefix('[') {
+        // Скобки обязаны закрывать весь литерал: `[::1]:port` — да,
+        // `[::1].evil` — нет (такого хоста не существует).
+        let (inside, rest) = v6.split_once(']')?;
+        if !rest.is_empty() && !rest.starts_with(':') {
+            return None;
+        }
+        inside
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some(host.to_lowercase())
+}
+
+/// Loopback-хосты для стенда (#1814): точное множество, не префикс.
+pub(crate) fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost" | "::1")
+}
+
 /// GITEA_TOKENS → мапа host → token: пары через запятую, разделитель `=`
 /// (#1269). Битая пара (без `=`, пустой host/token) — громкая ошибка
 /// старта: тихий пропуск пары прятал бы неработающий инстанс.
@@ -578,10 +1033,14 @@ mod tests {
     #[test]
     fn parses_gitea_tokens_env() {
         // #1269: мапа host=token через запятую; пробелы и пустые пары терпимы
-        let tokens = parse_gitea_tokens(" git.l4a.ru = tok1 , git.true-wash.com=tok2 ,, ").unwrap();
-        assert_eq!(tokens.get("git.l4a.ru").map(String::as_str), Some("tok1"));
+        let tokens =
+            parse_gitea_tokens(" git.example.invalid = tok1 , git.saas.example=tok2 ,, ").unwrap();
         assert_eq!(
-            tokens.get("git.true-wash.com").map(String::as_str),
+            tokens.get("git.example.invalid").map(String::as_str),
+            Some("tok1")
+        );
+        assert_eq!(
+            tokens.get("git.saas.example").map(String::as_str),
             Some("tok2")
         );
         assert_eq!(parse_gitea_tokens("").unwrap().len(), 0);
@@ -598,25 +1057,21 @@ mod tests {
             "пустой host — громкая ошибка старта"
         );
         assert!(
-            parse_gitea_tokens("git.l4a.ru=tok1,git.l4a.ru=tok2").is_err(),
+            parse_gitea_tokens("git.example.invalid=tok1,git.example.invalid=tok2").is_err(),
             "дубликат хоста — громкая ошибка старта, не молчаливый last-wins"
         );
     }
 
+    /// uwuwu#1726: тест-пин Values example-конфига снят. Проверяем
+    /// поведение: шаблон грузится и даёт валидный план, без чисел.
     #[test]
-    fn parses_example_into_tick_plan() {
+    fn example_config_builds_tick_plan() {
         let cfg = toml::from_str::<Config>(example()).expect("example валиден");
-        assert_eq!(cfg.mode, ModeCfg::Observe);
-        // uwuwu + origa + true-washing + foilcap (подключены 16.11)
-        assert_eq!(cfg.project.len(), 4);
-        assert!(cfg.policy.peak.enabled);
         let plan = cfg.to_tick_plan().expect("проекты валидны");
-        assert_eq!(plan.boards[0].board, "Задачи uwuwu");
-        assert_eq!(plan.boards[1].board, "Задачи origa");
-        assert_eq!(plan.boards[2].board, "Задачи true-washing");
-        assert_eq!(plan.boards[3].board, "Задачи foilcap");
-        assert_eq!(plan.policy.cup, 10);
-        assert_eq!(plan.mode, Mode::Observe);
+        assert!(
+            !plan.boards.is_empty(),
+            "проекты из конфига доезжают в план"
+        );
     }
 
     #[test]
@@ -626,7 +1081,7 @@ mod tests {
             [hub]
             repo = "a/b"
             [executor]
-            name = "kisa"
+            name = "node-a"
             url = "http://127.0.0.1:1"
             [policy]
             cup = 7
@@ -644,7 +1099,7 @@ mod tests {
             [hub]
             repo = "a/b"
             [executor]
-            name = "kisa"
+            name = "node-a"
             url = "http://127.0.0.1:1"
             [policy]
             cup = 7
@@ -667,7 +1122,7 @@ mod tests {
             [hub]
             repo = "a/b"
             [executor]
-            name = "kisa"
+            name = "node-a"
             url = "http://127.0.0.1:1"
             [policy]
             cup = 7
@@ -685,17 +1140,17 @@ mod tests {
     #[test]
     fn parses_named_executors_and_project_reference() {
         let raw = format!(
-            "{}\n[[executors]]\nname = \"redmi\"\nurl = \"http://127.0.0.1:2\"\n\
-             [[project]]\nname = \"1xgames\"\nboard = \"B2\"\nrepo = \"o/r\"\n\
-             checkout = \"D:/1x\"\nenv_root = \"D:/e\"\nexecutor = \"redmi\"\n",
+            "{}\n[[executors]]\nname = \"node-b\"\nurl = \"http://127.0.0.1:2\"\n\
+             [[project]]\nname = \"game-project\"\nboard = \"B2\"\nrepo = \"o/r\"\n\
+             checkout = \"D:/game-project\"\nenv_root = \"D:/e\"\nexecutor = \"node-b\"\n",
             base_two_projects()
         );
         let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
         assert_eq!(cfg.executors.len(), 1);
-        assert_eq!(cfg.executors[0].name, "redmi");
+        assert_eq!(cfg.executors[0].name, "node-b");
         assert_eq!(
             cfg.project[1].executor.as_deref(),
-            Some("redmi"),
+            Some("node-b"),
             "ссылка проекта на именованный исполнитель"
         );
         cfg.validate().expect("конфиг валиден");
@@ -715,8 +1170,8 @@ mod tests {
     #[test]
     fn rejects_duplicate_executor_names() {
         let raw = format!(
-            "{}\n[[executors]]\nname = \"redmi\"\nurl = \"http://127.0.0.1:2\"\n\
-             [[executors]]\nname = \"redmi\"\nurl = \"http://127.0.0.1:3\"\n",
+            "{}\n[[executors]]\nname = \"node-b\"\nurl = \"http://127.0.0.1:2\"\n\
+             [[executors]]\nname = \"node-b\"\nurl = \"http://127.0.0.1:3\"\n",
             base_two_projects()
         );
         let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
@@ -749,7 +1204,7 @@ mod tests {
     #[test]
     fn rejects_executor_named_as_default() {
         let raw = format!(
-            "{}\n[[executors]]\nname = \"kisa\"\nurl = \"http://127.0.0.1:2\"\n",
+            "{}\n[[executors]]\nname = \"node-a\"\nurl = \"http://127.0.0.1:2\"\n",
             base_two_projects()
         );
         let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
@@ -763,7 +1218,7 @@ mod tests {
     #[test]
     fn rejects_non_http_named_executor_url() {
         let raw = format!(
-            "{}\n[[executors]]\nname = \"redmi\"\nurl = \"127.0.0.1:2\"\n",
+            "{}\n[[executors]]\nname = \"node-b\"\nurl = \"127.0.0.1:2\"\n",
             base_two_projects()
         );
         let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
@@ -779,7 +1234,7 @@ mode = "observe"
 [hub]
 repo = "a/b"
 [executor]
-name = "kisa"
+name = "node-a"
 url = "http://127.0.0.1:1"
 [policy]
 cup = 7
@@ -820,6 +1275,58 @@ env_root = "/tmp/env"
         assert!(err.to_string().contains("конфиг:"), "каноничный префикс");
     }
 
+    /// Шов [oauth] (#1814): секция есть, env пуст — громкая ошибка старта.
+    /// Образец — `notify_section_without_env_fails_startup` рядом.
+    #[test]
+    fn oauth_section_without_env_fails_startup() {
+        const KEY: &str = "UWUWU_TEST_OAUTH_ABSENT_1814";
+        // secrets() читает и базовые секреты: подкладываем их, чтобы шов
+        // [oauth] был первой ошибкой. Глобал процесса — через гварда:
+        // восстановление в Drop переживает и падение assert'ов.
+        struct EnvGuard {
+            key: &'static str,
+            old: Option<String>,
+        }
+        impl EnvGuard {
+            fn set(key: &'static str, value: &str) -> Self {
+                let old = std::env::var(key).ok();
+                std::env::set_var(key, value);
+                Self { key, old }
+            }
+            fn remove(key: &'static str) -> Self {
+                let old = std::env::var(key).ok();
+                std::env::remove_var(key);
+                Self { key, old }
+            }
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match self.old.take() {
+                    Some(v) => std::env::set_var(self.key, v),
+                    None => std::env::remove_var(self.key),
+                }
+            }
+        }
+        let _gh = EnvGuard::set(ENV_GH_TOKEN, "test");
+        let _bearer = EnvGuard::set(ENV_BEARER, "test");
+        let _absent = EnvGuard::remove(KEY);
+        let raw = format!(
+            "{}\n[oauth]\nissuer = \"https://auth.example\"\nresource = \"https://auth.example/mcp\"\npassword_env = \"{KEY}\"\n",
+            minimal()
+        );
+        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let res = cfg.secrets();
+        // Гварды сняты в конце скоупа; результат проверяем после восстановления.
+        drop(_gh);
+        drop(_bearer);
+        drop(_absent);
+        let err = res.expect_err("секция без env должна валить старт");
+        assert!(
+            err.to_string().contains(KEY),
+            "имя env в тексте ошибки: {err}"
+        );
+    }
+
     /// Секция + env — пара (токен, chat) для TelegramClient.
     #[test]
     fn notify_section_with_env_returns_token_and_chat() {
@@ -857,18 +1364,15 @@ env_root = "/tmp/env"
         assert_eq!(cfg.port(), 5555);
         std::env::remove_var("PORT"); // до фазы 3: гварду нужен чистый env
 
-        // фаза 3 (гвард примера): ключ port из канон-примера читается
-        let ex_cfg = toml::from_str::<Config>(example()).expect("example валиден");
-        let ex_table: toml::Table = toml::from_str(example()).expect("example — toml");
-        let ex_port = ex_table["port"].as_integer().expect("ключ port в примере");
-        assert_eq!(ex_cfg.port() as i64, ex_port, "example врёт про порт");
+        // uwuwu#1726: фаза «пример врёт про порт» снята — проверка Values
+        // шаблона заменена бесконтактной загрузкой в защите конфигов.
     }
 
     #[test]
     fn rejects_unknown_executor_reference() {
         let raw = format!(
-            "{}\n[[project]]\nname = \"1xgames\"\nboard = \"B2\"\nrepo = \"o/r\"\n\
-             checkout = \"D:/1x\"\nenv_root = \"D:/e\"\nexecutor = \"нет-такого\"\n",
+            "{}\n[[project]]\nname = \"game-project\"\nboard = \"B2\"\nrepo = \"o/r\"\n\
+             checkout = \"D:/game-project\"\nenv_root = \"D:/e\"\nexecutor = \"нет-такого\"\n",
             base_two_projects()
         );
         let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
@@ -883,28 +1387,46 @@ env_root = "/tmp/env"
         // Safe defaults (#1431): kill-switch 0 + observe — деструктивная
         // механика стартует только наблюдением и по явному конфигу
         let cfg = toml::from_str::<Config>(&minimal()).expect("toml парсится");
-        assert_eq!(cfg.env_gc_days, 0, "дефолт кода — выключен");
+        assert_eq!(cfg.env_gc_hours, 0, "дефолт кода — выключен");
         assert!(cfg.env_gc_observe, "дефолт кода — observe");
         cfg.validate().expect("дефолты валидны");
     }
 
     #[test]
-    fn rejects_env_gc_days_not_older_than_sweep_days() {
-        // Инвариант порядка «снос 48 ч ≪ архивация 7 суток» (#1431):
-        // env_gc_days ≥ sweep_days при живом клине — громкий старт.
+    fn rejects_env_gc_hours_not_older_than_sweep_days() {
+        // Инвариант порядка «снос через час ≪ архивация 7 суток» (#1431):
+        // env_gc_hours ≥ sweep_days × 24 при живом клине — громкий старт.
         // Голые ключи — строго до base (после [[project]] они легли бы
         // в таблицу проекта)
-        let raw = format!("sweep_days = 7\nenv_gc_days = 7\n{}\n", base_two_projects());
+        let raw = format!(
+            "sweep_days = 1\nenv_gc_hours = 24\n{}\n",
+            base_two_projects()
+        );
         let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
         let err = cfg.validate().expect_err("инвариант порядка обязан падать");
-        assert!(err.to_string().contains("env_gc_days"), "{err}");
+        assert!(err.to_string().contains("env_gc_hours"), "{err}");
     }
 
     #[test]
-    fn env_gc_days_valid_when_sweep_disabled() {
+    fn env_gc_hours_below_sweep_window_is_valid() {
+        // Часовой порог укладывается в суточное окно архивации:
+        // 23 ч < 1 сут × 24 — старт разрешён.
+        let raw = format!(
+            "sweep_days = 1\nenv_gc_hours = 23\n{}\n",
+            base_two_projects()
+        );
+        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        cfg.validate().expect("порог меньше окна архивации");
+    }
+
+    #[test]
+    fn env_gc_hours_valid_when_sweep_disabled() {
         // sweep_days = 0 (клин выключен): строки не уходят в архив,
         // сирот не бывает — инвариант порядка не применим
-        let raw = format!("sweep_days = 0\nenv_gc_days = 2\n{}\n", base_two_projects());
+        let raw = format!(
+            "sweep_days = 0\nenv_gc_hours = 1\n{}\n",
+            base_two_projects()
+        );
         let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
         cfg.validate()
             .expect("клин выключен — инвариант не применим");
@@ -912,44 +1434,58 @@ env_root = "/tmp/env"
 
     // ——— носители кода конвейера (#1333) ———
 
+    /// Пин активации (#1822, тест-ревью): гейт квоты живёт в коммитнутом
+    /// прод-конфиге. Задача родилась из потери активации — секции нет:
+    /// проба None, 429 доходит до сталл-детекта как обычная тишина, строки
+    /// паркуются; бут при этом молчит (`main.rs`: `None => None`, события
+    /// о выключенной пробе нет). Поэтому отсутствие секции краснеет здесь,
+    /// а не падением паркингов в проде (канон носителя #1333). Из значений
+    /// пинится только `base_url` — единственное поле без собственного
+    /// гарда: пустой бракует validate, опечатка `api_key_env` даёт громкий
+    /// отказ старта (`quota.rs`), path держит serde-дефолт
+    /// (`cfg_section_parses_with_default_path`). Снять секцию — осознанный
+    /// откат: этим же PR правятся данный пин и абзац «Проба квоты
+    /// подписки» Деплоймента.
+    #[test]
+    fn committed_config_carries_quota_gate_1822() {
+        let cfg = toml::from_str::<Config>(&committed_config()).expect("прод-конфиг валиден");
+        let q = cfg.quota.as_ref().unwrap_or_else(|| {
+            panic!(
+                "гейт квоты активирован в проде (#1822): секции [quota] нет — \
+                 инцидент «429 → сталл → Needs attention» возвращается; снять \
+                 секцию — осознанный откат: правьте этот пин и абзац «Проба \
+                 квоты подписки» Деплоймента тем же PR"
+            )
+        });
+        assert_eq!(
+            q.base_url, "https://api.z.ai",
+            "база провайдера кодинг-плана — z.ai (иначе Err пробы деградирует тихо)"
+        );
+    }
+
     /// Живой прод-конфиг (server/config.toml коммитится в репо) — контракт
     /// носителей #1333: у не-GitHub проектов `repo` остаётся GitHub-каркасом
     /// (единственный потребитель — PR-слой автомержа prs.probe/merge, код в
     /// форже), `checkout` = мастер-чекаут кода (cwd bootstrap-сессий).
-    /// Пин данных Т1: откат checkout true-washing на каркасный путь краснеет
-    /// здесь, а не падением спавнов на мёртвом cwd в проде.
+    /// Пин данных Т1: откат checkout проекта с не-GitHub носителем кода на
+    /// каркасный путь краснеет здесь, а не падением спавнов на мёртвом cwd.
     #[test]
     fn pipeline_config_carries_code_carrier_contract_1333() {
         let raw = include_str!("../../../config.toml");
         let cfg = toml::from_str::<Config>(raw).expect("прод-конфиг валиден");
-        let tw = cfg
-            .project
-            .iter()
-            .find(|p| p.name == "true-washing")
-            .expect("true-washing в прод-конфиге");
-        assert_eq!(
-            tw.checkout, "/home/yurvon/true-wash/detector",
-            "#1333 Т1: checkout true-washing = Forgejo-клон detector, не GitHub-каркас"
-        );
-        for name in ["foilcap", "true-washing"] {
-            let p = cfg.project.iter().find(|p| p.name == name).expect(name);
-            assert!(
-                p.repo.starts_with("yurvon-screamo/"),
-                "repo {name} — GitHub-репо PR-слоя конвейера, не носитель кода: {}",
-                p.repo
-            );
-        }
+        // uwuwu#1726: проверяем структуру, а не значения конфига.
         for p in &cfg.project {
             assert!(!p.checkout.is_empty(), "checkout {} задан", p.name);
             assert!(!p.env_root.is_empty(), "env_root {} задан", p.name);
+            assert!(!p.repo.is_empty(), "repo {} задан", p.name);
         }
     }
 
     /// Живая проба (гвард UWUWU_E2E=1, культура gitea_tests::live_probe_*):
     /// checkout каждого проекта прод-конфига существует и является живым
     /// git-чекаутом с origin — источником base для env-ворктри. Ловит класс
-    /// «мёртвого cwd» (#1333: checkout true-washing указывал на удалённый с
-    /// диска каталог — новые true-washing-спавны падали на bootstrap-этапе).
+    /// «мёртвого cwd» (#1333: checkout не-GitHub проекта указывал на удалённый
+    /// с диска каталог — новые спавны падали на bootstrap-этапе).
     /// Красная демонстрация против доТ1-конфига:
     /// `git show origin/master:server/config.toml > /tmp/cfg.toml &&
     /// UWUWU_E2E=1 UWUWU_CONFIG_UNDER_TEST=/tmp/cfg.toml cargo test -p
@@ -969,8 +1505,8 @@ env_root = "/tmp/env"
         let cfg = toml::from_str::<Config>(&raw).expect("конфиг парсится");
         assert!(!cfg.project.is_empty(), "в конфиге есть проекты");
         // Проба живёт на ноде дефолтного экзекьютора: проекты, привязанные к
-        // именованному экзекьютору (пример: 1xgames → redmi за релеем,
-        // checkout — путь той ноды), с этой машины непроверяемы — скип.
+        // именованному экзекьютору за релеем (checkout — путь той ноды),
+        // с этой машины непроверяемы — скип.
         let default_name = cfg.executor.name.as_str();
         let local = cfg
             .project
@@ -1028,6 +1564,234 @@ env_root = "/tmp/env"
         assert!(
             err.to_string().contains("base_url"),
             "validate называет причину: {err}"
+        );
+    }
+
+    /// uwuwu#1726: бесконтактная проверка носителей — каждый коммитнутый
+    /// конфиг грузится и проходит обязательные секции. Без утверждений о
+    /// значениях: правка любого числа в TOML не ломает этот тест.
+    /// Список носителей и корень — единые, в committed_configs_tests
+    /// (ревью круг 2: один источник знания о наборе носителей).
+    #[test]
+    fn committed_configs_load_with_required_sections() {
+        let root = crate::committed_configs_tests::committed_configs_root();
+        for rel in crate::committed_configs_tests::COMMITTED_CONFIG_RELS {
+            let path = root.join(rel);
+            Config::load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        }
+    }
+
+    /// Коммитнутый носитель — один источник для всех тестов загрузки.
+    fn committed_config() -> String {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        std::fs::read_to_string(root.join("config.toml")).expect("config.toml")
+    }
+
+    /// Загрузка из произвольного текста тем же путём, что и старт сервера.
+    /// Временный каталог убирается до возврата результата, при любом исходе.
+    fn load_text(src: &str) -> Result<Config, ConfigError> {
+        static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "uwu-cfg-text-test-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("tempdir");
+        let path = dir.join("config.toml");
+        std::fs::write(&path, src).expect("config");
+        let result = Config::load(&path);
+        std::fs::remove_dir_all(&dir).ok();
+        result
+    }
+
+    /// Одна правка в загруженном носителе, загрузка через `Config::load` —
+    /// тот же путь, что и на старте сервера (uwuwu#1726).
+    fn load_with_override(
+        key: &str,
+        section: &str,
+        value: toml::Value,
+    ) -> Result<Config, ConfigError> {
+        let mut table: toml::Value = toml::from_str(&committed_config()).expect("toml валиден");
+        let entry = table
+            .get_mut(section)
+            .and_then(|v| v.as_table_mut())
+            .unwrap_or_else(|| panic!("[{section}] в базовом конфиге"));
+        entry.insert(key.to_string(), value);
+        load_text(&toml::to_string(&table).expect("toml сериализуется"))
+    }
+
+    /// uwuwu#1726: старт-проверка обязана называть ключ и секцию.
+    #[test]
+    fn zero_runtime_keys_are_rejected_on_load_with_key_and_section() {
+        for (key, section) in [
+            ("http_timeout_secs", "github"),
+            ("tg_poll_sec", "bots"),
+            ("bot_debounce_ms", "bots"),
+            ("sidecar_timeout_ms", "pipeline"),
+            ("sync_backoff_ms", "search"),
+            ("session_page_limit", "bots"),
+            ("session_max_pages", "bots"),
+            ("verify_attempts", "pipeline"),
+            ("verify_pause_ms", "pipeline"),
+            ("card_comments", "api"),
+            ("section_guard_floor", "api"),
+            ("max_bytes", "blob"),
+            ("put_sign_ttl_secs", "blob"),
+        ] {
+            let err = load_with_override(key, section, toml::Value::Integer(0))
+                .expect_err("нуль ключа отклонён на загрузке");
+            assert!(err.to_string().contains(key), "{key}: {err}");
+            assert!(err.to_string().contains(section), "{section}: {err}");
+        }
+    }
+
+    /// uwuwu#1726: пустой слаг персоны ломает person_show — отказ на загрузке.
+    #[test]
+    fn empty_person_slug_is_rejected_on_load() {
+        let err = load_with_override("person_slug", "api", toml::Value::String(String::new()))
+            .expect_err("пустой person_slug отклонён на загрузке");
+        assert!(err.to_string().contains("person_slug"), "{err}");
+    }
+
+    /// uwuwu#1726: `first` GraphQL GitHub ограничен 1..100 — верхняя
+    /// граница обязательна, иначе шлюз не вернёт страницу.
+    #[test]
+    fn page_size_above_github_limit_is_rejected_on_load() {
+        let err = load_with_override("page_size", "github", toml::Value::Integer(101))
+            .expect_err("page_size > 100 отклонён на загрузке");
+        assert!(err.to_string().contains("page_size"), "{err}");
+        assert!(err.to_string().contains("100"), "{err}");
+    }
+
+    //-- Тестер uwuwu#1726: сценарии «отсутствие ключа/секции» и «однострочная
+    // правка» на том же пути Config::load, что и старт сервера.
+
+    /// Удалить одну секцию целиком (до следующей шапки), не меняя остаток.
+    fn without_section(src: &str, section: &str) -> String {
+        let header = format!("[{section}]");
+        let mut skip = false;
+        let mut out = String::new();
+        for line in src.lines() {
+            let trimmed = line.trim();
+            if trimmed == header {
+                skip = true;
+                continue;
+            }
+            if skip && trimmed.starts_with('[') && trimmed.ends_with(']') {
+                skip = false;
+            }
+            if !skip {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    /// Удалить одно назначение внутри секции, не задев тот же ключ в другой.
+    fn without_assignment(src: &str, section: &str, key: &str) -> String {
+        let header = format!("[{section}]");
+        let prefix = format!("{key} = ");
+        let mut in_section = false;
+        let mut out = String::new();
+        for line in src.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                in_section = trimmed == header;
+            }
+            if in_section && trimmed.starts_with(&prefix) {
+                continue;
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Каждая обязательная секция, вырезанная из носителя, даёт отказ с её
+    /// именем — без тихого дефолта из кода (сценарий «отсутствие ключа»).
+    #[test]
+    fn required_sections_missing_from_carrier_are_named_on_load() {
+        let base = committed_config();
+        for section in ["search", "pipeline", "api", "github", "blob", "bots"] {
+            let edited = without_section(&base, section);
+            assert_ne!(edited, base, "[{section}] не найден в носителе");
+            let err =
+                load_text(&edited).expect_err("отсутствие обязательной секции отклоняет загрузку");
+            assert!(
+                err.to_string().contains(&format!("[{section}]")),
+                "{section}: {err}"
+            );
+        }
+    }
+
+    /// Старт-проверка полноты карт заменила снятый verbatim-канон: пропущенное
+    /// назначение любого агента/алиаса называет ключ, а не падает позже в
+    /// спавне. Ключи берутся из самого носителя — новый агент или алиас
+    /// попадает под проверку без правки теста.
+    #[test]
+    fn missing_model_or_alias_assignment_is_named_on_load() {
+        let base = committed_config();
+        let table: toml::Value = toml::from_str(&base).expect("toml валиден");
+        for (path, label) in [
+            (["executor", "models"], "executor.models"),
+            (["executor", "model_aliases"], "executor.model_aliases"),
+        ] {
+            let keys = table[path[0]][path[1]]
+                .as_table()
+                .unwrap_or_else(|| panic!("[{label}] — таблица"))
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>();
+            assert!(!keys.is_empty(), "[{label}] пустая карта");
+            for key in keys {
+                let edited = without_assignment(&base, label, &key);
+                assert_ne!(edited, base, "[{label}] {key} не найден в носителе");
+                let err = load_text(&edited).expect_err("пропущенный ключ отклоняет загрузку");
+                assert!(
+                    err.to_string().contains(&format!("[{label}].{key}")),
+                    "{label}.{key}: {err}"
+                );
+            }
+        }
+    }
+
+    /// Проверка SigV4-границы на старте (uwuwu#1726): подпись не живёт
+    /// дольше семи суток. Тест держит обе стороны границы: ровно семь
+    /// суток загрузка принимает, семь суток плюс секунда — отказ с именем
+    /// ключа. Значения не зависят от коммитнутого носителя.
+    #[test]
+    fn presign_ttl_sigv4_boundary_is_strict_on_load() {
+        let seven_days = 7 * 24 * 60 * 60;
+        load_with_override("presign_ttl_secs", "blob", toml::Value::Integer(seven_days))
+            .expect("ровно семь суток — допустимая граница");
+        let err = load_with_override(
+            "presign_ttl_secs",
+            "blob",
+            toml::Value::Integer(seven_days + 1),
+        )
+        .expect_err("выше семи суток срок подписи отклоняется на старте");
+        assert!(err.to_string().contains("presign_ttl_secs"), "{err}");
+    }
+
+    /// Однострочная правка значения в носителе доезжает до загрузки с
+    /// валидацией — `Config::load`, а не до голого `toml::from_str`. Тест не
+    /// зашит на число: ожидание выводится из прочитанного значения.
+    /// Потребительскую половину in-process проверить нельзя: `runtime_cfg` —
+    /// `OnceLock` и задаётся один раз (остаток #1798 «две модели конфига»).
+    #[test]
+    fn one_line_value_edit_reaches_validated_config_load_without_value_pins() {
+        let table: toml::Value = toml::from_str(&committed_config()).expect("toml валиден");
+        let before = table["api"]["card_comments"]
+            .as_integer()
+            .expect("[api] card_comments — число");
+        let edited_value = before + 1;
+        let cfg = load_with_override("card_comments", "api", toml::Value::Integer(edited_value))
+            .expect("конфиг грузится после правки");
+        assert_eq!(
+            cfg.api.expect("[api]").card_comments,
+            edited_value as usize,
+            "значение приходит из файла, а не из литерала в коде"
         );
     }
 }

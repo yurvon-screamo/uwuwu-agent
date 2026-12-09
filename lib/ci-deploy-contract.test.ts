@@ -65,7 +65,7 @@ describe("ci.yml — контракт автодеплоя uwuwu-server (uwuwu#1
     // релеем, uwuwu#1202). Пин списка: расширение паттерна = новые деплой-
     // триггеры, сужение = тихий пропуск серверных правок.
     expect(changes).toContain(
-      "server/crates/*|server/Cargo.toml|server/Cargo.lock|server/Dockerfile|server/config.example.toml) server_deploy=true",
+      "server/crates/*|server/Cargo.toml|server/Cargo.lock|server/Dockerfile|server/config.toml|server/config.example.toml) server_deploy=true",
     )
   })
 
@@ -89,8 +89,9 @@ describe("ci.yml — контракт автодеплоя uwuwu-server (uwuwu#1
     // в needs, красный деплой начнёт блокировать мержи (а skipped-deploy
     // потребует allowed-семантики) — регресс контракта ADR-063.
     // stand-shell (#1304) — тест-контур стенда, в деплой-гейт не входит.
+    // scripts-shell (#1852) — офлайн-контракт uwu-mcp-call.sh, в деплой-гейт не входит.
     expect(lastMapping(aggregator, "needs")).toBe(
-      "[changes, fmt, rust, plugins, stand-shell, qlty]",
+      "[changes, fmt, rust, plugins, stand-shell, scripts-shell, qlty]",
     )
   })
 

@@ -67,6 +67,7 @@ mod wiki;
 
 use base64::Engine as _;
 use serde_json::{json, Value};
+mod common;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -182,7 +183,9 @@ async fn spawn_server(dir: &Path, repo: &str) -> Stand {
     let bearer = "rig-e2e-bearer";
     let config = format!(
         "mode = \"observe\"\npoll_sec = 3600\nport = {port}\n\
-         sweep_days = 0\nenv_gc_days = 0\n\n\
+         sweep_days = 0\nenv_gc_hours = 0\n\n\
+         {models}\
+         {runtime}\
          [hub]\nrepo = \"{repo}\"\n\n\
          [executor]\nname = \"mock\"\nurl = \"http://127.0.0.1:1\"\n\n\
          [policy]\ncup = 1\n\n[policy.peak]\nenabled = false\nstart_min = 360\nend_min = 600\n\n\
@@ -190,6 +193,8 @@ async fn spawn_server(dir: &Path, repo: &str) -> Stand {
          checkout = \"{dir}/checkout\"\nenv_root = \"{dir}\"\n",
         port = port,
         repo = repo,
+        models = common::DEFAULT_MODELS,
+        runtime = common::RUNTIME_CFG,
         dir = dir.display()
     );
     std::fs::write(dir.join("config.toml"), config).expect("config");
@@ -200,9 +205,8 @@ async fn spawn_server(dir: &Path, repo: &str) -> Stand {
         .env("UWUWU_SERVER_BEARER", bearer)
         .env("UWUWU_HUB_REPO", repo)
         .env("RUST_LOG", "warn")
-        // Окружение запустившего не протекает в стенд: GEMINI_API_KEY включает
-        // судью, UWUWU_EMBED_URL — LanceDB/FTS в каталоге стенда (#1687).
-        .env_remove("GEMINI_API_KEY")
+        // Окружение запустившего не протекает в стенд:
+        // UWUWU_EMBED_URL — LanceDB/FTS в каталоге стенда (#1687).
         .env_remove("UWUWU_EMBED_URL")
         .stdout(Stdio::from(log.try_clone().expect("log clone")))
         .stderr(Stdio::from(log))
@@ -1497,7 +1501,13 @@ async fn run_write_race_scenario(rig: RigGithub, _dir: PathBuf, stamp: String) {
 
     // append_line по снимку A: предпроверка дерева видит B.
     let error = writer
-        .append_line_with_snapshot(&path, "строка гонки 1714", "append stale 1714", &snapshot_a)
+        .append_line_with_snapshot(
+            &path,
+            "строка гонки 1714",
+            "append stale 1714",
+            "2026-12-09T00:00:00+09:00",
+            &snapshot_a,
+        )
         .await
         .expect_err("append с просроченным снимком обязан отказаться");
     assert!(
@@ -1543,11 +1553,16 @@ async fn run_write_race_scenario(rig: RigGithub, _dir: PathBuf, stamp: String) {
     // Контроль: реальный append_line сам читает снимок из Contents и
     // коммитит по нему — свежая версия B сохраняется, строка дописывается.
     wait_contents_exact(&rig, &path, body_b).await;
-    let lines = writer
-        .append_line(&path, "строка после гонки", "append fresh 1714")
+    let outcome = writer
+        .append_line(
+            &path,
+            "строка после гонки",
+            "append fresh 1714",
+            "2026-12-09T00:00:00+09:00",
+        )
         .await
         .expect("append_line со свежим чтением");
-    assert!(lines >= 2, "append вернул строк: {lines}");
+    assert!(outcome.lines >= 2, "append вернул строк: {outcome:?}");
     rig.wait_tree_sha(&path, &sha_b).await;
     let sha_fresh = wait_blob_sha(&rig, &path).await;
     github

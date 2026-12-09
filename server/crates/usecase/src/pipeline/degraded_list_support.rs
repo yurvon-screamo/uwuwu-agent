@@ -1,7 +1,7 @@
 //! Харнес ролевых пинов деградации (#1609): живой/отказной гейтвеи,
 //! ловушка tracing-событий и кандидат дримера. Только in-memory, без сети.
 
-use crate::error::UsecaseResult;
+use crate::error::{UsecaseError, UsecaseResult};
 use crate::pipeline::cup_pins_tests::DreamerClock;
 use crate::ports::{
     AgentSessionGateway, AssistantReply, Clock, Liveness, SessionInfo, SessionSpec,
@@ -19,16 +19,34 @@ pub(crate) struct RecordingGw {
     sessions: Vec<SessionInfo>,
     pub(crate) created: Arc<Mutex<Vec<String>>>,
     pub(crate) prompted: Arc<Mutex<Vec<String>>>,
+    /// Отказ пробы хвоста (#2150): имитирует SessionNotFound на исполнителе,
+    /// где сессии нет (веер должен дойти до владельца).
+    reply_fails: bool,
 }
 
 impl RecordingGw {
     pub(crate) fn new(fail_list: bool, sessions: Vec<SessionInfo>) -> Arc<Self> {
-        Arc::new(Self {
-            fail_list,
-            sessions,
+        let mut gw = Self::new_inner();
+        gw.fail_list = fail_list;
+        gw.sessions = sessions;
+        Arc::new(gw)
+    }
+
+    /// Исполнитель без сессии: проба хвоста отвечает ошибкой (#2150).
+    pub(crate) fn reply_failing() -> Arc<Self> {
+        let mut gw = Self::new_inner();
+        gw.reply_fails = true;
+        Arc::new(gw)
+    }
+
+    fn new_inner() -> Self {
+        Self {
+            fail_list: false,
+            sessions: Vec::new(),
             created: Arc::new(Mutex::new(Vec::new())),
             prompted: Arc::new(Mutex::new(Vec::new())),
-        })
+            reply_fails: false,
+        }
     }
 }
 
@@ -61,6 +79,11 @@ impl AgentSessionGateway for RecordingGw {
         Ok(None)
     }
     async fn last_assistant_reply(&self, _s: &str) -> UsecaseResult<Option<AssistantReply>> {
+        if self.reply_fails {
+            return Err(UsecaseError::Session(
+                "last_assistant_reply недоступен (мок #2150)".into(),
+            ));
+        }
         Ok(None)
     }
     async fn list_sessions(&self) -> UsecaseResult<Vec<SessionInfo>> {

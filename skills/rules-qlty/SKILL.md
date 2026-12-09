@@ -1,47 +1,36 @@
 ---
 name: rules-qlty
-description: Run linters, compute code quality metrics, and find code smells using the qlty tool. Use when analyzing code quality, running linters, checking code smells, or when the user mentions qlty.
+description: Use the qlty tool for linting and code-quality checks inside a git repo with qlty initialized. Covers delta-vs-baseline reporting. Use when the user mentions qlty.
 ---
 
 # Qlty Tool Documentation
 
-Always use the `qlty` tool in addition to manual review. It should be run inside a Git repository with Qlty initialized.
+Always run `qlty` in addition to manual review, inside a Git repository with qlty initialized.
 
-## Commands
+## The N=0 trap
 
-### `qlty check [OPTIONS] [PATHS]...`
+`qlty check --no-fix --no-progress --upstream <main>` does not print a file count. Add `--verbose`. Read the `Checked N modified file(s)` line, for example `Checked 7 modified files`. Without `--verbose`, the output has no N. This also holds for `--filter=<plugin>` runs.
 
-Run linters. By default, only changed files are analyzed.
+N is the sum over all plugins, including cached plugins absent from the table, not the number of files in the delta. One file counts once per matching plugin. Read the file count from `git diff --name-status`; do not compare it with N.
 
-- `qlty check` — Run on changed files in the current branch
-- `qlty check --all` — Run on all files
-- `qlty check --all --filter=eslint` — Run only ESLint on all files
-- `qlty check web/` — Run on a specific folder
+- If N=0 — no `Checked` line under `--verbose` → do NOT trust «No issues»; use the native toolchain as the primary linter. Report `delta n/a`.
+- If N>0 → qlty is valid, trust it. Report `delta clean` only after you read N.
 
-### `qlty metrics [OPTIONS] [PATHS]...`
+N=0 means that qlty has no checkable targets. An empty diff, a pure-deletion delta, and a delta made only of excluded paths all give N=0. Check the count, not the diff.
 
-Compute code quality metrics.
+The diagnostic «No modified files for checks were found on your branch» is inconclusive. In qlty 0.668.0 it appears when the target set is empty. Its absence proves a real `--upstream` run. Its presence alone proves nothing. Only `--upstream` controls scope.
 
-- `qlty metrics --all --max-depth 2` — Metrics summary by directories
-- `qlty metrics --all --sort complexity --limit 10` — Overview of the 10 most complex files
-- `qlty metrics --functions <file>` — View function-level metrics for a file
+## Delta vs baseline (the check line of the report)
 
-### `qlty smells [OPTIONS] [PATHS]...`
+The Lint row of the engineer report is one of these forms — a bare «qlty clean» is forbidden (it masks baseline debt):
 
-Find code smells such as duplication and complexity.
+- `qlty: delta clean (upstream <main>, N targets checked)` — qlty reports «No issues» and `--verbose` prints `Checked N modified file(s)` with N>0.
+- `qlty: delta n/a — no checkable targets (Checked line absent), baseline N` — empty diff, pure-deletion PR, excluded-only delta, synchronized branch.
+- `qlty: delta P findings, baseline N` — P = findings on PR lines; all fixed before the PR.
 
-- `qlty smells` — Analyze the current branch
-- `qlty smells --all` — Analyze the entire project
-- `qlty smells --all --no-duplication` — Skip duplication analysis
-- `qlty smells --upstream origin/main` — Analyze relative to a specific branch
+Invocations:
 
-## Usage Instructions
-
-1. **Environment check**: Make sure you are in a Git repository with `qlty` initialized.
-2. **Command selection**: Choose between `check` (linting), `metrics` (quality scores), or `smells` (complexity/duplication).
-3. **Execution**: Run the command using the `Shell` tool.
-4. **Output analysis**: Review the tool results and fix any detected issues.
-
-Checking structure of N files in the output.
-- If N=0 → do NOT trust «No issues»; in that case use the native toolchain as the primary linter
-- If N>0 → qlty is valid, trust it.
+- **delta**: `qlty check --no-fix --no-progress --verbose --upstream <main>` — qlty detects changed paths against upstream itself and reports only findings in added/changed lines; a moved line counts as new («touched it — clean it»). Read `Checked N modified file(s)` before you choose the report form.
+- **scope**: `--upstream` and PATHS are mutually exclusive in both `check` and `smells`. Use upstream for a delta, or PATHS for explicit files. Never combine them: `error: the argument '--upstream' cannot be used with specified [PATHS]`.
+- **smells**: `qlty smells --quiet --upstream <main>` — `smells` has no `--no-progress`. That flag gives `error: unexpected argument '--no-progress' found`. Use `--quiet` for clean output.
+- **baseline**: `qlty check --all` — the «N issues» counter, a snapshot at report time; the reviewer verifies by delta, not by N.

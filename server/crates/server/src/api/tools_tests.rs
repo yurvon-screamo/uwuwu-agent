@@ -35,6 +35,18 @@ async fn call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String
     }
 }
 
+/// Номер из квитанции create с префиксом класса («direct task #N …»,
+/// «fact_track task #N …», «draft task #N …»).
+fn class_receipt_number(receipt: &str) -> u64 {
+    receipt
+        .trim()
+        .split('#')
+        .nth(1)
+        .and_then(|s| s.split(' ').next())
+        .and_then(|s| s.parse().ok())
+        .expect("номер в квитанции")
+}
+
 /// Большое тело кейса #1046: канон-структура с H3-нутром отчёта и
 /// наполнителем для массы (секционный путь бессилен только на пустых).
 fn big_body() -> String {
@@ -497,6 +509,50 @@ async fn task_create_defaults_to_analys() {
 }
 
 #[tokio::test]
+async fn task_create_draft_lands_outside_pipeline() {
+    let (tools, memory) = hub();
+    let n = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "черновик агента", "draft": true }),
+    )
+    .await
+    .expect("draft create ок");
+    let number: u64 = n
+        .trim()
+        .split('#')
+        .nth(1)
+        .and_then(|s| s.split(' ').next())
+        .and_then(|s| s.parse().ok())
+        .expect("номер в ответе");
+    assert!(n.contains("(Draft)"), "draft create: {n}");
+    let rows = memory.read_board("Задачи uwuwu").await.unwrap();
+    let row = rows.iter().find(|t| t.number() == number).unwrap();
+    assert_eq!(row.status(), uwuwu_domain::Status::Draft);
+}
+
+#[tokio::test]
+async fn task_create_draft_mutually_exclusive_with_direct_and_fact_track() {
+    let (tools, _) = hub();
+    for (title, extra) in [
+        ("draft+direct", json!({ "direct": true })),
+        ("draft+fact_track", json!({ "fact_track": true })),
+    ] {
+        let mut args = json!({ "project": "uwuwu", "title": title, "draft": true });
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let err = call(&tools, "task_create", args)
+            .await
+            .expect_err("смешанный класс create отклонён");
+        assert!(
+            err.contains("draft"),
+            "отказ называет conflicting flag: {err}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn analysis_pipeline_edges_on_mcp_surface() {
     let (tools, _memory) = hub();
     let n = call(
@@ -618,16 +674,29 @@ async fn analys_exit_gate_on_mcp_surface() {
 
 #[tokio::test]
 async fn fast_track_from_draft_and_todo() {
-    // Draft (черновик владельца) → In Progress напрямую (создание через сид:
-    // Draft — владелец в UI, MCP-ребро тоже должно работать)
+    // Draft → In Progress напрямую по слову владельца (#1922: черновик
+    // не поднимается агентом без owner_answer; ребро для владельца живо)
     let memory = Arc::new(MemoryHub::with_seed(Some((1, uwuwu_domain::Status::Draft))));
     let board: Arc<dyn uwuwu_usecase::TaskBoardRepo> = memory.clone();
     let fields: Arc<dyn uwuwu_usecase::IssueFieldStore> = memory.clone();
     let wiki: Arc<dyn uwuwu_usecase::WikiRepo> = Arc::new(StubWiki);
     let sessions: Arc<dyn uwuwu_usecase::AgentSessionGateway> = Arc::new(StubSessions);
     let boards = vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())];
+    let sessions_router = Arc::new(uwuwu_usecase::SessionRouter::uniform(sessions));
+    let tick_state: Arc<dyn uwuwu_usecase::TickStateStore> = Arc::new(StubState);
+    let writer = Arc::new(TaskWriteUseCase {
+        board: board.clone(),
+        fields,
+        boards: boards.clone(),
+        clock: Arc::new(SystemClock),
+        state: tick_state.clone(),
+    });
     let tools = Arc::new(ToolHub {
-        tasks: Arc::new(TaskView::new(board.clone(), boards.clone())),
+        tasks: Arc::new(TaskView::new(
+            board.clone(),
+            boards.clone(),
+            "acme/hub".to_string(),
+        )),
         goals: Arc::new(uwuwu_usecase::GoalsView::new(
             memory.clone(),
             vec!["uwuwu".to_string()],
@@ -635,12 +704,14 @@ async fn fast_track_from_draft_and_todo() {
         )),
         docs: Arc::new(DocsView::new(wiki.clone())),
         person: Arc::new(PersonView::new(wiki.clone())),
-        writer: Arc::new(TaskWriteUseCase {
+        writer: writer.clone(),
+        questions: Arc::new(uwuwu_usecase::QuestionsUseCase {
             board: board.clone(),
-            fields,
-            boards,
+            boards: boards.clone(),
+            sessions: sessions_router.clone(),
+            state: tick_state,
             clock: Arc::new(SystemClock),
-            state: Arc::new(StubState),
+            writer,
         }),
         clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
             clean: memory.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
@@ -655,7 +726,7 @@ async fn fast_track_from_draft_and_todo() {
             clock: Arc::new(SystemClock),
         }),
         wiki,
-        sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(sessions)),
+        sessions: sessions_router,
         search: Arc::new(SearchUseCase { semantic: None }),
         blobs: blob_usecase(),
         crons: Arc::new(uwuwu_usecase::CronUseCase::new(
@@ -674,10 +745,10 @@ async fn fast_track_from_draft_and_todo() {
     call(
         &tools,
         "task_edit",
-        json!({ "project": "uwuwu", "number": 1, "status": "In Progress" }),
+        json!({ "project": "uwuwu", "number": 1, "status": "In Progress", "owner_answer": "владелец: в работу" }),
     )
     .await
-    .expect("fast-track Draft → In Progress");
+    .expect("fast-track Draft → In Progress по слову владельца");
     // Todo → In Progress (ребро существовало и до реформы)
     memory
         .set_status("Задачи uwuwu", 1, uwuwu_domain::Status::Todo)
@@ -721,10 +792,10 @@ fn descriptors_expose_automerge() {
     );
 }
 
-/// fact_track на MCP-поверхности (#1631): create рекламит ключ,
-/// task_edit — нет (create-only, immutable; чужой ключ режет гард #1572).
+/// fact_track на MCP-поверхности: ключ рекламуют и create, и task_edit
+/// (#1631 create, #1989 правка существующей строки — без пересоздания).
 #[test]
-fn descriptors_expose_fact_track_create_only() {
+fn descriptors_expose_fact_track_on_create_and_edit() {
     let list = tool_descriptors();
     let find = |name: &str| {
         list.as_array()
@@ -741,8 +812,84 @@ fn descriptors_expose_fact_track_create_only() {
     );
     let edit = find("task_edit");
     assert!(
-        edit.get("fact_track").is_none(),
-        "edit не рекламит fact_track (create-only): {edit:?}"
+        edit.get("fact_track").is_some(),
+        "edit рекламит fact_track (правка класса на живой строке): {edit:?}"
+    );
+}
+
+/// #1922: draft — create-only флаг: create рекламит ключ,
+/// task_edit — нет (подъём драфта идёт через owner_answer).
+#[test]
+fn descriptors_expose_draft_create_only() {
+    let list = tool_descriptors();
+    let find = |name: &str| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"].as_str() == Some(name))
+            .unwrap_or_else(|| panic!("{name} на поверхности"))["inputSchema"]["properties"]
+            .clone()
+    };
+    let create = find("task_create");
+    assert!(
+        create.get("draft").is_some(),
+        "create рекламит draft: {create:?}"
+    );
+    let edit = find("task_edit");
+    assert!(
+        edit.get("draft").is_none(),
+        "edit не рекламит draft (create-only): {edit:?}"
+    );
+    assert!(
+        edit.get("owner_answer").is_some(),
+        "подъём драфта требует owner_answer на edit: {edit:?}"
+    );
+}
+
+#[tokio::test]
+async fn draft_promotion_requires_owner_word_on_mcp_surface() {
+    let memory = Arc::new(MemoryHub::with_seed(Some((1, uwuwu_domain::Status::Draft))));
+    let board: Arc<dyn uwuwu_usecase::TaskBoardRepo> = memory.clone();
+    let (tools, _) = tool_hub_on_board(
+        Arc::new(StubWiki),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+        board,
+        memory.clone(),
+    );
+    let pair_err = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": 1, "owner_answer": "владелец: подними" }),
+    )
+    .await
+    .expect_err("owner_answer без статуса — громкий отказ");
+    assert!(
+        pair_err.contains("Draft → pipeline stage"),
+        "парность называет и подъём драфта: {pair_err}"
+    );
+    let err = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": 1, "status": "Analys" }),
+    )
+    .await
+    .expect_err("без слова владельца подъём закрыт");
+    assert!(
+        err.contains("owner_answer"),
+        "отказ называет слово владельца: {err}"
+    );
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": 1, "status": "Analys", "owner_answer": "владелец: в работу" }),
+    )
+    .await
+    .expect("подъём по слову владельца");
+    let rows = memory.read_board("Задачи uwuwu").await.unwrap();
+    assert_eq!(
+        rows.iter().find(|t| t.number() == 1).unwrap().status(),
+        uwuwu_domain::Status::Analys
     );
 }
 
@@ -1140,6 +1287,76 @@ async fn task_create_fact_track_short_pipe() {
     .expect("fact_track-ребро ReviewResult → Review открыто");
 }
 
+/// #1989: fact_track ставится на существующей строке одной правкой —
+/// без пересоздания и смены номера. Красный тест дефекта: до фикса
+/// task_edit режет ключ «unknown argument(s) fact_track».
+#[tokio::test]
+async fn task_edit_turns_an_existing_row_into_fact_track() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "обычная строка → фасттрек", "body": "б", "priority": "medium" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(card.contains("fact_track: false"), "ordinary row: {card}");
+
+    // та же строка уходит в Needs attention — сценарий владельца из #1933
+    for status in ["In Progress", "Needs attention"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": status }),
+        )
+        .await
+        .expect("ход {status} легален");
+    }
+
+    // дефект: этот вызов отклоняется как чужой ключ
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": true }),
+    )
+    .await
+    .expect("fact_track на существующей строке");
+
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(card.contains("fact_track: true"), "flag on carrier: {card}");
+
+    // возврат в работу и укороченный контур с текущей стадии
+    for status in ["In Progress", "Result review", "Review"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": status }),
+        )
+        .await
+        .expect("phase {status} считает флаг с носителя");
+    }
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
+    )
+    .await
+    .expect("возврат из Review в In Progress");
+    let res = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "Testing" }),
+    )
+    .await;
+    assert!(res.is_err(), "тест-контур закрыт после правки флага");
+}
+
 /// fact_track-строке оба входа в тест-контур закрыты (#1631, негативы).
 #[tokio::test]
 async fn task_edit_fact_track_cannot_enter_testing() {
@@ -1179,6 +1396,308 @@ async fn task_edit_fact_track_cannot_enter_testing() {
     )
     .await;
     assert!(res.is_err(), "прямая отправка на тест закрыта флагом");
+}
+
+/// #1989: классы остаются взаимоисключающими и на правке живой строки —
+/// direct-строку нельзя перевести в fact_track, флаг не пишется.
+#[tokio::test]
+async fn task_edit_fact_track_refused_on_direct_row() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "direct-строка", "body": "б", "direct": true }),
+    )
+    .await
+    .expect("direct create ок");
+    let n = class_receipt_number(&created);
+    let res = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": true }),
+    )
+    .await;
+    assert!(res.is_err(), "direct + fact_track: {res:?}");
+    assert!(
+        res.as_ref()
+            .err()
+            .is_some_and(|e| e.contains("mutually exclusive")),
+        "отказ называет причину: {res:?}"
+    );
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(
+        card.contains("fact_track: false"),
+        "флаг не записан: {card}"
+    );
+}
+
+/// #1989: draft — вне пайплайна, укороченный контур с ним несовместим.
+#[tokio::test]
+async fn task_edit_fact_track_refused_on_draft_row() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "draft-строка", "body": "б", "draft": true }),
+    )
+    .await
+    .expect("draft create ок");
+    let n = class_receipt_number(&created);
+    let res = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": true }),
+    )
+    .await;
+    assert!(res.is_err(), "draft + fact_track: {res:?}");
+    assert!(
+        res.as_ref().err().is_some_and(|e| e.contains("Draft row")),
+        "отказ называет причину: {res:?}"
+    );
+}
+
+/// #1989: не-boolean значение ключа класса не молча игнорируется.
+#[tokio::test]
+async fn task_edit_fact_track_rejects_non_boolean() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "strictly boolean", "body": "б" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    let res = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": "true" }),
+    )
+    .await;
+    assert!(
+        res.as_ref()
+            .err()
+            .is_some_and(|e| e.contains("expecting boolean")),
+        "отказ строгого разбора, а не прежний unknown-argument: {res:?}"
+    );
+}
+
+/// #1989, S2: составная правка «флаг на + статус Testing» не ведёт
+/// обычную строку в тест-контур — гард судит по эффективному флагу.
+#[tokio::test]
+async fn task_edit_fact_track_on_with_testing_status_is_refused() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "S2 on+testing", "body": "б", "priority": "medium" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
+    )
+    .await
+    .expect("In Progress");
+    let res = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": true, "status": "Testing" }),
+    )
+    .await;
+    assert!(
+        res.as_ref()
+            .err()
+            .is_some_and(|e| e.contains("outside the pipeline canon")),
+        "эффективный флаг закрыл Testing: {res:?}"
+    );
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(
+        card.contains("fact_track: false"),
+        "флаг не записан: {card}"
+    );
+    assert!(
+        card.lines()
+            .next()
+            .is_some_and(|l| l.contains("In Progress")),
+        "статус не сдвинут: {card}"
+    );
+}
+
+/// #1989, S4: обратное направление — «флаг снять + статус Testing»
+/// проходит: эффективный флаг уже обычный, причина отказа не нужна.
+#[tokio::test]
+async fn task_edit_fact_track_off_with_testing_status_is_allowed() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "S4 off+testing", "body": "б", "priority": "medium", "fact_track": true }),
+    )
+    .await
+    .expect("create ок");
+    let n = class_receipt_number(&created);
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
+    )
+    .await
+    .expect("fast-track вход");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": false, "status": "Testing" }),
+    )
+    .await
+    .expect("снятие флага открывает тест-контур");
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(card.contains("fact_track: false"), "флаг снят: {card}");
+    assert!(
+        card.lines().next().is_some_and(|l| l.contains("Testing")),
+        "статус Testing: {card}"
+    );
+}
+
+/// #1989, S3/S5: флаг нельзя включить на строке, уже стоящей в Testing
+/// или Testing review — иначе фасттрек внутри тест-контура заспавнит тестера.
+#[tokio::test]
+async fn task_edit_fact_track_cannot_turn_on_inside_testing_contour() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "S3/S5 inside testing", "body": "б", "priority": "medium" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    for status in ["In Progress", "Testing"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": status }),
+        )
+        .await
+        .expect("ход {status} легален");
+    }
+    for status in ["Testing", "Testing review"] {
+        let res = call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "fact_track": true }),
+        )
+        .await;
+        assert!(
+            res.as_ref()
+                .err()
+                .is_some_and(|e| e.contains("testing contour")),
+            "флаг в тест-контуре ({status}) отклонён: {res:?}"
+        );
+        if status == "Testing" {
+            call(
+                &tools,
+                "task_edit",
+                json!({ "project": "uwuwu", "number": n, "status": "Testing review" }),
+            )
+            .await
+            .expect("Testing → Testing review");
+        }
+    }
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(card.contains("fact_track: false"), "флаг не проник: {card}");
+}
+
+/// #1989, S6: составная правка считает переход по новому флагу —
+/// ReviewResult → Review открывается в том же вызове, что и флаг.
+#[tokio::test]
+async fn task_edit_fact_track_on_with_review_status_uses_new_flag() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "S6 on+review", "body": "б", "priority": "medium" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    for status in ["In Progress", "Result review"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": status }),
+        )
+        .await
+        .expect("ход {status} легален");
+    }
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": true, "status": "Review" }),
+    )
+    .await
+    .expect("новый флаг открыл ReviewResult → Review");
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(card.contains("fact_track: true"), "флаг записан: {card}");
+    assert!(
+        card.lines().next().is_some_and(|l| l.contains("Review")),
+        "статус Review: {card}"
+    );
+}
+
+/// #1989: флаг снимается той же правкой — тест-контур снова открыт.
+#[tokio::test]
+async fn task_edit_clears_fact_track_and_reopens_testing() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "флаг снимается", "body": "б", "fact_track": true, "priority": "medium" }),
+    )
+    .await
+    .expect("create ок");
+    let n = class_receipt_number(&created);
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
+    )
+    .await
+    .expect("fast-track вход");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "fact_track": false }),
+    )
+    .await
+    .expect("флаг снят правкой");
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(
+        card.contains("fact_track: false"),
+        "флаг снят на носителе: {card}"
+    );
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "Testing" }),
+    )
+    .await
+    .expect("обычный контур снова открыт");
 }
 
 /// direct + fact_track взаимоисключающи (#1631): create с обоими
@@ -1287,7 +1806,7 @@ async fn task_get_renders_branchless_pr_cell() {
     assert!(card.contains("branch: —"), "{card}");
 }
 
-/// #1155/true-washing#379: чужовендорный pull-URL на безветочной строке
+/// #1155/saas-project#379: чужовендорный pull-URL на безветочной строке
 /// (env:false-проекты) — тот же рендер без вендор-гейта.
 #[tokio::test]
 async fn task_get_renders_foreign_vendor_pull_url() {
@@ -1299,7 +1818,7 @@ async fn task_get_renders_foreign_vendor_pull_url() {
         "task_edit",
         json!({
             "number": number,
-            "pr": "https://git.true-wash.com/true-wash/deploy/pulls/9"
+            "pr": "https://git.saas.example/saas-project/deploy/pulls/9"
         }),
     )
     .await
@@ -1309,7 +1828,7 @@ async fn task_get_renders_foreign_vendor_pull_url() {
         .await
         .expect("get");
     assert!(
-        card.contains("pr: https://git.true-wash.com/true-wash/deploy/pulls/9"),
+        card.contains("pr: https://git.saas.example/saas-project/deploy/pulls/9"),
         "{card}"
     );
     assert!(card.contains("branch: —"), "{card}");
@@ -1417,6 +1936,8 @@ async fn task_get_declares_body_bytes_and_comments_window_on_overflow() {
     let card = call(&tools, "task_get", json!({ "number": number }))
         .await
         .expect("get");
+    // Граница хвоста — [api] card_comments, не литерал (uwuwu#1726).
+    let window = uwuwu_usecase::runtime_cfg::api::card_comments();
 
     // Потребительская сверка (аналог TextEncoder в Code Mode): заявленное
     // body_bytes == байтам UTF-8 среза тела между fm-блоком и заголовком
@@ -1425,9 +1946,8 @@ async fn task_get_declares_body_bytes_and_comments_window_on_overflow() {
     let start = card.find("body_bytes: ").expect("fm несёт body_bytes") + "body_bytes: ".len();
     let line_end = start + card[start..].find('\n').expect("конец строки body_bytes");
     let declared: usize = card[start..line_end].parse().expect("body_bytes — целое");
-    let body_end = card
-        .find("\n\n--- comments (latest 10 of 12) ---")
-        .expect("граница хвоста комментов");
+    let boundary = format!("\n\n--- comments (latest {window} of 12) ---");
+    let body_end = card.find(&boundary).expect("граница хвоста коментов");
     // после строки body_bytes в fm идёт пустая строка (\n\n) — тело с неё
     assert_eq!(
         card[line_end + 2..body_end].len(),
@@ -1435,7 +1955,7 @@ async fn task_get_declares_body_bytes_and_comments_window_on_overflow() {
         "срез тела == заявленному body_bytes: {card}"
     );
     assert!(
-        card.contains("--- comments (latest 10 of 12) ---"),
+        card.contains(&format!("--- comments (latest {window} of 12) ---")),
         "граница хвоста комментов заявлена показано/всего: {card}"
     );
 }
@@ -1470,14 +1990,16 @@ async fn task_get_comments_window_full_when_within_limit() {
 /// именно последние N комментов в хронологическом порядке, старейшие
 /// остаются за границей.
 #[tokio::test]
-async fn task_get_comments_tail_carries_latest_ten_in_chronological_order() {
+async fn task_get_comments_tail_carries_latest_window_in_chronological_order() {
+    let window = uwuwu_usecase::runtime_cfg::api::card_comments();
+    let total = window + 2;
     let (tools, _memory) = hub();
     let (number, _) = create_task(&tools, "t: хвост latest", "## П\n\nx.\n").await;
-    for i in 0..12 {
+    for i in 0..total {
         call(
             &tools,
             "task_comment",
-            json!({ "number": number, "text": format!("коммент {i} из 12") }),
+            json!({ "number": number, "text": format!("коммент {i} из {total}") }),
         )
         .await
         .expect("comment");
@@ -1486,28 +2008,26 @@ async fn task_get_comments_tail_carries_latest_ten_in_chronological_order() {
     let card = call(&tools, "task_get", json!({ "number": number }))
         .await
         .expect("get");
-    let tail_at = card
-        .find("--- comments (latest 10 of 12) ---")
-        .expect("граница хвоста заявлена");
+    let boundary = format!("--- comments (latest {window} of {total}) ---");
+    let tail_at = card.find(&boundary).expect("граница хвоста заявлена");
     let tail = &card[tail_at..];
-    assert!(
-        !tail.contains("коммент 0 из 12"),
-        "старейший 0 за границей окна: {tail}"
-    );
-    assert!(
-        !tail.contains("коммент 1 из 12"),
-        "старейший 1 за границей окна: {tail}"
-    );
+    // Старейшие за границей окна: в хвосте их нет.
+    for i in 0..total - window {
+        assert!(
+            !tail.contains(&format!("коммент {i} из {total}")),
+            "старейший {i} за границей окна: {tail}"
+        );
+    }
+    // Оставшиеся идут в хронологическом порядке.
     let mut at = 0;
-    for i in 2..12 {
-        let marker = format!("коммент {i} из 12");
+    for i in total - window..total {
+        let marker = format!("коммент {i} из {total}");
         let found = tail[at..]
             .find(&marker)
             .unwrap_or_else(|| panic!("{marker} в хвосте после предыдущего: {}", &tail[at..]));
         at += found;
     }
 }
-
 /// #1604 (тест-ревью Common-2): сериализация компактная — одна строка;
 /// pretty парсится так же и тесты проходят, но на большой доске съедает
 /// окно показа финального результата.
@@ -2020,36 +2540,46 @@ async fn task_body_crlf_fm_readback_is_clean_and_idempotent() {
     );
 }
 
-/// #1604 (ревью раунда 5, Low-2): строгость зеркала держится и на
+/// #1604 (ревью раунда 5, Low-2) + #2149: строгость зеркала держится и на
 /// актуальной 8-ключевой форме (fact_track + body_bytes после слива
-/// #1631) — чужая строка между type и body_hash ломает срез, и вся
-/// копия карточки пишется телом целиком. Пин собран из реального
-/// рендера.
+/// #1631) — чужая строка между type и body_hash ломает срез, и копия
+/// карточки не срезается. Гард #2149 её отклоняет: мусор в тело не пишется.
+/// Пин самой срезки живёт в юните `task_get_header_partial_or_foreign_is_kept`.
 #[tokio::test]
-async fn task_body_keeps_real_render_header_with_foreign_line() {
+async fn task_body_refuses_real_render_header_with_foreign_line() {
     let (tools, memory) = hub();
-    let body = "## Постановка\n\nчистое тело.\n";
-    let (number, _) = create_task(&tools, "t: чужая строка в шапке", body).await;
+    let (number, _) = create_task(
+        &tools,
+        "t: чужая строка в шапке",
+        "## Постановка\n\nчистое тело.\n",
+    )
+    .await;
+    let body = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body;
 
     let card = call(&tools, "task_get", json!({ "number": number }))
         .await
         .expect("get");
     let fm_start = card.find("--- fm ---").expect("fm-блок");
-    let body_at = card.find(body).expect("тело в выводе карточки");
+    let body_at = card.find(&body).expect("тело в выводе карточки");
     let header = &card[fm_start..body_at];
 
     let at = header.find("body_hash: ").expect("body_hash в шапке");
     let poisoned = format!("{}чужой ключ: x\n{}", &header[..at], &header[at..]);
     let payload = format!("{poisoned}{body}");
 
-    let receipt = call(
+    let err = call(
         &tools,
         "task_body",
         json!({ "number": number, "body": &payload }),
     )
     .await
-    .expect("task_body ок");
-    assert!(receipt.contains("replaced"), "квитанция: {receipt}");
+    .expect_err("скопированная карточка отклоняется");
+    assert!(err.contains("embedded"), "причина отказа: {err}");
+    assert!(err.contains("line"), "строка находки: {err}");
 
     let stored = memory
         .read_issue("Задачи uwuwu", number)
@@ -2057,8 +2587,8 @@ async fn task_body_keeps_real_render_header_with_foreign_line() {
         .expect("read")
         .body;
     assert_eq!(
-        stored, payload,
-        "чужой ключ ломает срез — копия карточки пишется целиком: {stored}"
+        stored, body,
+        "чужой ключ ломает срез — но гард не даёт мусору лечь в тело: {stored}"
     );
 }
 
@@ -2114,6 +2644,7 @@ async fn mcp_tools_list_serves_canonical_task_types_only() {
     let state = Arc::new(super::McpState {
         bearer: Arc::new("t-bearer".into()),
         tools: tools.clone(),
+        oauth: None,
     });
     let app = super::mcp_router(state);
 
@@ -2209,6 +2740,7 @@ async fn mcp_task_edit_schema_lists_canonical_statuses() {
     let state = Arc::new(super::McpState {
         bearer: Arc::new("t-bearer".into()),
         tools: tools.clone(),
+        oauth: None,
     });
     let app = super::mcp_router(state);
 
@@ -2490,7 +3022,7 @@ async fn blob_put_over_limit_is_loud_through_dispatcher() {
     // границе, отказ юзкейса доходит агенту как текст ошибки (тестировщик
     // #1292 — диспетчерский слой поверх юзкейс-теста place()).
     let (tools, _memory) = hub();
-    let big = vec![b'a'; uwuwu_usecase::BLOB_MAX_BYTES + 1];
+    let big = vec![b'a'; uwuwu_usecase::blob_max_bytes() + 1];
     let err = call(
         &tools,
         "blob_put",
@@ -2504,7 +3036,7 @@ async fn blob_put_over_limit_is_loud_through_dispatcher() {
     .await
     .expect_err("громкий отказ по лимиту");
     assert!(err.contains("blob too big"), "{err}");
-    assert!(err.contains("the UC-06 precedent"), "{err}");
+    assert!(err.contains("[blob] max_bytes"), "{err}");
 }
 
 // ===== Батч-снос #1158: поверхность MCP (dry-run/confirm/ack/undo) =====
@@ -2655,7 +3187,7 @@ async fn goal_list_on_mcp_surface_carrier_hint_on_empty() {
 #[tokio::test]
 async fn goal_list_on_mcp_surface_unknown_project_is_honest() {
     let (tools, _) = hub();
-    let err = call(&tools, "goal_list", json!({ "project": "origa" }))
+    let err = call(&tools, "goal_list", json!({ "project": "demo-project" }))
         .await
         .expect_err("проект вне конфига фикстуры — честный NotFound");
     assert!(err.contains("is not in the pipeline config"), "{err}");
@@ -2845,7 +3377,7 @@ fn body_with_fat_tail_section() -> String {
 /// Сценарий 1 (#1572, BDD): task_body без body — громкий отказ с длиной
 /// текущего тела и рецептом следующего хода; носитель цел. Босый
 /// «empty body» (гард #406) дважды прочитан знающим агентом как успех
-/// (инстансы foilcap #31, 22–23.11) — отказ обязан сам объяснять ход.
+/// (инстансы tool-project #31, 22–23.11) — отказ обязан сам объяснять ход.
 #[tokio::test]
 async fn task_body_without_body_refuses_with_carrier_size_and_recipe() {
     let (tools, memory) = hub();
@@ -3189,39 +3721,13 @@ async fn radical_shrink_with_confirm_writes_and_receipt_carries_lengths() {
 /// опирается на прод-бакет и не закрепляет протухшие пресайны.
 #[tokio::test]
 async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
-    use super::test_support::{call_tool_wire, BlobHttpFake, BlobObjects};
+    use super::test_support::{call_tool_wire, BlobHttpFake, BlobObjects, HttpBlobStore};
     use crate::api::McpState;
     use axum::http::StatusCode;
 
     /// Пейлоад загрузки: та же строка служит иглой для оракула «байты не
     /// едут в контекст» и телом PUT — иначе ассерт не может упасть.
     const AGENT_BYTES: &[u8] = b"E2E-1537-agent-bytes";
-
-    struct TestHttpStore {
-        fake: BlobHttpFake,
-    }
-
-    #[async_trait::async_trait]
-    impl uwuwu_usecase::BlobStore for TestHttpStore {
-        async fn put(
-            &self,
-            key: &uwuwu_domain::BlobKey,
-            content_type: &str,
-            bytes: &[u8],
-        ) -> uwuwu_usecase::UsecaseResult<()> {
-            self.fake.objects.lock().expect("lock").insert(
-                key.as_str().to_string(),
-                (bytes.to_vec(), content_type.to_string()),
-            );
-            Ok(())
-        }
-        fn presign_get_url(&self, key: &uwuwu_domain::BlobKey) -> String {
-            self.fake.agent_get_url(key.as_str())
-        }
-        fn presign_put_url(&self, key: &uwuwu_domain::BlobKey, _content_type: &str) -> String {
-            self.fake.agent_put_url(key.as_str())
-        }
-    }
 
     /// Общий `tools/call` по проводу; эта приёмка ждёт успешный текст
     /// квитанции, а не голый JSON-RPC.
@@ -3237,7 +3743,7 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
 
     let fake = BlobHttpFake::start().await;
     let objects: BlobObjects = fake.objects.clone();
-    let store = Arc::new(TestHttpStore { fake });
+    let store = Arc::new(HttpBlobStore { fake });
     let (tools, _memory) = tool_hub(
         Arc::new(StubWiki),
         Arc::new(uwuwu_usecase::BlobUseCase::ready(store)),
@@ -3246,6 +3752,7 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
     let mcp = crate::api::mcp_router(Arc::new(McpState {
         bearer: Arc::new("wire-bearer".to_string()),
         tools,
+        oauth: None,
     }));
 
     // Шаг 1 агента: резервирование без байтов — квитанция несёт только
@@ -3358,6 +3865,103 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
         .await
         .expect("body");
     assert_eq!(got.as_ref(), AGENT_BYTES, "blob_get вернул залитые байты");
+}
+
+/// #1915 на проводе: тот же путь, что у агента — резервирование `.md`,
+/// заливка байтов из shell по пресайну, затем коммент по короткому ключу.
+/// Ни на одном шаге большой текст не едет в аргументах MCP-вызова.
+#[tokio::test]
+async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
+    use super::test_support::{call_tool_wire, BlobHttpFake, HttpBlobStore};
+    use crate::api::McpState;
+    use axum::http::StatusCode;
+
+    const REPORT: &str = "## Итог\n\nкавычки \" ' ` и \\ / — кириллица 🎯\nхвост-1915\n";
+
+    async fn wire_call(app: &axum::Router, name: &str, args: Value) -> String {
+        let (status, msg) = call_tool_wire(app, name, args, "wire-bearer").await;
+        assert_eq!(status, StatusCode::OK, "{msg}");
+        assert_eq!(msg["result"]["isError"], json!(false), "{msg}");
+        msg["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    let fake = BlobHttpFake::start().await;
+    let (tools, _memory) = tool_hub(
+        Arc::new(StubWiki),
+        Arc::new(uwuwu_usecase::BlobUseCase::ready(Arc::new(HttpBlobStore {
+            fake,
+        }))),
+        Arc::new(StubCronState::default()),
+    );
+    let mcp = crate::api::mcp_router(Arc::new(McpState {
+        bearer: Arc::new("wire-bearer".to_string()),
+        tools,
+        oauth: None,
+    }));
+
+    let created = wire_call(
+        &mcp,
+        "task_create",
+        json!({ "title": "t: wire blob comment", "body": "## П\n\nдо.\n" }),
+    )
+    .await;
+    let number = receipt_number(&created);
+
+    let reserved = wire_call(
+        &mcp,
+        "blob_put",
+        json!({ "filename": "report.md", "number": number }),
+    )
+    .await;
+    let put_line = reserved
+        .lines()
+        .find(|l| l.starts_with("PUT URL "))
+        .expect("PUT URL");
+    let put_url = put_line.rsplit(": ").next().expect("url").to_string();
+    let content_type = put_line
+        .split("send Content-Type: ")
+        .nth(1)
+        .expect("content type")
+        .split("):")
+        .next()
+        .expect("type")
+        .to_string();
+    let key = reserved
+        .lines()
+        .find_map(|l| l.strip_prefix("key: "))
+        .expect("key")
+        .to_string();
+    assert_eq!(content_type, "text/plain", "{reserved}");
+
+    let status = reqwest::Client::new()
+        .put(&put_url)
+        .header("content-type", &content_type)
+        .body(REPORT.as_bytes().to_vec())
+        .send()
+        .await
+        .expect("PUT report")
+        .status();
+    assert_eq!(status, StatusCode::OK, "отчёт залит из shell");
+
+    let posted = wire_call(
+        &mcp,
+        "task_comment",
+        json!({ "number": number, "text_blob": key }),
+    )
+    .await;
+    assert!(
+        posted.contains(&format!("{} bytes", REPORT.len())),
+        "{posted}"
+    );
+    let card = wire_call(&mcp, "task_get", json!({ "number": number })).await;
+    assert!(card.contains("хвост-1915"), "коммент на месте: {card}");
+    assert!(
+        card.contains("кавычки \" ' ` и \\ /"),
+        "текст не искажён: {card}"
+    );
 }
 
 /// Строка в Needs attention для проб #1619: вопрос ушёл из Design.
@@ -3499,6 +4103,10 @@ async fn task_edit_owner_answer_retry_outside_needs_attention_is_noted() {
     assert!(
         next.contains("owner_answer ignored"),
         "приписка вне NA: {next}"
+    );
+    assert!(
+        next.contains("not Draft → pipeline stage"),
+        "квитанция называет оба применения ключа: {next}"
     );
 }
 
@@ -3847,16 +4455,18 @@ async fn task_body_refuses_header_and_tail_without_body() {
     assert!(stored.contains("тело остаётся"), "носитель цел: {stored}");
 }
 
-/// #1648: копия карточки в `content` секции не оставляет ленту на носителе.
+/// #1648 + #2149 + #2166: копия карточки в `content` секции несёт чужие H2 и
+/// fm-шапку — отказ до записи, носитель цел (лента комментов не легла).
 #[tokio::test]
-async fn task_body_section_strips_copied_card_in_content() {
+async fn task_body_section_refuses_copied_card_in_content() {
     let (tools, memory) = hub();
-    let (number, _) = create_task(
-        &tools,
-        "t: копия в content",
-        "## Постановка\n\nтело.\n\n## План\n\nстарое.\n",
-    )
-    .await;
+    let original_body = "## Постановка\n\nтело.\n\n## План\n\nстарое.\n";
+    let (number, _) = create_task(&tools, "t: копия в content", original_body).await;
+    let source = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read source")
+        .body;
     call(
         &tools,
         "task_comment",
@@ -3868,7 +4478,7 @@ async fn task_body_section_strips_copied_card_in_content() {
         .await
         .expect("get");
     let copied = &card[card.find("--- fm ---").expect("fm")..];
-    let receipt = call(
+    let err = call(
         &tools,
         "task_body_section",
         json!({
@@ -3879,22 +4489,34 @@ async fn task_body_section_strips_copied_card_in_content() {
         }),
     )
     .await
-    .expect("section edit");
-    assert!(receipt.contains("replaced"), "квитанция: {receipt}");
+    .expect_err("скопированная карточка в content отклоняется");
+    assert!(
+        err.contains("foreign heading") || err.contains("embedded"),
+        "причина отказа: {err}"
+    );
+    assert!(err.contains("section «План»"), "секция в отказе: {err}");
     let stored = memory
         .read_issue("Задачи uwuwu", number)
         .await
         .expect("read")
         .body;
+    assert!(!stored.contains("--- fm ---"), "шапка не легла: {stored}");
     assert!(!stored.contains("--- comments"), "маркер не лёг: {stored}");
     assert!(
         !stored.contains("лента источника"),
         "лента не легла: {stored}"
     );
+    assert_eq!(stored, source, "носитель цел: {stored}");
 
-    // Плечо плана: лента в `content`, после неё дописан H2-хвост — он жив.
-    let (tail_no, _) =
-        create_task(&tools, "t: хвост после копии", "## Постановка\n\nтело.\n").await;
+    // Плечо плана: лента в `content`, после неё дописан H2-хвост — отказ,
+    // хвост источника не затирается (записи не было).
+    let tail_body = "## Постановка\n\nтело.\n";
+    let (tail_no, _) = create_task(&tools, "t: хвост после копии", tail_body).await;
+    let tail_source = memory
+        .read_issue("Задачи uwuwu", tail_no)
+        .await
+        .expect("read tail source")
+        .body;
     let tail_card = call(&tools, "task_get", json!({ "number": tail_no }))
         .await
         .expect("get tail");
@@ -3902,7 +4524,7 @@ async fn task_body_section_strips_copied_card_in_content() {
         "{}\n\n--- comments (latest 1 of 1) ---\n---\n2026-11-24T04:59:18Z\nлента источника\n\n## Хвост\n\nсохранённый хвост\n",
         &tail_card[tail_card.find("--- fm ---").expect("fm")..]
     );
-    let receipt = call(
+    let err = call(
         &tools,
         "task_body_section",
         json!({
@@ -3913,21 +4535,17 @@ async fn task_body_section_strips_copied_card_in_content() {
         }),
     )
     .await
-    .expect("section edit with tail");
-    assert!(receipt.contains("appended"), "квитанция: {receipt}");
+    .expect_err("H2-хвост в content отклоняется");
+    assert!(
+        err.contains("foreign heading") && err.contains("## Постановка"),
+        "первый чужой заголовок по порядку: {err}"
+    );
     let stored_tail = memory
         .read_issue("Задачи uwuwu", tail_no)
         .await
         .expect("read tail")
         .body;
-    assert!(
-        stored_tail.contains("## Хвост\n\nсохранённый хвост"),
-        "H2-хвост после копии цел: {stored_tail}"
-    );
-    assert!(
-        !stored_tail.contains("--- comments"),
-        "маркер не лёг: {stored_tail}"
-    );
+    assert_eq!(stored_tail, tail_source, "носитель цел: {stored_tail}");
     assert!(
         !stored_tail.contains("лента источника"),
         "лента не легла: {stored_tail}"
@@ -4100,6 +4718,7 @@ async fn blob_put_null_data_base64_reserves_over_wire_and_wrong_type_refuses() {
     let mcp = crate::api::mcp_router(Arc::new(McpState {
         bearer: Arc::new("wire-bearer".to_string()),
         tools,
+        oauth: None,
     }));
 
     let (status, msg) = call_tool_wire(
@@ -4132,5 +4751,372 @@ async fn blob_put_null_data_base64_reserves_over_wire_and_wrong_type_refuses() {
             .unwrap_or_default()
             .contains("data_base64 must be a base64 string"),
         "{wrong}"
+    );
+}
+
+/// Приём текста по blob-ключу (#1915): агент грузит байты в blob-канал,
+/// в arguments уходит короткий ключ — большой литерал не экранируется.
+async fn put_text_blob(tools: &ToolHub, number: u64, text: &str) -> String {
+    use base64::Engine as _;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(text.as_bytes());
+    let receipt = call(
+        tools,
+        "blob_put",
+        json!({
+            "filename": "report.md",
+            "data_base64": encoded,
+            "number": number,
+            "project": "uwuwu"
+        }),
+    )
+    .await
+    .expect("blob_put");
+    receipt
+        .lines()
+        .find_map(|line| line.strip_prefix("key: "))
+        .expect("key in the blob_put receipt")
+        .to_string()
+}
+
+#[tokio::test]
+async fn task_comment_takes_large_text_from_blob_key_verbatim() {
+    let (tools, _memory) = hub();
+    let (number, _) = create_task(&tools, "t: blob comment", "## П\n\nдо.\n").await;
+    let mut text = String::new();
+    for i in 0..240 {
+        text.push_str(&format!(
+            "строка {i}: кавычки \" ' ` и \\ / — кириллица 🎯\n"
+        ));
+    }
+    let marker = "хвост-контроль-1915";
+    text.push_str(marker);
+    assert!(
+        text.len() > 10_000,
+        "текст порядка десятка КБ: {}",
+        text.len()
+    );
+    let key = put_text_blob(&tools, number, &text).await;
+
+    let receipt = call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text_blob": key }),
+    )
+    .await
+    .expect("comment by key");
+    assert!(
+        receipt.contains(&format!("{} bytes", text.len())),
+        "{receipt}"
+    );
+
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("control read");
+    assert!(card.contains(marker), "хвост большого текста доехал");
+    assert!(
+        card.contains("кавычки \" ' ` и \\ /"),
+        "кавычки и слеши не искажены экранированием"
+    );
+}
+
+#[tokio::test]
+async fn task_comment_refuses_ambiguous_absent_and_wrong_text_sources() {
+    let (tools, _memory) = hub();
+    let (number, _) = create_task(&tools, "t: отказы текста", "## П\n\nдо.\n").await;
+    let key = put_text_blob(&tools, number, "из блоба").await;
+
+    let both = call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "инлайн", "text_blob": key }),
+    )
+    .await
+    .expect_err("обе формы — отказ");
+    assert!(both.contains("not both"), "{both}");
+
+    let absent = call(&tools, "task_comment", json!({ "number": number }))
+        .await
+        .expect_err("нет текста — отказ");
+    assert!(absent.contains("text_blob"), "{absent}");
+
+    let wrong = call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "body": "опечатка" }),
+    )
+    .await
+    .expect_err("body — чужой ключ");
+    assert!(wrong.contains("text_blob"), "{wrong}");
+    assert!(wrong.contains("the tool knows"), "{wrong}");
+
+    let bad_key = call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text_blob": "../etc/passwd" }),
+    )
+    .await
+    .expect_err("ключ вне гарда — отказ");
+    assert!(bad_key.contains("guard"), "{bad_key}");
+
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("control read");
+    assert!(
+        !card.contains("из блоба"),
+        "ни один коммент не ушёл: {card}"
+    );
+    assert!(!card.contains("инлайн"), "ни один коммент не ушёл: {card}");
+}
+
+#[tokio::test]
+async fn task_body_takes_full_body_from_blob_key() {
+    let (tools, _memory) = hub();
+    let (number, _) = create_task(&tools, "t: body blob", "## П\n\nстарое тело.\n").await;
+    let mut body = String::from("## Итог\n\nновое тело из блоба\n\n");
+    for i in 0..180 {
+        body.push_str(&format!("строка {i}: \"кавычки\" и \\ слеши\n"));
+    }
+    let key = put_text_blob(&tools, number, &body).await;
+
+    let receipt = call(
+        &tools,
+        "task_body",
+        json!({ "number": number, "project": "uwuwu", "body_blob": key }),
+    )
+    .await
+    .expect("body by key");
+    assert!(receipt.contains("body of #"), "{receipt}");
+
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("control read");
+    assert!(
+        card.contains("новое тело из блоба") && card.contains("строка 179:"),
+        "контрольное чтение: {card}"
+    );
+    assert!(!card.contains("старое тело."), "старое тело ушло: {card}");
+}
+
+/// High-находка ревью: пустой объект — это промах заливки, а не акт
+/// «очистить тело». Пустой/whitespace blob обязан отказать, носитель
+/// остаётся прежним; инлайн `body: ""` по-прежнему очищает осознанно.
+#[tokio::test]
+async fn empty_blob_never_clears_the_task_body() {
+    use uwuwu_usecase::BlobStore as _;
+
+    // blob_put с data_base64 сам отказывает пустой payload — объект
+    // кладём напрямую в носитель: ровно то, что остаётся после
+    // промашной заливки пресайном (потерянный --data-binary).
+    let store = Arc::new(crate::s3::MemoryBlobStore::default());
+    let blobs = Arc::new(uwuwu_usecase::BlobUseCase::ready(store.clone()));
+    let (tools, _memory) = tool_hub(
+        Arc::new(StubWiki),
+        blobs,
+        Arc::new(StubCronState::default()),
+    );
+    let original = "## П\n\nтело, которое нельзя терять.\n";
+    let (number, _) = create_task(&tools, "t: пустой блоб", original).await;
+    for (index, content) in ["", " \n\t "].into_iter().enumerate() {
+        let key = uwuwu_domain::BlobKey::parse(&format!("blobs/uwuwu/{number}/e{index}-empty.md"))
+            .expect("ключ пробы");
+        store
+            .put(&key, "text/plain", content.as_bytes())
+            .await
+            .expect("empty object in the store");
+        let key = key.as_str().to_string();
+        let err = call(
+            &tools,
+            "task_body",
+            json!({ "number": number, "project": "uwuwu", "body_blob": key }),
+        )
+        .await
+        .expect_err("пустой блоб — отказ");
+        assert!(err.contains("empty"), "{err}");
+        let card = call(&tools, "task_get", json!({ "number": number }))
+            .await
+            .expect("control read");
+        assert!(
+            card.contains("тело, которое нельзя терять."),
+            "тело сохранено: {card}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn task_body_refuses_both_text_sources() {
+    let (tools, _memory) = hub();
+    let (number, _) = create_task(&tools, "t: обе формы тела", "## П\n\nдо.\n").await;
+    let key = put_text_blob(&tools, number, "из блоба").await;
+    let err = call(
+        &tools,
+        "task_body",
+        json!({
+            "number": number,
+            "project": "uwuwu",
+            "body": "инлайн",
+            "body_blob": key
+        }),
+    )
+    .await
+    .expect_err("обе формы — отказ");
+    assert!(err.contains("not both"), "{err}");
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("control read");
+    assert!(!card.contains("из блоба"), "{card}");
+}
+
+#[test]
+fn descriptors_advertise_blob_text_channels() {
+    let list = tool_descriptors();
+    let comment = list
+        .as_array()
+        .expect("catalog")
+        .iter()
+        .find(|t| t["name"] == "task_comment")
+        .expect("task_comment in catalog");
+    let props = comment["inputSchema"]["properties"]
+        .as_object()
+        .expect("props");
+    assert!(
+        props.contains_key("text") && props.contains_key("text_blob"),
+        "обе формы текста в схеме: {props:?}"
+    );
+    let description = comment["description"].as_str().expect("description");
+    assert!(
+        description.contains("blob_put") && description.contains("UTF-8"),
+        "контракт приёма в описании: {description}"
+    );
+
+    let body = list
+        .as_array()
+        .expect("catalog")
+        .iter()
+        .find(|t| t["name"] == "task_body")
+        .expect("task_body in catalog");
+    let props = body["inputSchema"]["properties"]
+        .as_object()
+        .expect("props");
+    assert!(
+        props.contains_key("body") && props.contains_key("body_blob"),
+        "обе формы тела в схеме: {props:?}"
+    );
+}
+
+/// uwuwu#2010 (tester): главный путь каталога — форма возврата доходит
+/// до агента в ответе MCP tools/list, а не только во внутреннем дескрипторе.
+/// Повторяет живую пробу тестера: POST /mcp → result.tools → description.
+#[tokio::test]
+async fn mcp_tools_list_declares_return_form_of_every_tool() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    // Arrange
+    let (tools, _memory) = hub();
+    let state = Arc::new(super::McpState {
+        bearer: Arc::new("t-bearer".into()),
+        tools,
+        oauth: None,
+    });
+    let app = super::mcp_router(state);
+
+    // Act — тот же вызов, что делает агент при запросе каталога.
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("authorization", "Bearer t-bearer")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+
+    // Assert
+    let catalog = json["result"]["tools"]
+        .as_array()
+        .expect("tools/list отдаёт массив дескрипторов");
+    assert!(!catalog.is_empty(), "каталог tools/list пуст");
+    let mut array_forms = 0;
+    for tool in catalog {
+        let name = tool["name"].as_str().unwrap_or_default();
+        let description = tool["description"].as_str().unwrap_or_default();
+        if name == "task_list" {
+            assert!(
+                description.starts_with("Returns a JSON array:"),
+                "task_list: форма не объявлена: {description}"
+            );
+            array_forms += 1;
+        } else {
+            assert!(
+                description.starts_with("Returns a string:"),
+                "{name}: форма не объявлена: {description}"
+            );
+        }
+    }
+    assert_eq!(
+        array_forms, 1,
+        "только task_list вправе объявлять JSON-массив"
+    );
+}
+
+/// uwuwu#2010 (tester): объявленная форма против факта tools/call на
+/// представителях task_list/task_get/task_create: у task_list сверяется и
+/// объявление, и разбор вывода; у task_get и task_create — фактическая форма
+/// ответа. Дрейф хендлеров остальных тулов проба не ловит — остаток среза.
+#[tokio::test]
+async fn declared_return_form_matches_tool_call_reality() {
+    let (tools, _memory) = hub();
+
+    // task_list: объявлен массив — и текст разбирается в массив.
+    let catalog = tools.descriptors();
+    let list_desc = catalog
+        .as_array()
+        .expect("каталог — массив")
+        .iter()
+        .find(|t| t["name"] == "task_list")
+        .expect("task_list в каталоге")["description"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        list_desc.starts_with("Returns a JSON array:"),
+        "task_list: {list_desc}"
+    );
+    let list_text = call(&tools, "task_list", json!({}))
+        .await
+        .expect("task_list отвечает");
+    let parsed: Value = serde_json::from_str(&list_text).expect("task_list: не JSON-текст");
+    assert!(
+        parsed.is_array(),
+        "task_list объявил массив, а отдал: {list_text}"
+    );
+
+    // task_get: объявлена строка — карточка markdown, не объект с полями.
+    let (number, _) = create_task(&tools, "t: form match", "## Постановка\n\nТело.\n").await;
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("task_get отвечает");
+    assert!(
+        card.starts_with('#'),
+        "карточка — markdown-строка, не объект: {card}"
+    );
+
+    // task_create: подсказка обещает номер после # — квитанция его несёт.
+    let receipt = call(&tools, "task_create", json!({ "title": "t: form match 2" }))
+        .await
+        .expect("task_create отвечает");
+    assert!(
+        receipt_number(&receipt) > 0,
+        "квитанция без номера: {receipt}"
     );
 }

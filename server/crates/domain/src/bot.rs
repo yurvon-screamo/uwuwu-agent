@@ -1,7 +1,8 @@
 //! Боты на док-носителе (#1150): value-типы док-спеки и дифа жизненного
 //! цикла. Парс fm и диф-логика — юзкейс-слой (uwuwu_usecase::bots).
 
-/// Модель сессии бота: fm `model` = `provider/id[#variant]`.
+/// Модель сессии бота: fm `model` — алиас flash/common/smart или legacy
+/// `provider/id[#variant]`; резолв алиаса — в `bots/spec.rs` (usecase).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotModel {
     pub provider: String,

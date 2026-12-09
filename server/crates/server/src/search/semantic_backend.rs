@@ -3,7 +3,7 @@
 //! Эмбеддинги — локальная Ollama embeddinggemma-2 через Embedder-трейт (#1687).
 //! Инкремент — doc_hash в мета-таблице.
 
-use crate::search::semantic::{chunk_text, Embedder, EMBED_MODEL_DIMS};
+use crate::search::semantic::{chunk_text, search_dims, Embedder};
 use async_trait::async_trait;
 use lancedb::arrow::arrow_array::{
     Array, ArrayRef, FixedSizeListArray, Float32Array, Int32Array, Int64Array, LargeStringArray,
@@ -66,7 +66,7 @@ fn vector_dim(schema: &ArrowSchema) -> Option<usize> {
 /// True — таблицы подлежат сносу (переиндексирует штатный sync).
 fn dims_stale(dim: Option<usize>) -> bool {
     match dim {
-        Some(d) => d != EMBED_MODEL_DIMS,
+        Some(d) => d != search_dims(),
         None => false, // нет таблицы/колонки — гарду делать нечего
     }
 }
@@ -80,7 +80,7 @@ fn chunks_schema() -> Arc<ArrowSchema> {
             "vector",
             DataType::FixedSizeList(
                 Arc::new(ArrowField::new("item", DataType::Float32, true)),
-                EMBED_MODEL_DIMS as i32,
+                search_dims() as i32,
             ),
             false,
         ),
@@ -125,7 +125,7 @@ impl LanceSemanticBackend {
             if dims_stale(dim) {
                 tracing::warn!(
                     event = "semantic.dim_migration",
-                    old_dim = ?dim, new_dim = EMBED_MODEL_DIMS,
+                    old_dim = ?dim, new_dim = search_dims(),
                     "vector dims changed — индекс снесён, sync перестроит из первоисточника"
                 );
                 db.drop_table(CHUNKS, &[])
@@ -203,13 +203,30 @@ impl LanceSemanticBackend {
     }
 
     /// Обслуживание таблиц после чурна (#1436): компакция мелких фрагментов
-    /// и prune версий/файлов по ретеншену. Ретеншен — параметр: прод-вызов
-    /// из sync_index — константа `PROD_RETENTION`, интеграционный пин —
-    /// ноль (чурн-петля теста живёт секунды).
-    pub async fn maintain(&self, older_than: Duration) -> UsecaseResult<()> {
+    /// и prune версий/файлов по ретеншену. Ретеншен и политика компакции —
+    /// параметры: прод-вызов из sync_index берёт `PROD_RETENTION` /
+    /// `PROD_COMPACTION`, интеграционный пин — свои (чурн-петля теста
+    /// живёт секунды, строк в таблице единицы).
+    pub async fn maintain(
+        &self,
+        older_than: Duration,
+        policy: crate::search::maintenance::CompactionPolicy,
+    ) -> UsecaseResult<()> {
         for (name, label) in [(CHUNKS, "chunks"), (DOCS, "meta")] {
             let table = self.table_named(name).await?;
-            crate::search::maintenance::maintain_table(table, label, older_than).await?;
+            crate::search::maintenance::maintain_table(table, label, older_than, policy).await?;
+        }
+        // Компакция — самый крупный аллокатор тика; свободные чанки арен
+        // отдаём ОС сразу (#2018), не дожидаясь снапшота памяти.
+        match crate::search::maintenance::trim_allocator() {
+            Some(0) | None => {}
+            Some(released) => {
+                tracing::info!(
+                    event = "semantic.mem_trim",
+                    released,
+                    "Allocator pages returned"
+                );
+            }
         }
         Ok(())
     }
@@ -325,7 +342,7 @@ impl LanceSemanticBackend {
         let values = Float32Array::from(flat);
         let vector_col = FixedSizeListArray::new(
             Arc::new(ArrowField::new("item", DataType::Float32, true)),
-            EMBED_MODEL_DIMS as i32,
+            search_dims() as i32,
             Arc::new(values) as ArrayRef,
             None,
         );
@@ -444,8 +461,8 @@ impl SemanticBackend for LanceSemanticBackend {
     /// затем сообщить полноту индекса событием `semantic.index_state`.
     async fn sync_index(&self, budget: usize) -> UsecaseResult<usize> {
         // sha-инкремент: git blob-sha из дерева (один вызов) отсекает
-        // неизменённые ДО чтения содержимого — иначе сотни read_doc
-        // до первого изменённого = таймаут сайдкара (каскад 16.11)
+        // неизменённые ДО чтения содержимого — иначе сотни read_doc до
+        // первого изменённого (каскад 16.11); таймаут снят #1730, экономия чтений осталась.
         let shas: std::collections::HashMap<String, String> =
             self.wiki.doc_shas().await?.into_iter().collect();
         let known = self.known_hashes().await?;
@@ -474,7 +491,7 @@ impl SemanticBackend for LanceSemanticBackend {
             event = "semantic.index_state",
             docs = docs,
             chunks = chunks,
-            dim = EMBED_MODEL_DIMS,
+            dim = search_dims(),
             "Lance index state"
         );
         if changed > 0 {
@@ -488,7 +505,10 @@ impl SemanticBackend for LanceSemanticBackend {
             // индекс корректен, обслуживание догонит следующим чурном
             // (громкий warn вместо тишины и вместо часового бэкоффа синка).
             if let Err(e) = self
-                .maintain(crate::search::maintenance::PROD_RETENTION)
+                .maintain(
+                    crate::search::maintenance::PROD_RETENTION,
+                    crate::search::maintenance::PROD_COMPACTION,
+                )
                 .await
             {
                 tracing::warn!(
@@ -542,7 +562,7 @@ mod tests {
     #[test]
     fn dim_guard_flags_only_mismatch() {
         assert!(dims_stale(Some(1536))); // Gemini-эпоха против Ollama 768
-        assert!(!dims_stale(Some(EMBED_MODEL_DIMS)));
+        assert!(!dims_stale(Some(search_dims())));
         assert!(!dims_stale(None)); // пустой volume — миграции нет
     }
 }

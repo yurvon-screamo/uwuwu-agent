@@ -15,25 +15,22 @@ fn strings(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         .collect()
 }
 
+/// uwuwu#1726: канон из загруженного конфига, без литералов моделей.
 fn canonical_raws() -> HashMap<String, String> {
-    strings(&[
-        ("flash", "opencode-go/hy4-flash-free#high"),
-        ("common", "opencode-go/muse-spark-1.3-contributor#high"),
-        ("smart", "zai-coding-plan/glm-5.4#high"),
-    ])
+    crate::runtime_cfg::executor::aliases()
 }
 
 fn canonical_assignment_raws() -> HashMap<String, String> {
     strings(&[
-        ("default", "flash"),
+        ("default", "common"),
         ("developer", "flash"),
         ("plan-reviewer", "smart"),
         ("code-quality-reviewer", "smart"),
         ("tester", "flash"),
         ("test-reviewer", "smart"),
-        ("analyst", "flash"),
-        ("analyst-reviewer", "smart"),
-        ("dreamer", "common"),
+        ("analyst", "common"),
+        ("analyst-reviewer", "common"),
+        ("dreamer", "smart"),
     ])
 }
 
@@ -42,9 +39,10 @@ fn complexity_shift_moves_alias_before_raw_model_selection() {
     let models =
         SpawnModels::from_config(Some(&canonical_raws()), Some(&canonical_assignment_raws()))
             .expect("явная карта валидна");
-    let flash = SpawnModel::parse("opencode-go/hy4-flash-free#high").unwrap();
-    let common = SpawnModel::parse("opencode-go/muse-spark-1.3-contributor#high").unwrap();
-    let smart = SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap();
+    let aliases = canonical_raws();
+    let flash = SpawnModel::parse(&aliases["flash"]).unwrap();
+    let common = SpawnModel::parse(&aliases["common"]).unwrap();
+    let smart = SpawnModel::parse(&aliases["smart"]).unwrap();
 
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::Regular),
@@ -101,9 +99,10 @@ fn peak_filter_follows_shifted_model_including_synthetic_map() {
     )
     .expect("синтетическая карта валидна");
     let shifted_tester = synthetic.for_agent_shifted(Agent::Tester, Complexity::High);
+    let smart_raw = canonical_raws();
     assert_eq!(
         shifted_tester,
-        SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap()
+        SpawnModel::parse(&smart_raw["smart"]).unwrap()
     );
     assert!(peak_applies(&shifted_tester));
     assert_eq!(peak_policy_for_model(policy, &shifted_tester), policy);
@@ -112,23 +111,30 @@ fn peak_filter_follows_shifted_model_including_synthetic_map() {
 #[test]
 fn canonical_carries_owner_model_map() {
     let models = SpawnModels::canonical();
-    let flash = SpawnModel::parse("opencode-go/hy4-flash-free#high").unwrap();
-    let common = SpawnModel::parse("opencode-go/muse-spark-1.3-contributor#high").unwrap();
-    let smart = SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap();
+    let aliases = canonical_raws();
+    let flash = SpawnModel::parse(&aliases["flash"]).unwrap();
+    let common = SpawnModel::parse(&aliases["common"]).unwrap();
+    let smart = SpawnModel::parse(&aliases["smart"]).unwrap();
 
-    for agent in [Agent::Developer, Agent::Analyst, Agent::Tester] {
+    for agent in [Agent::Developer, Agent::Tester] {
         assert_eq!(models.for_agent(agent), flash, "{agent:?} — flash");
     }
-    assert_eq!(models.for_agent(Agent::Dreamer), common, "Dreamer — common");
+    let analyst = Agent::Analyst;
+    assert_eq!(models.for_agent(analyst), common, "{analyst:?} — common");
     for agent in [
+        Agent::Dreamer,
         Agent::PlanReviewer,
         Agent::CodeQualityReviewer,
         Agent::TestReviewer,
-        Agent::AnalystReviewer,
     ] {
         assert_eq!(models.for_agent(agent), smart, "{agent:?} — smart");
     }
-    assert_eq!(models.for_default(), flash, "bootstrap — flash");
+    assert_eq!(
+        models.for_agent(Agent::AnalystReviewer),
+        common,
+        "AnalystReviewer — common"
+    );
+    assert_eq!(models.for_default(), common, "bootstrap — common");
 }
 
 #[test]
@@ -139,11 +145,12 @@ fn alias_level_stays_available_at_runtime() {
         models.alias_for_agent(Agent::PlanReviewer),
         ModelAlias::Smart
     );
-    assert_eq!(models.alias_for_agent(Agent::Analyst), ModelAlias::Flash);
-    assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Flash));
+    assert_eq!(models.alias_for_agent(Agent::Analyst), ModelAlias::Common);
+    assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Common));
+    let aliases = canonical_raws();
     assert_eq!(
         models.model_for_alias(ModelAlias::Common),
-        &SpawnModel::parse("opencode-go/muse-spark-1.3-contributor#high").unwrap()
+        &SpawnModel::parse(&aliases["common"]).unwrap()
     );
 }
 
@@ -174,7 +181,12 @@ fn aliases_only_keep_canonical_assignments() {
         want,
         "Разработчик — новый flash"
     );
-    assert_eq!(models.for_default(), want, "bootstrap — новый flash");
+    let common_want = SpawnModel::parse("p/common#high").unwrap();
+    assert_eq!(
+        models.for_default(),
+        common_want,
+        "bootstrap — канон (common), не новый flash"
+    );
     assert_eq!(models.for_agent(Agent::Tester), want, "tester — flash");
 }
 
@@ -186,13 +198,14 @@ fn assignments_only_keep_canonical_aliases() {
         ("tester", "flash"),
     ]);
     let models = SpawnModels::from_config(None, Some(&assignments)).unwrap();
+    let aliases = canonical_raws();
     assert_eq!(
         models.for_agent(Agent::Developer),
-        SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap()
+        SpawnModel::parse(&aliases["smart"]).unwrap()
     );
     assert_eq!(
         models.for_agent(Agent::Tester),
-        SpawnModel::parse("opencode-go/hy4-flash-free#high").unwrap()
+        SpawnModel::parse(&aliases["flash"]).unwrap()
     );
 }
 
@@ -283,13 +296,18 @@ fn bad_raw_in_alias_section_names_alias() {
 #[test]
 fn missing_agent_key_falls_back_to_canon() {
     let aliases = ModelAliases::canonical();
-    let assignments = HashMap::from([("default".to_string(), ModelAlias::Flash)]);
+    let assignments = HashMap::from([("dreamer".to_string(), ModelAlias::Flash)]);
     let models = SpawnModels::new(aliases, assignments);
     assert_eq!(
         models.for_agent(Agent::Tester),
         SpawnModels::canonical().for_agent(Agent::Tester)
     );
     assert_eq!(models.for_default(), SpawnModels::canonical().for_default());
+    assert_eq!(
+        models.for_agent(Agent::Dreamer),
+        SpawnModel::parse(&crate::runtime_cfg::executor::aliases()["flash"]).unwrap(),
+        "явный ключ побеждает канон"
+    );
 }
 
 #[test]
@@ -332,8 +350,15 @@ fn one_alias_edit_changes_whole_group() {
     aliases.insert("flash".into(), "p/new-flash#high".into());
     let models = SpawnModels::from_config(Some(&aliases), None).unwrap();
     let want = SpawnModel::parse("p/new-flash#high").unwrap();
-    for key in ["default", "developer", "analyst", "tester"] {
+    for key in ["developer", "tester"] {
         assert_eq!(models.get(key), Some(&want), "{key} — новый flash");
+    }
+    for key in ["default", "analyst"] {
+        assert_eq!(
+            models.get(key),
+            Some(&SpawnModel::parse(&aliases["common"]).unwrap()),
+            "{key} — common, правка flash его не задевает (#1830, #1833)"
+        );
     }
 }
 

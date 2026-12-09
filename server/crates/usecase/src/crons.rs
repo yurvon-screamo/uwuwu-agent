@@ -770,14 +770,23 @@ mod tests {
             self.0.lock().unwrap().insert(slug.into(), content.into());
             Ok(())
         }
-        async fn append_doc(&self, slug: &str, line: &str, _m: &str) -> UsecaseResult<usize> {
+        async fn append_doc(
+            &self,
+            slug: &str,
+            line: &str,
+            _m: &str,
+            _now: &str,
+        ) -> UsecaseResult<crate::AppendOutcome> {
             self.0
                 .lock()
                 .unwrap()
                 .entry(slug.into())
                 .or_default()
                 .push_str(&format!("{line}\n"));
-            Ok(0)
+            Ok(crate::AppendOutcome {
+                lines: 0,
+                fm: crate::fm_guard::AppendFm::NoHeader,
+            })
         }
     }
 
@@ -1061,9 +1070,9 @@ mod tests {
         let u = CronUseCase::new(
             wiki,
             Arc::new(SessionRouter::new(
-                "kisa",
+                "node-a",
                 live.clone(),
-                vec![("redmi".into(), failing)],
+                vec![("node-b".into(), failing)],
                 std::collections::HashMap::new(),
             )),
             clock.clone(),
@@ -1334,9 +1343,9 @@ mod tests {
         let failing: crate::router::Gateway = Arc::new(FailingSessions);
         let (u2, state2) = cron_uc_router(
             SessionRouter::new(
-                "kisa",
+                "node-a",
                 scan,
-                vec![("redmi".into(), failing)],
+                vec![("node-b".into(), failing)],
                 std::collections::HashMap::new(),
             ),
             1_000_000_000,
@@ -1598,7 +1607,7 @@ mod tests {
         // кронов, ассеты) — не мастера; project — опциональный фильтр
         // (cron_list без проекта — все кроны).
         let mut docs = std::collections::HashMap::new();
-        for (name, project) in [("крон-а", "uwuwu"), ("крон-б", "origa")] {
+        for (name, project) in [("крон-а", "uwuwu"), ("крон-б", "demo-project")] {
             docs.insert(
                 format!("cron/{name}/README"),
                 format!("---\ntitle: {name}\nschedule: 1h\nproject: {project}\n---\nТело"),

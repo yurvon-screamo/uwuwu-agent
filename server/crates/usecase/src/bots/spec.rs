@@ -1,9 +1,11 @@
 //! Парс док-спеки бота: fm-шапка (fm_lite, паритет кронов) → BotSpec.
-//! Обязательные поля: model (`provider/id[#variant]`), token_env,
-//! workspace. Битый fm — громкая ошибка парса (молчаливый пропуск
-//! прячет опечатку владельца).
+//! Обязательные поля: model (алиас flash/common/smart или legacy
+//! `provider/id[#variant]`), token_env, workspace. Алиас резолвится в
+//! raw-модель через карту `[executor.model_aliases]`; неизвестный алиас —
+//! громкая ошибка парса (молчаливый пропуск прячет опечатку владельца).
 
 use crate::fm_lite;
+use crate::model_aliases::{ModelAlias, ModelAliases};
 use uwuwu_domain::{BotModel, BotSpec};
 
 /// None/error-строки fm считаются незаданными.
@@ -14,12 +16,24 @@ fn field<'a>(fm: &'a std::collections::BTreeMap<String, String>, key: &str) -> O
         .filter(|v| !v.is_empty())
 }
 
-/// Парс док-спеки; Err — человекочитаемая причина (супервизор логирует
-/// warn раз на тик — bot.spec_invalid).
+/// Парс док-спеки с канон-картой алиасов: точка входа для вызывающих без
+/// серверного конфига. Прод-супервизор использует
+/// [`parse_bot_doc_with_aliases`] — карту из `[executor.model_aliases]`.
 pub fn parse_bot_doc(slug: &str, md: &str) -> Result<BotSpec, String> {
+    parse_bot_doc_with_aliases(slug, md, &ModelAliases::canonical())
+}
+
+/// Парс док-спеки; Err — человекочитаемая причина (супервизор логирует
+/// warn раз на тик — bot.spec_invalid). Алиас `model` резолвится через
+/// переданную карту; legacy raw-id разбирается как раньше.
+pub fn parse_bot_doc_with_aliases(
+    slug: &str,
+    md: &str,
+    aliases: &ModelAliases,
+) -> Result<BotSpec, String> {
     let fm = fm_lite::parse(md);
     let model_raw = field(&fm, "model").ok_or("нет fm model")?;
-    let model = parse_model(model_raw)?;
+    let model = parse_model(model_raw, aliases)?;
     let token_env = field(&fm, "token_env")
         .ok_or("нет fm token_env")?
         .to_string();
@@ -46,8 +60,26 @@ pub fn parse_bot_doc(slug: &str, md: &str) -> Result<BotSpec, String> {
     })
 }
 
-/// `provider/id[#variant]` → BotModel.
-fn parse_model(raw: &str) -> Result<BotModel, String> {
+/// Алиас → raw-модель карты, legacy `provider/id[#variant]` → разбор как
+/// раньше. Всё, что не алиас и не raw-id, — громкая ошибка с именем значения.
+fn parse_model(raw: &str, aliases: &ModelAliases) -> Result<BotModel, String> {
+    match ModelAlias::parse(raw) {
+        Ok(alias) => {
+            let spawn = aliases.get(alias);
+            Ok(BotModel {
+                provider: spawn.model.provider().to_string(),
+                id: spawn.model.id().to_string(),
+                variant: spawn.variant.clone(),
+            })
+        }
+        Err(_) if raw.contains('/') => parse_raw_model(raw),
+        Err(_) => Err(format!(
+            "model: неизвестный алиас '{raw}' (flash/common/smart) или raw provider/id"
+        )),
+    }
+}
+
+fn parse_raw_model(raw: &str) -> Result<BotModel, String> {
     let (prov_id, variant) = raw
         .split_once('#')
         .map_or((raw, None), |(p, v)| (p, Some(v.trim().to_string())));
@@ -69,7 +101,7 @@ mod tests {
     use super::*;
 
     const DOC: &str = "---\ntitle: Помощник\nmodel: opencode-go/hy4-flash-free#low\n\
-token_env: UWUWU_BOT_TOKEN_HELPER\nowner: @yurvon\nworkspace: /home/yurvon/uwuwu-agent\n\
+token_env: UWUWU_BOT_TOKEN_HELPER\nowner: @operator\nworkspace: /home/operator/uwuwu-agent\n\
 greeting: Привет!\nenabled: false\n---\n\n## Методичка\nсоздавай Draft";
 
     #[test]
@@ -80,8 +112,8 @@ greeting: Привет!\nenabled: false\n---\n\n## Методичка\nсозд�
         assert_eq!(s.model.id, "hy4-flash-free");
         assert_eq!(s.model.variant.as_deref(), Some("low"));
         assert_eq!(s.token_env, "UWUWU_BOT_TOKEN_HELPER");
-        assert_eq!(s.owner.as_deref(), Some("yurvon"), "@ срезается");
-        assert_eq!(s.workspace, "/home/yurvon/uwuwu-agent");
+        assert_eq!(s.owner.as_deref(), Some("operator"), "@ срезается");
+        assert_eq!(s.workspace, "/home/operator/uwuwu-agent");
         assert_eq!(s.greeting.as_deref(), Some("Привет!"));
         assert!(!s.enabled);
         assert!(s.manual.starts_with("## Методичка"));
@@ -106,6 +138,86 @@ greeting: Привет!\nenabled: false\n---\n\n## Методичка\nсозд�
             let s = parse_bot_doc("s", &md).unwrap();
             assert!(!s.enabled, "enabled: {v} должно гасить бота");
         }
+    }
+
+    fn custom_aliases() -> ModelAliases {
+        ModelAliases::new(
+            uwuwu_domain::SpawnModel::parse("flash-prov/flash-id#low").unwrap(),
+            uwuwu_domain::SpawnModel::parse("common-prov/common-id").unwrap(),
+            uwuwu_domain::SpawnModel::parse("smart-prov/smart-id#high").unwrap(),
+        )
+    }
+
+    fn alias_doc(alias: &str) -> String {
+        format!("---\nmodel: {alias}\ntoken_env: TOK\nworkspace: /w\n---\nтело")
+    }
+
+    #[test]
+    fn alias_resolves_to_configured_raw_model() {
+        let spec = parse_bot_doc_with_aliases("s", &alias_doc("smart"), &custom_aliases()).unwrap();
+        assert_eq!(spec.model.provider, "smart-prov");
+        assert_eq!(spec.model.id, "smart-id");
+        assert_eq!(spec.model.variant.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn alias_without_variant_has_no_variant() {
+        let spec =
+            parse_bot_doc_with_aliases("s", &alias_doc("common"), &custom_aliases()).unwrap();
+        assert_eq!(spec.model.provider, "common-prov");
+        assert_eq!(spec.model.variant, None);
+    }
+
+    #[test]
+    fn unknown_alias_fails_loudly_with_name() {
+        let error = parse_bot_doc_with_aliases("s", &alias_doc("ultrasmart"), &custom_aliases())
+            .unwrap_err();
+        assert!(error.contains("ultrasmart"), "{error}");
+    }
+
+    /// Алиас из `[executor.model_aliases]` (как его строит main) доезжает
+    /// до BotModel: канон-карта в тесте не должна маскировать конфиг.
+    #[test]
+    fn config_map_drives_alias_resolution() {
+        let raw: std::collections::HashMap<String, String> = [
+            ("flash".into(), "flash-prov/flash-id#low".into()),
+            ("common".into(), "common-prov/common-id".into()),
+            ("smart".into(), "smart-prov/smart-id#high".into()),
+        ]
+        .into_iter()
+        .collect();
+        let aliases = ModelAliases::from_map(&raw).expect("карта конфига");
+        let spec = parse_bot_doc_with_aliases("s", &alias_doc("smart"), &aliases).unwrap();
+        assert_eq!(spec.model.provider, "smart-prov");
+        assert_eq!(spec.model.id, "smart-id");
+        assert_eq!(spec.model.variant.as_deref(), Some("high"));
+    }
+
+    /// Legacy fm: raw-id не должен резолвиться через карту алиасов.
+    #[test]
+    fn legacy_raw_model_ignores_alias_map() {
+        let md = "---\nmodel: legacy-prov/legacy-id#low\ntoken_env: TOK\nworkspace: /w\n---\nтело";
+        let spec = parse_bot_doc_with_aliases("s", md, &custom_aliases()).unwrap();
+        assert_eq!(spec.model.provider, "legacy-prov");
+        assert_eq!(spec.model.id, "legacy-id");
+        assert_eq!(spec.model.variant.as_deref(), Some("low"));
+    }
+
+    /// Обёртка без конфига тоже обязана вернуть raw-модель, а не алиас.
+    #[test]
+    fn legacy_entry_point_resolves_canonical_alias() {
+        let spec = parse_bot_doc("s", &alias_doc("smart")).unwrap();
+        assert_eq!(spec.model.provider, "zai-coding-plan");
+        assert_eq!(spec.model.id, "glm-5.4");
+        assert_eq!(spec.model.variant.as_deref(), Some("high"));
+    }
+
+    /// Опечатка в регистре алиаса — не тихая подмена моделью по умолчанию.
+    #[test]
+    fn alias_case_typo_fails_loudly_with_name() {
+        let error =
+            parse_bot_doc_with_aliases("s", &alias_doc("Smart"), &custom_aliases()).unwrap_err();
+        assert!(error.contains("Smart"), "{error}");
     }
 
     #[test]

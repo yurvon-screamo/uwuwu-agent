@@ -1,7 +1,7 @@
 //! Серверный rename статуса канбана (#1447): pre-image → мутация →
 //! post-verify → громкий отказ с pre-image в журнале. Семья гвардов
 //! тихой потери носителя (#1158/#1409): replace-семантика updateProjectV2Field
-//! безопасной не считается (инцидент origa 20.11, корень не установлен) —
+//! безопасной не считается (инцидент demo-project 20.11, корень не установлен) —
 //! гарантию даёт дословный pre-image payload + контрольное чтение после
 //! записи. Мутация — GraphQL (REST ProjectsV2 полей не мутирует —
 //! docs.github.com 22.11: только List/Add/Get), контрольные чтения —
@@ -81,7 +81,10 @@ pub trait BoardStatusRepo: Send + Sync {
 
 /// Контрольных чтений каталога после мутации: read-лаг Projects v2
 /// минутного масштаба (ADR-113) — лаг-форма не отказ (см. VerifyOutcome).
-pub const VERIFY_ATTEMPTS: usize = 3;
+/// Один ключ `[pipeline] verify_attempts` на оба сайта (uwuwu#1726).
+pub fn verify_attempts() -> usize {
+    crate::runtime_cfg::pipeline::verify_attempts()
+}
 
 /// Ожидаемый набор после rename: pre-image с одним изменённым именем
 /// (id/color/description сохранены) — материал всех verify-сверок.
@@ -381,7 +384,7 @@ impl BoardStatusRenameUseCase {
     }
 
     /// Post-verify: payload мутации → контрольные чтения каталога
-    /// (VERIFY_ATTEMPTS на read-лаг носителя, ADR-113) → распределение
+    /// (`[pipeline] verify_attempts` на read-лаг носителя, ADR-113) → распределение
     /// значений. Возврат — after-дистрибуция + флаг лага (для warn).
     async fn verify_fresh(
         &self,
@@ -426,10 +429,12 @@ impl BoardStatusRenameUseCase {
             })
             .collect();
         let mut lagged = false;
-        for attempt in 0..VERIFY_ATTEMPTS {
+        let attempts = verify_attempts();
+        for attempt in 0..attempts {
             if attempt > 0 {
-                // пауза между контрольными чтениями (секундный лаг видимости)
-                self.clock.sleep_ms(1000);
+                // пауза между контрольными чтениями — [pipeline] verify_pause_ms
+                self.clock
+                    .sleep_ms(crate::runtime_cfg::pipeline::verify_pause_ms());
             }
             // контрольное чтение после УЖЕ применённой мутации: транспортный
             // отказ не «ничего не произошло» — рамка журнала обязательна
@@ -451,7 +456,7 @@ impl BoardStatusRenameUseCase {
             match verify_surface(&pre_names_only, &expected_names_only, &as_options) {
                 VerifyOutcome::Ok => break,
                 VerifyOutcome::Fail(reason) => return Err(self.verify_failed(&flow.board, reason)),
-                VerifyOutcome::Lag if attempt + 1 == VERIFY_ATTEMPTS => {
+                VerifyOutcome::Lag if attempt + 1 == attempts => {
                     lagged = true;
                 }
                 VerifyOutcome::Lag => {}
@@ -526,8 +531,9 @@ impl RenameFlow {
         if lagged {
             warnings.push(format!(
                 "carrier read lagged (catalog and/or row values still show old names \
-                 after {VERIFY_ATTEMPTS} checks); structural checks passed (payload \
-                 id-set + non-empty values)"
+                 after {} checks); structural checks passed (payload \
+                 id-set + non-empty values)",
+                verify_attempts()
             ));
         }
         RenameReport {

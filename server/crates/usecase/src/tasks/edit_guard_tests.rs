@@ -12,7 +12,7 @@ use crate::ports::{
 use crate::tasks::write::{TaskPatch, TaskWriteUseCase, TaskWriter};
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
-use uwuwu_domain::{BranchName, Slot, Status, Task, TaskFields, UtcMinute};
+use uwuwu_domain::{BranchName, ReviewVerdict, Slot, Status, Task, TaskFields, UtcMinute};
 
 /// Фейк с расщеплённой правдой: снапшот (read_board) против носителя
 /// (row_status/set_status) — воспроизведение составного бага #1235.
@@ -271,21 +271,23 @@ impl Clock for FixedClock {
     }
 }
 
-/// edit() state/clock не касается — мёртвые заглушки под конструкцию.
-struct NopState;
+/// edit() пишет и стирает отложенный вердикт (#1837) — state фиксирует
+/// запись вердикта; прочее — мёртвые заглушки под конструкцию.
+#[derive(Default)]
+struct VerdictRecordingState(Mutex<Option<uwuwu_domain::ReviewVerdict>>);
 
-impl TickStateStore for NopState {
-    fn last_comment_id(&self, _: &str, _: u64) -> Option<String> {
+impl TickStateStore for VerdictRecordingState {
+    fn last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str) -> Option<String> {
         None
     }
+
+    fn set_last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str, _: &str) {}
 
     fn last_seen_status(&self, _: &str, _: u64) -> Option<Status> {
         None
     }
 
     fn set_last_seen_status(&self, _: &str, _: u64, _: Status) {}
-
-    fn set_last_comment_id(&self, _: &str, _: u64, _: &str) {}
 
     fn dreamer_mark(&self, _: &str) -> Option<DreamerMark> {
         None
@@ -324,6 +326,10 @@ impl TickStateStore for NopState {
     }
     fn mark_lost_session(&self, _: &str, _: u64, _: Status) {}
     fn clear_lost_session(&self, _: &str, _: u64) {}
+    fn class_conflict_explained(&self, _: &str, _: u64) -> bool {
+        false
+    }
+    fn set_class_conflict_explained(&self, _: &str, _: u64, _: bool) {}
 
     fn clear_spawn_ms(&self, _: &str, _: u64, _: Slot) {}
     fn round_reentry_pending(&self, _: &str, _: u64) -> bool {
@@ -331,6 +337,10 @@ impl TickStateStore for NopState {
     }
     fn set_round_reentry_pending(&self, _: &str, _: u64) {}
     fn clear_round_reentry_pending(&self, _: &str, _: u64) {}
+    fn dev_boundary(&self, _: &str, _: u64) -> Option<(u32, bool)> {
+        None
+    }
+    fn set_dev_boundary(&self, _: &str, _: u64, _: Option<(u32, bool)>) {}
 
     fn last_analys_ms(&self, _: &str, _: u64) -> Option<u64> {
         None
@@ -376,6 +386,14 @@ impl TickStateStore for NopState {
     }
 
     fn set_review_rounds(&self, _: &str, _: u64, _: u32) {}
+
+    fn review_verdict(&self, _: &str, _: u64) -> Option<uwuwu_domain::ReviewVerdict> {
+        *self.0.lock().unwrap()
+    }
+
+    fn set_review_verdict(&self, _: &str, _: u64, verdict: Option<uwuwu_domain::ReviewVerdict>) {
+        *self.0.lock().unwrap() = verdict;
+    }
 
     fn own_comment(&self, _: &str) -> bool {
         false
@@ -445,7 +463,7 @@ fn writer_with(board: Arc<StaleBoard>, fields: Arc<dyn IssueFieldStore>) -> Task
         fields,
         boards: vec![("uwuwu".into(), "B".into())],
         clock: Arc::new(FixedClock),
-        state: Arc::new(NopState),
+        state: Arc::new(VerdictRecordingState::default()),
     }
 }
 
@@ -645,6 +663,72 @@ async fn fact_track_row_finishes_to_review() {
         .await
         .expect("fact_track-ребро ReviewResult → Review открыто флагом");
     assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
+}
+
+#[tokio::test]
+async fn fact_track_testing_refusal_names_the_recipe_per_edge() {
+    // #1933: у fact_track-строки тест-контур закрыт, и отказ называет
+    // рецепт своего ребра — иначе агент пробует то же ребро снова.
+    let cases = [
+        (
+            Status::ReviewResult,
+            "clean approve goes to Review (Result review → Review)",
+        ),
+        (
+            Status::InProgress,
+            "the next stage is Result review; the jump to Review is direct-only",
+        ),
+    ];
+    for (from, recipe) in cases {
+        let board = Arc::new(StaleBoard {
+            snapshot: vec![StaleBoard::task(11, from)],
+            carrier: vec![StaleBoard::task(11, from)],
+            cached: vec![StaleBoard::task(11, from)],
+            writes: Mutex::new(vec![]),
+            fresh_reads: Mutex::new(0),
+            fresh_err: false,
+        });
+        let err = writer_with(board.clone(), Arc::new(FactTrackFields))
+            .edit(
+                "uwuwu",
+                11,
+                TaskPatch {
+                    status: Some(Status::Testing),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect_err("тест-контур закрыт флагом");
+        let text = err.to_string();
+        assert!(
+            text.contains(recipe),
+            "отказ {from:?} несёт рецепт ребра: {text}"
+        );
+    }
+    // Обычная строка подсказку про fact_track не получает.
+    let board = Arc::new(StaleBoard {
+        snapshot: vec![StaleBoard::task(11, Status::ReviewResult)],
+        carrier: vec![StaleBoard::task(11, Status::ReviewResult)],
+        cached: vec![StaleBoard::task(11, Status::ReviewResult)],
+        writes: Mutex::new(vec![]),
+        fresh_reads: Mutex::new(0),
+        fresh_err: false,
+    });
+    let err = writer_with(board, Arc::new(EmptyFields))
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status: Some(Status::UserReview),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("ReviewResult → Review без флага закрыт");
+    assert!(
+        !err.to_string().contains("fact_track row"),
+        "обычная строка рецепта не получает: {err}"
+    );
 }
 
 #[tokio::test]
@@ -1098,4 +1182,219 @@ async fn fact_track_cache_edge_spends_no_fresh_read() {
         Status::UserReview,
     )
     .await;
+}
+
+/// Фикстура вердикт-тестов (#1837): строка в Result review, state с
+/// журналом вердикта — write-path пишет и стирает отложенный вердикт.
+fn verdict_fixture() -> (
+    Arc<StaleBoard>,
+    Arc<VerdictRecordingState>,
+    TaskWriteUseCase,
+) {
+    let board = Arc::new(StaleBoard {
+        snapshot: vec![StaleBoard::task(11, Status::ReviewResult)],
+        carrier: vec![StaleBoard::task(11, Status::ReviewResult)],
+        cached: vec![StaleBoard::task(11, Status::ReviewResult)],
+        writes: Mutex::new(vec![]),
+        fresh_reads: Mutex::new(0),
+        fresh_err: false,
+    });
+    let state = Arc::new(VerdictRecordingState::default());
+    let writer = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FilledFields),
+        boards: vec![("uwuwu".into(), "B".into())],
+        clock: Arc::new(FixedClock),
+        state: state.clone(),
+    };
+    (board, state, writer)
+}
+
+async fn edit_verdict_status(
+    writer: &TaskWriteUseCase,
+    status: Option<Status>,
+    verdict: Option<ReviewVerdict>,
+) -> UsecaseResult<()> {
+    writer
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status,
+                verdict,
+                ..Default::default()
+            },
+        )
+        .await
+        .map(|_| ())
+}
+
+#[tokio::test]
+async fn status_edit_with_verdict_parks_it_in_state() {
+    // #1837: один вызов = переход + вердикт; write-path откладывает
+    // вердикт сразу после успешной записи статуса.
+    let (board, state, writer) = verdict_fixture();
+    edit_verdict_status(
+        &writer,
+        Some(Status::InProgress),
+        Some(ReviewVerdict::Approve),
+    )
+    .await
+    .expect("ReviewResult → In Progress легален");
+    assert_eq!(board.writes(), vec![(11, Status::InProgress)]);
+    assert_eq!(
+        state.0.lock().unwrap().clone(),
+        Some(ReviewVerdict::Approve),
+        "вердикт отложен в state вместе со статусной записью"
+    );
+}
+
+#[tokio::test]
+async fn status_edit_without_verdict_clears_the_pending_one() {
+    // Инвариант (#1837): отложенный вердикт всегда описывает последнюю
+    // статусную запись — возврат без вердикта (дев сдал работу, владелец
+    // забрал строку) стирает approve до потребления тиком.
+    let (board, state, writer) = verdict_fixture();
+    edit_verdict_status(
+        &writer,
+        Some(Status::InProgress),
+        Some(ReviewVerdict::Approve),
+    )
+    .await
+    .expect("approve-переход легален");
+    edit_verdict_status(&writer, Some(Status::ReviewResult), None)
+        .await
+        .expect("дев сдал работу — возврат в Result review");
+    assert_eq!(
+        board.writes(),
+        vec![(11, Status::InProgress), (11, Status::ReviewResult)]
+    );
+    assert_eq!(
+        state.0.lock().unwrap().clone(),
+        None,
+        "статусная запись без вердикта стирает отложенный approve"
+    );
+}
+
+#[tokio::test]
+async fn fresh_verdict_overwrites_the_stale_one() {
+    let (_, state, writer) = verdict_fixture();
+    edit_verdict_status(
+        &writer,
+        Some(Status::InProgress),
+        Some(ReviewVerdict::RequestChanges),
+    )
+    .await
+    .expect("request_changes-переход легален");
+    edit_verdict_status(
+        &writer,
+        Some(Status::InProgress),
+        Some(ReviewVerdict::Approve),
+    )
+    .await
+    .expect("Low-only approve легален");
+    assert_eq!(
+        state.0.lock().unwrap().clone(),
+        Some(ReviewVerdict::Approve),
+        "перезапись: отложенный вердикт — от последней статусной записи"
+    );
+}
+
+#[tokio::test]
+async fn real_verdict_transition_does_not_mark_missing_transition() {
+    let (_, _, writer) = verdict_fixture();
+    let receipt = writer
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status: Some(Status::InProgress),
+                verdict: Some(ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("ReviewResult → In Progress легален");
+    assert!(
+        !receipt.verdict_without_transition,
+        "обычный вердикт-переход не помечается как отсутствие перехода"
+    );
+}
+
+#[tokio::test]
+async fn no_op_status_edit_with_verdict_marks_missing_transition() {
+    // #1967: ревьюер повторно шлёт approve на тот же статус — квитанция
+    // обязана назвать отсутствие перехода, а не «updated».
+    let (_, _, writer) = verdict_fixture();
+    let receipt = writer
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status: Some(Status::ReviewResult),
+                verdict: Some(ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("повторная запись того же статуса легальна");
+    assert!(
+        receipt.verdict_without_transition,
+        "вердикт без смены статуса помечен для честной квитанции"
+    );
+}
+
+#[tokio::test]
+async fn non_status_edit_leaves_the_pending_verdict() {
+    let (_, state, writer) = verdict_fixture();
+    edit_verdict_status(
+        &writer,
+        Some(Status::InProgress),
+        Some(ReviewVerdict::Approve),
+    )
+    .await
+    .expect("approve-переход легален");
+    edit_verdict_status(&writer, None, None)
+        .await
+        .expect("правка без статуса (branch/pr/priority) легальна");
+    assert_eq!(
+        state.0.lock().unwrap().clone(),
+        Some(ReviewVerdict::Approve),
+        "статусной записи не было — инвариант не трогает вердикт"
+    );
+}
+
+// ── direct-флаг на существующей строке (MCP task_edit) ──
+
+fn in_progress_board() -> Arc<StaleBoard> {
+    let row = StaleBoard::task(11, Status::InProgress);
+    Arc::new(StaleBoard {
+        snapshot: vec![row.clone()],
+        carrier: vec![row.clone()],
+        cached: vec![row],
+        writes: Mutex::new(vec![]),
+        fresh_reads: Mutex::new(0),
+        fresh_err: false,
+    })
+}
+
+#[tokio::test]
+async fn direct_flag_edit_refused_on_fact_track_row() {
+    let board = in_progress_board();
+    let err = writer_with(board.clone(), Arc::new(FactTrackFields))
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                direct: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("классы direct и fact_track взаимоисключающи");
+    assert!(
+        format!("{err}").contains("mutually exclusive"),
+        "отказ называет причину: {err}"
+    );
+    assert!(board.writes().is_empty(), "до гарда мутаций нет");
 }

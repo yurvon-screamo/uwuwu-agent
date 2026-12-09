@@ -4,7 +4,7 @@
 //! конвейера, его строки держит пер-проектное зрение/слепой hold (#1263).
 
 use crate::error::{UsecaseError, UsecaseResult};
-use crate::ports::{AgentSessionGateway, SessionInfo};
+use crate::ports::{AgentSessionGateway, AssistantReply, SessionInfo};
 use std::collections::HashMap;
 use std::sync::Arc;
 use uwuwu_domain::Agent;
@@ -124,6 +124,16 @@ impl SessionRouter {
         &self.default
     }
 
+    /// Гейтвей по имени исполнителя (#2007): обратная нога вопроса идёт
+    /// шлюзом спрашивающего, а не проектом адресата. Неизвестное имя —
+    /// None (исполнитель убран из конфига).
+    pub fn executor(&self, name: &str) -> Option<&Gateway> {
+        self.all
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, gateway)| gateway)
+    }
+
     /// Union-скан живых исполнителей (#1450): сессии всех ДОСТУПНЫХ
     /// исполнителей + имена отказных. Решения по агрегату (CUP,
     /// alive-гварды) считают по тому, что видно; строки отказного
@@ -155,6 +165,46 @@ impl SessionRouter {
         }
         Err(UsecaseError::Session(format!(
             "export_session {session} — executors: {}",
+            failures.join("; ")
+        )))
+    }
+
+    /// Проба живых джобов сессии с веером по исполнителям (#2150): сессия
+    /// живёт на одном из них, остальные отвечают SessionNotFound — первый
+    /// Ok выигрывает. Все ответили Err — Err со списком причин: отказ
+    /// пробы потребитель решает сам (дример — fail-open), но он не
+    /// маскируется под «джобов нет». Та же ручка `background_busy`, что
+    /// и в сталл-детекте, — второй механики не появляется.
+    pub async fn background_busy_any(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        let mut failures: Vec<String> = Vec::new();
+        for (name, gateway) in &self.all {
+            match gateway.background_busy(session).await {
+                Ok(age) => return Ok(age),
+                Err(e) => failures.push(format!("«{name}»: {e}")),
+            }
+        }
+        Err(UsecaseError::Session(format!(
+            "background_busy {session} — executors: {}",
+            failures.join("; ")
+        )))
+    }
+
+    /// Хвост assistant-сообщения с веером по исполнителям (#2150): первый
+    /// Ok выигрывает, все отказы — Err со списком причин. Служит признаку
+    /// «ход с тулой в полёте», который переживает тишину ленты.
+    pub async fn last_assistant_reply_any(
+        &self,
+        session: &str,
+    ) -> UsecaseResult<Option<AssistantReply>> {
+        let mut failures: Vec<String> = Vec::new();
+        for (name, gateway) in &self.all {
+            match gateway.last_assistant_reply(session).await {
+                Ok(reply) => return Ok(reply),
+                Err(e) => failures.push(format!("«{name}»: {e}")),
+            }
+        }
+        Err(UsecaseError::Session(format!(
+            "last_assistant_reply {session} — executors: {}",
             failures.join("; ")
         )))
     }

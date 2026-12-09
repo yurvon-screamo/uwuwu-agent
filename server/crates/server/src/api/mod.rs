@@ -2,17 +2,29 @@
 
 mod http;
 mod mcp;
+pub(crate) mod oauth;
+mod text_input;
 mod tools;
 
 #[cfg(test)]
 pub(crate) mod test_support;
 
 #[cfg(test)]
+mod collision_tests;
+
+#[cfg(test)]
+mod questions_tests;
+
+#[cfg(test)]
 mod tools_pins_tests;
+
+#[cfg(test)]
+mod tools_direct_contract_tests;
 
 #[cfg(test)]
 mod tools_tests;
 
 pub use http::{router as http_router, AppState};
 pub use mcp::{router as mcp_router, McpState};
+pub use oauth::{build_oauth, OauthGate, OauthVerdict};
 pub use tools::ToolHub;

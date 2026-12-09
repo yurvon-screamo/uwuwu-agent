@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use uwuwu_domain::{PrUrl, Priority, Slot, Status, Task, TaskFields};
-use uwuwu_usecase::{CommentRef, IssueView};
+use uwuwu_usecase::{CommentRef, IssueView, RowRef};
 use uwuwu_usecase::{IssueFieldStore, TaskBoardRepo};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
@@ -51,19 +51,31 @@ struct SeedRow {
     status: Status,
     priority: Priority,
     days_closed: u64,
+    /// Классовые флаги строки (#1933): пару `Direct`+`FactTrack` MCP
+    /// создать не даёт (инвариант записи), стенду она нужна как вход.
+    direct: bool,
+    fact_track: bool,
 }
 
 /// Парсинг UWUWU_MOCK_SEED: «;»-раздельные строки «board:number:status»
 /// или «number:status» (без тега — видна на всех досках стенда);
 /// хвост «:high|medium|low» задаёт приоритет (преемпшен #1259 e2e);
 /// пятая часть «:days» — возраст закрытия issue (клин #1293 e2e).
+/// Хвост «:classes=direct+ft» — классовые флаги строки (#1933).
 /// Трёхчастные сиды дискриминируются первой частью: число →
 /// «number:status:priority», иначе — «board:number:status» (доска
 /// нечисловая; «In Progress» номером быть не может — парсер отсечёт).
 fn parse_seeds(raw: &str) -> Vec<SeedRow> {
     raw.split(';')
         .filter_map(|entry| {
-            let parts: Vec<&str> = entry.split(':').collect();
+            let mut parts: Vec<&str> = entry.split(':').collect();
+            let (mut direct, mut fact_track) = (false, false);
+            if let Some(classes) = parts.last().and_then(|p| p.trim().strip_prefix("classes=")) {
+                let has = |name: &str| classes.split('+').any(|c| c.trim() == name);
+                direct = has("direct");
+                fact_track = has("fact_track") || has("ft");
+                parts.pop();
+            }
             let (board, number, status, prio, days) = match parts.as_slice() {
                 [board, n, s, p, d] => (
                     Some((*board).trim().to_string()),
@@ -86,47 +98,66 @@ fn parse_seeds(raw: &str) -> Vec<SeedRow> {
                 status: uwuwu_usecase::parse_status(status.trim()),
                 priority: uwuwu_usecase::parse_priority(prio),
                 days_closed: days,
+                direct,
+                fact_track,
             })
         })
         .collect()
 }
 
-/// Семейная ячейка слота: прод-носитель хранит одно значение поля на
-/// семью — «Сессия dev» покрывает Design|Dev, «Сессия ревью» —
-/// PlanReview|ResultReview (github/fields.rs; запись — mirror hub.rs
-/// set_session/clear_session). Мок хранит канонический ключ семьи,
-/// shadow-слоты разворачиваются на выдаче (expand_families).
+/// Семейная ячейка слота: только дев-семья делит поле «Сессия dev»
+/// (Design|Dev). Ревью-стадии с #1710 держат три независимых поля;
+/// геометрия полей — одна, в github/fields.rs::review_session_field.
 fn family_cell(slot: Slot) -> Slot {
     match slot {
         Slot::Design => Slot::Dev,
-        Slot::ResultReview => Slot::PlanReview,
         other => other,
     }
 }
 
-/// Разворот семейных ячеек на выдаче (mirror github/hub.rs
-/// map_task_fields): одно значение поля видно обоим слотам семьи —
+/// Разворот семейных ячеек на выдаче (как github/hub.rs::map_task_fields):
+/// только дев-семья видит одно значение —
 /// Design-строка видит свою сессию, а после перехода в In Progress
 /// тот же сеанс читается в дев-слоте (прод-геометрия «переезда»
 /// дев-сессии, #1237): тик не спавнит дубль, wake-путь получает
-/// адресата.
+/// адресата. Ревью-слоты не разворачиваются (#1710).
 fn expand_families(fields: &TaskFields) -> TaskFields {
     let mut out = fields.clone();
-    for (canonical, shadow) in [
-        (Slot::Dev, Slot::Design),
-        (Slot::PlanReview, Slot::ResultReview),
-    ] {
-        if let Some(s) = out.session(canonical).cloned() {
-            out.set_session(shadow, s);
-        }
+    if let Some(s) = out.session(Slot::Dev).cloned() {
+        out.set_session(Slot::Design, s);
     }
     out
+}
+
+/// Тестовая строка доски с опциональной привязкой к доске (#1812):
+/// без доски — видна на всех досках стенда, с доской — только на ней.
+/// Безусловный тип: не-тестовые версии методов возвращают пустые векторы.
+#[derive(Clone)]
+struct TaggedTask {
+    task: Task,
+    board: Option<String>,
+}
+
+/// Тестовая identity строки с опциональной привязкой к доске (#1812).
+#[derive(Clone)]
+struct TaggedRow {
+    row: RowRef,
+    board: Option<String>,
 }
 
 pub struct MemoryHub {
     state: Mutex<HubState>,
     /// seed-строки — создаются при пустой доске.
     seeds: Vec<SeedRow>,
+    /// Тестовые строки-тёзки: вторая строка с тем же номером, что и issue
+    /// на другом носителе (коллизия #1812). В проде такую пару даёт
+    /// Projects v2 с issue двух репозиториев; мок держит её явно.
+    #[cfg(test)]
+    collision_rows: Mutex<Vec<TaggedTask>>,
+    /// Тестовые identity строк (item id + репозиторий issue): пробы
+    /// коллизии носителей без GraphQL/GitHub (#1812).
+    #[cfg(test)]
+    row_identities: Mutex<Vec<TaggedRow>>,
 }
 
 impl MemoryHub {
@@ -142,6 +173,21 @@ impl MemoryHub {
         Self::with_seeds(seeds)
     }
 
+    /// Явный сид на доске проекта (топология инстанса #1812): строка видна
+    /// только на этой доске — дефолтная доска для номера пуста.
+    #[cfg(test)]
+    pub fn with_seed_on_board(board: &str, number: u64, status: Status) -> Self {
+        Self::with_seeds(vec![SeedRow {
+            board: Some(board.to_string()),
+            number,
+            status,
+            priority: Priority::Empty,
+            days_closed: 0,
+            direct: false,
+            fact_track: false,
+        }])
+    }
+
     /// Явный сид (юнит-тесты): строка (номер, статус) на пустой доске,
     /// без тега — видна на всех досках стенда.
     #[cfg(test)]
@@ -153,6 +199,8 @@ impl MemoryHub {
                 status,
                 priority: Priority::Empty,
                 days_closed: 0,
+                direct: false,
+                fact_track: false,
             }],
             None => Vec::new(),
         })
@@ -178,12 +226,69 @@ impl MemoryHub {
                 ..HubState::default()
             }),
             seeds,
+            #[cfg(test)]
+            collision_rows: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            row_identities: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Добавить строку-тёзку уже существующему номеру — только для
+    /// контрактных проб коллизии носителей (#1812). Issue-часть остаётся
+    /// одной (как в мок-хабе), строка доски — вторая. Без доски — видна
+    /// на всех досках стенда, с доской — только на ней (топология
+    /// инстанса: тёзки стоят на доске проекта, а не на дефолтной).
+    #[cfg(test)]
+    pub fn inject_collision_row_on_board(
+        &self,
+        number: u64,
+        title: &str,
+        status: Status,
+        board: Option<&str>,
+    ) {
+        self.collision_rows
+            .lock()
+            .expect("collision lock")
+            .push(TaggedTask {
+                task: Task::new(number, title.to_string(), status),
+                board: board.map(str::to_string),
+            });
+    }
+
+    #[cfg(test)]
+    pub fn inject_row_identity_on_board(&self, identity: RowRef, board: Option<&str>) {
+        self.row_identities
+            .lock()
+            .expect("identity lock")
+            .push(TaggedRow {
+                row: identity,
+                board: board.map(str::to_string),
+            });
     }
 
     fn with_state<T>(&self, f: impl FnOnce(&mut HubState) -> UsecaseResult<T>) -> UsecaseResult<T> {
         let mut guard = self.state.lock().expect("mockhub lock");
         f(&mut guard)
+    }
+
+    #[cfg(test)]
+    fn collision_rows(&self) -> Vec<TaggedTask> {
+        self.collision_rows.lock().expect("collision lock").clone()
+    }
+
+    #[cfg(not(test))]
+    fn collision_rows(&self) -> Vec<TaggedTask> {
+        Vec::new()
+    }
+
+    #[cfg(test)]
+    fn row_identities(&self) -> Vec<TaggedRow> {
+        self.row_identities.lock().expect("identity lock").clone()
+    }
+
+    #[cfg(not(test))]
+    fn row_identities(&self) -> Vec<TaggedRow> {
+        Vec::new()
     }
 
     fn ensure_seed(&self, state: &mut HubState) {
@@ -236,6 +341,25 @@ impl MemoryHub {
                     .as_millis() as u64;
                 task.set_closed_at(now_ms - seed.days_closed * 86_400_000);
             }
+            // классовые флаги (#1933): сид ставит пару, которую инвариант
+            // записи (create/edit) не пропускает — вход B-сценария стенда.
+            // Оба носителя, как set_board_cells: строка и state.fields.
+            if seed.direct {
+                task.set_direct(true);
+                state
+                    .fields
+                    .entry(seed.number)
+                    .or_default()
+                    .set_direct(true);
+            }
+            if seed.fact_track {
+                task.set_fact_track(true);
+                state
+                    .fields
+                    .entry(seed.number)
+                    .or_default()
+                    .set_fact_track(true);
+            }
             state.tasks.insert(seed.number, task);
             if let Some(board) = &seed.board {
                 state.board_tags.insert(seed.number, board.clone());
@@ -256,12 +380,45 @@ impl MemoryHub {
 
 #[async_trait]
 impl TaskBoardRepo for MemoryHub {
+    async fn rows_with_number(&self, board: &str, number: u64) -> UsecaseResult<Vec<RowRef>> {
+        let identities = self.row_identities();
+        Ok(self
+            .read_board(board)
+            .await?
+            .into_iter()
+            .filter(|task| task.number() == number)
+            .map(|task| {
+                identities
+                    .iter()
+                    .filter(|tagged| tagged.board.as_deref().is_none_or(|b| b == board))
+                    .map(|tagged| &tagged.row)
+                    .find(|row| row.number == number && row.title == task.title())
+                    .cloned()
+                    .unwrap_or(RowRef {
+                        item_id: String::new(),
+                        number,
+                        title: task.title().to_string(),
+                        status: task.status(),
+                        repo: String::new(),
+                    })
+            })
+            .collect())
+    }
+
     async fn read_board(&self, board: &str) -> UsecaseResult<Vec<Task>> {
         self.with_state(|state| {
             self.ensure_seed(state);
             let mut rows: Vec<Task> = state
                 .tasks
                 .values()
+                .cloned()
+                .chain(self.collision_rows().into_iter().filter_map(|tagged| {
+                    if tagged.board.as_deref().is_none_or(|b| b == board) {
+                        Some(tagged.task)
+                    } else {
+                        None
+                    }
+                }))
                 // архивная строка покидает снапшот (клин #1293) — как
                 // NOT_ARCHIVED-дефолт GitHub items; снесённая (#1158) — тем же
                 // свойством: item'а на доске нет
@@ -271,7 +428,6 @@ impl TaskBoardRepo for MemoryHub {
                     Some(tag) => tag == board,
                     None => true,
                 })
-                .cloned()
                 .collect();
             // поля (сессии/ветка/PR) — часть строки: без них тик не видит
             // заявленных сессий и решает спавнить (гэп стенда, ловился как
@@ -443,6 +599,10 @@ impl TaskBoardRepo for MemoryHub {
             }
             if let Some(f) = fact_track {
                 task.set_fact_track(f);
+                // carrier-истина и для флага (#1933): так же, как у direct —
+                // без записи в state.fields обогащение сбрасывало бы флаг
+                // на каждом чтении доски
+                state.fields.entry(number).or_default().set_fact_track(f);
             }
             if let Some(c) = complexity {
                 let parsed = uwuwu_usecase::parse_complexity(c);
@@ -898,19 +1058,23 @@ impl uwuwu_usecase::WikiRepo for MemoryHub {
         })
     }
 
-    async fn append_doc(&self, slug: &str, line: &str, _message: &str) -> UsecaseResult<usize> {
+    async fn append_doc(
+        &self,
+        slug: &str,
+        line: &str,
+        _message: &str,
+        now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::AppendOutcome> {
         self.with_state(|state| {
             let Some(entry) = state.docs.get_mut(slug) else {
                 return Err(UsecaseError::AppendMissing(format!(
                     "doc does not exist: {slug}"
                 )));
             };
-            if !entry.is_empty() && !entry.ends_with('\n') {
-                entry.push('\n');
-            }
-            entry.push_str(line);
-            entry.push('\n');
-            Ok(entry.lines().count())
+            let (next, fm) = crate::wiki::append_to(std::mem::take(entry), line, now);
+            let lines = next.lines().count();
+            *entry = next;
+            Ok(uwuwu_usecase::AppendOutcome { lines, fm })
         })
     }
 }
@@ -926,18 +1090,19 @@ fn phantom_writes() -> bool {
 #[async_trait]
 impl IssueFieldStore for MemoryHub {
     async fn load(&self, number: u64) -> UsecaseResult<HashMap<String, String>> {
-        use uwuwu_domain::Slot;
         self.with_state(|state| {
             let mut out = HashMap::new();
             if let Some(f) = state.fields.get(&number) {
-                for (name, slot) in [
-                    (crate::github::F_DEV_SESSION, Slot::Dev),
-                    (crate::github::F_REVIEW_SESSION, Slot::PlanReview),
-                    (crate::github::F_TEST_SESSION, Slot::Test),
-                ] {
+                for slot in crate::github::SESSION_FIELD_SLOTS {
+                    let name = crate::github::review_session_field(slot);
                     if let Some(s) = f.session(slot) {
                         out.insert(name.into(), s.as_str().to_string());
                     }
+                }
+                // Legacy-когорта #1710: алиас план-слота остаётся на чтении.
+                let legacy = crate::github::LEGACY_REVIEW_SESSION;
+                if let Some(s) = f.session(legacy.slot) {
+                    out.insert(legacy.field.into(), s.as_str().to_string());
                 }
                 if let Some(b) = f.branch() {
                     out.insert("Branch".into(), b.as_str().to_string());
@@ -983,7 +1148,6 @@ impl IssueFieldStore for MemoryHub {
         if phantom_writes() {
             return Ok(());
         }
-        use uwuwu_domain::Slot;
         self.with_state(|state| {
             if !state.tasks.contains_key(&number) {
                 return Err(UsecaseError::Board(format!("mockhub: #{number} нет")));
@@ -1000,12 +1164,9 @@ impl IssueFieldStore for MemoryHub {
             }
             let f = state.fields.entry(number).or_default();
             for (name, value) in patch {
-                let slot = match *name {
-                    crate::github::F_DEV_SESSION => Some(Slot::Dev),
-                    crate::github::F_REVIEW_SESSION => Some(Slot::PlanReview),
-                    crate::github::F_TEST_SESSION => Some(Slot::Test),
-                    _ => None,
-                };
+                let legacy = crate::github::LEGACY_REVIEW_SESSION;
+                let slot = crate::github::session_field_slot(name)
+                    .or_else(|| (*name == legacy.field).then_some(legacy.slot));
                 if let (Some(slot), Some(v)) = (slot, value) {
                     if let Some(s) = uwuwu_domain::SessionRef::parse(v) {
                         f.set_session(slot, s);
@@ -1105,6 +1266,8 @@ mod tests {
             status: Status::ReviewResult,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }]);
         let url = uwuwu_domain::PrUrl::parse("https://github.com/a/c/pull/31").unwrap();
         // без ветки — инвариант open_pr: PR без ветки не существует
@@ -1123,7 +1286,7 @@ mod tests {
         );
     }
 
-    /// Расщеплённая строка стенда (#1403, инцидент foilcap #1332): issue
+    /// Расщеплённая строка стенда (#1403, инцидент tool-project #1332): issue
     /// закрыт мимо task_close — close_issue_ext молча блокирует transition
     /// (канон: Done — только через close), поле остаётся «Ревью результата»,
     /// закрытие фиксируется. Живой пример расщепления «поле против state».
@@ -1134,6 +1297,8 @@ mod tests {
             status: Status::ReviewResult,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }]);
         // сид стенда ленивый (ensure_seed на чтениях) — прогрев до close
         assert!(
@@ -1194,6 +1359,8 @@ mod tests {
             status: Status::Analys,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }]);
         let own = hub
             .row_status("Задачи uwuwu", 11)
@@ -1203,7 +1370,7 @@ mod tests {
         // номер на чужой доске — None («строка не на доске»), а не статус
         // чужой доски: код-ревью #1235 Low-1, носители борд-уважающие
         let foreign = hub
-            .row_status("Задачи origa", 11)
+            .row_status("Задачи demo-project", 11)
             .await
             .expect("чтение чужой доски");
         assert_eq!(foreign, None, "строка другой доски — None");
@@ -1227,6 +1394,8 @@ mod tests {
             status: Status::Analys,
             priority: Priority::Empty,
             days_closed: 0,
+            direct: false,
+            fact_track: false,
         }]);
         assert!(
             hub.row_exists("Задачи uwuwu", 11)
@@ -1235,7 +1404,7 @@ mod tests {
             "строка своей доски — true"
         );
         assert!(
-            !hub.row_exists("Задачи origa", 11)
+            !hub.row_exists("Задачи demo-project", 11)
                 .await
                 .expect("чтение чужой доски"),
             "номер другой доски — не наша строка"
@@ -1382,6 +1551,104 @@ mod tests {
             "#1271: тип из POST create виден в read_board стенда"
         );
         assert!(!t.automerge());
+    }
+
+    #[test]
+    fn parse_seeds_reads_class_flags_tail() {
+        // #1933: пару `Direct`+`FactTrack` инвариант записи не пропускает
+        // (create и task_edit), стенду она нужна входом гарда — хвост
+        // сида. Оба написания флага (`ft` из доки, `fact_track`) — одно.
+        let rows = parse_seeds(
+            "stand:903:In Progress:high:0:classes=direct+ft;\
+             stand:904:In Progress:high:0:classes=fact_track;\
+             stand:905:In Progress:high:0:classes=direct",
+        );
+        let flags = |n: u64| {
+            rows.iter()
+                .find(|r| r.number == n)
+                .map(|r| (r.direct, r.fact_track))
+        };
+        assert_eq!(flags(903), Some((true, true)), "пара: direct + ft");
+        assert_eq!(flags(904), Some((false, true)), "одиночный факт-трек");
+        assert_eq!(flags(905), Some((true, false)), "одиночный direct");
+        // хвост классов не съедает приоритет и возраст закрытия
+        let pair = rows.iter().find(|r| r.number == 903).unwrap();
+        assert_eq!(pair.priority, Priority::High);
+        assert_eq!(pair.days_closed, 0);
+    }
+
+    /// #1933: пара классов — единственный вход сценария парковки на стенде
+    /// (инвариант записи пару не пропускает). Сид обязан положить флаги в
+    /// оба носителя тика: строку снапшота и REST-обогащение. Потеря любого
+    /// делает гард пары слепым и стендовый e2e — пустым.
+    #[tokio::test]
+    async fn seeded_class_pair_reaches_snapshot_and_enrichment() {
+        let hub = MemoryHub::with_seeds(parse_seeds(
+            "stand:903:In Progress:high:0:classes=direct+ft;\
+             stand:904:In Progress:high:0:classes=ft",
+        ));
+        let rows = hub.read_board("stand").await.expect("доска");
+        let flags = |n: u64| {
+            rows.iter()
+                .find(|t| t.number() == n)
+                .map(|t| (t.direct(), t.fact_track()))
+        };
+        assert_eq!(flags(903), Some((true, true)), "пара видна снапшоту");
+        assert_eq!(flags(904), Some((false, true)), "одиночный флаг");
+
+        let pair = hub.issue_fields(903).await.expect("обогащение");
+        assert!(
+            pair.direct() && pair.fact_track(),
+            "пара видна REST-обогащению — гард тика её увидит"
+        );
+        let single = hub.issue_fields(904).await.expect("обогащение");
+        assert!(
+            !single.direct() && single.fact_track(),
+            "обогащение не дорисовывает соседний флаг"
+        );
+    }
+
+    /// #1933: срез A — флаг `fact_track` едет путём `direct`. Запись ячейки
+    /// доски обязана попасть в оба носителя: иначе `apply_fields` сбросит
+    /// флаг на первом же чтении (прецеденты direct #1616, complexity #1689).
+    #[tokio::test]
+    async fn fact_track_cell_write_reaches_snapshot_and_enrichment() {
+        let hub = MemoryHub::with_seeds(parse_seeds("stand:905:In Progress:high:0"));
+        hub.read_board("stand").await.expect("материализация сида");
+        hub.set_board_cells("stand", 905, None, None, None, Some(true), None)
+            .await
+            .expect("запись fact_track");
+        let rows = hub.read_board("stand").await.expect("доска");
+        let row = rows.iter().find(|t| t.number() == 905).expect("строка");
+        assert!(row.fact_track(), "флаг виден снапшоту после записи");
+        assert!(!row.direct(), "соседний флаг не задет");
+        assert!(
+            hub.issue_fields(905)
+                .await
+                .expect("обогащение")
+                .fact_track(),
+            "флаг в REST-обогащении — apply_fields его не сбросит"
+        );
+
+        hub.set_board_cells("stand", 905, None, None, None, Some(false), None)
+            .await
+            .expect("снятие fact_track");
+        let rows = hub.read_board("stand").await.expect("доска");
+        assert!(
+            !rows
+                .iter()
+                .find(|t| t.number() == 905)
+                .expect("строка")
+                .fact_track(),
+            "снятый флаг не держится в снапшоте"
+        );
+        assert!(
+            !hub.issue_fields(905)
+                .await
+                .expect("обогащение")
+                .fact_track(),
+            "снятый флаг не держится в обогащении"
+        );
     }
 
     #[tokio::test]
@@ -1543,10 +1810,28 @@ mod tests {
         assert_eq!(t.session_of(Slot::Dev), None);
     }
 
-    /// Ревью-семья — та же схема (#1237): «Сессия ревью» покрывает
-    /// PlanReview|ResultReview, clear одной стороны снимает обе.
+    #[test]
+    fn review_sessions_are_not_family_shared() {
+        // #1710: геометрия мока обязана совпадать с продом — ревью-слоты
+        // независимые ячейки, только дев-семья остаётся общей
+        assert_eq!(family_cell(Slot::ResultReview), Slot::ResultReview);
+        assert_eq!(family_cell(Slot::TestReview), Slot::TestReview);
+        let mut fields = TaskFields::default();
+        fields.set_session(
+            Slot::PlanReview,
+            uwuwu_domain::SessionRef::parse("ses_plan").expect("ses_"),
+        );
+        let expanded = expand_families(&fields);
+        assert_eq!(
+            expanded.session(Slot::PlanReview).map(|s| s.as_str()),
+            Some("ses_plan")
+        );
+        assert_eq!(expanded.session(Slot::ResultReview), None);
+    }
+
+    /// Ревью-ячейки независимы (#1710): каждая стадия держит свою сессию.
     #[tokio::test]
-    async fn review_family_cell_shared_across_review_slots() {
+    async fn review_session_cells_are_exclusive() {
         let hub = MemoryHub::with_seed(Some((9, Status::ReviewPlan)));
         hub.read_board("B").await.expect("материализация сида");
         hub.set_session("B", 9, Slot::PlanReview, "ses_review1")
@@ -1555,11 +1840,14 @@ mod tests {
         let rows = hub.read_board("B").await.expect("доска");
         let t = rows.iter().find(|t| t.number() == 9).expect("строка");
         assert_eq!(t.session_of(Slot::PlanReview), Some("ses_review1"));
-        assert_eq!(
-            t.session_of(Slot::ResultReview),
-            Some("ses_review1"),
-            "ревью-семья: одна ячейка на оба ревью-слота"
-        );
+        assert_eq!(t.session_of(Slot::ResultReview), None);
+        hub.set_session("B", 9, Slot::ResultReview, "ses_result1")
+            .await
+            .expect("запись result-сессии");
+        let rows = hub.read_board("B").await.expect("доска");
+        let t = rows.iter().find(|t| t.number() == 9).expect("строка");
+        assert_eq!(t.session_of(Slot::PlanReview), Some("ses_review1"));
+        assert_eq!(t.session_of(Slot::ResultReview), Some("ses_result1"));
         hub.clear_session("B", 9, Slot::ResultReview)
             .await
             .expect("clear result-слотом");
@@ -1567,9 +1855,168 @@ mod tests {
         let t = rows.iter().find(|t| t.number() == 9).expect("строка");
         assert_eq!(
             t.session_of(Slot::PlanReview),
-            None,
-            "clear одной стороны снимает семейную ячейку"
+            Some("ses_review1"),
+            "clear result-слота не трогает план-сессию"
         );
         assert_eq!(t.session_of(Slot::ResultReview), None);
+    }
+
+    /// Владелец дев-поля (#1237 на границе): запись поля даёт Dev, а не
+    /// Design — иначе `load` читает чужую ячейку и сессия теряется.
+    #[tokio::test]
+    async fn dev_field_store_load_keeps_dev_owner() {
+        // Arrange
+        let hub = MemoryHub::with_seed(Some((10, Status::ReviewTesting)));
+        hub.read_board("B").await.expect("сид");
+        // Act
+        IssueFieldStore::store(
+            &hub,
+            10,
+            &[(crate::github::F_DEV_SESSION, Some("ses_dev".into()))],
+        )
+        .await
+        .expect("запись дев-поля");
+        // Assert
+        let fields = IssueFieldStore::load(&hub, 10).await.expect("поля");
+        assert_eq!(
+            fields.get(crate::github::F_DEV_SESSION).map(String::as_str),
+            Some("ses_dev")
+        );
+        let task = hub.issue_fields(10).await.expect("issue_fields");
+        assert_eq!(task.session(Slot::Dev).map(|s| s.as_str()), Some("ses_dev"));
+        assert_eq!(
+            task.session(Slot::Design).map(|s| s.as_str()),
+            Some("ses_dev")
+        );
+    }
+
+    /// Legacy-алиас #1710 сохраняется и на записи, и на чтении мока.
+    #[tokio::test]
+    async fn legacy_session_field_roundtrips_as_plan_alias() {
+        // Arrange
+        let hub = MemoryHub::with_seed(Some((12, Status::ReviewTesting)));
+        hub.read_board("B").await.expect("сид");
+        let legacy = crate::github::LEGACY_REVIEW_SESSION;
+        // Act
+        IssueFieldStore::store(&hub, 12, &[(legacy.field, Some("ses_plan".into()))])
+            .await
+            .expect("запись legacy-поля");
+        // Assert
+        let fields = IssueFieldStore::load(&hub, 12).await.expect("поля");
+        assert_eq!(
+            fields.get(legacy.field).map(String::as_str),
+            Some("ses_plan")
+        );
+        let task = hub.issue_fields(12).await.expect("issue_fields");
+        assert_eq!(
+            task.session(legacy.slot).map(|s| s.as_str()),
+            Some("ses_plan")
+        );
+        assert_eq!(task.session(Slot::ResultReview), None);
+    }
+
+    /// Все канонические владельцы полей на границе `IssueFieldStore`:
+    /// каждое поле пишется в свой слот и читается обратно тем же полем.
+    /// Перебор идёт по контракту — новый владелец попадает в пин сам.
+    #[tokio::test]
+    async fn every_canonical_session_field_roundtrips_to_its_owner() {
+        use crate::github::{review_session_field, SESSION_FIELD_SLOTS};
+
+        // Arrange
+        let hub = MemoryHub::with_seed(Some((13, Status::ReviewTesting)));
+        hub.read_board("B").await.expect("сид");
+        let patch: Vec<_> = SESSION_FIELD_SLOTS
+            .iter()
+            .enumerate()
+            .map(|(i, &slot)| (review_session_field(slot), Some(format!("ses_owner{i}"))))
+            .collect();
+        // Act
+        IssueFieldStore::store(&hub, 13, &patch)
+            .await
+            .expect("запись канонических полей");
+        let fields = IssueFieldStore::load(&hub, 13).await.expect("поля");
+        let task = hub.issue_fields(13).await.expect("issue_fields");
+        // Assert: локальная сессия слота, а не равенство двух `Option`.
+        for (i, &slot) in SESSION_FIELD_SLOTS.iter().enumerate() {
+            let marker = format!("ses_owner{i}");
+            assert_eq!(
+                fields.get(review_session_field(slot)).map(String::as_str),
+                Some(marker.as_str()),
+                "поле слота {slot:?} прочитано не из своей сессии"
+            );
+            assert_eq!(
+                task.session(slot).map(|s| s.as_str()),
+                Some(marker.as_str()),
+                "слот {slot:?} получил чужую сессию"
+            );
+        }
+        // Design — псевдоним дев-поля, не отдельный владелец (#1237).
+        assert_eq!(
+            task.session(Slot::Design).map(|s| s.as_str()),
+            Some("ses_owner0")
+        );
+    }
+
+    /// Граница носителя (#1710): три сессии проходят полный round-trip
+    /// через IssueFieldStore — три разных поля, снятие среднего не трогает
+    /// крайние. До правки мок разворачивал план в результат, пин красный.
+    #[tokio::test]
+    async fn review_sessions_roundtrip_through_issue_fields() {
+        // Arrange
+        let hub = MemoryHub::with_seed(Some((11, Status::ReviewTesting)));
+        hub.read_board("B").await.expect("материализация сида");
+        // Act
+        hub.set_session("B", 11, Slot::PlanReview, "ses_plan")
+            .await
+            .expect("запись план-сессии");
+        hub.set_session("B", 11, Slot::ResultReview, "ses_result")
+            .await
+            .expect("запись result-сессии");
+        hub.set_session("B", 11, Slot::TestReview, "ses_test")
+            .await
+            .expect("запись test-сессии");
+        let fields = IssueFieldStore::load(&hub, 11).await.expect("поля");
+        // Assert
+        assert_eq!(
+            fields
+                .get(crate::github::F_PLAN_REVIEW_SESSION)
+                .map(String::as_str),
+            Some("ses_plan")
+        );
+        assert_eq!(
+            fields
+                .get(crate::github::F_RESULT_REVIEW_SESSION)
+                .map(String::as_str),
+            Some("ses_result")
+        );
+        assert_eq!(
+            fields
+                .get(crate::github::F_TEST_REVIEW_SESSION)
+                .map(String::as_str),
+            Some("ses_test")
+        );
+        // Act: снимаем только среднюю стадию
+        hub.clear_session("B", 11, Slot::ResultReview)
+            .await
+            .expect("clear result-слота");
+        let after = IssueFieldStore::load(&hub, 11).await.expect("поля после");
+        // Assert
+        assert_eq!(
+            after
+                .get(crate::github::F_PLAN_REVIEW_SESSION)
+                .map(String::as_str),
+            Some("ses_plan")
+        );
+        assert_eq!(
+            after.get(crate::github::F_RESULT_REVIEW_SESSION),
+            None,
+            "result-поле снято"
+        );
+        assert_eq!(
+            after
+                .get(crate::github::F_TEST_REVIEW_SESSION)
+                .map(String::as_str),
+            Some("ses_test")
+        );
     }
 }

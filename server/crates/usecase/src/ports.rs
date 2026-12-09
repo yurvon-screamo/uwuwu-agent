@@ -5,7 +5,8 @@
 use crate::error::{UsecaseError, UsecaseResult};
 use async_trait::async_trait;
 use uwuwu_domain::{
-    Agent, AgentSlot, BranchName, ModelRef, PrUrl, Slot, Status, Task, TaskFields, UtcMinute,
+    Agent, AgentSlot, BranchName, ModelRef, PrUrl, ReviewVerdict, Slot, SpawnModel, Status, Task,
+    TaskFields, UtcMinute,
 };
 
 /// Мутатор fm-ячеек задачи (branch/pr/priority/…).
@@ -29,11 +30,42 @@ pub enum StatusDelivery {
     Unverified { reason: String },
 }
 
+/// Правка записи вопроса под блокировкой store (#2007): замыкание
+/// возвращает отказ перехода — тогда запись не трогается.
+pub type QuestionMutator = Box<
+    dyn FnOnce(
+            &mut crate::tasks::questions::QuestionRecord,
+        ) -> Result<(), uwuwu_domain::TransitionError>
+        + Send,
+>;
+
 /// Доска задач: чтение строк + мутации носителя (поля+fm синхронны —
 /// инвариант «fm ≡ поля» держит реализация).
 #[async_trait]
 pub trait TaskBoardRepo: Send + Sync {
     async fn read_board(&self, board: &str) -> UsecaseResult<Vec<Task>>;
+
+    /// Все строки доски с этим номером (#1812): номер уникален только в
+    /// пределах одного issue-пространства, на общей доске его могут нести
+    /// хаб-issue и issue репозитория проекта. Дефолт строит identities из
+    /// снапшота — адаптеры без item id возвращают пустые `item_id`/`repo`;
+    /// носитель Projects v2 переопределяет метод и несёт оба ключа.
+    async fn rows_with_number(&self, board: &str, number: u64) -> UsecaseResult<Vec<RowRef>> {
+        Ok(self
+            .read_board(board)
+            .await?
+            .into_iter()
+            .filter(|t| t.number() == number)
+            .map(|t| RowRef {
+                item_id: String::new(),
+                number: t.number(),
+                title: t.title().to_string(),
+                status: t.status(),
+                repo: String::new(),
+            })
+            .collect())
+    }
+
     /// Статусная запись с честным исходом (#1437): Ok несёт исход
     /// подтверждения носителем — echo мутации и серверные кеши не
     /// доказательство применения (инстансы 19–20.11: «обновлена» при
@@ -96,8 +128,8 @@ pub trait TaskBoardRepo: Send + Sync {
     /// None — ячейку не трогаем. Ветка/PR/Тип живут мимо снапшота —
     /// идут через IssueFieldStore напрямую. direct (#1357) и fact_track
     /// (#1631) — как automerge: состояние на носителе явно, write-through
-    /// тот же; оба пишутся только create (create-only, immutable), edit
-    /// несёт None.
+    /// тот же; direct — create-only, а fact_track правится и на edit
+    /// (#1989): не тронутые ячейки приходят как None.
     // Семь параметров (без self) — принятый техдолг #1662: рефактор в value-объект
     // выходит за рамки введения сложности (#1689) и делается отдельно.
     #[allow(clippy::too_many_arguments)]
@@ -182,6 +214,45 @@ pub trait TaskBoardRepo: Send + Sync {
     async fn replace_body(&self, number: u64, body_md: &str) -> UsecaseResult<()>;
 }
 
+/// Идентичность строки доски — второй ключ адресации (#1812). Номер issue
+/// уникален только внутри одного issue-пространства: хаб-issue и issue
+/// репозитория проекта на одной доске могут иметь одинаковый номер.
+/// `item_id` (Projects v2 item) различает строки; `repo` называет носитель
+/// issue — пусто, если адаптер не сообщил (мок/фреймы без репозитория).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowRef {
+    pub item_id: String,
+    pub number: u64,
+    pub title: String,
+    pub status: Status,
+    pub repo: String,
+}
+
+impl RowRef {
+    /// Человекочитаемая кандидатура в отказе неоднозначности. Адаптер
+    /// без item id (мок/фрейм без Pv2) честно говорит «id unknown» —
+    /// пустое место в тексте отказа не выдаёт несуществующий ключ.
+    pub fn describe(&self) -> String {
+        let id = if self.item_id.is_empty() {
+            "id unknown".to_string()
+        } else {
+            format!("item {}", self.item_id)
+        };
+        let repo = if self.repo.is_empty() {
+            String::new()
+        } else {
+            format!(", repo {}", self.repo)
+        };
+        format!(
+            "{} «{}» [{}]{}",
+            id,
+            self.title,
+            crate::status_name(self.status),
+            repo
+        )
+    }
+}
+
 /// Задача целиком: для карточки task_get (агентские чтения).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueView {
@@ -211,6 +282,14 @@ pub enum PostCheck {
 pub struct DocDeleteCommit {
     pub commit_sha: String,
     pub post_check: PostCheck,
+}
+
+/// Исход append-записи: число строк после записи и то, что случилось с fm —
+/// квитанция тула обязана назвать освежение/пропуск `lastmod` (#2154).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppendOutcome {
+    pub lines: usize,
+    pub fm: crate::fm_guard::AppendFm,
 }
 
 /// Вики-репозиторий: чтение/запись доков (MCP docs_*, кроны, дример).
@@ -264,8 +343,15 @@ pub trait WikiRepo: Send + Sync {
     /// Append строки в конец существующего дока (ff-only). Несуществующий
     /// таргет — доменный отказ AppendMissing (#1613: append не создаёт,
     /// создание — только docs_write); возвращает строк после записи
-    /// (#1353: ответ тула отражает факт, не эхо ввода).
-    async fn append_doc(&self, slug: &str, line: &str, message: &str) -> UsecaseResult<usize>;
+    /// (#1353: ответ тула отражает факт, не эхо ввода) и исход fm-ветки
+    /// (#2154: `lastmod` := now, шапка без fm не изобретается).
+    async fn append_doc(
+        &self,
+        slug: &str,
+        line: &str,
+        message: &str,
+        now: &str,
+    ) -> UsecaseResult<AppendOutcome>;
 
     /// Удаление файла дока ff-only коммитом; old_blob_sha — снимок живой
     /// версии из квитанции. Несовпадение blob в дереве коммита — явный
@@ -357,6 +443,17 @@ pub trait AgentSessionGateway: Send + Sync {
     async fn switch_agent(&self, _session: &str, _agent: Agent) -> UsecaseResult<()> {
         Ok(())
     }
+    /// Актуализация модели живой сессии по текущей карте (#1923) перед
+    /// доставкой промпта: opencode `POST /session/:id/model`
+    /// (204, модель действует со следующего model call). Идемпотентна —
+    /// совпадающая модель не отправляет запрос (лишний model-switched
+    /// сдвигал бы активность и забивал ленту). Ok(true) — модель сменена,
+    /// Ok(false) — уже совпадала. Дефолт Ok(false) — гейтвеи без ручки
+    /// (фейки портов) не переопределяют; прод-клиент и бюджет-обёртка
+    /// несут настоящую механику (прецедент switch_agent).
+    async fn switch_model(&self, _session: &str, _model: SpawnModel) -> UsecaseResult<bool> {
+        Ok(false)
+    }
     /// Slash-команда сессии (детерминированные shell-блоки — env-подготовка,
     /// спавн стадий task-env #1431). Бюджет ожидания ответа: POST /command
     /// синхронен — opencode отвечает после полного завершения shell-блока,
@@ -425,8 +522,28 @@ pub trait AgentSessionGateway: Send + Sync {
     async fn compact_session(&self, _session: &str) -> UsecaseResult<()> {
         Ok(())
     }
+    /// Живые фоновые джобы сессии (#1823): Ok(None) — running-джобов
+    /// нет; Ok(Some(age_ms)) — есть, возраст старейшего running-джоба
+    /// (now − Job.Time.started исполнителя). Дефолт Err — ручки нет
+    /// (прецедент run_shell): тихий Ok(None) без ручки маскировал бы
+    /// баг под «джобов нет», гейт молча возвращал бы старую механику.
+    async fn background_busy(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        Err(UsecaseError::Session(format!(
+            "background_busy не поддерживается гейтвеем ({session})"
+        )))
+    }
     /// ms последней активности сессии (последнее сообщение) или None.
     async fn last_activity_ms(&self, session: &str) -> UsecaseResult<Option<u64>>;
+    /// Маркер незавершённой компакции (#1857): ms создания свежайшего
+    /// compaction-сообщения журнала со `status=running` — нативный
+    /// compact в полёте, ходы сессии блокированы до его завершения.
+    /// Ok(None) — маркера нет (компакция не идёт или уже завершена/
+    /// упала). Err — транспортный отказ пробы. Дефолт Ok(None) —
+    /// фейки портов не переопределяют; прод-клиент и бюджет-обёртка
+    /// несут настоящую пробу (прецедент context_usage_pct).
+    async fn compaction_running_ms(&self, _session: &str) -> UsecaseResult<Option<u64>> {
+        Ok(None)
+    }
     /// Последний ассистентский ответ сессии (для ботов: ожидание реплая).
     async fn last_assistant_reply(&self, session: &str) -> UsecaseResult<Option<AssistantReply>>;
     /// Список сессий исполнителя (для дримера: idle-детект).
@@ -501,7 +618,8 @@ pub trait PrGateway: Send + Sync {
         pr_url: Option<&str>,
         branch: Option<&str>,
     ) -> UsecaseResult<PrProbe>;
-    /// Мерж PR (merge-commit).
+    /// Мерж PR (merge-commit; Gitea — мерж или нативное расписание
+    /// авто-мержа #1848: Ok = «принято форжем», факт мержа добирает probe).
     async fn merge(&self, project_repo: &str, pr_url: &str) -> UsecaseResult<()>;
 }
 
@@ -550,94 +668,6 @@ pub trait Clock: Send + Sync {
     fn sleep_ms(&self, _ms: u64) {}
 }
 
-/// Конфиг судьи `[judge]` (#1364): значения — из конфига сервера, дефолты —
-/// канон плана. `enabled` — opt-in (дефолт off): контур включается решением
-/// владельца на деплое.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JudgeCfg {
-    pub enabled: bool,
-    /// Интервал повторных вызовов судьи на одной тишине (ms).
-    pub every_ms: u64,
-    /// Гвард сверху судьи: вызовов без смены статуса строки до
-    /// принудительного паркинга (слово владельца «порог 3»).
-    pub escalate_after: u32,
-    /// Хвост ленты: комментов в контексте.
-    pub comments_tail: usize,
-    /// Трим одного коммента (символы, char-safe).
-    pub comment_max_chars: usize,
-    /// Трим тела задачи (символы) — тела регулярно 10–40k (ревью C3).
-    pub body_max_chars: usize,
-    /// Трим одного ассистентского ответа в хвосте сессии (символы).
-    pub msg_max_chars: usize,
-}
-
-impl Default for JudgeCfg {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            every_ms: 2 * 60 * 60_000,
-            escalate_after: 3,
-            comments_tail: 4,
-            comment_max_chars: 1500,
-            body_max_chars: 6000,
-            msg_max_chars: 800,
-        }
-    }
-}
-
-/// Хвост сессии слота в контексте судьи: последний ассистентский ответ
-/// (трим `msg_max_chars`) + признак завершённого хода.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JudgeSessionTail {
-    pub slot: Slot,
-    pub text: String,
-    pub finished: bool,
-}
-
-/// Контекст судьи (#1364): всё, что тик знает о строке. Тело и лента —
-/// носитель задачи (не вердикты агентов); хвосты сессий — состояние
-/// исполнителя. Тримы — квотная дисциплина (ревью C3: тела 10–40k).
-#[derive(Debug, Clone, PartialEq)]
-pub struct JudgeContext {
-    pub board: String,
-    pub number: u64,
-    pub title: String,
-    pub status: Status,
-    pub slot: Slot,
-    /// Тишина stage-сессии (мин) и признак завершённого хода.
-    pub silence_min: u64,
-    pub idle: bool,
-    /// Вызовов судьи без смены статуса строки (гвард сверху).
-    pub judge_calls_no_progress: u32,
-    /// Подряд request_changes ревью-контура (кап-контекст).
-    pub review_rounds: u32,
-    pub branch: Option<String>,
-    pub pr_url: Option<String>,
-    /// Сервер перезапущен N мин назад: структурный сигнал масс-аномалий
-    /// сталл-класса #1281 (каунтеры из-под рестарта).
-    pub restart_recent_min: Option<u64>,
-    /// Тело задачи (трим `body_max_chars`).
-    pub body: String,
-    /// Хвост ленты (от новых к старым): (создан ms, тело тримнутое).
-    pub comments: Vec<(u64, String)>,
-    /// Хвосты сессий слотов с назначениями.
-    pub sessions: Vec<JudgeSessionTail>,
-    /// Эпоха сборки контекста: возраст ленты в промпте (ревью L2).
-    pub now_ms: u64,
-    /// Точка капа ревью-раундов: тишина/idle не меряются (сталл-гейт не
-    /// звучал) — промпт не сообщает ложное «тишина 0 мин, ход завершён»
-    /// (ревью раунда 2, L).
-    pub cap_point: bool,
-}
-
-/// Судья — decision-модель статусных решений (#1364). Err — отказ вызова
-/// (сбой сети / 429 / локальный лимит полосы): тик падает в старую
-/// механику — судья улучшение, не зависимость.
-#[async_trait]
-pub trait DecisionJudge: Send + Sync {
-    async fn decide(&self, ctx: &JudgeContext) -> UsecaseResult<uwuwu_domain::JudgeVerdict>;
-}
-
 /// Снимок окна подписки провайдера моделей (лимитный гейт сталл-детекта,
 /// #1477): факт «окно подписки исчерпано» — глобальный для подписки, не
 /// пер-сессионный.
@@ -658,8 +688,7 @@ pub struct QuotaSnapshot {
 /// (требование владельца 23.11.2026): ядро видит только факт окна;
 /// конкретный эндпоинт — адаптер сервера. Err — проба недоступна (сеть,
 /// дрейф формы; off — это отсутствие пробы, None): гейт пропускает,
-/// старая механика сталл-детекта живёт — проба улучшение, не зависимость
-/// (прецедент DecisionJudge).
+/// старая механика сталл-детекта живёт — проба улучшение, не зависимость.
 #[async_trait]
 pub trait QuotaProbe: Send + Sync {
     async fn probe(&self) -> UsecaseResult<QuotaSnapshot>;
@@ -705,12 +734,37 @@ pub enum DreamerMark {
 
 /// Персистентное состояние тика (wakeup-дедуп, дример-инвариант).
 pub trait TickStateStore: Send + Sync {
-    fn last_comment_id(&self, board: &str, number: u64) -> Option<String>;
+    /// Seen-курсор wake-пути принадлежит держателю: «строка × слот × сессия».
+    /// Вердикт, доставленный автору в окне «пост → перевод», не должен
+    /// съедать хвост слота следующей стадии. Метод обязателен: дефолтная
+    /// делегация в row-wide курсор молча вернула бы сломанную семантику.
+    fn last_comment_id_for(
+        &self,
+        board: &str,
+        number: u64,
+        slot: Slot,
+        session: &str,
+    ) -> Option<String>;
+    fn set_last_comment_id_for(
+        &self,
+        board: &str,
+        number: u64,
+        slot: Slot,
+        session: &str,
+        id: &str,
+    );
+    /// Метка входа строки в статус (ms), зафиксированная тиком при смене
+    /// статуса. Мягкий пинг требует хода держателя в этом раунде: активность
+    /// старше входа означает, что держателю ещё ничего не доставлялось.
+    /// Дефолт — нет метки: легаси и заглушки живут прежней семантикой.
+    fn mark_status_entry(&self, _board: &str, _number: u64, _at_ms: u64) {}
+    fn status_entry_ms(&self, _board: &str, _number: u64) -> Option<u64> {
+        None
+    }
     /// Последний статус строки, виденный тиком: переход стадии = новый
     /// раунд для свежеглазых слотов (ревью/тест — канон сессий).
     fn last_seen_status(&self, board: &str, number: u64) -> Option<Status>;
     fn set_last_seen_status(&self, board: &str, number: u64, status: Status);
-    fn set_last_comment_id(&self, board: &str, number: u64, id: &str);
     /// Метка дример-обработки: None — сессия ещё не дримлена.
     fn dreamer_mark(&self, session: &str) -> Option<DreamerMark>;
     fn mark_dreamer(&self, session: &str, mark: DreamerMark);
@@ -740,6 +794,13 @@ pub trait TickStateStore: Send + Sync {
     fn lost_session(&self, board: &str, number: u64) -> Option<(Status, u32)>;
     fn mark_lost_session(&self, board: &str, number: u64, status: Status);
     fn clear_lost_session(&self, board: &str, number: u64);
+    /// Объяснение классовой пары (#1933): владельцу уже отправлен
+    /// комментарий-причина пары `Direct`+`FactTrack` — на этом эпизоде
+    /// второй не пишется. Маркер снимается на любом тике, где строка вне
+    /// активной стадии (в том числе после парковки): возврат строки с той
+    /// же парой — новый эпизод и новое объяснение. Ключ — строка доски.
+    fn class_conflict_explained(&self, board: &str, number: u64) -> bool;
+    fn set_class_conflict_explained(&self, board: &str, number: u64, explained: bool);
     /// Сброс кулдауна спавна слота: ячейка снята переходом — новый спавн
     /// раунда не ждёт кулдаун прошлого.
     fn clear_spawn_ms(&self, board: &str, number: u64, slot: Slot);
@@ -751,6 +812,12 @@ pub trait TickStateStore: Send + Sync {
     fn round_reentry_pending(&self, board: &str, number: u64) -> bool;
     fn set_round_reentry_pending(&self, board: &str, number: u64);
     fn clear_round_reentry_pending(&self, board: &str, number: u64);
+    /// Компакция дева на границе Plan review → In Progress: presence записи
+    /// = открытая доставка; (attempts, admitted) — отказы шагов и факт
+    /// адмиссии до промпта. В отличие от общего маркера, снимается на любом
+    /// другом статусном переходе и не переживает чужую стадию.
+    fn dev_boundary(&self, board: &str, number: u64) -> Option<(u32, bool)>;
+    fn set_dev_boundary(&self, board: &str, number: u64, value: Option<(u32, bool)>);
     /// Аналитика (#1135, замена триажа): кулдауны волн/ревью и цикл-гвард.
     fn last_analys_ms(&self, board: &str, number: u64) -> Option<u64>;
     fn mark_analys_spawn(&self, board: &str, number: u64, at_ms: u64);
@@ -789,10 +856,138 @@ pub trait TickStateStore: Send + Sync {
     /// в отличие от spawn_loop (слепота attention-гварда к циклу ревью).
     fn review_rounds(&self, board: &str, number: u64) -> u32;
     fn set_review_rounds(&self, board: &str, number: u64, rounds: u32);
+    /// Отложенный вердикт последней статусной записи строки (#1837):
+    /// write-path пишет его при успешной записи статуса и стирает на
+    /// статусной записи без вердикта; тик потребляет и стирает на
+    /// наблюдённом переходе. None — вердикта нет.
+    fn review_verdict(&self, board: &str, number: u64) -> Option<ReviewVerdict>;
+    /// None стирает отложенный вердикт.
+    fn set_review_verdict(&self, board: &str, number: u64, verdict: Option<ReviewVerdict>);
     /// Реестр серверных постов (self-эхо-фильтр #1204): коммент опубликован
     /// агентом через MCP task_comment (не юзером и не фабрикой).
     fn own_comment(&self, id: &str) -> bool;
     fn mark_own_comment(&self, id: &str, posted_ms: u64);
+    /// Вопросы агентов роли задачи (#2007): записи строки.
+    /// Дефолты — in-memory заглушки тестов без контура вопросов; боевой
+    /// store (JsonStateStore) несёт записи в state.json.
+    fn questions(
+        &self,
+        _board: &str,
+        _number: u64,
+    ) -> Vec<crate::tasks::questions::QuestionRecord> {
+        Vec::new()
+    }
+    /// Записи всех строк, у которых есть незавершённая нога (вход прохода
+    /// тика): открытый вопрос, неопубликованный исход или недоставленная
+    /// обратная нога.
+    fn open_questions(&self) -> Vec<(String, u64, crate::tasks::questions::QuestionRecord)> {
+        Vec::new()
+    }
+    fn append_question(
+        &self,
+        _board: &str,
+        _number: u64,
+        _record: crate::tasks::questions::QuestionRecord,
+    ) {
+    }
+    fn update_question(
+        &self,
+        _board: &str,
+        _number: u64,
+        _record: crate::tasks::questions::QuestionRecord,
+    ) {
+    }
+    /// Правка записи под блокировкой store: чтение-изменение-запись
+    /// одной операцией (#2007). Доставка идёт через await (пробы, промпт),
+    /// и слепая перезапись клона перетёрла бы ответ, пришедший в окне.
+    /// Возвращает итоговую запись; None — записи нет.
+    /// Правка под блокировкой: замыкание возвращает отказ перехода, и
+    /// тогда запись не трогается. Ok(None) — записи нет, Err — переход
+    /// отвергнут (#2007).
+    fn mutate_question(
+        &self,
+        board: &str,
+        number: u64,
+        qid: &str,
+        f: QuestionMutator,
+    ) -> Result<Option<crate::tasks::questions::QuestionRecord>, uwuwu_domain::TransitionError>
+    {
+        let mut records = self.questions(board, number);
+        let Some(record) = records.iter_mut().find(|r| r.qid == qid) else {
+            return Ok(None);
+        };
+        f(record)?;
+        let updated = record.clone();
+        self.update_question(board, number, updated.clone());
+        Ok(Some(updated))
+    }
+    /// Возврат слота капа (неудачный пост): счёт пары уменьшается под
+    /// блокировкой — параллельный вопрос не перетирается (#2007).
+    fn release_question_cap(&self, board: &str, number: u64, role: &str, round: &str) {
+        let used = self
+            .question_cap(board, number, role)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| count)
+            .unwrap_or(0);
+        self.set_question_cap(board, number, role, round, used.saturating_sub(1));
+    }
+    /// Атомарный вход капа пары (строка × роль): проверка и подъём счёта
+    /// одной операцией. Some(остаток после вопроса) — принято, None —
+    /// кап раунда исчерпан (#2007, Low-4).
+    fn take_question_cap(
+        &self,
+        board: &str,
+        number: u64,
+        role: &str,
+        round: &str,
+        cap: u32,
+    ) -> Option<u32> {
+        let used = self
+            .question_cap(board, number, role)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| count)
+            .unwrap_or(0);
+        if used >= cap {
+            return None;
+        }
+        self.set_question_cap(board, number, role, round, used + 1);
+        Some(cap - used - 1)
+    }
+    /// Счётчик капа пары (строка × роль): (статус раунда, вопросов).
+    fn question_cap(&self, _board: &str, _number: u64, _role: &str) -> Option<(String, u32)> {
+        None
+    }
+    fn set_question_cap(
+        &self,
+        _board: &str,
+        _number: u64,
+        _role: &str,
+        _status: &str,
+        _count: u32,
+    ) {
+    }
+    /// Следующий номер вопроса строки (`q-<n>`): счётчик живёт дольше
+    /// записей и снимается только с уходом строки с досок.
+    fn next_qid(&self, _board: &str, _number: u64) -> u64 {
+        1
+    }
+    /// Коммент адресован роли (вопрос/ответ #2007): держателя стадии он
+    /// не будит — читается карточкой.
+    fn addressed_comment(&self, _board: &str, _number: u64, _id: &str) -> bool {
+        false
+    }
+    fn mark_addressed_comment(&self, _board: &str, _number: u64, _id: &str) {}
+    /// У спрашивающего есть незакрытая нога вопроса (по любой строке):
+    /// пинг его строк подавлен, пока не доставлен ответ/исход. Ключ —
+    /// сессия, не строка: сценарий инцидента — вопрос роли ЧУЖОЙ строки,
+    /// и ожидание ответа не должно считаться тишиной его собственной строки.
+    /// Широту ограничивает TTL и потолок вопросов (#2007, US-1, NFT-2).
+    fn asker_awaits(&self, _session: &str) -> bool {
+        false
+    }
+    /// Гигиена контура вопросов: записи закрытых вопросов старше TTL,
+    /// счётчики/индекс — по уходу строки с досок (live = «board:number»).
+    fn prune_questions(&self, _live: &std::collections::HashSet<String>) {}
     /// Мастер-привязка роли проекта (#1634, форма роль x проект общая
     /// с #1607): (session, model_raw provider/id[#variant], checkout).
     fn master_binding(&self, role: &str, project: &str) -> Option<(String, String, String)>;

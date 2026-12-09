@@ -10,6 +10,10 @@
     }
   },
   "$schema": "https://opencode.ai/config.json",
+  "tool_output": {
+    "max_lines": 100000,
+    "max_bytes": 1048576
+  },
   "commands": {
     "bdd-plan": {
       "template": "Phrase this as a series of Gherkin scenarios in Russian, so we understand each other precisely."
@@ -43,6 +47,20 @@
     }
   },
   "providers": {
+    "opencode-go": {
+      "models": {
+        "hy4-flash": {
+          "limit": {
+            "input": 572000
+          }
+        },
+        "deepseek-v4.1-flash": {
+          "limit": {
+            "input": 550000
+          }
+        }
+      }
+    },
     "zai-coding-plan": {
       "models": {
         "glm-5.3-flash": {

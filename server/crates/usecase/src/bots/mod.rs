@@ -22,4 +22,4 @@ pub use ports::{
     BotAssetStore, BotStateStore, Incoming, MediaKind, TelegramGateway, TgMedia, TgMessage,
     TgUpdate,
 };
-pub use spec::parse_bot_doc;
+pub use spec::{parse_bot_doc, parse_bot_doc_with_aliases};

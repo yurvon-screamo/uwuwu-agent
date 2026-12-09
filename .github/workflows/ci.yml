@@ -38,6 +38,7 @@ jobs:
       rust: ${{ steps.areas.outputs.rust }}
       plugins: ${{ steps.areas.outputs.plugins }}
       stand: ${{ steps.areas.outputs.stand }}
+      scripts: ${{ steps.areas.outputs.scripts }}
       server_deploy: ${{ steps.areas.outputs.server_deploy }}
     steps:
       - uses: actions/checkout@v7
@@ -61,20 +62,25 @@ jobs:
             echo "rust=true" >> "$GITHUB_OUTPUT"
             echo "plugins=true" >> "$GITHUB_OUTPUT"
             echo "stand=true" >> "$GITHUB_OUTPUT"
+            echo "scripts=true" >> "$GITHUB_OUTPUT"
           else
             files="$(git diff --name-only origin/master...HEAD)"
             rust=false
             plugins=false
             stand=false
+            scripts=false
             while IFS= read -r f; do
               case "$f" in
                 server/crates/*|server/Cargo.toml|server/Cargo.lock) rust=true ;;
                 plugins/*|lib/*) plugins=true ;;
                 server/ops/stand/*) stand=true ;;
+                scripts/*|skills/*) scripts=true ;;
               esac
             done <<< "$files"
             echo "rust=$rust" >> "$GITHUB_OUTPUT"
             echo "plugins=$plugins" >> "$GITHUB_OUTPUT"
+            echo "stand=$stand" >> "$GITHUB_OUTPUT"
+            echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
           fi
           # server_deploy (#1211): только на push-ране мастера, дифф пуша
           # (PUSH_BASE..HEAD — устойчив к merge-commit/squash/rebase и
@@ -88,7 +94,7 @@ jobs:
             fi
             while IFS= read -r f; do
               case "$f" in
-                server/crates/*|server/Cargo.toml|server/Cargo.lock|server/Dockerfile|server/config.example.toml) server_deploy=true ;;
+                server/crates/*|server/Cargo.toml|server/Cargo.lock|server/Dockerfile|server/config.toml|server/config.example.toml) server_deploy=true ;;
               esac
             done <<< "$(git diff --name-only "$base..HEAD")"
           fi
@@ -195,6 +201,24 @@ jobs:
       - name: stand shell tests
         run: bash server/ops/stand/tests/stand_tests.sh
 
+  scripts-shell:
+    # контракт uwu-mcp-call.sh (#1852): офлайн-ветки сьютом scripts/uwu-mcp-call.test.sh
+    # (check-режим, валидация входа, JSONC-ридер, полный call-флоу под заглушкой bunx).
+    # Плюс strict-YAML-гейт шапок skills/*/SKILL.md (#2152) — ловит «двоеточие
+    # + пробел» в plain scalar до строгого консьюмера; python3+PyYAML на раннере.
+    # Карликовая джоба — только checkout+bash, node предустановлен на раннере.
+    name: scripts shell tests
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: uwu-mcp-call script tests
+        run: bash scripts/uwu-mcp-call.test.sh
+      - name: skills frontmatter tests
+        run: bash scripts/skills-frontmatter.test.sh
+
   qlty:
     # всегда: qlty сам сканирует дифф изменённых строк (нативный upstream),
     # отдельная джоба дешёвая (секунды) и независимо полезна
@@ -248,7 +272,7 @@ jobs:
   # (path-фильтр: область не затронута), сам ничего не исполняет.
   CI:
     name: CI
-    needs: [changes, fmt, rust, plugins, stand-shell, qlty]
+    needs: [changes, fmt, rust, plugins, stand-shell, scripts-shell, qlty]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
@@ -260,9 +284,10 @@ jobs:
           RUST: ${{ needs.rust.result }}
           PLUGINS: ${{ needs.plugins.result }}
           STAND_SHELL: ${{ needs.stand-shell.result }}
+          SCRIPTS_SHELL: ${{ needs.scripts-shell.result }}
           QLTY: ${{ needs.qlty.result }}
         run: |
-          for name in CHANGES FMT RUST PLUGINS STAND_SHELL QLTY; do
+          for name in CHANGES FMT RUST PLUGINS STAND_SHELL SCRIPTS_SHELL QLTY; do
             r="${!name}"
             case "$r" in
               success|skipped) ;;

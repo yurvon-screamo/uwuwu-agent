@@ -17,10 +17,11 @@
 mod common;
 
 use common::stand::{e2e_enabled, log_tail, spawn_stand, StandOptions};
-use serde_json::Value;
-use std::collections::HashMap;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// Каталог стенда убирается и при красном прогоне (мутации/паника) —
 /// хвост в системном temp не остаётся.
@@ -75,6 +76,74 @@ fn model_of(body: &Value) -> String {
         model["id"].as_str().unwrap_or_default(),
         model["variant"].as_str().unwrap_or_default()
     )
+}
+
+/// Все модели из перехваченных живых POST /api/session (агенты и боты).
+fn captured_session_models(dir: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(dir.join("capture.jsonl")).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| {
+            let rec: Value = serde_json::from_str(line).ok()?;
+            if rec["method"].as_str() != Some("POST")
+                || !rec["path"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .ends_with("/api/session")
+            {
+                return None;
+            }
+            Some(model_of(&rec["body"]))
+        })
+        .collect()
+}
+
+/// Минимальный ТГ-стенд: один апдейт по каждому токену бота, чтобы раннер
+/// дошёл до создания сессии (иначе сессия бота ленивая и модели не видно).
+async fn tg_stub() -> u16 {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("tg stub bind");
+    let port = listener.local_addr().expect("tg stub addr").port();
+    tokio::spawn(async move {
+        let mut seen = HashSet::new();
+        loop {
+            let Ok((mut client, _)) = listener.accept().await else {
+                continue;
+            };
+            let mut buf = [0u8; 2048];
+            let n = client.read(&mut buf).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]);
+            let path = head.split_whitespace().nth(1).unwrap_or_default();
+            let body = if path.contains("/getUpdates") {
+                let token = path
+                    .split("/bot")
+                    .nth(1)
+                    .unwrap_or_default()
+                    .split('/')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string();
+                if seen.insert(token) {
+                    json!({"ok": true, "result": [{"update_id": 1, "message": {
+                        "message_id": 1, "chat": {"type": "private", "id": 42},
+                        "from": {"username": "operator"}, "text": "привет"}}]})
+                } else {
+                    json!({"ok": true, "result": []})
+                }
+            } else {
+                json!({"ok": true, "result": {}})
+            };
+            let bytes = body.to_string();
+            let out = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                 content-length: {}\r\nconnection: close\r\n\r\n{}",
+                bytes.len(),
+                bytes
+            );
+            let _ = client.write_all(out.as_bytes()).await;
+        }
+    });
+    port
 }
 
 /// Агент → модель из перехваченных тел живых спавнов. У bootstrap-сессии
@@ -145,6 +214,7 @@ async fn alias_layers_reach_live_spawns_and_one_edit_moves_whole_group() {
     let stand_v2 = spawn_stand(
         &dir_v2.0,
         StandOptions {
+            mock_env: &[],
             config_extra: &config_v2,
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", SEEDS)],
@@ -185,6 +255,7 @@ async fn alias_layers_reach_live_spawns_and_one_edit_moves_whole_group() {
     let stand_v3 = spawn_stand(
         &dir_v3.0,
         StandOptions {
+            mock_env: &[],
             config_extra: &config_v3,
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", SEEDS)],
@@ -216,4 +287,59 @@ async fn alias_layers_reach_live_spawns_and_one_edit_moves_whole_group() {
         "ревьювер, переназначенный на flash, едет вместе с группой"
     );
     drop(stand_v3);
+}
+
+/// Главный сценарий #1767 на живом сервере: док бота несёт `model: smart`,
+/// карта `[executor.model_aliases]` задаёт raw один раз, сессия бота уходит
+/// на raw алиаса — ровно тот запрос, что и в ручном прогоне стенда.
+#[tokio::test]
+async fn bot_doc_alias_reaches_live_session() {
+    if !e2e_enabled() {
+        println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
+        return;
+    }
+
+    let dir = AliasTempDirGuard::new("bots");
+    let tg_port = tg_stub().await;
+    let tg_api = format!("http://127.0.0.1:{tg_port}");
+    let docs = json!({
+        "bot/Помощник/README": format!(
+            "---\ntitle: помощник\nmodel: smart\ntoken_env: UWUWU_E2E_BOT_TOKEN_ALIAS\n\
+             owner: operator\nworkspace: {}\ngreeting: привет\n---\nтело",
+            dir.0.join("checkout").display()
+        )
+    })
+    .to_string();
+    let stand = spawn_stand(
+        &dir.0,
+        StandOptions {
+            mock_env: &[],
+            config_extra: ALIASES_V2,
+            pre_state: None,
+            server_env: &[
+                ("UWUWU_MOCK_DOCS", docs.as_str()),
+                ("UWUWU_TG_API", tg_api.as_str()),
+                ("UWUWU_BOT_DEBOUNCE_MS", "50"),
+                ("UWUWU_E2E_BOT_TOKEN_ALIAS", "e2e-bot-token"),
+            ],
+            capture_sessions: true,
+        },
+    )
+    .await;
+
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        let models = captured_session_models(&dir.0);
+        if models.iter().any(|m| m == SMART_V2) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "сессия бота не получила raw алиаса smart: {:?}\nserver: {}",
+            models,
+            log_tail(&dir.0.join("server.log"))
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    drop(stand);
 }

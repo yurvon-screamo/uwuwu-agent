@@ -2,18 +2,29 @@
 //! flash/common/smart, агенты и `default` ссылаются на алиас. Сервер кладёт
 //! модель в тело спавна (`SessionSpec.model`), деф-файлы агентов моделей
 //! не несут. Уровень алиаса доступен в рантайме для сдвига из #1689.
+//! Значения карты — только в `[executor]` config.toml (uwuwu#1726):
+//! `canonical()` читает загруженный конфиг, код-канон удалён.
 
 use crate::model_aliases::{ModelAlias, ModelAliases};
 use crate::naming;
 use std::collections::HashMap;
-use uwuwu_domain::{Agent, Complexity, SpawnModel, SpawnPolicy};
+use uwuwu_domain::{Agent, Complexity, Slot, SpawnModel, SpawnPolicy};
 
-/// Провайдер, для которого действует peak-окно (#1679/#1680).
-pub const PEAK_PROVIDER: &str = "zai-coding-plan";
+/// Провайдер peak-окна живёт в `[pipeline] peak_provider` config.toml (uwuwu#1726).
+pub fn peak_provider() -> String {
+    crate::runtime_cfg::pipeline::peak_provider()
+}
 
 /// Peak-гейт применяется только к этапам целевого провайдера.
 pub fn peak_applies(model: &SpawnModel) -> bool {
-    model.model.provider() == PEAK_PROVIDER
+    model.model.provider() == peak_provider()
+}
+
+/// Право high-приоритета обходить пик (#2206, слово владельца 09.12):
+/// ревьюер-стадии его не имеют — даже high ждёт конца окна, если модель
+/// этапа на целевом провайдере. Остальные этапы обход сохраняют.
+pub fn peak_high_bypass(slot: Slot) -> bool {
+    !slot.is_review()
 }
 
 /// Один механизм фильтра пика для всех четырёх точек гейта (#1680/#1689):
@@ -30,23 +41,21 @@ pub fn peak_policy_for_model(policy: SpawnPolicy, model: &SpawnModel) -> SpawnPo
 }
 
 /// Раскладка владельца: 26.11 (#1684) flash — default/developer/analyst,
-/// common — tester/dreamer, smart — ревьюверы; 27.11 (#1693) tester → flash,
+/// common — tester/dreamer, smart — ревьюверы; 27.11 (#1693) tester → flash;
+/// 01.12 (#1830) analyst/analyst-reviewer → common;
+/// 04.12 (#1919) dreamer → smart, flash → hy4-flash, common → deepseek-v4.1-flash;
 /// живой конфиг не менялся, канон и `config.example.toml` следуют за ним.
 pub fn canonical_assignments() -> HashMap<String, ModelAlias> {
-    HashMap::from([
-        ("default", ModelAlias::Flash),
-        ("developer", ModelAlias::Flash),
-        ("plan-reviewer", ModelAlias::Smart),
-        ("code-quality-reviewer", ModelAlias::Smart),
-        ("tester", ModelAlias::Flash),
-        ("test-reviewer", ModelAlias::Smart),
-        ("analyst", ModelAlias::Flash),
-        ("analyst-reviewer", ModelAlias::Smart),
-        ("dreamer", ModelAlias::Common),
-    ])
-    .into_iter()
-    .map(|(key, alias)| (key.to_string(), alias))
-    .collect()
+    crate::runtime_cfg::executor::models()
+        .into_iter()
+        .map(|(key, value)| {
+            (
+                key.clone(),
+                ModelAlias::parse(&value)
+                    .unwrap_or_else(|error| panic!("config.toml [executor.models].{key}: {error}")),
+            )
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -119,6 +128,11 @@ impl SpawnModels {
         self.aliases.get(alias)
     }
 
+    /// Карта алиасов для потребителей вне конвейера (боты, #1767).
+    pub fn aliases(&self) -> &ModelAliases {
+        &self.aliases
+    }
+
     /// Сдвиг сложности (#1689): алиас ключа сдвигается на уровень до
     /// выбора raw-модели. Приоритет сюда не передаётся — только Complexity.
     pub fn for_key_shifted(&self, key: &str, complexity: Complexity) -> SpawnModel {
@@ -136,6 +150,26 @@ impl SpawnModels {
     /// То же для агента конвейера: один вызов для всех стадийных спавнов.
     pub fn for_agent_shifted(&self, agent: Agent, complexity: Complexity) -> SpawnModel {
         self.for_key_shifted(naming::agent_name(agent), complexity)
+    }
+
+    /// Модель этапа конвейера: именованный слот берёт модель своего
+    /// агента со сдвигом сложности, безымянный — default (#1923 ревью
+    /// Low-1). Единственный резолв для спавна, wakeup, мягкого пинга —
+    /// копии в pipeline разъехались бы при правке пика.
+    pub fn for_stage(&self, slot: Slot, complexity: Complexity) -> SpawnModel {
+        Agent::of_slot(slot)
+            .map(|agent| self.for_agent_shifted(agent, complexity))
+            .unwrap_or_else(|| self.for_default())
+    }
+
+    /// Уровень алиаса той же модели этапа — для поля `alias` логов.
+    /// Рядом с `for_stage`, чтобы `alias` и `model` в одной записи лога
+    /// всегда считались по одному правилу слот → агент → ключ карты
+    /// (#1923 ревью раунда 3).
+    pub fn alias_for_stage(&self, slot: Slot, complexity: Complexity) -> ModelAlias {
+        Agent::of_slot(slot)
+            .map(|agent| self.alias_for_key_shifted(naming::agent_name(agent), complexity))
+            .unwrap_or_else(|| self.alias_for_key_shifted("default", complexity))
     }
 
     /// Модель агента конвейера (по имени из naming::agent_name).

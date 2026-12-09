@@ -1,4 +1,4 @@
-# relay (rathole-server) — исполнительные туннели kisa/redmi → Railway.
+# relay (rathole-server) — туннели дефолтного и именованного исполнителей → Railway.
 # Railway-сервис `relay` деплоится из корня репо (source = master):
 # uwuwu-server билдится railway up из server/ — этот Dockerfile его
 # не касается. Переменные сервиса: RATHOLE_TOKEN, PORT (2333).

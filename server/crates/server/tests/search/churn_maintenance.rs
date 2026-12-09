@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::search::maintenance::{maintain_table, CompactionPolicy, PROD_COMPACTION};
 use crate::search::semantic::Embedder;
 use crate::search::semantic_backend::LanceSemanticBackend;
 use async_trait::async_trait;
@@ -39,12 +40,12 @@ impl Embedder for FixedEmbedder {
     async fn embed_docs(&self, docs: &[(String, String)]) -> UsecaseResult<Vec<Vec<f32>>> {
         Ok(docs
             .iter()
-            .map(|_| vec![0.0f32; crate::search::semantic::EMBED_MODEL_DIMS])
+            .map(|_| vec![0.0f32; crate::search::semantic::search_dims()])
             .collect())
     }
 
     async fn embed_query(&self, _query: &str) -> UsecaseResult<Vec<f32>> {
-        Ok(vec![0.0f32; crate::search::semantic::EMBED_MODEL_DIMS])
+        Ok(vec![0.0f32; crate::search::semantic::search_dims()])
     }
 }
 
@@ -120,8 +121,17 @@ impl WikiRepo for ChurnWiki {
         Ok(())
     }
 
-    async fn append_doc(&self, _slug: &str, _line: &str, _message: &str) -> UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _slug: &str,
+        _line: &str,
+        _message: &str,
+        _now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::AppendOutcome> {
+        Ok(uwuwu_usecase::AppendOutcome {
+            lines: 0,
+            fm: uwuwu_usecase::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 
@@ -249,7 +259,10 @@ async fn churn_files_are_collapsed_by_zero_retention_maintain() {
         "чурн копит файлы данных (механика #1436): {data_files_before}"
     );
 
-    backend.maintain(Duration::ZERO).await.expect("maintain");
+    backend
+        .maintain(Duration::ZERO, PROD_COMPACTION)
+        .await
+        .expect("maintain");
 
     let versions = versions_of(&dir, "chunks").await;
     assert!(
@@ -322,7 +335,7 @@ async fn soak_churn_rss_plateaus_under_maintenance() {
         // Раунд соука ~0.7с — ретеншен 2с даёт ту же семантику
         // «семейство файлов ограничено окном ретеншена».
         backend
-            .maintain(Duration::from_secs(2))
+            .maintain(Duration::from_secs(2), PROD_COMPACTION)
             .await
             .expect("maintain");
         if r % 15 == 0 {
@@ -342,5 +355,100 @@ async fn soak_churn_rss_plateaus_under_maintenance() {
     assert!(
         versions <= 100,
         "soak: обслуживание ограничивает версии под чурном: {versions}"
+    );
+}
+
+// ——— политика компакции (#2018) ———
+
+/// Таблица с двумя фрагментами: «взрослый» (3 строки) + мелкий (1 строка).
+/// Собирается напрямую крейтом: sync-путь сам зовёт обслуживание с
+/// прод-политикой и схлопнул бы фрагменты до подачи политики в тест.
+async fn two_fragment_table(dir: &Path) -> lancedb::table::Table {
+    use lancedb::arrow::arrow_array::{Int32Array, RecordBatch};
+    use lancedb::arrow::arrow_schema::{DataType, Field, Schema};
+    let db = ConnectBuilder::new(dir.to_str().expect("utf8 path"))
+        .execute()
+        .await
+        .expect("connect");
+    let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int32, false)]));
+    let big = RecordBatch::try_new(
+        schema.clone(),
+        vec![Arc::new(Int32Array::from(vec![1_i32, 2, 3]))],
+    )
+    .expect("batch");
+    let table = db
+        .create_table("t", big)
+        .execute()
+        .await
+        .expect("create table");
+    let small =
+        RecordBatch::try_new(schema, vec![Arc::new(Int32Array::from(vec![4_i32]))]).expect("batch");
+    table
+        .add(small)
+        .execute()
+        .await
+        .expect("add small fragment");
+    db.open_table("t").execute().await.expect("open table")
+}
+
+/// Обслуживание таблицы «взрослый + мелкий фрагмент» с заданной политикой →
+/// сколько фрагментов компакция удалила (0 — переписывать нечего).
+async fn removed_fragments(dir: &Path, policy: CompactionPolicy) -> usize {
+    let table = two_fragment_table(dir).await;
+    let stats = maintain_table(table, "chunks", Duration::ZERO, policy)
+        .await
+        .expect("maintain");
+    stats.compaction.expect("статы компакции").fragments_removed
+}
+
+/// Контракт #2018: фрагмент, дошедший до порога, больше не переписывается
+/// рядом с мелким — компакция ограничивается мелкими. Прод-следствие:
+/// тик синка не трогает всю таблицу, ступени RSS в аренах glibc исчезают.
+#[tokio::test]
+async fn mature_fragment_is_not_rewritten_by_small_churn() {
+    let guard = TempDirGuard(lance_dir("mature"));
+    let policy = CompactionPolicy {
+        target_rows_per_fragment: 2,
+        num_threads: 1,
+    };
+
+    let removed = removed_fragments(&guard.0, policy).await;
+
+    assert_eq!(
+        removed, 0,
+        "взрослый фрагмент переписан: {removed} фрагментов удалено"
+    );
+}
+
+/// Проба механики #2018: с дефолтным порогом крейта (1M строк) кандидатом
+/// оказывается каждый фрагмент — таблица переписывается целиком. Этот пин
+/// красный ровно на том поведении, которое чинит политика выше.
+#[tokio::test]
+async fn whole_table_is_rewritten_under_crate_default_target() {
+    let guard = TempDirGuard(lance_dir("rewrite"));
+    let crate_default = CompactionPolicy {
+        target_rows_per_fragment: 1024 * 1024,
+        num_threads: 1,
+    };
+
+    let removed = removed_fragments(&guard.0, crate_default).await;
+
+    assert!(
+        removed > 0,
+        "дефолт крейта переписывает всю таблицу: {removed} фрагментов удалено"
+    );
+}
+
+/// Гард прод-константы (#2018): порог обязан быть ниже дефолта крейта
+/// (1M строк), иначе кандидатом снова становится каждый фрагмент и тик
+/// синка возвращает полную перезапись таблицы — дефект памяти возвращается
+/// незаметно, зелёными остаются пины поведения на явной политике.
+#[test]
+fn prod_compaction_target_is_below_crate_default() {
+    let crate_default = 1024 * 1024;
+    assert!(
+        PROD_COMPACTION.target_rows_per_fragment < crate_default,
+        "прод-порог {} не ниже дефолта крейта {crate_default}",
+        PROD_COMPACTION.target_rows_per_fragment
     );
 }

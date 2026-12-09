@@ -17,10 +17,12 @@ pub const BEARER: &str = "e2e-stand-bearer";
 /// То, чем один стенд отличается от другого: секции конфига и env сервера.
 pub struct StandOptions<'a> {
     /// Томл перед `[hub]`: верхнеуровневые ключи (например, `sweep_days`,
-    /// `env_gc_days`) или секции (например, `[quota]`). Пустая строка —
+    /// `env_gc_hours`) или секции (например, `[quota]`). Пустая строка —
     /// дополнительных ключей/секций нет. Верхнеуровневые ключи обязаны
     /// стоять до первой секции — после `[executor]`/`[hub]` они
-    /// распарсились бы в чужую таблицу.
+    /// распарсились бы в чужую таблицу. Маркер `{port}` заменяется на
+    /// реальный порт стенда — секции типа `[oauth]` (issuer/resource)
+    /// обязаны указывать на живой слушатель.
     pub config_extra: &'a str,
     /// Env сервера сверх базового (сид памяти, документы memory-hub и т.п.).
     pub server_env: &'a [(&'a str, &'a str)],
@@ -30,6 +32,12 @@ pub struct StandOptions<'a> {
     /// Нужен, чтобы увидеть модель, которую сервер кладёт в POST /api/session
     /// (сам mock_opencode модель в лог не пишет).
     pub capture_sessions: bool,
+    /// Env мока этого стенда: явные настройки теста. Ставятся поверх
+    /// окружения, которое мок наследует от тест-процесса (запуск без
+    /// `env_clear`: шелл и `MOCK_*` теста мок видит); сам харнес process-env
+    /// не читает. `{port}` заменяется на порт сервера стенда (как у
+    /// `config_extra`).
+    pub mock_env: &'a [(&'a str, &'a str)],
 }
 
 pub struct Stand {
@@ -217,26 +225,48 @@ async fn capture_proxy(mock_port: u16, capture: PathBuf) -> u16 {
 }
 
 pub async fn spawn_stand(dir: &Path, opts: StandOptions<'_>) -> Stand {
+    spawn_stand_tweaked(dir, opts, &|_| {}).await
+}
+
+/// Стенд с точечной правкой собранного `config.toml`: ключи, которые общая
+/// `RUNTIME_CFG` задаёт фиксированно (например, выключатель механизма
+/// вопросов #2007). Шов — только тестовый: прод-конфиг не тронут.
+pub async fn spawn_stand_tweaked(
+    dir: &Path,
+    opts: StandOptions<'_>,
+    tweak: &dyn Fn(&mut String),
+) -> Stand {
     let server_port = free_port();
     let mock_port = free_port();
     // config_extra — до первой секции: верхнеуровневые ключи (sweep_days,
-    // env_gc_days) и секции ([quota]) валидны только вне чужих таблиц.
+    // env_gc_hours) и секции ([quota]) валидны только вне чужих таблиц.
     let executor_port = if opts.capture_sessions {
         capture_proxy(mock_port, dir.join("capture.jsonl")).await
     } else {
         mock_port
     };
-    let config = format!(
+    let mut config = format!(
         "mode = \"live\"\npoll_sec = 10\nport = {server_port}\n\n\
          {config_extra}\
+         {models}\
+         {runtime}\
          [hub]\nrepo = \"e2e/hub\"\ndriver = \"memory\"\n\n\
          [executor]\nname = \"mock\"\nurl = \"http://127.0.0.1:{executor_port}\"\n\n\
          [policy]\ncup = 2\n\n[policy.peak]\nenabled = false\nstart_min = 360\nend_min = 600\n\n\
          [[project]]\nname = \"stand\"\nboard = \"stand\"\nrepo = \"e2e/stand\"\n\
          checkout = \"{dir}/checkout\"\nenv_root = \"{dir}\"\n",
-        config_extra = opts.config_extra,
+        config_extra = opts
+            .config_extra
+            .replace("{port}", &server_port.to_string()),
+        models = if opts.config_extra.contains("[executor.model_aliases]") {
+            ""
+        } else {
+            super::DEFAULT_MODELS
+        },
+        runtime = super::RUNTIME_CFG,
         dir = dir.display()
     );
+    tweak(&mut config);
     std::fs::create_dir_all(dir.join("checkout")).expect("checkout");
     std::fs::write(dir.join("config.toml"), config).expect("config");
     if let Some(raw) = opts.pre_state {
@@ -244,10 +274,20 @@ pub async fn spawn_stand(dir: &Path, opts: StandOptions<'_>) -> Stand {
     }
 
     let mock_log = std::fs::File::create(dir.join("mock.log")).expect("mock log");
-    let mock = Command::new(bin_exe("mock_opencode"))
+    let mut mock_cmd = Command::new(bin_exe("mock_opencode"));
+    mock_cmd
         .env("MOCK_MODE", "plain")
         .env("MOCK_PORT", mock_port.to_string())
-        .env("MOCK_STEP_MS", "500")
+        .env("MOCK_STEP_MS", "500");
+    // Env мока стенда: харнес process-env сам не читает, значения ставятся
+    // поверх окружения, которое мок наследует от тест-процесса (шелл и
+    // `MOCK_*` видны) — нужное тест задаёт явно в `mock_env`. Кроме env
+    // стенда харнес закрепляет `MOCK_PORT` и `MOCK_STEP_MS=500` (дефолт
+    // мока — 1500).
+    for (name, value) in opts.mock_env {
+        mock_cmd.env(name, value.replace("{port}", &server_port.to_string()));
+    }
+    let mock = mock_cmd
         .stdout(Stdio::from(mock_log.try_clone().expect("mock log clone")))
         .stderr(Stdio::from(mock_log))
         .spawn()

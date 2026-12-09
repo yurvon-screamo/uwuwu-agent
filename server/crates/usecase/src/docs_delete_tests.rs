@@ -63,8 +63,17 @@ impl WikiRepo for RecordingWiki {
         Ok(())
     }
 
-    async fn append_doc(&self, _: &str, _: &str, _: &str) -> UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _now: &str,
+    ) -> UsecaseResult<crate::AppendOutcome> {
+        Ok(crate::AppendOutcome {
+            lines: 0,
+            fm: crate::fm_guard::AppendFm::NoHeader,
+        })
     }
 
     async fn delete_doc(
@@ -105,6 +114,17 @@ impl BlobStore for RecordingBlob {
         }
         self.bytes.lock().expect("bytes").push(bytes.to_vec());
         Ok(())
+    }
+
+    async fn get(&self, _key: &uwuwu_domain::BlobKey) -> UsecaseResult<Vec<u8>> {
+        self.bytes
+            .lock()
+            .expect("bytes")
+            .last()
+            .cloned()
+            .ok_or_else(|| {
+                UsecaseError::Blob("no backup bytes were written by this store".to_string())
+            })
     }
 
     fn presign_put_url(&self, _key: &uwuwu_domain::BlobKey, _ctype: &str) -> String {

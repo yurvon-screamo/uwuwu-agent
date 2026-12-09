@@ -67,7 +67,7 @@ MOCK_PID=$!
 sleep 1
 
 # вики-док бота: «один док = один бот», токен только в env стенда
-BOT_DOC='{"bot/Проба-раннера/README": "---\ntitle: Проба раннера\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_E2E\nowner: yurvon\nworkspace: /tmp/opencode\ngreeting: привет от стенда\n---\n\nОтвечай кратко, одной строкой."}'
+BOT_DOC='{"bot/Проба-раннера/README": "---\ntitle: Проба раннера\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_E2E\nowner: operator\nworkspace: /tmp/opencode\ngreeting: привет от стенда\n---\n\nОтвечай кратко, одной строкой."}'
 
 say "сервер (live, memory-hub, вики в памяти)"
 UWUWU_SERVER_CONFIG=$PWD/ops/config.memory.e2e.toml \
@@ -95,7 +95,7 @@ grep -q '"event":"bot.spawned"' "$LOG_SRV" && say "бот поднят: док-�
 # ТГ-сообщение владельца → бот → вечная сессия → reply → sendMessage
 say "инжект ТГ-сообщения…"
 curl -s -X POST "http://127.0.0.1:$PORT_TG/inject" -H 'Content-Type: application/json' \
-  -d '{"update_id":1,"chat_id":42,"username":"yurvon","text":"e2e ping"}' >/dev/null
+  -d '{"update_id":1,"chat_id":42,"username":"operator","text":"e2e ping"}' >/dev/null
 
 REPLY=""
 for _ in $(seq 1 40); do
@@ -113,7 +113,7 @@ say "реплай доставлен: $REPLY"
 # /start — детерминированный greeting без LLM
 say "инжект /start…"
 curl -s -X POST "http://127.0.0.1:$PORT_TG/inject" -H 'Content-Type: application/json' \
-  -d '{"update_id":2,"chat_id":42,"username":"yurvon","text":"/start"}' >/dev/null
+  -d '{"update_id":2,"chat_id":42,"username":"operator","text":"/start"}' >/dev/null
 GREET=""
 for _ in $(seq 1 20); do
   sleep 1
@@ -185,7 +185,7 @@ say "коулдаун: повторной адмиссии нет"
 # живость после компакта: бот отвечает на следующее сообщение владельца
 say "инжект сообщения после компакта…"
 curl -s -X POST "http://127.0.0.1:$PORT_TG/inject" -H 'Content-Type: application/json' \
-  -d '{"update_id":3,"chat_id":42,"username":"yurvon","text":"после компакта"}' >/dev/null
+  -d '{"update_id":3,"chat_id":42,"username":"operator","text":"после компакта"}' >/dev/null
 POST_REPLY=""
 for _ in $(seq 1 40); do
   sleep 1
@@ -202,7 +202,7 @@ say "живость после компакта: $POST_REPLY"
 # многосообщный ход (#1209): «turn probe» → фазы пробы → только финал в ТГ
 say "инжект turn probe (двухсообщный ход)…"
 curl -s -X POST "http://127.0.0.1:$PORT_TG/inject" -H 'Content-Type: application/json' \
-  -d '{"update_id":4,"chat_id":42,"username":"yurvon","text":"turn probe"}' >/dev/null
+  -d '{"update_id":4,"chat_id":42,"username":"operator","text":"turn probe"}' >/dev/null
 TURN=""
 for _ in $(seq 1 20); do
   sleep 1
@@ -224,7 +224,7 @@ say "turn-ход доставлен: только финал, промежуто
 # групповое сообщение поглощается (private-only)
 say "инжект группового сообщения…"
 curl -s -X POST "http://127.0.0.1:$PORT_TG/inject" -H 'Content-Type: application/json' \
-  -d '{"update_id":5,"chat_id":-100,"chat_type":"group","username":"yurvon","text":"из группы"}' >/dev/null
+  -d '{"update_id":5,"chat_id":-100,"chat_type":"group","username":"operator","text":"из группы"}' >/dev/null
 sleep 5
 grep -q '"event":"bot.skipped"' "$LOG_SRV" || fail "групповое сообщение не поглощено (bot.skipped нет)"
 say "группа поглощена: private-only работает"
@@ -232,7 +232,7 @@ say "группа поглощена: private-only работает"
 # ---------- media-аттачи (#1171): фото → getFile → URL в промпте ----------
 say "инжект фото владельца…"
 curl -s -X POST "http://127.0.0.1:$PORT_TG/inject" -H 'Content-Type: application/json' \
-  -d '{"update_id":6,"chat_id":42,"username":"yurvon","media":{"kind":"photo","file_id":"photo-e2e","file_size":2048,"caption":"скрин для стенда"}}' >/dev/null
+  -d '{"update_id":6,"chat_id":42,"username":"operator","media":{"kind":"photo","file_id":"photo-e2e","file_size":2048,"caption":"скрин для стенда"}}' >/dev/null
 MEDIA_OK=""
 for _ in $(seq 1 20); do
   sleep 1
@@ -257,7 +257,7 @@ say "фото доставлено: getFile → asset → URL в промпте 
 # 400 too big (эмуляция mock) → типизированный TelegramTooBig → явный отказ
 say "инжект oversized-документа (без file_size — 400-маршрут getFile)…"
 curl -s -X POST "http://127.0.0.1:$PORT_TG/inject" -H 'Content-Type: application/json' \
-  -d '{"update_id":7,"chat_id":42,"username":"yurvon","media":{"kind":"document","file_id":"big-e2e","too_big":true,"file_name":"big.bin"}}' >/dev/null
+  -d '{"update_id":7,"chat_id":42,"username":"operator","media":{"kind":"document","file_id":"big-e2e","too_big":true,"file_name":"big.bin"}}' >/dev/null
 OVER=""
 for _ in $(seq 1 20); do
   sleep 1
@@ -275,7 +275,7 @@ say "oversize: getFile 400 (эмуляция mock) → типизированн�
 # не-текстовый тип (видео): явный отказ «не принимаю»
 say "инжект видео…"
 curl -s -X POST "http://127.0.0.1:$PORT_TG/inject" -H 'Content-Type: application/json' \
-  -d '{"update_id":8,"chat_id":42,"username":"yurvon","media":{"kind":"video","file_id":"vid-e2e","file_size":5000}}' >/dev/null
+  -d '{"update_id":8,"chat_id":42,"username":"operator","media":{"kind":"video","file_id":"vid-e2e","file_size":5000}}' >/dev/null
 KIND=""
 for _ in $(seq 1 20); do
   sleep 1
@@ -294,7 +294,7 @@ say "видео: явный отказ, тихой потери нет"
 # первая; mock_opencode логирует head-строку промпта — маркер грепается в LOG_MOCK
 say "инжект форварда владельца (канал)…"
 curl -s -X POST "http://127.0.0.1:$PORT_TG/inject" -H 'Content-Type: application/json' \
-  -d '{"update_id":9,"chat_id":42,"username":"yurvon","text":"пост про nginx","forward_origin":{"type":"channel","chat":{"id":-100123,"type":"channel","title":"Nginx Gems","username":"nginx"}}}' >/dev/null
+  -d '{"update_id":9,"chat_id":42,"username":"operator","text":"пост про nginx","forward_origin":{"type":"channel","chat":{"id":-100123,"type":"channel","title":"Nginx Gems","username":"nginx"}}}' >/dev/null
 FWD=""
 for _ in $(seq 1 20); do
   sleep 1
@@ -322,10 +322,10 @@ say "батч ввода: три сообщения + пост с большим
 PROMPTS_BEFORE=$(grep -c '"event":"mock.prompt"' "$LOG_MOCK" || true)
 for _id in 50 51 52; do
   curl -s -X POST "http://127.0.0.1:$PORT_TG/inject" -H 'Content-Type: application/json' \
-    -d "{\"update_id\":$_id,\"chat_id\":42,\"username\":\"yurvon\",\"text\":\"сообщение $_id\"}" >/dev/null
+    -d "{\"update_id\":$_id,\"chat_id\":42,\"username\":\"operator\",\"text\":\"сообщение $_id\"}" >/dev/null
 done
 curl -s -X POST "http://127.0.0.1:$PORT_TG/inject" -H 'Content-Type: application/json' \
-  -d '{"update_id":53,"chat_id":42,"username":"yurvon","text":"пост Hy-MT3","forward_origin":{"type":"channel","chat":{"id":-100999,"type":"channel","title":"AI ML","username":"ai_machinelearning_big_data"}}}' >/dev/null
+  -d '{"update_id":53,"chat_id":42,"username":"operator","text":"пост Hy-MT3","forward_origin":{"type":"channel","chat":{"id":-100999,"type":"channel","title":"AI ML","username":"ai_machinelearning_big_data"}}}' >/dev/null
 curl -s -X POST "http://127.0.0.1:$PORT_TG/inject" -H 'Content-Type: application/json' \
   -d '{"update_id":54,"edited_message":{"message_id":50,"text":"сообщение 50 исправлено"}}' >/dev/null
 BATCH_OK=""

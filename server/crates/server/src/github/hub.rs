@@ -4,8 +4,8 @@
 //! (fields.rs). Тело задачи — чистый контент.
 
 use super::fields::{parse_field_values, Fields, IssueFields};
+use super::http_timeout;
 use super::pv2::Pv2Rest;
-use super::HTTP_TIMEOUT;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -66,7 +66,7 @@ const BOARD_ITEMS_QUERY: &str = r#"
           pageInfo{ hasNextPage endCursor }
           nodes{
             id
-            content{ __typename ...on Issue{ number title state closedAt issueType{ name } } }
+            content{ __typename ...on Issue{ number title state closedAt issueType{ name } repository{ nameWithOwner } } }
             fieldValues(first:30){
               nodes{ __typename
                 ...on ProjectV2ItemFieldSingleSelectValue{
@@ -88,10 +88,14 @@ const BOARD_ITEMS_QUERY: &str = r#"
 /// Строк на страницу снимка. Страница держится в секундах — запас к
 /// лимиту шлюза на случай замедления бэкенда GitHub (замер 23.11:
 /// 100 строк — 2–3 с, шлюз обрывал документ на 10 с).
-const PAGE_SIZE: usize = 50;
+fn page_size() -> usize {
+    uwuwu_usecase::runtime_cfg::github::page_size()
+}
 /// Потолок страниц на снимок — гард бесконечной пагинации. Вместе с
-/// PAGE_SIZE держит прежний потолок строк доски.
-const MAX_PAGES: usize = 20;
+/// page_size держит прежний потолок строк доски.
+fn max_pages() -> usize {
+    uwuwu_usecase::runtime_cfg::github::max_pages()
+}
 
 /// TTL-кеш значений по ключу (#1243): цена обращения к GitHub GraphQL
 /// высока (полный снимок доски — страница за страницей, без кеша доходило
@@ -222,6 +226,10 @@ struct BoardMeta {
     /// issue number → GraphQL node id строки (PVTI_): путь данных
     /// archive_row (#1293) — мутационная мета снапшота.
     items: std::collections::HashMap<u64, String>,
+    /// Все прочитанные строки с их вторым ключом (#1812): item id и
+    /// репозиторий issue. Тёзки различаются здесь, а не в number-only
+    /// карте `items`.
+    rows: Vec<uwuwu_usecase::RowRef>,
 }
 
 impl GitHubHub {
@@ -234,7 +242,7 @@ impl GitHubHub {
             token,
             http: reqwest::Client::builder()
                 .user_agent(concat!("uwuwu-server/", env!("CARGO_PKG_VERSION")))
-                .timeout(HTTP_TIMEOUT)
+                .timeout(http_timeout())
                 .build()
                 .expect("reqwest client"),
             // 240 c > тик (poll 180 c): снимок живёт через тик — полный
@@ -406,7 +414,7 @@ impl GitHubHub {
         // бюджетная наблюдаемость: remaining несёт каждая страница строк
         if let Some(rl) = self.last_rate_limit.read().expect("rl lock").as_ref() {
             let remaining = rl.0;
-            if remaining < 300 {
+            if remaining < uwuwu_usecase::runtime_cfg::github::gql_budget_low() {
                 tracing::warn!(
                     event = "gql.budget_low",
                     remaining,
@@ -863,10 +871,10 @@ where
     };
     let mut rows = Vec::new();
     let mut cursor: Option<String> = None;
-    for _ in 0..MAX_PAGES {
+    for _ in 0..max_pages() {
         let data = gql(
             BOARD_ITEMS_QUERY,
-            json!({ "id": meta.project_id, "first": PAGE_SIZE, "after": cursor }),
+            json!({ "id": meta.project_id, "first": page_size(), "after": cursor }),
         )
         .await?;
         let project = &data["node"];
@@ -888,7 +896,8 @@ where
         cursor = items["pageInfo"]["endCursor"].as_str().map(String::from);
     }
     Err(UsecaseError::Board(format!(
-        "board «{board}» exceeded the {MAX_PAGES} pages — the guard"
+        "board «{board}» exceeded the {} pages — the guard",
+        max_pages()
     )))
 }
 
@@ -921,7 +930,7 @@ fn parse_page(items: &[Value], meta: &mut BoardMeta) -> Vec<Task> {
             } else {
                 uwuwu_usecase::parse_status(&v.status)
             };
-            let mut task = Task::new(number, title, status);
+            let mut task = Task::new(number, title.clone(), status);
             // Дата закрытия issue — вход клина холодного ящика (#1293)
             if let Some(raw) = issue["closedAt"].as_str() {
                 if let Ok(ts) = chrono::DateTime::parse_from_rfc3339(raw) {
@@ -939,8 +948,21 @@ fn parse_page(items: &[Value], meta: &mut BoardMeta) -> Vec<Task> {
             task.set_kind(uwuwu_usecase::parse_task_type(
                 issue["issueType"]["name"].as_str().unwrap_or_default(),
             ));
-            meta.items
-                .insert(number, item["id"].as_str().unwrap_or_default().to_string());
+            let item_id = item["id"].as_str().unwrap_or_default().to_string();
+            meta.items.insert(number, item_id.clone());
+            // Второй ключ адресации (#1812): item id + репозиторий issue.
+            // Иначе две строки с одним номером неразличимы, а мутация
+            // попадает в хаб-issue правильного номера, но чужой строки.
+            meta.rows.push(uwuwu_usecase::RowRef {
+                item_id,
+                number,
+                title: title.clone(),
+                status,
+                repo: issue["repository"]["nameWithOwner"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            });
             Some(task)
         })
         .collect()
@@ -1017,30 +1039,32 @@ fn trunc(s: &str) -> String {
 fn map_task_fields(raw: &Fields) -> uwuwu_domain::TaskFields {
     use uwuwu_domain::{Slot, TaskFields, Vcs};
     let s = |v: Option<&String>| v.and_then(|s| uwuwu_domain::SessionRef::parse(s));
-    // слоты: dev/review/test; review-поле покрывает оба ревью-слота,
-    // dev-поле — оба слота дев-семьи (Design/Dev — единая сессия, канон
-    // дев-семьи — usecase/pipeline/tick.rs «едина между этапами и
+    // Слоты выводятся из единого разворота github/fields.rs: три
+    // ревью-стадии — три независимых поля (#1710, канон #1626);
+    // dev-поле покрывает оба слота дев-семьи (Design/Dev — единая сессия,
+    // канон дев-семьи — usecase/pipeline/tick.rs «едина между этапами и
     // откатами (требование владельца)», носитель — семейные поля
     // fields.rs + set_session): иначе Design-строка читается без
     // сессии и тик бесконечно пытается спавнить дубль (инцидент
     // 15.11/16.11 — budget-отказы маскировали, budget-50 вскрыл бы
     // спавном дублей)
     let mut assignments = std::collections::BTreeMap::new();
-    for (name, slots) in [
-        (
-            crate::github::fields::F_DEV_SESSION,
-            vec![Slot::Dev, Slot::Design],
-        ),
-        (
-            crate::github::fields::F_REVIEW_SESSION,
-            vec![Slot::PlanReview, Slot::ResultReview, Slot::TestReview],
-        ),
-        (crate::github::fields::F_TEST_SESSION, vec![Slot::Test]),
-    ] {
-        if let Some(session) = s(raw.get(name)) {
-            for slot in slots {
-                assignments.insert(slot, session.clone());
-            }
+    for name in crate::github::SESSION_FIELD_SLOTS
+        .into_iter()
+        .map(crate::github::review_session_field)
+    {
+        let Some(session) = s(raw.get(name)) else {
+            continue;
+        };
+        for slot in crate::github::session_slots(name) {
+            assignments.insert(slot, session.clone());
+        }
+    }
+    // Legacy-когорта (#1710): старое общее поле читается только если новое
+    // план-поле пусто; X виден как план-сессия до первой эксклюзивной записи.
+    if let std::collections::btree_map::Entry::Vacant(entry) = assignments.entry(Slot::PlanReview) {
+        if let Some(session) = s(raw.get(crate::github::LEGACY_REVIEW_SESSION.field)) {
+            entry.insert(session);
         }
     }
     // Приоритет с носителя: один парсер со snapshot-путём (naming::
@@ -1085,6 +1109,14 @@ fn map_task_fields(raw: &Fields) -> uwuwu_domain::TaskFields {
         .unwrap_or(uwuwu_domain::Complexity::Regular);
     let mut fields = TaskFields::new(assignments, vcs, priority, direct);
     fields.set_complexity(complexity);
+    // fact_track (#1933): тот же канонический источник, что у direct.
+    // До этого флаг жил только в Pv2-скане: на доске без колонки тик
+    // его не видел, а `task_edit` видел — расходились два зрения.
+    fields.set_fact_track(
+        raw.get(uwuwu_usecase::F_FACT_TRACK)
+            .map(|v| v == "on")
+            .unwrap_or(false),
+    );
     fields
 }
 
@@ -1092,6 +1124,24 @@ fn map_task_fields(raw: &Fields) -> uwuwu_domain::TaskFields {
 impl TaskBoardRepo for GitHubHub {
     async fn read_board(&self, board: &str) -> UsecaseResult<Vec<Task>> {
         Ok(self.snapshot(board).await?.0.clone())
+    }
+
+    /// Тёзки с разных носителей (#1812) приходят из одного снимка доски:
+    /// number-only дефолт потерял бы вторую строку и скрыл коллизию.
+    async fn rows_with_number(
+        &self,
+        board: &str,
+        number: u64,
+    ) -> UsecaseResult<Vec<uwuwu_usecase::RowRef>> {
+        Ok(self
+            .snapshot(board)
+            .await?
+            .1
+            .rows
+            .iter()
+            .filter(|row| row.number == number)
+            .cloned()
+            .collect())
     }
 
     async fn set_status(
@@ -1167,17 +1217,13 @@ impl TaskBoardRepo for GitHubHub {
         slot: uwuwu_domain::Slot,
         session: &str,
     ) -> UsecaseResult<()> {
-        let name = match slot {
-            uwuwu_domain::Slot::Dev => crate::github::fields::F_DEV_SESSION,
-            uwuwu_domain::Slot::PlanReview
-            | uwuwu_domain::Slot::ResultReview
-            | uwuwu_domain::Slot::TestReview => crate::github::fields::F_REVIEW_SESSION,
-            uwuwu_domain::Slot::Test => crate::github::fields::F_TEST_SESSION,
-            uwuwu_domain::Slot::Design => crate::github::fields::F_DEV_SESSION,
-        };
-        self.fields
-            .store(number, &[(name, Some(session.to_string()))])
-            .await?;
+        let legacy_present = slot.is_review()
+            && self
+                .fields
+                .has_field(crate::github::fields::F_REVIEW_SESSION)
+                .await?;
+        let patch = crate::github::fields::review_store_patch(slot, session, legacy_present);
+        self.fields.store(number, &patch).await?;
         self.invalidate_snapshot(_board);
         Ok(())
     }
@@ -1269,15 +1315,7 @@ impl TaskBoardRepo for GitHubHub {
         number: u64,
         slot: uwuwu_domain::Slot,
     ) -> UsecaseResult<()> {
-        let name = match slot {
-            uwuwu_domain::Slot::Dev | uwuwu_domain::Slot::Design => {
-                crate::github::fields::F_DEV_SESSION
-            }
-            uwuwu_domain::Slot::PlanReview
-            | uwuwu_domain::Slot::ResultReview
-            | uwuwu_domain::Slot::TestReview => crate::github::fields::F_REVIEW_SESSION,
-            uwuwu_domain::Slot::Test => crate::github::fields::F_TEST_SESSION,
-        };
+        let name = crate::github::fields::review_session_field(slot);
         self.fields.store(number, &[(name, None)]).await?;
         self.invalidate_snapshot(_board);
         Ok(())
@@ -1336,15 +1374,6 @@ impl TaskBoardRepo for GitHubHub {
             .unwrap_or(false);
         task.set_automerge(automerge);
         task.set_automerge(automerge);
-        // fact_track с носителя (#1631) — симметрично automerge: REST-путь
-        // MCP честен, тик-путь читает item_values. direct (#1616) сюда не
-        // дублируется: apply_fields(map_task_fields) уже несёт его из
-        // того же raw — один механизм, один источник
-        let fact_track = raw
-            .get(uwuwu_usecase::F_FACT_TRACK)
-            .map(|v| v == "on")
-            .unwrap_or(false);
-        task.set_fact_track(fact_track);
         // тип — нативный issue Type (верхний уровень GET issue, не
         // issue_field_values; #1271) — REST-путь MCP честен, как тик-путь
         task.set_kind(uwuwu_usecase::parse_task_type(
@@ -1699,13 +1728,13 @@ mod goals_json_tests {
     #[test]
     fn prefix_parsing_strips_project_and_name() {
         assert_eq!(
-            milestone_project_prefix("[origa] Стабилизация"),
-            Some(("origa".into(), "Стабилизация".into()))
+            milestone_project_prefix("[demo-project] Стабилизация"),
+            Some(("demo-project".into(), "Стабилизация".into()))
         );
         assert_eq!(milestone_project_prefix("Без префикса"), None);
         assert_eq!(milestone_project_prefix("[] имя"), None);
         // без пробела после префикса — не по конвенции, невидим
-        assert_eq!(milestone_project_prefix("[origa]БезПробела"), None);
+        assert_eq!(milestone_project_prefix("[demo-project]БезПробела"), None);
     }
 
     #[test]
@@ -1725,15 +1754,15 @@ mod goals_json_tests {
     #[test]
     fn filters_by_exact_project_prefix() {
         let items = [
-            json!({ "number": 7, "title": "[origa] цель origa", "description": "" }),
+            json!({ "number": 7, "title": "[demo-project] цель demo-project", "description": "" }),
             // похожий префикс другого проекта не матчится
-            json!({ "number": 8, "title": "[origal] чужая цель", "description": "" }),
+            json!({ "number": 8, "title": "[demo-projectl] чужая цель", "description": "" }),
             json!({ "number": 9, "title": "без префикса", "description": "" }),
         ];
-        let goals = goals_from_milestones(&items, "origa");
+        let goals = goals_from_milestones(&items, "demo-project");
         assert_eq!(goals.len(), 1);
         assert_eq!(goals[0].number, 7);
-        assert_eq!(goals[0].title, "цель origa");
+        assert_eq!(goals[0].title, "цель demo-project");
     }
 
     #[test]
@@ -1755,17 +1784,22 @@ mod goals_json_tests {
 }
 
 #[cfg(test)]
-mod http_timeout_pin_tests {
-    use super::HTTP_TIMEOUT;
-    use std::time::Duration;
+mod http_timeout_tests {
+    use super::http_timeout;
 
-    /// Пин таймаута (#1502): инцидент 22.11 — клиент без таймаута при
-    /// зависшем GitHub-запросе парализовал tick_loop навсегда. Гвард
-    /// против выпила/безмолвного роста: значение обязано быть > 0,
-    /// перекрывать легитимный снапшот (~40 c) и оставаться ниже poll_sec.
+    /// uwuwu#1726: таймаут из конфига, без литерала. Пин величины
+    /// (класс #1502, коридор как у gate-таймаута #1831): положительность
+    /// дублирует `validate_runtime`, верхняя граница — tick poll_sec
+    /// живого конфига, строго ниже: висящий GitHub-запрос не глотает
+    /// тик целиком.
     #[test]
     fn http_timeout_is_pinned() {
-        assert_eq!(HTTP_TIMEOUT, Duration::from_secs(120));
+        let d = http_timeout();
+        assert!(
+            d > std::time::Duration::ZERO
+                && d < std::time::Duration::from_secs(uwuwu_usecase::runtime_cfg::poll_sec()),
+            "github http_timeout = {d:?} вне коридора секунд 1..poll_sec (#1831)"
+        );
     }
 }
 
@@ -3477,6 +3511,23 @@ mod tests {
         );
     }
 
+    /// Флаг fact_track через enrichment (#1933): тот же канонический
+    /// путь, что у direct — иначе тик слеп на доске без колонки, а
+    /// `task_edit` флаг видит: два зрения расходятся.
+    #[test]
+    fn map_task_fields_carries_fact_track_from_rest_carrier() {
+        let mut on = Fields::new();
+        on.insert(uwuwu_usecase::F_FACT_TRACK.to_string(), "on".into());
+        assert!(
+            map_task_fields(&on).fact_track(),
+            "REST FactTrack=on → TaskFields.fact_track"
+        );
+        assert!(
+            !map_task_fields(&Fields::new()).fact_track(),
+            "нет поля — не fact_track (дефолт false)"
+        );
+    }
+
     /// Строковый контракт FactTrack на тик-пути снапшота (#1631, тестировщик):
     /// тот же issue-backed шейп, что у Direct — «on» поднимает флаг, «off»
     /// и чужая опция — нет; отсутствие поля — обычная строка. Сломанный
@@ -3669,7 +3720,7 @@ mod tests {
     #[ignore] // живой прогон: GH_TOKEN + сеть к api.github.com (read-only)
     fn live_issue_fields_render_branchless_pr_cells() {
         // #1155: docs-only ячейки рендерятся против реального hub —
-        // #52 (uwuwu, issue-URL) и #379 (true-washing, forgejo-pull):
+        // #52 (uwuwu, issue-URL) и #379 (forgejo-pull, URL из UWUWU_FORGEJO_PR_URL):
         // значения в носителях живы (пробы #1157/#1251), fm обязан показывать
         let repo =
             std::env::var("UWUWU_HUB_REPO").unwrap_or_else(|_| "yurvon-screamo/uwuwu-hub".into());
@@ -3689,8 +3740,14 @@ mod tests {
         );
         assert!(uwuwu52.branch().is_none(), "#52: ветки кода нет");
         let tw379_url = tw379.pr().map(|u| u.as_str()).unwrap_or_default();
+        let forgejo_pr = std::env::var("UWUWU_FORGEJO_PR_URL")
+            .expect("живой тест: нужен UWUWU_FORGEJO_PR_URL с живым forgejo-pull URL");
         assert!(
-            tw379_url.contains("git.true-wash.com/true-wash/deploy/pulls/9"),
+            !forgejo_pr.is_empty(),
+            "UWUWU_FORGEJO_PR_URL пустой: contains(\"\") всегда истинен, контроль был бы пустым"
+        );
+        assert!(
+            tw379_url.contains(&forgejo_pr),
             "#379: forgejo-pull в fm, got {tw379_url:?}"
         );
         assert!(tw379.branch().is_none(), "#379: ветки кода нет");
@@ -3821,6 +3878,7 @@ mod tests {
 mod slot_mapping_tests {
     use super::*;
     use std::sync::Mutex;
+    use uwuwu_domain::Slot;
 
     #[test]
     fn dev_session_field_fills_design_slot() {
@@ -3844,42 +3902,168 @@ mod slot_mapping_tests {
     }
 
     #[test]
-    fn review_session_field_fills_test_review_slot() {
-        // #1413: fm-ячейка «Сессия ревью» — общая для трёх ревью-слотов
-        // (вектора assignments — не-экзаустивная поверхность вне
-        // компилятора): строка в «Ревью тестирования» с живой ячейкой
-        // видит сессию — тик не спавнит дубли (класс инцидента 15/16.11)
+    fn review_session_field_is_exclusive_per_slot() {
+        // #1710: три стадии — три независимых поля-носителя; старое общее
+        // «Сессия ревью» больше не разворачивается на соседние слоты
         let mut raw = Fields::new();
-        raw.insert("Сессия ревью".into(), "ses_testrev".into());
-        let f = map_task_fields(&raw);
+        raw.insert("Сессия ревью тестов".into(), "ses_testrev".into());
         let mut task = uwuwu_domain::Task::new(2, "t".into(), uwuwu_domain::Status::ReviewTesting);
-        task.apply_fields(f);
+        task.apply_fields(map_task_fields(&raw));
         assert_eq!(
             task.session_of(uwuwu_domain::Slot::TestReview),
             Some("ses_testrev")
         );
-        assert_eq!(
-            task.session_of(uwuwu_domain::Slot::ResultReview),
-            Some("ses_testrev")
-        );
+        for slot in [
+            uwuwu_domain::Slot::PlanReview,
+            uwuwu_domain::Slot::ResultReview,
+            uwuwu_domain::Slot::Dev,
+            uwuwu_domain::Slot::Test,
+        ] {
+            assert_eq!(task.session_of(slot), None, "слот {slot:?} чужой");
+        }
+        assert!(task.stage_needs_spawn().is_none());
+    }
+
+    /// Независимое ожидание по слоту. Исчерпывающий `match`: новый вариант
+    /// `Slot` ломает сборку теста, пока для него не задана сессия.
+    fn expected_carrier_session(slot: Slot) -> &'static str {
+        match slot {
+            Slot::Design | Slot::Dev => "ses_dev",
+            Slot::PlanReview => "ses_plan",
+            Slot::ResultReview => "ses_result",
+            Slot::TestReview => "ses_testrev",
+            Slot::Test => "ses_test",
+        }
+    }
+
+    /// Одинаковая изоляция носителей: один и тот же набор сессий даёт
+    /// одинаковый результат в развороте полей прогона и в моке. Ожидания —
+    /// конкретные сессии на всех слотах из `Slot::ALL`, не равенство `Option`.
+    #[tokio::test]
+    async fn carrier_session_geometry_matches_mock_for_every_slot() {
+        // Arrange: поля и сессии выводятся из контракта, а не из литералов.
+        let mut raw = Fields::new();
+        let hub = crate::mockhub::MemoryHub::with_seed(Some((99, Status::ReviewTesting)));
+        hub.read_board("B").await.expect("сид");
+        for slot in crate::github::SESSION_FIELD_SLOTS {
+            raw.insert(
+                crate::github::review_session_field(slot).into(),
+                expected_carrier_session(slot).to_string(),
+            );
+            hub.set_session("B", 99, slot, expected_carrier_session(slot))
+                .await
+                .expect("запись сессии в мок");
+        }
+        // Arrange покрывает все поля носителя, включая тестовое.
+        for name in [
+            crate::github::F_DEV_SESSION,
+            crate::github::F_PLAN_REVIEW_SESSION,
+            crate::github::F_RESULT_REVIEW_SESSION,
+            crate::github::F_TEST_REVIEW_SESSION,
+            crate::github::F_TEST_SESSION,
+        ] {
+            assert!(raw.contains_key(name), "поле {name} не записано в Arrange");
+        }
+        let prod = map_task_fields(&raw);
+        let mock = hub.issue_fields(99).await.expect("поля мока");
+
+        // Act + Assert: по слоту, чтобы падение называло носитель и сессию.
+        for slot in Slot::ALL {
+            let expected = Some(expected_carrier_session(slot));
+            assert_eq!(
+                prod.session(slot).map(|s| s.as_str()),
+                expected,
+                "прогон: слот {slot:?}"
+            );
+            assert_eq!(
+                mock.session(slot).map(|s| s.as_str()),
+                expected,
+                "мок: слот {slot:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn three_review_fields_hold_three_independent_sessions() {
+        // #1710, основной путь: все три стадии прошли ревью — каждая держит
+        // свою сессию; старое общее поле не разворачивается на соседние слоты
+        // Arrange
+        let mut raw = Fields::new();
+        raw.insert("Сессия план-ревью".into(), "ses_plan".into());
+        raw.insert("Сессия ревью кода".into(), "ses_result".into());
+        raw.insert("Сессия ревью тестов".into(), "ses_test".into());
+        // Act
+        let mut task = uwuwu_domain::Task::new(6, "t".into(), uwuwu_domain::Status::ReviewTesting);
+        task.apply_fields(map_task_fields(&raw));
+        // Assert
         assert_eq!(
             task.session_of(uwuwu_domain::Slot::PlanReview),
-            Some("ses_testrev")
+            Some("ses_plan")
         );
         assert_eq!(
-            task.session_of(uwuwu_domain::Slot::Dev),
-            None,
-            "ревью-ячейка не течёт в дев-слот"
+            task.session_of(uwuwu_domain::Slot::ResultReview),
+            Some("ses_result")
         );
         assert_eq!(
-            task.session_of(uwuwu_domain::Slot::Test),
-            None,
-            "ревью-ячейка не течёт в тест-слот"
+            task.session_of(uwuwu_domain::Slot::TestReview),
+            Some("ses_test")
         );
         assert!(
             task.stage_needs_spawn().is_none(),
-            "TestReview-слот видит сессию — спавн-дубля нет"
+            "все три стадии видят свои сессии — лишнего спавна нет"
         );
+    }
+
+    #[test]
+    fn steady_state_review_slots_are_exclusive() {
+        // #1710: после план-ревью план-сессия лежит в своём поле; вход в
+        // result/testing review обязан видеть пустые слоты и спавнить свежие
+        let mut raw = Fields::new();
+        raw.insert("Сессия план-ревью".into(), "ses_plan".into());
+        let mut task = uwuwu_domain::Task::new(3, "t".into(), uwuwu_domain::Status::ReviewResult);
+        task.apply_fields(map_task_fields(&raw));
+        assert_eq!(
+            task.session_of(uwuwu_domain::Slot::PlanReview),
+            Some("ses_plan")
+        );
+        assert_eq!(task.session_of(uwuwu_domain::Slot::ResultReview), None);
+        assert_eq!(task.session_of(uwuwu_domain::Slot::TestReview), None);
+        assert_eq!(
+            task.stage_needs_spawn(),
+            Some(uwuwu_domain::Slot::ResultReview)
+        );
+    }
+
+    #[test]
+    fn legacy_review_field_fills_only_plan_slot() {
+        // #1710: строка-когорта с единственным старым полем — X виден только
+        // как план-сессия, result/test пусты до первой эксклюзивной записи
+        let mut raw = Fields::new();
+        raw.insert("Сессия ревью".into(), "ses_old".into());
+        let mut task = uwuwu_domain::Task::new(4, "t".into(), uwuwu_domain::Status::ReviewResult);
+        task.apply_fields(map_task_fields(&raw));
+        assert_eq!(
+            task.session_of(uwuwu_domain::Slot::PlanReview),
+            Some("ses_old")
+        );
+        assert_eq!(task.session_of(uwuwu_domain::Slot::ResultReview), None);
+        assert_eq!(task.session_of(uwuwu_domain::Slot::TestReview), None);
+    }
+
+    #[test]
+    fn plan_field_wins_over_legacy() {
+        // #1710: новые строки не подменяются legacy-значением, если оно есть
+        let mut raw = Fields::new();
+        raw.insert("Сессия план-ревью".into(), "ses_plan".into());
+        raw.insert("Сессия ревью".into(), "ses_old".into());
+        let mut task = uwuwu_domain::Task::new(5, "t".into(), uwuwu_domain::Status::ReviewPlan);
+        task.apply_fields(map_task_fields(&raw));
+        assert_eq!(
+            task.session_of(uwuwu_domain::Slot::PlanReview),
+            Some("ses_plan")
+        );
+        assert_eq!(task.session_of(uwuwu_domain::Slot::ResultReview), None);
+        assert_eq!(task.session_of(uwuwu_domain::Slot::TestReview), None);
     }
 
     struct EventTrap(Arc<Mutex<Vec<String>>>);
@@ -4033,12 +4217,12 @@ mod vcs_mapping_tests {
 
     #[test]
     fn branchless_foreign_pull_url_renders_pr() {
-        // #1155/true-washing#379: forgejo-pull на безветочной строке —
+        // #1155/saas-project#379: forgejo-pull на безветочной строке —
         // значение живо в носителе, рендер обязан его показывать
         let mut raw = Fields::new();
         raw.insert(
             "PR".into(),
-            "https://git.true-wash.com/true-wash/deploy/pulls/9".into(),
+            "https://git.saas.example/saas-project/deploy/pulls/9".into(),
         );
         let f = map_task_fields(&raw);
         assert!(f.pr().is_some(), "чужовендорный pull без ветки — рендер");

@@ -1,6 +1,7 @@
 //! Реестр MCP-инструментов: дескрипторы + диспетчер. Тонкие обёртки
 //! юзкейсов (views) — никакой бизнес-логики в presentation.
 
+use super::text_input::{resolve_text, text_source_error};
 use base64::Engine as _;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -31,10 +32,14 @@ pub struct ToolHub {
     pub blobs: Arc<BlobUseCase>,
     /// Реестр целей проекта (#1216): milestones hub, префикс [проект] в тайтле.
     pub goals: Arc<uwuwu_usecase::GoalsView>,
+    /// Вопросы агентов роли задачи (#2007): адресация «строка × роль».
+    pub questions: Arc<uwuwu_usecase::QuestionsUseCase>,
 }
 
-/// Дефолтный проект для инструментов без явного project.
-pub const DEFAULT_PROJECT: &str = "uwuwu";
+/// Дефолтный проект для инструментов без явного project — `[api] default_project` config.toml.
+pub fn default_project() -> String {
+    uwuwu_usecase::runtime_cfg::api::default_project()
+}
 
 /// Мутационные тулы: имена — семантический факт «тул мутирует носитель»
 /// (в дескрипторах не кодируется). Новый мутационный тул — добавь имя
@@ -48,6 +53,8 @@ const MUTATION_TOOLS: &[&str] = &[
     "task_close",
     "task_clean",
     "task_undo",
+    "task_ask",
+    "task_answer",
     "board_status_rename",
     "task_body",
     "task_body_section",
@@ -64,6 +71,22 @@ const MUTATION_TOOLS: &[&str] = &[
 /// канон предписывает агентам передавать project всюду. В текст отказа
 /// «the tool knows» не входят — рекламировать надо только ключи схемы.
 const DISPATCHER_KEYS: &[&str] = &["project"];
+
+/// Тулы, адресующие строку доски по номеру (#1812). Guard стоит в
+/// диспетчере — единая точка для чтения и мутаций, включая task_comment,
+/// чей хендлер не принимает project. blob_put сюда не входит: его number —
+/// ключ ведра, а не адрес issue.
+pub(crate) const NUMBER_ADDRESSED_TOOLS: &[&str] = &[
+    "task_get",
+    "task_edit",
+    "task_claim",
+    "task_comment",
+    "task_close",
+    "task_ask",
+    "task_answer",
+    "task_body",
+    "task_body_section",
+];
 
 /// Читающие тулы: явное дополнение MUTATION_TOOLS до каталога
 /// (ревью #1572, Common). Пин catalog_partition_... держит разбиение
@@ -168,46 +191,69 @@ pub fn tool_descriptors() -> Value {
     json!([
         tool(
             "task_list",
-            "JSON array of rows: number, status, priority, type, \
+            "Returns a JSON array: rows with number, status, priority, type, \
              title; empty cells are null; filter/aggregate in script — \
              the full list may exceed the model-facing output window",
             object(json!({ "project": string("project name; default uwuwu") }))
         ),
         tool(
             "task_get",
-            "Full task card: fm fields (incl. body_bytes), issue body, \
-             latest comments (shown/total declared)",
+            "Returns a string: markdown task card — title line, fm fields \
+             (incl. body_bytes), issue body, latest comments (shown/total \
+             declared). It is not an object: do not use Object.keys or \
+             JSON.stringify on the card; cut the body after the body_bytes \
+             line and before the comments marker. A number addresses an \
+             issue only in the hub repo: a board row from another repo with \
+             the same number makes the call REFUSED as ambiguous, with or \
+             without an explicit project",
             object(json!({ "number": integer("task number (row-id)"),
                          "project": string("project; default uwuwu") }))
         ),
         tool(
             "docs_ls",
-            "List wiki .md docs under prefix (slugs without docs/ and .md); on file/dir collision the row reads «X (ambiguous: file … + folder …)» — slug for docs_read up to « (ambiguous»",
+            "Returns a string: newline-joined slugs. List wiki .md docs under \
+             prefix (slugs without docs/ and .md); on file/dir collision the row \
+             reads «X (ambiguous: file … + folder …)» — slug for docs_read up to \
+             « (ambiguous»",
             object(json!({ "path": string("prefix: project/folder; empty — whole wiki") }))
         ),
         tool(
             "docs_read",
-            "Doc markdown by slug (without docs/ and .md)",
+            "Returns a string: doc markdown by slug (without docs/ and .md)",
             object(json!({ "slug": string("slug: Projects/uwuwu/README, Experience/...") }))
         ),
         tool(
             "person_show",
-            "Owner persona (language/style/grains) — agents read it at the start of work",
+            "Returns a string: owner persona markdown (language/style/grains) — \
+             agents read it at the start of work",
             object(json!({}))
         ),
         tool(
             "goal_list",
-            "Project long-term goal registry: open hub-repo milestones (the title prefixed with [project]) — read before working on a task; work against an open goal is flagged to the owner",
+            "Returns a string: markdown list of open hub-repo milestones \
+             (the title prefixed with [project]). Project long-term goal registry: \
+             read before working on a task; work against an open goal is flagged to \
+             the owner",
             object(json!({ "project": string("project name; default uwuwu") }))
         ),
         tool(
             "projects",
-            "Pipeline projects (boards in the server config)",
+            "Returns a string: newline-joined names of pipeline projects \
+             (boards in the server config)",
             object(json!({}))
         ),
         tool(
             "task_create",
-            "Create a task on the project board (Analys; title unique; direct — straight to In Progress)",
+            "Returns a string: receipt «task #N created …». The number is \
+             inside the text: extract N after # and verify the row with task_get. \
+             Create a task on the project board (Analys by default; draft — a Draft \
+             row outside the pipeline until the owner promotes it; title unique; \
+             direct — straight to In Progress; an owner order «here and now»/«сделай \
+             сейчас» is a direct task — set direct, unsure → ask before create: a \
+             direct order born without the flag silently runs the full pipeline. \
+             An attachment claim in the body without an http(s) URL next to it is \
+             refused: blob_put → GET-check → put the URL in the body, or say \
+             «снимок не сохранён»)",
             object(json!({
                 "title": string("title (unique on the board)"),
                 "project": string("project; default uwuwu"),
@@ -216,13 +262,17 @@ pub fn tool_descriptors() -> Value {
                 "priority": string("high|medium|low; default medium"),
                 "complexity": string("regular|high|low; default regular; shifts the model tier by 0/+1/-1"),
                 "automerge": json!({"type":"boolean","description":"automerge: merge the PR on entering Review, the row stays in Review; default true (direct — false)"}),
-                "direct": json!({"type":"boolean","description":"direct task (#1357): row goes straight to In Progress, the agent finalizes to Review itself bypassing factory stages. Only on the owner's direct order — verbatim quote of the order in the body; default false"}),
-                "fact_track": json!({"type":"boolean","description":"fact_track task (#1631): shortened pipe without Design and Testing — only In Progress → Result review → Review. Create-only, immutable, mutually exclusive with direct; default false"})
+                "direct": json!({"type":"boolean","description":"direct task (#1357): row goes straight to In Progress, the agent finalizes to Review itself bypassing factory stages. Set true when the owner's order is «here and now»/«сделай сейчас» — execution outside the full pipeline; unsure whether the order is direct → ask the owner BEFORE create: with the default false a direct order silently lands in Analys and runs the full pipeline. Only on the owner's direct order — verbatim quote of the order in the body; default false"}),
+                "fact_track": json!({"type":"boolean","description":"fact_track task (#1631): shortened pipe without Design and Testing — only In Progress → Result review → Review. On create: true starts a flagged row (mutually exclusive with direct and draft); default false. On an existing row: set true/false with task_edit to switch the pipe without recreating it — the number, body and thread stay"}),
+                "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys/Todo/In Progress with owner_answer on task_edit. Closing/deleting a draft keeps the existing contours (task_close or the Draft → Deleted edge) — no owner-word gate. Mutually exclusive with direct and fact_track; default false"})
             }))
         ),
         tool(
             "task_edit",
-            "Edit task cells: status/branch/PR/priority/title/type/complexity",
+            "Returns a string: receipt with the task number and the status \
+             confirmed on the carrier (or just «updated» for cell-only edits); \
+             no field list — verify cells with task_get. Edit task cells: \
+             status/branch/PR/priority/title/type/complexity/automerge/fact_track/direct",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -234,12 +284,16 @@ pub fn tool_descriptors() -> Value {
                 "title": string("new title"),
                 "type": string(&(type_enum_list() + "; empty — leave untouched")),
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
-                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage (fix the reply in the body/thread first). Ignored with a note when the row is not in Needs attention")
+                "fact_track": json!({"type":"boolean","description":"fact_track on/off on an existing row (#1989): turn the shortened pipe on/off in one edit, no recreation, number/body/thread stay. Refused on a Draft row, on a row with Direct on (classes are mutually exclusive) and while the row sits in Testing/Testing review. In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
+                "direct": json!({"type":"boolean","description":"direct on/off on an existing row: switch the direct pipe without recreating the row — number/body/thread stay. Refused on a Draft row and on a row with FactTrack on (classes are mutually exclusive). In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
+                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body/thread first. Ignored with a note when no owner word is needed"),
+                "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; approve resets the round streak, request_changes and verdict-less transitions count into the round cap")
             }))
         ),
         tool(
             "task_claim",
-            "Claim your session into the dev slot (the factory will not spawn a duplicate)",
+            "Returns a string: receipt naming the claimed dev slot. Claim your \
+             session into the dev slot (the factory will not spawn a duplicate)",
             object(json!({
                 "number": integer("task number"),
                 "session": string("your session id (ses_…)")
@@ -247,16 +301,73 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_comment",
-            "Comment on a task (question/report to the owner; wakes agents)",
+            "Returns a string: receipt with the task number and byte count; \
+             not the posted comment object. Comment on a task \
+             (question/report to the owner; wakes agents). Short text — \
+             inline via text. Large text (a report of tens of KB) — via text_blob: upload the \
+             file to the blob channel with blob_put (omit data_base64 for the presigned PUT, \
+             then send the bytes from the shell with curl -X PUT -H 'Content-Type: <receipt \
+             content-type>' --data-binary @file '<put_url>') and pass the receipt key; the \
+             server reads the object as UTF-8 and posts it verbatim — no JSON/JS escaping \
+             in the agent session. Exactly one of text/text_blob: both or neither is refused. \
+             A missing object, non-UTF-8 bytes, an empty/whitespace-only object or an oversized \
+             object is refused without posting. An attachment claim without an http(s) URL \
+             next to it is refused as well: blob_put → GET-check → URL near the claim, or \
+             «снимок не сохранён»",
             object(json!({
                 "number": integer("task number"),
-                "text": string("comment text"),
+                "text": string("comment text (inline; for large reports use text_blob)"),
+                "text_blob": string("blob key holding the comment text as UTF-8 bytes \
+                                     (uploaded via blob_put; the server reads it — no manual \
+                                     escaping)"),
                 "reply_to": string("quote anchor for thread reply (optional)")
             }))
         ),
         tool(
+            "task_ask",
+            "Returns a string: receipt with the question id (q-<n>) and the resolved \
+             addressee — «target ses_… (live); delivery on a live tick; rounds left k» \
+             or «no session on #N» (then answer it yourself with a fresh read). Ask a \
+             ROLE of THIS task a factual question the report/code cannot answer: the \
+             question is posted as a comment addressed to that role and delivered into \
+             the role's session by the pipeline; the answer arrives as a wakeup. Roles: \
+             author | plan-reviewer | code-reviewer | tester | test-reviewer. Decisions \
+             (product/scope) are not questions for a role — they go to the owner via \
+             Needs attention. Cap: the `questions_round_cap` key of the server config per (row × \
+             role) per stage round (committed: 3). \
+             Your session id is required: in Code Mode process.env is unavailable — \
+             take it from the shell `echo $OPENCODE_SESSION_ID`",
+            object(json!({
+                "number": integer("task number"),
+                "project": string("project; default uwuwu"),
+                "role": string("addressed role: author | plan-reviewer | code-reviewer | tester | test-reviewer"),
+                "text": string("question text (inline; large — text_blob)"),
+                "text_blob": string("blob key holding the question text as UTF-8 bytes"),
+                "session": string("your session id (ses_…): from the shell `echo $OPENCODE_SESSION_ID`")
+            }))
+        ),
+        tool(
+            "task_answer",
+            "Returns a string: receipt «answer to q-<n> on #N posted …». Answer a \
+             question from the task feed: by=\"role\" (default) is accepted only from \
+             the addressed role session; by=\"fresh-read\" only from the asker who found \
+             the fact itself (then no wakeup is sent — the question is closed). The \
+             answer is posted as a comment quoting the question and returned to the \
+             asker as a wakeup",
+            object(json!({
+                "number": integer("task number"),
+                "project": string("project; default uwuwu"),
+                "qid": string("question id q-<n> from the task feed"),
+                "text": string("answer text (inline; large — text_blob)"),
+                "text_blob": string("blob key holding the answer text as UTF-8 bytes"),
+                "session": string("your session id (ses_…): from the shell `echo $OPENCODE_SESSION_ID`"),
+                "by": string("role (default) | fresh-read — who closes the question")
+            }))
+        ),
+        tool(
             "task_close",
-            "Close the task (Done; reason not_planned for rejections)",
+            "Returns a string: receipt with the task number. Close the task \
+             (Done; reason not_planned for rejections)",
             object(json!({
                 "number": integer("task number"),
                 "not_planned": json!({"type":"boolean","description":"true — rejected/duplicate, false — done"})
@@ -264,7 +375,9 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_clean",
-            "Batch board-row cleanup with a guard (#1158): dry-run with verdicts \
+            "Returns a string: verdict report for a dry run, deletion report \
+             for confirm=true; not a structured result. Batch board-row cleanup \
+             with a guard (#1158): dry-run with verdicts \
              (Live/Dead/DraftSkeleton/NoRow/Divergent) — default, zero mutations; \
              confirm=true executes. Non-Draft rows (Live/Dead) require the owner's ack \
              — without it the whole batch is rejected; a write-ahead journal \
@@ -291,7 +404,8 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_undo",
-            "Undo row deletion from the undo journal (idempotent): recreate item + \
+            "Returns a string: receipt with the restored row; not an object. \
+             Undo row deletion from the undo journal (idempotent): recreate item + \
              restore status; without journal — the project's latest one",
             object(json!({
                 "project": string("project; default uwuwu"),
@@ -300,7 +414,9 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "board_status_rename",
-            "Rename a board Status option by option id (#1447): fresh pre-image \
+            "Returns a string: receipt with the rename verdict and the journal \
+             path; not an object. Rename a board Status option by option id \
+             (#1447): fresh pre-image \
              (option set + row distribution) is written to the write-ahead journal, \
              then the carrier receives the verbatim pre-image set with one name \
              changed, then fresh post-verify; any divergence is a loud refusal with \
@@ -315,7 +431,14 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "docs_append",
-            "Append a line to the end of an EXISTING wiki doc (experience articles, doc appendices; ff-only commit). Never creates a file: a missing doc is refused append-nonexistent with suffix candidates and the hint to create via docs_write",
+            "Returns a string: receipt with the slug, the resulting line \
+             count and the fm branch; not the doc. Append a line to the end of an \
+             EXISTING wiki doc (experience articles, doc appendices; ff-only commit). \
+             The fm `lastmod` is refreshed at append when the header is readable; \
+             without fm the header is not invented, and an unreadable fm block is \
+             reported without blocking the line. Never creates a file: a missing doc \
+             is refused append-nonexistent with suffix candidates and the hint to \
+             create via docs_write",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "line": string("the whole line (markdown)"),
@@ -324,7 +447,16 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "docs_write",
-            "Write doc by slug (full replace); fm header survives: carried over with fresh lastmod, canonical one created when absent, fm in the payload kept verbatim. Slug is sanitized like docs_read. New docs are refused (nothing written) when outside the wiki root (root-prefix: Experience, Projects, bot, cron, person), under a live file that is not a folder (parent-collision), or colliding with a live doc by path suffix (suffix-collision) — each refusal names the branch and candidates. When the tree read fails, collision checks are skipped; the receipt names the degradation and the server logs a warning",
+            "Returns a string: receipt with the fm verdict and any degradation \
+             note; not the doc. Write doc by slug (full replace); fm header survives: \
+             carried over with fresh lastmod, canonical one created when absent, fm in \
+             the payload kept verbatim. Slug is sanitized like docs_read. New docs are \
+             refused (nothing written) when outside the wiki root (root-prefix: \
+             Experience, Projects, bot, cron, person), under a live file that is not a \
+             folder (parent-collision), or colliding with a live doc by path suffix \
+             (suffix-collision) — each refusal names the branch and candidates. When \
+             the tree read fails, collision checks are skipped; the receipt names the \
+             degradation and the server logs a warning",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "content": string("full markdown"),
@@ -333,7 +465,14 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "docs_delete",
-            "Delete a wiki doc by full slug. A verbatim backup is stored in the private blob bucket BEFORE the ff-only delete; the receipt names the branch (deleted, absent, refused), the backup key and the post-check. Refuses slugs outside the wiki roots; a longer suffix twin is reported as information, not a refusal. When the tree read fails, the delete is refused before mutation: the error names the degradation; the snapshot is checked against the commit tree",
+            "Returns a string: receipt with the branch, backup key and post-check; \
+             not the doc. Delete a wiki doc by full slug. A verbatim backup is stored \
+             in the private blob bucket BEFORE the ff-only delete; the receipt names the \
+             branch (deleted, absent, refused), the backup key and the post-check. \
+             Refuses slugs outside the wiki roots; a longer suffix twin is reported as \
+             information, not a refusal. When the tree read fails, the delete is refused \
+             before mutation: the error names the degradation; the snapshot is checked \
+             against the commit tree",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "message": string("commit message; default delete")
@@ -341,14 +480,18 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "cron_list",
-            "Cron inventory (masters /cron/<name>/README.md: schedule + machine accounting — last fire, fail counter)",
+            "Returns a string: text inventory lines. Cron inventory (masters \
+             /cron/<name>/README.md: schedule + machine accounting — last fire, \
+             fail counter)",
             object(json!({
                 "project": string("filter by project (master fm project); without it — all crons")
             }))
         ),
         tool(
             "search",
-            "Hybrid wiki search: full-text + semantic (if the index is alive)",
+            "Returns a string: sections [fulltext] and [semantic] joined by \
+             newlines, not {items}. Hybrid wiki search: full-text + semantic (if \
+             the index is alive)",
             object(json!({
                 "query": string("search query (AND tokens + vector)"),
                 "top": json!({"type":"integer","description":"hits per section; default 5"})
@@ -356,42 +499,75 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "session_export",
-            "Export an opencode session (content for the dreamer/audit)",
+            "Returns a string: the export text; the executor already unwrapped \
+             the {data} envelope — do not look for a .data field. Export an opencode \
+             session (content for the dreamer/audit)",
             object(json!({
                 "session": string("session id (ses_…)")
             }))
         ),
         tool(
             "task_body",
-            "Full replacement of the task body (fm is not written into the body — fields are \
-             native; a copied task_get header and comments tail are stripped on write; edit \
-             large bodies sectionally via task_body_section). Write, not read: without the \
-             body parameter — loud refusal; explicit empty string clears the body",
+            "Returns a string: receipt with body_hash and byte count; not the \
+             new body — verify with task_get. Full replacement of the task body \
+             (fm is not written into the body — fields are \
+             native; a copied task_get header and comments tail are stripped on write; a card \
+             copied into the body middle is refused — put quotes in a code fence; edit large \
+             bodies sectionally via task_body_section). Write, not read: without body \
+             or body_blob — loud refusal; explicit empty string clears the body. For a large \
+             body, body_blob names a blob_put object with the UTF-8 markdown: the server reads \
+             it, so the agent never escapes a large literal (same channel as task_comment's \
+             text_blob). Exactly one of body/body_blob: both are refused. An empty or \
+             whitespace-only blob object is refused — it must never clear the body (only an \
+             explicit body: \"\" clears deliberately). An attachment claim without an http(s) URL next to it is \
+             refused: blob_put → GET-check → URL in the body, or «снимок не сохранён»",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
                 "body": string("full markdown body (no fm); a copied task_get header and \
-                              comments tail are stripped on write; ABSENT parameter is a loud \
+                              comments tail are stripped on write; a card inside the body is \
+                              refused (wrap quotes in a code fence); ABSENT parameter is a loud \
                               refusal (read via task_get); empty or whitespace-only string — \
                               clear deliberately; fm/task_get-header-only input or a comments \
-                              tail without body is refused (no effective content)")
+                              tail without body is refused (no effective content)"),
+                "body_blob": string("blob key holding the full body as UTF-8 bytes (uploaded \
+                                    via blob_put; the server reads it — no manual escaping)")
             }))
         ),
         tool(
             "task_body_section",
-            "Sectional edit of the task body: a section delta instead of the full body \
+            "Returns a string: section receipt with body_hash and byte count; \
+             not the new section — verify with task_get. Sectional edit of the task \
+             body: a section delta instead of the full body \
              (large bodies — this path only); freshness — base_hash; radical shrink (a third \
              of the carrier or a big section cut) refuses — deliberate shrink repeats with \
-             confirm: true",
+             confirm: true; a card copied into the content is refused — wrap \
+             quotes in a code fence",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
                 "section": string("section heading; ATX prefix pins the level \
                                   («### X» — h3), bare/«## X» — default h2"),
-                "content": string("new section content without the heading; a copied \
-                                  task_get comments tail is stripped after the body is \
-                                  assembled; ABSENT parameter is a loud refusal (write, not \
-                                  read); empty string — clear the section deliberately"),
+                "content": string("new section content without the heading; a leading copy \
+                                  of that same heading (a block copied from task_get) is \
+                                  stripped before the write and named in the receipt, but \
+                                  content consisting only of that copy is refused — no silent \
+                                  clearing; a leading heading with the section name at a \
+                                  different level is refused as a rename — renaming goes \
+                                  through a full task_body; code fences must be paired — an \
+                                  unclosed ``` makes headings below unaddressable by \
+                                  task_body_section and is refused before writing; an ATX \
+                                  heading at the section level or above (level ≤ the pin) \
+                                  outside a code fence is refused with the heading line and a \
+                                  fix: cut the slice before the nearest such heading, edit the \
+                                  neighbouring section in a separate call or replace the whole \
+                                  body; subheadings below the pin, including in the leading \
+                                  position, and headings inside code fences stay legal; a \
+                                  copied task_get comments tail is stripped after the body is \
+                                  assembled only when it carries no heading at the section \
+                                  level or above; a card inside the content is refused (wrap \
+                                  quotes in a code fence); ABSENT parameter is a loud refusal \
+                                  (write, not read); empty string — clear the section deliberately"),
                 "base_hash": string("body_hash of the body at read time (fm block of \
                                     task_get or a prior receipt); required"),
                 "confirm": json!({"type":"boolean","description":"true — deliberately \
@@ -400,7 +576,10 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "blob_put",
-            "Attach a file to a task/doc in the private bucket (Tigris). Give \
+            "Returns a string: receipt with key and URL; data mode adds \
+             content-type and size, reserve mode has no size until upload; \
+             not an object. Attach a file to a task/doc in the private bucket \
+             (Tigris). Give \
              data_base64 for a small file. Omit data_base64 for a presigned PUT \
              URL: upload the bytes with curl from the shell, then use the key \
              and the GET URL from the same receipt",
@@ -417,7 +596,8 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "blob_get",
-            "Fresh presigned URL for a blob by key — re-signs an expired one; \
+            "Returns a string: receipt with a fresh URL for the key; not an \
+             object. Fresh presigned URL for a blob by key — re-signs an expired one; \
              object existence is not checked. Keys: the blob_put canon \
              (blobs/…) or a legacy assets/… key — attachments migrated from the \
              hub repo into the bucket (#1365)",
@@ -438,11 +618,29 @@ impl ToolHub {
         let project = {
             let p = arg_str(args, "project");
             if p.is_empty() {
-                DEFAULT_PROJECT.to_string()
+                default_project()
             } else {
                 p
             }
         };
+        // Адресация строки доходит до любого number-адресуемого тула до
+        // чтения/записи носителя (#1812): номер адресует issue только в
+        // хаб-репозитории. Опасность — число глобальное, поэтому скан идёт
+        // по всем доскам независимо от значения `project`: явный проект
+        // на доске без строки (включая дефолт и опечатку) гард не
+        // отключает. Чужая строка на любой доске — громкий отказ.
+        if NUMBER_ADDRESSED_TOOLS.contains(&name) {
+            if let Some(number) = optional_number(args)? {
+                match self.tasks.address_any(number).await {
+                    Ok(_) => {}
+                    // Отсутствие строки — не задача гарда: хендлеры сами
+                    // отвечают за форму отказа (пустой патч, base_hash и т.п.)
+                    // и их ошибки не должны подменяться раньше времени.
+                    Err(uwuwu_usecase::ViewError::NotFound(_)) => {}
+                    Err(e) => return Err(view_err(e)),
+                }
+            }
+        }
         match name {
             "projects" => self.projects().await,
             "task_list" => self.task_list(&project).await,
@@ -461,6 +659,8 @@ impl ToolHub {
             "task_edit" => self.task_edit(&project, args).await,
             "task_claim" => self.task_claim(args).await,
             "task_comment" => self.task_comment(args).await,
+            "task_ask" => self.task_ask(&project, args).await,
+            "task_answer" => self.task_answer(&project, args).await,
             "task_close" => self.task_close(args).await,
             "task_clean" => self.task_clean(&project, args).await,
             "task_undo" => self.task_undo(&project, args).await,
@@ -586,16 +786,32 @@ impl ToolHub {
         // слага обязана предшествовать проверке (#1613, пин тестера).
         cron_journal::refuse(&slug)?;
         let message = message_or(args, format!("append: {slug}"));
+        // #2154: третья ветка записи дока — штамп момента записи и честная
+        // квитанция о fm (освежён / шапки нет / fm нечитаем).
+        let now = jst_stamp(crate::clock::SystemClock.now_ms());
         // append не создаёт (#1613, развилка Б): несуществующий таргет —
         // доменный отказ писателя; кандидаты суффикса — best-effort из
         // дерева (сбой дерева → отказ без кандидатов, факт от дерева
         // не зависит: писатель читает авторитетно)
         match self
             .wiki
-            .append_doc(&slug, &arg_str(args, "line"), &message)
+            .append_doc(&slug, &arg_str(args, "line"), &message, &now)
             .await
         {
-            Ok(lines) => ok_text(format!("appended to «{slug}» — lines in the doc: {lines}")),
+            Ok(outcome) => {
+                let mut fact =
+                    format!("appended to «{slug}» — lines in the doc: {}", outcome.lines);
+                match outcome.fm {
+                    fm_guard::AppendFm::Refreshed => fact.push_str("; lastmod refreshed"),
+                    fm_guard::AppendFm::NoHeader => {
+                        fact.push_str("; no fm header — lastmod not refreshed")
+                    }
+                    fm_guard::AppendFm::Unreadable => {
+                        fact.push_str("; lastmod not refreshed — fm block unreadable")
+                    }
+                }
+                ok_text(fact)
+            }
             Err(UsecaseError::AppendMissing(_)) => {
                 let candidates = suffix_candidates_best_effort(self.wiki.as_ref(), &slug).await;
                 Err(append_missing_error(&slug, &candidates))
@@ -815,12 +1031,17 @@ impl ToolHub {
             .get("direct")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        // fact_track-класс (#1631): укороченный пайп; create-only,
-        // immutable; с direct взаимоисключающ — отказ ниже, в юзкейсе
+        // fact_track-класс (#1631): укороченный пайп; на create —
+        // начальное состояние, позже флаг правится task_edit (#1989);
+        // с direct/draft взаимоисключающ — отказ ниже, в юзкейсе
         let fact_track = args
             .get("fact_track")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        // draft-класс (#1922): агентский черновик вне пайплайна; подъём —
+        // только по слову владельца (owner_answer на task_edit). Взаимоисключён
+        // с direct/fact_track — отказ ниже, в юзкейсе.
+        let draft = args.get("draft").and_then(|v| v.as_bool()).unwrap_or(false);
         // direct-строке дефолт off (план #1357, развилка 5): мерж только по
         // явному мандату владельца (automerge: true в create-вызове), не по
         // умолчанию конвейера. Не-boolean значение (null не считается —
@@ -846,13 +1067,16 @@ impl ToolHub {
             automerge,
             direct,
             fact_track,
+            draft,
         };
         let n = self
             .writer
             .create(project, spec)
             .await
             .map_err(|e| e.to_string())?;
-        ok_text(if direct {
+        ok_text(if draft {
+            format!("draft task #{n} created (Draft) on the {project} board — outside the pipeline until the owner promotes it")
+        } else if direct {
             format!("direct task #{n} created (In Progress) on the {project} board")
         } else if fact_track {
             format!("fact_track task #{n} created (Analys) on the {project} board")
@@ -870,8 +1094,46 @@ impl ToolHub {
             .map(str::to_string);
         let status = str_arg(args, "status");
         if owner_answer.is_some() && status.is_none() {
-            return Err("owner_answer requires a status transition out of Needs attention".into());
+            return Err("owner_answer requires a status transition (Needs attention → source stage or Draft → pipeline stage)".into());
         }
+        // fact_track на существующей строке (#1989): класс меняется правкой,
+        // без пересоздания (строгость разбора — в parse_class_flag_arg).
+        let fact_track = parse_class_flag_arg(args, "fact_track")?;
+        // direct на существующей строке: тот же контракт-strict разбор,
+        // что и у fact_track — класс конвейера не переключается по опечатке.
+        let direct = parse_class_flag_arg(args, "direct")?;
+        // Парность вердикта (#1837): вердикт описывает переход — легален
+        // только в одном вызове со status, иначе громкий отказ (прецедент
+        // owner_answer). Значение — из фиксированного набора; не-стринговый
+        // мусор (true/1/{}) не читается молча как «нет вердикта» — громкий
+        // отказ (прецедент automerge: последствия ключа не интерпретируются
+        // по умолчанию); null — «не задано» (конвенция строк).
+        let verdict_arg = args.get("verdict");
+        let verdict = match verdict_arg {
+            Some(v) if v.is_string() => match uwuwu_domain::ReviewVerdict::parse(
+                v.as_str().expect("string checked above"),
+            ) {
+                Some(v) if status.is_some() => Some(v),
+                Some(_) => {
+                    return Err(
+                        "verdict requires a status in the same edit — one call = transition + verdict"
+                            .into(),
+                    )
+                }
+                None => {
+                    return Err(format!(
+                        "unknown verdict «{}» — fixed set: approve | request_changes",
+                        v.as_str().expect("string checked above")
+                    ))
+                }
+            },
+            Some(v) if !v.is_null() => {
+                return Err(format!(
+                    "verdict: expecting string, got {v} — a verdict-bearing transition is never interpreted silently"
+                ))
+            }
+            _ => None,
+        };
         let patch = uwuwu_usecase::TaskPatch {
             status: status.map(|s| uwuwu_usecase::parse_status(&s)),
             kind,
@@ -881,7 +1143,10 @@ impl ToolHub {
             complexity: parse_complexity_arg(args)?,
             title: str_arg(args, "title"),
             automerge: args.get("automerge").and_then(|v| v.as_bool()),
+            fact_track,
+            direct,
             owner_answer,
+            verdict,
         };
         if patch.is_empty() {
             return Err("empty patch: set at least one field".into());
@@ -895,20 +1160,7 @@ impl ToolHub {
             .edit(project, number, patch)
             .await
             .map_err(|e| e.to_string())?;
-        let mut text = match receipt.status {
-            Some(uwuwu_usecase::StatusDelivery::Confirmed { actual }) => {
-                format!("task #{number} updated, carrier confirms: \"{actual}\"")
-            }
-            Some(uwuwu_usecase::StatusDelivery::Unverified { reason }) => format!(
-                "task #{number}: status accepted by GitHub, carrier read did NOT confirm \
-                 ({reason}) — verify the CARRIER (gh, board) yourself, do not retry blindly"
-            ),
-            None => format!("task #{number} updated"),
-        };
-        if receipt.owner_answer_ignored {
-            text.push_str("; owner_answer ignored: the row was not in Needs attention");
-        }
-        ok_text(text)
+        ok_text(edit_receipt_text(number, &receipt))
     }
 
     async fn task_claim(&self, args: &Value) -> Result<Value, String> {
@@ -927,13 +1179,56 @@ impl ToolHub {
 
     async fn task_comment(&self, args: &Value) -> Result<Value, String> {
         let number = need_number(args)?;
-        let text = arg_str(args, "text");
+        let text = resolve_text(&self.blobs, args, "text", "text_blob")
+            .await?
+            .ok_or_else(|| text_source_error("text", "text_blob"))?;
         let reply = str_arg(args, "reply_to");
+        let size = text.len();
         self.writer
             .comment(number, &text, reply.as_deref())
             .await
             .map_err(|e| e.to_string())?;
-        ok_text(format!("comment posted to #{number}"))
+        ok_text(format!("comment posted to #{number} ({size} bytes)"))
+    }
+
+    async fn task_ask(&self, project: &str, args: &Value) -> Result<Value, String> {
+        let number = need_number(args)?;
+        let text = resolve_text(&self.blobs, args, "text", "text_blob")
+            .await?
+            .ok_or_else(|| text_source_error("text", "text_blob"))?;
+        let receipt = self
+            .questions
+            .ask(uwuwu_usecase::AskRequest {
+                project,
+                number,
+                role: &arg_str(args, "role"),
+                text: &text,
+                session: &arg_str(args, "session"),
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        ok_text(receipt)
+    }
+
+    async fn task_answer(&self, project: &str, args: &Value) -> Result<Value, String> {
+        let number = need_number(args)?;
+        let text = resolve_text(&self.blobs, args, "text", "text_blob")
+            .await?
+            .ok_or_else(|| text_source_error("text", "text_blob"))?;
+        let by = args.get("by").and_then(|v| v.as_str());
+        let receipt = self
+            .questions
+            .answer(uwuwu_usecase::AnswerRequest {
+                project,
+                number,
+                qid: &arg_str(args, "qid"),
+                text: &text,
+                session: &arg_str(args, "session"),
+                by,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        ok_text(receipt)
     }
 
     async fn task_close(&self, args: &Value) -> Result<Value, String> {
@@ -1003,10 +1298,10 @@ impl ToolHub {
         let number = need_number(args)?;
         // «параметр отсутствует» ≠ «явно пустая строка» (#1572): Option-разбор
         // на границе; отказ с длиной носителя и рецептом строит юзкейс
-        let body = args.get("body").and_then(|v| v.as_str());
+        let body = resolve_text(&self.blobs, args, "body", "body_blob").await?;
         let receipt = self
             .writer
-            .set_body(project, number, body)
+            .set_body(project, number, body.as_deref())
             .await
             .map_err(|e| e.to_string())?;
         // явная очистка названа актом (ревью #1572 Low): секционный путь
@@ -1120,6 +1415,29 @@ impl ToolHub {
     }
 }
 
+/// Текст квитанции `task_edit`: подтверждение носителя честно, а
+/// вердикт без смены статуса не выдаётся за переход (#1967).
+fn edit_receipt_text(number: u64, receipt: &uwuwu_usecase::EditReceipt) -> String {
+    let mut text = if receipt.verdict_without_transition {
+        format!("task #{number}: status did not change — a verdict needs a status transition")
+    } else {
+        match &receipt.status {
+            Some(uwuwu_usecase::StatusDelivery::Confirmed { actual }) => {
+                format!("task #{number} updated, carrier confirms: \"{actual}\"")
+            }
+            Some(uwuwu_usecase::StatusDelivery::Unverified { reason }) => format!(
+                "task #{number}: status accepted by GitHub, carrier read did NOT confirm \
+                 ({reason}) — verify the CARRIER (gh, board) yourself, do not retry blindly"
+            ),
+            None => format!("task #{number} updated"),
+        }
+    };
+    if receipt.owner_answer_ignored {
+        text.push_str("; owner_answer ignored: no owner-word transition was made (not Needs attention → source stage, not Draft → pipeline stage)");
+    }
+    text
+}
+
 fn view_err(e: uwuwu_usecase::ViewError) -> String {
     e.to_string()
 }
@@ -1163,6 +1481,19 @@ fn parse_complexity_arg(args: &Value) -> Result<Option<String>, String> {
     uwuwu_usecase::parse_complexity_strict(raw)
         .map(|c| Some(uwuwu_usecase::complexity_name(c).to_string()))
         .map_err(|error| format!("complexity: {error}"))
+}
+
+/// Разбор флага класса на task_edit (fact_track #1989, direct): отсутствие/null —
+/// None, boolean — новое состояние класса, мусор — громкий отказ до
+/// мутаций (класс конвейера не переключается по опечатке).
+fn parse_class_flag_arg(args: &Value, key: &str) -> Result<Option<bool>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(v)) => Ok(Some(*v)),
+        Some(other) => Err(format!(
+            "{key}: expecting boolean, got {other} — a class change is never interpreted silently"
+        )),
+    }
 }
 
 /// Значение строкового аргумента: отсутствующий или не-строковый — пустая строка.
@@ -1428,6 +1759,14 @@ fn render_section_report(section: &str, report: &uwuwu_usecase::SectionEditRepor
             report.duplicates_removed
         ));
     }
+    // Две разные величины: дубли старого тела и ведущая копия заголовка
+    // из переданного content (фасттрек #2157) — числа не смешиваются.
+    if report.leading_headings_stripped > 0 {
+        verdict.push_str(&format!(
+            " (leading heading stripped ×{})",
+            report.leading_headings_stripped
+        ));
+    }
     let mut out = format!(
         "{verdict}; body {} bytes (was {}); section {} bytes (was {}); body_hash: {}{}",
         report.body_size,
@@ -1683,6 +2022,26 @@ mod tests {
     }
 
     #[test]
+    fn section_receipt_names_stripped_leading_heading_separately_from_duplicates() {
+        let report = uwuwu_usecase::SectionEditReport {
+            action: uwuwu_usecase::SectionAction::Replaced,
+            duplicates_removed: 1,
+            leading_headings_stripped: 2,
+            cleared: false,
+            body_was: 100,
+            body_size: 90,
+            section_was: 50,
+            section_now: 40,
+            confirmed: false,
+            body_hash: "0123456789abcdef".into(),
+            verified: true,
+        };
+        let text = render_section_report("### Срезы", &report);
+        assert!(text.contains("(×1 duplicates removed)"), "{text}");
+        assert!(text.contains("(leading heading stripped ×2)"), "{text}");
+    }
+
+    #[test]
     fn descriptors_are_the_real_surface() {
         let list = tool_descriptors();
         let names: Vec<&str> = list
@@ -1698,6 +2057,8 @@ mod tests {
             "task_create",
             "task_edit",
             "task_comment",
+            "task_ask",
+            "task_answer",
             "task_close",
             "task_clean",
             "task_undo",
@@ -1720,7 +2081,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 25, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 27, "контракт поверхности: {names:?}");
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -1795,11 +2156,16 @@ mod tests {
             &json!({ "number": 1, "text": "т", "project": "uwuwu" })
         )
         .is_ok());
-        // fact_track create-only (#1631): ключ вне схемы task_edit —
-        // чужой ключ отвергается гардом #1572 до мутации
-        let err = refuse_unknown_args("task_edit", &json!({ "number": 1, "fact_track": true }))
-            .expect_err("fact_track в task_edit — отказ");
-        assert!(err.contains("fact_track"), "чужой ключ назван: {err}");
+        // fact_track правится на существующей строке (#1989): ключ в схеме
+        // task_edit — гард #1572 его больше не режет
+        assert!(
+            refuse_unknown_args("task_edit", &json!({ "number": 1, "fact_track": true })).is_ok(),
+            "fact_track — легальный ключ task_edit"
+        );
+        assert!(
+            refuse_unknown_args("task_edit", &json!({ "number": 1, "direct": true })).is_ok(),
+            "direct — легальный ключ task_edit на существующей строке"
+        );
     }
 
     /// Пин разбиения поверхности (ревью #1572, Common): каждый тул
@@ -1817,7 +2183,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 25, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 27, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);
@@ -1832,6 +2198,35 @@ mod tests {
                 "имя {name} из списков вне каталога дескрипторов"
             );
         }
+    }
+
+    #[test]
+    fn verdict_without_transition_receipt_is_honest() {
+        let receipt = uwuwu_usecase::EditReceipt {
+            status: Some(uwuwu_usecase::StatusDelivery::Confirmed {
+                actual: "In Progress".into(),
+            }),
+            owner_answer_ignored: true,
+            verdict_without_transition: true,
+        };
+        let text = edit_receipt_text(42, &receipt);
+        assert!(text.contains("status did not change"), "{text}");
+        assert!(!text.contains("updated"), "{text}");
+        assert!(text.contains("owner_answer ignored"), "{text}");
+    }
+
+    #[test]
+    fn confirmed_transition_receipt_keeps_the_confirmation() {
+        let receipt = uwuwu_usecase::EditReceipt {
+            status: Some(uwuwu_usecase::StatusDelivery::Confirmed {
+                actual: "Review".into(),
+            }),
+            owner_answer_ignored: false,
+            verdict_without_transition: false,
+        };
+        let text = edit_receipt_text(42, &receipt);
+        assert!(text.contains("updated, carrier confirms"), "{text}");
+        assert!(!text.contains("status did not change"), "{text}");
     }
 
     #[test]

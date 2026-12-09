@@ -83,7 +83,7 @@ def _inject_edit(msg, edit):
     msg["edited_message"] = {
         "message_id": int(edit.get("message_id", 0)),
         "chat": {"id": edit.get("chat_id", 42), "type": "private"},
-        "from": {"username": edit.get("username", "yurvon")},
+        "from": {"username": edit.get("username", "operator")},
         "text": edit.get("text", ""),
     }
 
@@ -120,7 +120,7 @@ class Api(BaseHTTPRequestHandler):
                 "update_id": int(body["update_id"]),
                 "message": {
                     "chat": {"id": body.get("chat_id", 42), "type": body.get("chat_type", "private")},
-                    "from": {"username": body.get("username", "yurvon")},
+                    "from": {"username": body.get("username", "operator")},
                     "text": body.get("text", ""),
                     # Bot API всегда несёт message_id; без него правка в окне
                     # не находит оригинал и стенд проверяет не замену, а
