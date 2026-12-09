@@ -117,6 +117,8 @@ pub fn decide(task: &Task) -> Action {
 }
 
 /// Гейт спавна: пик-окно держит не-high, CUP держит сверх капа.
+/// `high_bypass` — право high-приоритета проходить окно; для ревьюер-
+/// стадий оно снято (#2206): даже high ждёт конца пика.
 pub fn gate(
     task: &Task,
     action: &Action,
@@ -124,10 +126,23 @@ pub fn gate(
     active: usize,
     now: UtcMinute,
 ) -> Gate {
+    gate_with_high_bypass(task, action, policy, active, now, true)
+}
+
+/// Тот же гейт с явным правом high-обходa. Чистая функция: решение о
+/// праве принимает слой, который знает слот и модель этапа.
+pub fn gate_with_high_bypass(
+    task: &Task,
+    action: &Action,
+    policy: SpawnPolicy,
+    active: usize,
+    now: UtcMinute,
+    high_bypass: bool,
+) -> Gate {
     let Action::Spawn { .. } = action else {
         return Gate::Allowed;
     };
-    if policy.peak.holds(now) && task.priority() != Priority::High {
+    if policy.peak.holds(now) && (!high_bypass || task.priority() != Priority::High) {
         return Gate::DeferredPeak;
     }
     if active >= policy.cup {

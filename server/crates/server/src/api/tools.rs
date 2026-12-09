@@ -272,7 +272,7 @@ pub fn tool_descriptors() -> Value {
             "Returns a string: receipt with the task number and the status \
              confirmed on the carrier (or just «updated» for cell-only edits); \
              no field list — verify cells with task_get. Edit task cells: \
-             status/branch/PR/priority/title/type/complexity/automerge/fact_track",
+             status/branch/PR/priority/title/type/complexity/automerge/fact_track/direct",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -285,6 +285,7 @@ pub fn tool_descriptors() -> Value {
                 "type": string(&(type_enum_list() + "; empty — leave untouched")),
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
                 "fact_track": json!({"type":"boolean","description":"fact_track on/off on an existing row (#1989): turn the shortened pipe on/off in one edit, no recreation, number/body/thread stay. Refused on a Draft row, on a row with Direct on (classes are mutually exclusive) and while the row sits in Testing/Testing review. In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
+                "direct": json!({"type":"boolean","description":"direct on/off on an existing row: switch the direct pipe without recreating the row — number/body/thread stay. Refused on a Draft row and on a row with FactTrack on (classes are mutually exclusive). In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
                 "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body/thread first. Ignored with a note when no owner word is needed"),
                 "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; approve resets the round streak, request_changes and verdict-less transitions count into the round cap")
             }))
@@ -1088,8 +1089,11 @@ impl ToolHub {
             return Err("owner_answer requires a status transition (Needs attention → source stage or Draft → pipeline stage)".into());
         }
         // fact_track на существующей строке (#1989): класс меняется правкой,
-        // без пересоздания (строгость разбора — в parse_fact_track_arg).
-        let fact_track = parse_fact_track_arg(args)?;
+        // без пересоздания (строгость разбора — в parse_class_flag_arg).
+        let fact_track = parse_class_flag_arg(args, "fact_track")?;
+        // direct на существующей строке: тот же контракт-strict разбор,
+        // что и у fact_track — класс конвейера не переключается по опечатке.
+        let direct = parse_class_flag_arg(args, "direct")?;
         // Парность вердикта (#1837): вердикт описывает переход — легален
         // только в одном вызове со status, иначе громкий отказ (прецедент
         // owner_answer). Значение — из фиксированного набора; не-стринговый
@@ -1132,6 +1136,7 @@ impl ToolHub {
             title: str_arg(args, "title"),
             automerge: args.get("automerge").and_then(|v| v.as_bool()),
             fact_track,
+            direct,
             owner_answer,
             verdict,
         };
@@ -1470,15 +1475,15 @@ fn parse_complexity_arg(args: &Value) -> Result<Option<String>, String> {
         .map_err(|error| format!("complexity: {error}"))
 }
 
-/// Разбор аргумента `fact_track` на task_edit (#1989): отсутствие/null —
+/// Разбор флага класса на task_edit (fact_track #1989, direct): отсутствие/null —
 /// None, boolean — новое состояние класса, мусор — громкий отказ до
 /// мутаций (класс конвейера не переключается по опечатке).
-fn parse_fact_track_arg(args: &Value) -> Result<Option<bool>, String> {
-    match args.get("fact_track") {
+fn parse_class_flag_arg(args: &Value, key: &str) -> Result<Option<bool>, String> {
+    match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(v)) => Ok(Some(*v)),
         Some(other) => Err(format!(
-            "fact_track: expecting boolean, got {other} — a class change is never interpreted silently"
+            "{key}: expecting boolean, got {other} — a class change is never interpreted silently"
         )),
     }
 }
@@ -2135,6 +2140,10 @@ mod tests {
         assert!(
             refuse_unknown_args("task_edit", &json!({ "number": 1, "fact_track": true })).is_ok(),
             "fact_track — легальный ключ task_edit"
+        );
+        assert!(
+            refuse_unknown_args("task_edit", &json!({ "number": 1, "direct": true })).is_ok(),
+            "direct — легальный ключ task_edit на существующей строке"
         );
     }
 

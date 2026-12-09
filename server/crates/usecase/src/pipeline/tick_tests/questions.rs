@@ -109,6 +109,17 @@ fn ticket(n: u64, status: Status) -> Task {
     task(n, status)
 }
 
+/// Вариант фикстуры с явной GLM-картой и пик-часами (#2206): обратная
+/// нога вопроса должна гейтиться по модели слота спрашивающего.
+fn peak_fixture(
+    rows: Vec<Task>,
+    record: QuestionRecord,
+) -> (TickUseCase, Arc<FakeSessions>, Arc<MemState>) {
+    let (mut u, sessions, state) = fixture(rows, record, Arc::new(PeakClock));
+    u.models = glm_models();
+    (u, sessions, state)
+}
+
 #[tokio::test]
 async fn question_is_delivered_to_the_role_session() {
     let mut t = ticket(7, Status::Testing);
@@ -271,6 +282,40 @@ async fn answer_is_delivered_to_the_asker() {
     assert_eq!(out.answers_delivered, 1);
     drop(prompts);
     assert!(state.questions("B", 7)[0].answer_notified);
+}
+
+/// #2206: ответ спрашивающему — тоже запуск хода; ревьюер-спрашивающий
+/// на GLM получает его только после конца окна, запись остаётся открытой.
+#[tokio::test]
+async fn answer_leg_defers_in_peak_for_glm_asker_2206() {
+    let mut record = question("q-1", "author", Some("ses_author"), "ses_asker", 100);
+    record.round_status = "ReviewPlan".into();
+    record.set_state(uwuwu_domain::QuestionState::Answered {
+        comment_id: "c_a".into(),
+        by: uwuwu_domain::AnswerBy::Role,
+        at: 150,
+    });
+    let (u, sessions, state) = peak_fixture(vec![ticket(7, Status::ReviewPlan)], record);
+    let mut out = TickOutcome::default();
+    let mut active = 0usize;
+    u.question_pass(
+        &peak_plan(Mode::Live, 7),
+        &HashMap::new(),
+        &mut active,
+        &mut out,
+    )
+    .await;
+
+    assert_eq!(out.answers_delivered, 0);
+    assert_eq!(out.answers_deferred, 1, "ответ отложен окном");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "ход в пике не запущен"
+    );
+    assert!(
+        !state.questions("B", 7)[0].answer_notified,
+        "запись не закрыта — донесём после окна"
+    );
 }
 
 #[tokio::test]

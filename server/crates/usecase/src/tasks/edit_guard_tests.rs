@@ -1363,3 +1363,38 @@ async fn non_status_edit_leaves_the_pending_verdict() {
         "статусной записи не было — инвариант не трогает вердикт"
     );
 }
+
+// ── direct-флаг на существующей строке (MCP task_edit) ──
+
+fn in_progress_board() -> Arc<StaleBoard> {
+    let row = StaleBoard::task(11, Status::InProgress);
+    Arc::new(StaleBoard {
+        snapshot: vec![row.clone()],
+        carrier: vec![row.clone()],
+        cached: vec![row],
+        writes: Mutex::new(vec![]),
+        fresh_reads: Mutex::new(0),
+        fresh_err: false,
+    })
+}
+
+#[tokio::test]
+async fn direct_flag_edit_refused_on_fact_track_row() {
+    let board = in_progress_board();
+    let err = writer_with(board.clone(), Arc::new(FactTrackFields))
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                direct: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("классы direct и fact_track взаимоисключающи");
+    assert!(
+        format!("{err}").contains("mutually exclusive"),
+        "отказ называет причину: {err}"
+    );
+    assert!(board.writes().is_empty(), "до гарда мутаций нет");
+}

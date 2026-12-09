@@ -877,11 +877,13 @@ async fn cup_preempt_resets_victim_loop_guard_and_cooldown() {
 #[tokio::test]
 async fn cup_no_preempt_in_peak_for_low_waiter() {
     // Пин порядка гейтов: DeferredPeak раньше HeldCup — не-high
-    // кандидат в пик-окно жертв не гасит (его спавн всё равно заморожен)
+    // кандидат в пик-окно не запускает CUP-преемпшен (его спавн заморожен).
+    // #2206: при этом busy GLM-ход гасится правилом пика, а не преемпшеном:
+    // различение по счётчикам и по целости ячейки.
     let v = row_with_session(1, "ses_v1", Priority::Low);
     let mut waiter = task(2, Status::InProgress);
     waiter.set_priority(Priority::Low);
-    let (u, _, sessions, _) = peak_usecase(
+    let (u, board, sessions, _) = peak_usecase(
         vec![v, waiter],
         Vec::default(),
         Arc::new(MemState(Mutex::default())),
@@ -889,9 +891,19 @@ async fn cup_no_preempt_in_peak_for_low_waiter() {
     live_busy(&sessions, "ses_v1");
     let out = u.run(&peak_plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(out.deferred_peak, 1, "low-кандидат заморожен окном");
-    assert_eq!(out.preempts, 0, "замороженный кандидат жертв не гасит");
-    assert!(sessions.aborted.lock().unwrap().is_empty());
+    assert_eq!(out.preempts, 0, "замороженный кандидат не гасит жертву CUP");
+    assert_eq!(out.peak_aborts, 1, "пик прервал идущий GLM-ход");
+    assert_eq!(sessions.aborted.lock().unwrap().as_slice(), ["ses_v1"]);
     assert!(sessions.deleted.lock().unwrap().is_empty());
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("clear#")),
+        "ячейка жива: гашение — не смерть"
+    );
 }
 
 #[tokio::test]
@@ -958,10 +970,12 @@ async fn cup_idle_low_row_not_preempted_when_cap_held_by_others() {
 /// V6: кап полон и пик идёт — HeldCup (high) и DeferredPeak (medium)
 /// сосуществуют (пик проверяется раньше капа); после окна первым выезжает
 /// high из held (очередь rank, sort_by_key), medium ждёт следующий слот.
+/// Фон — high-сессия: #2206 гасит только не-high GLM-ходы, поэтому только
+/// она держит кап в окне и сохраняет исходную матрицу гейтов.
 #[tokio::test]
 async fn cup_full_and_peak_coexist_high_exits_held_first_after_window() {
     let state = Arc::new(MemState(Mutex::default()));
-    let busy = row_with_session(350, "ses_dev_busy", Priority::Medium);
+    let busy = row_with_session(350, "ses_dev_busy", Priority::High);
     let (u, board, sessions, _, clock) = matrix_usecase(
         vec![busy, high_design(351), medium_design(352)],
         Vec::new(),
