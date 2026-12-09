@@ -5,7 +5,7 @@ use super::tick::{BoardPlan, CupGate, TickUseCase};
 use crate::error::UsecaseResult;
 use crate::naming;
 use crate::ports::Liveness;
-use uwuwu_domain::{Agent, Slot, Status, Task};
+use uwuwu_domain::{Agent, Priority, Slot, Status, Task};
 
 /// Мягкий пинг учит тому же вызову, что и спавн-промпт: проект доски и
 /// форма Code Mode — иначе агент чужой доски повторяет отказ по проекту.
@@ -173,6 +173,20 @@ impl TickUseCase {
                     no_holder_turn = true;
                 }
             }
+            // #2206: мягкий пинг — запуск хода, как будильник и респавн.
+            // Пик держит не-high только этапов целевого провайдера;
+            // high и opencode-go будятся в окне без отложек.
+            let model = self.stage_model(slot, task);
+            let policy = crate::spawn_models::peak_policy_for_model(cup.policy, &model);
+            if policy.peak.holds(self.clock.utc_minute()) && task.priority() != Priority::High {
+                tracing::info!(
+                    event = "stall.soft_ping_held_peak",
+                    number = task.number(),
+                    slot = naming::slot_key(slot),
+                    "Мягкий пинг отложен: пик-окно целевого провайдера"
+                );
+                return Ok(StallAct::Deferred);
+            }
             if cup.full() {
                 tracing::info!(
                     event = "stall.soft_ping_held_cup",
@@ -188,7 +202,6 @@ impl TickUseCase {
             }
             // Та же актуализация модели, что на wakeup (#1923): мягкий
             // пинг тоже запускает ход в живой сессии стадии.
-            let model = self.stage_model(slot, task);
             self.actualize_session_model(board, task.number(), session, &model)
                 .await?;
             let gw = self.sessions.project(&board.project);

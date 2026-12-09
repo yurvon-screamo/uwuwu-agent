@@ -493,9 +493,9 @@ async fn low_complexity_dead_respawn_passes_peak() {
     }
 }
 
-/// V1 — гиркин сценария владельца (18.11): N medium в работе и high-задачи.
-/// Пик: medium-ходы в полёте дорабатывают (пик не абортит), medium-спавны
-/// отложены, high идут. После окна: medium выезжают штатно.
+/// V1 — гиркин сценария владельца (18.11), уточнённый #2206: N medium
+/// в работе и high-задачи. Пик: идущие medium GLM-ходы прерываются,
+/// medium-спавны отложены, high идут. После окна: medium выезжают штатно.
 #[tokio::test]
 async fn owner_scenario_peak_holds_medium_spawns_high_then_releases_medium_after_window() {
     let state = Arc::new(MemState(Mutex::default()));
@@ -516,9 +516,20 @@ async fn owner_scenario_peak_holds_medium_spawns_high_then_releases_medium_after
     let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.deferred_peak, 2, "medium-спавны отложены пиком");
     assert_eq!(out.spawns_done, 2, "high идут сквозь пик штатно");
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_dev_busy"],
+        "#2206: идущий medium GLM-ход прерван окном"
+    );
+    assert_eq!(out.peak_aborts, 1);
     assert!(
-        sessions.aborted.lock().unwrap().is_empty(),
-        "ходы в полёте пик не прерывает (гейтится только новый спавн)"
+        !sessions
+            .deleted
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s == "ses_dev_busy"),
+        "сессия сохранена — после окна ход продолжится в ней же"
     );
     assert_eq!(out.stall_flagged, 0, "ложных эскалаций нет");
 
@@ -1131,4 +1142,159 @@ fn candidate_queue_only_filter_keeps_single_row() {
 
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].3.number(), 8);
+}
+
+// ── #2206: пик прерывает идущие ходы целевого провайдера ──
+
+/// Часы для сталл-сцен пика: окно 06:40 UTC, монотонный now_ms достаточно
+/// большой, чтобы порог мягкого пинга (16 мин) был пройден.
+struct PeakBigClock;
+impl Clock for PeakBigClock {
+    fn utc_minute(&self) -> UtcMinute {
+        UtcMinute {
+            minute_of_day: 400,
+            weekday: 3,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        100_000_000
+    }
+}
+
+/// Идущий ход GLM в пике прерывается; сессия и ячейка остаются — после
+/// окна стадия продолжается в том же контексте, без нового спавна.
+#[tokio::test]
+async fn glm_busy_turn_aborted_in_peak_2206() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, board, sessions, _, _) = matrix_usecase(
+        vec![row_with_session(2206, "ses_glm_busy", Priority::Medium)],
+        Vec::new(),
+        state,
+        false,
+    );
+    live_busy(&sessions, "ses_glm_busy");
+    u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_glm_busy"],
+        "ход GLM прерван в окне"
+    );
+    assert!(
+        sessions.deleted.lock().unwrap().is_empty(),
+        "сессия не удаляется: контекст раунда жив"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("clear#")),
+        "ячейка сессии не снимается"
+    );
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "новый ход в окне не начинается"
+    );
+}
+
+/// opencode-go не подпадает под пик: его идущий ход не прерывается.
+#[tokio::test]
+async fn opencode_go_busy_turn_kept_in_peak_2206() {
+    let model =
+        crate::spawn_models::SpawnModels::canonical().for_agent(uwuwu_domain::Agent::Developer);
+    assert!(
+        !crate::spawn_models::peak_applies(&model),
+        "пин раскладки: developer на opencode-go"
+    );
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![row_with_session(2207, "ses_go_busy", Priority::Medium)],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        Arc::new(crate::spawn_models::SpawnModels::canonical()),
+    );
+    live_busy(&sessions, "ses_go_busy");
+    u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert!(
+        sessions.aborted.lock().unwrap().is_empty(),
+        "ход opencode-go в пике не гасится"
+    );
+}
+
+/// High-обход сохраняется и для гашения: high GLM-ход продолжается.
+#[tokio::test]
+async fn high_glm_busy_turn_kept_in_peak_2206() {
+    let (u, _, sessions, _, _) = matrix_usecase(
+        vec![row_with_session(2208, "ses_glm_high", Priority::High)],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        false,
+    );
+    live_busy(&sessions, "ses_glm_high");
+    u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert!(
+        sessions.aborted.lock().unwrap().is_empty(),
+        "high обходит пик — его ход не прерывается"
+    );
+}
+
+/// Восьмая точка гейта: мягкий пинг сталла тоже запускает ход, поэтому
+/// молчащая GLM-сессия в пике не получает промпт до конца окна.
+#[tokio::test]
+async fn stall_soft_ping_held_in_peak_for_glm_2206() {
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![row_with_session(2209, "ses_glm_idle", Priority::Medium)],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakBigClock),
+        FakeSessions {
+            activity_ms: Some(100_000_000 - 16 * 60_000),
+            idle_reply: true,
+            // недостоверная проба живности уводит wakeup от раннего
+            // пик-гейта — доstall-проход доходит до мягкого пинга (#1281)
+            liveness_unknown: true,
+            ..FakeSessions::new()
+        },
+        glm_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.soft_pings, 0, "мягкий пинг GLM в пике не уходит");
+    assert_eq!(out.soft_pings_deferred, 1, "пинг отложен до конца окна");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "промпт в GLM-сессию не доставлен"
+    );
+}
+
+/// Та же тишина у opencode-go будится в пике — защита от перегиба гейта.
+#[tokio::test]
+async fn stall_soft_ping_passes_peak_for_off_provider_2206() {
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![row_with_session(2210, "ses_go_idle", Priority::Medium)],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakBigClock),
+        FakeSessions {
+            activity_ms: Some(100_000_000 - 16 * 60_000),
+            idle_reply: true,
+            liveness_unknown: true,
+            ..FakeSessions::new()
+        },
+        Arc::new(crate::spawn_models::SpawnModels::canonical()),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.soft_pings, 1, "opencode-go будится в пике");
+    assert!(sessions
+        .prompts
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|p| p.contains("Soft ping")));
 }

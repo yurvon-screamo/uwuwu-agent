@@ -124,6 +124,9 @@ pub struct TickOutcome {
     pub held_blind: usize,
     /// Гашений low/empty-активов при отдаче слота кандидату (#1259).
     pub preempts: usize,
+    /// Прерванных идущих ходов целевого провайдера в пик-окне (#2206):
+    /// abort без delete и без снятия ячейки — ход stopped, сессия жива.
+    pub peak_aborts: usize,
     /// Строк, пропущенных тиком при отказе enrichment (#1163): решение
     /// по невидимым ячейкам — источник дублей, ждём следующий тик.
     pub enrich_skipped: usize,
@@ -284,6 +287,17 @@ impl PreemptPool {
             .map(|(i, _)| i)?;
         Some(cands.remove(idx))
     }
+}
+
+/// Жертва пик-гашения (#2206): идущий ход строки на целевом провайдере.
+/// Отбор — по busy из union-скана; сессия и ячейка остаются живыми,
+/// поэтому слот и состояние спавна тут не трогаются.
+#[derive(Debug, Clone)]
+struct PeakAbortCandidate {
+    project: String,
+    number: u64,
+    slot: Slot,
+    session: String,
 }
 
 /// Глобальная очередь кандидатов тика (#1586): строки всех досок
@@ -610,6 +624,45 @@ impl TickUseCase {
             .and_then(|s| s.trim().parse::<u64>().ok());
         let now = self.clock.utc_minute();
         let now_ms = self.clock.now_ms();
+        // #2206: пик гасит идущие ходы строк на целевом провайдере.
+        // Жертва — busy-сессия из union-скана; high и direct не тронуты,
+        // нестроковые сессии (кроны, боты, дример) в отбор не попадают.
+        // Гашение до обхода строк: освободившийся слот виден вопросам
+        // и спавнам этого же тика.
+        let peak_victims = if plan.mode == Mode::Live && plan.policy.peak.holds(now) {
+            let mut victims = Vec::new();
+            for (bp, tasks) in boards.iter() {
+                for t in tasks.iter() {
+                    if !t.status().is_active() || t.direct() || t.priority() == Priority::High {
+                        continue;
+                    }
+                    let Some(slot) = t.stage_slot() else {
+                        continue;
+                    };
+                    let Some(session) = t.session_of(slot) else {
+                        continue;
+                    };
+                    if !scan.iter().any(|s| s.id == *session && s.busy) {
+                        continue;
+                    }
+                    let model = self.models.for_stage(slot, t.complexity());
+                    if !crate::spawn_models::peak_applies(&model) {
+                        continue;
+                    }
+                    victims.push(PeakAbortCandidate {
+                        project: bp.project.clone(),
+                        number: t.number(),
+                        slot,
+                        session: session.to_string(),
+                    });
+                }
+            }
+            victims
+        } else {
+            Vec::new()
+        };
+        self.peak_abort_pass(&peak_victims, &mut active_now, &mut out)
+            .await;
         let rows = collect_candidates(&mut boards, only);
         // Вопросы агентов (#2007): проход до обхода строк — слот из общего
         // active_now, правило порядка по карте держателей стадий. Исключение
@@ -662,6 +715,7 @@ impl TickUseCase {
             held_cup = out.held_cup,
             sessions_busy = out.sessions_busy,
             preempts = out.preempts,
+            peak_aborts = out.peak_aborts,
             deferred_peak = out.deferred_peak,
             wakeups = out.wakeups,
             wakeups_deferred = out.wakeups_deferred,
@@ -1110,6 +1164,51 @@ impl TickUseCase {
             .await;
         } else {
             effects.out.observed += 1;
+        }
+    }
+
+    /// Пик-гашение идущего хода (#2206): abort, без delete и без снятия
+    /// ячейки. Сессия остаётся живой — после окна тот же контекст
+    /// продолжает стадию обычным wakeup'ом. Busy-жертва держала слот CUP,
+    /// поэтому вычёт одного ровно соответствует прерванному ходу.
+    /// Отказ abort — громкий event, повтор на следующем тике: прерванная
+    /// сессия остаётся в скане busy до успеха.
+    async fn peak_abort_pass(
+        &self,
+        victims: &[PeakAbortCandidate],
+        active_now: &mut usize,
+        out: &mut TickOutcome,
+    ) {
+        for victim in victims {
+            match self
+                .sessions
+                .project(&victim.project)
+                .abort_session(&victim.session)
+                .await
+            {
+                Ok(()) => {
+                    *active_now = active_now.saturating_sub(1);
+                    out.peak_aborts += 1;
+                    tracing::info!(
+                        event = "peak.abort_busy",
+                        number = victim.number,
+                        slot = naming::slot_key(victim.slot),
+                        session = %victim.session,
+                        "Пик: идущий ход GLM прерван — сессия и ячейка живы, новые ходы до конца окна гейтятся"
+                    );
+                }
+                Err(e) => {
+                    out.actions_failed += 1;
+                    tracing::warn!(
+                        event = "peak.abort_failed",
+                        number = victim.number,
+                        slot = naming::slot_key(victim.slot),
+                        session = %victim.session,
+                        error = %e,
+                        "Пик: abort не прошёл — ход повторится на следующем тике"
+                    );
+                }
+            }
         }
     }
 
