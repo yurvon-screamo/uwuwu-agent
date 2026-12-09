@@ -62,6 +62,7 @@ async fn gone_marks_survive_passes_and_tail_reaches_the_script() {
     let stand = spawn_stand(
         &dir,
         StandOptions {
+            mock_env: &[],
             config_extra: "sweep_days = 7\nenv_gc_hours = 1\nenv_gc_observe = false\n\n",
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", seed.as_str())],

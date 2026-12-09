@@ -12,8 +12,7 @@ pub fn refuse(slug: &str) -> Result<(), String> {
     let root = parts.next();
     let name = parts.next();
     let last = parts.next();
-    let cron_dir = crate::runtime_values::cron_dir();
-    if root == Some(cron_dir.as_str())
+    if root == Some("cron")
         && name.is_some_and(|s| !s.is_empty())
         && last == Some("Журнал")
         && parts.next().is_none()

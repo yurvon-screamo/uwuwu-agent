@@ -3,7 +3,7 @@
 use super::*;
 
 /// Полоса отказов пробы достигает порога деградации (#1281): пять слепых
-/// строк — probe_failed на уровне crate::runtime_values::probe_degrade_min_rows(), run() сигнализирует
+/// строк — probe_failed на уровне PROBE_DEGRADE_MIN_ROWS, run() сигнализирует
 /// деградацию одним громким событием stall.probe_degraded; эскалаций и
 /// пингов по недостоверным вердиктам нет.
 #[tokio::test]
@@ -34,8 +34,11 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_fails_sessions: Mutex::new(vec![
             "ses_dev_71".into(),
             "ses_dev_72".into(),
@@ -57,14 +60,13 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
-        out.probe_failed,
-        crate::runtime_values::probe_degrade_min_rows(),
+        out.probe_failed, PROBE_DEGRADE_MIN_ROWS,
         "полоса отказов = порогу деградации: громкое событие stall.probe_degraded"
     );
     assert_eq!(out.stall_flagged, 0, "эскалаций по слепым пробам нет");
@@ -83,8 +85,9 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
 #[tokio::test]
 async fn analyst_wave_degrades_on_partial_outage() {
     // Смешанное здоровье (ревью #1450): один исполнитель отказной, живой
-    // отвечает — волна идёт (busy/alive-гвард по живому union). Бывший
-    // strict-скан падал Err на любом отказе и ставил волну.
+    // отвечает — волна идёт; живой union читает alive-гвард (#2112: путь
+    // волны больше не считает busy). Бывший strict-скан падал Err на любом
+    // отказе и ставил волну.
     let state = Arc::new(MemState(Mutex::default()));
     let live = Arc::new(FakeSessions::new());
     let mut failing = FakeSessions::new();
@@ -97,9 +100,9 @@ async fn analyst_wave_degrades_on_partial_outage() {
         7,
     );
     u.sessions = Arc::new(SessionRouter::new(
-        "kisa",
+        "node-a",
         live.clone(),
-        vec![("redmi".into(), failing)],
+        vec![("node-b".into(), failing)],
         std::collections::HashMap::new(),
     ));
     let spawned = u
@@ -108,7 +111,7 @@ async fn analyst_wave_degrades_on_partial_outage() {
         .expect("частичный отказ — не Err, деградация по исполнителю");
     assert_eq!(
         spawned, 1,
-        "волна идёт при частичном отказе — busy по живому union"
+        "волна идёт при частичном отказе — alive-гвард по живому union"
     );
     assert_eq!(
         live.specs.lock().unwrap().len(),

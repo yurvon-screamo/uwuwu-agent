@@ -4,14 +4,21 @@
 //! снова, #1306), вечный скип — только не-источники опыта (боты).
 use crate::error::UsecaseResult;
 use crate::naming;
+use crate::pipeline::stall_gates::STALL_JOB_HORIZON_MS;
 use crate::ports::{Clock, DreamerMark, SessionInfo, SessionSpec, TickStateStore};
 use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
 use std::sync::Arc;
-use uwuwu_domain::{Agent, AgentSlot};
+use uwuwu_domain::{Agent, AgentSlot, PeakWindow};
 
-// Idle-порог и дневной кап — [pipeline] dreamer_idle_ms / dreamer_day_cap
-// (uwuwu#1798).
+/// Idle-порог: уснувшая = нет активности 30 минут и есть финал.
+const IDLE_MS: u64 = 30 * 60_000;
+/// Дневной кап дример-спавнов (канон: ~раз в час).
+const DAY_CAP: u32 = 24;
+/// Страховка от вечного маркера `tool-calls` после оборванного хода:
+/// глубокий прогон может длиться часами, но маркер старше горизонта
+/// уже не удерживает пост-обработку (прецедент зомби-гарда session_busy).
+const TURN_STALE_MS: u64 = 6 * 60 * 60_000;
 
 /// Агенты, чьи сессии не являются «рабочими» для дримера.
 const SKIP_AGENTS: [Agent; 3] = [Agent::Dreamer, Agent::Analyst, Agent::AnalystReviewer];
@@ -28,6 +35,9 @@ pub struct DreamerUseCase {
     /// Единый кап активных ходов исполнителя (policy.cup): дример-спавн
     /// откладывается при полном капе (#1231).
     pub cup: usize,
+    /// Пик-окно провайдера (policy.peak): дрим-действия не запускаются,
+    /// пока окно держится для модели дримера (задача #2113).
+    pub peak: PeakWindow,
 }
 
 impl DreamerUseCase {
@@ -59,6 +69,22 @@ impl DreamerUseCase {
         if failed.is_empty() {
             self.state.prune_dreamer(&live);
         }
+        // Peak-окно держит дрим-действия целевого провайдера (#2113): модель
+        // дримера — та же, что у спавна носителя; чужие провайдеры работают
+        // в окне. Гейт считается временем каждого тика: отложенного носителя
+        // нет, кандидат остаётся и обрабатывается после конца окна. Гигиена
+        // state выше уже сделана — пик не копит мёртвые записи.
+        let dreamer_model = self.models.for_agent(Agent::Dreamer);
+        if crate::spawn_models::peak_applies(&dreamer_model)
+            && self.peak.holds(self.clock.utc_minute())
+        {
+            tracing::info!(
+                event = "dreamer.deferred_peak",
+                model = %format!("{}/{}", dreamer_model.model.provider(), dreamer_model.model.id()),
+                "Дрим-действия отложены: peak-окно провайдера"
+            );
+            return Ok(0);
+        }
         // ≤1 живого дримера — busy-признак (ход в полёте, #1231): outcome
         // при новом ходе не очищается, дубль-дример на 2+ ходе был незаметен
         if crate::router::has_busy_agent(&list, Agent::Dreamer) {
@@ -79,16 +105,30 @@ impl DreamerUseCase {
         // дневной кап (сутки JST — канон расписаний)
         let day_key = jst_day_key(now);
         let today = self.state.dreamer_day_spawns(&day_key);
-        if today >= crate::runtime_values::dreamer_day_cap() {
+        if today >= DAY_CAP {
             tracing::debug!(
                 event = "dreamer.day_cap",
                 today,
-                cap = crate::runtime_values::dreamer_day_cap(),
+                cap = DAY_CAP,
                 "Дневной кап"
             );
             return Ok(0);
         }
-        let candidate = list.iter().find(|s| self.is_fresh_candidate(s, now));
+        // Последовательный обход вместо `find`: живой джоб и ход с тулой —
+        // асинхронные пробы, поэтому «первый подходящий кандидат»
+        // проверяется целиком, а следующий берётся, если первый удержан
+        // (#2150).
+        let mut candidate = None;
+        for s in &list {
+            if !self.is_fresh_candidate(s, now)
+                || self.held_by_live_job(s).await
+                || self.held_by_unfinished_turn(s, now).await
+            {
+                continue;
+            }
+            candidate = Some(s);
+            break;
+        }
         let Some(target) = candidate else {
             return Ok(0);
         };
@@ -112,14 +152,21 @@ impl DreamerUseCase {
     }
 
     /// Кандидат пост-обработки: финал + реальная работа (токены > 0,
-    /// не пустышки) + idle ≥ crate::runtime_values::dreamer_idle_ms() + не сайдкар-агент + свежесть против
+    /// не пустышки) + idle ≥ IDLE_MS + не сайдкар-агент + свежесть против
     /// watermark (#1306): UpTo-позиция ниже активности — сессия снова
     /// кандидат (revival); Forever — вечный скип (боты).
     fn is_fresh_candidate(&self, s: &SessionInfo, now: u64) -> bool {
+        // Дефансивный busy-гард (#2150): outcome — атрибут ПОСЛЕДНЕГО
+        // завершённого хода, при новом не очищается. У opencode свежий
+        // busy несовместим с idle-порогом ниже, поэтому рабочий признак —
+        // хвост с tool-calls (held_by_unfinished_turn).
+        if s.busy {
+            return false;
+        }
         if s.outcome.is_empty() || s.total_tokens == 0 {
             return false;
         }
-        if now.saturating_sub(s.updated_ms) <= crate::runtime_values::dreamer_idle_ms() {
+        if now.saturating_sub(s.updated_ms) <= IDLE_MS {
             return false;
         }
         if naming::parse_agent(&s.agent)
@@ -132,6 +179,79 @@ impl DreamerUseCase {
             None => true,
             Some(DreamerMark::Forever) => false,
             Some(DreamerMark::UpTo(pos)) => s.updated_ms > pos,
+        }
+    }
+
+    /// Живой фоновый джоб (#2150, прецедент #1823): джоб моложе горизонта
+    /// держит сессию, джоб старше горизонта не запирает пост-обработку.
+    /// Та же ручка и тот же горизонт, что в сталл-детекте. Отказ пробы —
+    /// fail-open с warn-событием: проба улучшение, а не зависимость, но
+    /// отказ не маскируется под тихий «джобов нет».
+    async fn held_by_live_job(&self, s: &SessionInfo) -> bool {
+        match self.sessions.background_busy_any(&s.id).await {
+            Ok(Some(age)) if age < STALL_JOB_HORIZON_MS => {
+                tracing::info!(
+                    event = "dreamer.live_job_skip",
+                    target = %s.id,
+                    job_age_min = age / 60_000,
+                    "Живой фоновый джоб — пост-обработка отложена"
+                );
+                true
+            }
+            Ok(_) => false,
+            Err(e) => {
+                tracing::warn!(
+                    event = "dreamer.job_probe_failed",
+                    target = %s.id,
+                    error = %e,
+                    "Проба живых джобов недоступна — сессия берётся (fail-open)"
+                );
+                false
+            }
+        }
+    }
+
+    /// Ход с тулой в полёте (#2150) — признак, который переживает тишину:
+    /// `busy` исполнителя гаснет вместе с `time.updated` через 30 минут,
+    /// а хвост сообщения с `finish=tool-calls` остаётся до конца шага.
+    /// Оборванный маркер старше горизонта не запирает пост-обработку.
+    /// Отказ пробы — fail-open с warn-событием, как у пробы джобов.
+    async fn held_by_unfinished_turn(&self, s: &SessionInfo, now: u64) -> bool {
+        match self.sessions.last_assistant_reply_any(&s.id).await {
+            Ok(Some(reply)) => {
+                let in_flight = !reply.is_latest
+                    || !reply.finished
+                    || reply.finish.as_deref() == Some("tool-calls");
+                // для свежего промпта поверх старого ответа возраст идёт
+                // от промпта (time.updated), а не от прошлого assistant —
+                // иначе сессия раньше времени перестанет удерживаться.
+                let since = if reply.is_latest {
+                    reply.created_ms
+                } else {
+                    s.updated_ms
+                };
+                if in_flight && now.saturating_sub(since) < TURN_STALE_MS {
+                    tracing::info!(
+                        event = "dreamer.turn_in_flight_skip",
+                        target = %s.id,
+                        finish = ?reply.finish,
+                        age_min = now.saturating_sub(since) / 60_000,
+                        "Ход с тулой в полёте — пост-обработка отложена"
+                    );
+                    return true;
+                }
+                false
+            }
+            Ok(None) => false,
+            Err(e) => {
+                tracing::warn!(
+                    event = "dreamer.turn_probe_failed",
+                    target = %s.id,
+                    error = %e,
+                    "Проба хода недоступна — сессия берётся (fail-open)"
+                );
+                false
+            }
         }
     }
 

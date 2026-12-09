@@ -14,13 +14,16 @@ use uwuwu_usecase::CronRow;
 use uwuwu_usecase::CronRunTrack;
 use uwuwu_usecase::CronStateStore;
 use uwuwu_usecase::DreamerMark;
+use uwuwu_usecase::QuestionRecord;
 use uwuwu_usecase::TickStateStore;
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct RowState {
+    /// Вход строки в текущий статус (ms) — факт носителя: раунд сталла
+    /// стартует со смены статуса, а не с хода держателя (#2016).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    last_comment_id: Option<String>,
+    status_entry_ms: Option<u64>,
     /// Последний статус, виденный тиком (детект переходов стадии —
     /// канон сессий: переход стадии = раунд слота; мастер-сессии
     /// ревьюверов переживают циклы, #1626).
@@ -38,6 +41,27 @@ struct RowState {
     /// ревью-стадию с живой сессией ждёт доставки (компакт + промпт).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     round_reentry: bool,
+    /// Компакция дева на границе плана: (attempts, admitted); presence —
+    /// открытая доставка, снимается на любом другом переходе строки.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dev_boundary: Option<(u32, bool)>,
+    /// Пара классов объяснена владельцу (#1933): комментарий-причина
+    /// `Direct`+`FactTrack` доставлен — на этом эпизоде второй не пишется.
+    /// Снимается на любом тике, где строка вне активной стадии (в том
+    /// числе после парковки): возврат строки с той же парой — новый эпизод.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    class_conflict: bool,
+}
+
+/// Владелец seen-курсора (#2016): слот стадии и сессия, которой хвост
+/// доставлен. Курсор без сессии не имеет смысла — смена держателя
+/// возвращает слоту недочитанный хвост.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SeenEntry {
+    session: String,
+    id: String,
+    /// Момент записи курсора — основа возрастного GC реестра.
+    at_ms: u64,
 }
 
 /// Состояние бота (секция `bots`): вечная сессия + offset апдейтов ТГ.
@@ -129,6 +153,11 @@ struct StateFile {
     /// (канон ADR-103 «runtime-факты — в state»).
     #[serde(default)]
     crons: BTreeMap<String, CronRowState>,
+    /// Seen-курсор wake-пути: «board:number:slot» → (сессия, id коммента).
+    /// Смена сессии слота сбрасывает курсор: новый держатель видит хвост,
+    /// который его предшественник мог съесть как само-эхо (#2016).
+    #[serde(default)]
+    seen: BTreeMap<String, SeenEntry>,
     /// Реестр серверных постов: node_id → ms поста (self-эхо-фильтр #1204).
     /// Id GitHub глобально уникальны — плоский map без ключа доски.
     #[serde(default)]
@@ -136,6 +165,21 @@ struct StateFile {
     /// Мастер-привязки волн (#1634, форма роль:проект общая с #1607).
     #[serde(default)]
     master: BTreeMap<String, MasterRow>,
+    /// Вопросы агентов роли задачи (#2007): «board:number» → записи строки.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    questions: BTreeMap<String, Vec<QuestionRecord>>,
+    /// Счётчики капа пары (#2007): «board:number:role» → (статус раунда,
+    /// вопросов). Живут до смены статуса, GC записей не подчиняются.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    question_caps: BTreeMap<String, (String, u32)>,
+    /// Нумерация вопросов строки (#2007): «board:number» → последний номер.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    question_seq: BTreeMap<String, u64>,
+    /// Адресованные комменты (#2007): «board:number:comment_id» → ms.
+    /// Живут, пока строка на досках, — переживают GC записей: фильтрованный
+    /// хвост иначе не двигает курсор и Q&A всплывает обычным wakeup.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    addressed: BTreeMap<String, u64>,
 }
 
 /// Машинный учёт крона на носителе (срез #1480): SERDE-форма CronRow
@@ -323,46 +367,59 @@ impl JsonStateStore {
         let _writer = self.save_lock.lock().expect("save lock");
         {
             let mut guard = self.state.lock().expect("state lock");
-            if guard.spawns.len() > uwuwu_usecase::runtime_values::state_cap() {
+            if guard.spawns.len() > 5000 {
                 let keys: Vec<String> = guard.spawns.keys().cloned().collect();
-                let cut = guard.spawns.len() - uwuwu_usecase::runtime_values::state_cap();
+                let cut = guard.spawns.len() - 5000;
                 for k in keys.into_iter().take(cut) {
                     guard.spawns.remove(&k);
                 }
             }
-            if guard.spawn_loops.len() > uwuwu_usecase::runtime_values::state_cap() {
+            if guard.spawn_loops.len() > 5000 {
                 let keys: Vec<String> = guard.spawn_loops.keys().cloned().collect();
-                let cut = guard.spawn_loops.len() - uwuwu_usecase::runtime_values::state_cap();
+                let cut = guard.spawn_loops.len() - 5000;
                 for k in keys.into_iter().take(cut) {
                     guard.spawn_loops.remove(&k);
                 }
             }
-            if guard.review_rounds.len() > uwuwu_usecase::runtime_values::state_cap() {
+            if guard.review_rounds.len() > 5000 {
                 let keys: Vec<String> = guard.review_rounds.keys().cloned().collect();
-                let cut = guard.review_rounds.len() - uwuwu_usecase::runtime_values::state_cap();
+                let cut = guard.review_rounds.len() - 5000;
                 for k in keys.into_iter().take(cut) {
                     guard.review_rounds.remove(&k);
                 }
             }
-            if guard.review_verdicts.len() > uwuwu_usecase::runtime_values::state_cap() {
+            if guard.review_verdicts.len() > 5000 {
                 let keys: Vec<String> = guard.review_verdicts.keys().cloned().collect();
-                let cut = guard.review_verdicts.len() - uwuwu_usecase::runtime_values::state_cap();
+                let cut = guard.review_verdicts.len() - 5000;
                 for k in keys.into_iter().take(cut) {
                     guard.review_verdicts.remove(&k);
                 }
             }
+            // Возрастной GC реестров постов и курсоров: неделя — горизонт
+            // журнала комментов задачи.
+            let week_ago = self.clock.now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
+            guard.seen.retain(|_, entry| entry.at_ms >= week_ago);
+            if guard.seen.len() > 5000 {
+                // Вытесняем самые старые записи, а не первые по ключу:
+                // иначе живая строка теряет курсор по алфавиту ключа.
+                let mut oldest: Vec<(String, u64)> = guard
+                    .seen
+                    .iter()
+                    .map(|(key, entry)| (key.clone(), entry.at_ms))
+                    .collect();
+                oldest.sort_by_key(|(_, at)| *at);
+                for (key, _) in oldest.into_iter().take(guard.seen.len() - 5000) {
+                    guard.seen.remove(&key);
+                }
+            }
             // legacy-ключи триажа (эпоха до #1135) — вечный мёртвый груз
             guard.spawns.retain(|k, _| !k.ends_with(":triage"));
-            // Реестр серверных постов (#1204): записи старше недели мертвы
-            // (журнал комментов задачи держит последнюю сотню) — возрастной
-            // GC; кап — страховка от аномального роста.
-            let week_ago = self.clock.now_ms().saturating_sub(
-                uwuwu_usecase::runtime_values::post_retention_days() * 24 * 60 * 60 * 1000,
-            );
+            // Реестр серверных постов (#1204): кап — страховка от
+            // аномального роста после возрастного GC.
             guard.own_comments.retain(|_, posted| *posted >= week_ago);
-            if guard.own_comments.len() > uwuwu_usecase::runtime_values::state_cap() {
+            if guard.own_comments.len() > 5000 {
                 let keys: Vec<String> = guard.own_comments.keys().cloned().collect();
-                let cut = guard.own_comments.len() - uwuwu_usecase::runtime_values::state_cap();
+                let cut = guard.own_comments.len() - 5000;
                 for k in keys.into_iter().take(cut) {
                     guard.own_comments.remove(&k);
                 }
@@ -430,14 +487,6 @@ fn preserve_corrupt_state(path: &std::path::Path, now_ms: u64) {
 }
 
 impl TickStateStore for JsonStateStore {
-    fn last_comment_id(&self, board: &str, number: u64) -> Option<String> {
-        let guard = self.state.lock().expect("state lock");
-        guard
-            .rows
-            .get(&Self::key(board, number))
-            .and_then(|r| r.last_comment_id.clone())
-    }
-
     fn last_seen_status(&self, board: &str, number: u64) -> Option<Status> {
         let guard = self.state.lock().expect("state lock");
         guard
@@ -511,13 +560,87 @@ impl TickStateStore for JsonStateStore {
         }
     }
 
-    fn set_last_comment_id(&self, board: &str, number: u64, id: &str) {
+    fn class_conflict_explained(&self, board: &str, number: u64) -> bool {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .get(&Self::key(board, number))
+            .is_some_and(|row| row.class_conflict)
+    }
+
+    fn set_class_conflict_explained(&self, board: &str, number: u64, explained: bool) {
         let mut guard = self.state.lock().expect("state lock");
-        guard
+        if explained {
+            guard
+                .rows
+                .entry(Self::key(board, number))
+                .or_default()
+                .class_conflict = true;
+        } else if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
+            row.class_conflict = false;
+        }
+    }
+
+    fn last_comment_id_for(
+        &self,
+        board: &str,
+        number: u64,
+        slot: Slot,
+        session: &str,
+    ) -> Option<String> {
+        let guard = self.state.lock().expect("state lock");
+        let key = format!("{board}:{number}:{}", naming::slot_key(slot));
+        match guard.seen.get(&key) {
+            // Курсор другого держателя не действует на этого: вердикт,
+            // сдвинувший seen автора, остаётся в хвосте следующей стадии.
+            Some(entry) => (entry.session == session).then(|| entry.id.clone()),
+            // Row-wide курсор из старого state НЕ читаем: он мог указывать
+            // на вердикт, адресованный следующему держателю. Пустой хвост
+            // тогда не самоизлечивался. Цена — один повтор последнего
+            // коммента на выкате, доставка at-least-once.
+            None => None,
+        }
+    }
+
+    fn set_last_comment_id_for(
+        &self,
+        board: &str,
+        number: u64,
+        slot: Slot,
+        session: &str,
+        id: &str,
+    ) {
+        let mut guard = self.state.lock().expect("state lock");
+        guard.seen.insert(
+            format!("{board}:{number}:{}", naming::slot_key(slot)),
+            SeenEntry {
+                session: session.to_string(),
+                id: id.to_string(),
+                at_ms: self.clock.now_ms(),
+            },
+        );
+        // Legacy-поле НЕ трогаем: иначе слот без своей записи унаследует
+        // курсор автора и хвост вердикта снова пропадёт.
+    }
+
+    fn mark_status_entry(&self, board: &str, number: u64, at_ms: u64) {
+        self.state
+            .lock()
+            .expect("state lock")
             .rows
             .entry(Self::key(board, number))
             .or_default()
-            .last_comment_id = Some(id.to_string());
+            .status_entry_ms = Some(at_ms);
+    }
+
+    fn status_entry_ms(&self, board: &str, number: u64) -> Option<u64> {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .get(&Self::key(board, number))
+            .and_then(|r| r.status_entry_ms)
     }
 
     fn dreamer_mark(&self, session: &str) -> Option<DreamerMark> {
@@ -634,6 +757,25 @@ impl TickStateStore for JsonStateStore {
         if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
             row.round_reentry = false;
         }
+    }
+
+    fn dev_boundary(&self, board: &str, number: u64) -> Option<(u32, bool)> {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .get(&Self::key(board, number))
+            .and_then(|r| r.dev_boundary)
+    }
+
+    fn set_dev_boundary(&self, board: &str, number: u64, value: Option<(u32, bool)>) {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .entry(Self::key(board, number))
+            .or_default()
+            .dev_boundary = value;
     }
 
     fn last_analys_ms(&self, board: &str, number: u64) -> Option<u64> {
@@ -837,6 +979,208 @@ impl TickStateStore for JsonStateStore {
             .expect("state lock")
             .own_comments
             .insert(id.to_string(), posted_ms);
+    }
+
+    fn questions(&self, board: &str, number: u64) -> Vec<QuestionRecord> {
+        let key = format!("{board}:{number}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .questions
+            .get(&key)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn open_questions(&self) -> Vec<(String, u64, QuestionRecord)> {
+        let guard = self.state.lock().expect("state lock");
+        let mut out = Vec::new();
+        for (key, records) in &guard.questions {
+            let Some((board, number)) = key.rsplit_once(':') else {
+                continue;
+            };
+            let Ok(number) = number.parse::<u64>() else {
+                continue;
+            };
+            for record in records {
+                // Незавершённая нога: открытый вопрос, неопубликованный
+                // исход или недоставленная обратная нога — один предикат
+                // с `asker_awaits` и `prune` (#2007).
+                if record.awaits_asker() {
+                    out.push((board.to_string(), number, record.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    fn append_question(&self, board: &str, number: u64, record: QuestionRecord) {
+        let key = format!("{board}:{number}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .questions
+            .entry(key)
+            .or_default()
+            .push(record);
+    }
+
+    fn update_question(&self, board: &str, number: u64, record: QuestionRecord) {
+        let key = format!("{board}:{number}");
+        let mut guard = self.state.lock().expect("state lock");
+        if let Some(records) = guard.questions.get_mut(&key) {
+            if let Some(slot) = records.iter_mut().find(|r| r.qid == record.qid) {
+                *slot = record;
+                return;
+            }
+        }
+        // Запись не найдена (потерянный append) — принимаем как новую.
+        guard.questions.entry(key).or_default().push(record);
+    }
+
+    fn mutate_question(
+        &self,
+        board: &str,
+        number: u64,
+        qid: &str,
+        f: uwuwu_usecase::QuestionMutator,
+    ) -> Result<Option<QuestionRecord>, uwuwu_domain::TransitionError> {
+        let key = format!("{board}:{number}");
+        let mut guard = self.state.lock().expect("state lock");
+        let Some(record) = guard
+            .questions
+            .get_mut(&key)
+            .and_then(|records| records.iter_mut().find(|r| r.qid == qid))
+        else {
+            return Ok(None);
+        };
+        f(record)?;
+        Ok(Some(record.clone()))
+    }
+
+    fn release_question_cap(&self, board: &str, number: u64, role: &str, round: &str) {
+        let key = format!("{board}:{number}:{role}");
+        let mut guard = self.state.lock().expect("state lock");
+        if let Some((stored, count)) = guard.question_caps.get_mut(&key) {
+            if stored == round {
+                *count = count.saturating_sub(1);
+            }
+        }
+    }
+
+    fn take_question_cap(
+        &self,
+        board: &str,
+        number: u64,
+        role: &str,
+        round: &str,
+        cap: u32,
+    ) -> Option<u32> {
+        let key = format!("{board}:{number}:{role}");
+        let mut guard = self.state.lock().expect("state lock");
+        let used = guard
+            .question_caps
+            .get(&key)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| *count)
+            .unwrap_or(0);
+        if used >= cap {
+            return None;
+        }
+        guard
+            .question_caps
+            .insert(key, (round.to_string(), used + 1));
+        Some(cap - used - 1)
+    }
+
+    fn question_cap(&self, board: &str, number: u64, role: &str) -> Option<(String, u32)> {
+        let key = format!("{board}:{number}:{role}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .question_caps
+            .get(&key)
+            .cloned()
+    }
+
+    fn set_question_cap(&self, board: &str, number: u64, role: &str, status: &str, count: u32) {
+        let key = format!("{board}:{number}:{role}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .question_caps
+            .insert(key, (status.to_string(), count));
+    }
+
+    fn next_qid(&self, board: &str, number: u64) -> u64 {
+        let key = format!("{board}:{number}");
+        let mut guard = self.state.lock().expect("state lock");
+        let slot = guard.question_seq.entry(key).or_insert(0);
+        *slot += 1;
+        *slot
+    }
+
+    fn addressed_comment(&self, board: &str, number: u64, id: &str) -> bool {
+        let key = format!("{board}:{number}:{id}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .addressed
+            .contains_key(&key)
+    }
+
+    fn mark_addressed_comment(&self, board: &str, number: u64, id: &str) {
+        let key = format!("{board}:{number}:{id}");
+        self.state
+            .lock()
+            .expect("state lock")
+            .addressed
+            .insert(key, self.clock.now_ms());
+    }
+
+    fn asker_awaits(&self, session: &str) -> bool {
+        self.state
+            .lock()
+            .expect("state lock")
+            .questions
+            .values()
+            .flatten()
+            .any(|r| r.asker_session == session && r.awaits_asker())
+    }
+
+    fn prune_questions(&self, live: &std::collections::HashSet<String>) {
+        let ttl = uwuwu_usecase::runtime_cfg::pipeline::questions_ttl_ms();
+        let horizon = self
+            .clock
+            .now_ms()
+            .saturating_sub(ttl + 24 * 60 * 60 * 1000);
+        let mut guard = self.state.lock().expect("state lock");
+        let mut removed = 0usize;
+        guard.questions.retain(|key, records| {
+            if !live.contains(key) {
+                removed += records.len();
+                return false;
+            }
+            // Закрытый вопрос старше TTL + сутки — снимается; открытый
+            // живёт до исхода (проход тика его закроет).
+            records.retain(|r| r.awaits_asker() || r.asked_ms >= horizon);
+            !records.is_empty()
+        });
+        let prefix_live = |key: &str| {
+            key.rsplit_once(':')
+                .map(|(row, _)| live.contains(row))
+                .unwrap_or(false)
+        };
+        guard.question_caps.retain(|key, _| prefix_live(key));
+        guard.question_seq.retain(|key, _| live.contains(key));
+        guard.addressed.retain(|key, _| prefix_live(key));
+        if removed > 0 {
+            tracing::info!(
+                event = "question.gc",
+                removed,
+                "Записи вопросов строк, ушедших с досок, сняты"
+            );
+        }
     }
 
     fn master_binding(&self, role: &str, project: &str) -> Option<(String, String, String)> {
@@ -1089,7 +1433,7 @@ mod tests {
         let path = dir.join("state.json");
         {
             let s = store(path.clone());
-            s.set_last_comment_id("Задачи uwuwu", 7, "c1");
+            s.set_last_comment_id_for("Задачи uwuwu", 7, Slot::Dev, "ses_dev", "c1");
             // бот: сессия + offset переживают рестарт (секция bots)
             s.set_bot_session("bot/x", Some("ses_abc"));
             s.set_bot_offset("bot/x", 42);
@@ -1111,7 +1455,11 @@ mod tests {
             TickStateStore::save(&s).unwrap();
         }
         let s = store(path.clone());
-        assert_eq!(s.last_comment_id("Задачи uwuwu", 7).as_deref(), Some("c1"));
+        assert_eq!(
+            s.last_comment_id_for("Задачи uwuwu", 7, Slot::Dev, "ses_dev")
+                .as_deref(),
+            Some("c1")
+        );
         assert_eq!(
             s.bot_session("bot/x").as_deref(),
             Some("ses_abc"),
@@ -1132,6 +1480,44 @@ mod tests {
         );
         assert_eq!(row.fails, 2, "счётчик отказов переживает рестарт");
         assert_eq!(s.cron_row("нет-такого").fails, 0, "нет записи — дефолт");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// #1933: маркер эпизода пары классов — факт носителя, не процесса:
+    /// переживает рестарт, иначе повтор тика объяснил бы пару второй раз.
+    /// Снятие — отдельный вызов (пара ушла или строка ушла из стадии).
+    #[test]
+    fn class_conflict_marker_persists_across_restart() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-state-class-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        {
+            let s = store(path.clone());
+            assert!(!TickStateStore::class_conflict_explained(
+                &s,
+                "Задачи uwuwu",
+                7
+            ));
+            TickStateStore::set_class_conflict_explained(&s, "Задачи uwuwu", 7, true);
+            TickStateStore::save(&s).unwrap();
+        }
+        let s = store(path.clone());
+        assert!(
+            TickStateStore::class_conflict_explained(&s, "Задачи uwuwu", 7),
+            "рестарт не теряет объяснение — второго комментария не будет"
+        );
+        TickStateStore::set_class_conflict_explained(&s, "Задачи uwuwu", 7, false);
+        assert!(!TickStateStore::class_conflict_explained(
+            &s,
+            "Задачи uwuwu",
+            7
+        ));
+        // другой номер и другая доска маркер не задевают
+        assert!(!TickStateStore::class_conflict_explained(
+            &s,
+            "Задачи demo-project",
+            7
+        ));
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1217,7 +1603,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("uwuwu-state-own-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");
-        let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
+        let week_ms = 7 * 24 * 60 * 60 * 1000;
         {
             let s = store_at(path.clone(), 10 * week_ms);
             s.mark_own_comment("MAC_own1", 10 * week_ms - 1000);
@@ -1243,7 +1629,7 @@ mod tests {
             r#"{"rows":{},"dreamer_done":[],"spawns":{},"spawn_loops":{},"bots":{}}"#,
         )
         .unwrap();
-        let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
+        let week_ms = 7 * 24 * 60 * 60 * 1000;
         let s = store_at(path.clone(), 10 * week_ms);
         assert!(!s.own_comment("anything"), "легаси-файл — реестр пуст");
         s.mark_own_comment("MAC_new", 10 * week_ms - 500);
@@ -1298,7 +1684,7 @@ mod tests {
             r#"{"rows":{},"dreamer_done":["ses_old1","ses_old2"],"spawns":{}}"#,
         )
         .unwrap();
-        let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
+        let week_ms = 7 * 24 * 60 * 60 * 1000;
         let s = store_at(path.clone(), 10 * week_ms);
         assert_eq!(
             s.dreamer_mark("ses_old1"),
@@ -1352,7 +1738,7 @@ mod tests {
         std::fs::write(
             &other,
             r#"{"rows":{},"spawns":{},
-                "bots":{"Projects/origa/Боты/Маркетинг":{"session":"ses_m","offset":3}}}"#,
+                "bots":{"Projects/fixture-project/Боты/Маркетинг":{"session":"ses_m","offset":3}}}"#,
         )
         .unwrap();
         let s2 = store_at(other, 0);
@@ -1362,7 +1748,9 @@ mod tests {
             assert_eq!(row.session.as_deref(), Some("ses_m"));
             assert_eq!(row.offset, Some(3));
             assert!(
-                !guard.bots.contains_key("Projects/origa/Боты/Маркетинг"),
+                !guard
+                    .bots
+                    .contains_key("Projects/fixture-project/Боты/Маркетинг"),
                 "старый ключ вынесен"
             );
         }
@@ -1387,7 +1775,7 @@ mod tests {
                 "bots":{"Projects/uwuwu/Боты/Помощник":{"session":"ses_bot_alive","offset":5}}}"#,
         )
         .unwrap();
-        let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
+        let week_ms = 7 * 24 * 60 * 60 * 1000;
         let s = store_at(path.clone(), 10 * week_ms);
         assert_eq!(
             s.dreamer_mark("ses_bot_alive"),
@@ -1409,7 +1797,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("uwuwu-state-gc-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");
-        let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
+        let week_ms = 7 * 24 * 60 * 60 * 1000;
         let s = store_at(path.clone(), 10 * week_ms);
         s.mark_own_comment("MAC_fresh", 10 * week_ms - 1000);
         s.mark_own_comment("MAC_stale", week_ms - 1000);
@@ -1434,9 +1822,59 @@ mod tests {
     }
 
     #[test]
+    fn seen_cursor_belongs_to_slot_and_session_not_row() {
+        // #2016: вердикт, сдвинувший курсор ревьюера, остаётся в хвосте
+        // дев-слота; смена сессии слота возвращает ему недочитанное.
+        let dir = std::env::temp_dir().join(format!("uwuwu-state-seen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        {
+            let s = store(path.clone());
+            // Слот без парной записи не наследует курсор другого слота —
+            // иначе вердикт снова пропадёт при пустом хвосте.
+            assert!(
+                s.last_comment_id_for("Задачи uwuwu", 7, Slot::Dev, "ses_dev")
+                    .is_none(),
+                "курсор нового слота пуст до первой доставки"
+            );
+            s.set_last_comment_id_for("Задачи uwuwu", 7, Slot::ResultReview, "ses_rev", "verdict");
+            s.mark_status_entry("Задачи uwuwu", 7, 1500);
+            TickStateStore::save(&s).unwrap();
+            assert_eq!(
+                s.last_comment_id_for("Задачи uwuwu", 7, Slot::ResultReview, "ses_rev")
+                    .as_deref(),
+                Some("verdict")
+            );
+            assert!(
+                s.last_comment_id_for("Задачи uwuwu", 7, Slot::Dev, "ses_dev")
+                    .is_none(),
+                "чужой слот не наследует курсор автора"
+            );
+            assert!(
+                s.last_comment_id_for("Задачи uwuwu", 7, Slot::ResultReview, "ses_rev_new")
+                    .is_none(),
+                "смена держателя сбрасывает курсор слота"
+            );
+        }
+        let s = store(path.clone());
+        assert_eq!(
+            s.last_comment_id_for("Задачи uwuwu", 7, Slot::ResultReview, "ses_rev")
+                .as_deref(),
+            Some("verdict"),
+            "парный курсор переживает рестарт"
+        );
+        assert_eq!(
+            s.status_entry_ms("Задачи uwuwu", 7),
+            Some(1500),
+            "вход в статус — факт носителя"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn missing_file_is_fresh_state() {
         let s = store(PathBuf::from("/nonexistent/uwuwu/x.json"));
-        assert!(s.last_comment_id("b", 1).is_none());
+        assert!(s.last_comment_id_for("b", 1, Slot::Dev, "ses_x").is_none());
         assert!(s.bot_session("slug").is_none());
         assert!(s.bot_offset("slug").is_none());
     }
@@ -1792,6 +2230,202 @@ mod tests {
         assert!(
             s.master_binding("analyst-reviewer", "uwuwu").is_some(),
             "привязка доезжает после легаси-чтения"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn question_record(qid: &str, asked_ms: u64, open: bool) -> QuestionRecord {
+        let state = if open {
+            uwuwu_usecase::QuestionStateWire::Queued {
+                target: "ses_t".into(),
+            }
+        } else {
+            uwuwu_usecase::QuestionStateWire::Answered {
+                comment_id: "c_a".into(),
+                by: "role".into(),
+                at: asked_ms,
+            }
+        };
+        QuestionRecord {
+            qid: qid.into(),
+            role: "tester".into(),
+            comment_id: "c_q".into(),
+            asked_ms,
+            round_status: "Testing".into(),
+            asker_session: "ses_asker".into(),
+            asker_executor: "default".into(),
+            complexity: "regular".into(),
+            priority: "medium".into(),
+            state,
+            target_was_holder: false,
+            // Закрытый вопрос с доставленной обратной ногой — кандидат GC.
+            answer_notified: !open,
+            answer_undelivered: false,
+        }
+    }
+
+    #[test]
+    fn mutate_question_keeps_the_state_when_the_transition_is_refused() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-mutate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = store_at(dir.join("state.json"), 1_000);
+        s.append_question("B", 7, question_record("q-1", 100, true));
+
+        // Роль ответила в окне промпта доставки: ответ применяется.
+        let answered = s.mutate_question(
+            "B",
+            7,
+            "q-1",
+            Box::new(|rec| {
+                let next = rec
+                    .state()
+                    .answer("c_a", uwuwu_domain::AnswerBy::Role, 150)?;
+                rec.set_state(next);
+                Ok(())
+            }),
+        );
+        assert!(matches!(answered, Ok(Some(_))), "ответ применён");
+
+        // Доставка приходит следом: состояние уже не открыто — отказ,
+        // запись остаётся ответом (ядро правки Common-2).
+        let refused = s.mutate_question(
+            "B",
+            7,
+            "q-1",
+            Box::new(|rec| {
+                if !rec.is_open() {
+                    return Err(uwuwu_domain::TransitionError::Closed);
+                }
+                let next = rec
+                    .state()
+                    .deliver(5)
+                    .map_err(|_| uwuwu_domain::TransitionError::NotQueued)?;
+                rec.set_state(next);
+                Ok(())
+            }),
+        );
+        assert_eq!(refused, Err(uwuwu_domain::TransitionError::Closed));
+        assert!(
+            matches!(
+                s.questions("B", 7)[0].state,
+                uwuwu_usecase::QuestionStateWire::Answered { .. }
+            ),
+            "отказ перехода запись не трогает"
+        );
+
+        let missing = s.mutate_question("B", 7, "q-9", Box::new(|_| Ok(())));
+        assert_eq!(missing, Ok(None), "нет записи — честный None");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn asker_awaits_sees_an_open_question_on_any_row() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-awaits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = store_at(dir.join("state.json"), 1_000);
+        // Сценарий инцидента: вопрос роли ЧУЖОЙ строки — ожидание его
+        // собственной строки, пинг подавлен (#2007, Common-1). Ключ —
+        // сессия спрашивающего, поэтому ожидание видят все его строки.
+        s.append_question("B", 8, question_record("q-1", 100, true));
+        s.append_question("B", 9, question_record("q-2", 100, true));
+        assert!(s.asker_awaits("ses_asker"));
+        assert!(!s.asker_awaits("ses_other"));
+        // Закрытие одной строки ожидание другой не снимает.
+        close_question(&s, "B", 8, "q-1");
+        assert!(s.asker_awaits("ses_asker"), "открыт вопрос другой строки");
+        // Оба вопроса закрыты — ожидание снято.
+        close_question(&s, "B", 9, "q-2");
+        assert!(!s.asker_awaits("ses_asker"), "все вопросы закрыты");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Закрыть вопрос через мутатор store — тот же путь, что у `task_answer`
+    /// (прямая правка `state.lock()` обходила бы контракт перехода).
+    fn close_question(s: &JsonStateStore, board: &str, number: u64, qid: &str) {
+        let closed = s.mutate_question(
+            board,
+            number,
+            qid,
+            Box::new(|rec| {
+                let next = rec
+                    .state()
+                    .answer("c_a", uwuwu_domain::AnswerBy::Role, 150)?;
+                rec.set_state(next);
+                rec.answer_notified = true;
+                Ok(())
+            }),
+        );
+        assert!(matches!(closed, Ok(Some(_))), "вопрос {qid} закрыт");
+    }
+
+    #[test]
+    fn take_and_release_question_cap_move_the_pair_counter_atomically() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = store_at(dir.join("state.json"), 1_000);
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Testing", 3), Some(2));
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Testing", 3), Some(1));
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Testing", 3), Some(0));
+        assert_eq!(
+            s.take_question_cap("B", 7, "tester", "Testing", 3),
+            None,
+            "кап пары исчерпан"
+        );
+        // Неудачный пост возвращает слот, следующий вопрос проходит.
+        s.release_question_cap("B", 7, "tester", "Testing");
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Testing", 3), Some(0));
+        // Смена раунда начинает счёт заново; чужой раунд не сбрасывается.
+        assert_eq!(s.take_question_cap("B", 7, "tester", "Review", 3), Some(2));
+        assert_eq!(
+            s.question_cap("B", 7, "tester"),
+            Some(("Review".to_string(), 1))
+        );
+        s.release_question_cap("B", 7, "tester", "Testing");
+        assert_eq!(
+            s.question_cap("B", 7, "tester"),
+            Some(("Review".to_string(), 1)),
+            "возврат чужого раунда счёт не трогает"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn prune_questions_keeps_open_ones_and_drops_rows_off_the_board() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-prune-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        // «Сейчас» далеко за горизонтом закрытых записей (TTL + сутки).
+        let s = store_at(path, 10 * 24 * 60 * 60 * 1000);
+        s.append_question("B", 7, question_record("q-1", 0, true));
+        s.append_question("B", 7, question_record("q-2", 0, false));
+        s.append_question("B", 9, question_record("q-3", 0, true));
+        s.set_question_cap("B", 7, "tester", "Testing", 2);
+        s.set_question_cap("B", 9, "tester", "Testing", 1);
+        s.next_qid("B", 7);
+        s.next_qid("B", 9);
+        s.mark_addressed_comment("B", 7, "c_q");
+        s.mark_addressed_comment("B", 9, "c_q");
+
+        let live: std::collections::HashSet<String> = ["B:7".to_string()].into_iter().collect();
+        s.prune_questions(&live);
+
+        let kept = s.questions("B", 7);
+        assert_eq!(kept.len(), 1, "открытый вопрос строки с доски жив");
+        assert_eq!(kept[0].qid, "q-1");
+        assert!(s.questions("B", 9).is_empty(), "строка ушла с доски");
+        assert!(
+            s.question_cap("B", 9, "tester").is_none(),
+            "кап ушедшей строки снят"
+        );
+        assert!(
+            s.question_cap("B", 7, "tester").is_some(),
+            "кап живой строки цел"
+        );
+        assert_eq!(s.next_qid("B", 9), 1, "нумерация ушедшей строки сброшена");
+        assert!(!s.addressed_comment("B", 9, "c_q"), "индекс ушедшей снят");
+        assert!(
+            s.addressed_comment("B", 7, "c_q"),
+            "индекс живой строки цел"
         );
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -22,10 +22,10 @@ use crate::ports::{
     AgentSessionGateway, AssistantReply, Clock, Liveness, SessionInfo, SessionSpec, TickStateStore,
 };
 use crate::router::SessionRouter;
-use crate::spawn_models::models_fixture;
+use crate::spawn_models::SpawnModels;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
-use uwuwu_domain::{Agent, Slot, Status, Task};
+use uwuwu_domain::{Agent, PeakWindow, Slot, Status, Task};
 
 fn board() -> BoardPlan {
     BoardPlan {
@@ -69,7 +69,7 @@ fn spawn_every_slot_carries_its_own_marker_and_existing_def_pointer() {
     // Act + Assert — по каждому слоту отдельно, чтобы падение указало на слот.
     for (i, slot) in all_slots().into_iter().enumerate() {
         let task = Task::new(100 + i as u64, "t".into(), Status::Design);
-        let prompt = spawn_prompt(&board, &task, slot);
+        let prompt = spawn_prompt(&board, &task, slot, "ses_pin");
         let marker = STAGE_PROMPTS
             .iter()
             .find(|(s, _)| *s == slot)
@@ -109,15 +109,15 @@ fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
     // на КАЖДОМ сайте спавна, а не только в Design (деф их не дублирует).
     // Ассерты — фрагментами клауз, а не одиночными токенами: токен
     // «Needs attention» встречается и в абзаце про ответ владельца, токен
-    // «uwuwu_task_edit» — там же, и удаление целой опции их не краснило.
+    // «tools.uwuwu.task_edit» — там же, и удаление целой опции их не краснило.
     let board = board();
     for (i, slot) in all_slots().into_iter().enumerate() {
         let task = Task::new(200 + i as u64, "t".into(), Status::Design);
-        let prompt = spawn_prompt(&board, &task, slot);
+        let prompt = spawn_prompt(&board, &task, slot, "ses_pin");
 
         for clause in [
             "SLEEPS after the reply",
-            "a status transition (uwuwu_task_edit",
+            "a status transition (tools.uwuwu.task_edit",
             "+ status\n«Needs attention»",
             "owner_answer",
         ] {
@@ -126,7 +126,7 @@ fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
                 "слот {slot:?}: контракт хода потерял «{clause}»"
             );
         }
-        for hint in ["uwuwu_person_show", "uwuwu_docs_read"] {
+        for hint in ["tools.uwuwu.person_show()", "tools.uwuwu.docs_read({slug:"] {
             assert!(
                 prompt.contains(hint),
                 "слот {slot:?}: bootstrap-подсказка UC-05 потеряла «{hint}»"
@@ -202,9 +202,10 @@ fn dreamer_usecase(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>)
         sessions,
         state,
         clock: Arc::new(DreamerClock),
-        models: Arc::new(models_fixture()),
+        models: Arc::new(SpawnModels::canonical()),
         checkout: "/tmp/checkout".into(),
         cup: 7,
+        peak: PeakWindow::default(),
     }
 }
 

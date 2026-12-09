@@ -213,22 +213,22 @@ async fn request_contract_pins_method_path_model_and_prefixes() {
 /// Правка ключа [search] не требует правки кода или теста.
 #[tokio::test]
 async fn batch_size_and_timeouts_follow_config() {
-    use uwuwu_usecase::runtime_values;
+    use uwuwu_usecase::runtime_cfg::search;
     let timeouts = ClientTimeouts::default();
     assert_eq!(
         timeouts.connect,
-        Duration::from_secs(runtime_values::connect_secs())
+        Duration::from_secs(search::connect_secs())
     );
     assert_eq!(
         timeouts.query_total,
-        Duration::from_secs(runtime_values::query_total_secs())
+        Duration::from_secs(search::query_total_secs())
     );
     assert_eq!(
         timeouts.batch_total,
-        Duration::from_secs(runtime_values::batch_total_secs())
+        Duration::from_secs(search::batch_total_secs())
     );
 
-    let batch = runtime_values::embed_batch();
+    let batch = search::batch();
     let mock = MockEmbed::spawn(2);
     let client = OllamaEmbeddings::new(mock.url.clone(), embed_model());
     let docs: Vec<_> = (0..batch + 2)

@@ -64,6 +64,151 @@ async fn soft_ping_prompt_routes_to_project_executor() {
     );
 }
 
+/// #2016: мягкий пинг не судит ход, которого не было. Раунд открылся
+/// сменой статуса ревьюером; дев-сессия молчит с прошлого раунда, ей
+/// ничего не доставляли — «turn finished without transition» было бы ложью.
+#[tokio::test]
+async fn soft_ping_skips_round_opened_by_status_change() {
+    struct BigClock;
+    impl Clock for BigClock {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            100_000_000
+        }
+    }
+    let state = Arc::new(MemState(Mutex::default()));
+    // пре-сию: тик зафиксирует вход в In Progress в этом раунде
+    state.set_last_seen_status("B", 442, Status::ReviewResult);
+    let mut t = task(442, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_new_round").unwrap(),
+    );
+    t.apply_fields(f);
+    let sessions = FakeSessions {
+        activity_ms: Some(100_000_000 - 16 * 60_000),
+        idle_reply: true,
+        ..FakeSessions::new()
+    };
+    let (u, _, sessions, _) =
+        fixture_usecase(vec![t], Vec::new(), state, Arc::new(BigClock), sessions);
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.soft_pings, 0, "раунд без хода держателя не пингуется");
+    assert!(
+        !sessions
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.contains("Soft ping")),
+        "мягкий пинг не ушёл в сессию"
+    );
+}
+
+/// #2016 (ревью Common): истинная ветка гейта — ход держателя после входа
+/// в статус — обязана проходить мягкий пинг в штатном режиме.
+#[tokio::test]
+async fn soft_ping_fires_after_holder_turn_in_the_round() {
+    struct BigClock;
+    impl Clock for BigClock {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            100_000_000
+        }
+    }
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_status_entry("B", 443, 100_000_000 - 25 * 60_000);
+    let mut t = task(443, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_after_turn").unwrap(),
+    );
+    t.apply_fields(f);
+    let sessions = FakeSessions {
+        activity_ms: Some(100_000_000 - 16 * 60_000),
+        idle_reply: true,
+        ..FakeSessions::new()
+    };
+    let (u, _, sessions, _) =
+        fixture_usecase(vec![t], Vec::new(), state, Arc::new(BigClock), sessions);
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.soft_pings, 1, "ход в раунде был — пинг проходит");
+    let sent = sessions.prompts.lock().unwrap().join("\n");
+    assert!(
+        sent.contains("the turn has finished without the status transition"),
+        "обычная формулировка сохранена: {sent}"
+    );
+}
+
+/// #2016 (ревью High): окно ожидания ограничено — сторож не выключается
+/// бессрочно. После окна пинг уходит с честной формулировкой и запускает
+/// счётчик раунда, ведущий к эскалации.
+#[tokio::test]
+async fn soft_ping_resumes_after_entry_window_with_honest_reason() {
+    struct BigClock;
+    impl Clock for BigClock {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            100_000_000
+        }
+    }
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_status_entry("B", 444, 100_000_000 - 20 * 60_000);
+    let mut t = task(444, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_no_turn_long").unwrap(),
+    );
+    t.apply_fields(f);
+    let sessions = FakeSessions {
+        activity_ms: Some(100_000_000 - 25 * 60_000),
+        idle_reply: true,
+        ..FakeSessions::new()
+    };
+    let (u, _, sessions, _) = fixture_usecase(
+        vec![t],
+        Vec::new(),
+        state.clone(),
+        Arc::new(BigClock),
+        sessions,
+    );
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.soft_pings, 1, "сторож работает и без хода держателя");
+    let sent = sessions.prompts.lock().unwrap().join("\n");
+    assert!(
+        sent.contains("read the task feed before the transition"),
+        "пинг не обвиняет держателя в отсутствовавшем ходе: {sent}"
+    );
+    assert!(
+        !state.0.lock().unwrap().stalls.is_empty(),
+        "счётчик раунда запущен — эскалация достижима"
+    );
+}
+
 #[tokio::test]
 async fn escalation_digest_names_last_review_session() {
     // #1311 (допокрытие тестировщика): дайджест эскалации несёт id последней
@@ -237,8 +382,11 @@ async fn soft_ping_wakes_idle_session_without_transaction() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         // молчание 16 мин, ход завершён (idle)
         activity_ms: Some(100_000_000 - 16 * 60_000),
         idle_reply: true,
@@ -260,7 +408,7 @@ async fn soft_ping_wakes_idle_session_without_transaction() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };
@@ -324,6 +472,8 @@ async fn soft_ping_held_when_cup_full_then_delivered_on_free_slot() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
         // молчание 16 мин, ход завершён (idle)
@@ -356,7 +506,7 @@ async fn soft_ping_held_when_cup_full_then_delivered_on_free_slot() {
         }),
         clock: Arc::new(BigClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };
@@ -424,6 +574,8 @@ async fn soft_ping_mass_stall_oversell_is_capped() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
         activity_ms: Some(100_000_000 - 16 * 60_000),
@@ -442,7 +594,7 @@ async fn soft_ping_mass_stall_oversell_is_capped() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };
@@ -493,8 +645,11 @@ async fn restored_counters_from_previous_process_do_not_escalate_on_first_tick()
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         // silence 25 мин (≥ soft gate 15), ход завершён (idle)
         activity_ms: Some(NOW - 25 * 60_000),
         idle_reply: true,
@@ -522,7 +677,7 @@ async fn restored_counters_from_previous_process_do_not_escalate_on_first_tick()
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(seeded),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: NOW,
         quota: None,
     };
@@ -573,8 +728,11 @@ async fn counters_earned_by_current_process_still_escalate() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(NOW - 25 * 60_000),
         idle_reply: true,
         ..Default::default()
@@ -600,7 +758,7 @@ async fn counters_earned_by_current_process_still_escalate() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(seeded),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: NOW - 50 * 60_000,
         quota: None,
     };
@@ -665,8 +823,11 @@ async fn design_phantom_stall_escalates_and_frees_cup_slot() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(NOW - 25 * 60_000),
         idle_reply: true,
         ..Default::default()
@@ -692,7 +853,7 @@ async fn design_phantom_stall_escalates_and_frees_cup_slot() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(seeded),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: NOW - 50 * 60_000,
         quota: None,
     };
@@ -739,8 +900,11 @@ async fn probe_failure_records_outcome_without_escalation_or_counters() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(NOW - 25 * 60_000),
         idle_reply: true,
         activity_fails_sessions: Mutex::new(vec!["ses_dev_64".into()]),
@@ -759,7 +923,7 @@ async fn probe_failure_records_outcome_without_escalation_or_counters() {
         }),
         clock: Arc::new(BigClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };
@@ -816,8 +980,11 @@ async fn probe_failure_isolated_per_row_other_rows_processed() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(NOW - 16 * 60_000),
         idle_reply: true,
 
@@ -842,7 +1009,7 @@ async fn probe_failure_isolated_per_row_other_rows_processed() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };
@@ -902,8 +1069,11 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         // сессия молчит весь сценарий (25 мин до первого тика, дальше — тишина)
         activity_ms: Some(BOOT - 25 * 60_000),
         idle_reply: true,
@@ -930,7 +1100,7 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
         }),
         clock: Arc::new(SettableClock(now.clone())),
         state: Arc::new(seeded),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: BOOT,
         quota: None,
     };
@@ -1001,8 +1171,11 @@ async fn escalation_deferred_when_liveness_probe_unreliable() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(NOW - 25 * 60_000),
         idle_reply: true,
         liveness_unknown: true,
@@ -1030,7 +1203,7 @@ async fn escalation_deferred_when_liveness_probe_unreliable() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(seeded),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: NOW - 50 * 60_000,
         quota: None,
     };
@@ -1084,8 +1257,11 @@ async fn busy_session_not_pinged_early() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         // молчание ~30 мин (tool-call висит), idle_reply = false
         activity_ms: Some(100_000_000 - 30 * 60_000),
         idle_reply: false,
@@ -1111,7 +1287,7 @@ async fn busy_session_not_pinged_early() {
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };

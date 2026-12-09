@@ -1,16 +1,9 @@
 //! Юнит-матрица blob-канала (#1292): лимит, дедуп-ключ, content-type,
 //! идемпотентность, громкость отказа без конфига.
 
-use super::{content_type_for, sha8_hex, BlobLimits, BlobPlace, BlobUseCase};
-
-/// Фикстур лимитов из `[blob]` — значения совпадают с живым носителем.
-fn limits() -> BlobLimits {
-    BlobLimits {
-        max_bytes: 20 * 1024 * 1024,
-        presign_ttl_secs: 7 * 24 * 60 * 60,
-        presign_put_ttl_secs: 5 * 60,
-    }
-}
+use super::{
+    blob_max_bytes, content_type_for, sha8_hex, BlobPlace, BlobUseCase, BLOB_PRESIGN_PUT_TTL_SECS,
+};
 use crate::error::UsecaseError;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
@@ -71,7 +64,7 @@ fn place(filename: &str) -> BlobPlace {
 
 fn case_with_store() -> (BlobUseCase, Arc<RecordingStore>) {
     let store = Arc::new(RecordingStore::default());
-    (BlobUseCase::ready(store.clone(), limits()), store)
+    (BlobUseCase::ready(store.clone()), store)
 }
 
 fn ready_case() -> BlobUseCase {
@@ -106,7 +99,7 @@ fn reserve_builds_fresh_key_with_both_presigned_urls() {
     let second = case.reserve(&place("скрин от МПНЧ.png")).expect("second");
 
     assert_eq!(first.content_type, "image/png");
-    assert_eq!(first.put_ttl_secs, limits().presign_put_ttl_secs);
+    assert_eq!(first.put_ttl_secs, BLOB_PRESIGN_PUT_TTL_SECS);
     let tail = first
         .key
         .strip_prefix("blobs/uwuwu/1292/")
@@ -165,7 +158,7 @@ fn reserve_sanitizes_filename_and_rejects_missing_config() {
         reserved.key
     );
 
-    let missing = BlobUseCase::missing(vec!["UWUWU_S3_SECRET".to_string()], limits());
+    let missing = BlobUseCase::missing(vec!["UWUWU_S3_SECRET".to_string()]);
     let err = missing
         .reserve(&place("a.png"))
         .expect_err("громкий отказ без конфига");
@@ -200,7 +193,7 @@ async fn same_file_placed_twice_lands_on_same_key() {
 async fn over_limit_file_is_a_loud_rejection() {
     let case = ready_case();
     let err = case
-        .place(&place("big.bin"), &vec![0u8; limits().max_bytes + 1])
+        .place(&place("big.bin"), &vec![0u8; blob_max_bytes() + 1])
         .await
         .expect_err("громкий отказ");
     assert!(matches!(err, UsecaseError::BlobTooBig(_)), "{err}");
@@ -208,13 +201,10 @@ async fn over_limit_file_is_a_loud_rejection() {
 
 #[tokio::test]
 async fn unconfigured_channel_names_missing_env_vars() {
-    let case = BlobUseCase::missing(
-        vec![
-            "UWUWU_S3_ENDPOINT".to_string(),
-            "UWUWU_S3_SECRET".to_string(),
-        ],
-        limits(),
-    );
+    let case = BlobUseCase::missing(vec![
+        "UWUWU_S3_ENDPOINT".to_string(),
+        "UWUWU_S3_SECRET".to_string(),
+    ]);
     let err = case
         .place(&place("a.png"), b"x")
         .await
@@ -340,7 +330,7 @@ async fn read_text_refuses_an_object_over_the_blob_limit() {
         .puts
         .lock()
         .expect("lock")
-        .push((key.to_string(), vec![b'x'; limits().max_bytes + 1]));
+        .push((key.to_string(), vec![b'x'; blob_max_bytes() + 1]));
     let err = case
         .read_text(key)
         .await
@@ -350,7 +340,7 @@ async fn read_text_refuses_an_object_over_the_blob_limit() {
 
 #[tokio::test]
 async fn read_text_without_config_is_a_loud_refusal() {
-    let case = BlobUseCase::missing(vec!["UWUWU_S3_ENDPOINT".to_string()], limits());
+    let case = BlobUseCase::missing(vec!["UWUWU_S3_ENDPOINT".to_string()]);
     let err = case
         .read_text("blobs/uwuwu/1292/a1b2c3d4-x.md")
         .await

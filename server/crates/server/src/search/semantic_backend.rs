@@ -203,13 +203,30 @@ impl LanceSemanticBackend {
     }
 
     /// Обслуживание таблиц после чурна (#1436): компакция мелких фрагментов
-    /// и prune версий/файлов по ретеншену. Ретеншен — параметр: прод-вызов
-    /// из sync_index — ключ `[search] retention_secs`, интеграционный пин —
-    /// ноль (чурн-петля теста живёт секунды).
-    pub async fn maintain(&self, older_than: Duration) -> UsecaseResult<()> {
+    /// и prune версий/файлов по ретеншену. Ретеншен и политика компакции —
+    /// параметры: прод-вызов из sync_index берёт `PROD_RETENTION` /
+    /// `PROD_COMPACTION`, интеграционный пин — свои (чурн-петля теста
+    /// живёт секунды, строк в таблице единицы).
+    pub async fn maintain(
+        &self,
+        older_than: Duration,
+        policy: crate::search::maintenance::CompactionPolicy,
+    ) -> UsecaseResult<()> {
         for (name, label) in [(CHUNKS, "chunks"), (DOCS, "meta")] {
             let table = self.table_named(name).await?;
-            crate::search::maintenance::maintain_table(table, label, older_than).await?;
+            crate::search::maintenance::maintain_table(table, label, older_than, policy).await?;
+        }
+        // Компакция — самый крупный аллокатор тика; свободные чанки арен
+        // отдаём ОС сразу (#2018), не дожидаясь снапшота памяти.
+        match crate::search::maintenance::trim_allocator() {
+            Some(0) | None => {}
+            Some(released) => {
+                tracing::info!(
+                    event = "semantic.mem_trim",
+                    released,
+                    "Allocator pages returned"
+                );
+            }
         }
         Ok(())
     }
@@ -393,11 +410,7 @@ impl LanceSemanticBackend {
             "#{} {}\n\n{}",
             digest.number,
             digest.title,
-            digest
-                .body
-                .chars()
-                .take(uwuwu_usecase::runtime_values::digest_chars())
-                .collect::<String>()
+            digest.body.chars().take(4000).collect::<String>()
         );
         let h = Self::hash(&text);
         if known.get(&slug).copied() == Some(h) {
@@ -419,10 +432,7 @@ impl LanceSemanticBackend {
             return Ok(changed);
         };
         let mut changed = changed;
-        for digest in issues
-            .recent_issues(uwuwu_usecase::runtime_values::recent_issues_cap())
-            .await?
-        {
+        for digest in issues.recent_issues(400).await? {
             if changed >= budget {
                 break;
             }
@@ -495,9 +505,10 @@ impl SemanticBackend for LanceSemanticBackend {
             // индекс корректен, обслуживание догонит следующим чурном
             // (громкий warn вместо тишины и вместо часового бэкоффа синка).
             if let Err(e) = self
-                .maintain(std::time::Duration::from_secs(
-                    uwuwu_usecase::runtime_values::retention_secs(),
-                ))
+                .maintain(
+                    crate::search::maintenance::PROD_RETENTION,
+                    crate::search::maintenance::PROD_COMPACTION,
+                )
                 .await
             {
                 tracing::warn!(

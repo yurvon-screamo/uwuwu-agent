@@ -231,6 +231,8 @@ async fn analyst_compact_probe_failure_aborts_whole_pass_1607() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         }),
         boards: vec![
             AnalystBoard {
@@ -247,7 +249,7 @@ async fn analyst_compact_probe_failure_aborts_whole_pass_1607() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: state.clone(),
         clock: Arc::new(LostClock),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         cup: 7,
         peak: PeakWindow {
             enabled: false,

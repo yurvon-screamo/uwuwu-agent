@@ -344,7 +344,7 @@ mod tests {
             "число в пути без pull больше не парсится"
         );
         assert_eq!(
-            parse_pr_url("https://git.true-wash.com/a/b/pulls/9"),
+            parse_pr_url("https://git.saas.example/a/b/pulls/9"),
             None,
             "чужой вендор"
         );

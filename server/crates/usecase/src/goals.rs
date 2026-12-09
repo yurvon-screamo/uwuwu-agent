@@ -25,20 +25,18 @@ pub trait GoalsRepo: Send + Sync {
 }
 
 /// Первая содержательная строка тела — суть цели; пустое тело → пустой
-/// gist. Длинная строка обрезается до [api] goal_gist_glyphs с «…».
+/// gist. Длинная строка обрезается до MAX_GIST_GLYPHS глифов с «…».
 pub fn gist_of(body: &str) -> String {
+    const MAX_GIST_GLYPHS: usize = 120;
     let line = body
         .lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
         .unwrap_or("");
-    if line.chars().count() <= crate::runtime_values::goal_gist_glyphs() {
+    if line.chars().count() <= MAX_GIST_GLYPHS {
         return line.to_string();
     }
-    let mut cut: String = line
-        .chars()
-        .take(crate::runtime_values::goal_gist_glyphs())
-        .collect();
+    let mut cut: String = line.chars().take(MAX_GIST_GLYPHS).collect();
     cut.push('…');
     cut
 }

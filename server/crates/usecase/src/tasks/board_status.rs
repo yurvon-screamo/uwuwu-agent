@@ -1,7 +1,7 @@
 //! Серверный rename статуса канбана (#1447): pre-image → мутация →
 //! post-verify → громкий отказ с pre-image в журнале. Семья гвардов
 //! тихой потери носителя (#1158/#1409): replace-семантика updateProjectV2Field
-//! безопасной не считается (инцидент origa 20.11, корень не установлен) —
+//! безопасной не считается (инцидент demo-project 20.11, корень не установлен) —
 //! гарантию даёт дословный pre-image payload + контрольное чтение после
 //! записи. Мутация — GraphQL (REST ProjectsV2 полей не мутирует —
 //! docs.github.com 22.11: только List/Add/Get), контрольные чтения —
@@ -83,7 +83,7 @@ pub trait BoardStatusRepo: Send + Sync {
 /// минутного масштаба (ADR-113) — лаг-форма не отказ (см. VerifyOutcome).
 /// Один ключ `[pipeline] verify_attempts` на оба сайта (uwuwu#1726).
 pub fn verify_attempts() -> usize {
-    crate::runtime_values::verify_attempts()
+    crate::runtime_cfg::pipeline::verify_attempts()
 }
 
 /// Ожидаемый набор после rename: pre-image с одним изменённым именем
@@ -434,7 +434,7 @@ impl BoardStatusRenameUseCase {
             if attempt > 0 {
                 // пауза между контрольными чтениями — [pipeline] verify_pause_ms
                 self.clock
-                    .sleep_ms(crate::runtime_values::verify_pause_ms());
+                    .sleep_ms(crate::runtime_cfg::pipeline::verify_pause_ms());
             }
             // контрольное чтение после УЖЕ применённой мутации: транспортный
             // отказ не «ничего не произошло» — рамка журнала обязательна

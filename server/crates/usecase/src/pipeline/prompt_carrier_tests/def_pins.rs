@@ -14,7 +14,7 @@ fn analyst_def_pins_clauses_migrated_from_rust_prompts() {
             "A requirement enters the statement **only from a source**",
             "Invented content is marked",
             "The elaboration artifact — **the reworked task body**",
-            "per the TASK-TEMPLATE skeleton",
+            "per the `~/uwuwu-agent/TASK-TEMPLATE.md` skeleton",
             "Proportionality of frames by type",
             "US/UC/NFT: local ID · frame · source",
             "a reproduction frame (you do not diagnose causes, no records)",
@@ -124,14 +124,77 @@ fn developer_def_maps_both_stage_markers_to_phases() {
 /// uwuwu#1828: клауза заземления числовых замеров в чек-листе плана —
 /// удаление или переформулировка должна сделать пин красным. Пин держит
 /// клаузу целиком (одно непрерывное предложение — все смысловые части:
-/// скоуп триггера, среда против прода, цена правила, право на пересчёт).
+/// скоуп триггера, среда против прода, полнота класса, цена правила, право на пересчёт).
 #[test]
 fn developer_def_pins_numeric_grounding_clause() {
     let developer = agent_doc("developer");
     assert_clauses(
         &developer,
         "developer",
-        &["a numeric measurement a plan's premise or an acceptance criterion stands on names its environment state checked against production, and a rule the plan introduces names its full affected-case list derived from the data — missing either, the reviewer may demand a recount"],
+        &["a numeric measurement a plan's premise or an acceptance criterion stands on names its environment state checked against production, and a rule the plan introduces names its full affected-case list derived from the data and the cases with the same symptom it leaves outside the class — missing any, the reviewer may demand a recount"],
+    );
+}
+
+/// uwuwu#1978: клауза факт-сверки для строк без Design — новая клауза, не
+/// перенос из Rust-промптов. Отдельный тест: чистка семейства мигрировавших
+/// пинов не заденет её. Пин держит клаузу целиком (прецедент #1828/#1932):
+/// правка любой смысловой части краснит тест до мержа.
+#[test]
+fn developer_def_pins_no_design_fact_check_clause() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &["On a row without Design, verify the statement's fact claims against live code before the first edit, record a fact matrix in the body under «Проверка» with axes drawn from the claim, write the gate from that matrix and not from reading the statement, and raise any discrepancy with the code as a question to the owner before edits"],
+    );
+}
+
+/// #2142: финальное оформление большого тела — одна полная перезапись;
+/// секционный путь не умеет ни переименовать заголовок, ни вставить секцию
+/// в начало. Пин держит клаузу целиком (прецедент #1828/#1978).
+#[test]
+fn developer_def_pins_final_full_rewrite_clause() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &["final formatting of a large body — one full rewrite from a fresh read with a snapshot in scratch (`## Итог` first, `## План` → `## Решение`) and an H2-list check against the expected layout after the rewrite; the sectional path — for edits along the way"],
+    );
+}
+
+#[test]
+fn code_reviewer_def_pins_low_only_fix_owner() {
+    let reviewer = agent_doc("code-quality-reviewer");
+    assert_clauses(
+        &reviewer,
+        "code-quality-reviewer",
+        &[
+            "`fact_track` rows return to `Result review` with the fix mark — the developer makes this move after pushing the fix",
+            "`fact_track`-строки — обратно в `Result review` с пометкой о фиксе: это ход разработчика после пуша",
+        ],
+    );
+}
+
+#[test]
+fn tester_def_pins_environment_error_search_rule() {
+    let tester = agent_doc("tester");
+    assert_clauses(
+        &tester,
+        "tester",
+        &["Before the live run, run `uwuwu_search` by the stand and task topic. On every environment error, run `uwuwu_search` by symptom. A missing project doc — `uwuwu_docs_ls Projects/<project>`, not a silent skip."],
+    );
+}
+
+#[test]
+fn code_reviewer_def_pins_fact_track_approve_route() {
+    // #1933: у fact_track-строки тест-контур закрыт — чистый approve
+    // уходит в Review. Без клаузы ревьювер пробует Testing, получает
+    // отказ гарда и парковку вместо вердикта.
+    let reviewer = agent_doc("code-quality-reviewer");
+    assert_clauses(
+        &reviewer,
+        "code-quality-reviewer",
+        &["a `fact_track` row — `Review`: its test contour is closed, the guard refuses `Testing`"],
     );
 }
 

@@ -132,7 +132,7 @@ enhance, highlight, emphasizing, align with, contributing to, symbolizing, refle
 ## 7. QUICK CHECK
 
 Before publishing:
-- Run through desloper cli.
+- Run through the text-check CLI from the project's runbook.
 - For English technical text — apply ASD-STE100 rules.
 - For Russian technical text — apply УТР rules.
 - Check that no high-risk AI clichés remain.

@@ -11,7 +11,7 @@ use uwuwu_usecase::SpawnModels;
 #[test]
 fn alias_raw_from_toml_drives_whole_group_and_noncanonical_assignment() {
     let raw = r#"
-        name = "kisa"
+        name = "node-a"
         url = "https://example.invalid"
 
         [model_aliases]
@@ -25,13 +25,9 @@ fn alias_raw_from_toml_drives_whole_group_and_noncanonical_assignment() {
         analyst = "flash"
         tester = "common"
         plan-reviewer = "smart"
-        code-quality-reviewer = "smart"
-        test-reviewer = "smart"
-        analyst-reviewer = "common"
-        dreamer = "smart"
     "#;
     let cfg: crate::config::ExecutorCfg = toml::from_str(raw).expect("валидный toml");
-    let models = SpawnModels::from_config(&cfg.model_aliases, &cfg.models, "zai-coding-plan")
+    let models = SpawnModels::from_config(cfg.model_aliases.as_ref(), cfg.models.as_ref())
         .expect("карта собирается");
     let want = uwuwu_domain::SpawnModel::parse("p/new-flash#high").unwrap();
     let common = uwuwu_domain::SpawnModel::parse("p/common#high").unwrap();
@@ -63,7 +59,7 @@ fn alias_raw_from_toml_drives_whole_group_and_noncanonical_assignment() {
 #[test]
 fn unknown_alias_from_toml_is_loud_at_startup() {
     let raw = r#"
-        name = "kisa"
+        name = "node-a"
         url = "https://example.invalid"
 
         [model_aliases]
@@ -76,7 +72,7 @@ fn unknown_alias_from_toml_is_loud_at_startup() {
         tester = "turbo"
     "#;
     let cfg: crate::config::ExecutorCfg = toml::from_str(raw).expect("валидный toml");
-    let error = SpawnModels::from_config(&cfg.model_aliases, &cfg.models, "zai-coding-plan")
+    let error = SpawnModels::from_config(cfg.model_aliases.as_ref(), cfg.models.as_ref())
         .expect_err("неизвестный алиас отклоняется");
     assert!(error.contains("[executor.models].tester"), "{error}");
     assert!(error.contains("turbo"), "{error}");

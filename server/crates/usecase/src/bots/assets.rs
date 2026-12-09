@@ -6,8 +6,9 @@
 
 use super::ports::MediaKind;
 
-// Потолок имени — [bots] asset_name_max_bytes: запас до 255-байтового
-// лимита файловых систем с прицелом на префикс `docs/bot/<бот>/<stamp>-`.
+/// Потолок имени в байтах: запас до 255-байтового лимита файловых систем
+/// с прицелом на префикс `docs/bot/<бот>/<stamp>-`.
+const NAME_MAX_BYTES: usize = 120;
 
 /// Нормализованное имя файла ассета: One component, safe bytes, non-empty.
 pub fn normalize_asset_name(raw: Option<&str>, kind: MediaKind, stamp: &str) -> String {
@@ -26,7 +27,7 @@ pub fn normalize_asset_name(raw: Option<&str>, kind: MediaKind, stamp: &str) -> 
                 .to_string()
         })
         .filter(|n| !n.is_empty() && n != "." && n != "..")
-        .map(|n| truncate_utf8(&n, crate::runtime_values::asset_name_max_bytes()));
+        .map(|n| truncate_utf8(&n, NAME_MAX_BYTES));
     match cleaned {
         Some(n) => n,
         None => match kind {

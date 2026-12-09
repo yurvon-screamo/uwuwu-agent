@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use uwuwu_usecase::{CleanJournal, CleanJournalStore, UsecaseError, UsecaseResult};
 
 /// Хранитель: cap по числу журналов (глобально, свежие первыми).
+const JOURNAL_CAP: usize = 100;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct JournalFile {
@@ -75,14 +76,14 @@ impl CleanJournalStore for JsonCleanJournals {
         guard.journals.insert(journal.id.clone(), journal.clone());
         // кап: старейшие по created_ms срезаются (undo живёт в окне,
         // файл не растёт вечно)
-        if guard.journals.len() > uwuwu_usecase::runtime_values::clean_journal_cap() {
+        if guard.journals.len() > JOURNAL_CAP {
             let mut by_age: Vec<(u64, String)> = guard
                 .journals
                 .values()
                 .map(|j| (j.created_ms, j.id.clone()))
                 .collect();
             by_age.sort_unstable();
-            let cut = guard.journals.len() - uwuwu_usecase::runtime_values::clean_journal_cap();
+            let cut = guard.journals.len() - JOURNAL_CAP;
             for (_, id) in by_age.into_iter().take(cut) {
                 guard.journals.remove(&id);
             }
@@ -222,26 +223,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("undo.json");
         let s = store(path.clone());
-        for n in 0..(uwuwu_usecase::runtime_values::clean_journal_cap() + 10) {
+        for n in 0..(JOURNAL_CAP + 10) {
             CleanJournalStore::put(&s, &journal(&format!("j{n}"), 1_000 + n as u64)).unwrap();
         }
         let ids = CleanJournalStore::ids(&s, "uwuwu").unwrap();
-        assert_eq!(
-            ids.len(),
-            uwuwu_usecase::runtime_values::clean_journal_cap(),
-            "кап держит размер"
-        );
+        assert_eq!(ids.len(), JOURNAL_CAP, "кап держит размер");
         assert!(
             !ids.contains(&"j0".to_string()) && !ids.contains(&"j9".to_string()),
             "старейшие срезаны"
         );
-        assert!(
-            ids.contains(&format!(
-                "j{}",
-                uwuwu_usecase::runtime_values::clean_journal_cap() + 9
-            )),
-            "свежий жив"
-        );
+        assert!(ids.contains(&format!("j{}", JOURNAL_CAP + 9)), "свежий жив");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

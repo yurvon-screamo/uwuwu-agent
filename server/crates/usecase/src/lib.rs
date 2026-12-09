@@ -3,6 +3,7 @@
 //! pub use из lib. Папки: pipeline/ (тик, действия, триаж, дример),
 //! tasks/ (запись, вьюхи), crons/, search/.
 
+mod attachment_guard;
 pub mod blobs;
 pub mod bots;
 pub mod cron_journal;
@@ -21,10 +22,7 @@ mod ports;
 mod router;
 #[cfg(test)]
 mod router_tests;
-pub mod runtime_values;
-#[cfg(test)]
-mod runtime_values_tests;
-pub use runtime_values::RuntimeValues;
+pub mod runtime_cfg;
 mod search;
 #[cfg(test)]
 mod search_tests;
@@ -37,13 +35,17 @@ pub mod spawn_models;
 mod tasks;
 
 pub use blobs::{
-    BlobLimits, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase,
+    blob_max_bytes, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase,
+    BLOB_PRESIGN_PUT_TTL_SECS, BLOB_PRESIGN_TTL_SECS,
 };
 pub use bots::{
-    build_prompt, chunk_reply, classify_message, parse_bot_doc_with_aliases, plan_action,
-    BotStateStore, TelegramGateway, TgMessage, TgUpdate,
+    build_prompt, chunk_reply, classify_message, parse_bot_doc, parse_bot_doc_with_aliases,
+    plan_action, BotStateStore, TelegramGateway, TgMessage, TgUpdate,
 };
-pub use crons::{cron_name, jst_stamp, parse_schedule_text, CronUseCase, FireOutcome};
+pub use crons::{
+    cron_name, jst_stamp, parse_schedule_text, CronUseCase, FireOutcome, CRON_DIR,
+    FIRE_SIGNAL_COOLDOWN_MS, RUN_SILENCE_MS,
+};
 pub use docs_delete::{
     DeleteGuard, DeleteReceipt, DeleteRefusal, DeleteRequest, DocsDeleteUseCase,
 };
@@ -59,16 +61,19 @@ pub use naming::{
 pub use pipeline::env_gc;
 pub use pipeline::sweeper;
 pub use pipeline::{
-    executor::ExecutorLoudness, incident::IncidentLoudness, AnalystBoard, AnalystReviewUseCase,
-    AnalystUseCase, BoardPlan, DreamerUseCase, Mode, TickOutcome, TickPlan, TickUseCase,
-    ANALYST_REVIEW_WAVE_MARKER, ANALYST_WAVE_MARKER, STAGE_PROMPTS,
+    executor::ExecutorLoudness, executor::EXECUTOR_UNAVAILABLE_COOLDOWN_MS,
+    executor::EXECUTOR_UNAVAILABLE_THRESHOLD, executor::EXECUTOR_UNAVAILABLE_WINDOW_MS,
+    incident::IncidentLoudness, incident::INCIDENT_COOLDOWN_MS, incident::INCIDENT_THRESHOLD,
+    incident::INCIDENT_WINDOW_MS, AnalystBoard, AnalystReviewUseCase, AnalystUseCase, BoardPlan,
+    DreamerUseCase, Mode, TickOutcome, TickPlan, TickUseCase, ANALYST_REVIEW_WAVE_MARKER,
+    ANALYST_WAVE_MARKER, QUESTION_PROMPT_MARKER, STAGE_PROMPTS,
 };
 pub use ports::{
-    AgentSessionGateway, AssistantReply, Clock, CommentRef, CronRow, CronRunTrack, CronStateStore,
-    DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueDigest, IssueFieldStore,
-    IssueIndexSource, IssueView, Liveness, PostCheck, PrGateway, PrProbe, PrState, QuotaProbe,
-    QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery, TaskBoardRepo, TickStateStore,
-    WikiRepo,
+    AgentSessionGateway, AppendOutcome, AssistantReply, Clock, CommentRef, CronRow, CronRunTrack,
+    CronStateStore, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueDigest,
+    IssueFieldStore, IssueIndexSource, IssueView, Liveness, PostCheck, PrGateway, PrProbe, PrState,
+    QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery,
+    TaskBoardRepo, TickStateStore, WikiRepo,
 };
 pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
@@ -77,14 +82,18 @@ pub use tasks::board_status::{
     verify_attempts, BoardStatusRenameUseCase, BoardStatusRepo, RenameReport, StatusFieldImage,
     StatusOption, StatusPreImage, StatusPreImageStore,
 };
-pub use tasks::body_hash;
 pub use tasks::clean::{
     clean_batch_cap, CleanBoardRepo, CleanExecReport, CleanJournal, CleanJournalStore, CleanRow,
     CleanRowReport, CleanVerdict, IssueProbe, RowBinding, TaskCleanUseCase, UndoOutcome,
     UndoReport,
 };
+pub use tasks::questions::{
+    AnswerRequest, AskRequest, QuestionRecord, QuestionStateWire, QuestionsUseCase,
+    UnansweredReasonWire,
+};
 pub use tasks::views::{sanitize_slug, DocsView, PersonView, TaskView};
 pub use tasks::write::{
-    BodyWriteReceipt, NewTask, SectionAction, SectionEditReport, SectionWrite, TaskPatch,
-    TaskWriteUseCase, TaskWriter,
+    BodyWriteReceipt, EditReceipt, NewTask, SectionAction, SectionEditReport, SectionWrite,
+    TaskPatch, TaskWriteUseCase, TaskWriter,
 };
+pub use tasks::{atx_heading_level, body_hash};

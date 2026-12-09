@@ -176,6 +176,7 @@ async fn limit_pause_holds_row_then_releases_when_window_drains() {
     let stand = spawn_stand(
         &dir,
         StandOptions {
+            mock_env: &[],
             config_extra: &quota_config,
             pre_state: None,
             server_env: &[

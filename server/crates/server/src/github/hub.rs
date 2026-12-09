@@ -89,12 +89,12 @@ const BOARD_ITEMS_QUERY: &str = r#"
 /// лимиту шлюза на случай замедления бэкенда GitHub (замер 23.11:
 /// 100 строк — 2–3 с, шлюз обрывал документ на 10 с).
 fn page_size() -> usize {
-    uwuwu_usecase::runtime_values::page_size()
+    uwuwu_usecase::runtime_cfg::github::page_size()
 }
 /// Потолок страниц на снимок — гард бесконечной пагинации. Вместе с
 /// page_size держит прежний потолок строк доски.
 fn max_pages() -> usize {
-    uwuwu_usecase::runtime_values::max_pages()
+    uwuwu_usecase::runtime_cfg::github::max_pages()
 }
 
 /// TTL-кеш значений по ключу (#1243): цена обращения к GitHub GraphQL
@@ -159,9 +159,13 @@ enum VerifyOutcome {
     Mismatch,
 }
 
-// Verify статусной записи (#1437): попытки и паузы теперь из [github]
-// verify_gql_attempts / verify_gql_pause_ms (uwuwu#1798); квотная
-// дисциплина ADR-113 прежняя — один точечный рид на попытку.
+/// Бюджет verify статусной записи (#1437): попыток и пауз между ними.
+/// Точечный GraphQL-рид (issue → projectItems → fieldValues) сходится
+/// ~2с (проба S1: 1.96–2.33с) — 5×1с покрывает измеренный разброс с
+/// запасом; цена квоты — один точечный рид на попытку (квотная
+/// дисциплина ADR-113 держится: полные снапшоты досок verify не тянет).
+const VERIFY_GQL_ATTEMPTS: usize = 5;
+const VERIFY_GQL_PAUSE_MS: u64 = 1000;
 
 /// Единый тег классификации в тексте отказа gql-транспорта: kind —
 /// «RATE_LIMITED» (Core/Secondary и GraphQL-лимит) или «PERMISSION»
@@ -200,19 +204,18 @@ fn is_transport_flap(e: &UsecaseError) -> bool {
         .contains("gh graphql [transport]")
 }
 
-// Политика короткого ретрая чтения (#1330): разовый транспортный флап —
-// одна повторная попытка после паузы; rate limit/permission (ADR-110),
-// graphql errors и исчерпание попыток — Err наверх как есть. Число попыток
-// и пауза — [github] загруженного конфига (uwuwu#1798).
+/// Политика короткого ретрая чтения (#1330): разовый транспортный флап —
+/// одна повторная попытка после паузы; rate limit/permission (ADR-110),
+/// graphql errors и исчерпание попыток — Err наверх как есть. Константы
+/// кода сознательно (прецедент #1281): всего 2 попытки, пауза 3 сек.
+const TRANSPORT_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(3);
+const TRANSPORT_RETRY_ATTEMPTS: u32 = 2;
 
 fn retry_after_flap(e: &UsecaseError, attempt: u32) -> Option<std::time::Duration> {
-    if attempt >= uwuwu_usecase::runtime_values::transport_retry_attempts() || !is_transport_flap(e)
-    {
+    if attempt >= TRANSPORT_RETRY_ATTEMPTS || !is_transport_flap(e) {
         return None;
     }
-    Some(std::time::Duration::from_millis(
-        uwuwu_usecase::runtime_values::transport_retry_pause_ms(),
-    ))
+    Some(TRANSPORT_RETRY_PAUSE)
 }
 
 #[derive(Default, Clone)]
@@ -246,12 +249,8 @@ impl GitHubHub {
             // рефреш раз в два тика (−50% GraphQL-трафика; доска 746 строк
             // выжигала часовой бюджет, инцидент 18.11), мутации шарят
             // снимок. Свежесть статусов для decide — ≤ двух тиков.
-            snap_cache: TtlCache::new(std::time::Duration::from_secs(
-                uwuwu_usecase::runtime_values::snap_cache_ttl_secs(),
-            )),
-            status_cache: TtlCache::new(std::time::Duration::from_secs(
-                uwuwu_usecase::runtime_values::status_cache_ttl_secs(),
-            )),
+            snap_cache: TtlCache::new(std::time::Duration::from_secs(240)),
+            status_cache: TtlCache::new(std::time::Duration::from_secs(60)),
             gql_block: std::sync::RwLock::new(None),
             last_rate_limit: std::sync::RwLock::new(None),
         }
@@ -313,17 +312,15 @@ impl GitHubHub {
         if let Some(errors) = body.get("errors") {
             // rate limit: детект — одна точка gherr (оба формата GitHub:
             // легаси RATE_LIMITED и новый RATE_LIMIT — #1243/#1156).
-            // Классифицированный отказ громкий; окно rolling, лобовые
-            // ретраи каждые poll_sec только шумят.
+            // Классифицированный отказ громкий; бэкофф-блок 5 мин поверх —
+            // окно rolling, лобовые ретраи каждые poll_sec только шумят
             if let Some(fail) = crate::gherr::classify_gql_errors(&body) {
-                let backoff = uwuwu_usecase::runtime_values::gql_backoff_secs();
-                let until = now + std::time::Duration::from_secs(backoff);
+                let until = now + std::time::Duration::from_secs(5 * 60);
                 self.block_gql_until(until);
                 tracing::warn!(
                     event = "gql.rate_limited",
                     until = ?until,
-                    "GraphQL rate limit: бэкофф {} мин (снапшоты без кеша выжигали бюджет — #1243)",
-                    backoff / 60
+                    "GraphQL rate limit: бэкофф 5 мин (снапшоты без кеша выжигали бюджет — #1243)"
                 );
                 return Err(gh_tagged(&fail));
             }
@@ -417,7 +414,7 @@ impl GitHubHub {
         // бюджетная наблюдаемость: remaining несёт каждая страница строк
         if let Some(rl) = self.last_rate_limit.read().expect("rl lock").as_ref() {
             let remaining = rl.0;
-            if remaining < uwuwu_usecase::runtime_values::gql_budget_low() {
+            if remaining < uwuwu_usecase::runtime_cfg::github::gql_budget_low() {
                 tracing::warn!(
                     event = "gql.budget_low",
                     remaining,
@@ -703,12 +700,9 @@ impl GitHubHub {
     /// опции при английском каноне — raw в Confirmed может быть
     /// легаси-русским, семантика равна.
     async fn verify_status(&self, board: &str, number: u64, expected: Status) -> VerifyOutcome {
-        for attempt in 0..uwuwu_usecase::runtime_values::verify_gql_attempts() {
+        for attempt in 0..VERIFY_GQL_ATTEMPTS {
             if attempt > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(
-                    uwuwu_usecase::runtime_values::verify_gql_pause_ms(),
-                ))
-                .await;
+                tokio::time::sleep(std::time::Duration::from_millis(VERIFY_GQL_PAUSE_MS)).await;
             }
             match self.gql_issue_status(board, number).await {
                 Ok(Some((raw, _))) if uwuwu_usecase::parse_status(&raw) == expected => {
@@ -787,9 +781,8 @@ impl GitHubHub {
             .rest(
                 reqwest::Method::GET,
                 &format!(
-                    "/repos/{}/issues/{number}/comments?per_page={}&direction=desc",
-                    self.repo,
-                    uwuwu_usecase::runtime_values::rest_per_page()
+                    "/repos/{}/issues/{number}/comments?per_page=100&direction=desc",
+                    self.repo
                 ),
                 None,
             )
@@ -1116,6 +1109,14 @@ fn map_task_fields(raw: &Fields) -> uwuwu_domain::TaskFields {
         .unwrap_or(uwuwu_domain::Complexity::Regular);
     let mut fields = TaskFields::new(assignments, vcs, priority, direct);
     fields.set_complexity(complexity);
+    // fact_track (#1933): тот же канонический источник, что у direct.
+    // До этого флаг жил только в Pv2-скане: на доске без колонки тик
+    // его не видел, а `task_edit` видел — расходились два зрения.
+    fields.set_fact_track(
+        raw.get(uwuwu_usecase::F_FACT_TRACK)
+            .map(|v| v == "on")
+            .unwrap_or(false),
+    );
     fields
 }
 
@@ -1373,15 +1374,6 @@ impl TaskBoardRepo for GitHubHub {
             .unwrap_or(false);
         task.set_automerge(automerge);
         task.set_automerge(automerge);
-        // fact_track с носителя (#1631) — симметрично automerge: REST-путь
-        // MCP честен, тик-путь читает item_values. direct (#1616) сюда не
-        // дублируется: apply_fields(map_task_fields) уже несёт его из
-        // того же raw — один механизм, один источник
-        let fact_track = raw
-            .get(uwuwu_usecase::F_FACT_TRACK)
-            .map(|v| v == "on")
-            .unwrap_or(false);
-        task.set_fact_track(fact_track);
         // тип — нативный issue Type (верхний уровень GET issue, не
         // issue_field_values; #1271) — REST-путь MCP честен, как тик-путь
         task.set_kind(uwuwu_usecase::parse_task_type(
@@ -1580,9 +1572,8 @@ impl TaskBoardRepo for GitHubHub {
             .rest(
                 reqwest::Method::GET,
                 &format!(
-                    "/search/issues?q={}&per_page={}",
-                    crate::wiki::encode_path(&query),
-                    uwuwu_usecase::runtime_values::rest_per_page()
+                    "/search/issues?q={}&per_page=100",
+                    crate::wiki::encode_path(&query)
                 ),
                 None,
             )
@@ -1711,9 +1702,8 @@ impl GoalsRepo for GitHubHub {
             .rest(
                 reqwest::Method::GET,
                 &format!(
-                    "/repos/{}/milestones?state=open&per_page={}",
-                    crate::wiki::encode_path(&self.repo),
-                    uwuwu_usecase::runtime_values::rest_per_page()
+                    "/repos/{}/milestones?state=open&per_page=100",
+                    crate::wiki::encode_path(&self.repo)
                 ),
                 None,
             )
@@ -1738,13 +1728,13 @@ mod goals_json_tests {
     #[test]
     fn prefix_parsing_strips_project_and_name() {
         assert_eq!(
-            milestone_project_prefix("[origa] Стабилизация"),
-            Some(("origa".into(), "Стабилизация".into()))
+            milestone_project_prefix("[demo-project] Стабилизация"),
+            Some(("demo-project".into(), "Стабилизация".into()))
         );
         assert_eq!(milestone_project_prefix("Без префикса"), None);
         assert_eq!(milestone_project_prefix("[] имя"), None);
         // без пробела после префикса — не по конвенции, невидим
-        assert_eq!(milestone_project_prefix("[origa]БезПробела"), None);
+        assert_eq!(milestone_project_prefix("[demo-project]БезПробела"), None);
     }
 
     #[test]
@@ -1764,15 +1754,15 @@ mod goals_json_tests {
     #[test]
     fn filters_by_exact_project_prefix() {
         let items = [
-            json!({ "number": 7, "title": "[origa] цель origa", "description": "" }),
+            json!({ "number": 7, "title": "[demo-project] цель demo-project", "description": "" }),
             // похожий префикс другого проекта не матчится
-            json!({ "number": 8, "title": "[origal] чужая цель", "description": "" }),
+            json!({ "number": 8, "title": "[demo-projectl] чужая цель", "description": "" }),
             json!({ "number": 9, "title": "без префикса", "description": "" }),
         ];
-        let goals = goals_from_milestones(&items, "origa");
+        let goals = goals_from_milestones(&items, "demo-project");
         assert_eq!(goals.len(), 1);
         assert_eq!(goals[0].number, 7);
-        assert_eq!(goals[0].title, "цель origa");
+        assert_eq!(goals[0].title, "цель demo-project");
     }
 
     #[test]
@@ -1807,7 +1797,7 @@ mod http_timeout_tests {
         let d = http_timeout();
         assert!(
             d > std::time::Duration::ZERO
-                && d < std::time::Duration::from_secs(uwuwu_usecase::runtime_values::poll_sec()),
+                && d < std::time::Duration::from_secs(uwuwu_usecase::runtime_cfg::poll_sec()),
             "github http_timeout = {d:?} вне коридора секунд 1..poll_sec (#1831)"
         );
     }
@@ -2141,9 +2131,8 @@ impl uwuwu_usecase::IssueIndexSource for GitHubHub {
                 .rest(
                     reqwest::Method::GET,
                     &format!(
-                        "/repos/{}/issues?state=all&per_page={}&page={page}",
-                        self.repo,
-                        uwuwu_usecase::runtime_values::rest_per_page()
+                        "/repos/{}/issues?state=all&per_page=100&page={page}",
+                        self.repo
                     ),
                     None,
                 )
@@ -3008,7 +2997,7 @@ mod tests {
     ///
     /// Граница гарантии (Low дельта-раунда #1615): стейл-ветка гарда
     /// срабатывает только если лаг REST-листа длиннее паузы
-    /// ([github] status_ttl_secs + запас) — принудить лаг пин не может; при
+    /// (STATUS_TTL + запас) — принудить лаг пин не может; при
     /// сошедшемся кеш-виде гард идёт fast path и пин зелёный так же
     /// без фикса. Детерминированный регресс класса несёт юнит
     /// (edit_guard_tests на расщеплённой правде); этот пин — смоук
@@ -3111,13 +3100,13 @@ mod tests {
                     uwuwu_domain::Status::ReviewAnalys,
                     "#{n}: носитель несёт Review Analys после ребра 1"
                 );
-                // Пауза переживает wt-окно щита #1346: [github] status_ttl_secs + запас —
+                // Пауза переживает wt-окно щита #1346: STATUS_TTL + запас —
                 // у следующего гарда запись давняя, тот самый режим
                 // инстанса #1612. Привязка к константе (Low дельта-раунда
                 // #1615): рост TTL сам сдвигает пин за окно, молчаливой
                 // деградации в зелёный нет
                 std::thread::sleep(
-                    crate::github::pv2::status_ttl() + std::time::Duration::from_secs(5),
+                    crate::github::pv2::STATUS_TTL + std::time::Duration::from_secs(5),
                 );
                 // Ребро 2 (пин #1615): Review Analys → Todo — легальное
                 // ребро UC-01 проходит без ложного «вне канона» при любом
@@ -3274,9 +3263,7 @@ mod tests {
         let flap = gh_transport_tagged("не-JSON (HTTP 502): eof".into());
         assert_eq!(
             retry_after_flap(&flap, 1),
-            Some(std::time::Duration::from_millis(
-                uwuwu_usecase::runtime_values::transport_retry_pause_ms()
-            )),
+            Some(std::time::Duration::from_secs(3)),
             "флап на первой попытке → пауза перед повтором"
         );
         assert_eq!(
@@ -3524,6 +3511,23 @@ mod tests {
         );
     }
 
+    /// Флаг fact_track через enrichment (#1933): тот же канонический
+    /// путь, что у direct — иначе тик слеп на доске без колонки, а
+    /// `task_edit` флаг видит: два зрения расходятся.
+    #[test]
+    fn map_task_fields_carries_fact_track_from_rest_carrier() {
+        let mut on = Fields::new();
+        on.insert(uwuwu_usecase::F_FACT_TRACK.to_string(), "on".into());
+        assert!(
+            map_task_fields(&on).fact_track(),
+            "REST FactTrack=on → TaskFields.fact_track"
+        );
+        assert!(
+            !map_task_fields(&Fields::new()).fact_track(),
+            "нет поля — не fact_track (дефолт false)"
+        );
+    }
+
     /// Строковый контракт FactTrack на тик-пути снапшота (#1631, тестировщик):
     /// тот же issue-backed шейп, что у Direct — «on» поднимает флаг, «off»
     /// и чужая опция — нет; отсутствие поля — обычная строка. Сломанный
@@ -3716,7 +3720,7 @@ mod tests {
     #[ignore] // живой прогон: GH_TOKEN + сеть к api.github.com (read-only)
     fn live_issue_fields_render_branchless_pr_cells() {
         // #1155: docs-only ячейки рендерятся против реального hub —
-        // #52 (uwuwu, issue-URL) и #379 (true-washing, forgejo-pull):
+        // #52 (uwuwu, issue-URL) и #379 (forgejo-pull, URL из UWUWU_FORGEJO_PR_URL):
         // значения в носителях живы (пробы #1157/#1251), fm обязан показывать
         let repo =
             std::env::var("UWUWU_HUB_REPO").unwrap_or_else(|_| "yurvon-screamo/uwuwu-hub".into());
@@ -3736,8 +3740,14 @@ mod tests {
         );
         assert!(uwuwu52.branch().is_none(), "#52: ветки кода нет");
         let tw379_url = tw379.pr().map(|u| u.as_str()).unwrap_or_default();
+        let forgejo_pr = std::env::var("UWUWU_FORGEJO_PR_URL")
+            .expect("живой тест: нужен UWUWU_FORGEJO_PR_URL с живым forgejo-pull URL");
         assert!(
-            tw379_url.contains("git.true-wash.com/true-wash/deploy/pulls/9"),
+            !forgejo_pr.is_empty(),
+            "UWUWU_FORGEJO_PR_URL пустой: contains(\"\") всегда истинен, контроль был бы пустым"
+        );
+        assert!(
+            tw379_url.contains(&forgejo_pr),
             "#379: forgejo-pull в fm, got {tw379_url:?}"
         );
         assert!(tw379.branch().is_none(), "#379: ветки кода нет");
@@ -4207,12 +4217,12 @@ mod vcs_mapping_tests {
 
     #[test]
     fn branchless_foreign_pull_url_renders_pr() {
-        // #1155/true-washing#379: forgejo-pull на безветочной строке —
+        // #1155/saas-project#379: forgejo-pull на безветочной строке —
         // значение живо в носителе, рендер обязан его показывать
         let mut raw = Fields::new();
         raw.insert(
             "PR".into(),
-            "https://git.true-wash.com/true-wash/deploy/pulls/9".into(),
+            "https://git.saas.example/saas-project/deploy/pulls/9".into(),
         );
         let f = map_task_fields(&raw);
         assert!(f.pr().is_some(), "чужовендорный pull без ветки — рендер");

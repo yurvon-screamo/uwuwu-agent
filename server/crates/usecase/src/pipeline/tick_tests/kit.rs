@@ -7,7 +7,7 @@ use crate::ports::{
 };
 use async_trait::async_trait;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{Agent, Slot, Status, Task, TaskFields, UtcMinute};
 
@@ -47,6 +47,12 @@ pub(super) struct FakeBoard {
     /// Отказ set_status (эскалационный ретрай: счётчик стоит на капе —
     /// #1311, ревью L2).
     pub(super) status_fails: AtomicBool,
+    /// Отказ чтения хвоста комментов (проба отказа raw_tail границы дева).
+    pub(super) comments_fails: AtomicBool,
+
+    /// Отказ post_comment (#1933): гард пары не доставил объяснение —
+    /// строка не снимается с тика и обслуживается обычным путём.
+    pub(super) comment_fails: AtomicBool,
 }
 
 #[async_trait]
@@ -185,11 +191,20 @@ impl TaskBoardRepo for FakeBoard {
                 // сложность (#1689): REST-носитель каноничен, как и у direct —
                 // без неё apply_fields сбрасывал бы сдвиг на каждом тике
                 f.set_complexity(t.complexity());
+
+                // fact_track (#1933): тот же канонический путь, что у direct —
+                // фейк без переноса сбрасывал бы флаг пары на каждом тике
+                f.set_fact_track(t.fact_track());
                 f
             })
             .unwrap_or_default())
     }
     async fn post_comment(&self, n: u64, body: &str) -> UsecaseResult<String> {
+        if self.comment_fails.load(Ordering::Relaxed) {
+            return Err(UsecaseError::Session(
+                "post_comment недоступен (мок)".into(),
+            ));
+        }
         let mut log = self.log.lock().unwrap();
         let id = format!("posted-{}", log.len() + 1);
         log.push(format!("comment#{n}={body}"));
@@ -200,6 +215,11 @@ impl TaskBoardRepo for FakeBoard {
         Ok(())
     }
     async fn latest_comments(&self, _n: u64) -> UsecaseResult<Vec<CommentRef>> {
+        if self.comments_fails.load(Ordering::Relaxed) {
+            return Err(UsecaseError::Session(
+                "latest_comments недоступен (мок)".into(),
+            ));
+        }
         Ok(self.comments.clone())
     }
     async fn read_issue(&self, _b: &str, n: u64) -> UsecaseResult<crate::ports::IssueView> {
@@ -264,6 +284,10 @@ pub(super) struct FakeSessions {
     /// None — активность недоступна (fail-open own-теста #1204).
     pub(super) activity_ms: Option<u64>,
 
+    /// компакция двигает активность сессии мимо свежего вердикта —
+    /// геометрия реального исполнителя (ход саммари), #1993
+    pub(super) compacted_activity_ms: AtomicU64,
+
     /// Id мёртвых сессий (liveness-сценарии кик-разморозки/респавна).
     pub(super) dead_sessions: Mutex<Vec<String>>,
 
@@ -321,6 +345,8 @@ pub(super) struct FakeSessions {
 
     /// Отказ смены модели (ревью Low-3): тик не шлёт промпт и не пишет seen.
     pub(super) switch_model_fails: AtomicBool,
+    /// Отказ пина агента слота на границе дева (#1993).
+    pub(super) agent_pin_fails: AtomicBool,
 
     /// Модель уже совпадала (ревью раунд 2 Low-2): адаптер вернул Ok(false).
     pub(super) switch_model_unchanged: bool,
@@ -380,6 +406,15 @@ pub(super) struct FakeSessions {
     /// тишины и интервалом раунда; лишний вызов = HTTP-зов на каждую
     /// строку каждый тик (прецедент compaction_calls #1857).
     pub(super) jobs_calls: std::sync::atomic::AtomicUsize,
+
+    /// Возраст джоба конкретной сессии (#2150): точечная проба для пина
+    /// «первый кандидат удержан — взять второго». Общий `background_busy_age`
+    /// остаётся для сталл-пинов.
+    pub(super) background_busy_by_session: Mutex<std::collections::HashMap<String, u64>>,
+
+    /// Переопределение хвоста assistant-сообщения (#2150): реальная форма
+    /// `finish="tool-calls"` при ходе с тулой; None — старый `idle_reply`.
+    pub(super) assistant_reply: Mutex<Option<crate::ports::AssistantReply>>,
 }
 
 /// Слепок живой сессии в фейке: (id, agent, directory, outcome, updated).
@@ -402,6 +437,7 @@ impl FakeSessions {
             specs: Mutex::default(),
             live: Mutex::default(),
             activity_ms: Some(1000),
+            compacted_activity_ms: AtomicU64::new(0),
             dead_sessions: Mutex::default(),
             list_fails: false,
             idle_reply: false,
@@ -420,6 +456,7 @@ impl FakeSessions {
             switched_models: Mutex::default(),
             wake_events: Mutex::default(),
             switch_model_fails: AtomicBool::new(false),
+            agent_pin_fails: AtomicBool::new(false),
             switch_model_unchanged: false,
             spawn_probe: AtomicBool::new(true),
             usage: Mutex::default(),
@@ -435,6 +472,8 @@ impl FakeSessions {
             background_busy_age: None,
             jobs_err_sessions: Mutex::default(),
             jobs_calls: std::sync::atomic::AtomicUsize::new(0),
+            background_busy_by_session: Mutex::default(),
+            assistant_reply: Mutex::default(),
         }
     }
     pub(super) fn with_live(agent: &str) -> Self {
@@ -534,6 +573,7 @@ impl AgentSessionGateway for FakeSessions {
             ));
         }
         self.compacted.lock().unwrap().push(session.to_string());
+        self.compacted_activity_ms.fetch_max(5000, Ordering::SeqCst);
         Ok(())
     }
     async fn background_busy(&self, s: &str) -> UsecaseResult<Option<u64>> {
@@ -549,7 +589,13 @@ impl AgentSessionGateway for FakeSessions {
                 "background_busy недоступен (мок #1823)".into(),
             ));
         }
-        Ok(self.background_busy_age)
+        Ok(self
+            .background_busy_by_session
+            .lock()
+            .unwrap()
+            .get(s)
+            .copied()
+            .or(self.background_busy_age))
     }
     async fn run_command(&self, _s: &str, _n: &str, _a: &str, _b: u64) -> UsecaseResult<()> {
         Ok(())
@@ -576,6 +622,11 @@ impl AgentSessionGateway for FakeSessions {
         Ok(())
     }
     async fn switch_agent(&self, s: &str, agent: Agent) -> UsecaseResult<()> {
+        if self.agent_pin_fails.load(Ordering::SeqCst) {
+            return Err(UsecaseError::Session(
+                "switch_agent недоступен (мок #1993)".into(),
+            ));
+        }
         self.switched
             .lock()
             .unwrap()
@@ -614,7 +665,11 @@ impl AgentSessionGateway for FakeSessions {
                 "activity probe недоступен (мок #1281)".into(),
             ));
         }
-        Ok(self.activity_ms)
+        let compacted = self.compacted_activity_ms.load(Ordering::SeqCst);
+        Ok(match self.activity_ms {
+            Some(ms) if compacted > ms => Some(compacted),
+            other => other,
+        })
     }
     async fn compaction_running_ms(&self, _s: &str) -> UsecaseResult<Option<u64>> {
         self.compaction_calls.fetch_add(1, Ordering::SeqCst);
@@ -629,12 +684,14 @@ impl AgentSessionGateway for FakeSessions {
         &self,
         _s: &str,
     ) -> UsecaseResult<Option<crate::ports::AssistantReply>> {
-        Ok(self.idle_reply.then(|| crate::ports::AssistantReply {
-            created_ms: self.activity_ms.unwrap_or_default(),
-            text: String::new(),
-            finished: true,
-            is_latest: true,
-            finish: Some("stop".into()),
+        Ok(self.assistant_reply.lock().unwrap().clone().or_else(|| {
+            self.idle_reply.then(|| crate::ports::AssistantReply {
+                created_ms: self.activity_ms.unwrap_or_default(),
+                text: String::new(),
+                finished: true,
+                is_latest: true,
+                finish: Some("stop".into()),
+            })
         }))
     }
     async fn context_usage_pct(
@@ -757,7 +814,10 @@ impl Clock for FixedClock {
 
 #[derive(Default)]
 pub(super) struct MemStateInner {
-    pub(super) comments: Vec<String>,
+    /// (number, слот, сессия, id) — seen-курсор держателя (#2016).
+    pub(super) seen: Vec<(u64, Slot, String, String)>,
+    /// (number, ms входа в статус) — начало раунда сталла (#2016).
+    pub(super) status_entries: Vec<(u64, u64)>,
     pub(super) statuses: Vec<(u64, Status)>,
 
     /// Метки дример-обработки (dreamer-сценарии тиков).
@@ -797,11 +857,17 @@ pub(super) struct MemStateInner {
     /// потерянные доставки: (number, статус раунда) — счёт по журналу (#1288)
     pub(super) lost: Vec<(u64, Status)>,
 
+    /// объяснение классовой пары доставлено (#1933): number-журнал
+    pub(super) class_explained: Vec<u64>,
+
     /// mark_spawn-журнал: (number, slot, ms) — кулдаун-сценарии (#1163)
     pub(super) spawn_ms: Vec<(u64, Slot, u64)>,
 
     /// Pending раунд-промпт мастер-сессии (#1626): number-журнал
     pub(super) round_reentry: Vec<u64>,
+
+    /// компакция дева на границе: (number, attempts, admitted)
+    pub(super) dev_boundary: Vec<(u64, u32, bool)>,
 
     /// реестр серверных постов (own-тест self-эха #1204)
     pub(super) own: BTreeMap<String, u64>,
@@ -811,6 +877,15 @@ pub(super) struct MemStateInner {
 
     /// метки компакта мастер-привязок: (role, project, ms)
     pub(super) master_compact: Vec<(String, String, u64)>,
+
+    /// Вопросы агентов (#2007): (board, number, запись).
+    pub(super) questions: Vec<(String, u64, crate::tasks::questions::QuestionRecord)>,
+    /// Счётчики капа пары: «board:number:role» → (статус, вопросов).
+    pub(super) question_caps: BTreeMap<String, (String, u32)>,
+    /// Нумерация вопросов строки: «board:number» → номер.
+    pub(super) question_seq: BTreeMap<String, u64>,
+    /// Адресованные комменты: «board:number:id».
+    pub(super) addressed: BTreeMap<String, u64>,
 }
 pub(crate) struct MemState(pub(super) Mutex<MemStateInner>);
 
@@ -819,13 +894,51 @@ impl MemState {
     pub(crate) fn empty() -> Self {
         Self(Mutex::default())
     }
+    /// Последняя парная запись курсора — для сцен, проверяющих сдвиг seen.
+    /// Боевой стор хранит тот же факт в `StateFile.seen`.
+    pub(super) fn last_seen_id(&self) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .seen
+            .last()
+            .map(|(_, _, _, id)| id.clone())
+    }
 }
 impl TickStateStore for MemState {
-    fn last_comment_id(&self, _b: &str, _n: u64) -> Option<String> {
-        self.0.lock().unwrap().comments.last().cloned()
+    fn last_comment_id_for(&self, _b: &str, n: u64, slot: Slot, session: &str) -> Option<String> {
+        // Как и в JsonStateStore: только парная запись. Row-wide курсор
+        // не подменяет держателя — сцены обязаны задавать слот и сессию.
+        let g = self.0.lock().unwrap();
+        if g.seen.iter().any(|(num, s, _, _)| *num == n && *s == slot) {
+            return g
+                .seen
+                .iter()
+                .rev()
+                .find(|(num, s, se, _)| *num == n && *s == slot && se == session)
+                .map(|(_, _, _, id)| id.clone());
+        }
+        None
     }
-    fn set_last_comment_id(&self, _b: &str, _n: u64, id: &str) {
-        self.0.lock().unwrap().comments.push(id.into());
+    fn set_last_comment_id_for(&self, _b: &str, n: u64, slot: Slot, session: &str, id: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .seen
+            .push((n, slot, session.into(), id.into()));
+    }
+    fn mark_status_entry(&self, _b: &str, n: u64, at_ms: u64) {
+        self.0.lock().unwrap().status_entries.push((n, at_ms));
+    }
+    fn status_entry_ms(&self, _b: &str, n: u64) -> Option<u64> {
+        self.0
+            .lock()
+            .unwrap()
+            .status_entries
+            .iter()
+            .rev()
+            .find(|(num, _)| *num == n)
+            .map(|(_, ms)| *ms)
     }
     fn last_seen_status(&self, _b: &str, n: u64) -> Option<Status> {
         self.0
@@ -913,6 +1026,22 @@ impl TickStateStore for MemState {
     fn clear_round_reentry_pending(&self, _b: &str, n: u64) {
         self.0.lock().unwrap().round_reentry.retain(|num| *num != n);
     }
+    fn dev_boundary(&self, _b: &str, n: u64) -> Option<(u32, bool)> {
+        self.0
+            .lock()
+            .unwrap()
+            .dev_boundary
+            .iter()
+            .find(|(number, _, _)| *number == n)
+            .map(|(_, attempts, admitted)| (*attempts, *admitted))
+    }
+    fn set_dev_boundary(&self, _b: &str, n: u64, value: Option<(u32, bool)>) {
+        let mut g = self.0.lock().unwrap();
+        g.dev_boundary.retain(|(number, _, _)| *number != n);
+        if let Some((attempts, admitted)) = value {
+            g.dev_boundary.push((n, attempts, admitted));
+        }
+    }
     fn last_analys_ms(&self, b: &str, n: u64) -> Option<u64> {
         self.0
             .lock()
@@ -999,6 +1128,16 @@ impl TickStateStore for MemState {
     }
     fn clear_lost_session(&self, _b: &str, n: u64) {
         self.0.lock().unwrap().lost.retain(|(num, _)| *num != n);
+    }
+    fn class_conflict_explained(&self, _b: &str, n: u64) -> bool {
+        self.0.lock().unwrap().class_explained.contains(&n)
+    }
+    fn set_class_conflict_explained(&self, _b: &str, n: u64, explained: bool) {
+        let mut g = self.0.lock().unwrap();
+        g.class_explained.retain(|num| *num != n);
+        if explained {
+            g.class_explained.push(n);
+        }
     }
     fn analys_review_loop(&self, _b: &str, n: u64) -> Option<(Status, u32)> {
         self.0
@@ -1114,6 +1253,152 @@ impl TickStateStore for MemState {
     fn mark_own_comment(&self, id: &str, posted_ms: u64) {
         self.0.lock().unwrap().own.insert(id.to_string(), posted_ms);
     }
+    fn questions(&self, board: &str, number: u64) -> Vec<crate::tasks::questions::QuestionRecord> {
+        self.0
+            .lock()
+            .unwrap()
+            .questions
+            .iter()
+            .filter(|(b, n, _)| b == board && *n == number)
+            .map(|(_, _, r)| r.clone())
+            .collect()
+    }
+    fn open_questions(&self) -> Vec<(String, u64, crate::tasks::questions::QuestionRecord)> {
+        self.0
+            .lock()
+            .unwrap()
+            .questions
+            .iter()
+            .filter(|(_, _, r)| r.is_open() || (!r.answer_notified && !r.answer_undelivered))
+            .cloned()
+            .collect()
+    }
+    fn append_question(
+        &self,
+        board: &str,
+        number: u64,
+        record: crate::tasks::questions::QuestionRecord,
+    ) {
+        self.0
+            .lock()
+            .unwrap()
+            .questions
+            .push((board.to_string(), number, record));
+    }
+    fn update_question(
+        &self,
+        board: &str,
+        number: u64,
+        record: crate::tasks::questions::QuestionRecord,
+    ) {
+        let mut g = self.0.lock().unwrap();
+        if let Some(slot) = g
+            .questions
+            .iter_mut()
+            .find(|(b, n, r)| b == board && *n == number && r.qid == record.qid)
+        {
+            slot.2 = record;
+        }
+    }
+    fn mutate_question(
+        &self,
+        board: &str,
+        number: u64,
+        qid: &str,
+        f: crate::ports::QuestionMutator,
+    ) -> Result<Option<crate::tasks::questions::QuestionRecord>, uwuwu_domain::TransitionError>
+    {
+        let mut g = self.0.lock().unwrap();
+        let Some(slot) = g
+            .questions
+            .iter_mut()
+            .find(|(b, n, r)| b == board && *n == number && r.qid == qid)
+        else {
+            return Ok(None);
+        };
+        f(&mut slot.2)?;
+        Ok(Some(slot.2.clone()))
+    }
+
+    fn take_question_cap(
+        &self,
+        board: &str,
+        number: u64,
+        role: &str,
+        round: &str,
+        cap: u32,
+    ) -> Option<u32> {
+        let key = format!("{board}:{number}:{role}");
+        let mut g = self.0.lock().unwrap();
+        let used = g
+            .question_caps
+            .get(&key)
+            .filter(|(stored, _)| stored == round)
+            .map(|(_, count)| *count)
+            .unwrap_or(0);
+        if used >= cap {
+            return None;
+        }
+        g.question_caps.insert(key, (round.to_string(), used + 1));
+        Some(cap - used - 1)
+    }
+
+    fn release_question_cap(&self, board: &str, number: u64, role: &str, round: &str) {
+        let key = format!("{board}:{number}:{role}");
+        let mut g = self.0.lock().unwrap();
+        if let Some((stored, count)) = g.question_caps.get_mut(&key) {
+            if stored == round {
+                *count = count.saturating_sub(1);
+            }
+        }
+    }
+
+    fn question_cap(&self, board: &str, number: u64, role: &str) -> Option<(String, u32)> {
+        self.0
+            .lock()
+            .unwrap()
+            .question_caps
+            .get(&format!("{board}:{number}:{role}"))
+            .cloned()
+    }
+    fn set_question_cap(&self, board: &str, number: u64, role: &str, status: &str, count: u32) {
+        self.0.lock().unwrap().question_caps.insert(
+            format!("{board}:{number}:{role}"),
+            (status.to_string(), count),
+        );
+    }
+    fn next_qid(&self, board: &str, number: u64) -> u64 {
+        let mut g = self.0.lock().unwrap();
+        let slot = g
+            .question_seq
+            .entry(format!("{board}:{number}"))
+            .or_insert(0);
+        *slot += 1;
+        *slot
+    }
+    fn addressed_comment(&self, board: &str, number: u64, id: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .addressed
+            .contains_key(&format!("{board}:{number}:{id}"))
+    }
+    fn mark_addressed_comment(&self, board: &str, number: u64, id: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .addressed
+            .insert(format!("{board}:{number}:{id}"), 1);
+    }
+    fn asker_awaits(&self, session: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .questions
+            .iter()
+            .any(|(_, _, r)| r.asker_session == session && r.awaits_asker())
+    }
+
     fn master_binding(&self, role: &str, project: &str) -> Option<(String, String, String)> {
         self.0
             .lock()

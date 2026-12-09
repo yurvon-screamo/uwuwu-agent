@@ -2,22 +2,25 @@
 //! через порты. Оркестрация знает слова (логи/промпты) — домен нет.
 
 use super::actions::{LostAct, WakeAct};
+use super::class_guard;
 use super::stall_gates::StallAct;
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
-use crate::ports::{Clock, Liveness, PrGateway, QuotaProbe, TaskBoardRepo, TickStateStore};
+use crate::ports::{Clock, PrGateway, QuotaProbe, TaskBoardRepo, TickStateStore};
 use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{
-    decide, gate, spawn_guard, Action, Awaits, Gate, LoopOutcome, Priority, ReviewRoundStep,
-    SessionSighting, Slot, SpawnGuard, SpawnLoop, SpawnPolicy, Status, Task,
+    decide, gate_with_high_bypass, spawn_guard, Action, Awaits, Gate, LoopOutcome, Priority,
+    ReviewRoundStep, SessionSighting, Slot, SpawnGuard, SpawnLoop, SpawnPolicy, Status, Task,
+    REVIEW_ROUND_CAP,
 };
 
 /// Режим конвейера: observe — только решения в лог; live — исполнение.
 /// Кулдаун спавна слота строки: 15 минут (анти-шторм любого происхождения).
+pub const SPAWN_COOLDOWN_MS: u64 = 15 * 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -39,11 +42,16 @@ pub struct BoardPlan {
 }
 
 impl BoardPlan {
-    /// Env-директория строки: `<env_root>/<row>` — единственная формула
-    /// для спавна и env-гарда (ревью Low #1163: расхождение копий =
-    /// тихая слепота гарда).
-    pub fn env_repo_dir(&self, number: u64) -> String {
+    /// Env root of a row. The spawn guard accepts sessions in this root
+    /// and in its repo/ worktree during the rollout.
+    pub fn env_dir(&self, number: u64) -> String {
         format!("{}/{}", self.env_root, number)
+    }
+
+    /// Worktree of a row: the starting directory of a stage session, so
+    /// the project's AGENTS.md and pinned toolchain load at session start.
+    pub fn env_repo_dir(&self, number: u64) -> String {
+        format!("{}/repo", self.env_dir(number))
     }
 }
 
@@ -82,11 +90,17 @@ pub struct TickOutcome {
     pub automerge_bounced: usize,
     /// Строк, переведённых в Needs attention спавн-петлёй.
     pub attention_flagged: usize,
+    /// Строк, запаркованных гардом классовой пары `Direct`+`FactTrack`
+    /// (#1933): пара объяснена владельцу комментом, укороченный контур
+    /// не стартует. Read-лаг подтверждения тоже считается.
+    pub classes_conflict: usize,
     /// Автопингов сталл-детекта (ход завершён, статус не переведён).
     pub stall_pings: usize,
     /// Мягких пингов (idle-сессия, прямой промпт — санкция владельца 16.11).
     pub soft_pings: usize,
-    /// Мягких пингов, отложенных CUP-капом (#1313): пинг — запуск хода,
+    /// Мягких пингов, отложенных гейтом запуска: CUP-кап (#1313) или
+    /// пик-окно целевого провайдера (#2206). Причина различима в логе
+    /// событиями `stall.soft_ping_held_cup` / `stall.soft_ping_held_peak`;
     /// слот не выдан, mark не пишется — ретрай следующим тиком.
     pub soft_pings_deferred: usize,
     /// Строк, переведённых в Needs attention сталл-детектом.
@@ -113,6 +127,9 @@ pub struct TickOutcome {
     pub held_blind: usize,
     /// Гашений low/empty-активов при отдаче слота кандидату (#1259).
     pub preempts: usize,
+    /// Прерванных идущих ходов целевого провайдера в пик-окне (#2206):
+    /// abort без delete и без снятия ячейки — ход stopped, сессия жива.
+    pub peak_aborts: usize,
     /// Строк, пропущенных тиком при отказе enrichment (#1163): решение
     /// по невидимым ячейкам — источник дублей, ждём следующий тик.
     pub enrich_skipped: usize,
@@ -137,6 +154,29 @@ pub struct TickOutcome {
     /// Полный отказ (не прочитана ни одна) — Err наверх (tick.failed),
     /// сюда не попадает.
     pub boards_failed: Vec<String>,
+    /// Вопросы агентов (#2007): доставленные в сессию роли.
+    pub questions_delivered: usize,
+    /// Вопросы, отложенные гейтами (CUP/пик/занятая цель/неизвестная
+    /// liveness) — повтор следующим тиком без потерь.
+    pub questions_deferred: usize,
+    /// Вопросы, отложенные правилом порядка: цель ждёт стадийную доставку.
+    pub questions_order_deferred: usize,
+    /// Вопросы с исходом «ответа нет» (TTL, мёртвая цель).
+    pub questions_unanswered: usize,
+    /// Ответы/исходы, доставленные спрашивающему.
+    pub answers_delivered: usize,
+    /// Ответы, отложенные CUP/занятой сессией спрашивающего.
+    pub answers_deferred: usize,
+    /// Ответы, отложенные порядком: строка спрашивающего ждёт стадийную
+    /// доставку входа.
+    pub answers_order_deferred: usize,
+    /// Дрейф статуса при открытом вопросе (сигнал, не вердикт).
+    pub questions_status_moved: usize,
+    /// Входы доставленного вопроса (сложность/приоритет) изменились за
+    /// время ожидания — модель и пик считались по живым.
+    pub questions_inputs_stale: usize,
+    /// Подавленных сталл-пингов: у держателя открыт вопрос (#2007).
+    pub stall_question_pending: usize,
 }
 
 /// Гейт CUP на доставке мягкого пинга (#1313): пинг — запуск хода,
@@ -156,8 +196,15 @@ impl CupGate {
     }
 }
 
-// Полоса отказов пробы и порог потерянных доставок читаются из `[pipeline]`
-// через runtime_values (uwuwu#1798); прежние константы сняты.
+/// Полоса отказов пробы за тик, при которой тик сигнализирует деградацию
+/// пробы одним громким событием (прецедент ограниченной деградации
+/// ADR-086); обработка остальных строк не останавливается — изоляция
+/// построчная (#1281).
+pub const PROBE_DEGRADE_MIN_ROWS: usize = 5;
+
+/// Порог потерянных доставок до парковки (#1288): тик ≈ 3–5 мин, три
+/// неудачи подряд ≈ 9–15 мин; один сбой не паркуем (урок #1281).
+pub const SESSION_LOST_ESCALATE_AFTER: u32 = 3;
 
 /// Оркестратор тика: порты внедряются извне (композиция в uwuwu-server).
 pub struct TickUseCase {
@@ -228,6 +275,17 @@ impl PreemptPool {
     /// минимальный ранг, при равенстве — свежее заспавненная (контекст
     /// младше — дешевле потерять). Достаёт из пула (повторное гашение
     /// одной жертвы в тике невозможно).
+    /// Снять уже погашенную пиком сессию из пула преемпшена (#2206):
+    /// одна и та же busy-жертва не гасится дважды за тик — иначе второе
+    /// гашение (`delete` + `clear_session`) ломает инвариант пика
+    /// «сессия и ячейка живы» и дважды вычитает слот из капа.
+    fn drop_session(&self, session: &str) {
+        self.candidates
+            .lock()
+            .unwrap()
+            .retain(|c| c.session != session);
+    }
+
     fn take(&self, waiter: &Task) -> Option<PreemptCandidate> {
         let mut cands = self.candidates.lock().unwrap();
         let idx = cands
@@ -243,6 +301,17 @@ impl PreemptPool {
             .map(|(i, _)| i)?;
         Some(cands.remove(idx))
     }
+}
+
+/// Жертва пик-гашения (#2206): идущий ход строки на целевом провайдере.
+/// Отбор — по busy из union-скана; сессия и ячейка остаются живыми,
+/// поэтому слот и состояние спавна тут не трогаются.
+#[derive(Debug, Clone)]
+struct PeakAbortCandidate {
+    project: String,
+    number: u64,
+    slot: Slot,
+    session: String,
 }
 
 /// Глобальная очередь кандидатов тика (#1586): строки всех досок
@@ -291,10 +360,10 @@ pub(crate) struct RowContext<'a> {
 /// Ход строки тика: свёртка восьми параметров process_row (qlty
 /// function-parameters). Неизменный срез и мутируемые счётчики разделены:
 /// хелперы работают с тенью строки без лишнего клона задачи.
-struct RowView<'a> {
-    plan: &'a TickPlan,
-    board: &'a BoardPlan,
-    task_ref: &'a Task,
+pub(crate) struct RowView<'a> {
+    pub(crate) plan: &'a TickPlan,
+    pub(crate) board: &'a BoardPlan,
+    pub(crate) task_ref: &'a Task,
     now: uwuwu_domain::UtcMinute,
     now_ms: u64,
     ctx: &'a RowContext<'a>,
@@ -338,18 +407,47 @@ impl TickUseCase {
         let Some(list) = ctx.sightings else {
             return Some(SpawnHold::BlindScan);
         };
-        if spawn_guard(
-            list,
-            &board.env_repo_dir(task.number()),
-            slot,
-            now_ms,
-            crate::runtime_values::slot_session_live_ms(),
-        ) == SpawnGuard::Hold
-        {
+        if spawn_guard(list, &board.env_dir(task.number()), slot, now_ms) == SpawnGuard::Hold {
             Some(SpawnHold::Live)
         } else {
             None
         }
+    }
+
+    /// Карта держателей стадий (#2007): сессия → слот + «вход ещё не
+    /// доставлен». Правило порядка обеих ног вопросов: сначала стадийная
+    /// доставка (граница дева/раунд-промпт/переход), потом вопрос/ответ.
+    /// Маркеры читаются с привязкой к слоту-владельцу, как `stall_pass`:
+    /// общий раунд-маркер ставится на входе в стадию и чужим переходом не
+    /// гасится — «как есть» он молча съел бы вопрос на чужой строке.
+    pub(crate) fn stage_holders(
+        &self,
+        rows: &[(usize, usize, &BoardPlan, Task)],
+    ) -> HashMap<String, super::questions::StageHolder> {
+        let mut holders: HashMap<String, super::questions::StageHolder> = HashMap::new();
+        for (_, _, bp, task) in rows {
+            let Some(slot) = task.stage_slot() else {
+                continue;
+            };
+            let Some(session) = task.session_of(slot) else {
+                continue;
+            };
+            let transition_pending = self
+                .state
+                .last_seen_status(&bp.board, task.number())
+                .is_some_and(|seen| seen != task.status());
+            let entry_pending = if slot == Slot::Dev {
+                self.state.dev_boundary(&bp.board, task.number()).is_some()
+            } else {
+                (slot == Slot::Test || slot.is_review())
+                    && self.state.round_reentry_pending(&bp.board, task.number())
+            };
+            holders
+                .entry(session.to_string())
+                .or_default()
+                .add(slot, transition_pending || entry_pending);
+        }
+        holders
     }
 
     pub async fn run(&self, plan: &TickPlan) -> UsecaseResult<TickOutcome> {
@@ -417,6 +515,16 @@ impl TickUseCase {
                 }
             }
             let _ = bp;
+        }
+        // Гигиена контура вопросов (#2007): записи закрытых вопросов старше
+        // TTL, счётчики/индекс адресованных — по уходу строки с досок.
+        // Строки читаются до collect_candidates: тот дренирует снапшот.
+        // Неполное зрение — prune не ходит: отказ чтения одной доски (#1503)
+        // выкинул бы её строки из live, и гигиена снесла бы открытые вопросы,
+        // кап и индекс адресованных целой доски. Канон репо: analyst.rs и
+        // dreamer.rs («полное зрение — условие prune»).
+        if let Some(live) = question_live_rows(&boards, &out.boards_failed) {
+            self.state.prune_questions(&live);
         }
         // CUP единый (#1231) с деградацией по исполнителю (#1450):
         // отказ одного исполнителя больше не обнуляет зрение конвейера.
@@ -530,7 +638,62 @@ impl TickUseCase {
             .and_then(|s| s.trim().parse::<u64>().ok());
         let now = self.clock.utc_minute();
         let now_ms = self.clock.now_ms();
+        // #2206: пик гасит идущие ходы строк на целевом провайдере.
+        // Жертва — busy-сессия из union-скана; high и direct не тронуты,
+        // нестроковые сессии (кроны, боты, дример) в отбор не попадают.
+        // Гашение до обхода строк: освободившийся слот виден вопросам
+        // и спавнам этого же тика.
+        let peak_victims = if plan.mode == Mode::Live && plan.policy.peak.holds(now) {
+            let mut victims = Vec::new();
+            for (bp, tasks) in boards.iter() {
+                for t in tasks.iter() {
+                    // Low #2206: дебаг-гейт одной строки изолирует и пик.
+                    if only.is_some_and(|n| t.number() != n) {
+                        continue;
+                    }
+                    if !t.status().is_active() || t.direct() {
+                        continue;
+                    }
+                    let Some(slot) = t.stage_slot() else {
+                        continue;
+                    };
+                    // #2206: high обходит пик везде, кроме ревьюер-стадий —
+                    // их идущий ход тоже гасится до конца окна.
+                    if t.priority() == Priority::High && !slot.is_review() {
+                        continue;
+                    }
+                    let Some(session) = t.session_of(slot) else {
+                        continue;
+                    };
+                    if !scan.iter().any(|s| s.id == *session && s.busy) {
+                        continue;
+                    }
+                    let model = self.models.for_stage(slot, t.complexity());
+                    if !crate::spawn_models::peak_applies(&model) {
+                        continue;
+                    }
+                    victims.push(PeakAbortCandidate {
+                        project: bp.project.clone(),
+                        number: t.number(),
+                        slot,
+                        session: session.to_string(),
+                    });
+                }
+            }
+            victims
+        } else {
+            Vec::new()
+        };
+        self.peak_abort_pass(&peak_victims, &preempt_pool, &mut active_now, &mut out)
+            .await;
         let rows = collect_candidates(&mut boards, only);
+        // Вопросы агентов (#2007): проход до обхода строк — слот из общего
+        // active_now, правило порядка по карте держателей стадий. Исключение
+        // из «проход ячейки не читает»: снапшот служит только порядку,
+        // резолв адресата вопроса остался в task_ask.
+        let holders = self.stage_holders(&rows);
+        self.question_pass(plan, &holders, &mut active_now, &mut out)
+            .await;
         for (_, _, board, task) in &rows {
             // Пер-проектное зрение (#1263): контекст доски — список её
             // исполнителя; чужие исполнители зрение проекта не гасят.
@@ -561,7 +724,7 @@ impl TickUseCase {
         // Полоса отказов пробы за тик — одно громкое событие деградации
         // (массовый Err = класс гейт-окна #1160); обработка строк при этом
         // не останавливалась — изоляция построчная (#1281).
-        if out.probe_failed >= crate::runtime_values::probe_degrade_min_rows() {
+        if out.probe_failed >= PROBE_DEGRADE_MIN_ROWS {
             tracing::error!(
                 event = "stall.probe_degraded",
                 probe_failed = out.probe_failed,
@@ -575,6 +738,7 @@ impl TickUseCase {
             held_cup = out.held_cup,
             sessions_busy = out.sessions_busy,
             preempts = out.preempts,
+            peak_aborts = out.peak_aborts,
             deferred_peak = out.deferred_peak,
             wakeups = out.wakeups,
             wakeups_deferred = out.wakeups_deferred,
@@ -590,11 +754,22 @@ impl TickUseCase {
             limit_paused = out.limit_paused,
             live_job_suppressed = out.live_job_suppressed,
             review_flagged = out.review_flagged,
+            classes_conflict = out.classes_conflict,
             session_lost_flagged = out.session_lost_flagged,
             observed = out.observed,
             spawns_allowed = out.spawns_allowed,
             enrich_skipped = out.enrich_skipped,
             probe_failed = out.probe_failed,
+            questions_delivered = out.questions_delivered,
+            questions_deferred = out.questions_deferred,
+            questions_order_deferred = out.questions_order_deferred,
+            questions_unanswered = out.questions_unanswered,
+            answers_delivered = out.answers_delivered,
+            answers_deferred = out.answers_deferred,
+            answers_order_deferred = out.answers_order_deferred,
+            questions_status_moved = out.questions_status_moved,
+            questions_inputs_stale = out.questions_inputs_stale,
+            stall_question_pending = out.stall_question_pending,
             mode = ?plan.mode,
             failed = out.actions_failed,
             "Tick completed"
@@ -648,6 +823,21 @@ impl TickUseCase {
         if view.plan.mode != Mode::Live {
             return RowPreparation::Snapshot;
         }
+        // Гард классовой пары (#1933) — до выхода «статус не менялся»:
+        // пара, выставленная при неизменном статусе, иначе не замечается.
+        // Сначала объяснение владельцу, потом парковка; исходы — ниже.
+        // Парковка (подтверждённая, неподтверждённая или отказавшая)
+        // снимает строку с тика — укороченный контур не стартует; отказ
+        // объяснения строку не снимает (фриза нет), повтор следующим тиком.
+        let class_sink = class_guard::BoardSink {
+            board: self.board.as_ref(),
+            name: &view.board.board,
+        };
+        if class_guard::guard_row(&class_sink, self.state.as_ref(), view.task_ref, effects.out)
+            .await
+        {
+            return RowPreparation::Skip;
+        }
         self.state.reset_stale_spawn_loops(
             &view.board.board,
             view.task_ref.number(),
@@ -667,14 +857,28 @@ impl TickUseCase {
         if prev.as_ref() == Some(&view.task_ref.status()) {
             return RowPreparation::Snapshot;
         }
+        // Граница дева: детект считается один раз до стирания вердикта в
+        // review_round_pass; хелпер перехода получает готовый признак.
+        let boundary = self.sync_dev_boundary(view, prev).await;
+        // Вход в статус — начало раунда держателя (#2016). Первое
+        // наблюдение строки (prev=None) не считается сменой: раунд мог
+        // идти до старта тика, и пинг по нему остаётся законным.
+        let entered = prev.is_some_and(|p| p != view.task_ref.status());
         let cleared = self
-            .round_transition(view.board, view.task_ref, effects.out)
+            .round_transition(view.board, view.task_ref, effects.out, boundary)
             .await;
         self.state.set_last_seen_status(
             &view.board.board,
             view.task_ref.number(),
             view.task_ref.status(),
         );
+        if entered {
+            self.state.mark_status_entry(
+                &view.board.board,
+                view.task_ref.number(),
+                self.clock.now_ms(),
+            );
+        }
         // Цикл-гвард ревью-контура (#1311): счёт подряд
         // request_changes по статус-переходам; кап достигнут —
         // эскалация вместо раунда N+1, строка снята с тика.
@@ -713,19 +917,30 @@ impl TickUseCase {
         // работают в окне. CUP и исключение High остаются в доменном gate.
         let complexity = task.complexity();
         let slot_model = self.models.for_stage(slot, complexity);
-        let policy = crate::spawn_models::peak_policy_for_model(
-            view.plan.policy,
-            &slot_model,
-            self.models.peak_provider(),
+        let policy = crate::spawn_models::peak_policy_for_model(view.plan.policy, &slot_model);
+        let high_bypass = crate::spawn_models::peak_high_bypass(slot);
+        let mut gated = gate_with_high_bypass(
+            task,
+            action,
+            policy,
+            *effects.active_now,
+            view.now,
+            high_bypass,
         );
-        let mut gated = gate(task, action, policy, *effects.active_now, view.now);
         if matches!(gated, Gate::HeldCup { .. })
             && view.plan.mode == Mode::Live
             && self
                 .try_preempt(view.board, task, view.ctx, effects.active_now, effects.out)
                 .await
         {
-            gated = gate(task, action, policy, *effects.active_now, view.now);
+            gated = gate_with_high_bypass(
+                task,
+                action,
+                policy,
+                *effects.active_now,
+                view.now,
+                high_bypass,
+            );
         }
         match gated {
             Gate::Allowed => {
@@ -782,7 +997,7 @@ impl TickUseCase {
             last.map(|ts| self.clock.now_ms().saturating_sub(ts))
                 .unwrap_or(u64::MAX)
         };
-        if cooldown_left < crate::runtime_values::spawn_cooldown_ms() {
+        if cooldown_left < SPAWN_COOLDOWN_MS {
             effects.out.observed += 1;
             return None;
         }
@@ -990,6 +1205,55 @@ impl TickUseCase {
         }
     }
 
+    /// Пик-гашение идущего хода (#2206): abort, без delete и без снятия
+    /// ячейки. Сессия остаётся живой — после окна тот же контекст
+    /// продолжает стадию обычным wakeup'ом. Busy-жертва держала слот CUP,
+    /// поэтому вычёт одного ровно соответствует прерванному ходу.
+    /// Отказ abort — громкий event, повтор на следующем тике: прерванная
+    /// сессия остаётся в скане busy до успеха.
+    async fn peak_abort_pass(
+        &self,
+        victims: &[PeakAbortCandidate],
+        preempts: &PreemptPool,
+        active_now: &mut usize,
+        out: &mut TickOutcome,
+    ) {
+        for victim in victims {
+            match self
+                .sessions
+                .project(&victim.project)
+                .abort_session(&victim.session)
+                .await
+            {
+                Ok(()) => {
+                    // Снять с погашенной сессии право CUP-преемпшена:
+                    // повторный abort+delete в этом же тике недопустим.
+                    preempts.drop_session(&victim.session);
+                    *active_now = active_now.saturating_sub(1);
+                    out.peak_aborts += 1;
+                    tracing::info!(
+                        event = "peak.abort_busy",
+                        number = victim.number,
+                        slot = naming::slot_key(victim.slot),
+                        session = %victim.session,
+                        "Пик: идущий ход GLM прерван — сессия и ячейка живы, новые ходы до конца окна гейтятся"
+                    );
+                }
+                Err(e) => {
+                    out.actions_failed += 1;
+                    tracing::warn!(
+                        event = "peak.abort_failed",
+                        number = victim.number,
+                        slot = naming::slot_key(victim.slot),
+                        session = %victim.session,
+                        error = %e,
+                        "Пик: abort не прошёл — ход повторится на следующем тике"
+                    );
+                }
+            }
+        }
+    }
+
     /// Отдача слота при понижении приоритета (#1259): кандидат держится
     /// капом, в пуле есть busy-жертва строго ниже рангом → гасим её
     /// (abort+delete) и освобождаем слот на этом же тике. Возвращает
@@ -1170,6 +1434,9 @@ impl TickUseCase {
                 Ok(StallAct::LimitPaused) => {}
                 // компакция-тишина учтена гейтом (out.compaction_running)
                 Ok(StallAct::CompactionRunning) => {}
+                // ожидание ответа на вопрос роли учтено гейтом
+                // (out.stall_question_pending) — пинг/эскалация не ходят
+                Ok(StallAct::QuestionPending) => {}
                 // обе Err-ветки — путь доставки: классифицированная потеря
                 // маршрутизируется, прочие отказы логируются как раньше (#1288)
                 Err(e) => {
@@ -1235,7 +1502,7 @@ impl TickUseCase {
     /// домен, счётчик — персистентный state тика. Считаются переходы
     /// «ревьювер вернул строку в работу» (ReviewResult→InProgress /
     /// ReviewPlan→Design — констатация request_changes без парсинга
-    /// вердиктов, ADR-106); кап — [pipeline] review_round_cap. Кап достигнут —
+    /// вердиктов, ADR-106); кап — REVIEW_ROUND_CAP. Кап достигнут —
     /// эскалация: Needs attention + структурный дайджест вместо раунда
     /// N+1, конвейер бросает строку. Возвращает true — строка снята
     /// с тика (вызывающему: continue).
@@ -1263,13 +1530,7 @@ impl TickUseCase {
         } else {
             Slot::ResultReview
         };
-        match uwuwu_domain::review_round_step(
-            prev,
-            task.status(),
-            rounds,
-            verdict,
-            crate::runtime_values::review_round_cap(),
-        ) {
+        match uwuwu_domain::review_round_step(prev, task.status(), rounds, verdict) {
             ReviewRoundStep::Count { escalate } => {
                 let next = rounds + 1;
                 self.state
@@ -1296,9 +1557,13 @@ impl TickUseCase {
         board: &BoardPlan,
         task: &Task,
         out: &mut TickOutcome,
+        boundary: bool,
     ) -> Option<Task> {
         let slot = task.stage_slot()?;
-        match self.transition_clear_slot(board, task, slot).await {
+        match self
+            .transition_clear_slot(board, task, slot, boundary)
+            .await
+        {
             Ok(cleared) => cleared,
             Err(e) => {
                 out.actions_failed += 1;
@@ -1306,95 +1571,6 @@ impl TickUseCase {
                 None
             }
         }
-    }
-
-    /// Вход строки в стадию = раунд слота. Канон мастер-сессий (#1626,
-    /// владелец 25.11.2026 дословно: «1 задача = 1 сессия на каждый этап
-    /// ревью и между циклами мы их не меняем»): живая сессия ревьювера
-    /// (PlanReview/ResultReview/TestReview) сохраняется между циклами
-    /// задачи в пределах своей стадии — риск замыленности обыгран
-    /// детерминированным компактом перед каждым новым циклом (п.2
-    /// постановки: «автокомпактом этой сессии перед тем как делать к ней
-    /// новый цикл»). Дев-семья (Design/Dev) — как раньше: живая едина
-    /// между этапами и откатами (требование владельца). Тест-слот —
-    /// мастер-сессия тестера (#1607, владелец 24.11: «Сессия тестера
-    /// должна быть едина на задачу»): живая ячейка переживает вход
-    /// в Testing, повторный вход доставляет re-entry wake с
-    /// дельта-промптом wakeup-путём. Снимается только мёртвая ячейка
-    /// (любого слота — она блокирует разворот кика навсегда, #397);
-    /// спавн/респавн несёт свежий промпт. Изоляция этапов и задач сохранена: план/код/
-    /// тест-ревью — три разные сессии (п.1 постановки дословно), чужая
-    /// задача — чужая строка. Unknown (serve недоступен) мёртвой не
-    /// считается — консервативно, dead-детект wakeup-пути подхватит
-    /// строку на следующем тике.
-    /// Возвращает очищенный клон строки (тик работает с ним как с тенью).
-    async fn transition_clear_slot(
-        &self,
-        board: &BoardPlan,
-        task: &Task,
-        slot: Slot,
-    ) -> UsecaseResult<Option<Task>> {
-        let Some(session) = task.session_of(slot) else {
-            // первое вхождение в стадию: ячейки нет — спавн понесёт промпт
-            return Ok(None);
-        };
-        // Канон мастер-сессий (#1626 + #1607): живая ячейка переживает
-        // вход в стадию — снимается только мёртвая (она блокирует
-        // разворот кика навсегда, #397). Ревьюверы — компакт + раунд-промпт
-        // в неё же; тестер (#1607) — re-entry wake с дельта-промптом.
-        let keep = self
-            .sessions
-            .project(&board.project)
-            .liveness(session)
-            .await
-            != Liveness::Dead;
-        if keep {
-            if slot.is_review() {
-                // Мастер-сессия ревьювера живёт: новый цикл = компакт +
-                // раунд-промпт в неё же (срез 2 #1626). Доставка —
-                // wakeup-путём (пик/CUP-гейты, ретрай, lost-маршрутизация):
-                // pending-маркер в state.
-                self.state
-                    .set_round_reentry_pending(&board.board, task.number());
-                tracing::info!(
-                    event = "stage.reentry_keep",
-                    number = task.number(),
-                    slot = naming::slot_key(slot),
-                    session = %session,
-                    "Re-entry в ревью-стадию: сессия сохранена — компакт и раунд-промпт доставляются в неё же"
-                );
-            } else if slot == Slot::Test {
-                // Мастер-сессия тестера живёт: повторный вход в Testing —
-                // re-entry wake с дельта-промптом в неё же (#1607).
-                // Доставка — wakeup-путём, тот же pending-маркер (#1626):
-                // пустой хвост → re-entry wake, чужой хвост → wakeup.
-                self.state
-                    .set_round_reentry_pending(&board.board, task.number());
-                tracing::info!(
-                    event = "stage.reentry_keep",
-                    number = task.number(),
-                    slot = naming::slot_key(slot),
-                    session = %session,
-                    "Re-entry в Testing: сессия тестера сохранена — дельта-промпт доставляется в неё же"
-                );
-            }
-            return Ok(None);
-        }
-        self.board
-            .clear_session(&board.board, task.number(), slot)
-            .await?;
-        let mut cleared = task.clone();
-        cleared.clear_slot_session(slot);
-        // новый раунд: кулдаун прошлого не переносится
-        self.state.clear_spawn_ms(&board.board, task.number(), slot);
-        tracing::info!(
-            event = "stage.dead_cell_cleared",
-            number = task.number(),
-            slot = naming::slot_key(slot),
-            session = %session,
-            "Переход стадии: ячейка снята (мёртвая сессия) — спавн с новым промптом"
-        );
-        Ok(Some(cleared))
     }
 
     /// Паркинг кап-точки: кап достигнут (7-й подряд request_changes без
@@ -1414,7 +1590,7 @@ impl TickUseCase {
             event = "review.rounds_escalated",
             number = task.number(),
             rounds = next,
-            cap = crate::runtime_values::review_round_cap(),
+            cap = REVIEW_ROUND_CAP,
             "Кап ревью-раундов: подряд request_changes без approve"
         );
         // дайджест: id последней ревью-сессии из слота строки
@@ -1426,10 +1602,9 @@ impl TickUseCase {
             .unwrap_or_else(|| "—".into());
         let digest = format!(
             "⚠︎ Review-round cap: the {next}th request_changes in a row without an approve \
-             (the {} threshold) — round {} is not assigned, the row is in \
+             (the {REVIEW_ROUND_CAP} threshold) — round {} is not assigned, the row is in \
              Needs attention, owner's triage. The findings and verdicts — in the thread \
              above; the last review session: {last}.",
-            crate::runtime_values::review_round_cap(),
             next + 1
         );
         if let Err(e) = self
@@ -1463,4 +1638,28 @@ impl TickUseCase {
         tracing::error!(event = "action.failed", number = task.number(), error = %e, "Action failed");
         e
     }
+}
+
+/// Live-набор строк («board:number») для гигиены контура вопросов (#2007).
+/// None — зрение неполное: хоть одна доска не прочитана, и её строки
+/// отсутствуют в снапшоте. prune по неполному набору снёс бы открытые
+/// вопросы, кап и индекс адресованных целой доски (путь деградации #1503;
+/// канон — `analyst.rs` и `dreamer.rs`: «полное зрение — условие prune»).
+pub(crate) fn question_live_rows(
+    boards: &[(&BoardPlan, Vec<Task>)],
+    boards_failed: &[String],
+) -> Option<HashSet<String>> {
+    if !boards_failed.is_empty() {
+        return None;
+    }
+    Some(
+        boards
+            .iter()
+            .flat_map(|(bp, tasks)| {
+                tasks
+                    .iter()
+                    .map(move |t| format!("{}:{}", bp.board, t.number()))
+            })
+            .collect(),
+    )
 }

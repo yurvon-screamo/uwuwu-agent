@@ -10,10 +10,14 @@ use crate::spawn_models::SpawnModels;
 use std::sync::Arc;
 use uwuwu_domain::{Agent, AgentSlot, PeakWindow, SpawnModel, Status, Task};
 
-// Кулдаун волны и цикл-гвард — [pipeline] analyst_wave_cooldown_ms /
-// analyst_cycle_limit (uwuwu#1798). Круг = возврат строки из Review Analys
-// в Analys (#1241): счётчик инкрементится наблюдением смены статусов,
-// захват волны кругом НЕ считается (умирающая сессия — ретрай кулдауном).
+/// Кулдаун волны по строке (анти-шторм, как у спавнов слотов).
+const WAVE_COOLDOWN_MS: u64 = 15 * 60_000;
+/// Цикл-гвард: три круга без выхода в Todo — тупик владельцу (канон
+/// «третий круг»). Круг = возврат строки из Review Analys в Analys
+/// (#1241): счётчик инкрементится наблюдением смены статусов, захват
+/// волны кругом НЕ считается (умирающая безвердиктная сессия — ретрай
+/// кулдауном, без эскалации).
+const CYCLE_LIMIT: u32 = 3;
 
 pub struct AnalystUseCase {
     pub board: Arc<dyn TaskBoardRepo>,
@@ -24,8 +28,9 @@ pub struct AnalystUseCase {
     pub state: Arc<dyn TickStateStore>,
     pub clock: Arc<dyn crate::ports::Clock>,
     pub models: Arc<SpawnModels>,
-    /// Единый кап активных ходов исполнителя (policy.cup): волна не
-    /// спавнится при полном капе (#1231).
+    /// Кап активных ходов исполнителя (policy.cup): гейт компакт-прохода.
+    /// Сама волна идёт поверх капа, не ждёт слота (слово владельца
+    /// 07.12.2026, #2112; та же семантика, что у ходов ботов в UC-05).
     pub cup: usize,
     /// Пик-окно GLM: компакт-проход откладывается целиком (политика
     /// запуска будильника, UC-05). Волны пик-гейта не несут (канон #1135).
@@ -95,29 +100,19 @@ impl AnalystUseCase {
                 tracing::warn!(event = "analys.prune_save_failed", error = %e, "Гигиена привязок не персистится");
             }
         }
-        // Компакт-проход мастер-сессий (срез 4) — до busy/CUP-гардов:
+        // Компакт-проход мастер-сессий (срез 4) — до alive-гварда:
         // idle-привязки других проектов компактируются, даже когда
         // волна ждёт (как у ревьювера #1634).
         if let Some(policy) = &self.compact {
             self.compact_pass(policy, &scan).await;
         }
+        // Alive-гвард (#1231): ≤1 живого аналитика на роль. Это не CUP —
+        // волна не ждёт свободного слота капа (слово владельца 07.12.2026,
+        // #2112): ход идёт поверх капа, как у ботов (UC-05). Сессии роли
+        // по-прежнему входят в busy-подсчёт тика — правило меняет только
+        // запуск хода, не учёт занятости.
         if crate::router::has_busy_agent(&scan, Agent::Analyst) {
             tracing::debug!(event = "analys.alive_skip", "Живой аналитик — волна ждёт");
-            return Ok(0);
-        }
-        // CUP-гвард (#1231): волна — запуск хода, ей нужен свободный слот
-        // единого капа. Отложка — не спавн: кулдауны/цикл-гарды строк не
-        // заряжаются (канон «failed spawn не заряжает»). Счётчик на тик:
-        // спавны волн текущего тика занимают слоты — иначе мультиборд при
-        // busy == cap−1 оверселлит до cap+N−1 (#1244-класс, ревью #1231).
-        let mut busy = crate::router::busy_count(&scan);
-        if busy >= self.cup {
-            tracing::info!(
-                event = "analys.held_cup",
-                active = busy,
-                cap = self.cup,
-                "Волна аналитики отложена: CUP cap"
-            );
             return Ok(0);
         }
         let now = self.clock.now_ms();
@@ -196,9 +191,7 @@ impl AnalystUseCase {
                 let fresh = self
                     .state
                     .last_analys_ms(&tb.board, t.number())
-                    .map(|ts| {
-                        now.saturating_sub(ts) >= crate::runtime_values::analyst_wave_cooldown_ms()
-                    })
+                    .map(|ts| now.saturating_sub(ts) >= WAVE_COOLDOWN_MS)
                     .unwrap_or(true);
                 if !fresh {
                     continue;
@@ -208,25 +201,13 @@ impl AnalystUseCase {
                     .analys_loop(&tb.board, t.number())
                     .map(|(_, r)| r)
                     .unwrap_or(0);
-                if rounds >= crate::runtime_values::analyst_cycle_limit() {
+                if rounds >= CYCLE_LIMIT {
                     self.escalate(tb, t, rounds).await;
                     continue;
                 }
                 wave.push(t);
             }
             if wave.is_empty() {
-                continue;
-            }
-            // CUP-гвард на доску (#1231): волны предыдущих досок этого тика
-            // заняли слоты — при полном капе доска откладывается целиком
-            if busy >= self.cup {
-                tracing::info!(
-                    event = "analys.held_cup",
-                    board = %tb.board,
-                    active = busy,
-                    cap = self.cup,
-                    "Волна доски отложена: CUP cap"
-                );
                 continue;
             }
             // порядок пачки — приоритет очереди (high → … → пусто)
@@ -297,7 +278,6 @@ impl AnalystUseCase {
                         );
                         continue;
                     }
-                    busy += 1; // ход этого тика занимает слот капа
                     for t in &wave {
                         let rounds = self
                             .state
@@ -341,7 +321,6 @@ impl AnalystUseCase {
                         );
                         continue;
                     }
-                    busy += 1; // спавн этого тика занимает слот капа
                     for t in &wave {
                         let rounds = self
                             .state
@@ -387,7 +366,6 @@ impl AnalystUseCase {
             policy,
             cup: self.cup,
             peak: Some(&self.peak),
-            peak_provider: self.models.peak_provider(),
         }
         .run()
         .await;

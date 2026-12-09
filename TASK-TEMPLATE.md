@@ -36,6 +36,9 @@ The order is fixed by type. Optional sections do not breed empty stubs.
   `## План` (at the finish — `## Решение`) → `## Юзкейсы` (opt.) → `## Сиквенсы` (opt.) →
   `## Проверка` (required) → `## Отчёт инженера` (the final section) → `## Смежное` (opt.).
   A docs-only finish (edits only in uwuwu docs) is legal: no PR, the PR cell = the wiki artifact URL.
+  For `## Смежное`, read the neighbour's order formulation with a live `uwuwu_task_get` and quote it
+  verbatim. Write «порядок зафиксирован в телах обеих строк» only after editing the second body or
+  with a link to one coordination comment on both rows.
 - **spike**: `## Итог` → `## Контекст` → `## Варианты` → `## Вывод` → `## Границы`.
   Итог — a header digest, Вывод — the details with evidence; no duplicated roles.
   The finish — the Needs attention status; follow-up tasks are opened by the board owner.
@@ -95,7 +98,11 @@ in a comment next to it; the body is not a log, «Итог» is updated only by 
 
 <скелет Design-стадии feature: контекст/источники → срезы с зависимостями → контракты
 (типы/сигнатуры/API) → критерии приёмки (гиркин-сценарии) → стратегия верификации,
-независимая от исполнителя; в финале секция перерастает в «Решение»>
+независимая от исполнителя; в финале секция перерастает в «Решение». При общих файлах со
+смежной живой строкой — таблица «файл → кто что правит»: что меняю я / что меняет сосед,
+статус соседа со штампом времени; порядок — симметричное правило «второй по мержу ребейзит»,
+ни одна строка не объявляется первой. Выход только при зависимости: твоя часть готова, а мерж
+запрещён до мерджа смежной строки — вопрос владельцу (Needs attention), не ожидание>
 
 ## Проверка
 

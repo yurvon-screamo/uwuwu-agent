@@ -101,6 +101,8 @@ async fn direct_row_with_lost_session_is_never_resurrected() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let prs = Arc::new(FakePrs {
         state: PrState::Missing,
@@ -116,7 +118,7 @@ async fn direct_row_with_lost_session_is_never_resurrected() {
         prs,
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };
@@ -488,6 +490,8 @@ async fn orphan_deleted_when_set_session_fails() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions::new());
     let u = TickUseCase {
@@ -502,7 +506,7 @@ async fn orphan_deleted_when_set_session_fails() {
         }),
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };
@@ -769,6 +773,7 @@ async fn blind_hold_charges_no_state_recovery_respawn_passes() {
 async fn low_complexity_lost_resurrection_passes_peak() {
     // #1689: resurrection потерянной сессии ревьювера low тоже идёт
     // через отфильтрованный пик-гейт (третий переписанный гейт).
+    // #2206: high-ревьюер на smart не воскреснет до конца окна.
     for (number, priority, complexity) in [
         (45, Priority::Medium, uwuwu_domain::Complexity::Low),
         (46, Priority::High, uwuwu_domain::Complexity::Regular),
@@ -797,8 +802,19 @@ async fn low_complexity_lost_resurrection_passes_peak() {
 
         let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
 
-        assert_eq!(out.lost_deferred, 0, "{number}: resurrection не отложена");
-        assert_eq!(out.spawns_done, 1, "{number}: resurrect-спавн состоялся");
+        if complexity == uwuwu_domain::Complexity::Low {
+            assert_eq!(out.lost_deferred, 0, "{number}: resurrection не отложена");
+            assert_eq!(out.spawns_done, 1, "{number}: resurrect-спавн состоялся");
+        } else {
+            assert_eq!(
+                out.spawns_done, 0,
+                "{number}: high-ревьюер не стартует; out={out:?}"
+            );
+            assert_eq!(
+                out.wakeups_deferred, 1,
+                "{number}: high-ревьюер ждёт конца окна"
+            );
+        }
     }
 }
 

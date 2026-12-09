@@ -40,7 +40,7 @@ repo = "a/b"
 driver = "memory"
 
 [executor]
-name = "kisa"
+name = "node-a"
 url = "http://127.0.0.1:1"
 
 [executor.model_aliases]
@@ -101,7 +101,6 @@ stall_ping_every_ms = 7200000
 stall_max_pings = 2
 stall_soft_silence_ms = 900000
 stall_soft_every_ms = 1800000
-stall_job_horizon_ms = 3600000
 probe_degrade_min_rows = 5
 session_lost_escalate_after = 3
 limit_signal_threshold = 1
@@ -125,9 +124,13 @@ verify_attempts = 3
 verify_pause_ms = 1000
 state_cap = 5000
 spawns_max_per_hour = 10
+questions_enabled = false
+questions_round_cap = 3
+questions_ttl_ms = 21600000
 spawn_budget_window_ms = 3600000
 memory_snapshot_period_ms = 1800000
 sidecar_timeout_ms = 120000
+semantic_sync_timeout_ms = 0
 task_env_gc_script = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh"
 [api]
 default_project = "uwuwu"
@@ -326,7 +329,7 @@ fn missing_required_section_fails_startup_with_section_name() {
         "сервер не отказал на старте без [search]; stderr:\n{err}"
     );
     assert!(
-        err.contains("search"),
-        "отказ не называет секцию search; stderr:\n{err}"
+        err.contains("[search]"),
+        "отказ не называет секцию [search]; stderr:\n{err}"
     );
 }

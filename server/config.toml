@@ -52,7 +52,7 @@ analyst-reviewer = "common"
 dreamer = "smart"
 
 [policy]
-cup = 7
+cup = 10
 # пик-окно провайдера zai-coding-plan (GLM): будни 06:00–10:00 UTC
 # (минуты от полуночи UTC), off = false; этапы других провайдеров не откладываются (#1680)
 peak = { enabled = true, start_min = 360, end_min = 600 }
@@ -152,7 +152,6 @@ stall_ping_every_ms = 7200000
 stall_max_pings = 2
 stall_soft_silence_ms = 900000
 stall_soft_every_ms = 1800000
-stall_job_horizon_ms = 3600000
 probe_degrade_min_rows = 5
 session_lost_escalate_after = 3
 limit_signal_threshold = 1
@@ -176,9 +175,17 @@ verify_attempts = 3
 verify_pause_ms = 1000
 state_cap = 5000
 spawns_max_per_hour = 10
+# Вопросы агентов роли задачи (#2007): выключатель прохода доставки.
+# Тулы при выключенном механизме честно отказывают (task_answer работает).
+questions_enabled = true
+# Кап вопросов на пару (строка x роль) за раунд стадии.
+questions_round_cap = 3
+# TTL вопроса: исход «ответа нет» и снятие подавления пинга (6 ч).
+questions_ttl_ms = 21600000
 spawn_budget_window_ms = 3600000
 memory_snapshot_period_ms = 1800000
 sidecar_timeout_ms = 120000
+semantic_sync_timeout_ms = 0
 task_env_gc_script = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh"
 
 [api]

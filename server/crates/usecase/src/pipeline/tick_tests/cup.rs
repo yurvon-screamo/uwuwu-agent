@@ -77,10 +77,12 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
     dead.apply_fields(f);
     let candidate = task(43, Status::InProgress);
     let sessions = FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         switched: Mutex::default(),
         prompts: Mutex::default(),
         spawned: Mutex::default(),
         activity_ms: Some(1000),
+        compacted_activity_ms: std::sync::atomic::AtomicU64::new(0),
         dead_sessions: Mutex::default(),
         list_fails: true,
         idle_reply: false,
@@ -115,6 +117,8 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
         background_busy_age: None,
         jobs_err_sessions: Mutex::default(),
         jobs_calls: std::sync::atomic::AtomicUsize::new(0),
+        background_busy_by_session: Mutex::default(),
+        assistant_reply: Mutex::default(),
     };
     let (u, _, _, _) = usecase_with_sessions(
         vec![dead, candidate],
@@ -134,8 +138,8 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
 
 #[tokio::test]
 async fn mixed_health_cup_counts_only_reachable_busy() {
-    // Отказной исполнитель не морозит живой (#1450): redmi (дефолт)
-    // недоступен, доска p на живом kisa. Бывший strict-фолбэк считал бы
+    // Отказной исполнитель не морозит живой (#1450): node-b (дефолт)
+    // недоступен, доска p на живом node-a. Бывший strict-фолбэк считал бы
     // кап по статусам всех строк (2: мёртвая сессия + кандидат) — тот же
     // механизм сутки держал прод при капе 7 и 37 активных строках
     // (инцидент 21.11). Теперь кап = реальный busy живых списков (0):
@@ -153,25 +157,26 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
         vec![session_row, task(67, Status::InProgress)]
     };
     let build = || {
-        let mut redmi = FakeSessions::new();
-        redmi.list_fails = true;
-        let kisa = FakeSessions::new();
+        let mut node_b = FakeSessions::new();
+        node_b.list_fails = true;
+        let node_a = FakeSessions::new();
 
         // list и GET согласованы: сессии нет в list → она мёртва и в
         // liveness (контракт second source #1163)
-        kisa.dead_sessions
+        node_a
+            .dead_sessions
             .lock()
             .unwrap()
             .push("ses_dead_66".into());
         let mut by_project = std::collections::HashMap::new();
         by_project.insert(
             "p".to_string(),
-            Arc::new(kisa) as Arc<dyn AgentSessionGateway>,
+            Arc::new(node_a) as Arc<dyn AgentSessionGateway>,
         );
         let router = SessionRouter::new(
-            "redmi",
-            Arc::new(redmi) as Arc<dyn AgentSessionGateway>,
-            vec![("kisa".to_string(), by_project["p"].clone())],
+            "node-b",
+            Arc::new(node_b) as Arc<dyn AgentSessionGateway>,
+            vec![("node-a".to_string(), by_project["p"].clone())],
             by_project,
         );
 
@@ -193,6 +198,8 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         });
         let prs = Arc::new(FakePrs {
             state: PrState::Missing,
@@ -207,7 +214,7 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
             prs: prs.clone(),
             clock: Arc::new(FixedClock),
             state,
-            models: Arc::new(crate::spawn_models::models_fixture()),
+            models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
             boot_ms: 0,
             quota: None,
         }
@@ -228,20 +235,20 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
 #[tokio::test]
 async fn foreign_executor_failure_does_not_blind_project_guard() {
     // пер-проектное зрение (#1263): упал ЧУЖОЙ исполнитель (дефолтный
-    // redmi) — зрение проекта p (свой исполнитель kisa) живо: сестра в env
+    // node-b) — зрение проекта p (свой исполнитель node-a) живо: сестра в env
     // держит спавн как live-hold, а не как слепой; без сестры спавн идёт
     let sister = FakeSessions::with_env_session("ses_sis_65", "/tmp/env/65", "", "", 2000);
-    let mut redmi = FakeSessions::new();
-    redmi.list_fails = true;
+    let mut node_b = FakeSessions::new();
+    node_b.list_fails = true;
     let mut by_project = std::collections::HashMap::new();
     by_project.insert(
         "p".to_string(),
         Arc::new(sister) as Arc<dyn AgentSessionGateway>,
     );
     let router = SessionRouter::new(
-        "redmi",
-        Arc::new(redmi) as Arc<dyn AgentSessionGateway>,
-        vec![("kisa".to_string(), by_project["p"].clone())],
+        "node-b",
+        Arc::new(node_b) as Arc<dyn AgentSessionGateway>,
+        vec![("node-a".to_string(), by_project["p"].clone())],
         by_project,
     );
     let state = Arc::new(MemState(Mutex::default()));
@@ -254,6 +261,8 @@ async fn foreign_executor_failure_does_not_blind_project_guard() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
 
     // master-break #1155×#1263 (см. соседний тест): probes не догнали
@@ -270,7 +279,7 @@ async fn foreign_executor_failure_does_not_blind_project_guard() {
         prs: prs.clone(),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };
@@ -381,10 +390,13 @@ async fn idle_sessions_do_not_hold_cup() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
 
     // все спящие сессии — живые в API (spawned), но idle (ход завершён)
     let sessions = Arc::new(FakeSessions {
+        agent_pin_fails: AtomicBool::new(false),
         idle_reply: true,
         prompt_fails: false,
         prompt_lost: Mutex::default(),
@@ -410,7 +422,7 @@ async fn idle_sessions_do_not_hold_cup() {
         prs: prs.clone(),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };
@@ -713,6 +725,8 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions::new());
     let clock = Arc::new(AdvancingClock(std::sync::Mutex::new(2000)));
@@ -728,7 +742,7 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
         }),
         clock: clock.clone(),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };
@@ -863,11 +877,13 @@ async fn cup_preempt_resets_victim_loop_guard_and_cooldown() {
 #[tokio::test]
 async fn cup_no_preempt_in_peak_for_low_waiter() {
     // Пин порядка гейтов: DeferredPeak раньше HeldCup — не-high
-    // кандидат в пик-окно жертв не гасит (его спавн всё равно заморожен)
+    // кандидат в пик-окно не запускает CUP-преемпшен (его спавн заморожен).
+    // #2206: при этом busy GLM-ход гасится правилом пика, а не преемпшеном:
+    // различение по счётчикам и по целости ячейки.
     let v = row_with_session(1, "ses_v1", Priority::Low);
     let mut waiter = task(2, Status::InProgress);
     waiter.set_priority(Priority::Low);
-    let (u, _, sessions, _) = peak_usecase(
+    let (u, board, sessions, _) = peak_usecase(
         vec![v, waiter],
         Vec::default(),
         Arc::new(MemState(Mutex::default())),
@@ -875,9 +891,19 @@ async fn cup_no_preempt_in_peak_for_low_waiter() {
     live_busy(&sessions, "ses_v1");
     let out = u.run(&peak_plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(out.deferred_peak, 1, "low-кандидат заморожен окном");
-    assert_eq!(out.preempts, 0, "замороженный кандидат жертв не гасит");
-    assert!(sessions.aborted.lock().unwrap().is_empty());
+    assert_eq!(out.preempts, 0, "замороженный кандидат не гасит жертву CUP");
+    assert_eq!(out.peak_aborts, 1, "пик прервал идущий GLM-ход");
+    assert_eq!(sessions.aborted.lock().unwrap().as_slice(), ["ses_v1"]);
     assert!(sessions.deleted.lock().unwrap().is_empty());
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("clear#")),
+        "ячейка жива: гашение — не смерть"
+    );
 }
 
 #[tokio::test]
@@ -944,10 +970,12 @@ async fn cup_idle_low_row_not_preempted_when_cap_held_by_others() {
 /// V6: кап полон и пик идёт — HeldCup (high) и DeferredPeak (medium)
 /// сосуществуют (пик проверяется раньше капа); после окна первым выезжает
 /// high из held (очередь rank, sort_by_key), medium ждёт следующий слот.
+/// Фон — high-сессия: #2206 гасит только не-high GLM-ходы, поэтому только
+/// она держит кап в окне и сохраняет исходную матрицу гейтов.
 #[tokio::test]
 async fn cup_full_and_peak_coexist_high_exits_held_first_after_window() {
     let state = Arc::new(MemState(Mutex::default()));
-    let busy = row_with_session(350, "ses_dev_busy", Priority::Medium);
+    let busy = row_with_session(350, "ses_dev_busy", Priority::High);
     let (u, board, sessions, _, clock) = matrix_usecase(
         vec![busy, high_design(351), medium_design(352)],
         Vec::new(),

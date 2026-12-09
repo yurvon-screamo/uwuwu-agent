@@ -8,15 +8,8 @@
 
 /// Корень вики — закрытый набор (contents API, сверка 25.11.2026).
 /// Динамический вывод первых сегментов дерева отвергнут: один паразит
-/// легализует семью; новая корневая папка — осознанная правка кода.
-/// Папка кронов — [pipeline] cron_dir загруженного конфига (uwuwu#1798).
-pub const ROOT_FOLDERS: [&str; 4] = ["Experience", "Projects", "bot", "person"];
-
-pub fn root_folders() -> Vec<String> {
-    let mut roots: Vec<String> = ROOT_FOLDERS.iter().map(|s| (*s).to_string()).collect();
-    roots.insert(3, crate::runtime_values::cron_dir());
-    roots
-}
+/// легализует семью; новая корневая папка — осознанная правка константы.
+pub const ROOT_FOLDERS: [&str; 5] = ["Experience", "Projects", "bot", "cron", "person"];
 
 /// Вердикт предиката — ветка отказа с кандидатами или чисто.
 #[derive(Debug, PartialEq, Eq)]
@@ -51,7 +44,7 @@ pub fn suffix_candidates(target: &str, live: &[String]) -> Vec<String> {
 /// длиннее, родитель — другой путь): противоречие устаревшего дерева с
 /// авторитетным чтением разрешается на проводке (read-first).
 pub fn check(target: &str, live: &[String]) -> SlugVerdict {
-    if !target.contains('/') || !root_folders().iter().any(|r| r == root_segment(target)) {
+    if !target.contains('/') || !ROOT_FOLDERS.contains(&root_segment(target)) {
         return SlugVerdict::RootPrefix(suffix_candidates(target, live));
     }
     // parent-collision по всем префиксам пути: живой файл без детей на
@@ -82,7 +75,7 @@ pub fn check(target: &str, live: &[String]) -> SlugVerdict {
 /// — ни от чтения, ни от дерева не зависит; кандидатов в этом окне нет.
 /// None — root-проверка пройдена.
 pub fn check_root(target: &str) -> Option<Vec<String>> {
-    if target.contains('/') && root_folders().iter().any(|r| r == root_segment(target)) {
+    if target.contains('/') && ROOT_FOLDERS.contains(&root_segment(target)) {
         return None;
     }
     Some(Vec::new())

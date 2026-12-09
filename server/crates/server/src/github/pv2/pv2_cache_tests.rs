@@ -1,12 +1,12 @@
 //! Юнит-пины кеш-щита read_status (#1346, ревизия 4): write-through
 //! статуса прикрывает стейл items-индекса в своём TTL-окне — инвариант
-//! «status_ttl() >= items_ttl()» (items-карта доски меняется wholesale при
+//! «STATUS_TTL >= ITEMS_TTL» (items-карта доски меняется wholesale при
 //! любом рефетче, до-записное значение нашей строки возвращается
 //! лаг-фетчем). Фикстуры без HTTP (ADR-110): кеши Pv2Rest наполняются
 //! напрямую, чтение остаётся на живой items-карте (fetch_items не
 //! вызывается).
 
-use super::{items_ttl, status_ttl, Pv2Item, Pv2Rest};
+use super::{Pv2Item, Pv2Rest, ITEMS_TTL, STATUS_TTL};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -53,11 +53,11 @@ async fn read_status_shields_stale_item_index_within_status_ttl() {
     );
 }
 
-/// Граница щита: ровно status_ttl() — строгий `<` выключает щит, отвечает
+/// Граница щита: ровно STATUS_TTL — строгий `<` выключает щит, отвечает
 /// носитель (items-карта, стейл). Пин против нечаянного `<=`.
 #[tokio::test]
 async fn status_ttl_shield_exactly_at_expiry_serves_carrier() {
-    let rest = rest_with("B", 7, "Analys", Some(("In Progress", status_ttl())));
+    let rest = rest_with("B", 7, "Analys", Some(("In Progress", STATUS_TTL)));
     let raw = rest.read_status("B", 7).await.unwrap();
     assert_eq!(
         raw.as_deref(),
@@ -66,14 +66,14 @@ async fn status_ttl_shield_exactly_at_expiry_serves_carrier() {
     );
 }
 
-/// Граница щита: за 1 с до status_ttl() wt ещё прикрывает стейл карты.
+/// Граница щита: за 1 с до STATUS_TTL wt ещё прикрывает стейл карты.
 #[tokio::test]
 async fn status_ttl_shield_one_sec_before_expiry_still_shields() {
     let rest = rest_with(
         "B",
         7,
         "Analys",
-        Some(("In Progress", status_ttl() - Duration::from_secs(1))),
+        Some(("In Progress", STATUS_TTL - Duration::from_secs(1))),
     );
     let raw = rest.read_status("B", 7).await.unwrap();
     assert_eq!(raw.as_deref(), Some("In Progress"), "щит жив до границы");
@@ -117,13 +117,13 @@ async fn verify_control_read_sees_carrier_not_own_wt() {
 }
 
 /// Инвариант #1346: wt прикрывает максимум возраста items-карты
-/// (wholesale-замена при любом рефетче). Дрейф status_ttl() ниже
-/// items_ttl() тихо открывает стейл-окно гарда.
+/// (wholesale-замена при любом рефетче). Дрейф STATUS_TTL ниже
+/// ITEMS_TTL тихо открывает стейл-окно гарда.
 #[test]
 fn status_ttl_covers_items_index_max_age() {
     assert!(
-        status_ttl() >= items_ttl(),
-        "status_ttl() >= items_ttl() — инвариант #1346: лаг-рефетч карты кладёт \
+        STATUS_TTL >= ITEMS_TTL,
+        "STATUS_TTL >= ITEMS_TTL — инвариант #1346: лаг-рефетч карты кладёт \
          до-записный статус, за пределами wt гард увидит стейл"
     );
 }

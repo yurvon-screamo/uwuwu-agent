@@ -5,12 +5,13 @@ use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
 use crate::pipeline::tick::{
     BoardPlan, CupGate, RowContext, SpawnHold, TickOutcome, TickPlan, TickUseCase,
+    SESSION_LOST_ESCALATE_AFTER,
 };
 use crate::ports::{CommentRef, Liveness, SessionSpec};
 use crate::router::Gateway;
 use uwuwu_domain::{
-    gate, sighting_known, Action, Agent, AgentSlot, Gate, LoopOutcome, Priority, Slot, SpawnLoop,
-    SpawnPolicy, Status, Task,
+    gate_with_high_bypass, sighting_known, Action, Agent, AgentSlot, Gate, LoopOutcome, Priority,
+    Slot, SpawnLoop, SpawnPolicy, Status, Task,
 };
 
 /// Итог попытки будильника/респавна stage-сессии.
@@ -95,7 +96,7 @@ impl TickUseCase {
                 bootstrap,
                 "task-env",
                 &task.number().to_string(),
-                crate::runtime_values::task_env_command_budget_ms(),
+                TASK_ENV_COMMAND_BUDGET_MS,
             )
             .await?;
         // Фабрика пишет Branch-ячейку: env готов, ветка work/task-N
@@ -130,7 +131,7 @@ impl TickUseCase {
                 bootstrap: false,
             })
             .await?;
-        let prompt = spawn_prompt(board, task, slot);
+        let prompt = spawn_prompt(board, task, slot, &work);
         if let Err(e) = sessions.prompt(&work, &prompt).await {
             // Сирота (#1163): сессия создана без промпта — работать ей не
             // дано, гасим (симметрично bootstrap-зачистке вызывающего).
@@ -143,6 +144,10 @@ impl TickUseCase {
         // двойную доставку в новую сессию).
         self.state
             .clear_round_reentry_pending(&board.board, task.number());
+        // Граница дева (#1993): респавн унёс свежий промпт — запись от
+        // прошлой сессии не должна компактить только что созданную.
+        self.state
+            .set_dev_boundary(&board.board, task.number(), None);
         let alias = self.models.alias_for_stage(slot, complexity).as_str();
         tracing::info!(event = "spawn.done", number = task.number(), slot = ?slot,
             session = %work, env = %env_repo,
@@ -198,7 +203,7 @@ impl TickUseCase {
             sessions.switch_agent(session, agent).await?;
         }
         sessions
-            .prompt(session, &spawn_prompt(board, task, slot))
+            .prompt(session, &spawn_prompt(board, task, slot, session))
             .await?;
         self.state
             .clear_round_reentry_pending(&board.board, task.number());
@@ -218,7 +223,8 @@ impl TickUseCase {
     /// раундов — ценность мастер-сессии, линию держит нативный порог
     /// (срез 3). Гейты — как у будильника: CUP держит (маркер persists),
     /// ход в полёте — доставка на тике после ответа. Err — маркер открыт,
-    /// ретрай следующим тиком.
+    /// ретрай следующим тиком. Комменты свежее активности сессии (#2003)
+    /// едут в промпт, когда seen сдвинулся мимо вердикта само-эхом автора.
     async fn deliver_tester_reentry(
         &self,
         board: &BoardPlan,
@@ -242,27 +248,39 @@ impl TickUseCase {
             return Ok(WakeAct::None);
         }
         let sessions = self.sessions.project(&board.project);
+        let comments = self.board.latest_comments(task.number()).await?;
+        let activity = sessions.last_activity_ms(session).await?;
+        // Без пробы активности нет границы свежести: fail-closed, чтобы не
+        // совать в промпт весь журнал (деградация пробы — не повод засорять его).
+        let fresh = fresh_round_comments(&comments, activity, &|id| {
+            self.state
+                .addressed_comment(&board.board, task.number(), id)
+        });
+        let mut prompt = tester_reentry_prompt(task.number());
+        if !fresh.is_empty() {
+            let body = fresh
+                .iter()
+                .map(|c| c.body.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n---\n\n");
+            prompt.push_str(&format!(
+                "\n\nComments published after this session's last activity (read them before the delta):\n\n{}",
+                body
+            ));
+        }
         // Пин агента слота перед ходом (#1300) — как на будильнике.
         // Отказ — Err без гашения маркера: доставка повторится тиком.
         if let Some(agent) = Agent::of_slot(Slot::Test) {
             sessions.switch_agent(session, agent).await?;
         }
-        sessions
-            .prompt(
-                session,
-                &format!(
-                    "Repeat testing round for task #{}: run the delta per Delta mode (agents/tester.md) — verdict only after a real delta run. \
-                     If the owner answered a Needs attention question, fix the reply verbatim in the body/thread and pass owner_answer when clearing it.",
-                    task.number()
-                ),
-            )
-            .await?;
+        sessions.prompt(session, &prompt).await?;
         self.state
             .clear_round_reentry_pending(&board.board, task.number());
         tracing::info!(
             event = "wakeup.tester_reentry_delivered",
             number = task.number(),
             session = %session,
+            fresh = fresh.len(),
             "Re-entry wake тестера доставлен в мастер-сессию"
         );
         Ok(WakeAct::Woke)
@@ -306,12 +324,11 @@ impl TickUseCase {
                 // (#1680); живой агент другого провайдера будится в окне.
                 let complexity = task.complexity();
                 let slot_model = self.models.for_stage(slot, complexity);
-                let slot_policy = crate::spawn_models::peak_policy_for_model(
-                    policy,
-                    &slot_model,
-                    self.models.peak_provider(),
-                );
-                if slot_policy.peak.holds(now) && task.priority() != Priority::High {
+                let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model);
+                if slot_policy.peak.holds(now)
+                    && (task.priority() != Priority::High
+                        || !crate::spawn_models::peak_high_bypass(slot))
+                {
                     tracing::info!(
                         event = "wakeup.deferred_peak",
                         number = task.number(),
@@ -331,6 +348,25 @@ impl TickUseCase {
                 // Err без seen-маркера, доставка повторится тиком (#1288).
                 self.actualize_session_model(board, task.number(), session, &slot_model)
                     .await?;
+                // Граница дева (#1993): компакт и вердикт идут в ту же
+                // сессию до разбора комментов — после компакции вердикт
+                // перестаёт быть свежим по ADR-050.
+                if slot == Slot::Dev {
+                    if let Some(act) = self
+                        .deliver_dev_boundary(
+                            board,
+                            task,
+                            session,
+                            CupGate {
+                                policy,
+                                active_now: global_active,
+                            },
+                        )
+                        .await?
+                    {
+                        return Ok(act);
+                    }
+                }
                 // Раунд-промпт мастер-сессии (#1626 срез 2) — та же политика
                 // запуска, что у будильника
                 if let Some(act) = self
@@ -413,12 +449,16 @@ impl TickUseCase {
                 let spawn = Action::Spawn { slot };
                 let complexity = task.complexity();
                 let slot_model = self.models.for_stage(slot, complexity);
-                let slot_policy = crate::spawn_models::peak_policy_for_model(
-                    policy,
-                    &slot_model,
-                    self.models.peak_provider(),
-                );
-                if gate(task, &spawn, slot_policy, global_active, now) != Gate::Allowed {
+                let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model);
+                if gate_with_high_bypass(
+                    task,
+                    &spawn,
+                    slot_policy,
+                    global_active,
+                    now,
+                    crate::spawn_models::peak_high_bypass(slot),
+                ) != Gate::Allowed
+                {
                     tracing::info!(
                         event = "respawn.held_by_policy",
                         number = task.number(),
@@ -447,24 +487,11 @@ impl TickUseCase {
             }
         }
         let comments = self.board.latest_comments(task.number()).await?;
-        // Хвост непрочитанных: всё после последнего доставленного (seen).
-        // За один непрерывный ход агента копятся несколько комментов
-        // (вердикт ревьювера + ответ владельца) — доставка только
-        // последнего поглощала промежуточные навсегда (#1206 Common-1).
-        let tail: Vec<CommentRef> = match self
+        // Единое правило хвоста (#1993): курсор принадлежит паре слот+сессия.
+        let seen = self
             .state
-            .last_comment_id(&board.board, task.number())
-            .as_deref()
-        {
-            Some(seen_id) => match comments.iter().position(|c| c.id == seen_id) {
-                Some(i) => comments.into_iter().skip(i + 1).collect(),
-                // seen вымылся из журнала — доставляем последний
-                None => comments.into_iter().next_back().into_iter().collect(),
-            },
-            // seen ещё нет — доставляем последний (журнал целиком не
-            // спамим: у старых задач он длинный)
-            None => comments.into_iter().next_back().into_iter().collect(),
-        };
+            .last_comment_id_for(&board.board, task.number(), slot, session);
+        let tail = tail_after_seen(comments, seen.as_deref());
         let Some(last) = tail.last().cloned() else {
             // Журнал пуст при открытом маркере тестера (#1607): будить
             // нечем — вход доставляет re-entry wake; иначе тихий пропуск.
@@ -496,7 +523,31 @@ impl TickUseCase {
             let idle = !fresh && self.session_idle(board, session).await;
             if fresh || idle {
                 let foreign = self.slice_self_echo(task.number(), &tail, activity, spawned_at);
+                // Адресованные комменты (#2007: вопрос/ответ роли) держателя
+                // не будят — он не адресат. Читаются карточкой; курсор за
+                // них уходит, иначе они всплывут следующим тиком.
+                let foreign: Vec<&CommentRef> = foreign
+                    .into_iter()
+                    .filter(|c| {
+                        !self
+                            .state
+                            .addressed_comment(&board.board, task.number(), &c.id)
+                    })
+                    .collect();
                 if foreign.is_empty() {
+                    let all_addressed = tail.iter().all(|c| {
+                        self.state
+                            .addressed_comment(&board.board, task.number(), &c.id)
+                    });
+                    if all_addressed {
+                        self.state.set_last_comment_id_for(
+                            &board.board,
+                            task.number(),
+                            slot,
+                            session,
+                            &last.id,
+                        );
+                    }
                     // Хвост целиком свой (#1204): эхо-будки нет. Поглощение
                     // (тихий сдвиг бейзлайна) допустимо, только когда читатель
                     // родился после хвоста — такой хвост не достанется этому
@@ -506,8 +557,13 @@ impl TickUseCase {
                     // иначе тик в окне «вердикт опубликован → статус
                     // переведён» съедает доставку держателю (#1533).
                     if spawned_at.is_some_and(|ms| ms > last.created_ms) {
-                        self.state
-                            .set_last_comment_id(&board.board, task.number(), &last.id);
+                        self.state.set_last_comment_id_for(
+                            &board.board,
+                            task.number(),
+                            slot,
+                            session,
+                            &last.id,
+                        );
                     }
                     // Re-entry тестера без чужих комментов (#1607): хвост
                     // целиком свой — будить нечем, вход доставляет re-entry
@@ -572,8 +628,13 @@ impl TickUseCase {
                     idle,
                     "Wakeup delivered"
                 );
-                self.state
-                    .set_last_comment_id(&board.board, task.number(), &last.id);
+                self.state.set_last_comment_id_for(
+                    &board.board,
+                    task.number(),
+                    slot,
+                    session,
+                    &last.id,
+                );
                 // Вход с чужим хвостом — доставкой владеет wakeup (#1607):
                 // re-entry wake тестера на этот раунд больше не нужен.
                 if slot == Slot::Test {
@@ -588,14 +649,13 @@ impl TickUseCase {
         }
     }
 
-    /// Own-срез self-эха (#1204): коммент хвоста — «свой» для держащей
-    /// сессии, если он из реестра серверных постов (MCP task_comment) и не
-    /// свежее её последней активности — ход после поста двигает активность
-    /// (инвариант own-среза ADR-050) — либо не свежее её рождения: коммент,
-    /// изданный до спавна сессии, спавн-промптом уже покрыт (#1533, член
-    /// рождения). Чужие агентские (вердикты других стадий) и юзерские будят.
-    /// Ни активность, ни рождение недоступны — без среза: лишняя
-    /// эхо-будка лучше потерянного коммента (fail-open, семантика TS).
+    /// Срез хвоста для держащей сессии (#1204, #1533, #2016): коммент,
+    /// изданный до рождения сессии, покрыт спавн-промптом и не приходит
+    /// wakeup'ом — независимо от реестра серверных постов. Реестровый пост
+    /// не свежее активности сессии — своё эхо, ход после поста двигает
+    /// активность (инвариант ADR-050). Чужие вердикты и свежие юзерские
+    /// комменты будят. Ни активность, ни рождение недоступны — без среза:
+    /// лишняя эхо-будка лучше потерянного коммента (fail-open).
     fn slice_self_echo<'a>(
         &self,
         number: u64,
@@ -609,11 +669,14 @@ impl TickUseCase {
         let foreign: Vec<&CommentRef> = tail
             .iter()
             .filter(|c| {
-                !(self.state.own_comment(&c.id)
-                    && activity
-                        .into_iter()
-                        .chain(spawned_at)
-                        .any(|at| c.created_ms <= at))
+                // Рождение читателя (#2016, Low-4): коммент, изданный до
+                // спавна сессии, покрыт спавн-промптом (task_get в нём) —
+                // не приходит wakeup'ом, даже если это не реестровый пост.
+                if spawned_at.is_some_and(|at| c.created_ms <= at) {
+                    return false;
+                }
+                // Own-эхо: реестровый пост, изданный в ходе этой сессии.
+                !(self.state.own_comment(&c.id) && activity.is_some_and(|at| c.created_ms <= at))
             })
             .collect();
         let own = tail.len() - foreign.len();
@@ -634,13 +697,8 @@ impl TickUseCase {
     /// консервативно («не завершён») — пинги и доставки не спешат.
     /// Гейтвей — исполнителя проекта (#1203).
     pub(crate) async fn session_idle(&self, board: &BoardPlan, session: &str) -> bool {
-        matches!(
-            self.sessions
-                .project(&board.project)
-                .last_assistant_reply(session)
-                .await,
-            Ok(Some(reply)) if reply.is_latest && reply.finished
-        )
+        // Один критерий «ход завершён» на будильник и вопросы (#2007, Low-2).
+        super::questions::idle_on(self.sessions.project(&board.project).as_ref(), session).await
     }
 
     /// Актуализация модели перед любым промптом в живую сессию (#1923):
@@ -834,17 +892,14 @@ impl TickUseCase {
         let spawn = Action::Spawn { slot };
         let complexity = task.complexity();
         let slot_model = self.models.for_stage(slot, complexity);
-        let slot_policy = crate::spawn_models::peak_policy_for_model(
-            plan.policy,
-            &slot_model,
-            self.models.peak_provider(),
-        );
-        if gate(
+        let slot_policy = crate::spawn_models::peak_policy_for_model(plan.policy, &slot_model);
+        if gate_with_high_bypass(
             task,
             &spawn,
             slot_policy,
             global_active,
             self.clock.utc_minute(),
+            crate::spawn_models::peak_high_bypass(slot),
         ) != Gate::Allowed
         {
             tracing::info!(
@@ -897,7 +952,7 @@ impl TickUseCase {
         let next = count + 1;
         self.state
             .mark_lost_session(&board.board, task.number(), task.status());
-        if next < crate::runtime_values::session_lost_escalate_after() {
+        if next < SESSION_LOST_ESCALATE_AFTER {
             tracing::warn!(
                 event = "lost.desync_counted",
                 number = task.number(),
@@ -922,10 +977,9 @@ impl TickUseCase {
                 &format!(
                     "⚠︎ Session lost: delivery to the `{}` stage session is rejected \
                      by the executor (404) while the session list is alive — the \
-                     {} failure threshold is hit. The row is in \
+                     {SESSION_LOST_ESCALATE_AFTER} failure threshold is hit. The row is in \
                      Needs attention, owner's triage.",
-                    naming::slot_key(slot),
-                    crate::runtime_values::session_lost_escalate_after()
+                    naming::slot_key(slot)
                 ),
             )
             .await?;
@@ -1131,6 +1185,40 @@ impl TickUseCase {
     }
 }
 
+/// Хвост непрочитанных: всё после последнего доставленного (seen). За один
+/// непрерывный ход агента копятся несколько комментов (вердикт ревьювера +
+/// ответ владельца) — доставка только последнего поглощала промежуточные
+/// навсегда (#1206). Единое правило для будильника и границы дева (#1993).
+/// Материал раунда: комменты новее последней активности сессии, кроме
+/// адресованных роли (#2007) — вопрос и ответ Q&A держателя не касаются.
+/// Без пробы активности границы свежести нет: пусто (fail-closed, журнал
+/// целиком в промпт не едет).
+pub(crate) fn fresh_round_comments<'a>(
+    comments: &'a [CommentRef],
+    activity: Option<u64>,
+    addressed: &dyn Fn(&str) -> bool,
+) -> Vec<&'a CommentRef> {
+    comments
+        .iter()
+        .filter(|c| activity.is_some_and(|at| c.created_ms > at))
+        .filter(|c| !addressed(&c.id))
+        .collect()
+}
+
+/// Канонический хвост после курсора: комменты строго за `seen`.
+pub(crate) fn tail_after_seen(comments: Vec<CommentRef>, seen: Option<&str>) -> Vec<CommentRef> {
+    match seen {
+        Some(seen_id) => match comments.iter().position(|c| c.id == seen_id) {
+            Some(i) => comments.into_iter().skip(i + 1).collect(),
+            // seen вымылся из журнала — доставляем последний
+            None => comments.into_iter().next_back().into_iter().collect(),
+        },
+        // seen ещё нет — доставляем последний (журнал целиком не спамим:
+        // у старых задач он длинный)
+        None => comments.into_iter().next_back().into_iter().collect(),
+    }
+}
+
 /// Тайтл конвейерной сессии: `#<номер> <эмодзи стадии> <тайтл>` (задача
 /// #1212); единая точка сборки — bootstrap наследует тем же значением.
 fn session_title(task: &Task, slot: Slot) -> String {
@@ -1151,7 +1239,20 @@ pub const STAGE_PROMPTS: &[(Slot, &str)] = &[
     (Slot::TestReview, "stage=test-reviewer"),
 ];
 
-pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String {
+/// Re-entry промпт тестера (#1607): третий легальный выход хода —
+/// вопрос другой роли задачи (#2007). Носитель контракта, пин —
+/// `prompt_carrier_tests`.
+pub(crate) fn tester_reentry_prompt(number: u64) -> String {
+    format!(
+        "Repeat testing round for task #{number}: run the delta per Delta mode (agents/tester.md) — verdict only after a real delta run. \
+         If the owner answered a Needs attention question, fix the reply verbatim in the body/thread and pass owner_answer when clearing it. \
+         If you asked another role of this task a question (tools.uwuwu.task_ask), you may end the turn — the answer arrives as a wakeup."
+    )
+}
+
+/// Сессия известна фабрике до промпта — id уходит примером `task_claim`
+/// литералом: внутри Code Mode у агента нет `process.env` (#2116).
+pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: &str) -> String {
     let stage = STAGE_PROMPTS
         .iter()
         .find(|(s, _)| *s == slot)
@@ -1160,6 +1261,16 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
     let agent = Agent::of_slot(slot)
         .map(naming::agent_name)
         .unwrap_or_default();
+    // Заявка дев-слота — только дев-семейству: ревью- и тест-сессии
+    // приписывает фабрика, и пример из шаблона не должен звать их туда.
+    let claim_hint = match slot {
+        Slot::Design | Slot::Dev => format!(
+            "\n- claim the dev slot: tools.uwuwu.task_claim({{number: {number}, session: \"{session}\"}})",
+            number = task.number(),
+            session = session
+        ),
+        _ => String::new(),
+    };
     let finish = match slot {
         Slot::Design => "plan into the body → set the status to «Plan review»",
         Slot::Dev => "code/CI/PR/report ready → set the status to «Result review»",
@@ -1183,24 +1294,26 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
          \n\
          ⚠ Turn contract: your session SLEEPS after the reply — the pipeline will not\n\
          continue until you close the transaction. Do not end the turn without one of:\n\
-         1) a status transition (uwuwu_task_edit {{number, status}}): {finish};\n\
-         2) a question to the owner in a comment (uwuwu_task_comment) + status\n\
-         «Needs attention».\n\
+         1) a status transition (tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}})): {finish};\n\
+         2) a question to the owner in a comment (tools.uwuwu.task_comment) + status\n\
+         «Needs attention»;\n\
+         3) a question to another role of this task (tools.uwuwu.task_ask) — you may end\n\
+         the turn: the answer arrives as a wakeup, the stall contour is suppressed until\n\
+         the answer or its TTL.\n\
          «Worked and went silent» = the row hangs until the pipeline auto-ping\n\
          (15 min after a finished turn, up to 60 min while the turn is in progress).\n\
          \n\
          After the owner answers a question in Needs attention: fix the verbatim\n\
-         reply in the body or thread, then call uwuwu_task_edit with owner_answer\n\
+         reply in the body or thread, then call tools.uwuwu.task_edit with owner_answer\n\
          set to that reply and the source status — the gate requires it.\n\
          \n\
          The platform goes through the uwuwu server MCP tools (Code Mode: tools.uwuwu.*):\n\
-         - task body and comments: uwuwu_task_get {{number: {number}}}\n\
-         - owner persona (read first): uwuwu_person_show\n\
-         - project canon docs: uwuwu_docs_read {{slug: \"Projects/{project}/README\"}},\n\
-           Design Spec (Projects/{project}/Design Spec; if absent — a normal skip), Deployment\n\
-         - run the task: uwuwu_task_edit / task_comment / task_claim {{session: your ses_…}}\n\
+         - task body and comments: tools.uwuwu.task_get({{number: {number}, project: \"{project}\"}})\n\
+         - owner persona (read first): tools.uwuwu.person_show()\n\
+         - project canon docs: tools.uwuwu.docs_ls({{path: \"Projects/{project}\"}}), then tools.uwuwu.docs_read({{slug: \"<name from the listing>\"}}) for README, Design Spec, the deployment doc, and runbooks on the task topic. Never guess a slug: a doc absent from the folder is a normal skip\n\
+         - run the task: tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}}) / tools.uwuwu.task_comment({{number: {number}, text: …}}) — the status call always names the board project; comment and claim are number-addressed{claim_hint}\n\
          \n\
-         Work per the AGENTS.md canon; reports and questions go in comments (uwuwu_task_comment).",
+         Work per the AGENTS.md canon; reports and questions go in comments (tools.uwuwu.task_comment).",
         number = task.number(),
         title = task.title(),
         board = board.board,
@@ -1209,5 +1322,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot) -> String
     )
 }
 
-// Бюджет команды task-env — [pipeline] task_env_command_budget_ms (uwuwu#1798);
-// батч env-gc носит свой бюджет прохода (env_gc.rs). #1526.
+/// Бюджет команды task-env (мс): подготовка env одного спавна укладывается —
+/// носитель числа, бывший общий таймаут клиента адаптера (opencode.rs);
+/// батч env-gc носит свой бюджет прохода (env_gc.rs). #1526.
+pub const TASK_ENV_COMMAND_BUDGET_MS: u64 = 20_000;

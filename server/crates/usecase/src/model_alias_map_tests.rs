@@ -1,9 +1,10 @@
 //! Как agents из карты моделей (#1154) читают алиасы (#1684). Тесты
 //! контракта `SpawnModels`: раскладка, матрица секций, громкие отказы.
-//! uwuwu#1798: канон-фолбэков нет — все карты явные (фикстур).
 
-use crate::model_aliases::ModelAlias;
-use crate::spawn_models::{models_fixture, peak_applies, peak_policy_for_model, SpawnModels};
+use crate::model_aliases::{ModelAlias, ModelAliases};
+use crate::spawn_models::{
+    canonical_assignments, peak_applies, peak_policy_for_model, SpawnModels,
+};
 use std::collections::HashMap;
 use uwuwu_domain::{Agent, Complexity, PeakWindow, SpawnModel, SpawnPolicy};
 
@@ -14,16 +15,12 @@ fn strings(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         .collect()
 }
 
-/// Именованный фикстур алиасов — явные raw-модели, не встроенный конфиг.
-fn fixture_alias_raws() -> HashMap<String, String> {
-    strings(&[
-        ("flash", "opencode-go/hy4-flash#high"),
-        ("common", "opencode-go/deepseek-v4.1-flash#high"),
-        ("smart", "zai-coding-plan/glm-5.4#high"),
-    ])
+/// uwuwu#1726: канон из загруженного конфига, без литералов моделей.
+fn canonical_raws() -> HashMap<String, String> {
+    crate::runtime_cfg::executor::aliases()
 }
 
-fn fixture_assignment_raws() -> HashMap<String, String> {
+fn canonical_assignment_raws() -> HashMap<String, String> {
     strings(&[
         ("default", "common"),
         ("developer", "flash"),
@@ -37,36 +34,31 @@ fn fixture_assignment_raws() -> HashMap<String, String> {
     ])
 }
 
-/// Тестовый билдер: отсутствующая часть карты берётся из фикстура, а не
-/// из канона — тест смены алиаса не зависит от живого носителя.
-fn from_parts(
-    aliases: Option<&HashMap<String, String>>,
-    assignments: Option<&HashMap<String, String>>,
-) -> Result<SpawnModels, String> {
-    let alias_map = aliases.cloned().unwrap_or_else(fixture_alias_raws);
-    let assignment_map = assignments.cloned().unwrap_or_else(fixture_assignment_raws);
-    SpawnModels::from_config(&alias_map, &assignment_map, "zai-coding-plan")
-}
-
 #[test]
 fn complexity_shift_moves_alias_before_raw_model_selection() {
-    let models = from_parts(None, None).expect("фикстур валиден");
-    let flash = SpawnModel::parse("opencode-go/hy4-flash#high").unwrap();
-    let common = SpawnModel::parse("opencode-go/deepseek-v4.1-flash#high").unwrap();
+    let models =
+        SpawnModels::from_config(Some(&canonical_raws()), Some(&canonical_assignment_raws()))
+            .expect("явная карта валидна");
+    let aliases = canonical_raws();
+    let flash = SpawnModel::parse(&aliases["flash"]).unwrap();
+    let common = SpawnModel::parse(&aliases["common"]).unwrap();
+    let smart = SpawnModel::parse(&aliases["smart"]).unwrap();
+
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::Regular),
-        flash
+        flash,
+        "общая сложность — без сдвига"
     );
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::High),
-        common
+        common,
+        "высокая — flash→common"
     );
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::Low),
         flash,
         "низкая на нижней границе — flash остаётся flash"
     );
-    let smart = SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap();
     assert_eq!(
         models.for_agent_shifted(Agent::PlanReviewer, Complexity::Low),
         common,
@@ -80,8 +72,74 @@ fn complexity_shift_moves_alias_before_raw_model_selection() {
 }
 
 #[test]
+fn peak_filter_follows_shifted_model_including_synthetic_map() {
+    let policy = SpawnPolicy {
+        cup: 10,
+        peak: PeakWindow {
+            enabled: true,
+            start_min: 360,
+            end_min: 600,
+        },
+    };
+    let models =
+        SpawnModels::from_config(Some(&canonical_raws()), Some(&canonical_assignment_raws()))
+            .expect("явная карта валидна");
+    let shifted_reviewer = models.for_agent_shifted(Agent::PlanReviewer, Complexity::Low);
+    assert!(!peak_applies(&shifted_reviewer));
+    assert!(
+        !peak_policy_for_model(policy, &shifted_reviewer)
+            .peak
+            .enabled
+    );
+
+    // Синтетическая карта: common→smart даёт присутствие под peak GLM.
+    let synthetic = SpawnModels::from_config(
+        Some(&canonical_raws()),
+        Some(&strings(&[("tester", "common")])),
+    )
+    .expect("синтетическая карта валидна");
+    let shifted_tester = synthetic.for_agent_shifted(Agent::Tester, Complexity::High);
+    let smart_raw = canonical_raws();
+    assert_eq!(
+        shifted_tester,
+        SpawnModel::parse(&smart_raw["smart"]).unwrap()
+    );
+    assert!(peak_applies(&shifted_tester));
+    assert_eq!(peak_policy_for_model(policy, &shifted_tester), policy);
+}
+
+#[test]
+fn canonical_carries_owner_model_map() {
+    let models = SpawnModels::canonical();
+    let aliases = canonical_raws();
+    let flash = SpawnModel::parse(&aliases["flash"]).unwrap();
+    let common = SpawnModel::parse(&aliases["common"]).unwrap();
+    let smart = SpawnModel::parse(&aliases["smart"]).unwrap();
+
+    for agent in [Agent::Developer, Agent::Tester] {
+        assert_eq!(models.for_agent(agent), flash, "{agent:?} — flash");
+    }
+    let analyst = Agent::Analyst;
+    assert_eq!(models.for_agent(analyst), common, "{analyst:?} — common");
+    for agent in [
+        Agent::Dreamer,
+        Agent::PlanReviewer,
+        Agent::CodeQualityReviewer,
+        Agent::TestReviewer,
+    ] {
+        assert_eq!(models.for_agent(agent), smart, "{agent:?} — smart");
+    }
+    assert_eq!(
+        models.for_agent(Agent::AnalystReviewer),
+        common,
+        "AnalystReviewer — common"
+    );
+    assert_eq!(models.for_default(), common, "bootstrap — common");
+}
+
+#[test]
 fn alias_level_stays_available_at_runtime() {
-    let models = models_fixture();
+    let models = SpawnModels::canonical();
     assert_eq!(models.alias_for_agent(Agent::Tester), ModelAlias::Flash);
     assert_eq!(
         models.alias_for_agent(Agent::PlanReviewer),
@@ -89,62 +147,115 @@ fn alias_level_stays_available_at_runtime() {
     );
     assert_eq!(models.alias_for_agent(Agent::Analyst), ModelAlias::Common);
     assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Common));
+    let aliases = canonical_raws();
     assert_eq!(
         models.model_for_alias(ModelAlias::Common),
-        &SpawnModel::parse("opencode-go/deepseek-v4.1-flash#high").unwrap()
+        &SpawnModel::parse(&aliases["common"]).unwrap()
     );
 }
 
 #[test]
-fn custom_alias_edit_changes_whole_group() {
-    let aliases = strings(&[
-        ("flash", "p/new-flash#high"),
-        ("common", "p/new-common#high"),
-        ("smart", "p/new-smart#high"),
-    ]);
-    let models = from_parts(Some(&aliases), None).expect("карта валидна");
+fn absent_sections_fall_back_to_full_canon() {
+    let models = SpawnModels::from_config(None, None).unwrap();
+    assert_eq!(
+        models.for_agent(Agent::Tester),
+        SpawnModels::canonical().for_agent(Agent::Tester)
+    );
     assert_eq!(
         models.for_agent(Agent::Developer),
-        SpawnModel::parse("p/new-flash#high").unwrap()
+        SpawnModels::canonical().for_agent(Agent::Developer)
     );
+}
+
+#[test]
+fn aliases_only_keep_canonical_assignments() {
+    let aliases = strings(&[
+        ("flash", "p/new-flash#high"),
+        ("common", "p/common#high"),
+        ("smart", "p/smart#high"),
+    ]);
+    let models = SpawnModels::from_config(Some(&aliases), None).unwrap();
+    let want = SpawnModel::parse("p/new-flash#high").unwrap();
+    assert_eq!(
+        models.for_agent(Agent::Developer),
+        want,
+        "Разработчик — новый flash"
+    );
+    let common_want = SpawnModel::parse("p/common#high").unwrap();
     assert_eq!(
         models.for_default(),
-        SpawnModel::parse("p/new-common#high").unwrap()
+        common_want,
+        "bootstrap — канон (common), не новый flash"
     );
+    assert_eq!(models.for_agent(Agent::Tester), want, "tester — flash");
+}
+
+#[test]
+fn assignments_only_keep_canonical_aliases() {
+    let assignments = strings(&[
+        ("default", "flash"),
+        ("developer", "smart"),
+        ("tester", "flash"),
+    ]);
+    let models = SpawnModels::from_config(None, Some(&assignments)).unwrap();
+    let aliases = canonical_raws();
+    assert_eq!(
+        models.for_agent(Agent::Developer),
+        SpawnModel::parse(&aliases["smart"]).unwrap()
+    );
+    assert_eq!(
+        models.for_agent(Agent::Tester),
+        SpawnModel::parse(&aliases["flash"]).unwrap()
+    );
+}
+
+#[test]
+fn both_sections_resolve_to_flat_models() {
+    let models =
+        SpawnModels::from_config(Some(&canonical_raws()), Some(&canonical_assignment_raws()))
+            .unwrap();
+    let canonical = SpawnModels::canonical();
+    assert_eq!(models.keys(), canonical.keys());
+    for key in canonical.keys() {
+        assert_eq!(models.alias_for_key(key), canonical.alias_for_key(key));
+        assert_eq!(models.get(key), canonical.get(key));
+    }
 }
 
 #[test]
 fn custom_assignment_moves_agent_and_its_runtime_alias() {
-    let aliases = fixture_alias_raws();
+    let aliases = strings(&[
+        ("flash", "p/flash-custom#high"),
+        ("common", "p/common-custom#high"),
+        ("smart", "p/smart-custom#high"),
+    ]);
     let assignments = strings(&[
         ("default", "smart"),
         ("tester", "flash"),
         ("developer", "flash"),
-        ("plan-reviewer", "smart"),
-        ("code-quality-reviewer", "smart"),
-        ("test-reviewer", "smart"),
-        ("analyst", "common"),
-        ("analyst-reviewer", "common"),
-        ("dreamer", "smart"),
     ]);
-    let models = from_parts(Some(&aliases), Some(&assignments)).expect("карта валидна");
-    assert_eq!(
-        models.for_agent(Agent::Tester),
-        SpawnModel::parse("opencode-go/hy4-flash#high").unwrap()
-    );
+    let models = SpawnModels::from_config(Some(&aliases), Some(&assignments)).unwrap();
+    let flash = SpawnModel::parse("p/flash-custom#high").unwrap();
+    let smart = SpawnModel::parse("p/smart-custom#high").unwrap();
+    assert_eq!(models.for_agent(Agent::Tester), flash);
     assert_eq!(models.alias_for_agent(Agent::Tester), ModelAlias::Flash);
-    assert_eq!(
-        models.for_default(),
-        SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap()
-    );
+    assert_eq!(models.for_agent(Agent::Developer), flash);
+    assert_eq!(models.alias_for_agent(Agent::Developer), ModelAlias::Flash);
+    // bootstrap идёт через for_default(), а не get(): default ≠ developer
+    // ловит и подмену моделью developer, и жёсткий flash-алиас в методе.
+    assert_eq!(models.for_default(), smart);
     assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Smart));
+    assert_eq!(
+        models.get("analyst"),
+        None,
+        "пропущенный ключ не должен тихо появляться в карте"
+    );
 }
 
 #[test]
 fn unknown_alias_in_assignment_is_loud() {
-    let mut assignments = fixture_assignment_raws();
-    assignments.insert("tester".into(), "turbo".into());
-    let error = from_parts(None, Some(&assignments)).expect_err("алиас unknown");
+    let assignments = strings(&[("tester", "turbo")]);
+    let error = SpawnModels::from_config(None, Some(&assignments)).unwrap_err();
     assert!(error.contains("[executor.models].tester"), "{error}");
     assert!(error.contains("turbo"), "{error}");
 }
@@ -152,7 +263,7 @@ fn unknown_alias_in_assignment_is_loud() {
 #[test]
 fn incomplete_alias_section_names_missing_key() {
     let aliases = strings(&[("flash", "p/flash#high"), ("common", "p/common#high")]);
-    let error = from_parts(Some(&aliases), None).expect_err("нет smart");
+    let error = SpawnModels::from_config(Some(&aliases), None).unwrap_err();
     // Имя ключа в кавычках: счётчик «получено ключей 2» и безымённый
     // «нет алиаса smart» этот пин не проходят.
     assert_eq!(error, "[executor.model_aliases]: нет алиаса 'smart'");
@@ -161,58 +272,64 @@ fn incomplete_alias_section_names_missing_key() {
 #[test]
 fn two_missing_aliases_name_each() {
     let aliases = strings(&[("flash", "p/flash#high")]);
-    let error = from_parts(Some(&aliases), None).expect_err("нет common и smart");
+    let error = SpawnModels::from_config(Some(&aliases), None).unwrap_err();
     assert!(error.contains("'common'"), "{error}");
     assert!(error.contains("'smart'"), "{error}");
 }
 
 #[test]
 fn extra_alias_key_is_loud() {
-    let mut aliases = fixture_alias_raws();
+    let mut aliases = canonical_raws();
     aliases.insert("turbo".into(), "p/turbo#high".into());
-    let error = from_parts(Some(&aliases), None).expect_err("лишний алиас");
+    let error = SpawnModels::from_config(Some(&aliases), None).unwrap_err();
     assert!(error.contains("turbo"), "{error}");
 }
 
 #[test]
 fn bad_raw_in_alias_section_names_alias() {
-    let mut aliases = fixture_alias_raws();
+    let mut aliases = canonical_raws();
     aliases.insert("smart".into(), "без-слэша".into());
-    let error = from_parts(Some(&aliases), None).expect_err("кривой raw");
+    let error = SpawnModels::from_config(Some(&aliases), None).unwrap_err();
     assert!(error.contains("[executor.model_aliases].smart"), "{error}");
 }
 
 #[test]
-fn peak_gate_applies_only_to_target_provider() {
-    let provider = "zai-coding-plan";
-    let target = SpawnModel::parse("zai-coding-plan/glm#high").unwrap();
-    let other = SpawnModel::parse("opencode-go/hy4-flash#high").unwrap();
-    assert!(peak_applies(&target, provider));
-    assert!(!peak_applies(&other, provider));
-    let policy = SpawnPolicy {
-        cup: 7,
-        peak: PeakWindow {
-            enabled: true,
-            start_min: 0,
-            end_min: 1439,
-        },
-    };
+fn missing_agent_key_falls_back_to_canon() {
+    let aliases = ModelAliases::canonical();
+    let assignments = HashMap::from([("dreamer".to_string(), ModelAlias::Flash)]);
+    let models = SpawnModels::new(aliases, assignments);
     assert_eq!(
-        peak_policy_for_model(policy, &target, provider)
-            .peak
-            .enabled,
-        policy.peak.enabled
+        models.for_agent(Agent::Tester),
+        SpawnModels::canonical().for_agent(Agent::Tester)
     );
-    assert!(!peak_policy_for_model(policy, &other, provider).peak.enabled);
-    let window = PeakWindow {
-        enabled: true,
-        start_min: 0,
-        end_min: 1439,
-    };
-    assert!(window.holds(uwuwu_domain::UtcMinute {
-        minute_of_day: 0,
-        weekday: 1
-    }));
+    assert_eq!(models.for_default(), SpawnModels::canonical().for_default());
+    assert_eq!(
+        models.for_agent(Agent::Dreamer),
+        SpawnModel::parse(&crate::runtime_cfg::executor::aliases()["flash"]).unwrap(),
+        "явный ключ побеждает канон"
+    );
+}
+
+#[test]
+fn missing_default_key_logs_key_missing_and_uses_canon() {
+    use crate::pipeline::degraded_list_support::{has_exact_field, trap_events};
+    let aliases = ModelAliases::canonical();
+    let assignments = HashMap::from([("developer".to_string(), ModelAlias::Flash)]);
+    let models = SpawnModels::new(aliases, assignments);
+
+    let (guard, records) = trap_events();
+    let model = models.for_default();
+    drop(guard);
+
+    assert_eq!(model, SpawnModels::canonical().for_default());
+    assert!(
+        has_exact_field(
+            &records.lock().unwrap(),
+            "event",
+            "spawn_models.key_missing"
+        ),
+        "пропуск default — громкий warn, не тихая подмена"
+    );
 }
 
 #[test]
@@ -228,8 +345,26 @@ fn model_string_parses_with_variant() {
 }
 
 #[test]
-fn fixture_assignments_cover_every_agent() {
-    let assignments = fixture_assignment_raws();
+fn one_alias_edit_changes_whole_group() {
+    let mut aliases = canonical_raws();
+    aliases.insert("flash".into(), "p/new-flash#high".into());
+    let models = SpawnModels::from_config(Some(&aliases), None).unwrap();
+    let want = SpawnModel::parse("p/new-flash#high").unwrap();
+    for key in ["developer", "tester"] {
+        assert_eq!(models.get(key), Some(&want), "{key} — новый flash");
+    }
+    for key in ["default", "analyst"] {
+        assert_eq!(
+            models.get(key),
+            Some(&SpawnModel::parse(&aliases["common"]).unwrap()),
+            "{key} — common, правка flash его не задевает (#1830, #1833)"
+        );
+    }
+}
+
+#[test]
+fn canonical_assignments_cover_every_agent() {
+    let assignments = canonical_assignments();
     for agent in [
         Agent::Developer,
         Agent::PlanReviewer,
@@ -240,49 +375,9 @@ fn fixture_assignments_cover_every_agent() {
         Agent::AnalystReviewer,
         Agent::Dreamer,
     ] {
-        let key = crate::naming::agent_name(agent);
-        assert!(assignments.contains_key(key), "{key}: нет назначения");
+        assert!(
+            assignments.contains_key(crate::naming::agent_name(agent)),
+            "нет назначения для {agent:?}"
+        );
     }
-    assert!(assignments.contains_key("default"));
-}
-
-#[test]
-fn peak_filter_follows_shifted_model_including_synthetic_map() {
-    let provider = "zai-coding-plan";
-    let policy = SpawnPolicy {
-        cup: 10,
-        peak: PeakWindow {
-            enabled: true,
-            start_min: 360,
-            end_min: 600,
-        },
-    };
-    let models = from_parts(None, None).expect("фикстур валиден");
-    let shifted = models.for_agent_shifted(Agent::PlanReviewer, Complexity::Low);
-    assert!(!peak_applies(&shifted, provider));
-    assert!(
-        !peak_policy_for_model(policy, &shifted, provider)
-            .peak
-            .enabled
-    );
-
-    // Синтетическая карта: tester→common даёт присутствие под peak GLM.
-    let assignments = fixture_assignment_raws();
-    let mut shifted_assignments = assignments.clone();
-    shifted_assignments.insert("tester".into(), "common".into());
-    let synthetic =
-        from_parts(None, Some(&shifted_assignments)).expect("синтетическая карта валидна");
-    let tester = synthetic.for_agent_shifted(Agent::Tester, Complexity::High);
-    assert_eq!(
-        tester,
-        SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap()
-    );
-    assert!(peak_applies(&tester, provider));
-    // Провайдер пика из конфига: сдвинутая модель common под peak.
-    let common_under_peak = SpawnModel::parse("zai-coding-plan/glm-peak#high").unwrap();
-    assert!(peak_applies(&common_under_peak, provider));
-    assert_eq!(
-        peak_policy_for_model(policy, &common_under_peak, provider),
-        policy
-    );
 }

@@ -16,5 +16,5 @@ pub use semantic_backend::LanceSemanticBackend;
 /// остальные сайдкары ограничены `[pipeline] sidecar_timeout_ms`.
 /// Значение — из `[search] semantic_sync_budget` config.toml (uwuwu#1726).
 pub fn semantic_sync_budget() -> usize {
-    uwuwu_usecase::runtime_values::semantic_sync_budget()
+    uwuwu_usecase::runtime_cfg::search::budget()
 }

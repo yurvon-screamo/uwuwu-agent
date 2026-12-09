@@ -9,7 +9,8 @@ use uwuwu_domain::ModelRef;
 use uwuwu_usecase::{AgentSessionGateway, AssistantReply, Liveness, SessionInfo, SessionSpec};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
-// Пауза опроса ленты сессии — [bots] user_msg_poll_ms (uwuwu#1798).
+/// Пауза опроса ленты сессии (канал вердиктов shell env-gc).
+const USER_MSG_POLL: Duration = Duration::from_millis(3_000);
 
 pub struct OpencodeClient {
     base: String,
@@ -52,13 +53,12 @@ fn message_activity_ms(msg: &Value) -> Option<u64> {
 /// Возраст `time.busy` не доказывает оборванный ход: живой длинный ход
 /// продолжает писать сообщения, оборванный — молчит.
 fn session_busy(s: &serde_json::Value, now_ms: u64) -> bool {
+    const STALE_UPDATE_MS: u64 = 30 * 60_000;
     let busy_ms = s["time"]["busy"].as_u64();
     let idle_ms = s["time"]["idle"].as_u64();
     let updated_ms = s["time"]["updated"].as_u64();
     busy_ms.is_some_and(|b| idle_ms.is_none_or(|i| b > i))
-        && updated_ms.is_some_and(|u| {
-            now_ms.saturating_sub(u) < uwuwu_usecase::runtime_values::stale_update_ms()
-        })
+        && updated_ms.is_some_and(|u| now_ms.saturating_sub(u) < STALE_UPDATE_MS)
 }
 
 /// Тело ответа message-эндпоинта opencode: голый массив ИЛИ обёртка
@@ -239,7 +239,7 @@ impl OpencodeClient {
             http: reqwest::Client::builder()
                 .default_headers(headers)
                 .timeout(Duration::from_secs(
-                    uwuwu_usecase::runtime_values::gate_http_timeout_secs(),
+                    uwuwu_usecase::runtime_cfg::bots::gate_http_timeout_secs(),
                 ))
                 .build()
                 .expect("reqwest client"),
@@ -607,8 +607,8 @@ impl AgentSessionGateway for OpencodeClient {
         // source и env-гарда: churn спавнов кладёт новые сессии наверх.
         // uwuwu#1726: лимиты страниц списка сессий — [bots] session_page_limit
         // и session_max_pages, не константы в коде.
-        let page_limit = uwuwu_usecase::runtime_values::session_page_limit();
-        let max_pages = uwuwu_usecase::runtime_values::session_max_pages();
+        let page_limit = uwuwu_usecase::runtime_cfg::bots::session_page_limit();
+        let max_pages = uwuwu_usecase::runtime_cfg::bots::session_max_pages();
         let mut out = Vec::new();
         let mut cursor: Option<String> = None;
         for _ in 0..max_pages {
@@ -710,10 +710,7 @@ impl AgentSessionGateway for OpencodeClient {
         let (status, resp) = self
             .call(
                 None,
-                &format!(
-                    "/session/{session}/message?limit={}&order=desc",
-                    uwuwu_usecase::runtime_values::poll_limit()
-                ),
+                &format!("/session/{session}/message?limit=5&order=desc"),
                 reqwest::Method::GET,
                 None,
             )
@@ -788,10 +785,7 @@ impl AgentSessionGateway for OpencodeClient {
             if started.elapsed().as_millis() as u64 >= budget_ms {
                 return Ok(None);
             }
-            tokio::time::sleep(std::time::Duration::from_millis(
-                uwuwu_usecase::runtime_values::user_msg_poll_ms(),
-            ))
-            .await;
+            tokio::time::sleep(USER_MSG_POLL).await;
         }
     }
 
@@ -807,10 +801,7 @@ impl AgentSessionGateway for OpencodeClient {
         let (status, resp) = self
             .call(
                 None,
-                &format!(
-                    "/session/{session}/message?limit={}&order=desc",
-                    uwuwu_usecase::runtime_values::list_limit()
-                ),
+                &format!("/session/{session}/message?limit=10&order=desc"),
                 reqwest::Method::GET,
                 None,
             )
@@ -908,10 +899,7 @@ impl OpencodeClient {
         let (status, resp) = self
             .call(
                 None,
-                &format!(
-                    "/session/{session}/message?limit={}&order=desc",
-                    uwuwu_usecase::runtime_values::list_limit()
-                ),
+                &format!("/session/{session}/message?limit=10&order=desc"),
                 reqwest::Method::GET,
                 None,
             )
@@ -1325,6 +1313,32 @@ mod tests {
         assert!(
             !session_busy(&no_updated, now),
             "без time.updated слот не держится"
+        );
+    }
+
+    #[tokio::test]
+    async fn assistant_reply_reads_tool_calls_finish_from_live_tail() {
+        // #2150: живой хвост шага с тулой — assistant с finish=tool-calls
+        // остаётся последним содержательным сообщением, пока идёт долгий
+        // foreground-шаг. Именно этот маркер переживает тишину ленты.
+        let tail = serde_json::json!({
+            "data": [{
+                "id": "msg_t", "type": "assistant", "finish": "tool-calls",
+                "content": [{"type": "text", "text": ""}],
+                "time": { "created": 1790000000000u64 }
+            }]
+        })
+        .to_string();
+        let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", tail)]);
+        let reply = client(&base)
+            .last_assistant_reply("ses1")
+            .await
+            .expect("reply probe")
+            .expect("assistant message");
+        assert_eq!(reply.finish.as_deref(), Some("tool-calls"));
+        assert!(
+            reply.is_latest,
+            "последний содержательный блок — ассистент с tool-calls"
         );
     }
 
@@ -1874,6 +1888,23 @@ mod tests {
     async fn compact_http_error_is_err() {
         let (base, hits) = stub_multi(vec![("HTTP/1.1 500 Internal Server Error", "{}".into())]);
         assert!(client(&base).compact_session("ses1").await.is_err());
+        assert_eq!(hits.lock().expect("hits").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn compact_404_is_session_class_not_loss() {
+        // #1993: компакция — адмиссия, не session-scoped доставка. 404
+        // обязан идти в UsecaseError::Session (счётчик отказов границы),
+        // а не в SessionNotFound (маршрутизация потери сессии).
+        let (base, hits) = stub_multi(vec![("HTTP/1.1 404 Not Found", "{}".into())]);
+        let err = client(&base)
+            .compact_session("ses1")
+            .await
+            .expect_err("404 — отказ компакции");
+        assert!(
+            matches!(err, UsecaseError::Session(_)),
+            "404 компакции — класс Session, не loss: {err}"
+        );
         assert_eq!(hits.lock().expect("hits").len(), 1);
     }
 

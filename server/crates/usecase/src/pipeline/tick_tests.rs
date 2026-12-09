@@ -8,7 +8,7 @@
 use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
 use crate::pipeline::analyst_review::AnalystReviewUseCase;
 use crate::pipeline::dreamer::DreamerUseCase;
-use crate::pipeline::tick::{BoardPlan, Mode, TickOutcome, TickUseCase};
+use crate::pipeline::tick::{BoardPlan, Mode, TickOutcome, TickUseCase, PROBE_DEGRADE_MIN_ROWS};
 use crate::ports::{
     AgentSessionGateway, Clock, CommentRef, DreamerMark, PrState, TaskBoardRepo, TickStateStore,
 };
@@ -21,9 +21,11 @@ use uwuwu_domain::{
 };
 
 mod automerge;
+mod class_pair;
 mod compaction;
 mod cup;
 mod degraded;
+mod dev_boundary;
 mod fixtures;
 mod harness;
 mod kit;
@@ -34,6 +36,7 @@ mod pass_compact;
 mod pass_dreamer;
 mod pass_reviewer;
 mod peak;
+mod questions;
 mod reentry;
 mod role_harness;
 mod rounds;

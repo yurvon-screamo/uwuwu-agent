@@ -289,7 +289,7 @@ async fn verify_refuses_option_loss_with_journal_hint() {
 #[tokio::test]
 async fn verify_refuses_empty_field_values() {
     let (usecase, repo) = uc(FakeRepo::new(sample_options(), sample_dist()));
-    // класс инцидента origa: значение строки опустело
+    // класс инцидента demo-project: значение строки опустело
     *repo.dist_after_override.lock().expect("lock") = Some(HashMap::from([
         (1u64, Some("Wait".into())),
         (2u64, None),
@@ -418,7 +418,7 @@ async fn name_collision_refuses_before_mutation() {
 async fn project_outside_config_refuses() {
     let (usecase, _) = uc(FakeRepo::new(sample_options(), sample_dist()));
     let err = usecase
-        .rename("origa", "Wait", "Hold")
+        .rename("demo-project", "Wait", "Hold")
         .await
         .expect_err("fail");
     assert!(err.to_string().contains("not in config"), "{err}");

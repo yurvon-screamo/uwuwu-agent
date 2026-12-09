@@ -33,7 +33,7 @@ pub(crate) fn parse_gitea_pr_url(url: &str) -> Option<(String, String, String, u
 }
 
 /// Тело GET /repos/{o}/{r}/pulls/{n} → вердикт. ci_green=true — не
-/// «репо без PR-CI» (после срез 1 #1848 у foilcap PR-CI есть), а решение
+/// «репо без PR-CI» (после срез 1 #1848 у tool-project PR-CI есть), а решение
 /// 3 владельца (#1848): required-чеки держит сам форж — branch protection
 /// плюс нативный авто-мерж; фабрика CI не читает и не ждёт (поллинг
 /// запрещён). merged → Merged; closed → Closed; mergeable отсутствует

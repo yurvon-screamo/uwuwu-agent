@@ -66,11 +66,13 @@ async fn horizon_boundary_is_strict() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
         activity_ms: Some(NOW - 25 * 60_000),
         idle_reply: true,
-        background_busy_age: Some(crate::runtime_values::stall_job_horizon_ms()),
+        background_busy_age: Some(crate::pipeline::stall_gates::STALL_JOB_HORIZON_MS),
         jobs_err_sessions: Mutex::default(),
         ..FakeSessions::new()
     });
@@ -109,6 +111,8 @@ async fn suppression_releases_when_job_ends() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         })
     }
     fn sess_with_job(job_age: Option<u64>) -> Arc<FakeSessions> {
@@ -164,6 +168,8 @@ async fn old_job_trajectory_ping_then_escalation() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
         activity_ms: Some(NOW - 25 * 60_000),
@@ -217,6 +223,8 @@ async fn jobs_probe_skipped_while_silence_below_gate() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
         // тишина 5 минут — ниже мягкого гейта тишины
@@ -260,6 +268,8 @@ async fn jobs_probe_skipped_within_round_interval() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
         // тишина 25 минут — мягкий гейт пройден, сталл-проход идёт

@@ -13,6 +13,7 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import {
   applyFilters,
+  hiddenNotes,
   parseSarif,
   renderReport,
   type QltyFinding,
@@ -93,6 +94,9 @@ export async function runReview(input: ReviewInput, deps: ReviewDeps = realDeps)
   const level = input.level ?? "low"
   const deltaFiltered = applyFilters(delta.findings, { paths: input.paths, level })
   const smellsFiltered = applyFilters(smells, { paths: input.paths, level })
+  // Порог режет note-находки форматтеров (uwuwu#2186): без счёта отсечённого
+  // вердикт выглядит чистым, хотя CI по fmt красный. Считаем по обоим каналам.
+  const hidden = hiddenNotes([...delta.findings, ...smells], { paths: input.paths, level })
 
   const markdown = renderReport({
     qltyVersion: delta.qltyVersion,
@@ -103,6 +107,7 @@ export async function runReview(input: ReviewInput, deps: ReviewDeps = realDeps)
     notes,
     delta: deltaFiltered,
     smells: smellsFiltered,
+    hidden,
   })
 
   return {

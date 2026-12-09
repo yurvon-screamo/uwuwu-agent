@@ -117,6 +117,8 @@ pub fn decide(task: &Task) -> Action {
 }
 
 /// Гейт спавна: пик-окно держит не-high, CUP держит сверх капа.
+/// `high_bypass` — право high-приоритета проходить окно; для ревьюер-
+/// стадий оно снято (#2206): даже high ждёт конца пика.
 pub fn gate(
     task: &Task,
     action: &Action,
@@ -124,10 +126,23 @@ pub fn gate(
     active: usize,
     now: UtcMinute,
 ) -> Gate {
+    gate_with_high_bypass(task, action, policy, active, now, true)
+}
+
+/// Тот же гейт с явным правом high-обходa. Чистая функция: решение о
+/// праве принимает слой, который знает слот и модель этапа.
+pub fn gate_with_high_bypass(
+    task: &Task,
+    action: &Action,
+    policy: SpawnPolicy,
+    active: usize,
+    now: UtcMinute,
+    high_bypass: bool,
+) -> Gate {
     let Action::Spawn { .. } = action else {
         return Gate::Allowed;
     };
-    if policy.peak.holds(now) && task.priority() != Priority::High {
+    if policy.peak.holds(now) && (!high_bypass || task.priority() != Priority::High) {
         return Gate::DeferredPeak;
     }
     if active >= policy.cup {
@@ -162,6 +177,12 @@ pub fn is_continuation(task: &Task) -> bool {
     };
     task.session_of(slot).is_some() || task.status() != Status::Design
 }
+
+/// Кап подряд request_changes ревью-контура (#1311; порог 7 — слово
+/// владельца 03.12, задача #1884: «пороги кол-ва ревью надо поднять
+/// с 3 до 7»): 7-й подряд без approve эскалирует строку владельцу
+/// вместо назначения следующего раунда.
+pub const REVIEW_ROUND_CAP: u32 = 7;
 
 /// Шаг цикл-гварда ревью-контура на статус-переходе строки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,14 +242,13 @@ pub fn review_round_step(
     current: Status,
     rounds: u32,
     verdict: Option<ReviewVerdict>,
-    cap: u32,
 ) -> ReviewRoundStep {
     use Status::{Design, InProgress, ReviewPlan, ReviewResult, ReviewTesting, Testing};
     let Some(prev) = prev else {
         return ReviewRoundStep::None;
     };
     let count = |next: u32| ReviewRoundStep::Count {
-        escalate: next >= cap,
+        escalate: next >= REVIEW_ROUND_CAP,
     };
     match (prev, current) {
         (ReviewResult, InProgress) | (ReviewPlan, Design) | (ReviewTesting, Testing) => {
@@ -300,8 +320,6 @@ impl SpawnLoop {
 
 #[cfg(test)]
 mod tests {
-
-    const CAP: u32 = 7;
     use super::*;
 
     fn task(status: Status) -> Task {
@@ -423,7 +441,7 @@ mod tests {
     #[test]
     fn review_rounds_count_and_escalate_at_cap() {
         // первый-шестой request_changes — счёт без эскалации; 7-й — кап
-        let step = |prev, cur, rounds| review_round_step(prev, cur, rounds, None, CAP);
+        let step = |prev, cur, rounds| review_round_step(prev, cur, rounds, None);
         assert_eq!(
             step(Some(Status::ReviewResult), Status::InProgress, 0),
             ReviewRoundStep::Count { escalate: false }
@@ -460,36 +478,24 @@ mod tests {
         let rc = Some(ReviewVerdict::RequestChanges);
         let approve = Some(ReviewVerdict::Approve);
         assert_eq!(
-            review_round_step(Some(Status::ReviewResult), Status::InProgress, 0, rc, CAP),
+            review_round_step(Some(Status::ReviewResult), Status::InProgress, 0, rc),
             ReviewRoundStep::Count { escalate: false }
         );
         assert_eq!(
-            review_round_step(Some(Status::ReviewResult), Status::InProgress, 1, rc, CAP),
+            review_round_step(Some(Status::ReviewResult), Status::InProgress, 1, rc),
             ReviewRoundStep::Count { escalate: false }
         );
         assert_eq!(
-            review_round_step(Some(Status::ReviewResult), Status::InProgress, 2, rc, CAP),
+            review_round_step(Some(Status::ReviewResult), Status::InProgress, 2, rc),
             ReviewRoundStep::Count { escalate: false }
         );
         assert_eq!(
-            review_round_step(
-                Some(Status::ReviewResult),
-                Status::InProgress,
-                6,
-                approve,
-                CAP
-            ),
+            review_round_step(Some(Status::ReviewResult), Status::InProgress, 6, approve),
             ReviewRoundStep::Reset,
             "Low-only approve на 7-м переходе — сброс серии, не эскалация"
         );
         assert_eq!(
-            review_round_step(
-                Some(Status::ReviewTesting),
-                Status::Testing,
-                6,
-                approve,
-                CAP
-            ),
+            review_round_step(Some(Status::ReviewTesting), Status::Testing, 6, approve),
             ReviewRoundStep::Reset,
             "та же пара цикла у тест-ревьювера (approve-with-notes → Testing) — сброс серии"
         );
@@ -501,24 +507,12 @@ mod tests {
         // считаются одинаково — калибровка капа не меняется
         for verdict in [None, Some(ReviewVerdict::RequestChanges)] {
             assert_eq!(
-                review_round_step(
-                    Some(Status::ReviewResult),
-                    Status::InProgress,
-                    6,
-                    verdict,
-                    CAP
-                ),
+                review_round_step(Some(Status::ReviewResult), Status::InProgress, 6, verdict),
                 ReviewRoundStep::Count { escalate: true },
                 "verdict {verdict:?}: 7-й переход счётной пары — кап"
             );
             assert_eq!(
-                review_round_step(
-                    Some(Status::ReviewTesting),
-                    Status::Testing,
-                    6,
-                    verdict,
-                    CAP
-                ),
+                review_round_step(Some(Status::ReviewTesting), Status::Testing, 6, verdict),
                 ReviewRoundStep::Count { escalate: true },
                 "verdict {verdict:?}: тест-контур — тот же кап"
             );
@@ -543,7 +537,7 @@ mod tests {
     #[test]
     fn review_rounds_test_cycle_counts_resets_and_escalates() {
         // #1413: пара тест-ревью цикла — тот же счёт, тот же кап
-        let step = |prev, cur, rounds| review_round_step(prev, cur, rounds, None, CAP);
+        let step = |prev, cur, rounds| review_round_step(prev, cur, rounds, None);
         assert_eq!(
             step(Some(Status::ReviewTesting), Status::Testing, 0),
             ReviewRoundStep::Count { escalate: false }
@@ -577,7 +571,7 @@ mod tests {
 
     #[test]
     fn review_rounds_reentry_and_foreign_transitions_are_none() {
-        let step = |prev, cur, rounds| review_round_step(prev, cur, rounds, None, CAP);
+        let step = |prev, cur, rounds| review_round_step(prev, cur, rounds, None);
         // ре-вход в ревью (дев закончил) — не событие счётчика
         assert_eq!(
             step(Some(Status::InProgress), Status::ReviewResult, 1),
@@ -601,7 +595,7 @@ mod tests {
 
     #[test]
     fn review_rounds_reset_on_approve_and_owner_takeover() {
-        let step = |prev, cur, rounds| review_round_step(prev, cur, rounds, None, CAP);
+        let step = |prev, cur, rounds| review_round_step(prev, cur, rounds, None);
         // approve результата: ревьювер передал в тестирование — цикл сошёлся
         assert_eq!(
             step(Some(Status::ReviewResult), Status::Testing, 2),

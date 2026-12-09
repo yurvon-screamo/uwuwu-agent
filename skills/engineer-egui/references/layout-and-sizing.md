@@ -1,7 +1,7 @@
 # Layout, sizing and DPI
 
-Sources: egui 0.37 `Sides` and `egui_extras` 0.37 `StripBuilder`, foilcap
-ADR-028 and ADR-030, the plan of foilcap task #1722, and the egui 0.37
+Sources: egui 0.37 `Sides` and `egui_extras` 0.37 `StripBuilder`, tool-project
+ADR-028 and ADR-030, the plan of tool-project task #1722, and the egui 0.37
 experience article in uwuwu.
 
 ## Points are not pixels
@@ -59,7 +59,7 @@ even on broken code.
 A table inside a markdown stream gets a viewport with zero height when the
 parent allocates no height. `ScrollArea::horizontal` then receives no pointer
 containment, and its content is clipped. A **local** `framed()` helper in
-foilcap `ai-toolbox-ui/src/app.rs` has the same effect on viewport-dependent
+tool-project `toolkit-ui/src/app.rs` has the same effect on viewport-dependent
 widgets: it wraps content in `egui::Frame::new()` with a
 `Layout::left_to_right(Align::TOP)` and can give the stream about 20 points of
 height. This is product code, not an egui API. egui 0.37 has no `framed`
@@ -89,7 +89,6 @@ bars are visible when there is something to scroll. Set table cells to
 - No manual merge of PNG baselines. Regenerate on the final tree after the
   competing change is merged.
 
-Source slugs in uwuwu: `Projects/foilcap/ADR/ADR-028: Таблицы чата рендерит
-приложение над живым h-скроллом; тонкие скроллбары глобально`,
-`Projects/foilcap/ADR/ADR-030: Дизайн-система ai-toolbox-ui — vendored-subset
-от craft-launcher`, and the foilcap UI-fix runbook.
+Sources in uwuwu: ADR-028 (chat tables over a live h-scroll) and ADR-030 (design-system tokens
+of the vendored subset) of `tool-project`, plus its UI-fix runbook. Resolve the live
+slugs via `uwuwu_search` — names are not inlined here.

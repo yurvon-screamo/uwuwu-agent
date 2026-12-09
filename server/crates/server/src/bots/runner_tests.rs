@@ -2,19 +2,6 @@
 //! (private-only, greeting, реплай, чанки, сессии) и матрица жизненного
 //! цикла супервизора (spawn/stop/recreate/re-arm/hot/state/бэкофф).
 
-/// Фикстур алиасов бот-контура (uwuwu#1798) — явные raw-модели.
-fn test_aliases() -> ModelAliases {
-    let aliases: HashMap<String, String> = [
-        ("flash", "opencode-go/hy4-flash#high"),
-        ("common", "opencode-go/deepseek-v4.1-flash#high"),
-        ("smart", "zai-coding-plan/glm-5.4#high"),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v.to_string()))
-    .collect();
-    ModelAliases::from_map(&aliases).expect("fixture")
-}
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -98,12 +85,21 @@ impl WikiRepo for FakeWiki {
             .insert(slug.into(), content.into());
         Ok(())
     }
-    async fn append_doc(&self, slug: &str, line: &str, _m: &str) -> UsecaseResult<usize> {
+    async fn append_doc(
+        &self,
+        slug: &str,
+        line: &str,
+        _m: &str,
+        _now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::AppendOutcome> {
         let mut docs = self.docs.lock().expect("wiki lock");
         let e = docs.entry(slug.into()).or_default();
         e.push('\n');
         e.push_str(line);
-        Ok(e.lines().count())
+        Ok(uwuwu_usecase::AppendOutcome {
+            lines: e.lines().count(),
+            fm: uwuwu_usecase::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 
@@ -578,14 +574,14 @@ struct MemTickState {
 }
 
 impl TickStateStore for MemTickState {
-    fn last_comment_id(&self, _b: &str, _n: u64) -> Option<String> {
+    fn last_comment_id_for(&self, _b: &str, _n: u64, _s: Slot, _session: &str) -> Option<String> {
         None
     }
+    fn set_last_comment_id_for(&self, _b: &str, _n: u64, _s: Slot, _session: &str, _id: &str) {}
     fn last_seen_status(&self, _b: &str, _n: u64) -> Option<Status> {
         None
     }
     fn set_last_seen_status(&self, _b: &str, _n: u64, _s: Status) {}
-    fn set_last_comment_id(&self, _b: &str, _n: u64, _id: &str) {}
     fn dreamer_mark(&self, session: &str) -> Option<DreamerMark> {
         self.dreamer_marks
             .lock()
@@ -617,6 +613,10 @@ impl TickStateStore for MemTickState {
     }
     fn set_round_reentry_pending(&self, _b: &str, _n: u64) {}
     fn clear_round_reentry_pending(&self, _b: &str, _n: u64) {}
+    fn dev_boundary(&self, _b: &str, _n: u64) -> Option<(u32, bool)> {
+        None
+    }
+    fn set_dev_boundary(&self, _b: &str, _n: u64, _: Option<(u32, bool)>) {}
     fn mark_spawn(&self, _b: &str, _n: u64, _s: Slot, _at: u64) {}
     fn last_analys_ms(&self, _b: &str, _n: u64) -> Option<u64> {
         None
@@ -631,6 +631,10 @@ impl TickStateStore for MemTickState {
     }
     fn mark_lost_session(&self, _: &str, _: u64, _: Status) {}
     fn clear_lost_session(&self, _: &str, _: u64) {}
+    fn class_conflict_explained(&self, _: &str, _: u64) -> bool {
+        false
+    }
+    fn set_class_conflict_explained(&self, _: &str, _: u64, _: bool) {}
     fn mark_analys_spawn(&self, _b: &str, _n: u64, _at: u64) {}
     fn last_analys_review_ms(&self, _b: &str, _n: u64) -> Option<u64> {
         None
@@ -769,7 +773,7 @@ fn assert_event_logged(records: &[String], needle: &str) {
 fn doc_md(model: &str, token_env: &str, manual: &str) -> String {
     format!(
         "---\ntitle: Проба\nmodel: {model}\ntoken_env: {token_env}\n\
-         owner: yurvon\nworkspace: /tmp/opencode\ngreeting: привет-привет\n---\n\n{manual}"
+         owner: operator\nworkspace: /tmp/opencode\ngreeting: привет-привет\n---\n\n{manual}"
     )
 }
 
@@ -833,7 +837,7 @@ fn group_update(id: u64) -> TgUpdate {
             message_id: id as i64,
             chat_type: "group".into(),
             chat_id: -100,
-            from_username: Some("yurvon".into()),
+            from_username: Some("operator".into()),
             text: Some("из группы".into()),
             caption: None,
             media: None,
@@ -900,19 +904,18 @@ fn supervisor(
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
     );
-    let mut sup = BotSupervisor::new(crate::bots::supervisor::BotSupervisorDeps {
+    let mut sup = BotSupervisor::new(
         wiki,
         sessions,
         state,
-        assets: FakeAssets::new(),
-        tick_state: Arc::new(MemTickState::default()),
+        FakeAssets::new(),
+        Arc::new(MemTickState::default()),
         clock,
-        make_tg: Arc::new(move |_| {
+        Arc::new(move |_| {
             let handle = tg.clone();
             Arc::new(TgHandle(handle)) as Arc<dyn TelegramGateway>
         }),
-        model_aliases: test_aliases(),
-    });
+    );
     sup.token_of = Arc::new(move |env| tokens.get(env).cloned());
     sup.reply_cap_ms = 300;
     sup.reply_poll_ms = 10;
@@ -963,7 +966,7 @@ fn step_reply(created_ms: u64, text: &str, finish: &str) -> AssistantReply {
 /// ловится поллингом), доставляется только финальный finish='stop'.
 #[tokio::test]
 async fn intermediate_toolcall_step_not_delivered() {
-    let tg = FakeTg::new(vec![private_update(6, "yurvon", "многошаговый ход")]);
+    let tg = FakeTg::new(vec![private_update(6, "operator", "многошаговый ход")]);
     let sessions = FakeSessions::new();
     sessions.auto_reply.store(false, Ordering::SeqCst);
     sessions.script.lock().expect("lock").push(step_reply(
@@ -983,7 +986,7 @@ async fn intermediate_toolcall_step_not_delivered() {
         state.clone(),
         1_000,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     ));
     let ok = wait_until(
         || {
@@ -1006,7 +1009,7 @@ async fn intermediate_toolcall_step_not_delivered() {
 /// после появления finish='stop'.
 #[tokio::test]
 async fn streaming_step_not_delivered_until_stop() {
-    let tg = FakeTg::new(vec![private_update(9, "yurvon", "ход в стриме")]);
+    let tg = FakeTg::new(vec![private_update(9, "operator", "ход в стриме")]);
     let sessions = FakeSessions::new();
     sessions.auto_reply.store(false, Ordering::SeqCst);
     sessions.script.lock().expect("lock").push(AssistantReply {
@@ -1028,7 +1031,7 @@ async fn streaming_step_not_delivered_until_stop() {
         state.clone(),
         1_000,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     ));
     let ok = wait_until(
         || {
@@ -1051,7 +1054,7 @@ async fn streaming_step_not_delivered_until_stop() {
 /// доставляется.
 #[tokio::test]
 async fn finished_empty_text_not_answered() {
-    let tg = FakeTg::new(vec![private_update(10, "yurvon", "вопрос без ответа")]);
+    let tg = FakeTg::new(vec![private_update(10, "operator", "вопрос без ответа")]);
     let sessions = FakeSessions::new();
     sessions.auto_reply.store(false, Ordering::SeqCst);
     // залипающий шаг: тула отработали (finish='stop'), текста нет
@@ -1067,7 +1070,7 @@ async fn finished_empty_text_not_answered() {
         state.clone(),
         80,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     ));
     let ok = wait_until(
         || {
@@ -1087,7 +1090,7 @@ async fn finished_empty_text_not_answered() {
 
 #[tokio::test]
 async fn private_owner_message_prompts_and_replies() {
-    let tg = FakeTg::new(vec![private_update(7, "yurvon", "заявка из ТГ")]);
+    let tg = FakeTg::new(vec![private_update(7, "operator", "заявка из ТГ")]);
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     let task = spawn_bot_task(deps(
@@ -1096,7 +1099,7 @@ async fn private_owner_message_prompts_and_replies() {
         state.clone(),
         1_000,
         10,
-        BotLive::new(Some("yurvon".into()), None, "создавай Draft".into()),
+        BotLive::new(Some("operator".into()), None, "создавай Draft".into()),
     ));
     let ok = wait_until(
         || !tg.sent_snapshot().is_empty() && !sessions.prompts_snapshot().is_empty(),
@@ -1148,7 +1151,7 @@ async fn group_message_absorbed_without_prompt() {
 
 #[tokio::test]
 async fn start_answers_greeting_without_llm() {
-    let tg = FakeTg::new(vec![private_update(1, "yurvon", "/start")]);
+    let tg = FakeTg::new(vec![private_update(1, "operator", "/start")]);
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     let task = spawn_bot_task(deps(
@@ -1158,7 +1161,7 @@ async fn start_answers_greeting_without_llm() {
         1_000,
         10,
         BotLive::new(
-            Some("yurvon".into()),
+            Some("operator".into()),
             Some("привет-привет".into()),
             "м".into(),
         ),
@@ -1172,7 +1175,7 @@ async fn start_answers_greeting_without_llm() {
 
 #[tokio::test]
 async fn reply_timeout_sends_fallback() {
-    let tg = FakeTg::new(vec![private_update(2, "yurvon", "медленный вопрос")]);
+    let tg = FakeTg::new(vec![private_update(2, "operator", "медленный вопрос")]);
     let sessions = FakeSessions::new();
     sessions.auto_reply.store(false, Ordering::SeqCst); // сессия молчит
     let state = Arc::new(FakeState::default());
@@ -1182,7 +1185,7 @@ async fn reply_timeout_sends_fallback() {
         state.clone(),
         80,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     ));
     let ok = wait_until(
         || {
@@ -1199,7 +1202,7 @@ async fn reply_timeout_sends_fallback() {
 
 #[tokio::test]
 async fn long_reply_chunked() {
-    let tg = FakeTg::new(vec![private_update(5, "yurvon", "дай длинно")]);
+    let tg = FakeTg::new(vec![private_update(5, "operator", "дай длинно")]);
     let sessions = FakeSessions::new();
     sessions.auto_reply.store(false, Ordering::SeqCst);
     *sessions.on_prompt.lock().expect("lock") = Some(AssistantReply {
@@ -1216,7 +1219,7 @@ async fn long_reply_chunked() {
         state.clone(),
         1_000,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     ));
     let ok = wait_until(|| tg.sent_snapshot().len() >= 3, 2000).await;
     task.abort();
@@ -1233,7 +1236,7 @@ async fn long_reply_chunked() {
 async fn send_failure_holds_offset_and_retries() {
     let tg = FakeTg::new(vec![private_update(
         4,
-        "yurvon",
+        "operator",
         "не дойдёт с первого раза",
     )]);
     let sessions = FakeSessions::new();
@@ -1246,7 +1249,7 @@ async fn send_failure_holds_offset_and_retries() {
         state.clone(),
         1_000,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     ));
     // сбой отправки при сбросе батча: offset держится, сброс повторяется
     let held = wait_until(
@@ -1287,7 +1290,7 @@ async fn send_failure_holds_offset_and_retries() {
 #[tokio::test]
 async fn alive_session_reused_dead_recreated() {
     // живая сессия в state — реюз без create
-    let tg = FakeTg::new(vec![private_update(9, "yurvon", "раз")]);
+    let tg = FakeTg::new(vec![private_update(9, "operator", "раз")]);
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     state.set_bot_session(SLUG, Some("ses_old"));
@@ -1297,7 +1300,7 @@ async fn alive_session_reused_dead_recreated() {
         state.clone(),
         1_000,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     ));
     wait_until(|| !tg.sent_snapshot().is_empty(), 2000).await;
     task.abort();
@@ -1308,7 +1311,7 @@ async fn alive_session_reused_dead_recreated() {
     assert_eq!(state.bot_session(SLUG).as_deref(), Some("ses_old"));
 
     // unknown (гейт недоступен) — тоже реюз: рестарт гейта не плодит дубли
-    let tg2 = FakeTg::new(vec![private_update(11, "yurvon", "три")]);
+    let tg2 = FakeTg::new(vec![private_update(11, "operator", "три")]);
     let sessions2 = FakeSessions::new();
     sessions2.set_liveness("ses_old", Liveness::Unknown);
     let state2 = Arc::new(FakeState::default());
@@ -1319,7 +1322,7 @@ async fn alive_session_reused_dead_recreated() {
         state2.clone(),
         1_000,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     ));
     wait_until(|| !tg2.sent_snapshot().is_empty(), 2000).await;
     task2.abort();
@@ -1329,7 +1332,7 @@ async fn alive_session_reused_dead_recreated() {
     );
 
     // мёртвая — пересоздание
-    let tg3 = FakeTg::new(vec![private_update(10, "yurvon", "два")]);
+    let tg3 = FakeTg::new(vec![private_update(10, "operator", "два")]);
     let sessions3 = FakeSessions::new();
     sessions3.set_liveness("ses_old", Liveness::Dead);
     let state3 = Arc::new(FakeState::default());
@@ -1340,7 +1343,7 @@ async fn alive_session_reused_dead_recreated() {
         state3.clone(),
         1_000,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     ));
     let ok = wait_until(
         || {
@@ -1365,14 +1368,14 @@ async fn fresh_bot_session_marked_forever_for_dreamer() {
     // бот после деплоя становится перманентным кандидатом дримера:
     // сообщение → idle → дрим → снова (ревью #1306, high).
     let tick_state = Arc::new(MemTickState::default());
-    let update = private_update(12, "yurvon", "первое сообщение боту");
+    let update = private_update(12, "operator", "первое сообщение боту");
     let mut d = deps(
         FakeTg::new(vec![update.clone()]),
         FakeSessions::new(),
         Arc::new(FakeState::default()),
         1,
         1,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     );
     d.tick_state = tick_state.clone();
     let msg = update.message.expect("private-апдейт несёт message");
@@ -1396,7 +1399,7 @@ async fn doc_created_spawns_bot_and_survives_ticks() {
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     let clock = FakeClock::at(10_000);
-    let tg = FakeTg::new(vec![private_update(1, "yurvon", "привет")]);
+    let tg = FakeTg::new(vec![private_update(1, "operator", "привет")]);
     let sup = Arc::new(supervisor(
         wiki.clone(),
         sessions.clone(),
@@ -1425,7 +1428,7 @@ async fn doc_removed_stops_bot_keeps_session() {
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     let clock = FakeClock::at(10_000);
-    let tg = FakeTg::new(vec![private_update(1, "yurvon", "привет")]);
+    let tg = FakeTg::new(vec![private_update(1, "operator", "привет")]);
     let sup = Arc::new(supervisor(
         wiki.clone(),
         sessions.clone(),
@@ -1455,7 +1458,7 @@ async fn model_change_recreates_session_memory_reset() {
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     let clock = FakeClock::at(10_000);
-    let tg = FakeTg::new(vec![private_update(1, "yurvon", "привет")]);
+    let tg = FakeTg::new(vec![private_update(1, "operator", "привет")]);
     let sup = Arc::new(supervisor(
         wiki.clone(),
         sessions.clone(),
@@ -1469,7 +1472,7 @@ async fn model_change_recreates_session_memory_reset() {
     let old_session = state.bot_session(SLUG).unwrap();
     wiki.set_doc(DOC_SLUG, &doc_md("p/m2", "UWUWU_BOT_TOKEN_T3", "м"));
     sup.tick().await.unwrap();
-    tg.inject(private_update(2, "yurvon", "второе")); // сессия ленивая — создаётся на сообщении
+    tg.inject(private_update(2, "operator", "второе")); // сессия ленивая — создаётся на сообщении
     let ok = wait_until(
         || {
             state.bot_session(SLUG).is_some()
@@ -1492,7 +1495,7 @@ async fn model_alias_in_doc_resolves_to_configured_raw_model() {
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     let clock = FakeClock::at(10_000);
-    let tg = FakeTg::new(vec![private_update(1, "yurvon", "привет")]);
+    let tg = FakeTg::new(vec![private_update(1, "operator", "привет")]);
     let mut sup = supervisor(
         wiki,
         sessions.clone(),
@@ -1523,7 +1526,7 @@ async fn unknown_model_alias_does_not_spawn_bot() {
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     let clock = FakeClock::at(10_000);
-    let tg = FakeTg::new(vec![private_update(1, "yurvon", "привет")]);
+    let tg = FakeTg::new(vec![private_update(1, "operator", "привет")]);
     let sup = supervisor(
         wiki,
         sessions.clone(),
@@ -1554,7 +1557,7 @@ async fn alias_change_recreates_session_with_new_raw_model() {
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     let clock = FakeClock::at(10_000);
-    let tg = FakeTg::new(vec![private_update(1, "yurvon", "привет")]);
+    let tg = FakeTg::new(vec![private_update(1, "operator", "привет")]);
     let mut sup = supervisor(
         wiki.clone(),
         sessions.clone(),
@@ -1580,7 +1583,7 @@ async fn alias_change_recreates_session_with_new_raw_model() {
         &doc_md("flash", "UWUWU_BOT_TOKEN_ALIAS_FLIP", "м"),
     );
     sup.tick().await.unwrap();
-    tg.inject(private_update(2, "yurvon", "второе"));
+    tg.inject(private_update(2, "operator", "второе"));
     let ok = wait_until(
         || {
             state.bot_session(SLUG).is_some()
@@ -1602,7 +1605,7 @@ async fn token_env_change_rearms_keeps_session() {
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     let clock = FakeClock::at(10_000);
-    let tg = FakeTg::new(vec![private_update(1, "yurvon", "привет")]);
+    let tg = FakeTg::new(vec![private_update(1, "operator", "привет")]);
     let sup = Arc::new(supervisor(
         wiki.clone(),
         sessions.clone(),
@@ -1619,7 +1622,7 @@ async fn token_env_change_rearms_keeps_session() {
     let session = state.bot_session(SLUG).unwrap();
     wiki.set_doc(DOC_SLUG, &doc_md("p/m", "UWUWU_BOT_TOKEN_T4B", "м"));
     sup.tick().await.unwrap();
-    tg.inject(private_update(2, "yurvon", "второе")); // новая задача получит сообщение
+    tg.inject(private_update(2, "operator", "второе")); // новая задача получит сообщение
     let ok = wait_until(
         || {
             sessions
@@ -1653,7 +1656,7 @@ async fn manual_edit_is_hot_without_restart() {
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     let clock = FakeClock::at(10_000);
-    let tg = FakeTg::new(vec![private_update(1, "yurvon", "вопрос")]);
+    let tg = FakeTg::new(vec![private_update(1, "operator", "вопрос")]);
     let sup = Arc::new(supervisor(
         wiki.clone(),
         sessions.clone(),
@@ -1672,7 +1675,7 @@ async fn manual_edit_is_hot_without_restart() {
         &doc_md("p/m", "UWUWU_BOT_TOKEN_T5", "новая методичка"),
     );
     sup.tick().await.unwrap();
-    tg.inject(private_update(2, "yurvon", "второй вопрос"));
+    tg.inject(private_update(2, "operator", "второй вопрос"));
     // сообщение после горячего обновления — промпт несёт новую методичку
     let ok = wait_until(
         || {
@@ -1720,7 +1723,7 @@ async fn supervisor_restart_restores_bots_with_memory() {
         vec![("UWUWU_BOT_TOKEN_T6", "tok")],
     ));
     sup2.tick().await.unwrap();
-    sup2_tg.inject(private_update(2, "yurvon", "после рестарта"));
+    sup2_tg.inject(private_update(2, "operator", "после рестарта"));
     let ok = wait_until(|| !sup2_tg.sent_snapshot().is_empty(), 2000).await;
     assert!(ok, "восстановленный бот отвечает");
     assert!(sup2.is_running(SLUG), "бот восстановлен");
@@ -1810,22 +1813,7 @@ async fn broken_spec_fails_loudly_without_spawn() {
 fn stop_reason_discriminates_the_three_cases() {
     use super::supervisor::stop_reason;
     use uwuwu_domain::BotSpec;
-    use uwuwu_usecase::bots::parse_bot_doc_with_aliases;
-    use uwuwu_usecase::ModelAliases;
-    fn test_aliases() -> ModelAliases {
-        let aliases: std::collections::HashMap<String, String> = [
-            ("flash", "opencode-go/hy4-flash#high"),
-            ("common", "opencode-go/deepseek-v4.1-flash#high"),
-            ("smart", "zai-coding-plan/glm-5.4#high"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
-        ModelAliases::from_map(&aliases).expect("fixture")
-    }
-    fn parse_bot_doc(slug: &str, md: &str) -> Result<BotSpec, String> {
-        parse_bot_doc_with_aliases(slug, md, &test_aliases())
-    }
+    use uwuwu_usecase::bots::parse_bot_doc;
     // регресс диагностики: одна причина на случай, не одна строка на три
     assert_eq!(stop_reason(None), Some("док снесён или переименован"));
     let broken: Result<BotSpec, String> = Err("нет fm model".into());
@@ -1853,7 +1841,7 @@ async fn manual_rides_once_not_every_message() {
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     let live = BotLive::new(
-        Some("yurvon".into()),
+        Some("operator".into()),
         Some("привет".into()),
         "методичка-тело".into(),
     );
@@ -1866,7 +1854,7 @@ async fn manual_rides_once_not_every_message() {
         live,
     );
     // сообщение 1: промпт несёт методичку (бутстрап)
-    let u1 = private_update(1, "yurvon", "вопрос один");
+    let u1 = private_update(1, "operator", "вопрос один");
     process_message(&deps0, u1.message.as_ref().unwrap())
         .await
         .unwrap();
@@ -1878,7 +1866,7 @@ async fn manual_rides_once_not_every_message() {
         );
     }
     // сообщение 2: тот же hash — промпт чистый
-    let u2 = private_update(2, "yurvon", "вопрос два");
+    let u2 = private_update(2, "operator", "вопрос два");
     process_message(&deps0, u2.message.as_ref().unwrap())
         .await
         .unwrap();
@@ -1903,12 +1891,12 @@ async fn manual_rides_once_not_every_message() {
         50,
         5,
         BotLive::new(
-            Some("yurvon".into()),
+            Some("operator".into()),
             Some("привет".into()),
             "новая-методичка".into(),
         ),
     );
-    let u3 = private_update(3, "yurvon", "вопрос три");
+    let u3 = private_update(3, "operator", "вопрос три");
     process_message(&deps1, u3.message.as_ref().unwrap())
         .await
         .unwrap();
@@ -1929,13 +1917,13 @@ async fn agent_mode_prompt_is_raw_text() {
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     let live = BotLive::new(
-        Some("yurvon".into()),
+        Some("operator".into()),
         None,
         "методичка-дока-игнорируется".into(),
     );
     let mut d = deps(FakeTg::new(vec![]), sessions.clone(), state, 50, 5, live);
     d.structural.agent = Some("marketing".into());
-    let u = private_update(1, "yurvon", "чистый вопрос");
+    let u = private_update(1, "operator", "чистый вопрос");
     process_message(&d, u.message.as_ref().unwrap())
         .await
         .unwrap();
@@ -1951,7 +1939,7 @@ async fn agent_mode_prompt_is_raw_text() {
 /// режим» жил только в памяти до рестарта, manual уезжал повторно).
 #[tokio::test]
 async fn manual_hash_save_failure_is_logged() {
-    let tg = FakeTg::new(vec![private_update(30, "yurvon", "вопрос")]);
+    let tg = FakeTg::new(vec![private_update(30, "operator", "вопрос")]);
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     // живая сессия в state — ensure_session идёт коротким путём без save:
@@ -1965,9 +1953,9 @@ async fn manual_hash_save_failure_is_logged() {
         state,
         1_000,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     );
-    let u = private_update(30, "yurvon", "вопрос");
+    let u = private_update(30, "operator", "вопрос");
     process_message(&deps0, u.message.as_ref().unwrap())
         .await
         .expect("сбой персиста не рвёт обработку сообщения");
@@ -2020,7 +2008,7 @@ fn deps_with_assets(
         Arc::new(FakeState::default()),
         1_000,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     );
     d.assets = assets;
     d
@@ -2032,7 +2020,7 @@ fn deps_with_assets(
 async fn owner_photo_reaches_session_prompt_with_url() {
     let tg = FakeTg::new(vec![media_update(
         21,
-        "yurvon",
+        "operator",
         MediaKind::Photo,
         "agg1",
         Some("от МПНЧ"),
@@ -2075,7 +2063,7 @@ async fn owner_photo_reaches_session_prompt_with_url() {
 async fn photo_without_caption_gets_no_caption_marker() {
     let tg = FakeTg::new(vec![media_update(
         29,
-        "yurvon",
+        "operator",
         MediaKind::Photo,
         "agg5",
         None,
@@ -2116,7 +2104,7 @@ fn forward_marker_format_pinned() {
 /// (тихое оседание в бот-сессии без факта пересылки).
 #[tokio::test]
 async fn forward_text_prompt_carries_origin_marker() {
-    let tg = FakeTg::new(vec![private_update(31, "yurvon", "риски nginx")]);
+    let tg = FakeTg::new(vec![private_update(31, "operator", "риски nginx")]);
     tg.queue.lock().expect("l")[0]
         .message
         .as_mut()
@@ -2145,7 +2133,7 @@ async fn forward_text_prompt_carries_origin_marker() {
 async fn forward_media_prompt_carries_origin_marker() {
     let tg = FakeTg::new(vec![media_update(
         32,
-        "yurvon",
+        "operator",
         MediaKind::Photo,
         "agg-fw",
         Some("скрин канала"),
@@ -2180,7 +2168,7 @@ async fn forward_media_prompt_carries_origin_marker() {
 /// диалоги бота байт-в-байт прежние.
 #[tokio::test]
 async fn plain_text_prompt_has_no_forward_marker() {
-    let tg = FakeTg::new(vec![private_update(33, "yurvon", "обычная заявка")]);
+    let tg = FakeTg::new(vec![private_update(33, "operator", "обычная заявка")]);
     let sessions = FakeSessions::new();
     let d = deps_with_assets(tg.clone(), sessions.clone(), FakeAssets::new());
     let m = tg.queue.lock().expect("l")[0].message.clone().unwrap();
@@ -2203,8 +2191,8 @@ async fn plain_text_prompt_has_no_forward_marker() {
 async fn oversized_document_refused_without_download() {
     let big: i64 = 30 * 1024 * 1024;
     let tg = FakeTg::new(vec![
-        media_update(22, "yurvon", MediaKind::Document, "doc1", None, Some(big)),
-        private_update(23, "yurvon", "следующее сообщение"),
+        media_update(22, "operator", MediaKind::Document, "doc1", None, Some(big)),
+        private_update(23, "operator", "следующее сообщение"),
     ]);
     let sessions = FakeSessions::new();
     let assets = FakeAssets::new();
@@ -2231,7 +2219,7 @@ async fn oversized_document_refused_without_download() {
 async fn get_file_too_big_refused_as_oversize() {
     let tg = FakeTg::new(vec![media_update(
         24,
-        "yurvon",
+        "operator",
         MediaKind::Document,
         "doc2",
         None,
@@ -2261,7 +2249,7 @@ async fn get_file_too_big_refused_as_oversize() {
 async fn download_failure_refused_not_silent() {
     let tg = FakeTg::new(vec![media_update(
         25,
-        "yurvon",
+        "operator",
         MediaKind::Document,
         "doc3",
         None,
@@ -2291,7 +2279,7 @@ async fn download_failure_refused_not_silent() {
 async fn asset_upload_failure_refused_not_silent() {
     let tg = FakeTg::new(vec![media_update(
         26,
-        "yurvon",
+        "operator",
         MediaKind::Photo,
         "agg3",
         None,
@@ -2322,7 +2310,7 @@ async fn asset_upload_failure_refused_not_silent() {
 async fn unsupported_media_kind_refused_explicitly() {
     let tg = FakeTg::new(vec![media_update(
         27,
-        "yurvon",
+        "operator",
         MediaKind::Other,
         "vid1",
         None,
@@ -2352,7 +2340,7 @@ async fn file_at_exact_binary_limit_is_accepted() {
     let edge: i64 = 20 * 1024 * 1024;
     let tg = FakeTg::new(vec![media_update(
         28,
-        "yurvon",
+        "operator",
         MediaKind::Document,
         "doc4",
         None,
@@ -2395,7 +2383,7 @@ async fn doc_bot_with_manual(
     token_env: &'static str,
 ) -> BotSupervisor {
     wiki.set_doc(DOC_SLUG, &doc_md("p/m1", token_env, "методичка"));
-    tg.inject(private_update(1, "yurvon", "привет"));
+    tg.inject(private_update(1, "operator", "привет"));
     let sup = supervisor(
         wiki.clone(),
         sessions.clone(),
@@ -2440,7 +2428,7 @@ async fn compact_fires_once_per_cooldown_and_rearms_manual() {
     sup.tick().await.unwrap();
     assert_eq!(sessions.compacts_snapshot().len(), 1, "коулдаун держит");
     // дозаправка: следующий промпт несёт методичку префиксом
-    tg.inject(private_update(2, "yurvon", "второе"));
+    tg.inject(private_update(2, "operator", "второе"));
     wait_until(|| sessions.prompts_snapshot().len() == 2, 2000).await;
     let prompts = sessions.prompts_snapshot();
     assert!(
@@ -2508,9 +2496,9 @@ async fn compact_agent_mode_never_injects_manual_prefix() {
     wiki.set_doc(
         DOC_SLUG,
         "---\ntitle: Проба\nmodel: p/m1\ntoken_env: UWUWU_BOT_TOKEN_C4\n\
-         owner: yurvon\nworkspace: /tmp/opencode\nagent: probe-agent\n---\n\nтело-методичка",
+         owner: operator\nworkspace: /tmp/opencode\nagent: probe-agent\n---\n\nтело-методичка",
     );
-    tg.inject(private_update(1, "yurvon", "привет"));
+    tg.inject(private_update(1, "operator", "привет"));
     let mut sup = supervisor(
         wiki.clone(),
         sessions.clone(),
@@ -2536,7 +2524,7 @@ async fn compact_agent_mode_never_injects_manual_prefix() {
     sup.tick().await.unwrap();
     assert_eq!(sessions.compacts_snapshot(), vec![session.clone()]);
     // после компакта промпт остаётся чистым текстом (сброса hash нет)
-    tg.inject(private_update(2, "yurvon", "второе"));
+    tg.inject(private_update(2, "operator", "второе"));
     wait_until(|| sessions.prompts_snapshot().len() == 2, 2000).await;
     assert!(
         !sessions.prompts_snapshot()[1]
@@ -2565,7 +2553,7 @@ async fn recreate_session_rearms_manual_for_new_session() {
         "recreate сбрасывает hash — регресс потери методички (#1221)"
     );
     // новая сессия получает методичку первым же промптом
-    tg.inject(private_update(2, "yurvon", "после recreate"));
+    tg.inject(private_update(2, "operator", "после recreate"));
     wait_until(|| state.bot_session(SLUG).is_some(), 2000).await;
     wait_until(|| sessions.prompts_snapshot().len() == 2, 2000).await;
     let prompts = sessions.prompts_snapshot();
@@ -2601,7 +2589,7 @@ async fn dead_session_recreate_by_runner_rearms_manual() {
     let old = state.bot_session(SLUG).unwrap();
     // исполнитель потерял сессию (рестарт opencode)
     sessions.set_liveness(&old, Liveness::Dead);
-    tg.inject(private_update(2, "yurvon", "после рестарта исполнителя"));
+    tg.inject(private_update(2, "operator", "после рестарта исполнителя"));
     wait_until(
         || state.bot_session(SLUG).map(|s| s != old).unwrap_or(false),
         2000,
@@ -2705,7 +2693,7 @@ async fn compact_gone_session_skips_bot_and_neighbors_continue() {
         "bot/проба-b/README",
         &doc_md("p/m1", "UWUWU_BOT_TOKEN_CB", "методичка"),
     );
-    tg.inject(private_update(1, "yurvon", "привет"));
+    tg.inject(private_update(1, "operator", "привет"));
     let mut sup = supervisor(
         wiki.clone(),
         sessions.clone(),
@@ -2751,7 +2739,11 @@ async fn compact_gone_session_skips_bot_and_neighbors_continue() {
 /// тест красный — решение владельца менять только владельцем.
 #[tokio::test]
 async fn bot_turn_delivered_while_session_busy_cap_ignored() {
-    let tg = FakeTg::new(vec![private_update(11, "yurvon", "вопрос при полном капе")]);
+    let tg = FakeTg::new(vec![private_update(
+        11,
+        "operator",
+        "вопрос при полном капе",
+    )]);
     let sessions = FakeSessions::new();
     sessions.auto_reply.store(false, Ordering::SeqCst);
     sessions
@@ -2769,7 +2761,7 @@ async fn bot_turn_delivered_while_session_busy_cap_ignored() {
         state.clone(),
         1_000,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     ));
     let ok = wait_until(
         || {
@@ -2812,7 +2804,7 @@ async fn doc_mode_lessons_ride_in_manual_composite() {
         vec![("UWUWU_BOT_TOKEN_L1", "tok")],
     );
     sup.tick().await.unwrap();
-    tg.inject(private_update(1, "yurvon", "вопрос один"));
+    tg.inject(private_update(1, "operator", "вопрос один"));
     wait_until(|| !sessions.prompts_snapshot().is_empty(), 2000).await;
     let snap1 = sessions.prompts_snapshot();
     let first = &snap1[0].1;
@@ -2822,7 +2814,7 @@ async fn doc_mode_lessons_ride_in_manual_composite() {
     );
     assert!(first.contains("урок один"), "текст урока в композите");
     // второй ход — чистый текст (hash-гейт композита)
-    tg.inject(private_update(2, "yurvon", "вопрос два"));
+    tg.inject(private_update(2, "operator", "вопрос два"));
     wait_until(|| sessions.prompts_snapshot().len() == 2, 2000).await;
     let snap2 = sessions.prompts_snapshot();
     assert!(
@@ -2833,7 +2825,7 @@ async fn doc_mode_lessons_ride_in_manual_composite() {
     // ночной append уроков → композит меняется → дозаправка одним сообщением
     wiki.set_doc(LESSONS_SLUG, "урок один\nурок два");
     sup.tick().await.unwrap();
-    tg.inject(private_update(3, "yurvon", "вопрос три"));
+    tg.inject(private_update(3, "operator", "вопрос три"));
     wait_until(|| sessions.prompts_snapshot().len() == 3, 2000).await;
     let snap3 = sessions.prompts_snapshot();
     let third = &snap3[2].1;
@@ -2843,7 +2835,7 @@ async fn doc_mode_lessons_ride_in_manual_composite() {
         "композит несёт методичку целиком"
     );
     // и снова чисто
-    tg.inject(private_update(4, "yurvon", "вопрос четыре"));
+    tg.inject(private_update(4, "operator", "вопрос четыре"));
     wait_until(|| sessions.prompts_snapshot().len() == 4, 2000).await;
     let snap4 = sessions.prompts_snapshot();
     assert!(!snap4[3].1.contains("урок"));
@@ -2856,7 +2848,7 @@ async fn agent_mode_lessons_prefix_rides_once_on_change() {
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
     let live = BotLive::with_lessons(
-        Some("yurvon".into()),
+        Some("operator".into()),
         None,
         "тело-дока-игнорируется".into(),
         "урок один".into(),
@@ -2864,7 +2856,7 @@ async fn agent_mode_lessons_prefix_rides_once_on_change() {
     let mut d = deps(FakeTg::new(vec![]), sessions.clone(), state, 50, 5, live);
     d.structural.agent = Some("marketing".into());
     // ход 1: префикс с уроками
-    let u1 = private_update(1, "yurvon", "вопрос один");
+    let u1 = private_update(1, "operator", "вопрос один");
     process_message(&d, u1.message.as_ref().unwrap())
         .await
         .unwrap();
@@ -2877,7 +2869,7 @@ async fn agent_mode_lessons_prefix_rides_once_on_change() {
     assert!(p1.starts_with("New bot lessons"), "уроки-префикс: {p1}");
     assert!(p1.contains("урок один"));
     // ход 2 — чистый текст
-    let u2 = private_update(2, "yurvon", "вопрос два");
+    let u2 = private_update(2, "operator", "вопрос два");
     process_message(&d, u2.message.as_ref().unwrap())
         .await
         .unwrap();
@@ -2890,12 +2882,12 @@ async fn agent_mode_lessons_prefix_rides_once_on_change() {
     assert_eq!(p2, "вопрос два", "повторного префикса нет");
     // смена носителя уроков → дозаправка одним сообщением
     d.live.update(
-        Some("yurvon"),
+        Some("operator"),
         None,
         "тело-дока-игнорируется",
         "урок один\nурок два",
     );
-    let u3 = private_update(3, "yurvon", "вопрос три");
+    let u3 = private_update(3, "operator", "вопрос три");
     process_message(&d, u3.message.as_ref().unwrap())
         .await
         .unwrap();
@@ -2914,11 +2906,11 @@ async fn agent_mode_lessons_prefix_rides_once_on_change() {
 async fn agent_mode_empty_lessons_never_prefix() {
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
-    let live = BotLive::new(Some("yurvon".into()), None, "т".into());
+    let live = BotLive::new(Some("operator".into()), None, "т".into());
     let mut d = deps(FakeTg::new(vec![]), sessions.clone(), state, 50, 5, live);
     d.structural.agent = Some("marketing".into());
     for id in 1..=2u64 {
-        let u = private_update(id, "yurvon", &format!("вопрос {id}"));
+        let u = private_update(id, "operator", &format!("вопрос {id}"));
         process_message(&d, u.message.as_ref().unwrap())
             .await
             .unwrap();
@@ -2943,10 +2935,10 @@ async fn compact_agent_mode_rearms_lessons_prefix() {
     wiki.set_doc(
         DOC_SLUG,
         "---\ntitle: Проба\nmodel: p/m1\ntoken_env: UWUWU_BOT_TOKEN_L4\n\
-         owner: yurvon\nworkspace: /tmp/opencode\nagent: probe-agent\n---\n\nтело-методичка",
+         owner: operator\nworkspace: /tmp/opencode\nagent: probe-agent\n---\n\nтело-методичка",
     );
     wiki.set_doc(LESSONS_SLUG, "урок один");
-    tg.inject(private_update(1, "yurvon", "привет"));
+    tg.inject(private_update(1, "operator", "привет"));
     let mut sup = supervisor(
         wiki.clone(),
         sessions.clone(),
@@ -2970,7 +2962,7 @@ async fn compact_agent_mode_rearms_lessons_prefix() {
     sup.tick().await.unwrap();
     assert_eq!(sessions.compacts_snapshot(), vec![session.clone()]);
     // после компакта уроки дозаправляются префиксом (история суммаризована)
-    tg.inject(private_update(2, "yurvon", "второе"));
+    tg.inject(private_update(2, "operator", "второе"));
     wait_until(|| sessions.prompts_snapshot().len() == 2, 2000).await;
     assert!(
         sessions.prompts_snapshot()[1]
@@ -3007,7 +2999,7 @@ async fn scan_enriches_spec_with_sibling_lessons() {
     ));
     sup.tick().await.unwrap();
     assert!(sup.is_running(SLUG), "соседние доки не ломают подъём бота");
-    tg.inject(private_update(1, "yurvon", "вопрос"));
+    tg.inject(private_update(1, "operator", "вопрос"));
     wait_until(|| !sessions.prompts_snapshot().is_empty(), 2000).await;
     let snap = sessions.prompts_snapshot();
     let p = &snap[0].1;
@@ -3026,11 +3018,16 @@ async fn scan_enriches_spec_with_sibling_lessons() {
 async fn agent_mode_lessons_revocation_rides_once() {
     let sessions = FakeSessions::new();
     let state = Arc::new(FakeState::default());
-    let live = BotLive::with_lessons(Some("yurvon".into()), None, "т".into(), "урок один".into());
+    let live = BotLive::with_lessons(
+        Some("operator".into()),
+        None,
+        "т".into(),
+        "урок один".into(),
+    );
     let mut d = deps(FakeTg::new(vec![]), sessions.clone(), state, 50, 5, live);
     d.structural.agent = Some("marketing".into());
     // ход 1: уроки доставлены
-    let u1 = private_update(1, "yurvon", "вопрос один");
+    let u1 = private_update(1, "operator", "вопрос один");
     process_message(&d, u1.message.as_ref().unwrap())
         .await
         .unwrap();
@@ -3042,8 +3039,8 @@ async fn agent_mode_lessons_revocation_rides_once() {
         "уроки доставлены до отзыва"
     );
     // носитель опустел (компактизация/поглощение методичкой/отзыв)
-    d.live.update(Some("yurvon"), None, "т", "");
-    let u2 = private_update(2, "yurvon", "вопрос два");
+    d.live.update(Some("operator"), None, "т", "");
+    let u2 = private_update(2, "operator", "вопрос два");
     process_message(&d, u2.message.as_ref().unwrap())
         .await
         .unwrap();
@@ -3058,7 +3055,7 @@ async fn agent_mode_lessons_revocation_rides_once() {
         "отзыв доезжает: {p2}"
     );
     // ход 3 — чистый текст
-    let u3 = private_update(3, "yurvon", "вопрос три");
+    let u3 = private_update(3, "operator", "вопрос три");
     process_message(&d, u3.message.as_ref().unwrap())
         .await
         .unwrap();
@@ -3070,7 +3067,7 @@ async fn agent_mode_lessons_revocation_rides_once() {
         .expect("третий промпт есть");
     assert_eq!(p3, "вопрос три", "повторного отзыва нет");
     // регресс-гейт: бот без уроков от рождения — чистый промпт
-    let live = BotLive::new(Some("yurvon".into()), None, "т".into());
+    let live = BotLive::new(Some("operator".into()), None, "т".into());
     let mut d2 = deps(
         FakeTg::new(vec![]),
         sessions.clone(),
@@ -3080,7 +3077,7 @@ async fn agent_mode_lessons_revocation_rides_once() {
         live,
     );
     d2.structural.agent = Some("marketing".into());
-    let u4 = private_update(4, "yurvon", "чистый вопрос");
+    let u4 = private_update(4, "operator", "чистый вопрос");
     process_message(&d2, u4.message.as_ref().unwrap())
         .await
         .unwrap();
@@ -3106,7 +3103,7 @@ async fn lessons_only_change_logs_lessons_event_not_manual() {
     wiki.set_doc(
         DOC_SLUG,
         "---\ntitle: Проба\nmodel: p/m1\ntoken_env: UWUWU_BOT_TOKEN_L6\n\
-         owner: yurvon\nworkspace: /tmp/opencode\nagent: probe-agent\n---\n\nтело-методичка",
+         owner: operator\nworkspace: /tmp/opencode\nagent: probe-agent\n---\n\nтело-методичка",
     );
     wiki.set_doc(LESSONS_SLUG, "урок один");
     let sup = Arc::new(supervisor(
@@ -3142,10 +3139,10 @@ async fn lessons_read_failure_keeps_last_known_no_revocation() {
     wiki.set_doc(
         DOC_SLUG,
         "---\ntitle: Проба\nmodel: p/m1\ntoken_env: UWUWU_BOT_TOKEN_L8\n\
-         owner: yurvon\nworkspace: /tmp/opencode\nagent: probe-agent\n---\n\nтело-методичка",
+         owner: operator\nworkspace: /tmp/opencode\nagent: probe-agent\n---\n\nтело-методичка",
     );
     wiki.set_doc(LESSONS_SLUG, "урок один");
-    tg.inject(private_update(1, "yurvon", "привет"));
+    tg.inject(private_update(1, "operator", "привет"));
     let sup = Arc::new(supervisor(
         wiki.clone(),
         sessions.clone(),
@@ -3165,7 +3162,7 @@ async fn lessons_read_failure_keeps_last_known_no_revocation() {
     wiki.set_err_doc(LESSONS_SLUG);
     let (_guard, records) = trap_events();
     sup.tick().await.unwrap();
-    tg.inject(private_update(2, "yurvon", "после сбоя"));
+    tg.inject(private_update(2, "operator", "после сбоя"));
     wait_until(|| sessions.prompts_snapshot().len() == 2, 2000).await;
     let snap = sessions.prompts_snapshot();
     assert_eq!(
@@ -3180,7 +3177,7 @@ async fn lessons_read_failure_keeps_last_known_no_revocation() {
     // вики ожила: тот же носитель — hash совпадает, ходы остаются чистыми
     wiki.set_doc(LESSONS_SLUG, "урок один");
     sup.tick().await.unwrap();
-    tg.inject(private_update(3, "yurvon", "после восстановления"));
+    tg.inject(private_update(3, "operator", "после восстановления"));
     wait_until(|| sessions.prompts_snapshot().len() == 3, 2000).await;
     let snap = sessions.prompts_snapshot();
     assert_eq!(
@@ -3204,10 +3201,10 @@ fn edited_update(id: u64, message_id: i64, username: &str, text: &str) -> TgUpda
 #[tokio::test]
 async fn late_forward_material_precedes_following_messages() {
     let tg = FakeTg::new(vec![
-        private_update(9, "yurvon", "первое"),
-        private_update(10, "yurvon", "второе"),
-        private_update(11, "yurvon", "третье"),
-        private_update(12, "yurvon", "пост про Hy-MT3"),
+        private_update(9, "operator", "первое"),
+        private_update(10, "operator", "второе"),
+        private_update(11, "operator", "третье"),
+        private_update(12, "operator", "пост про Hy-MT3"),
     ]);
     tg.queue.lock().expect("l")[3]
         .message
@@ -3221,7 +3218,7 @@ async fn late_forward_material_precedes_following_messages() {
         Arc::new(FakeState::default()),
         300,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     ));
     let ok = wait_until(|| sessions.prompts_snapshot().len() == 1, 2000).await;
     task.abort();
@@ -3240,8 +3237,8 @@ async fn late_forward_material_precedes_following_messages() {
 #[tokio::test]
 async fn edited_message_replaces_original_in_batch() {
     let tg = FakeTg::new(vec![
-        private_update(20, "yurvon", "старый текст"),
-        edited_update(21, 20, "yurvon", "новый текст"),
+        private_update(20, "operator", "старый текст"),
+        edited_update(21, 20, "operator", "новый текст"),
     ]);
     let sessions = FakeSessions::new();
     let task = spawn_bot_task(deps(
@@ -3250,7 +3247,7 @@ async fn edited_message_replaces_original_in_batch() {
         Arc::new(FakeState::default()),
         300,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     ));
     let ok = wait_until(|| sessions.prompts_snapshot().len() == 1, 2000).await;
     task.abort();
@@ -3263,7 +3260,7 @@ async fn edited_message_replaces_original_in_batch() {
 /// Новое сообщение в окне перезапускает таймер: два сообщения — один батч.
 #[tokio::test]
 async fn new_message_resets_window_into_one_batch() {
-    let tg = FakeTg::new(vec![private_update(30, "yurvon", "первый")]);
+    let tg = FakeTg::new(vec![private_update(30, "operator", "первый")]);
     let sessions = FakeSessions::new();
     let mut d = deps(
         tg.clone(),
@@ -3271,12 +3268,12 @@ async fn new_message_resets_window_into_one_batch() {
         Arc::new(FakeState::default()),
         300,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     );
     d.debounce_ms = 250;
     let task = spawn_bot_task(d);
     sleep(Duration::from_millis(60)).await;
-    tg.inject(private_update(31, "yurvon", "второй"));
+    tg.inject(private_update(31, "operator", "второй"));
     let ok = wait_until(|| sessions.prompts_snapshot().len() == 1, 2000).await;
     sleep(Duration::from_millis(300)).await;
     task.abort();
@@ -3291,7 +3288,7 @@ async fn new_message_resets_window_into_one_batch() {
 #[tokio::test]
 async fn offset_persisted_only_after_flush() {
     let state = Arc::new(FakeState::default());
-    let tg = FakeTg::new(vec![private_update(40, "yurvon", "проверка offset")]);
+    let tg = FakeTg::new(vec![private_update(40, "operator", "проверка offset")]);
     let sessions = FakeSessions::new();
     let mut d = deps(
         tg,
@@ -3299,7 +3296,7 @@ async fn offset_persisted_only_after_flush() {
         state.clone(),
         300,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     );
     d.debounce_ms = 300;
     let task = spawn_bot_task(d);
@@ -3320,7 +3317,7 @@ async fn offset_persisted_only_after_flush() {
 /// на содержимое.
 #[tokio::test]
 async fn edit_inside_window_replaces_original() {
-    let tg = FakeTg::new(vec![private_update(70, "yurvon", "старый текст")]);
+    let tg = FakeTg::new(vec![private_update(70, "operator", "старый текст")]);
     let sessions = FakeSessions::new();
     let mut d = deps(
         tg.clone(),
@@ -3328,12 +3325,12 @@ async fn edit_inside_window_replaces_original() {
         Arc::new(FakeState::default()),
         300,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     );
     d.debounce_ms = 250;
     let task = spawn_bot_task(d);
     sleep(Duration::from_millis(60)).await;
-    tg.inject(edited_update(71, 70, "yurvon", "новый текст"));
+    tg.inject(edited_update(71, 70, "operator", "новый текст"));
     let ok = wait_until(|| sessions.prompts_snapshot().len() == 1, 2000).await;
     sleep(Duration::from_millis(300)).await;
     task.abort();
@@ -3355,7 +3352,7 @@ async fn edit_inside_window_replaces_original() {
 /// без молчаливой замены «на всякий случай».
 #[tokio::test]
 async fn edit_after_flush_is_separate_labelled_prompt() {
-    let tg = FakeTg::new(vec![private_update(80, "yurvon", "отправленный текст")]);
+    let tg = FakeTg::new(vec![private_update(80, "operator", "отправленный текст")]);
     let sessions = FakeSessions::new();
     let mut d = deps(
         tg.clone(),
@@ -3363,7 +3360,7 @@ async fn edit_after_flush_is_separate_labelled_prompt() {
         Arc::new(FakeState::default()),
         300,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     );
     d.debounce_ms = 100;
     let task = spawn_bot_task(d);
@@ -3372,7 +3369,7 @@ async fn edit_after_flush_is_separate_labelled_prompt() {
         "первый батч не сброшен"
     );
     sleep(Duration::from_millis(50)).await;
-    tg.inject(edited_update(81, 80, "yurvon", "исправленный текст"));
+    tg.inject(edited_update(81, 80, "operator", "исправленный текст"));
     let ok = wait_until(|| sessions.prompts_snapshot().len() == 2, 2000).await;
     task.abort();
     assert!(ok, "правка после сброса не доставлена");
@@ -3397,14 +3394,14 @@ async fn media_refusal_keeps_rest_of_batch_and_material_order() {
     let tg = FakeTg::new(vec![
         media_update(
             90,
-            "yurvon",
+            "operator",
             MediaKind::Document,
             "big-doc",
             None,
             Some(30 * 1024 * 1024),
         ),
-        private_update(91, "yurvon", "оформи задачу"),
-        private_update(92, "yurvon", "пост Hy-MT3"),
+        private_update(91, "operator", "оформи задачу"),
+        private_update(92, "operator", "пост Hy-MT3"),
     ]);
     tg.queue.lock().expect("l")[2]
         .message
@@ -3418,7 +3415,7 @@ async fn media_refusal_keeps_rest_of_batch_and_material_order() {
         Arc::new(FakeState::default()),
         300,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     );
     d.debounce_ms = 100;
     let task = spawn_bot_task(d);
@@ -3444,7 +3441,7 @@ async fn media_refusal_keeps_rest_of_batch_and_material_order() {
 #[tokio::test]
 async fn restart_inside_window_rereads_pending_input() {
     let state = Arc::new(FakeState::default());
-    let tg = FakeTg::new(vec![private_update(100, "yurvon", "пережил рестарт")]);
+    let tg = FakeTg::new(vec![private_update(100, "operator", "пережил рестарт")]);
     let sessions = FakeSessions::new();
     let mut first = deps(
         tg.clone(),
@@ -3452,7 +3449,7 @@ async fn restart_inside_window_rereads_pending_input() {
         state.clone(),
         300,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     );
     first.debounce_ms = 400;
     let task = spawn_bot_task(first);
@@ -3468,7 +3465,7 @@ async fn restart_inside_window_rereads_pending_input() {
         state.clone(),
         300,
         10,
-        BotLive::new(Some("yurvon".into()), None, "м".into()),
+        BotLive::new(Some("operator".into()), None, "м".into()),
     );
     second.debounce_ms = 100;
     let task = spawn_bot_task(second);

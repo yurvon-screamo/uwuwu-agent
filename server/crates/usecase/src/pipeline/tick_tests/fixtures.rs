@@ -55,6 +55,8 @@ pub(super) fn usecase_with_state(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions::new());
     let prs = Arc::new(FakePrs {
@@ -70,7 +72,7 @@ pub(super) fn usecase_with_state(
         prs: prs.clone(),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };
@@ -112,6 +114,8 @@ pub(super) fn fixture_usecase_with_models(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(sessions);
     let prs = Arc::new(FakePrs {
@@ -147,7 +151,7 @@ pub(super) fn fixture_usecase(
         state,
         clock,
         sessions,
-        Arc::new(crate::spawn_models::models_fixture()),
+        Arc::new(crate::spawn_models::SpawnModels::canonical()),
     )
 }
 
@@ -157,8 +161,7 @@ pub(super) fn glm_models() -> Arc<crate::spawn_models::SpawnModels> {
     let aliases = crate::model_aliases::ModelAliases::new(glm.clone(), glm.clone(), glm);
     Arc::new(crate::spawn_models::SpawnModels::new(
         aliases,
-        crate::spawn_models::test_assignments(),
-        PEAK_PROVIDER.to_string(),
+        crate::spawn_models::canonical_assignments(),
     ))
 }
 
@@ -173,12 +176,12 @@ pub(super) fn explicit_models() -> Arc<crate::spawn_models::SpawnModels> {
     .into_iter()
     .map(|(key, value)| (key.to_string(), value.to_string()))
     .collect();
-    let assignments = crate::spawn_models::test_assignments()
+    let assignments = crate::spawn_models::canonical_assignments()
         .into_iter()
         .map(|(key, alias)| (key, alias.as_str().to_string()))
         .collect();
     Arc::new(
-        crate::spawn_models::SpawnModels::from_config(&raws, &assignments, PEAK_PROVIDER)
+        crate::spawn_models::SpawnModels::from_config(Some(&raws), Some(&assignments))
             .expect("явная карта валидна"),
     )
 }
@@ -215,6 +218,8 @@ pub(super) fn usecase_with_sessions(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(sessions);
     let prs = Arc::new(FakePrs {
@@ -230,7 +235,7 @@ pub(super) fn usecase_with_sessions(
         prs: prs.clone(),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     };
@@ -242,7 +247,7 @@ pub(super) fn task(n: u64, status: Status) -> Task {
 }
 
 /// Роутинг тика «проект → executor» (#1248): юзкейс на двух фейк-гейтвеях
-/// (дефолт kisa + named redmi), проект → named — как memory-multi конфиг.
+/// (дефолт node-a + named node-b), проект → named — как memory-multi конфиг.
 /// Возвращает юзкейс и оба гейтвея (default, named).
 pub(super) fn routed_usecase(
     rows: Vec<Task>,
@@ -261,13 +266,15 @@ pub(super) fn routed_usecase(
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         }),
         sessions: Arc::new(SessionRouter::new(
-            "kisa",
+            "node-a",
             default_gw.clone(),
             Vec::new(),
             std::collections::HashMap::from([(
-                "1xgames".to_string(),
+                "game-project".to_string(),
                 named_gw.clone() as Arc<dyn AgentSessionGateway>,
             )]),
         )),
@@ -280,13 +287,13 @@ pub(super) fn routed_usecase(
         }),
         clock,
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: 0,
         quota: None,
     }
 }
 
-/// План тика с routed-доской (проект 1xgames).
+/// План тика с routed-доской (проект game-project).
 pub(super) fn routed_plan(mode: Mode) -> TickPlan {
     TickPlan {
         mode,
@@ -299,7 +306,7 @@ pub(super) fn routed_plan(mode: Mode) -> TickPlan {
             },
         },
         boards: vec![BoardPlan {
-            project: "1xgames".into(),
+            project: "game-project".into(),
             board: "B".into(),
             repo: "a/c".into(),
             checkout: "/tmp/checkout".into(),
@@ -329,27 +336,21 @@ pub(super) fn plan_review_task(n: u64, session: &str) -> Task {
     t
 }
 
-/// uwuwu#1798: именованный фикстур моделей — явные значения, не второй
-/// источник из встроенного конфига.
-pub(super) const PEAK_PROVIDER: &str = "zai-coding-plan";
-const FLASH_RAW: &str = "opencode-go/hy4-flash#high";
-const SMART_RAW: &str = "zai-coding-plan/glm-5.4#high";
-const COMMON_RAW: &str = "opencode-go/deepseek-v4.1-flash#high";
-
+/// uwuwu#1726: ожидания моделей берутся из конфига, а не из литералов.
 pub(super) fn flash_raw() -> String {
-    FLASH_RAW.to_string()
+    crate::runtime_cfg::executor::aliases()["flash"].clone()
 }
 pub(super) fn smart_raw() -> String {
-    SMART_RAW.to_string()
+    crate::runtime_cfg::executor::aliases()["smart"].clone()
 }
 pub(super) fn common_raw() -> String {
-    COMMON_RAW.to_string()
+    crate::runtime_cfg::executor::aliases()["common"].clone()
 }
 
 /// Модель целевого провайдера пика — из `[pipeline] peak_provider`,
 /// а не из алиаса `smart`: смена smart не должна ломать тесты пика.
 pub(super) fn peak_raw() -> String {
-    format!("{PEAK_PROVIDER}/glm-test#high")
+    format!("{}/glm-test#high", crate::spawn_models::peak_provider())
 }
 pub(super) fn variant_of(raw: &str) -> String {
     raw.rsplit('#').next().unwrap_or("high").to_string()

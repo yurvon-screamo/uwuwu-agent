@@ -3,9 +3,11 @@
 //! Единый писатель — сервер (конвейер), конфликт ff громко отвергается.
 
 use serde_json::{json, Value};
-use uwuwu_usecase::{DocDeleteCommit, PostCheck, UsecaseError, UsecaseResult};
+use uwuwu_usecase::{
+    fm_guard::AppendFm, AppendOutcome, DocDeleteCommit, PostCheck, UsecaseError, UsecaseResult,
+};
 
-use crate::wiki::encode_path;
+use crate::wiki::{append_to, encode_path};
 
 /// Снимок версии дока для проверки перед коммитом (#1697): путь и blob sha
 /// из живого чтения. Проверяется в дереве того же head, от которого строится
@@ -290,19 +292,28 @@ impl GitWikiWriter {
     }
 
     /// Append строки в конец существующего файла (ff-only); возвращает
-    /// строк после записи (#1353). Несуществующий таргет — доменный
-    /// отказ AppendMissing (#1613: append не создаёт — создание остаётся
-    /// только у write-пути; писатель знает факт существования
-    /// авторитетно, до записи).
-    pub async fn append_line(&self, path: &str, line: &str, message: &str) -> UsecaseResult<usize> {
+    /// строк после записи (#1353) и исход fm-ветки (#2154). Несуществующий
+    /// таргет — доменный отказ AppendMissing (#1613: append не создаёт —
+    /// создание остаётся только у write-пути; писатель знает факт
+    /// существования авторитетно, до записи).
+    pub async fn append_line(
+        &self,
+        path: &str,
+        line: &str,
+        message: &str,
+        now: &str,
+    ) -> UsecaseResult<AppendOutcome> {
         let Some(current) = self.read(path).await? else {
             return Err(UsecaseError::AppendMissing(format!(
                 "doc does not exist: {path}"
             )));
         };
-        let next = append_to(current, line);
+        let (next, fm): (String, AppendFm) = append_to(current, line, now);
         self.commit_file(path, &next, message).await?;
-        Ok(next.lines().count())
+        Ok(AppendOutcome {
+            lines: next.lines().count(),
+            fm,
+        })
     }
 }
 
@@ -340,18 +351,6 @@ fn tree_delete_entry(path: &str) -> Value {
 /// перезаписывал док одной строкой (d33ba05c, +1/−23).
 fn contents_url(repo: &str, path: &str) -> String {
     format!("/repos/{repo}/contents/{}", encode_path(path))
-}
-
-/// Append-конкатенация: тело дока сохраняется целиком, строка — в конец
-/// (гард «append не режет тело», инцидент #1353). Чистая функция —
-/// юнит-фикстура «док с fm и многострочным телом».
-fn append_to(mut current: String, line: &str) -> String {
-    if !current.ends_with('\n') {
-        current.push('\n');
-    }
-    current.push_str(line);
-    current.push('\n');
-    current
 }
 
 /// Стандартный base64-декодер (алфавит + /, с паддингом).
@@ -433,25 +432,6 @@ mod tests {
             "/repos/o/r/contents/docs/cron/x/journal.md"
         );
         assert!(contents_url("o/r", "docs/cron/x/Журнал.md").contains("%D0%96"));
-    }
-
-    /// Гард «append не режет тело» (#1353): fm и многострочное тело
-    /// сохраняются, строка дописывается в конец.
-    #[test]
-    fn append_keeps_fm_and_body() {
-        let doc = "---\ntitle: Опыт\ndate: 2026-11-19\n---\n\n# Опыт\n\n## Форензика\nтело\n";
-        let next = append_to(doc.to_string(), "строка B");
-        assert!(next.starts_with("---\ntitle: Опыт"), "fm потерян: {next}");
-        assert!(next.contains("## Форензика\nтело"), "тело потеряно: {next}");
-        assert!(
-            next.ends_with("тело\nстрока B\n"),
-            "строка не в конце: {next}"
-        );
-    }
-
-    #[test]
-    fn append_joins_unterminated_tail_with_newline() {
-        assert_eq!(append_to("без переноса".into(), "B"), "без переноса\nB\n");
     }
 }
 

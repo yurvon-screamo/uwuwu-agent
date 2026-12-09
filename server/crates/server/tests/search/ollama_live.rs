@@ -1,5 +1,5 @@
 //! Живой e2e клиента OllamaEmbeddings (#1687), гвард UWUWU_E2E=1:
-//! прямой адрес Ollama на kisa (private relay из tests недостижим), расход —
+//! прямой адрес Ollama на node-a (private relay из tests недостижим), расход —
 //! два запроса на прогон. Контракт: батч → 768-dim, query → один 768-вектор.
 
 use crate::search::semantic::{embed_model, search_dims, Embedder, OllamaEmbeddings};
@@ -8,7 +8,7 @@ fn endpoint() -> String {
     std::env::var("UWUWU_EMBED_URL")
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .expect("UWUWU_E2E=1: задайте адрес Ollama (на kisa — http://127.0.0.1:11434)")
+        .expect("UWUWU_E2E=1: задайте адрес Ollama (на node-a — http://127.0.0.1:11434)")
 }
 
 #[tokio::test]

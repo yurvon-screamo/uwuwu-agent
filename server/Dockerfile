@@ -12,8 +12,10 @@ WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY ops/thp_off.c ops/thp_off.c
-# uwuwu#1798: config.toml нужен только в финальном образе (/app/config.toml),
-# стадия build от него не зависит — сырой слой чтения удалён.
+# config.toml нужен и на стадии сборки: runtime_cfg::raw() встраивает его
+# через include_str! как тестовый шов (uwuwu#1726). Без этой строки cargo
+# build --release падает «No such file or directory».
+COPY config.toml config.toml
 # BuildKit cache mounts: registry + target переживают билды — инкрементальная
 # сборка вместо полной пересборки lance/arrow/tokio на каждую правку
 # (было ~20 мин, с тёплым кешем точечные правки — минуты).

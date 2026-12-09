@@ -109,6 +109,8 @@ async fn compaction_probe_skipped_while_silence_below_gate() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
         // тишина 5 минут — ниже мягкого гейта тишины
@@ -155,6 +157,8 @@ async fn compaction_probe_skipped_within_round_interval() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
         // тишина 25 минут — мягкий гейт пройден, сталл-проход идёт
@@ -198,6 +202,8 @@ async fn compaction_gate_wins_over_live_job() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
         activity_ms: Some(NOW - 25 * 60_000),

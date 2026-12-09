@@ -1,6 +1,149 @@
-//! Пик-окна: отложенные спавны и приоритеты (#1680).
+//! Пик-окна: отложенные спавны и приоритеты (#1680), дрим-действия (#2113).
 
 use super::*;
+
+/// #2113: часы дримера идут по его модели. Часы из PeakClock дают now_ms
+/// слишком маленький для idle-порога 30 мин — свой эквивалент на DREAM_NOW.
+struct DreamPeakClock;
+impl Clock for DreamPeakClock {
+    fn utc_minute(&self) -> UtcMinute {
+        UtcMinute {
+            minute_of_day: 400,
+            weekday: 3,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        DREAM_NOW
+    }
+}
+
+/// Вне окна: тот же момент суток, 19:00 UTC (окно заканчивается в 10:00).
+struct DreamOffPeakClock;
+impl Clock for DreamOffPeakClock {
+    fn utc_minute(&self) -> UtcMinute {
+        UtcMinute {
+            minute_of_day: 1140,
+            weekday: 3,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        DREAM_NOW
+    }
+}
+
+fn dreamer_peak_window() -> PeakWindow {
+    PeakWindow {
+        enabled: true,
+        start_min: 360,
+        end_min: 600,
+    }
+}
+
+/// #2113: в пике не спавнится новый носитель и не будится существующий —
+/// оба дрим-действия откладываются, watermark и дневной кап не пишутся.
+#[tokio::test]
+async fn dreamer_defers_spawn_and_wakeup_in_peak_2113() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    sessions.extra.lock().unwrap().push(revived_target());
+    let u = DreamerUseCase {
+        clock: Arc::new(DreamPeakClock),
+        peak: dreamer_peak_window(),
+        models: glm_models(), // явная модель целевого провайдера, не канон-алиас
+        ..dreamer_uc(state.clone(), sessions.clone(), 7)
+    };
+    assert_eq!(u.tick().await.unwrap(), 0, "спавн дримера в пике отложен");
+    assert!(
+        sessions.spawned.lock().unwrap().is_empty(),
+        "носитель не создан"
+    );
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "промпт не ушёл"
+    );
+    assert!(state.dreamer_mark("ses_target").is_none());
+
+    // revival с живым линком: wakeup тоже держится окном
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_dreamer("ses_target", DreamerMark::UpTo(DREAM_NOW - 40 * 60_000));
+    state.link_dreamer_session("ses_target", "ses_dream");
+    let sessions = Arc::new(FakeSessions::new());
+    sessions.extra.lock().unwrap().push(revived_target());
+    sessions.extra.lock().unwrap().push(fake_session(
+        "ses_dream",
+        "dreamer",
+        "succeeded",
+        9_000,
+        false,
+    ));
+    let u = DreamerUseCase {
+        clock: Arc::new(DreamPeakClock),
+        peak: dreamer_peak_window(),
+        models: glm_models(),
+        ..dreamer_uc(state, sessions.clone(), 7)
+    };
+    assert_eq!(u.tick().await.unwrap(), 0, "wakeup дримера в пике отложен");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "повторный промпт в пике не ушёл"
+    );
+}
+
+/// Отложенный дрим не теряется: после конца окна тот же кандидат
+/// обрабатывается на первом же тике (#1310-семейство «дефер — не отмена»).
+#[tokio::test]
+async fn dreamer_deferred_in_peak_runs_after_window_2113() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    sessions.extra.lock().unwrap().push(revived_target());
+    let in_peak = DreamerUseCase {
+        clock: Arc::new(DreamPeakClock),
+        peak: dreamer_peak_window(),
+        models: glm_models(),
+        ..dreamer_uc(state.clone(), sessions.clone(), 7)
+    };
+    assert_eq!(in_peak.tick().await.unwrap(), 0);
+    assert!(state.dreamer_mark("ses_target").is_none());
+
+    let after_window = DreamerUseCase {
+        clock: Arc::new(DreamOffPeakClock),
+        peak: dreamer_peak_window(),
+        models: glm_models(),
+        ..dreamer_uc(state.clone(), sessions.clone(), 7)
+    };
+    assert_eq!(
+        after_window.tick().await.unwrap(),
+        1,
+        "дрим выехал после окна"
+    );
+    assert_eq!(sessions.spawned.lock().unwrap().len(), 1, "носитель создан");
+}
+
+/// Пик держит только целевую модель (peak_applies): явная модель чужого
+/// провайдера не останавливается окном. Тест не зависит от раскладки алиасов.
+#[tokio::test]
+async fn dreamer_off_provider_runs_in_peak_2113() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    sessions.extra.lock().unwrap().push(revived_target());
+    let off = uwuwu_domain::SpawnModel::parse("off-peak/flash#high")
+        .expect("явная модель чужого провайдера");
+    let u = DreamerUseCase {
+        clock: Arc::new(DreamPeakClock),
+        peak: dreamer_peak_window(),
+        models: Arc::new(crate::spawn_models::SpawnModels::new(
+            crate::model_aliases::ModelAliases::new(off.clone(), off.clone(), off),
+            crate::spawn_models::canonical_assignments(),
+        )),
+        ..dreamer_uc(state, sessions.clone(), 7)
+    };
+    assert_eq!(
+        u.tick().await.unwrap(),
+        1,
+        "чужой провайдер в пике работает"
+    );
+    assert_eq!(sessions.spawned.lock().unwrap().len(), 1);
+}
 
 #[tokio::test]
 async fn glm_medium_spawn_defers_in_peak_1824() {
@@ -165,12 +308,14 @@ async fn analyst_compact_defers_in_peak_window_1661() {
             set_pr_fails: AtomicBool::new(false),
             clear_session_fails: AtomicBool::new(false),
             status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
         }),
         boards: vec![analyst_board()],
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: state.clone(),
         clock: Arc::new(PeakCompactClock),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         cup: 7,
         peak: PeakWindow {
             enabled: true,
@@ -270,8 +415,8 @@ async fn low_complexity_moves_reviewer_out_of_peak_gate() {
 
 #[tokio::test]
 async fn low_complexity_wakeup_passes_peak() {
-    // #1689: alive-wakeup ревьювера low (smart→common) не держится GLM-окном;
-    // High по-прежнему проходит.
+    // #1689: alive-wakeup ревьювера low (smart→common) не держится GLM-окном.
+    // #2206: high-ревьюер на smart обход потерял — ждёт конца окна.
     for (number, priority, complexity) in [
         (41, Priority::Medium, uwuwu_domain::Complexity::Low),
         (42, Priority::High, uwuwu_domain::Complexity::Regular),
@@ -303,15 +448,25 @@ async fn low_complexity_wakeup_passes_peak() {
 
         let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
 
-        assert_eq!(out.wakeups_deferred, 0, "{number}: будильник не отложен");
-        assert_eq!(out.wakeups, 1, "{number}: будильник доставлен");
-        assert!(!sessions.prompts.lock().unwrap().is_empty());
+        if complexity == uwuwu_domain::Complexity::Low {
+            assert_eq!(out.wakeups_deferred, 0, "{number}: будильник не отложен");
+            assert_eq!(out.wakeups, 1, "{number}: будильник доставлен");
+            assert!(!sessions.prompts.lock().unwrap().is_empty());
+        } else {
+            assert_eq!(
+                out.wakeups_deferred, 1,
+                "{number}: high-ревьюер ждёт конца окна"
+            );
+            assert_eq!(out.wakeups, 0);
+            assert!(sessions.prompts.lock().unwrap().is_empty());
+        }
     }
 }
 
 #[tokio::test]
 async fn low_complexity_dead_respawn_passes_peak() {
     // #1689: dead-respawn ревьювера low уходит на common в окне GLM.
+    // #2206: high-ревьюер на smart не респавнится до конца окна.
     for (number, priority, complexity) in [
         (43, Priority::Medium, uwuwu_domain::Complexity::Low),
         (44, Priority::High, uwuwu_domain::Complexity::Regular),
@@ -340,17 +495,25 @@ async fn low_complexity_dead_respawn_passes_peak() {
 
         let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
 
-        assert_eq!(out.wakeups_deferred, 0, "{number}: респавн не отложен");
-        assert!(
-            !sessions.spawned.lock().unwrap().is_empty(),
-            "{number}: респавн состоялся"
-        );
+        if complexity == uwuwu_domain::Complexity::Low {
+            assert_eq!(out.wakeups_deferred, 0, "{number}: респавн не отложен");
+            assert!(
+                !sessions.spawned.lock().unwrap().is_empty(),
+                "{number}: респавн состоялся"
+            );
+        } else {
+            assert_eq!(
+                out.wakeups_deferred, 1,
+                "{number}: high-ревьюер не респавнится в пике"
+            );
+            assert!(sessions.spawned.lock().unwrap().is_empty());
+        }
     }
 }
 
-/// V1 — гиркин сценария владельца (18.11): N medium в работе и high-задачи.
-/// Пик: medium-ходы в полёте дорабатывают (пик не абортит), medium-спавны
-/// отложены, high идут. После окна: medium выезжают штатно.
+/// V1 — гиркин сценария владельца (18.11), уточнённый #2206: N medium
+/// в работе и high-задачи. Пик: идущие medium GLM-ходы прерываются,
+/// medium-спавны отложены, high идут. После окна: medium выезжают штатно.
 #[tokio::test]
 async fn owner_scenario_peak_holds_medium_spawns_high_then_releases_medium_after_window() {
     let state = Arc::new(MemState(Mutex::default()));
@@ -371,9 +534,20 @@ async fn owner_scenario_peak_holds_medium_spawns_high_then_releases_medium_after
     let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.deferred_peak, 2, "medium-спавны отложены пиком");
     assert_eq!(out.spawns_done, 2, "high идут сквозь пик штатно");
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_dev_busy"],
+        "#2206: идущий medium GLM-ход прерван окном"
+    );
+    assert_eq!(out.peak_aborts, 1);
     assert!(
-        sessions.aborted.lock().unwrap().is_empty(),
-        "ходы в полёте пик не прерывает (гейтится только новый спавн)"
+        !sessions
+            .deleted
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s == "ses_dev_busy"),
+        "сессия сохранена — после окна ход продолжится в ней же"
     );
     assert_eq!(out.stall_flagged, 0, "ложных эскалаций нет");
 
@@ -488,20 +662,22 @@ async fn server_restart_in_peak_loses_nothing_deferred_recomputed_from_clock() {
     );
 }
 
-/// V5: high завершается в пике — следующий спавн high-цепочки (ревьювер
-/// плана) немедленный (AGENTS: «high продолжают работать»).
+/// V5, уточнённый #2206: high завершается в пике, но следующий спавн
+/// high-цепочки — это ревьювер на GLM, поэтому он ждёт конца окна;
+/// после 10:00 UTC выезжает в ту же стадию тем же агентом.
 #[tokio::test]
-async fn high_chain_next_stage_spawn_is_immediate_in_peak() {
+async fn high_chain_next_stage_reviewer_waits_for_peak_end_2206() {
     let state = Arc::new(MemState(Mutex::default()));
     let mut t = task(340, Status::ReviewPlan);
     t.set_priority(Priority::High);
-    let (u, _, sessions, _, _) = matrix_usecase(vec![t], Vec::new(), state, false);
+    let (u, _, sessions, _, clock) = matrix_usecase(vec![t], Vec::new(), state, false);
     let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(
-        out.spawns_done, 1,
-        "следующий спавн high-цепочки не ждёт конца окна"
-    );
-    assert_eq!(out.deferred_peak, 0);
+    assert_eq!(out.spawns_done, 0, "ревьюер high не стартует до конца окна");
+    assert_eq!(out.deferred_peak, 1);
+
+    clock.in_peak.store(false, Ordering::SeqCst);
+    let after = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(after.spawns_done, 1, "после окна ревьюер выезжает");
     let specs = sessions.specs.lock().unwrap();
     let work = specs.last().expect("сессия ревьювера");
     assert!(
@@ -647,7 +823,7 @@ async fn deferred_wakeup_delivered_after_window_without_loss_or_dup() {
         "#1923: в пике смена модели не шлётся — ход ещё не доставляется"
     );
     assert!(
-        state.0.lock().unwrap().comments.is_empty(),
+        state.last_seen_id().is_none(),
         "seen-маркер на деферре не пишется — иначе коммент потеряется после окна"
     );
 
@@ -673,8 +849,8 @@ async fn deferred_wakeup_delivered_after_window_without_loss_or_dup() {
         );
     }
     assert_eq!(
-        state.0.lock().unwrap().comments.as_slice(),
-        ["c1"],
+        state.last_seen_id().as_deref(),
+        Some("c1"),
         "коммент поглощён маркером — ретрая не будет"
     );
 
@@ -986,4 +1162,353 @@ fn candidate_queue_only_filter_keeps_single_row() {
 
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].3.number(), 8);
+}
+
+// ── #2206: пик прерывает идущие ходы целевого провайдера ──
+
+/// Часы для сталл-сцен пика: окно 06:40 UTC, монотонный now_ms достаточно
+/// большой, чтобы порог мягкого пинга (16 мин) был пройден.
+struct PeakBigClock;
+impl Clock for PeakBigClock {
+    fn utc_minute(&self) -> UtcMinute {
+        UtcMinute {
+            minute_of_day: 400,
+            weekday: 3,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        100_000_000
+    }
+}
+
+/// Идущий ход GLM в пике прерывается; сессия и ячейка остаются — после
+/// окна стадия продолжается в том же контексте, без нового спавна.
+#[tokio::test]
+async fn glm_busy_turn_aborted_in_peak_2206() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, board, sessions, _, _) = matrix_usecase(
+        vec![row_with_session(2206, "ses_glm_busy", Priority::Medium)],
+        Vec::new(),
+        state,
+        false,
+    );
+    live_busy(&sessions, "ses_glm_busy");
+    u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_glm_busy"],
+        "ход GLM прерван в окне"
+    );
+    assert!(
+        sessions.deleted.lock().unwrap().is_empty(),
+        "сессия не удаляется: контекст раунда жив"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("clear#")),
+        "ячейка сессии не снимается"
+    );
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "новый ход в окне не начинается"
+    );
+}
+
+/// opencode-go не подпадает под пик: его идущий ход не прерывается.
+#[tokio::test]
+async fn opencode_go_busy_turn_kept_in_peak_2206() {
+    let model =
+        crate::spawn_models::SpawnModels::canonical().for_agent(uwuwu_domain::Agent::Developer);
+    assert!(
+        !crate::spawn_models::peak_applies(&model),
+        "пин раскладки: developer на opencode-go"
+    );
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![row_with_session(2207, "ses_go_busy", Priority::Medium)],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        Arc::new(crate::spawn_models::SpawnModels::canonical()),
+    );
+    live_busy(&sessions, "ses_go_busy");
+    u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert!(
+        sessions.aborted.lock().unwrap().is_empty(),
+        "ход opencode-go в пике не гасится"
+    );
+}
+
+/// High-обход сохраняется и для гашения: high GLM-ход продолжается.
+#[tokio::test]
+async fn high_glm_busy_turn_kept_in_peak_2206() {
+    let (u, _, sessions, _, _) = matrix_usecase(
+        vec![row_with_session(2208, "ses_glm_high", Priority::High)],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        false,
+    );
+    live_busy(&sessions, "ses_glm_high");
+    u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert!(
+        sessions.aborted.lock().unwrap().is_empty(),
+        "high обходит пик — его ход не прерывается"
+    );
+}
+
+/// Восьмая точка гейта: мягкий пинг сталла тоже запускает ход, поэтому
+/// молчащая GLM-сессия в пике не получает промпт до конца окна.
+#[tokio::test]
+async fn stall_soft_ping_held_in_peak_for_glm_2206() {
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![row_with_session(2209, "ses_glm_idle", Priority::Medium)],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakBigClock),
+        FakeSessions {
+            activity_ms: Some(100_000_000 - 16 * 60_000),
+            idle_reply: true,
+            // недостоверная проба живности уводит wakeup от раннего
+            // пик-гейта — доstall-проход доходит до мягкого пинга (#1281)
+            liveness_unknown: true,
+            ..FakeSessions::new()
+        },
+        glm_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.soft_pings, 0, "мягкий пинг GLM в пике не уходит");
+    assert_eq!(out.soft_pings_deferred, 1, "пинг отложен до конца окна");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "промпт в GLM-сессию не доставлен"
+    );
+}
+
+/// Та же тишина у opencode-go будится в пике — защита от перегиба гейта.
+#[tokio::test]
+async fn stall_soft_ping_passes_peak_for_off_provider_2206() {
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![row_with_session(2210, "ses_go_idle", Priority::Medium)],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakBigClock),
+        FakeSessions {
+            activity_ms: Some(100_000_000 - 16 * 60_000),
+            idle_reply: true,
+            liveness_unknown: true,
+            ..FakeSessions::new()
+        },
+        Arc::new(crate::spawn_models::SpawnModels::canonical()),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.soft_pings, 1, "opencode-go будится в пике");
+    assert!(sessions
+        .prompts
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|p| p.contains("Soft ping")));
+}
+
+/// Часы с переключаемой фазой окна: тот же now_ms, другая оценка пика.
+struct TogglePeakClock {
+    in_peak: AtomicBool,
+}
+impl Clock for TogglePeakClock {
+    fn utc_minute(&self) -> UtcMinute {
+        if self.in_peak.load(Ordering::SeqCst) {
+            UtcMinute {
+                minute_of_day: 400,
+                weekday: 3,
+            }
+        } else {
+            UtcMinute {
+                minute_of_day: 700,
+                weekday: 3,
+            }
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        100_000_000
+    }
+}
+
+/// Вопрос владельца: погашенная сессия поднимается сама после окна?
+/// Да — гейты пересчитываются из часов тика, ячейка цела, новая сессия
+/// не создаётся: тик после 10:00 UTC доставляет мягкий пинг в ту же сессию.
+#[tokio::test]
+async fn aborted_glm_turn_resumes_in_same_session_after_peak_2206() {
+    let clock = Arc::new(TogglePeakClock {
+        in_peak: AtomicBool::new(true),
+    });
+    let sessions = FakeSessions {
+        activity_ms: Some(100_000_000 - 16 * 60_000),
+        idle_reply: true,
+        ..FakeSessions::new()
+    };
+    sessions.live.lock().unwrap().push(LiveSighting {
+        id: "ses_glm_resume".into(),
+        agent: String::new(),
+        directory: String::new(),
+        outcome: String::new(),
+        updated_ms: 0,
+        total_tokens: 0,
+    });
+    sessions
+        .busy_ids
+        .lock()
+        .unwrap()
+        .push("ses_glm_resume".into());
+    let (u, board, sessions, _) = fixture_usecase_with_models(
+        vec![row_with_session(2211, "ses_glm_resume", Priority::Medium)],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        clock.clone(),
+        sessions,
+        glm_models(),
+    );
+
+    let in_peak = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(in_peak.peak_aborts, 1, "ход прерван в окне");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "в окне промпта нет"
+    );
+
+    // исполнитель подтвердил останов хода: busy снят, сессия жива
+    sessions.busy_ids.lock().unwrap().clear();
+    clock.in_peak.store(false, Ordering::SeqCst);
+    let after = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(after.soft_pings, 1, "после окна сессия поднимается сама");
+    assert!(
+        sessions
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.contains("Soft ping")),
+        "пинг ушёл в ту же сессию"
+    );
+    assert!(
+        sessions.spawned.lock().unwrap().is_empty(),
+        "новая сессия не создана — продолжение в старом контексте"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("clear#")),
+        "ячейка не снималась"
+    );
+}
+
+/// Low/empty-жертва CUP, погашенная пиком, не добивается тем же тиком
+/// преемпшеном: abort ровно один, delete и clear_session не вызываются.
+#[tokio::test]
+async fn peak_aborted_low_victim_not_preempted_again_2206() {
+    let busy = Arc::new(FakeSessions::new());
+    live_busy(&busy, "ses_v");
+    live_busy(&busy, "ses_keep");
+    let (u, board, sessions, _) = fixture_usecase_with_models(
+        vec![
+            row_with_session(1, "ses_v", Priority::Low),
+            row_with_session(2, "ses_keep", Priority::High),
+            high_design(3),
+        ],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakClock),
+        FakeSessions {
+            live: busy.live.lock().unwrap().clone().into(),
+            busy_ids: busy.busy_ids.lock().unwrap().clone().into(),
+            ..FakeSessions::new()
+        },
+        glm_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 1)).await.unwrap();
+
+    assert_eq!(out.peak_aborts, 1);
+    assert_eq!(out.preempts, 0, "жертва снята из пула преемпшена");
+    assert_eq!(sessions.aborted.lock().unwrap().as_slice(), ["ses_v"]);
+    assert!(
+        sessions.deleted.lock().unwrap().is_empty(),
+        "delete не зовётся"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("clear#")),
+        "ячейка цела"
+    );
+}
+
+// ── #2206, уточнение владельца: ревьюер-стадии не имеют high-обходa пика ──
+
+/// High-ревьюер на GLM не спавнится в окне: право high-обходa снято
+/// для стадий ревью, остальные high-этапы продолжают работать.
+#[tokio::test]
+async fn high_glm_reviewer_spawn_defers_in_peak_2206() {
+    let mut t = task(2213, Status::ReviewPlan);
+    t.set_priority(Priority::High);
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![t],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        glm_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.deferred_peak, 1, "ревьюер high ждёт конца окна");
+    assert_eq!(out.spawns_done, 0, "ревьюер в пике не создаётся");
+    assert!(sessions.spawned.lock().unwrap().is_empty());
+}
+
+/// Идущий high-ход ревьюера на GLM гасится в окне наравне с не-high:
+/// обход сохранён только для не-ревьюер-стадий.
+#[tokio::test]
+async fn high_glm_reviewer_busy_turn_aborted_in_peak_2206() {
+    let mut t = plan_review_task(2214, "ses_glm_reviewer_high");
+    t.set_priority(Priority::High);
+    let (u, board, sessions, _) = fixture_usecase_with_models(
+        vec![t],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        glm_models(),
+    );
+    live_busy(&sessions, "ses_glm_reviewer_high");
+    u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_glm_reviewer_high"],
+        "ревьюер high гасится в пике"
+    );
+    assert!(
+        sessions.deleted.lock().unwrap().is_empty(),
+        "сессия жива — продолжение после окна"
+    );
+    assert!(!board
+        .log
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|line| line.starts_with("clear#")));
 }

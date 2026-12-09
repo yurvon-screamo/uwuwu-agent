@@ -214,6 +214,8 @@ async fn reviewer_compact_fires_on_idle_master() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let u = AnalystReviewUseCase {
         board,
@@ -221,7 +223,7 @@ async fn reviewer_compact_fires_on_idle_master() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: state.clone(),
         clock: Arc::new(FixedClock),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         cup: 7,
         compact: Some(policy),
     };
@@ -334,6 +336,8 @@ async fn reviewer_compact_skips_dead_binding() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let policy = crate::bots::CompactPolicy {
         idle_ms: 1,
@@ -346,7 +350,7 @@ async fn reviewer_compact_skips_dead_binding() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: state.clone(),
         clock: Arc::new(FixedClock),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         cup: 7,
         compact: Some(policy),
     };
@@ -387,6 +391,8 @@ async fn reviewer_compact_skips_unknown_binding() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let policy = crate::bots::CompactPolicy {
         idle_ms: 1,
@@ -399,7 +405,7 @@ async fn reviewer_compact_skips_unknown_binding() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: state.clone(),
         clock: Arc::new(FixedClock),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         cup: 7,
         compact: Some(policy),
     };
@@ -444,6 +450,8 @@ async fn reviewer_compact_held_when_cup_full() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let policy = crate::bots::CompactPolicy {
         idle_ms: 1,
@@ -456,7 +464,7 @@ async fn reviewer_compact_held_when_cup_full() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: state.clone(),
         clock: Arc::new(FixedClock),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         cup: 1,
         compact: Some(policy),
     };
@@ -489,6 +497,8 @@ async fn reviewer_prunes_orphan_project_binding() {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let u = AnalystReviewUseCase {
         board,
@@ -496,7 +506,7 @@ async fn reviewer_prunes_orphan_project_binding() {
         sessions: Arc::new(SessionRouter::uniform(sessions)),
         state: state.clone(),
         clock: Arc::new(FixedClock),
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         cup: 7,
         compact: None,
     };
@@ -670,8 +680,8 @@ async fn reviewer_guard_pairs_survive_priority_sort() {
 }
 
 #[tokio::test]
-async fn analyst_review_held_when_cup_full() {
-    // Ревью-волна аналитики подчинена единому капу, как спавн стадии.
+async fn analyst_review_runs_when_cup_full() {
+    // #2112: ревью-волна идёт поверх капа — полный кап не откладывает ход.
     let state = Arc::new(MemState(Mutex::default()));
     let sessions = Arc::new(FakeSessions::new());
     sessions
@@ -686,6 +696,64 @@ async fn analyst_review_held_when_cup_full() {
         1,
     );
     let spawned = u.tick().await.unwrap();
-    assert_eq!(spawned, 0, "ревью-волна при полном капе не спавнится");
-    assert!(sessions.spawned.lock().unwrap().is_empty());
+    assert_eq!(
+        spawned, 1,
+        "ревью-волна при полном капе всё равно спавнится"
+    );
+    assert_eq!(sessions.spawned.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn reviewer_multiboard_waves_run_over_cap() {
+    // #2112: ревью-волна, как и волна аналитика, идёт поверх капа — при
+    // busy == cap−1 вторая доска не ждёт слота. Разные проекты — разные
+    // мастер-привязки, как требует конфиг (дубль имени проекта не принимается).
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(fake_session("ses_stage", "developer", "", 100, true));
+    let u = AnalystReviewUseCase {
+        board: Arc::new(FakeBoard {
+            rows: std::sync::Mutex::new(vec![
+                titled(400, "проработана 1", Status::ReviewAnalys),
+                titled(401, "проработана 2", Status::ReviewAnalys),
+            ]),
+            log: Mutex::default(),
+            comments: vec![],
+            fields_fails: false,
+            set_session_fails: false,
+            set_pr_fails: AtomicBool::new(false),
+            clear_session_fails: AtomicBool::new(false),
+            status_fails: AtomicBool::new(false),
+            comments_fails: AtomicBool::new(false),
+            comment_fails: AtomicBool::new(false),
+        }),
+        boards: vec![
+            AnalystBoard {
+                project: "p1".into(),
+                board: "B1".into(),
+                checkout: "/checkout-1".into(),
+            },
+            AnalystBoard {
+                project: "p2".into(),
+                board: "B2".into(),
+                checkout: "/checkout-2".into(),
+            },
+        ],
+        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
+        state,
+        clock: Arc::new(FixedClock),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        cup: 2,
+        compact: None,
+    };
+    let delivered = u.tick().await.unwrap();
+    assert_eq!(delivered, 2, "обе доски доставляют ревью-волны поверх капа");
+    let specs = sessions.specs.lock().unwrap();
+    assert_eq!(specs.len(), 2, "спавн обеих досок в одном тике");
+    assert_eq!(specs[0].directory, "/checkout-1");
+    assert_eq!(specs[1].directory, "/checkout-2");
 }

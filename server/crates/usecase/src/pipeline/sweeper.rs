@@ -11,6 +11,17 @@ use uwuwu_domain::Task;
 /// Батч-кап прохода: первая волна порядка сотен кандидатов размазывается
 /// по тикам (полсотни мутаций за проход при poll 180 c ≈ полчаса на
 /// первую волну), а не бьёт по GraphQL-бюджету залпом.
+pub fn sweep_batch_cap() -> usize {
+    crate::runtime_cfg::pipeline::sweep_cap()
+}
+
+/// Бюджет-гайд: мутации клина живут в том же часовом окне, что фича
+/// спасает — при remaining ниже порога архивации приостанавливаются
+/// до следующего тика (остаток волны переезжает, ничего не теряется).
+pub fn budget_floor() -> u64 {
+    crate::runtime_cfg::pipeline::budget_floor()
+}
+
 /// Итог прохода по одной доске (наблюдаемость первой волны).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SweepOutcome {
@@ -35,9 +46,6 @@ pub struct SweepPolicy {
     pub age_days: u32,
     /// Внутренний observe-гейт: кандидаты логируются, мутаций нет.
     pub observe: bool,
-    /// Кап строк за проход и бюджет-пол — из `[pipeline]` (uwuwu#1798).
-    pub batch_cap: usize,
-    pub budget_floor: u64,
 }
 
 /// Проход клина по одной доске. `observe` — **внутренний** гейт клина:
@@ -79,10 +87,10 @@ pub async fn sweep_board(
         }
         return Ok(out);
     }
-    for t in candidates.into_iter().take(policy.batch_cap) {
+    for t in candidates.into_iter().take(sweep_batch_cap()) {
         if board
             .gql_budget_remaining()
-            .is_some_and(|remaining| remaining < policy.budget_floor)
+            .is_some_and(|remaining| remaining < budget_floor())
         {
             out.deferred_budget = out.candidates - out.archived - out.failed;
             tracing::warn!(

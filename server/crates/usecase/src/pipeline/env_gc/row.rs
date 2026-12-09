@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use super::{EnvGcGone, EnvGcOutcome};
+use super::{EnvGcGone, EnvGcOutcome, TASK_ENV_GC_SCRIPT};
 use crate::router::Gateway;
 use uwuwu_domain::{sighting_is_live, SessionSighting, Task};
 
@@ -46,9 +46,9 @@ fn parse_verdict(text: &str, row: &str) -> Option<Verdict> {
     })
 }
 
-/// Слепки сессий в env строки: точные пути env-корня и repo (сессии
-/// создаются в корне, агенты живут и в repo — семантика точного
-/// равенства guard.rs, без нормализаций).
+/// Session sightings in the row's env: exact env root and repo paths.
+/// Legacy sessions live in the root, new ones in repo/ — the same exact
+/// matching semantics as guard.rs, without normalisation.
 fn sessions_in_env<'a>(
     sightings: &'a [SessionSighting],
     env_root: &str,
@@ -112,10 +112,7 @@ pub(super) async fn preflight_row<'a>(
     }
     let env_sessions = sessions_in_env(ctx.sightings, ctx.env_root, number);
     // Гард 2: живая сессия в env — строка переедет следующим проходом.
-    if env_sessions
-        .iter()
-        .any(|s| sighting_is_live(s, ctx.now_ms, crate::runtime_values::slot_session_live_ms()))
-    {
+    if env_sessions.iter().any(|s| sighting_is_live(s, ctx.now_ms)) {
         out.held_live += 1;
         tracing::info!(
             event = "env.gc.held",
@@ -129,7 +126,7 @@ pub(super) async fn preflight_row<'a>(
     // (ADR-041 «терминируются сессии»; 404 — идемпотентно ок).
     for s in env_sessions
         .iter()
-        .filter(|s| !sighting_is_live(s, ctx.now_ms, crate::runtime_values::slot_session_live_ms()))
+        .filter(|s| !sighting_is_live(s, ctx.now_ms))
     {
         if let Err(e) = ctx.sessions.delete_session(&s.id).await {
             tracing::warn!(
@@ -148,7 +145,7 @@ pub(super) async fn preflight_row<'a>(
 /// (#1526, ревью раунд 3): pre-flight — N последовательных проб, stalled
 /// проба устаревает ранние строки; перепроба сужает окно «проба → снос».
 /// Свежее чтение носителя мимо write-through-кеша и items-индекса
-/// (`fresh_row_status`, #1437): обычная проба до истечения [github] items_ttl_secs
+/// (`fresh_row_status`, #1437): обычная проба до истечения ITEMS_TTL
 /// возвращает кеш-ячейку, ревайв между циклами остался бы невидим
 /// (ревью кода раунд 1, Common-4). Возрождённая строка выбывает из батча.
 pub(super) async fn revalidate_row<'a>(
@@ -201,9 +198,6 @@ pub(super) struct VerdictCtx<'a> {
     pub targets: &'a [&'a Task],
     pub gone: &'a EnvGcGone,
     pub out: &'a mut EnvGcOutcome,
-    /// Бюджет POST и путь скрипта — из `[pipeline]` (uwuwu#1798).
-    pub deadline_ms: u64,
-    pub script: &'a str,
 }
 
 pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
@@ -213,10 +207,14 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
     let targets = ctx.targets;
     let gone = ctx.gone;
     let out = &mut *ctx.out;
-    let command = batch_command(ctx.script, targets);
+    let command = batch_command(targets);
     let started = Instant::now();
     let output = match sessions
-        .run_shell(bootstrap, &command, ctx.deadline_ms)
+        .run_shell(
+            bootstrap,
+            &command,
+            crate::pipeline::env_gc::env_gc_verdict_deadline_ms(),
+        )
         .await
     {
         Ok(output) => {
@@ -233,7 +231,7 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
                 event = "env.gc_fail",
                 board = board_name,
                 elapsed_ms = started.elapsed().as_millis() as u64,
-                budget_ms = ctx.deadline_ms,
+                budget_ms = crate::pipeline::env_gc::env_gc_verdict_deadline_ms(),
                 batch = targets.len(),
                 error = %e,
                 "Скрипт сноса не исполнен — батч переедет следующим проходом"
@@ -326,7 +324,7 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
 /// Путь абсолютный $HOME-формой — как был в шаблоне slash-команды:
 /// носитель скрипта не зависит от доски, cwd нужен только
 /// ownership-гарду worktree.
-fn batch_command(script: &str, targets: &[&Task]) -> String {
+fn batch_command(targets: &[&Task]) -> String {
     let rows: Vec<String> = targets.iter().map(|t| t.number().to_string()).collect();
-    format!("{script} sweep {}", rows.join(" "))
+    format!("{} sweep {}", TASK_ENV_GC_SCRIPT, rows.join(" "))
 }

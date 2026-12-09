@@ -15,9 +15,9 @@ use uwuwu_usecase::AgentSessionGateway;
 /// gate-вызов без per-request бюджета не глотает тик целиком.
 #[test]
 fn gate_http_timeout_is_pinned() {
-    let secs = uwuwu_usecase::runtime_values::gate_http_timeout_secs();
+    let secs = uwuwu_usecase::runtime_cfg::bots::gate_http_timeout_secs();
     assert!(
-        (1..uwuwu_usecase::runtime_values::poll_sec()).contains(&secs),
+        (1..uwuwu_usecase::runtime_cfg::poll_sec()).contains(&secs),
         "gate_http_timeout_secs = {secs} вне коридора секунд 1..poll_sec \
          — миллисекундная проводка или безумная величина (#1831)"
     );
@@ -45,7 +45,7 @@ async fn hung_endpoint_times_out_at_client_timeout() {
         };
         std::thread::park();
     });
-    let expected = Duration::from_secs(uwuwu_usecase::runtime_values::gate_http_timeout_secs());
+    let expected = Duration::from_secs(uwuwu_usecase::runtime_cfg::bots::gate_http_timeout_secs());
     let started = tokio::time::Instant::now();
     let outcome = tokio::time::timeout(
         // Сторож строго больше клиентского таймаута: первым срабатывает

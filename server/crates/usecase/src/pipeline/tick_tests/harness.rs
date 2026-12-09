@@ -7,7 +7,7 @@ use crate::ports::{
 };
 use crate::router::SessionRouter;
 use async_trait::async_trait;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{BranchName, PrUrl, Slot, Status, Task, TaskFields, UtcMinute};
 
@@ -16,7 +16,7 @@ use super::kit::*;
 
 /// Гейтвей с N busy-сессиями union-скана — харнес held_cup-пинов
 /// сайдкаров (#1313): dreamer/analyst/analyst_review решают по busy.
-/// outcome задаёт кандидатность филлеров для дримера (is_fresh_candidate).
+/// Непустой outcome делает последнего филлера idle-кандидатом дримера: busy не кандидат (#2150).
 pub(crate) fn gateway_with_busy_sessions(
     count: usize,
     outcome: &str,
@@ -26,14 +26,14 @@ pub(crate) fn gateway_with_busy_sessions(
         let mut extra = sessions.extra.lock().unwrap();
         for i in 0..count {
             extra.push(crate::ports::SessionInfo {
-                id: format!("ses_busy_{i}"),
+                id: format!("ses_fill_{i}"),
                 title: String::new(),
                 agent: String::new(),
                 directory: String::new(),
                 updated_ms: 0,
                 outcome: outcome.to_string(),
                 total_tokens: 100,
-                busy: true,
+                busy: i + 1 < count || outcome.is_empty(),
             });
         }
     }
@@ -51,6 +51,8 @@ pub(crate) fn board_with_rows(rows: Vec<Task>) -> Arc<dyn TaskBoardRepo> {
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     })
 }
 
@@ -77,12 +79,51 @@ pub(super) fn wake_usecase(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
-    let sessions = Arc::new(FakeSessions {
+    let sessions = Arc::new(fake_sessions(activity_ms, idle_reply));
+    (
+        tick_over(board, sessions.clone(), state.clone()),
+        sessions,
+        state,
+    )
+}
+
+/// Тик над уже собранной доской: строки меняются между тиками
+/// (гард пары классов #1933 — точка вставки и повтор).
+pub(super) fn tick_over(
+    board: Arc<FakeBoard>,
+    sessions: Arc<FakeSessions>,
+    state: Arc<MemState>,
+) -> TickUseCase {
+    TickUseCase {
+        board,
+        sessions: Arc::new(SessionRouter::uniform(sessions)),
+        prs: Arc::new(FakePrs {
+            state: PrState::Missing,
+            merges: Mutex::default(),
+            merge_fails: AtomicBool::new(false),
+            probes: Mutex::default(),
+            url: Mutex::default(),
+        }),
+        clock: Arc::new(FixedClock),
+        state,
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        boot_ms: 0,
+        quota: None,
+    }
+}
+
+/// Фейк сессий с настройками будильника (общий для харнесов, #1933).
+pub(super) fn fake_sessions(activity_ms: Option<u64>, idle_reply: bool) -> FakeSessions {
+    FakeSessions {
         switched: Mutex::default(),
+        agent_pin_fails: AtomicBool::new(false),
         prompts: Mutex::default(),
         spawned: Mutex::default(),
         activity_ms,
+        compacted_activity_ms: AtomicU64::new(0),
         dead_sessions: Mutex::default(),
         list_fails: false,
         idle_reply,
@@ -117,24 +158,9 @@ pub(super) fn wake_usecase(
         background_busy_age: None,
         jobs_err_sessions: Mutex::default(),
         jobs_calls: std::sync::atomic::AtomicUsize::new(0),
-    });
-    let u = TickUseCase {
-        board,
-        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-        }),
-        clock: Arc::new(FixedClock),
-        state: state.clone(),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        quota: None,
-    };
-    (u, sessions, state)
+        background_busy_by_session: Mutex::default(),
+        assistant_reply: Mutex::default(),
+    }
 }
 
 pub(super) fn review_window_comments() -> Vec<CommentRef> {
@@ -314,7 +340,7 @@ pub(super) fn quota_stall_usecase(
         }),
         clock: Arc::new(BigClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
+        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
         boot_ms: NOW - 50 * 60_000,
         quota,
     }
@@ -333,6 +359,8 @@ pub(super) fn quota_stall_fixture(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sess = Arc::new(FakeSessions {
         activity_ms: Some(NOW - 25 * 60_000),
@@ -377,6 +405,8 @@ pub(super) fn compaction_stall_fixture(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(FakeSessions {
         activity_ms: Some(NOW - 25 * 60_000),
@@ -416,6 +446,8 @@ pub(super) fn jobs_stall_fixture(
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
         status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
     });
     let mut err_sessions = Vec::new();
     if jobs_err {

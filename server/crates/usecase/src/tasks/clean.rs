@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 /// Батч-кап чистки (свойство клина холодного ящика: 50/проход).
 pub fn clean_batch_cap() -> usize {
-    crate::runtime_values::clean_cap()
+    crate::runtime_cfg::pipeline::clean_cap()
 }
 
 /// Свежая привязка строки к доске (мимо всех кэшей) — identity сноса.

@@ -59,7 +59,7 @@ async fn snapshot_keeps_both_rows_with_the_same_number_and_their_repos() {
                   "fieldValues": { "nodes": [] } },
                 { "id": "PVTI_repo", "content": { "__typename": "Issue", "number": 1028,
                     "title": "issue проекта", "state": "OPEN",
-                    "repository": { "nameWithOwner": "yurvon-screamo/origa" } },
+                    "repository": { "nameWithOwner": "yurvon-screamo/demo-project" } },
                   "fieldValues": { "nodes": [] } }
             ] }
         }
@@ -76,7 +76,7 @@ async fn snapshot_keeps_both_rows_with_the_same_number_and_their_repos() {
     assert_eq!(candidates[0].item_id, "PVTI_hub");
     assert_eq!(candidates[0].repo, "yurvon-screamo/uwuwu-hub");
     assert_eq!(candidates[1].item_id, "PVTI_repo");
-    assert_eq!(candidates[1].repo, "yurvon-screamo/origa");
+    assert_eq!(candidates[1].repo, "yurvon-screamo/demo-project");
     assert_eq!(rows.len(), 2);
 }
 
@@ -199,13 +199,9 @@ async fn live_snapshot_reads_configured_boards() {
     let token = std::env::var("GH_TOKEN").unwrap_or_default();
     assert!(!token.is_empty(), "UWUWU_E2E=1: нужен GH_TOKEN");
     let hub = GitHubHub::new("yurvon-screamo/uwuwu-hub".into(), token);
-    for board in [
-        "Задачи uwuwu",
-        "Задачи origa",
-        "Задачи true-washing",
-        "Задачи foilcap",
-        "Задачи 1xgames",
-    ] {
+    let boards = std::env::var("UWUWU_E2E_BOARDS")
+        .expect("UWUWU_E2E=1: нужны живые доски через UWUWU_E2E_BOARDS (через запятую)");
+    for board in boards.split(',').map(str::trim) {
         let started = std::time::Instant::now();
         let rows = hub
             .read_board(board)

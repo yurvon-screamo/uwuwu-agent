@@ -30,6 +30,20 @@ pub enum Status {
 }
 
 impl Status {
+    /// Слот стадии по статусу: общий резолв для задачи и для других
+    /// носителей (например, статуса на момент вопроса спрашивающего).
+    pub fn stage_slot(self) -> Option<Slot> {
+        match self {
+            Self::Design => Some(Slot::Design),
+            Self::ReviewPlan => Some(Slot::PlanReview),
+            Self::InProgress => Some(Slot::Dev),
+            Self::ReviewResult => Some(Slot::ResultReview),
+            Self::Testing => Some(Slot::Test),
+            Self::ReviewTesting => Some(Slot::TestReview),
+            _ => None,
+        }
+    }
+
     /// LLM-тратящий статус: занимает слот CUP.
     pub fn is_active(self) -> bool {
         matches!(
@@ -300,6 +314,10 @@ pub struct TaskFields {
     /// честен на любой доске); Pv2-скан ненадёжен — колонка Direct не
     /// прилинкована ни к одной доске (#1616).
     direct: bool,
+    /// Флаг fact_track (#1631): укороченный пайп. Едет тем же путём,
+    /// что direct (#1933): REST-носитель каноничен, Pv2-скан — проекция
+    /// того же issue-поля. Конвейер читает флаг классовой пары строки.
+    fact_track: bool,
 }
 
 /// VCS-состояние задачи: без ветки → ветка → PR. Кодовый инвариант:
@@ -329,6 +347,7 @@ impl Default for TaskFields {
             priority: Priority::Empty,
             complexity: Complexity::Regular,
             direct: false,
+            fact_track: false,
         }
     }
 }
@@ -347,6 +366,7 @@ impl TaskFields {
             priority,
             complexity: Complexity::Regular,
             direct,
+            fact_track: false,
         }
     }
 
@@ -373,6 +393,17 @@ impl TaskFields {
     /// Запись флага с носителя (мутации инкапсулирует сущность).
     pub fn set_direct(&mut self, direct: bool) {
         self.direct = direct;
+    }
+
+    /// Флаг fact_track с носителя (классовая пара строки, #1933).
+    pub fn fact_track(&self) -> bool {
+        self.fact_track
+    }
+
+    /// Запись флага fact_track с носителя (как `set_complexity`: сигнатура
+    /// `new` не растёт, редкое поле ставится отдельно).
+    pub fn set_fact_track(&mut self, fact_track: bool) {
+        self.fact_track = fact_track;
     }
 
     /// Сессия слота (None — слот не назначен: явная пустота карты).
@@ -538,9 +569,9 @@ pub struct Task {
     /// (дыра дубль-спавна #1616).
     direct: bool,
     /// Укороченный пайп (#1631): строка без Design и без тестирования —
-    /// только In Progress → Result review → Review. Create-only, immutable
-    /// (как direct): пишется на носитель явно (create), task_edit его
-    /// не принимает.
+    /// только In Progress → Result review → Review. Пишется на носитель
+    /// явно (create или task_edit, #1989); в отличие от direct, флаг
+    /// меняется на живой строке, но не включает тест-контур.
     fact_track: bool,
     /// Тип задачи (нативный issue Type — единственный носитель, #1271):
     /// None — не задан (native-null строки, неизвестное имя, дефолт Task).
@@ -622,7 +653,7 @@ impl Task {
         self.direct
     }
 
-    /// Флаг fact_track (create-only, immutable, #1631): укороченный пайп.
+    /// Флаг fact_track (#1631, правится правкой #1989): укороченный пайп.
     pub fn fact_track(&self) -> bool {
         self.fact_track
     }
@@ -739,15 +770,7 @@ impl Task {
 
     /// Слот стадии статуса: чья сессия ведёт строку сейчас.
     pub fn stage_slot(&self) -> Option<Slot> {
-        match self.status {
-            Status::Design => Some(Slot::Design),
-            Status::ReviewPlan => Some(Slot::PlanReview),
-            Status::InProgress => Some(Slot::Dev),
-            Status::ReviewResult => Some(Slot::ResultReview),
-            Status::Testing => Some(Slot::Test),
-            Status::ReviewTesting => Some(Slot::TestReview),
-            _ => None,
-        }
+        self.status.stage_slot()
     }
 
     /// Стадии без сессии ждут спавна агента.
@@ -774,6 +797,10 @@ impl Task {
         // всегда false), REST-носитель каноничен; Pv2-колонка, если
         // когда-нибудь прилинкуют, — проекция того же issue-поля
         self.direct = fields.direct;
+        // fact_track — тем же правилом (#1933): пока флаг жил только в
+        // снапшот-скане, на доске без колонки конвейер слеп, а `task_edit`
+        // видел значение. Один канонический путь — REST-обогащение.
+        self.fact_track = fields.fact_track;
         self.fields = fields;
     }
 
@@ -916,7 +943,10 @@ mod tests {
         assert!(!pull("https://github.com/o/r/blob/main/docs/x.md"));
         // #1269: Gitea /pulls/<n> — вторая грубая форма (Gitea/Forgejo
         // семейство): гейт пускает, вендор-разбор — в адаптере
-        assert!(pull("https://git.l4a.ru/o/r/pulls/7"), "#1269: Gitea-форма");
+        assert!(
+            pull("https://git.example.invalid/o/r/pulls/7"),
+            "#1269: Gitea-форма"
+        );
         // мусорные хвосты: строгий слой их отвергнет — гейт не пускает
         assert!(!pull("https://github.com/o/r/pull/"), "пустой номер");
         assert!(!pull("https://github.com/o/r/pull/abc"), "нецифровой номер");
@@ -1355,6 +1385,24 @@ mod tests {
         assert_eq!(t.session_of(Slot::PlanReview), Some("ses_r"));
         assert_eq!(t.branch().map(|b| b.as_str()), Some("work/task-3"));
         assert_eq!(t.priority(), Priority::Empty);
+    }
+
+    /// #1933: обогащение несёт fact_track тем же правилом, что direct —
+    /// безусловная перезапись. Иначе флаг пары сбрасывался бы на каждом
+    /// тике, и гард пары видел бы строку без класса.
+    #[test]
+    fn apply_fields_carries_fact_track() {
+        let mut t = task(Status::InProgress);
+        assert!(!t.fact_track(), "по умолчанию флага нет");
+        let mut fields = TaskFields::default();
+        fields.set_fact_track(true);
+        t.apply_fields(fields);
+        assert!(t.fact_track(), "флаг приехал обогащением");
+        t.apply_fields(TaskFields::default());
+        assert!(
+            !t.fact_track(),
+            "снятый на носителе флаг не держится в памяти"
+        );
     }
 
     #[test]

@@ -67,9 +67,24 @@ const COMMON: &str = "p/common/high";
 /// Поле `model` в событии — метка провайдер/модель без вариант-хвоста.
 const COMMON_LOG: &str = "p/common";
 
-/// (номер строки, агент) → model из перехваченных POST /api/session.
-/// Номер берётся из `location.directory` (`env_root/<number>`) — ключ по
-/// одному агенту был бы чувствителен к транзиентному спавну той же строки.
+fn row_from_directory(directory: &str) -> Option<u64> {
+    let mut parts = directory.rsplit('/');
+    let tail = parts.next()?;
+    let row = if tail == "repo" { parts.next()? } else { tail };
+    row.parse::<u64>().ok()
+}
+
+#[test]
+fn row_from_directory_accepts_root_and_repo_worktree() {
+    assert_eq!(row_from_directory("/tmp/env/50"), Some(50));
+    assert_eq!(row_from_directory("/tmp/env/50/repo"), Some(50));
+    assert_eq!(row_from_directory("/tmp/env/50/repo/child"), None);
+}
+
+/// (row number, agent) → model from captured POST /api/session calls.
+/// The row comes from `location.directory`: `env_root/<number>` for legacy
+/// sessions, `env_root/<number>/repo` for stage sessions. A single-agent
+/// key would be sensitive to a transient spawn of the same row.
 fn captured_models(dir: &Path) -> HashMap<(u64, String), String> {
     let text = std::fs::read_to_string(dir.join("capture.jsonl")).unwrap_or_default();
     let mut seen = HashMap::new();
@@ -87,8 +102,7 @@ fn captured_models(dir: &Path) -> HashMap<(u64, String), String> {
         let body = &rec["body"];
         let Some(number) = body["location"]["directory"]
             .as_str()
-            .and_then(|dir| dir.rsplit('/').next())
-            .and_then(|tail| tail.parse::<u64>().ok())
+            .and_then(row_from_directory)
         else {
             continue;
         };
@@ -174,6 +188,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     let stand = spawn_stand(
         &dir.0,
         common::stand::StandOptions {
+            mock_env: &[],
             config_extra: CONFIG_EXTRA,
             pre_state: None,
             server_env: &[],

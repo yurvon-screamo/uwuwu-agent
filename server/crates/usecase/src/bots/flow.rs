@@ -91,21 +91,22 @@ pub fn normalize_lessons(raw: &str) -> String {
     fm_lite::strip(raw).trim().to_string()
 }
 
-/// Чанки по `[bots] chunk_reply_chars` (лимит ТГ 4096, запас); разрыв — по границе
+/// Чанки ≤4000 символов (лимит ТГ 4096, запас); разрыв — по границе
 /// символов, предпочитая перевод строки в хвосте чанка.
 pub fn chunk_reply(text: &str) -> Vec<String> {
+    const LIMIT: usize = 4000;
     let mut out = Vec::new();
     let mut rest = text;
-    while rest.chars().count() > crate::runtime_values::chunk_reply_chars() {
+    while rest.chars().count() > LIMIT {
         let cut = rest
             .char_indices()
-            .nth(crate::runtime_values::chunk_reply_chars())
+            .nth(LIMIT)
             .map(|(i, _)| i)
             .unwrap_or(rest.len());
         let head = &rest[..cut];
         let split = head
             .rfind('\n')
-            .filter(|i| cut - i > crate::runtime_values::chunk_reply_chars() / 4)
+            .filter(|i| cut - i > LIMIT / 4)
             .map_or(cut, |i| i + 1);
         out.push(head[..split].trim_end().to_string());
         rest = &rest[split..];
@@ -154,7 +155,7 @@ mod tests {
             message_id: 2,
             chat_type: "private".into(),
             chat_id: 42,
-            from_username: Some("yurvon".into()),
+            from_username: Some("operator".into()),
             text: None,
             caption: caption.map(String::from),
             media: Some(crate::bots::ports::TgMedia {
@@ -171,11 +172,11 @@ mod tests {
     #[test]
     fn private_only_and_owner_filter() {
         assert_eq!(
-            classify_message(&msg("private", Some("yurvon"), Some("привет")), None),
+            classify_message(&msg("private", Some("operator"), Some("привет")), None),
             Some(Incoming::Text("привет".into()))
         );
         assert_eq!(
-            classify_message(&msg("group", Some("yurvon"), Some("привет")), None),
+            classify_message(&msg("group", Some("operator"), Some("привет")), None),
             None
         );
         assert_eq!(
@@ -184,21 +185,27 @@ mod tests {
         );
         // owner задан: чужие и безюзерные не проходят
         assert_eq!(
-            classify_message(&msg("private", Some("stranger"), Some("x")), Some("yurvon")),
+            classify_message(
+                &msg("private", Some("stranger"), Some("x")),
+                Some("operator")
+            ),
             None
         );
         assert_eq!(
-            classify_message(&msg("private", None, Some("x")), Some("yurvon")),
+            classify_message(&msg("private", None, Some("x")), Some("operator")),
             None
         );
         // кейс username нечувствителен
         assert_eq!(
-            classify_message(&msg("private", Some("Yurvon"), Some("x")), Some("yurvon")),
+            classify_message(
+                &msg("private", Some("Operator"), Some("x")),
+                Some("operator")
+            ),
             Some(Incoming::Text("x".into()))
         );
         // пустой текст не проходит
         assert_eq!(
-            classify_message(&msg("private", Some("yurvon"), Some("  ")), None),
+            classify_message(&msg("private", Some("operator"), Some("  ")), None),
             None
         );
     }
@@ -207,7 +214,7 @@ mod tests {
     /// (caption как подпись; без caption — None).
     #[test]
     fn owner_media_classified_even_without_text() {
-        let got = classify_message(&photo(Some("от МПНЧ")), Some("yurvon"));
+        let got = classify_message(&photo(Some("от МПНЧ")), Some("operator"));
         assert_eq!(
             got,
             Some(Incoming::Media {
@@ -224,7 +231,7 @@ mod tests {
         // чужое медиа — прежний owner-фильтр
         let mut stranger = photo(None);
         stranger.from_username = Some("stranger".into());
-        assert_eq!(classify_message(&stranger, Some("yurvon")), None);
+        assert_eq!(classify_message(&stranger, Some("operator")), None);
         // медиа в группе — молча
         let mut group = photo(None);
         group.chat_type = "group".into();

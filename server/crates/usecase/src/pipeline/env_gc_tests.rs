@@ -4,18 +4,16 @@
 //! мгновенно — темп ожидания инфра-забота адаптера.
 
 use super::env_gc::{
-    env_gc_bootstrap_title, sweep_envs, EnvGcCtx, EnvGcGone, EnvGcOutcome, EnvGcPolicy,
+    env_gc_batch_cap, env_gc_bootstrap_title, sweep_envs, EnvGcCtx, EnvGcGone, EnvGcOutcome,
+    EnvGcPolicy, TASK_ENV_GC_SCRIPT,
 };
-const TASK_ENV_GC_SCRIPT: &str = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh";
-const ENV_GC_BATCH_CAP: usize = 20;
-const ENV_GC_DEADLINE_MS: u64 = 900_000;
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::ports::{
     AgentSessionGateway, AssistantReply, CommentRef, IssueView, Liveness, SessionInfo, SessionSpec,
     TaskBoardRepo,
 };
 use crate::router::SessionRouter;
-use crate::spawn_models::models_fixture;
+use crate::spawn_models::SpawnModels;
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -435,10 +433,6 @@ fn policy(now: u64, observe: bool) -> EnvGcPolicy {
         now_ms: now,
         age_hours: 1,
         observe,
-        batch_cap: ENV_GC_BATCH_CAP,
-        deadline_ms: ENV_GC_DEADLINE_MS,
-        delete_attempts: 3,
-        script: TASK_ENV_GC_SCRIPT.to_string(),
     }
 }
 
@@ -460,7 +454,7 @@ async fn run_pass_on_board(board_name: &str, pass: &Pass<'_>) -> EnvGcOutcome {
         env_root: ENV_ROOT,
         tasks: pass.tasks,
         sessions,
-        models: &models_fixture(),
+        models: &SpawnModels::canonical(),
         board: pass.board.as_ref(),
         gone: pass.gone,
     };
@@ -513,7 +507,7 @@ async fn mature_done_row_dispatches_sweep_and_is_swept() {
     );
     assert_eq!(
         *gw.last_budget_ms.lock().unwrap(),
-        ENV_GC_DEADLINE_MS,
+        crate::runtime_cfg::pipeline::env_gc_deadline_ms(),
         "юзкейс носит бюджет прохода в команде"
     );
     assert_eq!(out.swept, 1);
@@ -565,8 +559,8 @@ async fn live_session_in_env_holds_the_row() {
 
 #[tokio::test]
 async fn live_session_in_repo_subdir_holds_the_row() {
-    // Сессии стартуют в env-корне, агенты могут жить в repo — гард
-    // закрывает оба пути
+    // Stage sessions start in repo/; legacy sessions in the env root
+    // still hold the guard during the rollout
     let gw = fake(vec![session(
         "ses_live",
         "/env/1431/repo",
@@ -628,7 +622,7 @@ async fn batch_cap_bounds_dispatch_per_pass_in_one_command() {
         .collect();
     let out = run(&tasks, &gw, &FakeBoard::all_done(), NOW, false).await;
     assert_eq!(out.candidates, 25);
-    assert_eq!(out.dispatched, ENV_GC_BATCH_CAP);
+    assert_eq!(out.dispatched, env_gc_batch_cap());
     let commands = gw.commands.lock().unwrap();
     assert_eq!(commands.len(), 1, "один shell на проход");
     let rows: Vec<&str> = commands[0]
@@ -636,14 +630,14 @@ async fn batch_cap_bounds_dispatch_per_pass_in_one_command() {
         .skip_while(|t| *t != "sweep")
         .skip(1)
         .collect();
-    assert_eq!(rows.len(), ENV_GC_BATCH_CAP);
+    assert_eq!(rows.len(), env_gc_batch_cap());
 }
 
 #[tokio::test]
 async fn absent_rows_do_not_starve_next_batch() {
     // cap+1 кандидатов: первые `cap` исчезли (ABSENT), последний жив.
     // Второй проход обязан дойти до последнего, а не снова слать первые.
-    let cap = ENV_GC_BATCH_CAP;
+    let cap = env_gc_batch_cap();
     let last = cap as u64 + 1;
     let gw = fake(Vec::new());
     verdict_default(&gw, "ABSENT");
@@ -663,7 +657,7 @@ async fn absent_rows_do_not_starve_next_batch() {
         gone: &gone,
     };
     let first = run_pass(&pass).await;
-    assert_eq!(first.absent, ENV_GC_BATCH_CAP);
+    assert_eq!(first.absent, env_gc_batch_cap());
     assert_eq!(first.gone, 0);
     verdict_on(&gw, &last.to_string(), "SWEPT");
     let second = run_pass(&pass).await;
@@ -1022,7 +1016,7 @@ async fn reaper_keeps_busy_and_foreign_sessions() {
     // живой проход) и чужая (другая доска/другой префикс) — целы
     let gw = fake(vec![
         titled_session("ses_busy_1", "env-gc Задачи uwuwu", true),
-        titled_session("ses_other_1", "env-gc Задачи origa", false),
+        titled_session("ses_other_1", "env-gc Задачи demo-project", false),
         titled_session("ses_manual_1", "ручная работа", false),
     ]);
     verdict_default(&gw, "SWEPT");
@@ -1088,7 +1082,7 @@ fn sweep_shell_command_carries_literal_sweep_prefix() {
     // литерал sweep + строки батча; путь не зависит от доски.
     let cmd = sweep_command(&[1431, 1432]);
     assert!(
-        cmd.starts_with(TASK_ENV_GC_SCRIPT),
+        cmd.starts_with(super::env_gc::TASK_ENV_GC_SCRIPT),
         "команда начинается с пути скрипта сноса"
     );
     assert!(
@@ -1207,10 +1201,10 @@ async fn gone_mark_is_scoped_to_board() {
         observe: false,
         gone: &gone,
     };
-    let second = run_pass_on_board("Задачи origa", &pass_b).await;
+    let second = run_pass_on_board("Задачи demo-project", &pass_b).await;
     assert_eq!(
         second.gone, 0,
-        "метка доски uwuwu не прячет одноимённую строку origa"
+        "метка доски uwuwu не прячет одноимённую строку demo-project"
     );
     assert_eq!(second.swept, 1, "одноимённая строка другой доски сносится");
     assert_eq!(

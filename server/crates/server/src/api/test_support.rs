@@ -17,47 +17,6 @@ use uwuwu_usecase::{
     TaskWriteUseCase, TickStateStore, UsecaseResult, WikiRepo,
 };
 
-/// [blob] presign_ttl_secs живого носителя (uwuwu#1798).
-pub(crate) const PRESIGN_TTL_SECS: u64 = 7 * 24 * 60 * 60;
-
-/// Фикстур лимитов blob — значения `[blob]` живого носителя (uwuwu#1798).
-pub(crate) fn blob_limits() -> uwuwu_usecase::BlobLimits {
-    uwuwu_usecase::BlobLimits {
-        max_bytes: 20 * 1024 * 1024,
-        presign_ttl_secs: PRESIGN_TTL_SECS,
-        presign_put_ttl_secs: 5 * 60,
-    }
-}
-
-/// Именованный фикстур карт моделей (uwuwu#1798): явные карты, не второй
-/// источник из встроенного конфига и не канон-фолбэк.
-pub(crate) fn models_fixture() -> uwuwu_usecase::SpawnModels {
-    let aliases: HashMap<String, String> = [
-        ("flash", "opencode-go/hy4-flash#high"),
-        ("common", "opencode-go/deepseek-v4.1-flash#high"),
-        ("smart", "zai-coding-plan/glm-5.4#high"),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v.to_string()))
-    .collect();
-    let assignments: HashMap<String, String> = [
-        ("default", "common"),
-        ("developer", "flash"),
-        ("plan-reviewer", "smart"),
-        ("code-quality-reviewer", "smart"),
-        ("tester", "flash"),
-        ("test-reviewer", "smart"),
-        ("analyst", "common"),
-        ("analyst-reviewer", "common"),
-        ("dreamer", "smart"),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v.to_string()))
-    .collect();
-    uwuwu_usecase::SpawnModels::from_config(&aliases, &assignments, "zai-coding-plan")
-        .expect("fixture карт моделей валиден")
-}
-
 use crate::clock::SystemClock;
 use crate::mockhub::MemoryHub;
 
@@ -69,10 +28,9 @@ pub(crate) struct StubWiki;
 /// Blob-канал в пробах диспетчера: memory-стор (#1292) — полный путь
 /// place→presign без S3, как прод-контур, но без сети.
 pub(crate) fn blob_usecase() -> Arc<uwuwu_usecase::BlobUseCase> {
-    Arc::new(uwuwu_usecase::BlobUseCase::ready(
-        Arc::new(crate::s3::MemoryBlobStore::default()),
-        blob_limits(),
-    ))
+    Arc::new(uwuwu_usecase::BlobUseCase::ready(Arc::new(
+        crate::s3::MemoryBlobStore::default(),
+    )))
 }
 
 /// Общий JSON-RPC `tools/call` через MCP-роутер (#1256, ревью тестов #1537):
@@ -262,7 +220,6 @@ fn blob_response(status: StatusCode, ctype: Option<String>, body: Vec<u8>) -> Re
 pub(crate) fn blob_usecase_missing(names: &[&str]) -> Arc<uwuwu_usecase::BlobUseCase> {
     Arc::new(uwuwu_usecase::BlobUseCase::missing(
         names.iter().map(|name| (*name).to_string()).collect(),
-        blob_limits(),
     ))
 }
 
@@ -315,6 +272,17 @@ pub(crate) fn tool_hub_on_boards(
 ) -> (Arc<ToolHub>, Arc<MemoryHub>) {
     let fields: Arc<dyn uwuwu_usecase::IssueFieldStore> = aux.clone();
     let clean_repo: Arc<dyn uwuwu_usecase::CleanBoardRepo> = aux.clone();
+    let sessions_router = Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+        StubSessions,
+    )));
+    let tick_state: Arc<dyn uwuwu_usecase::TickStateStore> = Arc::new(StubState);
+    let writer = Arc::new(TaskWriteUseCase {
+        board: board.clone(),
+        fields,
+        boards: boards.clone(),
+        clock: Arc::new(SystemClock),
+        state: tick_state.clone(),
+    });
     let tools = Arc::new(ToolHub {
         tasks: Arc::new(TaskView::new(
             board.clone(),
@@ -328,12 +296,14 @@ pub(crate) fn tool_hub_on_boards(
         )),
         docs: Arc::new(uwuwu_usecase::DocsView::new(wiki.clone())),
         person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
-        writer: Arc::new(TaskWriteUseCase {
+        writer: writer.clone(),
+        questions: Arc::new(uwuwu_usecase::QuestionsUseCase {
             board: board.clone(),
-            fields,
             boards: boards.clone(),
+            sessions: sessions_router.clone(),
+            state: tick_state,
             clock: Arc::new(SystemClock),
-            state: Arc::new(StubState),
+            writer,
         }),
         clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
             clean: clean_repo,
@@ -348,9 +318,7 @@ pub(crate) fn tool_hub_on_boards(
             clock: Arc::new(SystemClock),
         }),
         wiki: wiki.clone(),
-        sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
-            StubSessions,
-        ))),
+        sessions: sessions_router,
         search: Arc::new(uwuwu_usecase::SearchUseCase { semantic: None }),
         blobs,
         crons: Arc::new(uwuwu_usecase::CronUseCase::new(
@@ -359,7 +327,7 @@ pub(crate) fn tool_hub_on_boards(
                 StubSessions,
             ))),
             Arc::new(SystemClock),
-            Arc::new(models_fixture()),
+            Arc::new(uwuwu_usecase::SpawnModels::canonical()),
             Default::default(),
             7,
             crons_state,
@@ -444,8 +412,17 @@ impl WikiRepo for StubWiki {
     async fn write_doc(&self, _: &str, _: &str, _: &str) -> UsecaseResult<()> {
         Ok(())
     }
-    async fn append_doc(&self, _: &str, _: &str, _: &str) -> UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::AppendOutcome> {
+        Ok(uwuwu_usecase::AppendOutcome {
+            lines: 0,
+            fm: uwuwu_usecase::fm_guard::AppendFm::NoHeader,
+        })
     }
 }
 
@@ -598,14 +575,14 @@ impl AgentSessionGateway for StubSessions {
 pub(crate) struct StubState;
 
 impl TickStateStore for StubState {
-    fn last_comment_id(&self, _: &str, _: u64) -> Option<String> {
+    fn last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str) -> Option<String> {
         None
     }
+    fn set_last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str, _: &str) {}
     fn last_seen_status(&self, _: &str, _: u64) -> Option<Status> {
         None
     }
     fn set_last_seen_status(&self, _: &str, _: u64, _: Status) {}
-    fn set_last_comment_id(&self, _: &str, _: u64, _: &str) {}
     fn dreamer_mark(&self, _: &str) -> Option<DreamerMark> {
         None
     }
@@ -629,6 +606,10 @@ impl TickStateStore for StubState {
     }
     fn set_round_reentry_pending(&self, _: &str, _: u64) {}
     fn clear_round_reentry_pending(&self, _: &str, _: u64) {}
+    fn dev_boundary(&self, _: &str, _: u64) -> Option<(u32, bool)> {
+        None
+    }
+    fn set_dev_boundary(&self, _: &str, _: u64, _: Option<(u32, bool)>) {}
     fn last_analys_ms(&self, _: &str, _: u64) -> Option<u64> {
         None
     }
@@ -658,6 +639,10 @@ impl TickStateStore for StubState {
     }
     fn mark_lost_session(&self, _: &str, _: u64, _: Status) {}
     fn clear_lost_session(&self, _: &str, _: u64) {}
+    fn class_conflict_explained(&self, _: &str, _: u64) -> bool {
+        false
+    }
+    fn set_class_conflict_explained(&self, _: &str, _: u64, _: bool) {}
     fn spawn_loop(&self, _: &str, _: u64, _: Slot) -> Option<(Status, u32)> {
         None
     }

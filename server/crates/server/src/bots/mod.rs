@@ -9,7 +9,7 @@ mod inbox;
 mod runner;
 #[cfg(test)]
 mod runner_tests;
-pub(crate) mod supervisor;
+mod supervisor;
 
 pub use asset_store::{GitAssetStore, MemoryAssetStore};
 pub use supervisor::BotSupervisor;

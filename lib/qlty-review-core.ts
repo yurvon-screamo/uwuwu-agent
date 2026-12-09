@@ -16,7 +16,7 @@ export interface QltyFinding {
   path: string
   /** null = строка неизвестна: SARIF допускает локацию без region/startLine
    * (whole-file находка) — рендерится «строка неизвестна», вызов не падает
-   * (инцидент 10.11, origa 20261108203611). */
+   * (инцидент 10.11, demo-project 20261108203611). */
   line: number | null
   message: string
 }
@@ -26,7 +26,7 @@ export type ReviewLevel = "note" | "low" | "medium" | "high"
 
 export interface ReviewInput {
   scope: ReviewScope
-  /** репо для прогона (cwd тула — сервер опенкода, не сессия агента) */
+  /** репо для прогона (дефолт — каталог сессии агента, см. qlty-review-directory) */
   directory: string
   /** дефолт origin/master */
   upstream?: string
@@ -34,7 +34,8 @@ export interface ReviewInput {
   commit?: string
   /** глоб-фильтр путей (*, **, ?) */
   paths?: string[]
-  /** порог: note — показывать всё; ниже — SARIF-note отсекается. Дефолт low */
+  /** порог: note — показывать всё; ниже — SARIF-note отсекается и считается
+   * в оговорке вердикта (hidden note). Дефолт low */
   level?: ReviewLevel
 }
 
@@ -120,6 +121,21 @@ const LEVEL_RANK: Record<string, number> = {
   error: 3,
 }
 
+/** note-находки, отсечённые порогом — их молчаливое исчезновение даёт
+ * ложный «чистый» вердикт, хотя CI по форматтеру красный (uwuwu#2186). */
+export interface HiddenNoteStats {
+  /** всего отсечённых note-находок в скоупе фильтров */
+  total: number
+  /** из них с ruleId вида `<plugin>:fmt` (форматтеры) */
+  fmt: number
+}
+
+const levelThreshold = (level?: ReviewLevel): number =>
+  level === "note" ? 0 : LEVEL_RANK[level ?? "low"] ?? 1
+
+const inScope = (f: QltyFinding, globs: RegExp[]): boolean =>
+  globs.length === 0 || globs.some((g) => g.test(f.path))
+
 function globToRegExp(glob: string): RegExp {
   let re = ""
   for (let i = 0; i < glob.length; i++) {
@@ -144,13 +160,24 @@ export function applyFilters(
   findings: QltyFinding[],
   opts: { paths?: string[]; level?: ReviewLevel },
 ): QltyFinding[] {
-  const threshold = opts.level === "note" ? 0 : LEVEL_RANK[opts.level ?? "low"] ?? 1
+  const threshold = levelThreshold(opts.level)
   const globs = (opts.paths ?? []).map(globToRegExp)
-  return findings.filter((f) => {
-    if ((LEVEL_RANK[f.level] ?? 1) < threshold) return false
-    if (globs.length > 0 && !globs.some((g) => g.test(f.path))) return false
-    return true
-  })
+  return findings.filter((f) => (LEVEL_RANK[f.level] ?? 1) >= threshold && inScope(f, globs))
+}
+
+/** Счёт отсечённых порогом note-находок (включая форматтеры). Счёт, не
+ * allow-list семейств: новый линтер с уровнем note не останется невидимым.
+ * При `level: "note"` порог 0 — отсечения нет и оговорка не нужна. */
+export function hiddenNotes(
+  findings: QltyFinding[],
+  opts: { paths?: string[]; level?: ReviewLevel },
+): HiddenNoteStats {
+  const threshold = levelThreshold(opts.level)
+  const globs = (opts.paths ?? []).map(globToRegExp)
+  const cut = findings.filter(
+    (f) => f.level === "note" && (LEVEL_RANK[f.level] ?? 1) < threshold && inScope(f, globs),
+  )
+  return { total: cut.length, fmt: cut.filter((f) => f.ruleId.endsWith(":fmt")).length }
 }
 
 // ——— рендер отчёта ———
@@ -174,6 +201,8 @@ export function renderReport(parts: {
   notes: string[]
   delta: QltyFinding[]
   smells: QltyFinding[]
+  /** отсечённые порогом note-находки — без оговорки вердикт был бы ложным */
+  hidden?: HiddenNoteStats
 }): string {
   const head = `**Машинный ревью (qlty v${parts.qltyVersion})** — scope \`${parts.scope}\`${parts.commit ? ` (\`${parts.commit}\`)` : ""} · upstream \`${parts.upstream}\` · ${parts.directory}`
   const notes = parts.notes.length > 0 ? `\n${parts.notes.map((n) => `> ⚠ ${n}`).join("\n")}\n` : ""
@@ -181,9 +210,13 @@ export function renderReport(parts: {
     fmtGroup("Delta (qlty check --upstream: findings in changed lines)", parts.delta) +
     fmtGroup("Smells (qlty smells, new against upstream)", parts.smells)
   const total = parts.delta.length + parts.smells.length
+  const hiddenCount = parts.hidden?.total ?? 0
+  const hiddenNote = hiddenCount > 0 ? ` — hidden note: ${hiddenCount} (fmt: ${parts.hidden?.fmt ?? 0})` : ""
   const verdict =
-    total === 0
-      ? "Verdict: ✅ no new machine findings."
-      : `Verdict: ${parts.delta.length} delta + ${parts.smells.length} smells.`
+    hiddenCount > 0
+      ? `Verdict: ${parts.delta.length} delta + ${parts.smells.length} smells${hiddenNote}.`
+      : total === 0
+        ? "Verdict: ✅ no new machine findings."
+        : `Verdict: ${parts.delta.length} delta + ${parts.smells.length} smells.`
   return `${head}\n${notes}\n${body}\n${verdict}`
 }

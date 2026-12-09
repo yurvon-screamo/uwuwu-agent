@@ -63,8 +63,17 @@ impl WikiRepo for RecordingWiki {
         Ok(())
     }
 
-    async fn append_doc(&self, _: &str, _: &str, _: &str) -> UsecaseResult<usize> {
-        Ok(0)
+    async fn append_doc(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _now: &str,
+    ) -> UsecaseResult<crate::AppendOutcome> {
+        Ok(crate::AppendOutcome {
+            lines: 0,
+            fm: crate::fm_guard::AppendFm::NoHeader,
+        })
     }
 
     async fn delete_doc(
@@ -148,13 +157,7 @@ fn usecase(
         fail: blob_fail,
     });
     (
-        DocsDeleteUseCase::new(
-            wiki.clone(),
-            Arc::new(BlobUseCase::ready(
-                blob.clone(),
-                crate::blobs::test_blob_limits(),
-            )),
-        ),
+        DocsDeleteUseCase::new(wiki.clone(), Arc::new(BlobUseCase::ready(blob.clone()))),
         wiki,
         blob,
     )

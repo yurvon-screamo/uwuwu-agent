@@ -43,8 +43,8 @@ peak = { enabled = false, start_min = 0, end_min = 0 }
 name = "uwuwu"
 board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/yurvon/uwuwu-agent"
-env_root = "/home/yurvon/agents-env"
+checkout = "/home/operator/uwuwu-agent"
+env_root = "/home/operator/agents-env"
 
 [search]
 semantic_sync_budget = 512
@@ -77,7 +77,6 @@ stall_ping_every_ms = 7200000
 stall_max_pings = 2
 stall_soft_silence_ms = 900000
 stall_soft_every_ms = 1800000
-stall_job_horizon_ms = 3600000
 probe_degrade_min_rows = 5
 session_lost_escalate_after = 3
 limit_signal_threshold = 1
@@ -101,9 +100,17 @@ verify_attempts = 3
 verify_pause_ms = 1000
 state_cap = 5000
 spawns_max_per_hour = 10
+# Вопросы агентов роли задачи (#2007): выключатель прохода доставки.
+# Тулы при выключенном механизме честно отказывают (task_answer работает).
+questions_enabled = false
+# Кап вопросов на пару (строка x роль) за раунд стадии.
+questions_round_cap = 3
+# TTL вопроса: исход «ответа нет» и снятие подавления пинга (6 ч).
+questions_ttl_ms = 21600000
 spawn_budget_window_ms = 3600000
 memory_snapshot_period_ms = 1800000
 sidecar_timeout_ms = 120000
+semantic_sync_timeout_ms = 0
 task_env_gc_script = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh"
 [api]
 default_project = "uwuwu"
