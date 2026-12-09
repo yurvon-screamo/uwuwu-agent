@@ -254,7 +254,7 @@ async fn automerge_stale_base_bounces_without_merge() {
     assert!(
         log.iter().any(|l| {
             l.contains("comment#12=")
-                && l.contains("master ушёл после рана — обнови ветку, верни в Review")
+                && l.contains("базовая ветка ушла после рана — обнови ветку, верни в Review")
         }),
         "коммент называет причину и лечение: {log:?}"
     );

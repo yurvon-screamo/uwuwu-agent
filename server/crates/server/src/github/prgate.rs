@@ -51,11 +51,14 @@ fn classify_check_runs(runs: &[Value]) -> Option<bool> {
 }
 
 /// Свежесть базы (#2189): зелёный чек — снимок merge-рефа на момент рана.
-/// Снимок базы — первый родитель test-мержа `merge_commit_sha` (при null —
-/// `base.sha` из ответа pulls/{n}); свежий он ровно тогда, когда совпадает с
-/// текущим концом базовой ветки. Недочитанный снимок/конец — false: не
-/// доказанное сочетание «голова + текущий master» не мержим. Чистая функция
-/// без HTTP (ADR-110): вендорная проба остаётся в адаптере.
+/// Доказательство свежести — первый родитель test-мержа `merge_commit_sha`,
+/// совпадающий с текущим концом базовой ветки. При `null` доступен только
+/// `base.sha`: это снимок на момент последнего расчёта мержабельности, а не
+/// живой конец ветки (ревью #2189, origa PR 1098/1064), поэтому фолбэк
+/// консервативен и почти всегда даёт false — fail-closed, не доказательство.
+/// Недочитанный снимок/конец — тоже false: сочетание головы с текущей
+/// базой без проверки не мержим. Чистая функция без HTTP (ADR-110):
+/// вендорная проба остаётся в адаптере.
 fn classify_base_fresh(pr: &Value, merge_parent: Option<&str>, current_tip: Option<&str>) -> bool {
     let Some(tip) = current_tip else {
         return false;
@@ -126,10 +129,12 @@ impl GhPrGateway {
     }
 
     /// Свежесть базы по снимку рана против текущего конца ветки (#2189):
-    /// первый родитель `merge_commit_sha` (при null — `base.sha`), конец —
-    /// `git/ref/heads/{base}`. Два дополнительных GET только когда мерж уже
-    /// напрашивается (mergeable и CI зелёные). Ошибки транспорта — Err, как
-    /// у остальных проб; недочитанный JSON/404 — false (fail-closed).
+    /// первый родитель `merge_commit_sha`, при null — консервативный
+    /// фолбэк на `base.sha` (снимок мержабельности, не доказательство);
+    /// конец ветки — `git/ref/heads/{base}`. Два дополнительных GET только
+    /// когда мерж уже напрашивается (mergeable и CI зелёные). Ошибки
+    /// транспорта — Err, как у остальных проб; недочитанный JSON/404 —
+    /// false (fail-closed).
     async fn base_fresh(&self, owner: &str, repo: &str, pr: &Value) -> UsecaseResult<bool> {
         let Some(base_ref) = pr["base"]["ref"].as_str() else {
             return Ok(false);
@@ -412,8 +417,11 @@ mod tests {
     }
 
     #[test]
-    fn base_fresh_falls_back_to_base_sha_without_test_merge() {
-        // merge_commit_sha ещё null — свежесть берём из base.sha ответа pulls
+    fn base_fallback_is_snapshot_not_freshness_proof() {
+        // Ревью #2189: при merge_commit_sha=null base.sha — снимок на момент
+        // последнего расчёта мержабельности, не живой конец ветки. Пиним
+        // поведение честно: расхождение — false (fail-closed), совпадение
+        // допускается как консервативный фолбэк, а не доказательство свежести
         let pr = json!({ "merge_commit_sha": null, "base": { "sha": "base-now" } });
         assert!(classify_base_fresh(&pr, None, Some("base-now")));
         let stale = json!({ "merge_commit_sha": null, "base": { "sha": "base-at-open" } });
