@@ -889,6 +889,7 @@ fn session_json(s: &MockSession) -> Value {
             "updated": s.updated_ms,
             "busy": if s.busy_ms == 0 { Value::Null } else { json!(s.busy_ms) },
             "idle": if s.idle_ms == 0 { Value::Null } else { json!(s.idle_ms) },
+            "viewed": if s.idle_ms == 0 { Value::Null } else { json!(s.idle_ms) },
         },
         "outcome": if s.outcome.is_empty() { Value::Null } else { json!(s.outcome) },
         "tokens": { "input": s.tokens_in, "output": s.tokens_out },
