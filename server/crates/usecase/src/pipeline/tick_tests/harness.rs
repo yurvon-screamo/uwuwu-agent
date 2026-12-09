@@ -209,7 +209,7 @@ impl TaskBoardRepo for CommentBoard {
         _p: Option<&str>,
         _a: Option<bool>,
         _d: Option<bool>,
-        _f: Option<bool>,
+        _f: Option<&str>,
         _c: Option<&str>,
     ) -> UsecaseResult<()> {
         Ok(())

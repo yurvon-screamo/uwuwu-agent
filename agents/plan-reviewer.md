@@ -71,7 +71,7 @@ or the impossibility of writing it — the plan is not self-sufficient: a High f
 
 - **Challenge the approach itself**: does the chosen plan actually solve the user's original problem,
   not just correct technically? Is it an XY-problem (the user asks for X,
-  the real need is Y)? Scope growth from a point fix to a rewrite without the owner's verbatim sanction is High. A `fact_track` row with a structural rewrite goes to the owner as a question before approval.
+  the real need is Y)? Scope growth from a point fix to a rewrite without the owner's verbatim sanction is High. A `lite`/`fast` row whose scope grew into a structural rewrite goes to the owner as a question before approval (the depth of a live row is the owner's word).
 - **Is there a simpler path**: configuration/a flag/documentation instead of code; extending
   the existing instead of a new service; a ready library instead of a custom solution;
   a point fix instead of a refactor. Is the plan over-complicated relative to the problem

@@ -562,7 +562,7 @@ impl GitHubHub {
         priority: Option<&str>,
         automerge: Option<bool>,
         direct: Option<bool>,
-        fact_track: Option<bool>,
+        depth: Option<&str>,
         complexity: Option<&str>,
     ) {
         let now = std::time::Instant::now();
@@ -590,8 +590,8 @@ impl GitHubHub {
             if let Some(d) = direct {
                 task.set_direct(d);
             }
-            if let Some(f) = fact_track {
-                task.set_fact_track(f);
+            if let Some(d) = depth {
+                task.set_depth(uwuwu_usecase::parse_depth(d));
             }
         }
         self.snap_cache.put(board, (rows, meta), now);
@@ -942,10 +942,11 @@ fn parse_page(items: &[Value], meta: &mut BoardMeta) -> Vec<Task> {
             task.set_complexity(uwuwu_usecase::parse_complexity(&v.complexity));
             task.set_automerge(v.automerge);
             task.set_direct(v.direct);
-            task.set_fact_track(v.fact_track);
+            task.set_depth(v.depth_value());
             // тип — нативный issue Type на issue-узле (не ячейка доски;
-            // #1271): null/Task/неизвестное имя → None
-            task.set_kind(uwuwu_usecase::parse_task_type(
+            // #1271): null/Task/неизвестное имя → None; слитый legacy
+            // читается алиасом (#2163) — только на чтении носителя
+            task.set_kind(uwuwu_usecase::parse_task_type_carrier(
                 issue["issueType"]["name"].as_str().unwrap_or_default(),
             ));
             let item_id = item["id"].as_str().unwrap_or_default().to_string();
@@ -990,7 +991,24 @@ struct ItemValues {
     complexity: String,
     automerge: bool,
     direct: bool,
-    fact_track: bool,
+    /// Сырое значение поля глубины (#2163): Some — ячейка Depth несёт
+    /// значение. None — поля нет, читаем легаси-флаг фоллбеком.
+    depth: Option<String>,
+    /// Легаси-поле FactTrack (#1631): читается только как фоллбек, когда
+    /// ячейки Depth нет. Код это поле не пишет с #2163.
+    fact_track_legacy: Option<String>,
+}
+
+impl ItemValues {
+    /// Глубина строки из снапшота: Depth, иначе фоллбек по FactTrack.
+    fn depth_value(&self) -> uwuwu_domain::Depth {
+        match &self.depth {
+            Some(raw) => uwuwu_usecase::parse_depth(raw),
+            None => uwuwu_domain::Depth::from_fact_track(
+                self.fact_track_legacy.as_deref() == Some("on"),
+            ),
+        }
+    }
 }
 
 fn item_values(item: &Value) -> ItemValues {
@@ -1000,7 +1018,8 @@ fn item_values(item: &Value) -> ItemValues {
         complexity: String::new(),
         automerge: false,
         direct: false,
-        fact_track: false,
+        depth: None,
+        fact_track_legacy: None,
     };
     if let Some(vals) = item["fieldValues"]["nodes"].as_array() {
         for v in vals {
@@ -1021,7 +1040,8 @@ fn item_values(item: &Value) -> ItemValues {
                 // автомерж (#1232): новое имя, legacy «Autodone» — back-compat
                 "Automerge" | "Autodone" => out.automerge = value == "on" || value == "true",
                 uwuwu_usecase::F_DIRECT => out.direct = value == "on",
-                uwuwu_usecase::F_FACT_TRACK => out.fact_track = value == "on",
+                uwuwu_usecase::F_DEPTH => out.depth = Some(value.to_string()),
+                uwuwu_usecase::F_FACT_TRACK => out.fact_track_legacy = Some(value.to_string()),
                 _ => {}
             }
         }
@@ -1109,14 +1129,19 @@ fn map_task_fields(raw: &Fields) -> uwuwu_domain::TaskFields {
         .unwrap_or(uwuwu_domain::Complexity::Regular);
     let mut fields = TaskFields::new(assignments, vcs, priority, direct);
     fields.set_complexity(complexity);
-    // fact_track (#1933): тот же канонический источник, что у direct.
-    // До этого флаг жил только в Pv2-скане: на доске без колонки тик
-    // его не видел, а `task_edit` видел — расходились два зрения.
-    fields.set_fact_track(
-        raw.get(uwuwu_usecase::F_FACT_TRACK)
-            .map(|v| v == "on")
-            .unwrap_or(false),
-    );
+    // Глубина (#2163, ранее fact_track #1933): тот же канонический
+    // источник, что у direct. Depth есть → parse; нет → фоллбек по
+    // легаси-флагу FactTrack (on = Fast). Поле Depth код пишет с #2163,
+    // старое поле не пишет — фоллбек уходит вместе с его сносом.
+    let depth = match raw.get(uwuwu_usecase::F_DEPTH) {
+        Some(value) => uwuwu_usecase::parse_depth(value),
+        None => uwuwu_domain::Depth::from_fact_track(
+            raw.get(uwuwu_usecase::F_FACT_TRACK)
+                .map(|v| v == "on")
+                .unwrap_or(false),
+        ),
+    };
+    fields.set_depth(depth);
     fields
 }
 
@@ -1263,7 +1288,7 @@ impl TaskBoardRepo for GitHubHub {
         priority: Option<&str>,
         automerge: Option<bool>,
         direct: Option<bool>,
-        fact_track: Option<bool>,
+        depth: Option<&str>,
         complexity: Option<&str>,
     ) -> UsecaseResult<()> {
         // поля — нативные issue (REST), как и у set_branch
@@ -1292,11 +1317,8 @@ impl TaskBoardRepo for GitHubHub {
                 Some(if d { "on" } else { "off" }.to_string()),
             ));
         }
-        if let Some(f) = fact_track {
-            patch.push((
-                uwuwu_usecase::F_FACT_TRACK,
-                Some(if f { "on" } else { "off" }.to_string()),
-            ));
+        if let Some(d) = depth {
+            patch.push((uwuwu_usecase::F_DEPTH, Some(d.trim().to_string())));
         }
         if !patch.is_empty() {
             self.fields.store(number, &patch).await?;
@@ -1304,7 +1326,7 @@ impl TaskBoardRepo for GitHubHub {
         // read-your-writes (#1258): кеш-гигиена снапшота — write-through
         // записанных значений при живой строке, инвалидация при отсутствующей
         self.settle_board_cells(
-            board, number, priority, automerge, direct, fact_track, complexity,
+            board, number, priority, automerge, direct, depth, complexity,
         );
         Ok(())
     }
@@ -1375,8 +1397,9 @@ impl TaskBoardRepo for GitHubHub {
         task.set_automerge(automerge);
         task.set_automerge(automerge);
         // тип — нативный issue Type (верхний уровень GET issue, не
-        // issue_field_values; #1271) — REST-путь MCP честен, как тик-путь
-        task.set_kind(uwuwu_usecase::parse_task_type(
+        // issue_field_values; #1271) — REST-путь MCP честен, как тик-путь;
+        // legacy-алиас — тот же, что на тик-пути (#2163)
+        task.set_kind(uwuwu_usecase::parse_task_type_carrier(
             issue["type"]["name"].as_str().unwrap_or_default(),
         ));
         let comments = self.all_comments(number).await?;
@@ -3511,49 +3534,76 @@ mod tests {
         );
     }
 
-    /// Флаг fact_track через enrichment (#1933): тот же канонический
-    /// путь, что у direct — иначе тик слеп на доске без колонки, а
-    /// `task_edit` флаг видит: два зрения расходятся.
+    /// Глубина через enrichment (#2163, ранее fact_track #1933): тот же
+    /// канонический путь, что у direct — иначе тик слеп на доске без
+    /// колонки, а `task_edit` значение видит: два зрения расходятся.
+    /// Depth сильнее легаси-флага; флаг читается только фоллбеком.
     #[test]
-    fn map_task_fields_carries_fact_track_from_rest_carrier() {
-        let mut on = Fields::new();
-        on.insert(uwuwu_usecase::F_FACT_TRACK.to_string(), "on".into());
-        assert!(
-            map_task_fields(&on).fact_track(),
-            "REST FactTrack=on → TaskFields.fact_track"
+    fn map_task_fields_carries_depth_from_rest_carrier() {
+        let mut depth = Fields::new();
+        depth.insert(uwuwu_usecase::F_DEPTH.to_string(), "lite".into());
+        assert_eq!(
+            map_task_fields(&depth).depth(),
+            uwuwu_domain::Depth::Lite,
+            "REST Depth=lite → TaskFields.depth"
         );
-        assert!(
-            !map_task_fields(&Fields::new()).fact_track(),
-            "нет поля — не fact_track (дефолт false)"
+        let mut legacy = Fields::new();
+        legacy.insert(uwuwu_usecase::F_FACT_TRACK.to_string(), "on".into());
+        assert_eq!(
+            map_task_fields(&legacy).depth(),
+            uwuwu_domain::Depth::Fast,
+            "легаси FactTrack=on → фоллбек Fast"
+        );
+        let mut both = Fields::new();
+        both.insert(uwuwu_usecase::F_DEPTH.to_string(), "full".into());
+        both.insert(uwuwu_usecase::F_FACT_TRACK.to_string(), "on".into());
+        assert_eq!(
+            map_task_fields(&both).depth(),
+            uwuwu_domain::Depth::Full,
+            "явное Depth сильнее легаси-флага"
+        );
+        assert_eq!(
+            map_task_fields(&Fields::new()).depth(),
+            uwuwu_domain::Depth::Full,
+            "нет полей — Полный (дефолт)"
         );
     }
 
-    /// Строковый контракт FactTrack на тик-пути снапшота (#1631, тестировщик):
-    /// тот же issue-backed шейп, что у Direct — «on» поднимает флаг, «off»
-    /// и чужая опция — нет; отсутствие поля — обычная строка. Сломанный
-    /// парс (чужое имя поля/опции) убивает укороченный пайп тихо: гард
-    /// на REST fields.load отвечает отказом на ReviewResult → Review,
-    /// а тесты юзкейса на моках остаются зелёными — пин здесь.
+    /// Строковый контракт Depth на тик-пути снапшота (#2163): тот же
+    /// issue-backed шейп, что у Direct — канон-значения читаются, чужая
+    /// опция уходит в дефолт Полный; отсутствие поля — Полный. Легаси-флаг
+    /// FactTrack читается только фоллбеком, когда ячейки Depth нет.
     #[test]
-    fn item_values_fact_track_flag_string_contract() {
-        let item = |fact_track: &str| {
+    fn item_values_depth_string_contract() {
+        let item = |depth: &str| {
             json!({
-                "content": { "__typename": "Issue", "number": 1631, "title": "t", "state": "open" },
+                "content": { "__typename": "Issue", "number": 2163, "title": "t", "state": "open" },
                 "fieldValues": { "nodes": [
                     { "__typename": "ProjectV2ItemIssueFieldValue",
-                      "field": { "__typename": "ProjectV2SingleSelectField", "name": "FactTrack" },
+                      "field": { "__typename": "ProjectV2SingleSelectField", "name": "Depth" },
                       "issueFieldValue": {
                           "__typename": "IssueFieldSingleSelectValue",
-                          "name": fact_track, "value": fact_track, "optionId": "IFSSO_f"
+                          "name": depth, "value": depth, "optionId": "IFSSO_d"
                       } },
                 ]}
             })
         };
-        assert!(item_values(&item("on")).fact_track, "«on» — флаг поднят");
-        assert!(!item_values(&item("off")).fact_track, "«off» — флаг опущен");
-        assert!(
-            !item_values(&item("true")).fact_track,
-            "чужая опция флаг не поднимает (парсинг строгий)"
+        assert_eq!(
+            item_values(&item("fast")).depth_value(),
+            uwuwu_domain::Depth::Fast
+        );
+        assert_eq!(
+            item_values(&item("lite")).depth_value(),
+            uwuwu_domain::Depth::Lite
+        );
+        assert_eq!(
+            item_values(&item("full")).depth_value(),
+            uwuwu_domain::Depth::Full
+        );
+        assert_eq!(
+            item_values(&item("мусор")).depth_value(),
+            uwuwu_domain::Depth::Full,
+            "чужая опция глубину не поднимает (парсинг строгий, дефолт Полный)"
         );
         let bare = json!({
             "content": { "__typename": "Issue", "number": 1, "title": "t", "state": "open" },
@@ -3561,20 +3611,34 @@ mod tests {
                 { "name": "In Progress", "field": { "name": "Status" } },
             ]}
         });
-        assert!(!item_values(&bare).fact_track, "нет поля — обычная строка");
+        assert_eq!(item_values(&bare).depth_value(), uwuwu_domain::Depth::Full);
     }
 
-    /// Pv2-own шейп (значение на верхнем уровне узла): FactTrack=on
-    /// читается и оттуда — шейп колонок доски (#1631, тестировщик).
+    /// Легаси-поле FactTrack читается фоллбеком, когда ячейки Depth нет:
+    /// on → Fast, off → Full. Новый сервер флаг не пишет.
     #[test]
-    fn item_values_fact_track_board_column_shape() {
-        let item = json!({
-            "content": { "__typename": "Issue", "number": 2, "title": "t", "state": "open" },
-            "fieldValues": { "nodes": [
-                { "name": "on", "field": { "name": "FactTrack" } },
-            ]}
-        });
-        assert!(item_values(&item).fact_track);
+    fn item_values_fact_track_is_a_depth_fallback() {
+        let item = |fact_track: &str| {
+            json!({
+                "content": { "__typename": "Issue", "number": 2, "title": "t", "state": "open" },
+                "fieldValues": { "nodes": [
+                    { "name": fact_track, "field": { "name": "FactTrack" } },
+                ]}
+            })
+        };
+        assert_eq!(
+            item_values(&item("on")).depth_value(),
+            uwuwu_domain::Depth::Fast
+        );
+        assert_eq!(
+            item_values(&item("off")).depth_value(),
+            uwuwu_domain::Depth::Full
+        );
+        assert_eq!(
+            item_values(&item("true")).depth_value(),
+            uwuwu_domain::Depth::Full,
+            "чужая опция фоллбек не поднимает"
+        );
     }
 
     #[test]

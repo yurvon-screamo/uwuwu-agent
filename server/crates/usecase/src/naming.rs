@@ -3,7 +3,9 @@
 //! не бизнес-логика: домен не знает, как он называется снаружи. Меняется
 //! носитель — меняется этот модуль, домен нет.
 
-use uwuwu_domain::{Agent, Complexity, Priority, Schedule, ScheduleKind, Slot, Status, TaskType};
+use uwuwu_domain::{
+    Agent, Complexity, Depth, Priority, Schedule, ScheduleKind, Slot, Status, TaskType,
+};
 
 /// Все валидные имена статуса на носителе: канон первым (запись/lookup
 /// предпочитает его), легаси-русские — чтение/резолв досок до rename
@@ -95,14 +97,14 @@ pub fn task_type_name(t: TaskType) -> &'static str {
         TaskType::Other => "other",
         TaskType::Feature => "feature",
         TaskType::Refactoring => "refactoring",
-        TaskType::Legacy => "legacy",
         TaskType::Qa => "qa",
         TaskType::Infrastructure => "infrastructure",
     }
 }
 
-/// Парсинг типа; None — неизвестное имя (idea/analys выведены #1135:
-/// старые значения читаются как пустой тип, без громких ошибок).
+/// Парсинг типа; None — неизвестное имя (idea/analys выведены #1135,
+/// legacy слит в refactoring #2163: старые значения носителя читаются
+/// алиасом `parse_task_type_carrier`, а аргумент MCP отклоняется громко).
 /// Имя типа в нативном словаре issue Type репо-хаба (заведён владельцем
 /// 12.11: дефолты Task/Bug/Feature + остальные канонные 1:1) — запись
 /// create/edit и чтение носителя одним знанием (#1271). Обратный маппинг
@@ -124,11 +126,20 @@ pub fn parse_task_type(raw: &str) -> Option<TaskType> {
         "other" => TaskType::Other,
         "feature" => TaskType::Feature,
         "refactoring" => TaskType::Refactoring,
-        "legacy" => TaskType::Legacy,
         "qa" => TaskType::Qa,
         "infrastructure" => TaskType::Infrastructure,
         _ => return None,
     })
+}
+
+/// Чтение типа с носителя: алиас `legacy` → `refactoring` (слияние
+/// #2163). Только на чтении — граница MCP отклоняет `type: "legacy"`
+/// громко с рецептом (ADR-091, прецедент #1271).
+pub fn parse_task_type_carrier(raw: &str) -> Option<TaskType> {
+    if raw.trim().eq_ignore_ascii_case("legacy") {
+        return Some(TaskType::Refactoring);
+    }
+    parse_task_type(raw)
 }
 
 /// Каноническое имя приоритета (поле issue).
@@ -159,9 +170,45 @@ pub const F_DIRECT: &str = "Direct";
 
 /// Единое имя поля fact_track (#1631): класс строк «без Design и без
 /// тестирования, только In Progress → Result review → Review».
-/// В отличие от direct, правится и на живой строке: `task_edit` несёт
-/// флаг в set_board_cells (#1989), create-only-гард #1572 его не режет.
+/// LEGACY с #2163: код это поле больше не пишет, читает только
+/// фоллбеком (нет `Depth` → on = Fast, остальное = Full). Уходит вместе
+/// со сносом поля на носителе — ход владельца.
 pub const F_FACT_TRACK: &str = "FactTrack";
+
+/// Единое имя поля глубины пайпа (#2163): заменило булев fact_track.
+/// Опции single_select — `full|lite|fast`; русские формы принимает
+/// строгий парсер на границе MCP, носитель хранит канон.
+pub const F_DEPTH: &str = "Depth";
+
+/// Каноническое имя глубины (опция issue-поля и аргумент MCP).
+pub fn depth_name(depth: Depth) -> &'static str {
+    match depth {
+        Depth::Full => "full",
+        Depth::Lite => "lite",
+        Depth::Fast => "fast",
+    }
+}
+
+/// Строгий разбор глубины: канон и русские формы, регистр и пробелы не
+/// влияют. Пустое и неизвестное — ошибка (граница MCP отклоняет мусор
+/// до мутаций доски, семейство parse_complexity_strict, #1689).
+pub fn parse_depth_strict(raw: &str) -> Result<Depth, String> {
+    match raw.trim().to_lowercase().as_str() {
+        "full" | "полный" => Ok(Depth::Full),
+        "lite" | "упрощённый" | "упрощенный" => Ok(Depth::Lite),
+        "fast" | "быстрый" => Ok(Depth::Fast),
+        _ => Err(format!(
+            "неизвестная глубина '{raw}' (full|lite|fast: полный|упрощённый|быстрый)"
+        )),
+    }
+}
+
+/// Мягкое чтение носителя: пустое/неизвестное → Full. Не испускает
+/// событий — сайты с номером задачи вызывают strict сами и логируют
+/// только непустой мусор (#2163, семейство complexity).
+pub fn parse_depth(raw: &str) -> Depth {
+    parse_depth_strict(raw).unwrap_or(Depth::Full)
+}
 
 /// Имя нативного поля issue со сложностью задачи (#1689). Опции
 /// single_select — `regular|high|low`; русские формы принимает парсер.
@@ -242,14 +289,13 @@ pub fn schedule_label(s: &Schedule) -> String {
 }
 
 /// Все типы канона (порядок = порядок опций поля «Тип»).
-pub const TASK_TYPES: [TaskType; 9] = [
+pub const TASK_TYPES: [TaskType; 8] = [
     TaskType::Bug,
     TaskType::Spike,
     TaskType::Docs,
     TaskType::Other,
     TaskType::Feature,
     TaskType::Refactoring,
-    TaskType::Legacy,
     TaskType::Qa,
     TaskType::Infrastructure,
 ];
@@ -369,7 +415,6 @@ mod tests {
             TaskType::Other,
             TaskType::Feature,
             TaskType::Refactoring,
-            TaskType::Legacy,
             TaskType::Qa,
             TaskType::Infrastructure,
         ] {
@@ -387,6 +432,17 @@ mod tests {
         // idea/analys выведены: старые значения — неизвестный тип
         assert_eq!(parse_task_type("idea"), None);
         assert_eq!(parse_task_type("analys"), None);
+        // legacy слит в refactoring (#2163): аргумент MCP — громкий отказ
+        // (None), носитель — алиас на чтении
+        assert_eq!(parse_task_type("legacy"), None);
+        assert_eq!(
+            parse_task_type_carrier("legacy"),
+            Some(TaskType::Refactoring)
+        );
+        assert_eq!(
+            parse_task_type_carrier("Refactoring"),
+            Some(TaskType::Refactoring)
+        );
     }
 
     #[test]

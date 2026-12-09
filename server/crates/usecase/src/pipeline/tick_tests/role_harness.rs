@@ -423,7 +423,7 @@ impl TaskBoardRepo for FakeMultiBoard {
         _p: Option<&str>,
         _a: Option<bool>,
         _d: Option<bool>,
-        _f: Option<bool>,
+        _f: Option<&str>,
         _c: Option<&str>,
     ) -> UsecaseResult<()> {
         Ok(())
@@ -569,7 +569,7 @@ impl TaskBoardRepo for CloseBoard {
         _p: Option<&str>,
         _a: Option<bool>,
         _d: Option<bool>,
-        _f: Option<bool>,
+        _f: Option<&str>,
         _c: Option<&str>,
     ) -> UsecaseResult<()> {
         Ok(())

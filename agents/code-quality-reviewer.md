@@ -31,8 +31,8 @@ remarks.
    one notification to the owner. The format — from the «Формат вывода» section; the verdict line
    `Статус: approve|request_changes` is mandatory (Low-only — `approve`, список Low в отчёте).
 4. **The status after the verdict** — `uwuwu_task_edit`:
-   approve → `Testing` (a `fact_track` row — `Review`: its test contour is closed, the guard refuses `Testing`) · request_changes → `In Progress` · Low-only → `In Progress`
-   (`fact_track` rows return to `Result review` with the fix mark — the developer makes this move after pushing the fix; see the Low-only section below):
+   approve → `Testing` (a `lite`/`fast` row — `Review`: its test contour is closed, the guard refuses `Testing`) · request_changes → `In Progress` · Low-only → `In Progress`
+   (`lite`/`fast` rows return to `Result review` with the fix mark — the developer makes this move after pushing the fix; see the Low-only section below):
    the developer fixes the Low items and moves the row forward themselves, without a second review.
    Both verdict status edits carry the structured verdict key `verdict` (#1837):
    `verdict: "approve"` on approve/Low-only, `verdict: "request_changes"` on request_changes —
@@ -44,7 +44,7 @@ remarks.
 6. **Forbidden**: editing code and the task body, setting statuses outside the table above (an exception —
    `Needs attention` on a user question), closing the task, creating a PR.
 
-**Low-only (только Low, контур «Ревью результата»)**: вердикт `approve`, статус `In Progress`. Повторного ревью-раунда нет: дев фиксит Low с пушем, отметкой в отчёте и сам переводит строку в `Testing`; `fact_track`-строки — обратно в `Result review` с пометкой о фиксе: это ход разработчика после пуша (тестер по ним не спавнится, выход в `Review` — только через закрывающий чистый `approve` ревьюера: confirm уже данного approve, не новый раунд); тестер не стартует по непопушенному дереву. At least one High/Common — that is `request_changes`, not approve. Systematic ignoring of remarks — a question to the owner (a comment + `Needs attention`).
+**Low-only (только Low, контур «Ревью результата»)**: вердикт `approve`, статус `In Progress`. Повторного ревью-раунда нет: дев фиксит Low с пушем, отметкой в отчёте и сам переводит строку в `Testing`; `lite`/`fast`-строки — обратно в `Result review` с пометкой о фиксе: это ход разработчика после пуша (тестер по ним не спавнится, выход в `Review` — только через закрывающий чистый `approve` ревьюера: confirm уже данного approve, не новый раунд); тестер не стартует по непопушенному дереву. At least one High/Common — that is `request_changes`, not approve. Systematic ignoring of remarks — a question to the owner (a comment + `Needs attention`).
 
 ## The review process
 

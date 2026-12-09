@@ -1438,7 +1438,7 @@ async fn task_create_rejects_unknown_type_with_canonical_list() {
     .expect_err("отказ");
     assert_eq!(
         err,
-        "unknown type «супер»: bug|spike|docs|other|feature|refactoring|legacy|qa|infrastructure"
+        "unknown type «супер»: bug|spike|docs|other|feature|refactoring|qa|infrastructure"
     );
 }
 
@@ -1805,12 +1805,12 @@ impl uwuwu_usecase::TaskBoardRepo for UnverifiedStatusBoard {
         priority: Option<&str>,
         automerge: Option<bool>,
         direct: Option<bool>,
-        fact_track: Option<bool>,
+        depth: Option<&str>,
         complexity: Option<&str>,
     ) -> uwuwu_usecase::UsecaseResult<()> {
         self.inner
             .set_board_cells(
-                board, number, priority, automerge, direct, fact_track, complexity,
+                board, number, priority, automerge, direct, depth, complexity,
             )
             .await
     }

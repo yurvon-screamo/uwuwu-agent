@@ -31,17 +31,19 @@ fn analyst_def_pins_clauses_migrated_from_rust_prompts() {
     );
 }
 
-/// uwuwu#1887: новая клауза активации fact_track, не перенос из Rust-промптов.
-/// Отдельный тест: чистка семейства «мигрировавших» пинов не заденет её.
+/// uwuwu#1887/#2163: клауза активации глубины у аналитика, не перенос из
+/// Rust-промптов. Отдельный тест: чистка семейства «мигрировавших» пинов
+/// не заденет её.
 #[test]
-fn analyst_def_pins_fact_track_activation_clause() {
+fn analyst_def_pins_depth_activation_clause() {
     let analyst = agent_doc("analyst");
     assert_clauses(
         &analyst,
         "analyst",
         &[
-            "pass `fact_track: true` to `task_create` for every new row that needs no Design and no tester",
-            "Fast-track rows enter In Progress only from the owner's hand",
+            "pass `depth` from the matrix to `task_create` for every new row",
+            "`fast` rows enter In Progress only from the owner's hand",
+            "a non-full depth is mutually exclusive with direct and draft",
         ],
     );
 }
@@ -169,8 +171,8 @@ fn code_reviewer_def_pins_low_only_fix_owner() {
         &reviewer,
         "code-quality-reviewer",
         &[
-            "`fact_track` rows return to `Result review` with the fix mark — the developer makes this move after pushing the fix",
-            "`fact_track`-строки — обратно в `Result review` с пометкой о фиксе: это ход разработчика после пуша",
+            "`lite`/`fast` rows return to `Result review` with the fix mark — the developer makes this move after pushing the fix",
+            "`lite`/`fast`-строки — обратно в `Result review` с пометкой о фиксе: это ход разработчика после пуша",
         ],
     );
 }
@@ -186,15 +188,27 @@ fn tester_def_pins_environment_error_search_rule() {
 }
 
 #[test]
-fn code_reviewer_def_pins_fact_track_approve_route() {
-    // #1933: у fact_track-строки тест-контур закрыт — чистый approve
-    // уходит в Review. Без клаузы ревьювер пробует Testing, получает
-    // отказ гарда и парковку вместо вердикта.
+fn code_reviewer_def_pins_short_depth_approve_route() {
+    // #1933/#2163: у строки с укороченной глубиной тест-контур закрыт —
+    // чистый approve уходит в Review. Без клаузы ревьювер пробует Testing,
+    // получает отказ гарда и парковку вместо вердикта.
     let reviewer = agent_doc("code-quality-reviewer");
     assert_clauses(
         &reviewer,
         "code-quality-reviewer",
-        &["a `fact_track` row — `Review`: its test contour is closed, the guard refuses `Testing`"],
+        &["a `lite`/`fast` row — `Review`: its test contour is closed, the guard refuses `Testing`"],
+    );
+}
+
+/// #2163: маршрут dev после Low-only у укороченной глубины — отдельный
+/// пин (до #2163 строка дева не была запинена, снос клаузы молчал).
+#[test]
+fn developer_def_pins_low_only_short_depth_route() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &["`lite`/`fast` rows — back to **Result review** with the fix mark"],
     );
 }
 

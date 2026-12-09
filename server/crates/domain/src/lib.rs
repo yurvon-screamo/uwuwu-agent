@@ -31,7 +31,7 @@ pub use guard::{
 pub use project::{Goal, Persona, Project, ProjectName};
 pub use question::{AnswerBy, QuestionRole, QuestionState, TransitionError, UnansweredReason};
 pub use task::{BranchName, PrUrl, SessionRef, Slot, Status, Task, TaskFields, Vcs};
-pub use task::{Complexity, Priority};
+pub use task::{Complexity, Depth, Priority};
 pub use task_type::TaskType;
 
 // внутренние виды расписания — параметр Schedule::new (парсер юзкейс-слоя)

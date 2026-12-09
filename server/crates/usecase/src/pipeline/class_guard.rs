@@ -67,9 +67,10 @@ pub(crate) enum ClassGuard {
     ExplainFailed,
 }
 
-/// Пара классов на живой строке активной стадии — гард в работу.
+/// Пара классов на живой строке активной стадии — гард в работу (#2163:
+/// direct × не-Полная глубина; было direct × fact_track #1933).
 pub(crate) fn applies(task: &Task) -> bool {
-    task.direct() && task.fact_track() && task.status().is_active()
+    task.direct() && task.depth().is_short() && task.status().is_active()
 }
 
 /// Точка вызова из тика: один исход для оркестратора, счётчики — здесь.

@@ -33,7 +33,7 @@ fn board_with_comments(task: Task, comments: Vec<CommentRef>) -> Arc<FakeBoard> 
 fn pair(row: Task) -> Task {
     let mut row = row;
     row.set_direct(true);
-    row.set_fact_track(true);
+    row.set_depth(uwuwu_domain::Depth::Fast);
     row
 }
 
@@ -82,7 +82,7 @@ async fn pair_seen_even_when_status_is_unchanged() {
     {
         let mut rows = board.rows.lock().unwrap();
         rows[0].set_direct(true);
-        rows[0].set_fact_track(true);
+        rows[0].set_depth(uwuwu_domain::Depth::Fast);
     }
     let second = u.run(&plan(Mode::Live, 7)).await.unwrap();
 
@@ -189,7 +189,7 @@ async fn park_failure_skips_the_row_and_keeps_one_explanation() {
 #[tokio::test]
 async fn single_fact_track_row_is_not_guarded() {
     let mut row = dev_task(46, "ses_fact_only");
-    row.set_fact_track(true);
+    row.set_depth(uwuwu_domain::Depth::Fast);
     let board = board_with(row);
     let sessions = Arc::new(fake_sessions(Some(1000), true));
     let u = tick_over(board.clone(), sessions.clone(), Arc::new(MemState::empty()));

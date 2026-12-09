@@ -342,13 +342,25 @@ fn ensure_field_body(name: &str) -> Value {
             body["data_type"] = json!("single_select");
             body
         }
-        // fact_track-класс (#1631): тот же паттерн, legacy-алиаса нет
+        // fact_track-класс (#1631): legacy-поле, код его не пишет с #2163;
+        // ensure остаётся ради старых сред (поле уже есть — 422 гасится)
         uwuwu_usecase::F_FACT_TRACK => {
             let mut body = on_off("blue");
             body["name"] = json!(name);
             body["data_type"] = json!("single_select");
             body
         }
+        // глубина пайпа (#2163): три опции, заменили булев fact_track;
+        // priority в каждой — обязателен, иначе GitHub 422 (#1357)
+        uwuwu_usecase::F_DEPTH => json!({
+            "name": name,
+            "data_type": "single_select",
+            "options": [
+                { "name": "full", "color": "gray", "priority": 1 },
+                { "name": "lite", "color": "blue", "priority": 2 },
+                { "name": "fast", "color": "green", "priority": 3 },
+            ]
+        }),
         // сложность (#1689): три опции лестницы; priority в каждой —
         // обязателен, иначе GitHub 422 на свежей среде (#1357).
         uwuwu_usecase::F_COMPLEXITY => json!({

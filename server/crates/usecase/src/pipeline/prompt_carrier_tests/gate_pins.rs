@@ -30,7 +30,7 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
         (
             "plan-reviewer",
             &[
-                "Scope growth from a point fix to a rewrite without the owner's verbatim sanction is High. A `fact_track` row with a structural rewrite goes to the owner as a question before approval.",
+                "Scope growth from a point fix to a rewrite without the owner's verbatim sanction is High. A `lite`/`fast` row whose scope grew into a structural rewrite goes to the owner as a question before approval (the depth of a live row is the owner's word).",
                 "A UI plan with manual geometry is High (the class “violations of the project's architecture”).",
             ],
         ),
@@ -63,13 +63,14 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
     }
 }
 
-/// #1734, срез 2: точка остановки `fact_track` при выросшем скопе — в general-каноне.
+/// #1734/#2163: точка остановки укороченной глубины при выросшем скопе —
+/// в general-каноне.
 #[test]
-fn fact_track_scope_growth_clause_is_present_in_agents_md() {
+fn short_depth_scope_growth_clause_is_present_in_agents_md() {
     let canon = repo_file("AGENTS.md");
     assert_clauses(
         &canon,
         "AGENTS.md",
-        &["The scope of a `fact_track` row grown into a rework stops at Needs attention with a question about moving to Design."],
+        &["The scope of a `lite`/`fast` row grown into a rework stops at Needs attention with a question about switching the depth to `full` (or promoting the row to Design)."],
     );
 }

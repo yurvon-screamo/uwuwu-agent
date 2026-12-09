@@ -132,17 +132,18 @@ impl Status {
         )
     }
 
-    /// Канон + direct-класс (#1357) + fact_track-класс (#1631):
-    /// In Progress → Review открыто строке с флагом direct (прямое
-    /// поручение владельца — «сразу в ревью»); ReviewResult → Review —
-    /// строке с флагом fact_track (укороченный пайп: дизайн и тест-контур
-    /// минуется, код-ревью обязательно); тест-контур (In Progress →
-    /// Testing, ReviewResult → Testing) fact_track-строке закрыт —
-    /// тестер по ней не спавнится. Базовый `can_transition` и его
-    /// пин-тесты не тронуты.
-    pub fn can_transition_with(from: Self, to: Self, direct: bool, fact_track: bool) -> bool {
+    /// Канон + direct-класс (#1357) + глубина пайпа (#2163, было
+    /// fact_track #1631): In Progress → Review открыто строке с флагом
+    /// direct (прямое поручение владельца — «сразу в ревью»);
+    /// ReviewResult → Review — строке с укороченной глубиной
+    /// (`lite`/`fast`: дизайн при lite остаётся, тест-контур минуется,
+    /// код-ревью обязательно); тест-контур (In Progress → Testing,
+    /// ReviewResult → Testing) укороченной глубине закрыт — тестер по
+    /// ней не спавнится. Базовый `can_transition` и его пин-тесты не
+    /// тронуты.
+    pub fn can_transition_with(from: Self, to: Self, direct: bool, depth: Depth) -> bool {
         use Status as S;
-        if fact_track
+        if depth.is_short()
             && matches!(
                 (from, to),
                 (S::InProgress, S::Testing) | (S::ReviewResult, S::Testing)
@@ -151,8 +152,8 @@ impl Status {
             return false;
         }
         let direct_review = direct && from == S::InProgress && to == S::UserReview;
-        let fact_track_review = fact_track && from == S::ReviewResult && to == S::UserReview;
-        direct_review || fact_track_review || Self::can_transition(from, to)
+        let short_review = depth.is_short() && from == S::ReviewResult && to == S::UserReview;
+        direct_review || short_review || Self::can_transition(from, to)
     }
 
     /// Стадии, из которых агент уходил в Needs attention с вопросом.
@@ -180,7 +181,7 @@ impl Status {
         from: Self,
         to: Self,
         direct: bool,
-        fact_track: bool,
+        depth: Depth,
         owner_answer: Option<&str>,
     ) -> bool {
         let answered = owner_answer.is_some_and(|text| !text.trim().is_empty());
@@ -190,7 +191,7 @@ impl Status {
         let draft_promotion = from == Self::Draft
             && answered
             && matches!(to, Self::Analys | Self::Todo | Self::InProgress);
-        Self::can_transition_with(from, to, direct, fact_track)
+        Self::can_transition_with(from, to, direct, depth)
             || draft_promotion
             || (from == Self::NeedsAttention && answered && Self::can_resume_after_answer(to))
     }
@@ -226,6 +227,40 @@ pub enum Complexity {
     #[default]
     Regular,
     Low,
+}
+
+/// Глубина пайпа строки (#2163): упорядоченное значение вместо булева
+/// fact_track. `Full` — текущий пайп (Design, разработка, тестирование);
+/// `Lite` — без тестирования (Design и разработка остаются); `Fast` —
+/// только разработка (In Progress → Result review → Review), маршрут
+/// без Design. Механически `Lite` и `Fast` одинаковы: закрывают
+/// тест-контур и открывают выход из ревью результата в Review; разница —
+/// маршрут (у `Fast` Design нет). Дефолт `Full` — пустая ячейка носителя
+/// читается как Полный.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Depth {
+    #[default]
+    Full,
+    Lite,
+    Fast,
+}
+
+impl Depth {
+    /// Укороченная глубина: тест-контур закрыт (Lite и Fast).
+    pub fn is_short(self) -> bool {
+        !matches!(self, Self::Full)
+    }
+
+    /// Легаси-мост чтения: булев флаг fact_track → глубина. on = Fast
+    /// (единственное укороченное значение старого носителя), off = Full.
+    pub fn from_fact_track(on: bool) -> Self {
+        if on {
+            Self::Fast
+        } else {
+            Self::Full
+        }
+    }
+
 }
 
 impl Complexity {
@@ -314,10 +349,11 @@ pub struct TaskFields {
     /// честен на любой доске); Pv2-скан ненадёжен — колонка Direct не
     /// прилинкована ни к одной доске (#1616).
     direct: bool,
-    /// Флаг fact_track (#1631): укороченный пайп. Едет тем же путём,
-    /// что direct (#1933): REST-носитель каноничен, Pv2-скан — проекция
-    /// того же issue-поля. Конвейер читает флаг классовой пары строки.
-    fact_track: bool,
+    /// Глубина пайпа строки (#2163): вместо булева флага fact_track.
+    /// Едет тем же путём, что direct (#1933): REST-носитель каноничен,
+    /// Pv2-скан — проекция того же issue-поля. Конвейер читает глубину
+    /// классовой пары строки.
+    depth: Depth,
 }
 
 /// VCS-состояние задачи: без ветки → ветка → PR. Кодовый инвариант:
@@ -347,7 +383,7 @@ impl Default for TaskFields {
             priority: Priority::Empty,
             complexity: Complexity::Regular,
             direct: false,
-            fact_track: false,
+            depth: Depth::Full,
         }
     }
 }
@@ -366,7 +402,7 @@ impl TaskFields {
             priority,
             complexity: Complexity::Regular,
             direct,
-            fact_track: false,
+            depth: Depth::Full,
         }
     }
 
@@ -395,15 +431,15 @@ impl TaskFields {
         self.direct = direct;
     }
 
-    /// Флаг fact_track с носителя (классовая пара строки, #1933).
-    pub fn fact_track(&self) -> bool {
-        self.fact_track
+    /// Глубина пайпа с носителя (классовая пара строки, #2163).
+    pub fn depth(&self) -> Depth {
+        self.depth
     }
 
-    /// Запись флага fact_track с носителя (как `set_complexity`: сигнатура
+    /// Запись глубины с носителя (как `set_complexity`: сигнатура
     /// `new` не растёт, редкое поле ставится отдельно).
-    pub fn set_fact_track(&mut self, fact_track: bool) {
-        self.fact_track = fact_track;
+    pub fn set_depth(&mut self, depth: Depth) {
+        self.depth = depth;
     }
 
     /// Сессия слота (None — слот не назначен: явная пустота карты).
@@ -568,11 +604,11 @@ pub struct Task {
     /// Pv2-колонка факультативна, скан доски без неё несёт false
     /// (дыра дубль-спавна #1616).
     direct: bool,
-    /// Укороченный пайп (#1631): строка без Design и без тестирования —
-    /// только In Progress → Result review → Review. Пишется на носитель
-    /// явно (create или task_edit, #1989); в отличие от direct, флаг
-    /// меняется на живой строке, но не включает тест-контур.
-    fact_track: bool,
+    /// Глубина пайпа (#2163): Full / Lite / Fast. Пишется на носитель
+    /// явно (create или task_edit); в отличие от direct, меняется на
+    /// живой строке. Укороченные значения (Lite, Fast) закрывают
+    /// тест-контур; Fast ещё и идёт маршрутом без Design.
+    depth: Depth,
     /// Тип задачи (нативный issue Type — единственный носитель, #1271):
     /// None — не задан (native-null строки, неизвестное имя, дефолт Task).
     kind: Option<TaskType>,
@@ -593,7 +629,7 @@ impl Task {
             complexity: Complexity::Regular,
             automerge: false,
             direct: false,
-            fact_track: false,
+            depth: Depth::Full,
             kind: None,
             closed_at: None,
             fields: TaskFields::default(),
@@ -602,10 +638,10 @@ impl Task {
 
     /// Переход статуса с каноном рёбер (см. Status::can_transition):
     /// запрещённый ребро — громкая ошибка, мутации нет. direct-строка
-    /// (#1357) и fact_track-строка (#1631) несут собственные флаги —
+    /// (#1357) и глубина пайпа (#2163) несут собственные значения —
     /// гвард через can_transition_with.
     pub fn transition(&mut self, to: Status) -> Result<(), String> {
-        if !Status::can_transition_with(self.status, to, self.direct, self.fact_track) {
+        if !Status::can_transition_with(self.status, to, self.direct, self.depth) {
             return Err(format!(
                 "transition {:?} → {:?} outside the pipeline canon (see Status::can_transition)",
                 self.status, to
@@ -653,9 +689,9 @@ impl Task {
         self.direct
     }
 
-    /// Флаг fact_track (#1631, правится правкой #1989): укороченный пайп.
-    pub fn fact_track(&self) -> bool {
-        self.fact_track
+    /// Глубина пайпа (#2163, правится task_edit): Full / Lite / Fast.
+    pub fn depth(&self) -> Depth {
+        self.depth
     }
 
     /// Тип задачи (нативный issue Type, #1271): None — не задан.
@@ -696,9 +732,9 @@ impl Task {
         self.direct = on;
     }
 
-    /// Запись флага fact_track с носителя (parse колонки доски, #1631).
-    pub fn set_fact_track(&mut self, on: bool) {
-        self.fact_track = on;
+    /// Запись глубины с носителя (parse колонки доски/REST, #2163).
+    pub fn set_depth(&mut self, depth: Depth) {
+        self.depth = depth;
     }
 
     /// Дата закрытия issue (unix ms): None — открыт либо не сообщена.
@@ -797,10 +833,11 @@ impl Task {
         // всегда false), REST-носитель каноничен; Pv2-колонка, если
         // когда-нибудь прилинкуют, — проекция того же issue-поля
         self.direct = fields.direct;
-        // fact_track — тем же правилом (#1933): пока флаг жил только в
-        // снапшот-скане, на доске без колонки конвейер слеп, а `task_edit`
-        // видел значение. Один канонический путь — REST-обогащение.
-        self.fact_track = fields.fact_track;
+        // глубина — тем же правилом (#2163, ранее fact_track #1933):
+        // пока значение жило только в снапшот-скане, на доске без колонки
+        // конвейер слеп, а `task_edit` видел значение. Один канонический
+        // путь — REST-обогащение.
+        self.depth = fields.depth;
         self.fields = fields;
     }
 
@@ -1154,7 +1191,7 @@ mod tests {
                 "базовый канон без ответа не расширен: {source:?}"
             );
             assert!(
-                !S::can_transition_with_answer(S::NeedsAttention, source, false, false, None),
+                !S::can_transition_with_answer(S::NeedsAttention, source, false, Depth::Full, None),
                 "нет ответа — снятие NA закрыто: {source:?}"
             );
             assert!(
@@ -1162,7 +1199,7 @@ mod tests {
                     S::NeedsAttention,
                     source,
                     false,
-                    false,
+                    Depth::Full,
                     Some("   ")
                 ),
                 "пробелы не считаются ответом: {source:?}"
@@ -1172,7 +1209,7 @@ mod tests {
                     S::NeedsAttention,
                     source,
                     false,
-                    false,
+                    Depth::Full,
                     Some("владелец: делай так")
                 ),
                 "ответ открывает возврат в {source:?}"
@@ -1181,7 +1218,7 @@ mod tests {
         // Прежние рёбра работают без ответа.
         for target in [S::InProgress, S::Analys] {
             assert!(
-                S::can_transition_with_answer(S::NeedsAttention, target, false, false, None),
+                S::can_transition_with_answer(S::NeedsAttention, target, false, Depth::Full, None),
                 "{target:?} — прежнее ребро"
             );
         }
@@ -1196,7 +1233,7 @@ mod tests {
                     S::NeedsAttention,
                     closed,
                     false,
-                    false,
+                    Depth::Full,
                     Some("ответ")
                 ),
                 "{closed:?} не открыт даже с ответом"
@@ -1214,11 +1251,11 @@ mod tests {
                 "без слова владельца драфт не входит в пайплайн: {target:?}"
             );
             assert!(
-                !S::can_transition_with_answer(S::Draft, target, false, false, None),
+                !S::can_transition_with_answer(S::Draft, target, false, Depth::Full, None),
                 "пустое слово владельца не открывает {target:?}"
             );
             assert!(
-                !S::can_transition_with_answer(S::Draft, target, false, false, Some("   "),),
+                !S::can_transition_with_answer(S::Draft, target, false, Depth::Full, Some("   "),),
                 "пробелы не считаются словом владельца: {target:?}"
             );
             assert!(
@@ -1226,7 +1263,7 @@ mod tests {
                     S::Draft,
                     target,
                     false,
-                    false,
+                    Depth::Full,
                     Some("владелец: подними"),
                 ),
                 "слово владельца открывает {target:?}"
@@ -1259,20 +1296,25 @@ mod tests {
         use Status as S;
         // direct-ребро (#1357): In Progress → Review только с флагом
         assert!(
-            S::can_transition_with(S::InProgress, S::UserReview, true, false),
+            S::can_transition_with(S::InProgress, S::UserReview, true, Depth::Full),
             "direct-строка финализируется агентом сам"
         );
         assert!(
-            !S::can_transition_with(S::InProgress, S::UserReview, false, false),
+            !S::can_transition_with(S::InProgress, S::UserReview, false, Depth::Full),
             "без флага — «Ревью результата» обязателен (канон)"
         );
         // флаг не открывает лишнего: остальные прямые — по канону
-        assert!(!S::can_transition_with(S::InProgress, S::Done, true, false));
+        assert!(!S::can_transition_with(
+            S::InProgress,
+            S::Done,
+            true,
+            Depth::Full
+        ));
         assert!(!S::can_transition_with(
             S::Analys,
             S::UserReview,
             true,
-            false
+            Depth::Full
         ));
         // мутация на агрегате: флаг default false, сеттер пишет
         let mut t = Task::new(7, "direct-строка".into(), S::InProgress);
@@ -1284,61 +1326,88 @@ mod tests {
     }
 
     #[test]
-    fn fact_track_edges() {
+    fn depth_edges() {
         use Status as S;
-        // позитив (#1631): approve Ревью результата ведёт сразу в Review
-        assert!(
-            S::can_transition_with(S::ReviewResult, S::UserReview, false, true),
-            "fact_track-строка после код-ревью — сразу на приёмку"
-        );
-        assert!(
-            S::can_transition_with(S::ReviewResult, S::NeedsAttention, false, true),
-            "ребро вопроса владельца достижимо без снятия флага"
-        );
-        // без флага ребро закрыто — канон UC-01 побайтово
-        assert!(
-            !S::can_transition_with(S::ReviewResult, S::UserReview, false, false),
-            "обычная строка идёт через Тестирование"
-        );
-        // негативы: тест-контур fact_track-строке закрыт
-        assert!(
-            !S::can_transition_with(S::InProgress, S::Testing, false, true),
-            "прямая отправка на тест запрещена — тестер не спавнится"
-        );
-        assert!(
-            !S::can_transition_with(S::ReviewResult, S::Testing, false, true),
-            "вердикт approve уводит в Review, не в Testing"
-        );
-        // request_changes — как в каноне
+        // #2163: три глубины. Full — канон; Lite и Fast — укороченный
+        // тест-контур; Fast маршрутом без Design.
+        // позитив: approve Ревью результата ведёт сразу в Review у обеих
+        // укороченных глубин
+        for depth in [Depth::Lite, Depth::Fast] {
+            assert!(
+                S::can_transition_with(S::ReviewResult, S::UserReview, false, depth),
+                "{depth:?}: строка после код-ревью — сразу на приёмку"
+            );
+            assert!(
+                S::can_transition_with(S::ReviewResult, S::NeedsAttention, false, depth),
+                "{depth:?}: ребро вопроса владельца достижимо"
+            );
+            // негативы: тест-контур укороченной глубине закрыт
+            assert!(
+                !S::can_transition_with(S::InProgress, S::Testing, false, depth),
+                "{depth:?}: прямая отправка на тест запрещена — тестер не спавнится"
+            );
+            assert!(
+                !S::can_transition_with(S::ReviewResult, S::Testing, false, depth),
+                "{depth:?}: вердикт approve уводит в Review, не в Testing"
+            );
+            // флаг не открывает лишнего
+            assert!(!S::can_transition_with(
+                S::InProgress,
+                S::Done,
+                false,
+                depth
+            ));
+            assert!(!S::can_transition_with(
+                S::Analys,
+                S::UserReview,
+                false,
+                depth
+            ));
+            assert!(
+                !S::can_transition_with(S::InProgress, S::UserReview, false, depth),
+                "{depth:?}: прыжок в Review мимо код-ревью закрыт"
+            );
+            // request_changes — как в каноне
+            assert!(S::can_transition_with(
+                S::ReviewResult,
+                S::InProgress,
+                false,
+                depth
+            ));
+        }
+        // Full — канон побайтово: выход из ревью результата только через
+        // Тестирование, тест-контур открыт
+        assert!(S::can_transition_with(
+            S::InProgress,
+            S::Testing,
+            false,
+            Depth::Full
+        ));
         assert!(S::can_transition_with(
             S::ReviewResult,
-            S::InProgress,
+            S::Testing,
             false,
-            true
-        ));
-        // флаг не открывает лишнего
-        assert!(!S::can_transition_with(S::InProgress, S::Done, false, true));
-        assert!(!S::can_transition_with(
-            S::Analys,
-            S::UserReview,
-            false,
-            true
+            Depth::Full
         ));
         assert!(
-            !S::can_transition_with(S::InProgress, S::UserReview, false, true),
-            "прямой прыжок в Review мимо код-ревью закрыт и для fact_track"
+            !S::can_transition_with(S::ReviewResult, S::UserReview, false, Depth::Full),
+            "Полная строка идёт через Тестирование"
         );
-        // мутация на агрегате: default false, сеттер пишет, гвард держит
-        let mut t = Task::new(7, "fact_track-строка".into(), S::InProgress);
-        assert!(!t.fact_track(), "по умолчанию строка не fact_track");
-        assert!(t.transition(S::Testing).is_ok(), "без флага — канон");
-        let mut t = Task::new(8, "fact_track-строка".into(), S::InProgress);
-        t.set_fact_track(true);
+        // мутация на агрегате: дефолт Full, сеттер пишет, гвард держит
+        let mut t = Task::new(7, "полная строка".into(), S::InProgress);
+        assert_eq!(t.depth(), Depth::Full, "дефолт глубины — Полный");
+        assert!(t.transition(S::Testing).is_ok(), "Full — канон");
+        let mut t = Task::new(8, "быстрая строка".into(), S::InProgress);
+        t.set_depth(Depth::Fast);
         assert!(t.transition(S::Testing).is_err());
         assert_eq!(t.status(), S::InProgress, "запрет не мутировал");
         t.transition(S::ReviewResult).expect("канонный ход");
         assert!(t.transition(S::UserReview).is_ok());
         assert_eq!(t.status(), S::UserReview);
+        // легаси-мост: булев флаг = Fast, снятие флага = Full
+        assert_eq!(Depth::from_fact_track(true), Depth::Fast);
+        assert_eq!(Depth::from_fact_track(false), Depth::Full);
+        assert!(Depth::Lite.is_short() && Depth::Fast.is_short() && !Depth::Full.is_short());
     }
 
     #[test]
@@ -1387,21 +1456,22 @@ mod tests {
         assert_eq!(t.priority(), Priority::Empty);
     }
 
-    /// #1933: обогащение несёт fact_track тем же правилом, что direct —
-    /// безусловная перезапись. Иначе флаг пары сбрасывался бы на каждом
-    /// тике, и гард пары видел бы строку без класса.
+    /// #2163 (ранее #1933): обогащение несёт глубину тем же правилом, что
+    /// direct — безусловная перезапись. Иначе значение пары сбрасывалось
+    /// бы на каждом тике, и гард пары видел бы строку без класса.
     #[test]
-    fn apply_fields_carries_fact_track() {
+    fn apply_fields_carries_depth() {
         let mut t = task(Status::InProgress);
-        assert!(!t.fact_track(), "по умолчанию флага нет");
+        assert_eq!(t.depth(), Depth::Full, "по умолчанию глубина Полный");
         let mut fields = TaskFields::default();
-        fields.set_fact_track(true);
+        fields.set_depth(Depth::Fast);
         t.apply_fields(fields);
-        assert!(t.fact_track(), "флаг приехал обогащением");
+        assert_eq!(t.depth(), Depth::Fast, "глубина приехала обогащением");
         t.apply_fields(TaskFields::default());
-        assert!(
-            !t.fact_track(),
-            "снятый на носителе флаг не держится в памяти"
+        assert_eq!(
+            t.depth(),
+            Depth::Full,
+            "снятая на носителе глубина не держится в памяти"
         );
     }
 
