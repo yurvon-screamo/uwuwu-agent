@@ -65,7 +65,6 @@ pub fn test_values() -> RuntimeValues {
         analyst_cycle_limit: 3,
         analyst_review_cooldown_ms: 15 * 60_000,
         dreamer_idle_ms: 30 * 60_000,
-        dreamer_day_cap: 24,
         cron_dir: "cron".to_string(),
         cron_run_silence_ms: 6 * 60 * 60_000,
         cron_late_fire_window_ms: 24 * 60 * 60_000,

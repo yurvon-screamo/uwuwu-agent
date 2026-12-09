@@ -37,13 +37,6 @@ fn get() -> &'static RuntimeValues {
         .expect("runtime_values: снимок не инициализирован из Config (uwuwu#1798)")
 }
 
-/// Явная фикстурная инициализация в тестах крейтов-потребителей.
-/// Первая запись выигрывает — повтор — no-op (детерминированность пинов).
-#[cfg(any(test, feature = "test-support"))]
-pub fn init_for_test() {
-    let _ = VALUES.set(test_values());
-}
-
 // Поток-локальный оверрайд: только тестовые сборки. В проде точки нет
 // и каждый аксессор читает снимок напрямую.
 #[cfg(any(test, feature = "test-support"))]

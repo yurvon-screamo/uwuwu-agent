@@ -50,11 +50,12 @@ use uwuwu_usecase::{
     Clock as _, ExecutorLoudness, IncidentLoudness, TaskBoardRepo, TickOutcome, TickUseCase,
 };
 
-/// Сигнал лимитного окна (#1477): пауза — норма контура, владельцу нужен
-/// факт начала окна. Threshold 1 — один строковый факт достаточен;
-/// cooldown ≥ самого длинного окна подписки (~5 ч) — один сигнал на окно
-/// (L2 ревью плана). Провайдер-специфичное окно живёт на уровне
-/// композиции, не в ядре (привязка не жёсткая — требование владельца).
+/// Разрешение капа спавнов: переменная окружения перебивает снимок
+/// uwuwu#1798; нечисловое значение игнорируется (прежнее поведение).
+fn spawn_cap_from(env: Option<String>, configured: usize) -> usize {
+    env.and_then(|v| v.trim().parse().ok())
+        .unwrap_or(configured)
+}
 
 /// Потери работы (#1980): одна потеря = эпизод. Порог 3 сталл-контура
 /// здесь не годится — инстансы 04.12 разнесены на 86 мин.
@@ -141,10 +142,10 @@ fn build_sessions(
             secrets.opencode_password.clone().unwrap_or_default(),
             secrets.opencode_gate_cookie.clone(),
         ));
-    let spawn_cap: usize = std::env::var("UWUWU_SPAWNS_MAX_PER_HOUR")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(uwuwu_usecase::runtime_values::spawns_max_per_hour());
+    let spawn_cap = spawn_cap_from(
+        std::env::var("UWUWU_SPAWNS_MAX_PER_HOUR").ok(),
+        uwuwu_usecase::runtime_values::spawns_max_per_hour(),
+    );
     let shared_budget = Arc::new(std::sync::Mutex::new(uwuwu_domain::SpawnBudget::new(
         spawn_cap,
         uwuwu_usecase::runtime_values::spawn_budget_window_ms(),
@@ -1380,8 +1381,8 @@ async fn tick_loop(args: TickLoopArgs) {
     // строки, уже прокомментированные в эпизоде, хранятся здесь же.
     let mut loss_loudness = IncidentLoudness::new(
         LOSS_SIGNAL_THRESHOLD,
-        INCIDENT_WINDOW_MS,
-        INCIDENT_COOLDOWN_MS,
+        uwuwu_usecase::runtime_values::incident_window_ms(),
+        uwuwu_usecase::runtime_values::incident_cooldown_ms(),
     );
     let mut loss_commented: std::collections::HashSet<u64> = std::collections::HashSet::new();
     loop {
@@ -1448,5 +1449,18 @@ async fn tick_loop(args: TickLoopArgs) {
             tracing::error!(event = "sidecar.failed", error = %e, "Sidecar tick failed");
         }
         tokio::time::sleep(std::time::Duration::from_secs(poll_sec)).await;
+    }
+}
+
+#[cfg(test)]
+mod spawn_cap_tests {
+    use super::spawn_cap_from;
+
+    #[test]
+    fn env_overrides_snapshot_and_bad_value_falls_back() {
+        assert_eq!(spawn_cap_from(Some("7".into()), 10), 7);
+        assert_eq!(spawn_cap_from(Some(" 0 ".into()), 10), 0);
+        assert_eq!(spawn_cap_from(Some("bad".into()), 10), 10);
+        assert_eq!(spawn_cap_from(None, 10), 10);
     }
 }

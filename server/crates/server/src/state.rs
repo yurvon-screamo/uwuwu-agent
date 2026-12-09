@@ -399,7 +399,7 @@ impl JsonStateStore {
             // журнала комментов задачи.
             let week_ago = self.clock.now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
             guard.seen.retain(|_, entry| entry.at_ms >= week_ago);
-            if guard.seen.len() > 5000 {
+            if guard.seen.len() > uwuwu_usecase::runtime_values::state_cap() {
                 // Вытесняем самые старые записи, а не первые по ключу:
                 // иначе живая строка теряет курсор по алфавиту ключа.
                 let mut oldest: Vec<(String, u64)> = guard
@@ -408,7 +408,10 @@ impl JsonStateStore {
                     .map(|(key, entry)| (key.clone(), entry.at_ms))
                     .collect();
                 oldest.sort_by_key(|(_, at)| *at);
-                for (key, _) in oldest.into_iter().take(guard.seen.len() - 5000) {
+                for (key, _) in oldest
+                    .into_iter()
+                    .take(guard.seen.len() - uwuwu_usecase::runtime_values::state_cap())
+                {
                     guard.seen.remove(&key);
                 }
             }

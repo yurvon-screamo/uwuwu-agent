@@ -18,7 +18,7 @@ use uwuwu_domain::{
 };
 
 /// Режим конвейера: observe — только решения в лог; live — исполнение.
-/// Кулдаун спавна слота строки: 15 минут (анти-шторм любого происхождения).
+/// Кулдаун спавна слота строки — [pipeline] spawn_cooldown_ms (uwuwu#1798).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {

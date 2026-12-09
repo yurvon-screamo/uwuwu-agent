@@ -112,7 +112,6 @@ fn snapshot_pins_every_field() {
         cfg.pipeline.analyst_review_cooldown_ms
     );
     assert_eq!(snap.dreamer_idle_ms, cfg.pipeline.dreamer_idle_ms);
-    assert_eq!(snap.dreamer_day_cap, cfg.pipeline.dreamer_day_cap);
     assert_eq!(snap.cron_dir, cfg.pipeline.cron_dir.clone());
     assert_eq!(snap.cron_run_silence_ms, cfg.pipeline.cron_run_silence_ms);
     assert_eq!(
@@ -174,6 +173,9 @@ fn snapshot_pins_every_field() {
     assert_eq!(snap.stale_update_ms, cfg.bots.stale_update_ms);
     assert_eq!(snap.poll_limit, cfg.bots.poll_limit);
     assert_eq!(snap.list_limit, cfg.bots.list_limit);
+    assert_eq!(snap.questions_enabled, cfg.pipeline.questions_enabled);
+    assert_eq!(snap.questions_round_cap, cfg.pipeline.questions_round_cap);
+    assert_eq!(snap.questions_ttl_ms, cfg.pipeline.questions_ttl_ms);
 }
 
 #[test]
@@ -253,7 +255,6 @@ fn test_fixture_matches_committed_config() {
         live.analyst_review_cooldown_ms
     );
     assert_eq!(fixture.dreamer_idle_ms, live.dreamer_idle_ms);
-    assert_eq!(fixture.dreamer_day_cap, live.dreamer_day_cap);
     assert_eq!(fixture.cron_dir, live.cron_dir);
     assert_eq!(fixture.cron_run_silence_ms, live.cron_run_silence_ms);
     assert_eq!(
@@ -312,4 +313,7 @@ fn test_fixture_matches_committed_config() {
     assert_eq!(fixture.stale_update_ms, live.stale_update_ms);
     assert_eq!(fixture.poll_limit, live.poll_limit);
     assert_eq!(fixture.list_limit, live.list_limit);
+    assert_eq!(fixture.questions_enabled, live.questions_enabled);
+    assert_eq!(fixture.questions_round_cap, live.questions_round_cap);
+    assert_eq!(fixture.questions_ttl_ms, live.questions_ttl_ms);
 }

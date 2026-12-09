@@ -52,7 +52,7 @@ pub struct ExecutorCfg {
 /// Дополнительный именованный исполнитель ([[executors]]): подмножество
 /// полей дефолтного — карта моделей у именованных не вводится: модель
 /// кладётся сервером в тело спавна из карты `[executor.models]` /
-/// `canonical()` (#1154).
+/// (`#1154`: модель кладётся сервером в тело спавна).
 #[derive(Debug, Clone, Deserialize)]
 pub struct NamedExecutorCfg {
     pub name: String,
@@ -253,7 +253,7 @@ pub struct Config {
     pub oauth: Option<OauthCfg>,
     /// Операционные значения рантайма (uwuwu#1798): единый типизированный
     /// источник. Секции обязательны в загружаемом файле — отсутствие или
-    /// лишний ключ дают отказ старта с именем ( deny_unknown_fields ) .
+    /// лишний ключ дают отказ старта с именем (`deny_unknown_fields`).
     pub search: SearchCfg,
     pub pipeline: PipelineCfg,
     pub api: ApiCfg,
@@ -310,7 +310,6 @@ pub struct PipelineCfg {
     pub analyst_cycle_limit: u32,
     pub analyst_review_cooldown_ms: u64,
     pub dreamer_idle_ms: u64,
-    pub dreamer_day_cap: u32,
     pub cron_dir: String,
     pub cron_run_silence_ms: u64,
     pub cron_late_fire_window_ms: u64,
@@ -556,7 +555,6 @@ impl Config {
             analyst_cycle_limit: self.pipeline.analyst_cycle_limit,
             analyst_review_cooldown_ms: self.pipeline.analyst_review_cooldown_ms,
             dreamer_idle_ms: self.pipeline.dreamer_idle_ms,
-            dreamer_day_cap: self.pipeline.dreamer_day_cap,
             cron_dir: self.pipeline.cron_dir.clone(),
             cron_run_silence_ms: self.pipeline.cron_run_silence_ms,
             cron_late_fire_window_ms: self.pipeline.cron_late_fire_window_ms,
@@ -601,17 +599,19 @@ impl Config {
     /// отсутствие поля ловит serde с именем, лишний ключ — deny_unknown_fields.
     /// Здесь проверяются состав карт, нуль-семантика и коридоры.
     /// Все старт-проверки по секциям; отказ называет ключ и секцию.
+    /// Старт-проверки по секциям конфига; отказ называет ключ и секцию.
     fn validate_runtime(&self) -> Result<(), ConfigError> {
-        self.validate_model_maps()?;
-        self.validate_blob_api_search()?;
+        self.validate_executor()?;
+        self.validate_pipeline()?;
+        self.validate_search()?;
+        self.validate_api()?;
         self.validate_github()?;
         self.validate_bots()?;
-        self.validate_inventory()?;
+        self.validate_blob()?;
         Ok(())
     }
 
-    /// Старт-проверка секции: validate_model_maps (uwuwu#1798).
-    fn validate_model_maps(&self) -> Result<(), ConfigError> {
+    fn validate_executor(&self) -> Result<(), ConfigError> {
         // Карты моделей: единственный носитель — [executor]. Полнота по
         // алиасам/агентам и отказ на лишние ключи — здесь, с именем ключа.
         let aliases = &self.executor.model_aliases;
@@ -686,21 +686,94 @@ impl Config {
         Ok(())
     }
 
-    /// Старт-проверка секции: validate_blob_api_search (uwuwu#1798).
-    fn validate_blob_api_search(&self) -> Result<(), ConfigError> {
-        let b = &self.blob;
-        if b.presign_ttl_secs > 7 * 24 * 60 * 60 {
-            return Err(ConfigError::Validation(
-                "[blob] presign_ttl_secs > 7 суток: подпись SigV4 не живёт дольше".into(),
-            ));
+    /// Старт-проверки секции [pipeline] (uwuwu#1798).
+    fn validate_pipeline(&self) -> Result<(), ConfigError> {
+        let p = &self.pipeline;
+        for (name, ok) in [
+            ("review_round_cap", p.review_round_cap > 0),
+            ("slot_session_live_ms", p.slot_session_live_ms > 0),
+            ("clean_journal_cap", p.clean_journal_cap > 0),
+            ("spawn_cooldown_ms", p.spawn_cooldown_ms > 0),
+            ("stall_silence_ms", p.stall_silence_ms > 0),
+            ("stall_ping_every_ms", p.stall_ping_every_ms > 0),
+            ("stall_max_pings", p.stall_max_pings > 0),
+            ("stall_soft_silence_ms", p.stall_soft_silence_ms > 0),
+            ("stall_soft_every_ms", p.stall_soft_every_ms > 0),
+            ("stall_job_horizon_ms", p.stall_job_horizon_ms > 0),
+            ("probe_degrade_min_rows", p.probe_degrade_min_rows > 0),
+            ("limit_signal_threshold", p.limit_signal_threshold > 0),
+            ("limit_signal_cooldown_ms", p.limit_signal_cooldown_ms > 0),
+            ("analyst_wave_cooldown_ms", p.analyst_wave_cooldown_ms > 0),
+            ("analyst_cycle_limit", p.analyst_cycle_limit > 0),
+            (
+                "analyst_review_cooldown_ms",
+                p.analyst_review_cooldown_ms > 0,
+            ),
+            ("dreamer_idle_ms", p.dreamer_idle_ms > 0),
+            ("cron_run_silence_ms", p.cron_run_silence_ms > 0),
+            ("cron_late_fire_window_ms", p.cron_late_fire_window_ms > 0),
+            ("questions_round_cap", p.questions_round_cap > 0),
+            ("questions_ttl_ms", p.questions_ttl_ms > 0),
+            ("incident_threshold", p.incident_threshold > 0),
+            ("incident_window_ms", p.incident_window_ms > 0),
+            ("incident_cooldown_ms", p.incident_cooldown_ms > 0),
+            ("state_cap", p.state_cap > 0),
+            ("spawn_budget_window_ms", p.spawn_budget_window_ms > 0),
+            ("memory_snapshot_period_ms", p.memory_snapshot_period_ms > 0),
+            ("sidecar_timeout_ms", p.sidecar_timeout_ms > 0),
+            ("budget_floor", p.budget_floor > 0),
+            ("sweep_batch_cap", p.sweep_batch_cap > 0),
+            ("env_gc_batch_cap", p.env_gc_batch_cap > 0),
+            (
+                "env_gc_verdict_deadline_ms",
+                p.env_gc_verdict_deadline_ms > 0,
+            ),
+            (
+                "env_gc_bootstrap_delete_attempts",
+                p.env_gc_bootstrap_delete_attempts > 0,
+            ),
+            ("clean_batch_cap", p.clean_batch_cap > 0),
+            ("verify_attempts", p.verify_attempts > 0),
+            ("verify_pause_ms", p.verify_pause_ms > 0),
+            (
+                "session_lost_escalate_after",
+                p.session_lost_escalate_after > 0,
+            ),
+            (
+                "task_env_command_budget_ms",
+                p.task_env_command_budget_ms > 0,
+            ),
+            (
+                "executor_unavailable_threshold",
+                p.executor_unavailable_threshold > 0,
+            ),
+            (
+                "executor_unavailable_window_ms",
+                p.executor_unavailable_window_ms > 0,
+            ),
+            (
+                "executor_unavailable_cooldown_ms",
+                p.executor_unavailable_cooldown_ms > 0,
+            ),
+            ("cron_dir", !p.cron_dir.trim().is_empty()),
+            (
+                "task_env_gc_script",
+                !p.task_env_gc_script.trim().is_empty(),
+            ),
+            ("peak_provider", !p.peak_provider.trim().is_empty()),
+        ] {
+            if !ok {
+                return Err(ConfigError::Validation(format!(
+                    "[pipeline] {name} должен быть > 0"
+                )));
+            }
         }
+        Ok(())
+    }
+
+    /// Старт-проверки секции [search] (uwuwu#1798).
+    fn validate_search(&self) -> Result<(), ConfigError> {
         let s = &self.search;
-        let a = &self.api;
-        if a.person_slug.trim().is_empty() {
-            return Err(ConfigError::Validation(
-                "[api] person_slug не может быть пустым".into(),
-            ));
-        }
         for (name, ok) in [
             ("semantic_sync_budget", s.semantic_sync_budget > 0),
             ("embed_dims", s.embed_dims > 0),
@@ -708,6 +781,13 @@ impl Config {
             ("connect_secs", s.connect_secs > 0),
             ("query_total_secs", s.query_total_secs > 0),
             ("batch_total_secs", s.batch_total_secs > 0),
+            ("chunk_chars", s.chunk_chars > 0),
+            ("digest_chars", s.digest_chars > 0),
+            ("recent_issues_cap", s.recent_issues_cap > 0),
+            ("query_overfetch_factor", s.query_overfetch_factor > 0),
+            ("retention_secs", s.retention_secs > 0),
+            ("sync_backoff_ms", s.sync_backoff_ms > 0),
+            ("embed_model", !s.embed_model.trim().is_empty()),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
@@ -718,12 +798,38 @@ impl Config {
         Ok(())
     }
 
-    /// Старт-проверка секции: validate_github (uwuwu#1798).
+    /// Старт-проверки секции [api] (uwuwu#1798).
+    fn validate_api(&self) -> Result<(), ConfigError> {
+        let a = &self.api;
+        if a.person_slug.trim().is_empty() {
+            return Err(ConfigError::Validation(
+                "[api] person_slug не может быть пустым".into(),
+            ));
+        }
+        if a.default_project.trim().is_empty() {
+            return Err(ConfigError::Validation(
+                "[api] default_project не может быть пустым".into(),
+            ));
+        }
+        for (name, ok) in [
+            ("card_comments", a.card_comments > 0),
+            ("section_guard_floor", a.section_guard_floor > 0),
+            ("title_max_chars", a.title_max_chars > 0),
+            ("goal_gist_glyphs", a.goal_gist_glyphs > 0),
+            ("post_retention_days", a.post_retention_days > 0),
+        ] {
+            if !ok {
+                return Err(ConfigError::Validation(format!(
+                    "[api] {name} должен быть > 0"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Старт-проверки секции [github] (uwuwu#1798).
     fn validate_github(&self) -> Result<(), ConfigError> {
         let g = &self.github;
-        // Аргумент `first` GraphQL GitHub обязан лежать в 1..100 — страницу
-        // больше 100 шлюз не вернёт (документация «Using pagination in the
-        // GraphQL API»). Верхняя граница держит запас к лимиту шлюза.
         if g.page_size > 100 {
             return Err(ConfigError::Validation(
                 "[github] page_size > 100: GraphQL GitHub принимает first в 1..100".into(),
@@ -740,220 +846,6 @@ impl Config {
             ("gql_budget_low", g.gql_budget_low > 0),
             ("page_size", g.page_size > 0),
             ("max_pages", g.max_pages > 0),
-        ] {
-            if !ok {
-                return Err(ConfigError::Validation(format!(
-                    "[github] {name} должен быть > 0"
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    /// Старт-проверка секции: validate_bots (uwuwu#1798).
-    fn validate_bots(&self) -> Result<(), ConfigError> {
-        let p = &self.pipeline;
-        let s = &self.search;
-        let a = &self.api;
-        let b = &self.blob;
-        let bots = &self.bots;
-        for (name, ok) in [
-            ("tg_poll_sec", bots.tg_poll_sec > 0),
-            ("retry_pause_ms", bots.retry_pause_ms > 0),
-            ("tg_http_timeout_secs", bots.tg_http_timeout_secs > 0),
-            ("gate_http_timeout_secs", bots.gate_http_timeout_secs > 0),
-            ("guard_backoff_base_ms", bots.guard_backoff_base_ms > 0),
-            ("guard_backoff_cap_ms", bots.guard_backoff_cap_ms > 0),
-            ("guard_healthy_ms", bots.guard_healthy_ms > 0),
-            ("reply_cap_ms", bots.reply_cap_ms > 0),
-            ("reply_poll_ms", bots.reply_poll_ms > 0),
-            ("bot_debounce_ms", bots.bot_debounce_ms > 0),
-            ("session_page_limit", bots.session_page_limit > 0),
-            ("session_max_pages", bots.session_max_pages > 0),
-        ] {
-            if !ok {
-                return Err(ConfigError::Validation(format!(
-                    "[bots] {name} должен быть > 0"
-                )));
-            }
-        }
-        for (section, name, ok) in [
-            ("pipeline", "sidecar_timeout_ms", p.sidecar_timeout_ms > 0),
-            (
-                "pipeline",
-                "env_gc_verdict_deadline_ms",
-                p.env_gc_verdict_deadline_ms > 0,
-            ),
-            ("pipeline", "budget_floor", p.budget_floor > 0),
-            ("search", "sync_backoff_ms", s.sync_backoff_ms > 0),
-            ("pipeline", "sweep_batch_cap", p.sweep_batch_cap > 0),
-            ("pipeline", "env_gc_batch_cap", p.env_gc_batch_cap > 0),
-            ("pipeline", "clean_batch_cap", p.clean_batch_cap > 0),
-            ("pipeline", "verify_attempts", p.verify_attempts > 0),
-            ("pipeline", "verify_pause_ms", p.verify_pause_ms > 0),
-            ("api", "card_comments", a.card_comments > 0),
-            ("api", "section_guard_floor", a.section_guard_floor > 0),
-            ("blob", "max_bytes", b.max_bytes > 0),
-            ("blob", "put_sign_ttl_secs", b.put_sign_ttl_secs > 0),
-        ] {
-            if !ok {
-                return Err(ConfigError::Validation(format!(
-                    "[{section}] {name} должен быть > 0"
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    /// Старт-проверка секции: validate_inventory (uwuwu#1798).
-    // uwuwu#1798: старт-проверки на все подключаемые ключи инвентаря.
-    // Нуль-легальный spawns_max_per_hour (kill-switch) намеренно absent.
-    fn validate_inventory(&self) -> Result<(), ConfigError> {
-        self.validate_inventory_search()?;
-        self.validate_inventory_pipeline()?;
-        self.validate_inventory_api_blob()?;
-        self.validate_inventory_github_bots()?;
-        Ok(())
-    }
-
-    fn validate_inventory_search(&self) -> Result<(), ConfigError> {
-        let s = &self.search;
-        for (name, ok) in [
-            ("chunk_chars", s.chunk_chars > 0),
-            ("digest_chars", s.digest_chars > 0),
-            ("recent_issues_cap", s.recent_issues_cap > 0),
-            ("query_overfetch_factor", s.query_overfetch_factor > 0),
-            ("retention_secs", s.retention_secs > 0),
-        ] {
-            if !ok {
-                return Err(ConfigError::Validation(format!(
-                    "[search] {name} должен быть > 0"
-                )));
-            }
-        }
-
-        Ok(())
-    }
-
-    fn validate_inventory_pipeline(&self) -> Result<(), ConfigError> {
-        let p = &self.pipeline;
-        for (name, ok) in [
-            ("review_round_cap", p.review_round_cap > 0),
-            (
-                "env_gc_bootstrap_delete_attempts",
-                p.env_gc_bootstrap_delete_attempts > 0,
-            ),
-            ("slot_session_live_ms", p.slot_session_live_ms > 0),
-            ("clean_journal_cap", p.clean_journal_cap > 0),
-            ("spawn_cooldown_ms", p.spawn_cooldown_ms > 0),
-            ("stall_silence_ms", p.stall_silence_ms > 0),
-            ("stall_ping_every_ms", p.stall_ping_every_ms > 0),
-            ("stall_max_pings", p.stall_max_pings > 0),
-            ("stall_soft_silence_ms", p.stall_soft_silence_ms > 0),
-            ("stall_soft_every_ms", p.stall_soft_every_ms > 0),
-            ("stall_job_horizon_ms", p.stall_job_horizon_ms > 0),
-            ("probe_degrade_min_rows", p.probe_degrade_min_rows > 0),
-            (
-                "session_lost_escalate_after",
-                p.session_lost_escalate_after > 0,
-            ),
-            ("limit_signal_threshold", p.limit_signal_threshold > 0),
-            ("limit_signal_cooldown_ms", p.limit_signal_cooldown_ms > 0),
-            ("analyst_wave_cooldown_ms", p.analyst_wave_cooldown_ms > 0),
-            ("analyst_cycle_limit", p.analyst_cycle_limit > 0),
-            (
-                "analyst_review_cooldown_ms",
-                p.analyst_review_cooldown_ms > 0,
-            ),
-            ("dreamer_idle_ms", p.dreamer_idle_ms > 0),
-            ("dreamer_day_cap", p.dreamer_day_cap > 0),
-            ("cron_run_silence_ms", p.cron_run_silence_ms > 0),
-            ("cron_late_fire_window_ms", p.cron_late_fire_window_ms > 0),
-            ("incident_threshold", p.incident_threshold > 0),
-            ("incident_window_ms", p.incident_window_ms > 0),
-            ("incident_cooldown_ms", p.incident_cooldown_ms > 0),
-            (
-                "executor_unavailable_threshold",
-                p.executor_unavailable_threshold > 0,
-            ),
-            (
-                "executor_unavailable_window_ms",
-                p.executor_unavailable_window_ms > 0,
-            ),
-            (
-                "executor_unavailable_cooldown_ms",
-                p.executor_unavailable_cooldown_ms > 0,
-            ),
-            (
-                "task_env_command_budget_ms",
-                p.task_env_command_budget_ms > 0,
-            ),
-            ("state_cap", p.state_cap > 0),
-            ("spawn_budget_window_ms", p.spawn_budget_window_ms > 0),
-            ("memory_snapshot_period_ms", p.memory_snapshot_period_ms > 0),
-        ] {
-            if !ok {
-                return Err(ConfigError::Validation(format!(
-                    "[pipeline] {name} должен быть > 0"
-                )));
-            }
-        }
-
-        Ok(())
-    }
-
-    fn validate_inventory_api_blob(&self) -> Result<(), ConfigError> {
-        let a = &self.api;
-        let s = &self.search;
-        let p = &self.pipeline;
-        let b = &self.blob;
-        for (section, name, ok) in [
-            (
-                "api",
-                "default_project",
-                !a.default_project.trim().is_empty(),
-            ),
-            ("search", "embed_model", !s.embed_model.trim().is_empty()),
-            ("pipeline", "cron_dir", !p.cron_dir.trim().is_empty()),
-            (
-                "pipeline",
-                "task_env_gc_script",
-                !p.task_env_gc_script.trim().is_empty(),
-            ),
-            (
-                "pipeline",
-                "peak_provider",
-                !p.peak_provider.trim().is_empty(),
-            ),
-            ("api", "title_max_chars", a.title_max_chars > 0),
-            ("api", "goal_gist_glyphs", a.goal_gist_glyphs > 0),
-            ("api", "post_retention_days", a.post_retention_days > 0),
-        ] {
-            if !ok {
-                return Err(ConfigError::Validation(format!(
-                    "[{section}] {name}: пусто или ноль"
-                )));
-            }
-        }
-
-        for (name, ok) in [
-            ("presign_put_ttl_secs", b.presign_put_ttl_secs > 0),
-            ("presign_ttl_secs", b.presign_ttl_secs > 0),
-        ] {
-            if !ok {
-                return Err(ConfigError::Validation(format!(
-                    "[blob] {name} должен быть > 0"
-                )));
-            }
-        }
-
-        Ok(())
-    }
-
-    fn validate_inventory_github_bots(&self) -> Result<(), ConfigError> {
-        let g = &self.github;
-        let bots = &self.bots;
-        for (name, ok) in [
             ("verify_gql_attempts", g.verify_gql_attempts > 0),
             ("verify_gql_pause_ms", g.verify_gql_pause_ms > 0),
             ("transport_retry_pause_ms", g.transport_retry_pause_ms > 0),
@@ -973,8 +865,30 @@ impl Config {
                 )));
             }
         }
+        if g.status_ttl_secs < g.items_ttl_secs {
+            return Err(ConfigError::Validation(
+                "[github] status_ttl_secs < items_ttl_secs: инвариант #1346".into(),
+            ));
+        }
+        Ok(())
+    }
 
+    /// Старт-проверки секции [bots] (uwuwu#1798).
+    fn validate_bots(&self) -> Result<(), ConfigError> {
+        let bots = &self.bots;
         for (name, ok) in [
+            ("tg_poll_sec", bots.tg_poll_sec > 0),
+            ("retry_pause_ms", bots.retry_pause_ms > 0),
+            ("tg_http_timeout_secs", bots.tg_http_timeout_secs > 0),
+            ("gate_http_timeout_secs", bots.gate_http_timeout_secs > 0),
+            ("guard_backoff_base_ms", bots.guard_backoff_base_ms > 0),
+            ("guard_backoff_cap_ms", bots.guard_backoff_cap_ms > 0),
+            ("guard_healthy_ms", bots.guard_healthy_ms > 0),
+            ("reply_cap_ms", bots.reply_cap_ms > 0),
+            ("reply_poll_ms", bots.reply_poll_ms > 0),
+            ("bot_debounce_ms", bots.bot_debounce_ms > 0),
+            ("session_page_limit", bots.session_page_limit > 0),
+            ("session_max_pages", bots.session_max_pages > 0),
             ("asset_name_max_bytes", bots.asset_name_max_bytes > 0),
             ("chunk_reply_chars", bots.chunk_reply_chars > 0),
             ("user_msg_poll_ms", bots.user_msg_poll_ms > 0),
@@ -988,12 +902,29 @@ impl Config {
                 )));
             }
         }
-        if g.status_ttl_secs < g.items_ttl_secs {
+        Ok(())
+    }
+
+    /// Старт-проверки секции [blob] (uwuwu#1798).
+    fn validate_blob(&self) -> Result<(), ConfigError> {
+        let b = &self.blob;
+        if b.presign_ttl_secs > 7 * 24 * 60 * 60 {
             return Err(ConfigError::Validation(
-                "[github] status_ttl_secs < items_ttl_secs: инвариант #1346".into(),
+                "[blob] presign_ttl_secs > 7 суток: подпись SigV4 не живёт дольше".into(),
             ));
         }
-
+        for (name, ok) in [
+            ("presign_put_ttl_secs", b.presign_put_ttl_secs > 0),
+            ("presign_ttl_secs", b.presign_ttl_secs > 0),
+            ("max_bytes", b.max_bytes > 0),
+            ("put_sign_ttl_secs", b.put_sign_ttl_secs > 0),
+        ] {
+            if !ok {
+                return Err(ConfigError::Validation(format!(
+                    "[blob] {name} должен быть > 0"
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -2035,6 +1966,9 @@ env_root = "/tmp/env"
     fn zero_runtime_keys_are_rejected_on_load_with_key_and_section() {
         for (key, section) in [
             ("budget_floor", "pipeline"),
+            ("env_gc_verdict_deadline_ms", "pipeline"),
+            ("env_gc_bootstrap_delete_attempts", "pipeline"),
+            ("presign_put_ttl_secs", "blob"),
             ("env_gc_batch_cap", "pipeline"),
             ("max_bytes", "blob"),
             ("put_sign_ttl_secs", "blob"),
@@ -2055,7 +1989,6 @@ env_root = "/tmp/env"
             ("cron_late_fire_window_ms", "pipeline"),
             ("cron_run_silence_ms", "pipeline"),
             ("digest_chars", "search"),
-            ("dreamer_day_cap", "pipeline"),
             ("dreamer_idle_ms", "pipeline"),
             ("embed_batch", "search"),
             ("embed_dims", "search"),
@@ -2211,6 +2144,26 @@ env_root = "/tmp/env"
             let err =
                 load_text(&edited).expect_err("отсутствие обязательной секции отклоняет загрузку");
             assert!(err.to_string().contains(section), "{section}: {err}");
+        }
+    }
+
+    /// uwuwu#1798: отсутствие одного ключа обязательной секции — отказ
+    /// с именем ключа (serde без дефолтов), не тихий дефолт из кода.
+    #[test]
+    fn missing_single_key_in_required_section_is_named_on_load() {
+        let base = committed_config();
+        for (section, key) in [
+            ("pipeline", "stall_silence_ms"),
+            ("search", "retention_secs"),
+            ("api", "title_max_chars"),
+            ("github", "page_size"),
+            ("blob", "max_bytes"),
+            ("bots", "list_limit"),
+        ] {
+            let edited = without_assignment(&base, section, key);
+            assert_ne!(edited, base, "[{section}] {key} не найден в носителе");
+            let err = load_text(&edited).expect_err("пропущенный ключ отклоняет загрузку");
+            assert!(err.to_string().contains(key), "[{section}] {key}: {err}");
         }
     }
 

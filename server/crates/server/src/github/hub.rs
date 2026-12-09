@@ -159,7 +159,7 @@ enum VerifyOutcome {
     Mismatch,
 }
 
-// Verify статусной записи (#1437): попытки и паузы теперь из [github]
+// Verify статусной записи (#1437): попытки и паузы из [github]
 // verify_gql_attempts / verify_gql_pause_ms (uwuwu#1798); квотная
 // дисциплина ADR-113 прежняя — один точечный рид на попытку.
 
