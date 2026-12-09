@@ -224,6 +224,9 @@ pub struct TaskPatch {
     /// fact_track on/off на существующей строке (#1989): перевод в
     /// укороченный пайп или обратно без пересоздания. None — не трогать.
     pub fact_track: Option<bool>,
+    /// direct on/off на существующей строке: перевод в прямой пайп или
+    /// обратно без пересоздания; None — не трогать. Классы взаимоисключающи.
+    pub direct: Option<bool>,
     /// Тип задачи (#1271): нативный issue Type, PATCH {"type": имя}.
     /// None — не трогать (снос значения патчем не предусмотрен).
     pub kind: Option<TaskType>,
@@ -250,6 +253,7 @@ impl TaskPatch {
                 title: None,
                 automerge: None,
                 fact_track: None,
+                direct: None,
                 kind: None,
                 owner_answer: None,
                 verdict: None,
@@ -613,7 +617,14 @@ impl TaskWriter for TaskWriteUseCase {
         if let Some(status) = patch.status {
             let answer = patch.owner_answer.as_deref();
             let (current, answer_used) = self
-                .guard_canon(&board, number, status, answer, patch.fact_track)
+                .guard_canon(
+                    &board,
+                    number,
+                    status,
+                    answer,
+                    patch.fact_track,
+                    patch.direct,
+                )
                 .await?;
             owner_answer_ignored = answer.is_some() && !answer_used;
             verdict_without_transition = patch.verdict.is_some() && current == status;
@@ -699,6 +710,7 @@ impl TaskWriter for TaskWriteUseCase {
         if patch.priority.is_some()
             || patch.automerge.is_some()
             || patch.fact_track.is_some()
+            || patch.direct.is_some()
             || patch.complexity.is_some()
         {
             self.board
@@ -707,7 +719,7 @@ impl TaskWriter for TaskWriteUseCase {
                     number,
                     patch.priority.as_deref(),
                     patch.automerge,
-                    None,
+                    patch.direct,
                     patch.fact_track,
                     patch.complexity.as_deref(),
                 )
@@ -735,6 +747,7 @@ impl TaskWriter for TaskWriteUseCase {
                 priority: want_priority,
                 automerge: want_automerge,
                 fact_track: patch.fact_track,
+                direct: patch.direct,
                 complexity: want_complexity,
                 kind: want_kind,
             },
@@ -1436,6 +1449,7 @@ struct EditExpectations {
     priority: Option<String>,
     automerge: Option<bool>,
     fact_track: Option<bool>,
+    direct: Option<bool>,
     complexity: Option<String>,
     kind: Option<TaskType>,
 }
@@ -1450,10 +1464,11 @@ impl EditExpectations {
                 &self.priority,
                 self.automerge,
                 self.fact_track,
+                self.direct,
                 &self.complexity,
                 self.kind,
             ),
-            (None, None, None, None, None, None, None, None)
+            (None, None, None, None, None, None, None, None, None)
         )
     }
 
@@ -1487,6 +1502,9 @@ impl EditExpectations {
         }
         if self.fact_track.is_some_and(|f| view.task.fact_track() != f) {
             out.push("fact_track");
+        }
+        if self.direct.is_some_and(|d| view.task.direct() != d) {
+            out.push("direct");
         }
         if let Some(c) = &self.complexity {
             if view.task.complexity() != naming::parse_complexity(c) {
@@ -1560,6 +1578,7 @@ impl TaskWriteUseCase {
         status: Status,
         owner_answer: Option<&str>,
         patch_fact_track: Option<bool>,
+        patch_direct: Option<bool>,
     ) -> UsecaseResult<(Status, bool)> {
         // bool — ответ владельца реально понадобился для ребра; квитанция
         // обязана отличать его от ключа, переданного по привычке (#1619).
@@ -1571,8 +1590,9 @@ impl TaskWriteUseCase {
             // Свежий носитель уже оплачен (рид #1437/нечитаемый кеш-вид):
             // повторной fresh-сверки нет — канон-проверка по нему
             GuardView::Fresh(current) => {
-                let (direct, carrier_fact_track) =
+                let (carrier_direct, carrier_fact_track) =
                     self.carrier_flags(number, current, status).await;
+                let direct = patch_direct.unwrap_or(carrier_direct);
                 let fact_track = patch_fact_track.unwrap_or(carrier_fact_track);
                 if uwuwu_domain::Status::can_transition_with(current, status, direct, fact_track) {
                     return Ok((current, false));
@@ -1598,7 +1618,9 @@ impl TaskWriteUseCase {
                 }))
             }
             GuardView::Cached(cached) => {
-                let (direct, carrier_fact_track) = self.carrier_flags(number, cached, status).await;
+                let (carrier_direct, carrier_fact_track) =
+                    self.carrier_flags(number, cached, status).await;
+                let direct = patch_direct.unwrap_or(carrier_direct);
                 let fact_track = patch_fact_track.unwrap_or(carrier_fact_track);
                 if uwuwu_domain::Status::can_transition_with(cached, status, direct, fact_track) {
                     return Ok((cached, false));
@@ -1617,7 +1639,9 @@ impl TaskWriteUseCase {
                     number,
                     self.board.fresh_row_status(board, number).await?,
                 )?;
-                let (direct, carrier_fact_track) = self.carrier_flags(number, fresh, status).await;
+                let (carrier_direct, carrier_fact_track) =
+                    self.carrier_flags(number, fresh, status).await;
+                let direct = patch_direct.unwrap_or(carrier_direct);
                 let fact_track = patch_fact_track.unwrap_or(carrier_fact_track);
                 let answer_used =
                     !uwuwu_domain::Status::can_transition_with(fresh, status, direct, fact_track)
@@ -1782,6 +1806,9 @@ impl TaskWriteUseCase {
         if let Some(on) = patch.fact_track {
             self.guard_fact_track_edit(board, number, on).await?;
         }
+        if let Some(on) = patch.direct {
+            self.guard_direct_edit(board, number, on).await?;
+        }
         Ok(())
     }
 
@@ -1820,6 +1847,38 @@ impl TaskWriteUseCase {
         if fields.get(naming::F_DIRECT).is_some_and(|v| v == "on") {
             return Err(UsecaseError::Board(format!(
                 "edit #{number}: direct and fact_track are mutually exclusive — the row already runs the direct pipe"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Правка класса direct на живой строке: симметрия fact_track —
+    /// драфт вне пайплайна и fact_track-строка с укороченным пайпом не
+    /// переводятся в прямой пайп одной правкой. Выключение direct всегда
+    /// легально (строка возвращается в обычный конвейер).
+    async fn guard_direct_edit(&self, board: &str, number: u64, on: bool) -> UsecaseResult<()> {
+        if !on {
+            return Ok(());
+        }
+        let status = match self.board.row_status(board, number).await? {
+            Some(s) if s != Status::Empty => s,
+            _ => verifiable_current(
+                board,
+                number,
+                self.board.fresh_row_status(board, number).await?,
+            )?,
+        };
+        if status == Status::Draft {
+            return Err(UsecaseError::Board(format!(
+                "edit #{number}: direct is refused on a Draft row — promote it first"
+            )));
+        }
+        let fields = self.fields.load(number).await.map_err(|e| {
+            UsecaseError::Board(format!("edit #{number}: class flags unreadable — {e}"))
+        })?;
+        if fields.get(naming::F_FACT_TRACK).is_some_and(|v| v == "on") {
+            return Err(UsecaseError::Board(format!(
+                "edit #{number}: direct and fact_track are mutually exclusive — the row already runs the shortened pipe"
             )));
         }
         Ok(())
@@ -4426,5 +4485,49 @@ mod tests {
         .expect("URL рядом — комментарий проходит");
         let comments = board.latest_comments(1).await.unwrap();
         assert_eq!(comments.len(), 1, "комментарий доставлен");
+    }
+
+    // ── direct-флаг на существующей строке (MCP task_edit) ──
+
+    fn class_fields() -> Arc<FakeFields> {
+        Arc::new(FakeFields {
+            stored: std::sync::Mutex::new(HashMap::from([
+                (crate::naming::F_PRIORITY.to_string(), "medium".to_string()),
+                (crate::naming::F_AUTOMERGE.to_string(), "on".to_string()),
+            ])),
+        })
+    }
+
+    #[tokio::test]
+    async fn direct_flag_edit_on_existing_row_is_confirmed() {
+        // Класс direct ставится правкой без пересоздания строки: носитель
+        // после записи подтверждает флаг (контрольное чтение edit()).
+        writecase_carrier(class_fields(), false, false)
+            .edit(
+                "uwuwu",
+                1,
+                TaskPatch {
+                    direct: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("direct на живой строке записан и подтверждён носителем");
+    }
+
+    #[tokio::test]
+    async fn direct_flag_edit_opens_review_edge_with_new_flag() {
+        writecase_carrier(class_fields(), false, false)
+            .edit(
+                "uwuwu",
+                1,
+                TaskPatch {
+                    direct: Some(true),
+                    status: Some(Status::UserReview),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("совместная правка флага и статуса судится по новому флагу");
     }
 }
