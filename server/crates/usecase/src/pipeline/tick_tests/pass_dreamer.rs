@@ -333,9 +333,14 @@ async fn dreamer_first_spawn_is_not_blocked_by_legacy_cap_or_live_audit() {
 async fn dreamer_queue_drains_past_old_day_cap_while_audit_dreamer_is_live() {
     // Пользовательский сценарий #2204: пачка уснувших сессий длиннее
     // старого капа 24 получает пост-обработку в те же сутки, пока в
-    // списке живёт дример крон-аудита. Пик не держит (часы тика вне
-    // окна), CUP просторный — других барьеров нет.
+    // списке живёт дример крон-аудита. Legacy-счётчик предзаполнен до
+    // 39 — старый кап исчерпан, но больше не держит тик. Пик не держит
+    // (часы тика вне окна), CUP просторный — других барьеров нет.
+    let day = crate::pipeline::dreamer::jst_day_key(DREAM_NOW);
     let state = Arc::new(MemState(Mutex::default()));
+    for _ in 0..39 {
+        state.mark_dreamer_spawn(&day);
+    }
     let sessions = Arc::new(FakeSessions::new());
     {
         let mut x = sessions.extra.lock().unwrap();
@@ -371,7 +376,7 @@ async fn dreamer_queue_drains_past_old_day_cap_while_audit_dreamer_is_live() {
     assert_eq!(
         sessions.spawned.lock().unwrap().len(),
         26,
-        "очередь из 26 (больше старого капа 24) вытяхивается за сутки"
+        "очередь из 26 (больше старого капа 24) вытягивается за сутки"
     );
     assert_eq!(u.tick().await.unwrap(), 0, "пустая очередь — тишина");
 }
