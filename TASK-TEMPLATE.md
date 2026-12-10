@@ -63,8 +63,7 @@ Rows that left analytics before this rule go as is — a missing records table i
 - Conversational inserts («я посмотрел…», «ок, поправлю») — impersonal form.
 - Progress logs: turn progress — kanban statuses and comments, not the body.
 - Duplicate sections; appending paragraphs at the bottom without re-reading the whole.
-- Live counters — a bare digit rots within a day: a number only with a reproduction command,
-  otherwise qualitatively.
+- Live counters — «Как проверено» names the verdict on a named commit («на `abc1234` — `cargo test --workspace` зелёный, 344 passed»): the number is a fact of that state, not a promise of a live digit; a number does not move without a new commit.
 
 ## Template: the «Итог» section (the final header, all types)
 
