@@ -43,7 +43,7 @@ Written in Rust and split into three crates: `domain`, `usecase`, and `server`.
 * **Search.** Supports full-text search, heading search, and semantic search with embeddings. Embeddings run on a local model over a tunnel with no external API calls, and a failing search backend returns an explicit error.
 * **Scheduled jobs.** Schedules and prompts live in markdown files. The server triggers cron runs, logs executions, and alerts if a run stalls or produces no output.
 * **Telegram bots.** Each bot's behavior, model, and token environment variable are defined in a markdown file. The server keeps a persistent bot session running, forwards messages, and accepts media from the owner.
-* **Dreamer (`dreamer`).** Reviews finished work and writes useful findings back to the wiki: a task once it reaches Done (one run per task, the task's whole session package), and sessions outside tasks after they stop: doc updates, architecture decisions, and lessons learned.
+* **Dreamer (`dreamer`).** Reviews finished work and writes useful findings back to the wiki: a task once it reaches Done (one run per task, the task's whole session package), and root sessions outside tasks after they stop (cron runs, the owner's chats — not their child agents): doc updates, architecture decisions, and lessons learned.
 * **Operations.** Connects remote worker machines over a relay tunnel with per-project routing and sends pipeline failure alerts to Telegram.
 
 ## Repository layout
