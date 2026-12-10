@@ -413,7 +413,7 @@ async fn low_complexity_moves_reviewer_out_of_peak_gate() {
         Arc::new(MemState::empty()),
         Arc::new(PeakClock),
         FakeSessions::new(),
-        explicit_models(),
+        explicit_peak_models(),
     );
 
     let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
@@ -459,7 +459,7 @@ async fn low_complexity_wakeup_passes_peak() {
             state,
             Arc::new(PeakClock),
             FakeSessions::new(),
-            explicit_models(),
+            explicit_peak_models(),
         );
 
         let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
@@ -506,7 +506,7 @@ async fn low_complexity_dead_respawn_passes_peak() {
             state,
             Arc::new(PeakClock),
             sessions,
-            explicit_models(),
+            explicit_peak_models(),
         );
 
         let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();

@@ -32,14 +32,15 @@ url = "https://opencode.uwuwu.net"
 
 # Алиасы моделей (#1684): raw-модель указывается один раз на алиасе.
 # Уровни flash < common < smart; канон и оба файла конфига синхронны.
-# Раскладка: flash и common — opencode-go (decision 2026-12-11, #2284);
-# smart — GLM, а flash и common под peak GLM не попадают (#1680).
-# Под flash и common — одна и та же модель (muse-ember-1.1-free#high);
-# ключи расходятся только как точки отображения в UI.
+# Раскладка: все три алиаса — opencode-go muse-ember-1.1-free (#2284,
+# решение владельца 11.12): flash/common — #high, smart — #max.
+# Ключи расходятся только вариантом и как точки отображения в UI.
+# GLM из раскладки убран целиком: пик-окно провайдера zai-coding-plan
+# никого больше не держит (#1680 оставлен как мёртвая настройка).
 [executor.model_aliases]
 flash = "opencode-go/muse-ember-1.1-free#high"
 common = "opencode-go/muse-ember-1.1-free#high"
-smart = "zai-coding-plan/glm-5.4#high"
+smart = "opencode-go/muse-ember-1.1-free#max"
 
 # Агент/default → алиас. Raw-моделей здесь нет (#1684).
 [executor.models]

@@ -7,7 +7,7 @@ fn test_aliases() -> ModelAliases {
     let aliases: HashMap<String, String> = [
         ("flash", "opencode-go/muse-ember-1.1-free#high"),
         ("common", "opencode-go/muse-ember-1.1-free#high"),
-        ("smart", "zai-coding-plan/glm-5.4#high"),
+        ("smart", "opencode-go/muse-ember-1.1-free#max"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -1834,7 +1834,7 @@ fn stop_reason_discriminates_the_three_cases() {
         let aliases: std::collections::HashMap<String, String> = [
             ("flash", "opencode-go/muse-ember-1.1-free#high"),
             ("common", "opencode-go/muse-ember-1.1-free#high"),
-            ("smart", "zai-coding-plan/glm-5.4#high"),
+            ("smart", "opencode-go/muse-ember-1.1-free#max"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
