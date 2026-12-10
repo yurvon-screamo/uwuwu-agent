@@ -511,6 +511,7 @@ async fn wakeup_held_when_cup_full() {
             .unwrap()
             .push(crate::ports::SessionInfo {
                 id: id.into(),
+                parent_id: None,
                 title: String::new(),
                 agent: String::new(),
                 directory: String::new(),
@@ -591,6 +592,7 @@ async fn wakeup_delivery_occupies_cup_slot() {
         .unwrap()
         .push(crate::ports::SessionInfo {
             id: "ses_wake_180".into(),
+            parent_id: None,
             title: String::new(),
             agent: String::new(),
             updated_ms: 0,

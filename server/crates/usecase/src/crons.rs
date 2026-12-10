@@ -1010,6 +1010,7 @@ mod tests {
             Ok((0..self.busy.load(std::sync::atomic::Ordering::SeqCst))
                 .map(|n| crate::ports::SessionInfo {
                     id: format!("ses_busy_{n}"),
+                    parent_id: None,
                     title: String::new(),
                     agent: String::new(),
                     directory: String::new(),
@@ -1034,6 +1035,7 @@ mod tests {
             let id = format!("ses_new_{}", self.0.lock().unwrap().len() + 1);
             self.0.lock().unwrap().push(crate::ports::SessionInfo {
                 id: id.clone(),
+                parent_id: None,
                 title: String::new(),
                 agent: String::new(),
                 directory: String::new(),
@@ -1403,6 +1405,7 @@ mod tests {
     fn sess(id: &str, outcome: &str, busy: bool) -> crate::ports::SessionInfo {
         crate::ports::SessionInfo {
             id: id.into(),
+            parent_id: None,
             title: String::new(),
             agent: String::new(),
             directory: String::new(),
@@ -1804,6 +1807,7 @@ mod tests {
                         .unwrap()
                         .push(crate::ports::SessionInfo {
                             id: id.clone(),
+                            parent_id: None,
                             title,
                             agent: String::new(),
                             directory: String::new(),
@@ -1827,6 +1831,7 @@ mod tests {
                 .unwrap()
                 .push(crate::ports::SessionInfo {
                     id: id.clone(),
+                    parent_id: None,
                     title,
                     agent: String::new(),
                     directory: String::new(),
@@ -2000,6 +2005,7 @@ mod tests {
             .unwrap()
             .push(crate::ports::SessionInfo {
                 id: "ses_fresh".into(),
+                parent_id: None,
                 title: title.into(),
                 agent: String::new(),
                 directory: String::new(),

@@ -735,6 +735,7 @@ impl AgentSessionGateway for FakeSessions {
             .filter(|id| !dead.contains(*id))
             .map(|id| crate::ports::SessionInfo {
                 id: id.clone(),
+                parent_id: None,
                 title: String::new(),
                 agent: String::new(),
                 directory: String::new(),
@@ -749,6 +750,7 @@ impl AgentSessionGateway for FakeSessions {
             out.push(crate::ports::SessionInfo {
                 busy: busy.contains(&id),
                 id,
+                parent_id: None,
                 title: String::new(),
                 agent: s.agent.clone(),
                 directory: s.directory.clone(),

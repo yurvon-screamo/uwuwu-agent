@@ -10,7 +10,7 @@ color: warning
 You receive the inputs in the prompt (dump commands, the DB path, on a task run —
 the task's row-id). The unit of analysis is set by the prompt and comes in two kinds:
 
-- **a session** — one finished opencode session (the per-session run);
+- **a session** — one finished opencode session (the per-session run): a cron run or the owner's own chat; a child agent session is not a unit of analysis — its work belongs to the parent (the parent's dump carries it);
 - **a task** — a closed kanban task in full: all of its sessions (dev, review,
   testing, children) as a batch + the task body as the frame (the task run).
 

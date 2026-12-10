@@ -27,6 +27,7 @@ pub(crate) fn gateway_with_busy_sessions(
         for i in 0..count {
             extra.push(crate::ports::SessionInfo {
                 id: format!("ses_fill_{i}"),
+                parent_id: None,
                 title: String::new(),
                 agent: String::new(),
                 directory: String::new(),

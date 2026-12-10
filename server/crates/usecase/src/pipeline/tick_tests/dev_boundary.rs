@@ -299,6 +299,7 @@ async fn full_cup_defers_boundary_delivery_and_keeps_record() {
         .unwrap()
         .push(crate::ports::SessionInfo {
             id: "ses_other_busy".into(),
+            parent_id: None,
             title: String::new(),
             agent: String::new(),
             directory: String::new(),

@@ -136,6 +136,7 @@ pub(super) fn fake_session(
 ) -> crate::ports::SessionInfo {
     crate::ports::SessionInfo {
         id: id.into(),
+        parent_id: None,
         title: String::new(),
         agent: agent.into(),
         directory: String::new(),

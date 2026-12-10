@@ -174,6 +174,7 @@ impl AgentSessionGateway for FakeGcSessions {
 fn session(id: &str, directory: &str, outcome: &str, updated_ms: u64) -> SessionInfo {
     SessionInfo {
         id: id.into(),
+        parent_id: None,
         title: String::new(),
         agent: String::new(),
         directory: directory.into(),
@@ -188,6 +189,7 @@ fn session(id: &str, directory: &str, outcome: &str, updated_ms: u64) -> Session
 fn titled_session(id: &str, title: &str, busy: bool) -> SessionInfo {
     SessionInfo {
         id: id.into(),
+        parent_id: None,
         title: title.into(),
         agent: String::new(),
         directory: String::new(),
