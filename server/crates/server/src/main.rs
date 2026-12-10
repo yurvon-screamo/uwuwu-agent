@@ -664,6 +664,22 @@ async fn run(
                 .unwrap_or_default(),
             cup: plan.policy.cup,
             peak: plan.policy.peak,
+            // Задачный ран (#1956): строки всех досок, метки Done-циклов в
+            // том же state; сессии задач опознаются по env-корням конфига.
+            tasks: Some(uwuwu_usecase::TaskDreamerDeps {
+                board: board.clone(),
+                boards: plan
+                    .boards
+                    .iter()
+                    .map(|b| uwuwu_usecase::DreamerBoard {
+                        project: b.project.clone(),
+                        board: b.board.clone(),
+                        checkout: b.checkout.clone(),
+                        env_root: b.env_root.clone(),
+                    })
+                    .collect(),
+                state: state.clone(),
+            }),
         });
         sidecars.push(Sidecar {
             name: "analys".into(),

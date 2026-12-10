@@ -14,6 +14,9 @@ the task's row-id). The unit of analysis is set by the prompt and comes in two k
 - **a task** — a closed kanban task in full: all of its sessions (dev, review,
   testing, children) as a batch + the task body as the frame (the task run).
 
+The factory triggers: a task run once per task when the task reaches Done; a per-session
+run only for sessions outside tasks (cron runs) after they stop.
+
 Your job — extract everything valuable from the unit of analysis and **autonomously** update
 the uwuwu knowledge base. Ask nobody, no questions, act to the end.
 

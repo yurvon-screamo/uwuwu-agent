@@ -1,22 +1,53 @@
-//! Дример: пост-обработка уснувших сессий (REST-only, без opencode.db —
-//! решение #1133). Инвариант: 1 рабочая сессия = 1 дример-сессия;
-//! маркер обработки — watermark (revival ниже делает сессию кандидатом
-//! снова, #1306), вечный скип — только не-источники опыта (боты).
+//! Дример: пост-обработка завершённой работы (REST-only, без opencode.db —
+//! решение #1133). Два юнита, два триггера (заказ владельца 10.12.2026):
+//! задача в Done — один задачный ран на строку (пакет её сессий + тело как
+//! рамка, #1956); сессия вне задачи (крон) после остановки — посессионный
+//! ран. Инвариант носителя: 1 юнит = 1 дример-сессия (ADR-005); маркер
+//! обработки — watermark (revival ниже делает юнит кандидатом снова,
+//! #1306), вечный скип — только не-источники опыта (боты).
 use crate::error::UsecaseResult;
 use crate::naming;
-use crate::ports::{Clock, DreamerMark, SessionInfo, SessionSpec, TickStateStore};
+use crate::ports::{
+    Clock, DreamerMark, SessionInfo, SessionSpec, TaskBoardRepo, TaskDream, TaskDreamerStore,
+    TickStateStore,
+};
 use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
+use std::collections::HashSet;
 use std::sync::Arc;
-use uwuwu_domain::{Agent, AgentSlot, PeakWindow};
+use uwuwu_domain::{Agent, AgentSlot, PeakWindow, Slot, Status, Task};
 
 /// Страховка от вечного маркера `tool-calls` после оборванного хода:
 /// глубокий прогон может длиться часами, но маркер старше горизонта
 /// уже не удерживает пост-обработку (прецедент зомби-гарда session_busy).
 const TURN_STALE_MS: u64 = 6 * 60 * 60_000;
 
+/// Горизонт хранения метки задачного рана для строк, ушедших с досок:
+/// архивация холодного ящика строку не возвращает, окно страхует реопен.
+pub const TASK_DREAM_RETENTION_MS: u64 = 30 * 24 * 60 * 60_000;
+
 /// Агенты, чьи сессии не являются «рабочими» для дримера.
 const SKIP_AGENTS: [Agent; 3] = [Agent::Dreamer, Agent::Analyst, Agent::AnalystReviewer];
+
+/// Доска задачного рана: строки читаются с доски, носитель рана живёт в
+/// мастер-чекауте проекта, сессии строки опознаются по env-корню.
+/// Форма повторяет AnalystBoard, плюс env_root (#1956).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DreamerBoard {
+    pub project: String,
+    pub board: String,
+    pub checkout: String,
+    pub env_root: String,
+}
+
+/// Зависимости задачного рана (#1956): доски, носитель строк и метки
+/// Done-циклов. `None` в DreamerUseCase.tasks — юнит-тесты посессионного
+/// пути: задачный контур не сконфигурирован, сессии никому не принадлежат.
+pub struct TaskDreamerDeps {
+    pub board: Arc<dyn TaskBoardRepo>,
+    pub boards: Vec<DreamerBoard>,
+    pub state: Arc<dyn TaskDreamerStore>,
+}
 
 pub struct DreamerUseCase {
     /// Роутер «проект → executor» (#1203): скан сессий — strict union
@@ -33,14 +64,17 @@ pub struct DreamerUseCase {
     /// Пик-окно провайдера (policy.peak): дрим-действия не запускаются,
     /// пока окно держится для модели дримера (задача #2113).
     pub peak: PeakWindow,
+    /// Задачный ран (#1956): доски, носитель строк, метки Done-циклов.
+    pub tasks: Option<TaskDreamerDeps>,
 }
 
 impl DreamerUseCase {
     /// Один проход: до одного дрим-действия за тик (спавн нового носителя
-    /// или wakeup существующего — ADR-005 1:1). За один тик берётся одна
-    /// сессия с финалом И реальной работой (токены > 0, не пустышки);
-    /// агрегатный предел — общий CUP, пик-окно — единственный запрет на
-    /// запуск пост-обработки. Число живых дримеров не ограничено.
+    /// или wakeup существующего — ADR-005 1:1). Сначала задачный ран
+    /// (Done-строка — целевой триггер владельца), затем посессионный для
+    /// сессий вне задач. Агрегатный предел — общий CUP, пик-окно —
+    /// единственный запрет на запуск пост-обработки. Число живых дримеров
+    /// не ограничено.
     pub async fn tick(&self) -> UsecaseResult<usize> {
         let now = self.clock.now_ms();
         // Деградация по исполнителю (#1450): busy-учёт капа по живому union —
@@ -61,7 +95,7 @@ impl DreamerUseCase {
         // на офлайн-исполнителе; пауза на время деградации откладывает
         // гигиену и записей ЖИВОГО исполнителя — рост ограничен окном
         // отказа, догоняет при возврате полного зрения.
-        let live: std::collections::HashSet<String> = list.iter().map(|s| s.id.clone()).collect();
+        let live: HashSet<String> = list.iter().map(|s| s.id.clone()).collect();
         if failed.is_empty() {
             self.state.prune_dreamer(&live);
         }
@@ -95,6 +129,12 @@ impl DreamerUseCase {
                 "Дример-спавн отложен: CUP cap"
             );
             return Ok(0);
+        }
+        // Задачный ран первым (#1956): Done-строка владельца — главный
+        // триггер, посессионный путь ниже обслуживает только сессии вне
+        // задач (кроны) и ждёт своей очереди.
+        if self.task_pass(&list, &live, failed.is_empty()).await? {
+            return Ok(1);
         }
         // Последовательный обход вместо `find`: живой джоб и ход с тулой —
         // асинхронные пробы, поэтому «первый подходящий кандидат»
@@ -132,6 +172,244 @@ impl DreamerUseCase {
         Ok(1)
     }
 
+    // ===== Задачный ран (#1956): Done-строка → один ран по задаче =====
+
+    /// Проход задачного рана: до одного действия за тик.
+    /// `list_complete` — скан сессий полон (без отказавших исполнителей):
+    /// пакет сессий строки при деградации неполон, ран откладывается, иначе
+    /// недоступный исполнитель навсегда потерял бы свои сессии из пакета.
+    async fn task_pass(
+        &self,
+        list: &[SessionInfo],
+        live: &HashSet<String>,
+        list_complete: bool,
+    ) -> UsecaseResult<bool> {
+        let Some(deps) = &self.tasks else {
+            return Ok(false);
+        };
+        if deps.boards.is_empty() {
+            return Ok(false);
+        }
+        let now = self.clock.now_ms();
+        let (rows, boards_ok) = self.read_task_rows(deps).await;
+        if boards_ok {
+            let live_rows: HashSet<String> = rows
+                .iter()
+                .map(|(bi, t)| row_key(&deps.boards[*bi], t.number()))
+                .collect();
+            deps.state.prune_task_dreams(&live_rows, now);
+        }
+        if !self.task_seed(deps, &rows, boards_ok, now) {
+            return Ok(false);
+        }
+        if !list_complete {
+            tracing::info!(
+                event = "dreamer.task_deferred_degraded",
+                "Дример: задачный ран отложен — неполный скан сессий"
+            );
+            return Ok(false);
+        }
+        for cand in self.task_candidates(deps, &rows, now) {
+            if self.try_task_run(deps, list, live, &cand, now).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Чтение досок задачного рана с изоляцией отказа (#1503, как у
+    /// аналитика): одна упавшая доска не роняет контур, её строки ждут.
+    /// Второй элемент — все доски прочитаны (условие prune и seed).
+    async fn read_task_rows(&self, deps: &TaskDreamerDeps) -> (Vec<(usize, Task)>, bool) {
+        let mut rows: Vec<(usize, Task)> = Vec::new();
+        let mut boards_ok = true;
+        for (bi, b) in deps.boards.iter().enumerate() {
+            match deps.board.read_board(&b.board).await {
+                Ok(tasks) => rows.extend(tasks.into_iter().map(|t| (bi, t))),
+                Err(e) => {
+                    boards_ok = false;
+                    tracing::warn!(
+                        event = "dreamer.board_failed",
+                        board = %b.board,
+                        error = %e,
+                        "Дример: доска не прочитана — строки пропущены до следующего тика"
+                    );
+                }
+            }
+        }
+        (rows, boards_ok)
+    }
+
+    /// Seed-миграция первого запуска: старые Done-строки помечаются
+    /// пройденными без спавна (иначе шторм ретро-ранов). Ставится только
+    /// при полном зрении: строка невидимой доски иначе станет штормом
+    /// позже. false — этим тиком задачных действий нет.
+    fn task_seed(
+        &self,
+        deps: &TaskDreamerDeps,
+        rows: &[(usize, Task)],
+        boards_ok: bool,
+        now: u64,
+    ) -> bool {
+        if deps.state.seeded() {
+            return true;
+        }
+        if !boards_ok {
+            tracing::info!(
+                event = "dreamer.seed_deferred",
+                "Дример: seed задачного рана отложен — не все доски прочитаны"
+            );
+            return false;
+        }
+        let mut seeded = 0usize;
+        for (bi, t) in rows {
+            if t.status() == Status::Done {
+                deps.state.mark_task_dream(
+                    &row_key(&deps.boards[*bi], t.number()),
+                    t.closed_at().unwrap_or(now),
+                );
+                seeded += 1;
+            }
+        }
+        deps.state.mark_seeded();
+        tracing::info!(
+            event = "dreamer.tasks_seeded",
+            rows = seeded,
+            "Дример: существующие Done-строки помечены без спавна"
+        );
+        false
+    }
+
+    /// Done-строки, которым пора ран, в порядке старейших закрытий:
+    /// очередь разгребается в порядке Done.
+    fn task_candidates<'a>(
+        &self,
+        deps: &TaskDreamerDeps,
+        rows: &'a [(usize, Task)],
+        now: u64,
+    ) -> Vec<TaskCandidate<'a>> {
+        let mut candidates: Vec<TaskCandidate> = rows
+            .iter()
+            .filter(|(_, t)| t.status() == Status::Done)
+            .filter_map(|(bi, t)| {
+                let key = row_key(&deps.boards[*bi], t.number());
+                task_due(deps.state.task_dream(&key), t.closed_at()).then(|| TaskCandidate {
+                    board_idx: *bi,
+                    task: t,
+                    pos: t.closed_at().unwrap_or(now),
+                })
+            })
+            .collect();
+        candidates.sort_by_key(|c| c.pos);
+        candidates
+    }
+
+    /// Одна попытка задачного рана по строке: пакет, удержания, носитель,
+    /// промпт, метка. false — строка отложена (удержана или пуста) и
+    /// проверяется следующая.
+    async fn try_task_run(
+        &self,
+        deps: &TaskDreamerDeps,
+        list: &[SessionInfo],
+        live: &HashSet<String>,
+        cand: &TaskCandidate<'_>,
+        now: u64,
+    ) -> UsecaseResult<bool> {
+        let b = &deps.boards[cand.board_idx];
+        let task = cand.task;
+        let key = row_key(b, task.number());
+        let package = task_package(list, &deps.boards, cand.board_idx, task);
+        if package.is_empty() {
+            deps.state.mark_task_dream(&key, cand.pos);
+            tracing::info!(
+                event = "dreamer.task_no_sessions",
+                row = %key,
+                "Дример: задачный ран пропущен — у строки нет живых сессий"
+            );
+            return Ok(false);
+        }
+        // Удержание: ход в полёте или живой фон любой сессии пакета.
+        // Метка не ставится — строка ждёт следующего тика.
+        if self.task_held(&package, now).await {
+            return Ok(false);
+        }
+        let carrier = self.task_carrier(deps, b, task, live).await?;
+        let prompt = carrier.prompt(b, task, &package);
+        self.sessions
+            .project(&b.project)
+            .prompt(carrier.session(), &prompt)
+            .await?;
+        deps.state.mark_task_dream(&key, cand.pos);
+        match &carrier {
+            TaskCarrier::Woke(session) => tracing::info!(
+                event = "dreamer.task_wakeup",
+                row = %key,
+                session = %session,
+                "Дример: повторный задачный ран — wakeup носителя"
+            ),
+            TaskCarrier::Spawned(session) => tracing::info!(
+                event = "dreamer.task_spawned",
+                row = %key,
+                session = %session,
+                sessions = package.len(),
+                "Дример: задачный ран запущен"
+            ),
+        }
+        Ok(true)
+    }
+
+    /// Сессия пакета не остановлена: ход в полёте или живой фон.
+    async fn task_held(&self, package: &[SessionInfo], now: u64) -> bool {
+        for s in package {
+            if s.busy
+                || self.held_by_live_job(s).await
+                || self.held_by_unfinished_turn(s, now).await
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Носитель задачного рана (ADR-005 1:1 по строке): живой линк —
+    /// wakeup той же дример-сессии; линк мёртв или отсутствует — спавн.
+    /// Линк пишется ДО промпта: окно «create ok / prompt упал» не плодит
+    /// сирот на следующем тике (осознанный предел, как у посессионного).
+    async fn task_carrier(
+        &self,
+        deps: &TaskDreamerDeps,
+        b: &DreamerBoard,
+        task: &Task,
+        live: &HashSet<String>,
+    ) -> UsecaseResult<TaskCarrier> {
+        let key = row_key(b, task.number());
+        if let Some(id) = deps
+            .state
+            .task_dream(&key)
+            .and_then(|d| d.dreamer)
+            .filter(|id| live.contains(id))
+        {
+            return Ok(TaskCarrier::Woke(id));
+        }
+        let sm = self.models.for_agent(Agent::Dreamer);
+        let spec = SessionSpec {
+            directory: b.checkout.clone(),
+            title: format!("{} дример #{}", Agent::Dreamer.emoji(), task.number()),
+            custom_agent: None,
+            agent: AgentSlot::Role(Agent::Dreamer),
+            model: sm.model,
+            variant: sm.variant,
+            bootstrap: false,
+        };
+        let session = self
+            .sessions
+            .project(&b.project)
+            .create_session(&spec)
+            .await?;
+        deps.state.link_task_dreamer(&key, &session);
+        Ok(TaskCarrier::Spawned(session))
+    }
+
     /// Кандидат пост-обработки: финал + реальная работа (токены > 0,
     /// не пустышки) + idle ≥ crate::runtime_values::dreamer_idle_ms() + не сайдкар-агент + свежесть против
     /// watermark (#1306): UpTo-позиция ниже активности — сессия снова
@@ -157,11 +435,28 @@ impl DreamerUseCase {
         {
             return false;
         }
+        // Сессия задачи дримится только задачным раном по Done (#1956,
+        // заказ владельца 10.12.2026): посессионно остаются сессии вне
+        // задач (кроны, чат владельца).
+        if self.task_of_session(s).is_some() {
+            return false;
+        }
         match self.state.dreamer_mark(&s.id) {
             None => true,
             Some(DreamerMark::Forever) => false,
             Some(DreamerMark::UpTo(pos)) => s.updated_ms > pos,
         }
+    }
+
+    /// Номер задачи, которой принадлежит сессия (для сужения посессионного
+    /// пути), либо None для сессии вне задач. Директория env решает первой,
+    /// тайтл `#N …` — когда локация не сообщена.
+    fn task_of_session(&self, s: &SessionInfo) -> Option<u64> {
+        let deps = self.tasks.as_ref()?;
+        if let Some((_, n)) = env_task(&s.directory, &deps.boards) {
+            return Some(n);
+        }
+        title_task(&s.title)
     }
 
     /// Живой фоновый джоб (#2150, прецедент #1823): джоб моложе горизонта
@@ -237,13 +532,13 @@ impl DreamerUseCase {
         }
     }
 
-    /// Носитель прогона (ADR-005 1:1): живой линк — wakeup существующей
-    /// дример-сессии; линк мёртв или отсутствует — спавн нового носителя
-    /// и связка в state (#1306).
+    /// Носитель посессионного прогона (ADR-005 1:1): живой линк — wakeup
+    /// существующей дример-сессии; линк мёртв или отсутствует — спавн нового
+    /// носителя и связка в state (#1306).
     async fn dreamer_carrier(
         &self,
         target: &SessionInfo,
-        live: &std::collections::HashSet<String>,
+        live: &HashSet<String>,
     ) -> UsecaseResult<DreamerCarrier> {
         if let Some(id) = self
             .state
@@ -272,6 +567,112 @@ impl DreamerUseCase {
     }
 }
 
+/// Кандидат задачного рана: строка доски и позиция её Done-цикла.
+struct TaskCandidate<'a> {
+    board_idx: usize,
+    task: &'a Task,
+    pos: u64,
+}
+
+/// Ключ метки задачного рана: доска + номер строки (номер уникален только
+/// в пределах issue-пространства доски — #1812).
+fn row_key(b: &DreamerBoard, number: u64) -> String {
+    format!("{}#{}", b.board, number)
+}
+
+/// Пора ли строке задачный ран: метки нет — да; метка есть — только новое
+/// закрытие (closed_at больше позиции прошлого рана). Строка Done без даты
+/// закрытия после рана не переигрывается: дата не появится задним числом,
+/// кроме как от реопена, а реопен принесёт closed_at больше метки.
+fn task_due(mark: Option<TaskDream>, closed_at: Option<u64>) -> bool {
+    match mark {
+        None => true,
+        Some(d) => closed_at.is_some_and(|c| c > d.pos),
+    }
+}
+
+/// Сессии задачи: живые сессии её env/тайтла + ячейки строки (сессия могла
+/// быть снята переходом с доски, но остаться в env). Пустышки (0 токенов,
+/// без финала) в пакет не идут. Сайдкар-агенты (дример, аналитик) не
+/// источники опыта.
+fn task_package(
+    list: &[SessionInfo],
+    boards: &[DreamerBoard],
+    bi: usize,
+    task: &Task,
+) -> Vec<SessionInfo> {
+    let b = &boards[bi];
+    let mut out: Vec<SessionInfo> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let usable = |s: &SessionInfo| {
+        s.total_tokens > 0
+            && !s.outcome.is_empty()
+            && !naming::parse_agent(&s.agent)
+                .map(|a| SKIP_AGENTS.contains(&a))
+                .unwrap_or(false)
+    };
+    for s in list {
+        if !usable(s) || !belongs(s, boards, b, task.number()) {
+            continue;
+        }
+        if seen.insert(s.id.clone()) {
+            out.push(s.clone());
+        }
+    }
+    for slot in Slot::ALL {
+        let Some(id) = task.session_of(slot) else {
+            continue;
+        };
+        let Some(s) = list.iter().find(|s| s.id == id) else {
+            continue;
+        };
+        if usable(s) && seen.insert(s.id.clone()) {
+            out.push(s.clone());
+        }
+    }
+    out
+}
+
+/// Сессия принадлежит строке `number` доски `b`: директория под env строки
+/// (первой матчится доска владельца env-корня), иначе тайтл `#N …`.
+fn belongs(s: &SessionInfo, boards: &[DreamerBoard], b: &DreamerBoard, number: u64) -> bool {
+    if let Some((bi, n)) = env_task(&s.directory, boards) {
+        return n == number && boards[bi].board == b.board;
+    }
+    title_task(&s.title) == Some(number)
+}
+
+/// Номер строки из директории сессии: `{env_root}/{N}[/…]` (env_root из
+/// [[project]], разделители / и \\). None — директория вне раскладки env.
+fn env_task(dir: &str, boards: &[DreamerBoard]) -> Option<(usize, u64)> {
+    for (i, b) in boards.iter().enumerate() {
+        let root = b.env_root.trim_end_matches(['/', '\\']);
+        if root.is_empty() {
+            continue;
+        }
+        let Some(rest) = dir.strip_prefix(root) else {
+            continue;
+        };
+        let Some(rest) = rest.strip_prefix('/').or_else(|| rest.strip_prefix('\\')) else {
+            continue;
+        };
+        let seg = rest.split(['/', '\\']).next().unwrap_or("");
+        if let Ok(n) = seg.parse::<u64>() {
+            return Some((i, n));
+        }
+    }
+    None
+}
+
+/// Номер строки из тайтла конвейерной сессии: `#N <эмодзи> <тайтл>`
+/// (session_title, actions.rs) или `bootstrap #N …`.
+fn title_task(title: &str) -> Option<u64> {
+    let t = title.strip_prefix("bootstrap ").unwrap_or(title);
+    let rest = t.strip_prefix('#')?;
+    let (num, _) = rest.split_once(' ')?;
+    num.parse().ok()
+}
+
 /// Носитель дрим-прогона: существующая дример-сессия или новая.
 ///
 /// Линк нового носителя пишется **до** доставки промпта: в окне
@@ -287,6 +688,29 @@ enum DreamerCarrier {
     Woke(String),
     /// Первый прогон или прежний носитель умер — новый спавн.
     Spawned(String),
+}
+
+/// Носитель задачного рана: та же 1:1-модель по строке доски.
+enum TaskCarrier {
+    Woke(String),
+    Spawned(String),
+}
+
+impl TaskCarrier {
+    fn session(&self) -> &str {
+        match self {
+            TaskCarrier::Woke(id) | TaskCarrier::Spawned(id) => id,
+        }
+    }
+
+    /// Промпт рана: новый носитель получает полный пакет, повторный —
+    /// дельту по строке (методичка и контекст дедупа уже в сессии).
+    fn prompt(&self, b: &DreamerBoard, task: &Task, package: &[SessionInfo]) -> String {
+        match self {
+            TaskCarrier::Woke(_) => task_repeat_prompt(b, task, package),
+            TaskCarrier::Spawned(_) => task_run_prompt(b, task, package),
+        }
+    }
 }
 
 impl DreamerCarrier {
@@ -334,5 +758,47 @@ fn repeat_prompt(target: &str) -> String {
         "Repeat run: session {target} gained new messages after the previous dream.\n\
          Re-read the export (uwuwu_session_export {{session: \"{target}\"}}) and process only the delta.\n\
          Methodology: agents/dreamer.md. Outcome — one brief line.",
+    )
+}
+
+/// Дампы пакета: по одной команде экспорта на сессию (форма MCP-вызова
+/// методички; dreamer читает их в Code Mode).
+fn dump_lines(package: &[SessionInfo]) -> String {
+    package
+        .iter()
+        .map(|s| format!("- uwuwu_session_export {{session: \"{}\"}}\n", s.id))
+        .collect()
+}
+
+/// Промпт задачного рана (#1956): пакет сессий + тело задачи как рамка.
+fn task_run_prompt(b: &DreamerBoard, task: &Task, package: &[SessionInfo]) -> String {
+    format!(
+        "Task run: task #{number} «{title}» (board «{board}», project {project}) is Done.\n\
+         Read the task card: uwuwu_task_get {{number: {number}, project: \"{project}\"}} (the body is the chronology frame; the PR cell is in the row).\n\
+         Read every session of the task (one export per session):\n{dumps}\
+         Methodology: agents/dreamer.md (loaded by opencode as your agent definition) — task run: steps 1-3 and 5-8; step 4 transfers the body's requirement records only after the AS-IS fact.\n\
+         cwd: the project master checkout (the task env is demolished).\n\
+         Outcome: one brief line.",
+        number = task.number(),
+        title = task.title(),
+        board = b.board,
+        project = b.project,
+        dumps = dump_lines(package),
+    )
+}
+
+/// Повторный задачный ран (ADR-005): строка закрыта снова после прошлого
+/// дрима — носитель уже несёт методичку, промпт называет дельту.
+fn task_repeat_prompt(b: &DreamerBoard, task: &Task, package: &[SessionInfo]) -> String {
+    format!(
+        "Repeat task run: task #{number} «{title}» was closed again at a newer position (board «{board}», project {project}).\n\
+         Re-read the card and the sessions, process only the delta:\n\
+         - uwuwu_task_get {{number: {number}, project: \"{project}\"}}\n{dumps}\
+         Methodology: agents/dreamer.md. Outcome — one brief line.",
+        number = task.number(),
+        title = task.title(),
+        board = b.board,
+        project = b.project,
+        dumps = dump_lines(package),
     )
 }

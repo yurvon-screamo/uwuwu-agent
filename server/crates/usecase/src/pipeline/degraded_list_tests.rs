@@ -74,6 +74,7 @@ fn dreamer(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>) -> Drea
         checkout: "/tmp/checkout".into(),
         cup: 7,
         peak: PeakWindow::default(),
+        tasks: None,
     }
 }
 

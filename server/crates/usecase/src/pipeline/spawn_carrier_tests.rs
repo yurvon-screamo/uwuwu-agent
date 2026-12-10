@@ -206,6 +206,7 @@ fn dreamer_usecase(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>)
         checkout: "/tmp/checkout".into(),
         cup: 7,
         peak: PeakWindow::default(),
+        tasks: None,
     }
 }
 
