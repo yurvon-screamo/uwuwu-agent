@@ -89,12 +89,12 @@ const BOARD_ITEMS_QUERY: &str = r#"
 /// лимиту шлюза на случай замедления бэкенда GitHub (замер 23.11:
 /// 100 строк — 2–3 с, шлюз обрывал документ на 10 с).
 fn page_size() -> usize {
-    uwuwu_usecase::runtime_cfg::github::page_size()
+    uwuwu_usecase::runtime_values::page_size()
 }
 /// Потолок страниц на снимок — гард бесконечной пагинации. Вместе с
 /// page_size держит прежний потолок строк доски.
 fn max_pages() -> usize {
-    uwuwu_usecase::runtime_cfg::github::max_pages()
+    uwuwu_usecase::runtime_values::max_pages()
 }
 
 /// TTL-кеш значений по ключу (#1243): цена обращения к GitHub GraphQL
@@ -159,13 +159,9 @@ enum VerifyOutcome {
     Mismatch,
 }
 
-/// Бюджет verify статусной записи (#1437): попыток и пауз между ними.
-/// Точечный GraphQL-рид (issue → projectItems → fieldValues) сходится
-/// ~2с (проба S1: 1.96–2.33с) — 5×1с покрывает измеренный разброс с
-/// запасом; цена квоты — один точечный рид на попытку (квотная
-/// дисциплина ADR-113 держится: полные снапшоты досок verify не тянет).
-const VERIFY_GQL_ATTEMPTS: usize = 5;
-const VERIFY_GQL_PAUSE_MS: u64 = 1000;
+// Verify статусной записи (#1437): попытки и паузы из [github]
+// verify_gql_attempts / verify_gql_pause_ms (uwuwu#1798); квотная
+// дисциплина ADR-113 прежняя — один точечный рид на попытку.
 
 /// Единый тег классификации в тексте отказа gql-транспорта: kind —
 /// «RATE_LIMITED» (Core/Secondary и GraphQL-лимит) или «PERMISSION»
@@ -204,18 +200,19 @@ fn is_transport_flap(e: &UsecaseError) -> bool {
         .contains("gh graphql [transport]")
 }
 
-/// Политика короткого ретрая чтения (#1330): разовый транспортный флап —
-/// одна повторная попытка после паузы; rate limit/permission (ADR-110),
-/// graphql errors и исчерпание попыток — Err наверх как есть. Константы
-/// кода сознательно (прецедент #1281): всего 2 попытки, пауза 3 сек.
-const TRANSPORT_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(3);
-const TRANSPORT_RETRY_ATTEMPTS: u32 = 2;
+// Политика короткого ретрая чтения (#1330): разовый транспортный флап —
+// одна повторная попытка после паузы; rate limit/permission (ADR-110),
+// graphql errors и исчерпание попыток — Err наверх как есть. Число попыток
+// и пауза — [github] загруженного конфига (uwuwu#1798).
 
 fn retry_after_flap(e: &UsecaseError, attempt: u32) -> Option<std::time::Duration> {
-    if attempt >= TRANSPORT_RETRY_ATTEMPTS || !is_transport_flap(e) {
+    if attempt >= uwuwu_usecase::runtime_values::transport_retry_attempts() || !is_transport_flap(e)
+    {
         return None;
     }
-    Some(TRANSPORT_RETRY_PAUSE)
+    Some(std::time::Duration::from_millis(
+        uwuwu_usecase::runtime_values::transport_retry_pause_ms(),
+    ))
 }
 
 #[derive(Default, Clone)]
@@ -249,8 +246,12 @@ impl GitHubHub {
             // рефреш раз в два тика (−50% GraphQL-трафика; доска 746 строк
             // выжигала часовой бюджет, инцидент 18.11), мутации шарят
             // снимок. Свежесть статусов для decide — ≤ двух тиков.
-            snap_cache: TtlCache::new(std::time::Duration::from_secs(240)),
-            status_cache: TtlCache::new(std::time::Duration::from_secs(60)),
+            snap_cache: TtlCache::new(std::time::Duration::from_secs(
+                uwuwu_usecase::runtime_values::snap_cache_ttl_secs(),
+            )),
+            status_cache: TtlCache::new(std::time::Duration::from_secs(
+                uwuwu_usecase::runtime_values::status_cache_ttl_secs(),
+            )),
             gql_block: std::sync::RwLock::new(None),
             last_rate_limit: std::sync::RwLock::new(None),
         }
@@ -312,15 +313,17 @@ impl GitHubHub {
         if let Some(errors) = body.get("errors") {
             // rate limit: детект — одна точка gherr (оба формата GitHub:
             // легаси RATE_LIMITED и новый RATE_LIMIT — #1243/#1156).
-            // Классифицированный отказ громкий; бэкофф-блок 5 мин поверх —
-            // окно rolling, лобовые ретраи каждые poll_sec только шумят
+            // Классифицированный отказ громкий; окно rolling, лобовые
+            // ретраи каждые poll_sec только шумят.
             if let Some(fail) = crate::gherr::classify_gql_errors(&body) {
-                let until = now + std::time::Duration::from_secs(5 * 60);
+                let backoff = uwuwu_usecase::runtime_values::gql_backoff_secs();
+                let until = now + std::time::Duration::from_secs(backoff);
                 self.block_gql_until(until);
                 tracing::warn!(
                     event = "gql.rate_limited",
                     until = ?until,
-                    "GraphQL rate limit: бэкофф 5 мин (снапшоты без кеша выжигали бюджет — #1243)"
+                    "GraphQL rate limit: бэкофф {} мин (снапшоты без кеша выжигали бюджет — #1243)",
+                    backoff / 60
                 );
                 return Err(gh_tagged(&fail));
             }
@@ -414,7 +417,7 @@ impl GitHubHub {
         // бюджетная наблюдаемость: remaining несёт каждая страница строк
         if let Some(rl) = self.last_rate_limit.read().expect("rl lock").as_ref() {
             let remaining = rl.0;
-            if remaining < uwuwu_usecase::runtime_cfg::github::gql_budget_low() {
+            if remaining < uwuwu_usecase::runtime_values::gql_budget_low() {
                 tracing::warn!(
                     event = "gql.budget_low",
                     remaining,
@@ -700,9 +703,12 @@ impl GitHubHub {
     /// опции при английском каноне — raw в Confirmed может быть
     /// легаси-русским, семантика равна.
     async fn verify_status(&self, board: &str, number: u64, expected: Status) -> VerifyOutcome {
-        for attempt in 0..VERIFY_GQL_ATTEMPTS {
+        for attempt in 0..uwuwu_usecase::runtime_values::verify_gql_attempts() {
             if attempt > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(VERIFY_GQL_PAUSE_MS)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    uwuwu_usecase::runtime_values::verify_gql_pause_ms(),
+                ))
+                .await;
             }
             match self.gql_issue_status(board, number).await {
                 Ok(Some((raw, _))) if uwuwu_usecase::parse_status(&raw) == expected => {
@@ -781,8 +787,9 @@ impl GitHubHub {
             .rest(
                 reqwest::Method::GET,
                 &format!(
-                    "/repos/{}/issues/{number}/comments?per_page=100&direction=desc",
-                    self.repo
+                    "/repos/{}/issues/{number}/comments?per_page={}&direction=desc",
+                    self.repo,
+                    uwuwu_usecase::runtime_values::rest_per_page()
                 ),
                 None,
             )
@@ -1572,8 +1579,9 @@ impl TaskBoardRepo for GitHubHub {
             .rest(
                 reqwest::Method::GET,
                 &format!(
-                    "/search/issues?q={}&per_page=100",
-                    crate::wiki::encode_path(&query)
+                    "/search/issues?q={}&per_page={}",
+                    crate::wiki::encode_path(&query),
+                    uwuwu_usecase::runtime_values::rest_per_page()
                 ),
                 None,
             )
@@ -1702,8 +1710,9 @@ impl GoalsRepo for GitHubHub {
             .rest(
                 reqwest::Method::GET,
                 &format!(
-                    "/repos/{}/milestones?state=open&per_page=100",
-                    crate::wiki::encode_path(&self.repo)
+                    "/repos/{}/milestones?state=open&per_page={}",
+                    crate::wiki::encode_path(&self.repo),
+                    uwuwu_usecase::runtime_values::rest_per_page()
                 ),
                 None,
             )
@@ -1797,7 +1806,7 @@ mod http_timeout_tests {
         let d = http_timeout();
         assert!(
             d > std::time::Duration::ZERO
-                && d < std::time::Duration::from_secs(uwuwu_usecase::runtime_cfg::poll_sec()),
+                && d < std::time::Duration::from_secs(uwuwu_usecase::runtime_values::poll_sec()),
             "github http_timeout = {d:?} вне коридора секунд 1..poll_sec (#1831)"
         );
     }
@@ -2131,8 +2140,9 @@ impl uwuwu_usecase::IssueIndexSource for GitHubHub {
                 .rest(
                     reqwest::Method::GET,
                     &format!(
-                        "/repos/{}/issues?state=all&per_page=100&page={page}",
-                        self.repo
+                        "/repos/{}/issues?state=all&per_page={}&page={page}",
+                        self.repo,
+                        uwuwu_usecase::runtime_values::rest_per_page()
                     ),
                     None,
                 )
@@ -2997,7 +3007,7 @@ mod tests {
     ///
     /// Граница гарантии (Low дельта-раунда #1615): стейл-ветка гарда
     /// срабатывает только если лаг REST-листа длиннее паузы
-    /// (STATUS_TTL + запас) — принудить лаг пин не может; при
+    /// ([github] status_ttl_secs + запас) — принудить лаг пин не может; при
     /// сошедшемся кеш-виде гард идёт fast path и пин зелёный так же
     /// без фикса. Детерминированный регресс класса несёт юнит
     /// (edit_guard_tests на расщеплённой правде); этот пин — смоук
@@ -3100,13 +3110,13 @@ mod tests {
                     uwuwu_domain::Status::ReviewAnalys,
                     "#{n}: носитель несёт Review Analys после ребра 1"
                 );
-                // Пауза переживает wt-окно щита #1346: STATUS_TTL + запас —
+                // Пауза переживает wt-окно щита #1346: [github] status_ttl_secs + запас —
                 // у следующего гарда запись давняя, тот самый режим
                 // инстанса #1612. Привязка к константе (Low дельта-раунда
                 // #1615): рост TTL сам сдвигает пин за окно, молчаливой
                 // деградации в зелёный нет
                 std::thread::sleep(
-                    crate::github::pv2::STATUS_TTL + std::time::Duration::from_secs(5),
+                    crate::github::pv2::status_ttl() + std::time::Duration::from_secs(5),
                 );
                 // Ребро 2 (пин #1615): Review Analys → Todo — легальное
                 // ребро UC-01 проходит без ложного «вне канона» при любом
@@ -3263,7 +3273,9 @@ mod tests {
         let flap = gh_transport_tagged("не-JSON (HTTP 502): eof".into());
         assert_eq!(
             retry_after_flap(&flap, 1),
-            Some(std::time::Duration::from_secs(3)),
+            Some(std::time::Duration::from_millis(
+                uwuwu_usecase::runtime_values::transport_retry_pause_ms()
+            )),
             "флап на первой попытке → пауза перед повтором"
         );
         assert_eq!(

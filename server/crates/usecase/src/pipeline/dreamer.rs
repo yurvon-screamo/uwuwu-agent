@@ -4,17 +4,12 @@
 //! снова, #1306), вечный скип — только не-источники опыта (боты).
 use crate::error::UsecaseResult;
 use crate::naming;
-use crate::pipeline::stall_gates::STALL_JOB_HORIZON_MS;
 use crate::ports::{Clock, DreamerMark, SessionInfo, SessionSpec, TickStateStore};
 use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
 use std::sync::Arc;
 use uwuwu_domain::{Agent, AgentSlot, PeakWindow};
 
-/// Idle-порог: уснувшая = нет активности 30 минут и есть финал.
-const IDLE_MS: u64 = 30 * 60_000;
-/// Дневной кап дример-спавнов (канон: ~раз в час).
-const DAY_CAP: u32 = 24;
 /// Страховка от вечного маркера `tool-calls` после оборванного хода:
 /// глубокий прогон может длиться часами, но маркер старше горизонта
 /// уже не удерживает пост-обработку (прецедент зомби-гарда session_busy).
@@ -25,8 +20,8 @@ const SKIP_AGENTS: [Agent; 3] = [Agent::Dreamer, Agent::Analyst, Agent::AnalystR
 
 pub struct DreamerUseCase {
     /// Роутер «проект → executor» (#1203): скан сессий — strict union
-    /// (busy-учёт капа и alive-гвард — решения по агрегату, #1203/#1231),
-    /// собственный спавн — дефолтный исполнитель.
+    /// (busy-учёт капа — решение по агрегату, #1203/#1231), собственный
+    /// спавн — дефолтный исполнитель.
     pub sessions: Arc<SessionRouter>,
     pub state: Arc<dyn TickStateStore>,
     pub clock: Arc<dyn Clock>,
@@ -42,14 +37,15 @@ pub struct DreamerUseCase {
 
 impl DreamerUseCase {
     /// Один проход: до одного дрим-действия за тик (спавн нового носителя
-    /// или wakeup существующего — ADR-005 1:1). Капы (директива
-    /// владельца 15.11): ≤1 живого дримера, ≤24/день, цели — только
-    /// сессии с финалом И реальной работой (токены > 0, не пустышки).
+    /// или wakeup существующего — ADR-005 1:1). За один тик берётся одна
+    /// сессия с финалом И реальной работой (токены > 0, не пустышки);
+    /// агрегатный предел — общий CUP, пик-окно — единственный запрет на
+    /// запуск пост-обработки. Число живых дримеров не ограничено.
     pub async fn tick(&self) -> UsecaseResult<usize> {
         let now = self.clock.now_ms();
-        // Деградация по исполнителю (#1450): busy-учёт капа и alive-гвард
-        // по живому union — отказ одного исполнителя дримера не
-        // останавливает (пост-обработка догоняет на следующем тике).
+        // Деградация по исполнителю (#1450): busy-учёт капа по живому union —
+        // отказ одного исполнителя дримера не останавливает (пост-обработка
+        // догоняет на следующем тике).
         let (list, failed) = self.sessions.list_sessions_reachable().await;
         if !failed.is_empty() {
             tracing::warn!(
@@ -59,8 +55,8 @@ impl DreamerUseCase {
             );
         }
         // Гигиена state сразу после живого скана и ДО гвардов (#1306):
-        // день с исчерпанным капом гигиену не пропускает — записи
-        // умерших сессий не копятся. Полное зрение — условие prune
+        // записи умерших сессий не копятся, даже когда тик уходит
+        // через пик-окно или CUP-гвард. Полное зрение — условие prune
         // (#1450, ревью): частичный список снёс бы записи сессий, живых
         // на офлайн-исполнителе; пауза на время деградации откладывает
         // гигиену и записей ЖИВОГО исполнителя — рост ограничен окном
@@ -75,7 +71,7 @@ impl DreamerUseCase {
         // нет, кандидат остаётся и обрабатывается после конца окна. Гигиена
         // state выше уже сделана — пик не копит мёртвые записи.
         let dreamer_model = self.models.for_agent(Agent::Dreamer);
-        if crate::spawn_models::peak_applies(&dreamer_model)
+        if crate::spawn_models::peak_applies(&dreamer_model, self.models.peak_provider())
             && self.peak.holds(self.clock.utc_minute())
         {
             tracing::info!(
@@ -85,12 +81,10 @@ impl DreamerUseCase {
             );
             return Ok(0);
         }
-        // ≤1 живого дримера — busy-признак (ход в полёте, #1231): outcome
-        // при новом ходе не очищается, дубль-дример на 2+ ходе был незаметен
-        if crate::router::has_busy_agent(&list, Agent::Dreamer) {
-            tracing::debug!(event = "dreamer.alive_skip", "Живой дример — спавна нет");
-            return Ok(0);
-        }
+        // Живой дример (в том числе сессия крон-аудита) не занимает слот:
+        // пост-обработка не ограничена числом дримеров. Дубль-спавн той же
+        // сессии закрывает пер-сессионный гард `is_fresh_candidate` (s.busy)
+        // и реестр линков ADR-005 1:1 в `dreamer_carrier`.
         // CUP-гвард (#1231): дример-спавн откладывается при полном капе.
         let busy = crate::router::busy_count(&list);
         if busy >= self.cup {
@@ -99,18 +93,6 @@ impl DreamerUseCase {
                 active = busy,
                 cap = self.cup,
                 "Дример-спавн отложен: CUP cap"
-            );
-            return Ok(0);
-        }
-        // дневной кап (сутки JST — канон расписаний)
-        let day_key = jst_day_key(now);
-        let today = self.state.dreamer_day_spawns(&day_key);
-        if today >= DAY_CAP {
-            tracing::debug!(
-                event = "dreamer.day_cap",
-                today,
-                cap = DAY_CAP,
-                "Дневной кап"
             );
             return Ok(0);
         }
@@ -139,7 +121,6 @@ impl DreamerUseCase {
             .await?;
         self.state
             .mark_dreamer(&target.id, DreamerMark::UpTo(target.updated_ms));
-        self.state.mark_dreamer_spawn(&day_key);
         match &carrier {
             DreamerCarrier::Woke(session) => {
                 tracing::info!(event = "dreamer.wakeup", target = %target.id, session = %session, "Повторный прогон — wakeup дример-сессии");
@@ -152,7 +133,7 @@ impl DreamerUseCase {
     }
 
     /// Кандидат пост-обработки: финал + реальная работа (токены > 0,
-    /// не пустышки) + idle ≥ IDLE_MS + не сайдкар-агент + свежесть против
+    /// не пустышки) + idle ≥ crate::runtime_values::dreamer_idle_ms() + не сайдкар-агент + свежесть против
     /// watermark (#1306): UpTo-позиция ниже активности — сессия снова
     /// кандидат (revival); Forever — вечный скип (боты).
     fn is_fresh_candidate(&self, s: &SessionInfo, now: u64) -> bool {
@@ -166,7 +147,8 @@ impl DreamerUseCase {
         if s.outcome.is_empty() || s.total_tokens == 0 {
             return false;
         }
-        if now.saturating_sub(s.updated_ms) <= IDLE_MS {
+        // Idle-порог — [pipeline] dreamer_idle_ms (uwuwu#1798).
+        if now.saturating_sub(s.updated_ms) <= crate::runtime_values::dreamer_idle_ms() {
             return false;
         }
         if naming::parse_agent(&s.agent)
@@ -189,7 +171,7 @@ impl DreamerUseCase {
     /// отказ не маскируется под тихий «джобов нет».
     async fn held_by_live_job(&self, s: &SessionInfo) -> bool {
         match self.sessions.background_busy_any(&s.id).await {
-            Ok(Some(age)) if age < STALL_JOB_HORIZON_MS => {
+            Ok(Some(age)) if age < crate::runtime_values::stall_job_horizon_ms() => {
                 tracing::info!(
                     event = "dreamer.live_job_skip",
                     target = %s.id,
@@ -325,7 +307,10 @@ impl DreamerCarrier {
     }
 }
 
-/// Ключ суток JST (YYYY-MM-DD) для дневного капа (pub(crate) — тесты капа).
+/// Ключ суток JST (YYYY-MM-DD): после снятия дневного капа нужен только
+/// тестам, которые наполняют legacy-счётчик в state и проверяют, что он
+/// больше не блокирует пост-обработку.
+#[cfg(test)]
 pub(crate) fn jst_day_key(ms: u64) -> String {
     let secs = ms / 1000 + 9 * 3600;
     let (y, mo, da) = uwuwu_domain::civil_from_days((secs / 86400) as i64);

@@ -5,7 +5,6 @@ use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
 use crate::pipeline::tick::{
     BoardPlan, CupGate, RowContext, SpawnHold, TickOutcome, TickPlan, TickUseCase,
-    SESSION_LOST_ESCALATE_AFTER,
 };
 use crate::ports::{CommentRef, Liveness, SessionSpec};
 use crate::router::Gateway;
@@ -96,7 +95,7 @@ impl TickUseCase {
                 bootstrap,
                 "task-env",
                 &task.number().to_string(),
-                TASK_ENV_COMMAND_BUDGET_MS,
+                crate::runtime_values::task_env_command_budget_ms(),
             )
             .await?;
         // Фабрика пишет Branch-ячейку: env готов, ветка work/task-N
@@ -300,6 +299,7 @@ impl TickUseCase {
         task: &Task,
         global_active: usize,
         ctx: &RowContext<'_>,
+        out: &mut TickOutcome,
     ) -> UsecaseResult<WakeAct> {
         let now = self.clock.utc_minute();
         let Some(slot) = task.stage_slot() else {
@@ -324,7 +324,11 @@ impl TickUseCase {
                 // (#1680); живой агент другого провайдера будится в окне.
                 let complexity = task.complexity();
                 let slot_model = self.models.for_stage(slot, complexity);
-                let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model);
+                let slot_policy = crate::spawn_models::peak_policy_for_model(
+                    policy,
+                    &slot_model,
+                    self.models.peak_provider(),
+                );
                 if slot_policy.peak.holds(now)
                     && (task.priority() != Priority::High
                         || !crate::spawn_models::peak_high_bypass(slot))
@@ -449,7 +453,11 @@ impl TickUseCase {
                 let spawn = Action::Spawn { slot };
                 let complexity = task.complexity();
                 let slot_model = self.models.for_stage(slot, complexity);
-                let slot_policy = crate::spawn_models::peak_policy_for_model(policy, &slot_model);
+                let slot_policy = crate::spawn_models::peak_policy_for_model(
+                    policy,
+                    &slot_model,
+                    self.models.peak_provider(),
+                );
                 if gate_with_high_bypass(
                     task,
                     &spawn,
@@ -480,7 +488,7 @@ impl TickUseCase {
                     // сессии) — не возвращается в маршрутизацию потери;
                     // лог и ретрай следующим тиком
                     Err(e) => {
-                        self.log_action_failed(task, e);
+                        self.log_action_failed(out, task, e);
                         return Ok(WakeAct::None);
                     }
                 }
@@ -842,6 +850,7 @@ impl TickUseCase {
         task: &Task,
         global_active: usize,
         ctx: &RowContext<'_>,
+        out: &mut TickOutcome,
     ) -> UsecaseResult<LostAct> {
         // обе Err-ветки — stage-пути со слотом и сессией в ячейке;
         // раскладка вне контракта — no-op исход (исход учтён логом Err)
@@ -892,7 +901,11 @@ impl TickUseCase {
         let spawn = Action::Spawn { slot };
         let complexity = task.complexity();
         let slot_model = self.models.for_stage(slot, complexity);
-        let slot_policy = crate::spawn_models::peak_policy_for_model(plan.policy, &slot_model);
+        let slot_policy = crate::spawn_models::peak_policy_for_model(
+            plan.policy,
+            &slot_model,
+            self.models.peak_provider(),
+        );
         if gate_with_high_bypass(
             task,
             &spawn,
@@ -923,7 +936,7 @@ impl TickUseCase {
             Ok(false) => Ok(LostAct::Counted),
             // анти-ре-энтри: отказ респавна не возвращается в маршрутизацию
             Err(e) => {
-                self.log_action_failed(task, e);
+                self.log_action_failed(out, task, e);
                 Ok(LostAct::Counted)
             }
         }
@@ -952,7 +965,7 @@ impl TickUseCase {
         let next = count + 1;
         self.state
             .mark_lost_session(&board.board, task.number(), task.status());
-        if next < SESSION_LOST_ESCALATE_AFTER {
+        if next < crate::runtime_values::session_lost_escalate_after() {
             tracing::warn!(
                 event = "lost.desync_counted",
                 number = task.number(),
@@ -977,9 +990,10 @@ impl TickUseCase {
                 &format!(
                     "⚠︎ Session lost: delivery to the `{}` stage session is rejected \
                      by the executor (404) while the session list is alive — the \
-                     {SESSION_LOST_ESCALATE_AFTER} failure threshold is hit. The row is in \
+                     {} failure threshold is hit. The row is in \
                      Needs attention, owner's triage.",
-                    naming::slot_key(slot)
+                    naming::slot_key(slot),
+                    crate::runtime_values::session_lost_escalate_after()
                 ),
             )
             .await?;
@@ -1080,6 +1094,31 @@ impl TickUseCase {
             PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                base_fresh: false,
+            } => {
+                // #2189: зелёный чек — снимок merge-рефа на момент рана.
+                // Базовая ветка ушла после него (имя — из base.ref адаптера,
+                // ADR-077: не везде master): текстового конфликта может не
+                // быть, но проверенного сочетания «голова + текущая база»
+                // нет — мерж не выполняется, строка уходит обновлять ветку
+                tracing::info!(
+                    event = "automerge.stale_base",
+                    number = task.number(),
+                    "Automerge: базовая ветка ушла после рана — свежесть не доказана, мерж пропущен"
+                );
+                self.bounce(
+                    board,
+                    task,
+                    "базовая ветка ушла после рана — обнови ветку, верни в Review",
+                    out,
+                )
+                .await?;
+                Ok(false)
+            }
+            PrState::Open {
+                mergeable: true,
+                ci_green: true,
+                base_fresh: true,
             } => {
                 // Дозаполнение canonical PR-ячейки (#1519): вердикт о
                 // конкретном PR есть, ячейка пуста или несёт протухший URL —
@@ -1322,7 +1361,5 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
     )
 }
 
-/// Бюджет команды task-env (мс): подготовка env одного спавна укладывается —
-/// носитель числа, бывший общий таймаут клиента адаптера (opencode.rs);
-/// батч env-gc носит свой бюджет прохода (env_gc.rs). #1526.
-pub const TASK_ENV_COMMAND_BUDGET_MS: u64 = 20_000;
+// Бюджет команды task-env — [pipeline] task_env_command_budget_ms (uwuwu#1798);
+// батч env-gc носит свой бюджет прохода (env_gc.rs). #1526.

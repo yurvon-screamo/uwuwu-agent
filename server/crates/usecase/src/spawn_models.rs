@@ -2,36 +2,33 @@
 //! flash/common/smart, агенты и `default` ссылаются на алиас. Сервер кладёт
 //! модель в тело спавна (`SessionSpec.model`), деф-файлы агентов моделей
 //! не несут. Уровень алиаса доступен в рантайме для сдвига из #1689.
-//! Значения карты — только в `[executor]` config.toml (uwuwu#1726):
-//! `canonical()` читает загруженный конфиг, код-канон удалён.
+//! Единственный носитель значений — загруженный и проверенный `Config`
+//! (uwuwu#1798): канон-фолбэков и второго raw-слоя нет.
 
 use crate::model_aliases::{ModelAlias, ModelAliases};
 use crate::naming;
 use std::collections::HashMap;
 use uwuwu_domain::{Agent, Complexity, Slot, SpawnModel, SpawnPolicy};
 
-/// Провайдер peak-окна живёт в `[pipeline] peak_provider` config.toml (uwuwu#1726).
-pub fn peak_provider() -> String {
-    crate::runtime_cfg::pipeline::peak_provider()
-}
-
 /// Peak-гейт применяется только к этапам целевого провайдера.
-pub fn peak_applies(model: &SpawnModel) -> bool {
-    model.model.provider() == peak_provider()
+pub fn peak_applies(model: &SpawnModel, provider: &str) -> bool {
+    model.model.provider() == provider
 }
 
 /// Право high-приоритета обходить пик (#2206, слово владельца 09.12):
-/// ревьюер-стадии его не имеют — даже high ждёт конца окна, если модель
-/// этапа на целевом провайдере. Остальные этапы обход сохраняют.
+/// ревьюер-стадии его не имеют — даже high ждёт конца окна.
 pub fn peak_high_bypass(slot: Slot) -> bool {
     !slot.is_review()
 }
 
-/// Один механизм фильтра пика для всех четырёх точек гейта (#1680/#1689):
-/// нецелевой провайдер работает в окне. Решение — через `peak_applies`,
-/// без собственного литерала провайдера; `SpawnPolicy` копируется.
-pub fn peak_policy_for_model(policy: SpawnPolicy, model: &SpawnModel) -> SpawnPolicy {
-    if peak_applies(model) {
+/// Один механизм фильтра пика для всех точек гейта (#1680/#1689):
+/// нецелевой провайдер работает в окне, `SpawnPolicy` копируется.
+pub fn peak_policy_for_model(
+    policy: SpawnPolicy,
+    model: &SpawnModel,
+    provider: &str,
+) -> SpawnPolicy {
+    if peak_applies(model, provider) {
         policy
     } else {
         let mut filtered = policy;
@@ -40,64 +37,69 @@ pub fn peak_policy_for_model(policy: SpawnPolicy, model: &SpawnModel) -> SpawnPo
     }
 }
 
-/// Раскладка владельца: 26.11 (#1684) flash — default/developer/analyst,
-/// common — tester/dreamer, smart — ревьюверы; 27.11 (#1693) tester → flash;
-/// 01.12 (#1830) analyst/analyst-reviewer → common;
-/// 04.12 (#1919) dreamer → smart, flash → hy4-flash, common → deepseek-v4.1-flash;
-/// живой конфиг не менялся, канон и `config.example.toml` следуют за ним.
-pub fn canonical_assignments() -> HashMap<String, ModelAlias> {
-    crate::runtime_cfg::executor::models()
-        .into_iter()
-        .map(|(key, value)| {
-            (
-                key.clone(),
-                ModelAlias::parse(&value)
-                    .unwrap_or_else(|error| panic!("config.toml [executor.models].{key}: {error}")),
-            )
-        })
-        .collect()
-}
-
 #[derive(Debug, Clone)]
 pub struct SpawnModels {
     aliases: ModelAliases,
     assignments: HashMap<String, ModelAlias>,
+    /// Провайдер peak-окна из `[pipeline] peak_provider` — часть того же
+    /// загруженного конфига, что и карты (uwuwu#1798).
+    peak_provider: String,
 }
 
 impl SpawnModels {
-    pub fn new(aliases: ModelAliases, assignments: HashMap<String, ModelAlias>) -> Self {
+    pub fn new(
+        aliases: ModelAliases,
+        assignments: HashMap<String, ModelAlias>,
+        peak_provider: String,
+    ) -> Self {
         Self {
             aliases,
             assignments,
+            peak_provider,
         }
     }
 
-    /// Два необязательных раздела конфига. Каждый отсутствующий слой берётся
-    /// из канона; неизвестный алиас в назначении — громкий отказ старта.
+    /// Две карты из `[executor]` и провайдер пика из `[pipeline]`.
+    /// Неполная карта — отказ с именем ключа: неполное состояние невозможно
+    /// и здесь, и на старте сервера (uwuwu#1798, контракт 4).
     pub fn from_config(
-        alias_raw: Option<&HashMap<String, String>>,
-        assignment_raw: Option<&HashMap<String, String>>,
+        alias_raw: &HashMap<String, String>,
+        assignment_raw: &HashMap<String, String>,
+        peak_provider: &str,
     ) -> Result<Self, String> {
-        let aliases = match alias_raw {
-            Some(raw) => ModelAliases::from_map(raw)?,
-            None => ModelAliases::canonical(),
-        };
-        let assignments = match assignment_raw {
-            Some(raw) => raw
-                .iter()
-                .map(|(key, value)| {
-                    ModelAlias::parse(value)
-                        .map(|alias| (key.clone(), alias))
-                        .map_err(|error| format!("[executor.models].{key}: {error}"))
-                })
-                .collect::<Result<HashMap<String, ModelAlias>, String>>()?,
-            None => canonical_assignments(),
-        };
-        Ok(Self::new(aliases, assignments))
+        let aliases = ModelAliases::from_map(alias_raw)?;
+        let assignments = assignment_raw
+            .iter()
+            .map(|(key, value)| {
+                ModelAlias::parse(value)
+                    .map(|alias| (key.clone(), alias))
+                    .map_err(|error| format!("[executor.models].{key}: {error}"))
+            })
+            .collect::<Result<HashMap<String, ModelAlias>, String>>()?;
+        for agent in [
+            Agent::Developer,
+            Agent::PlanReviewer,
+            Agent::CodeQualityReviewer,
+            Agent::Tester,
+            Agent::TestReviewer,
+            Agent::Analyst,
+            Agent::AnalystReviewer,
+            Agent::Dreamer,
+        ] {
+            let key = naming::agent_name(agent);
+            if !assignments.contains_key(key) {
+                return Err(format!("[executor.models].{key}: нет назначения"));
+            }
+        }
+        if !assignments.contains_key("default") {
+            return Err("[executor.models].default: нет назначения".to_string());
+        }
+        Ok(Self::new(aliases, assignments, peak_provider.to_string()))
     }
 
-    pub fn canonical() -> Self {
-        Self::new(ModelAliases::canonical(), canonical_assignments())
+    /// Провайдер для пик-гейта — из загруженного конфига, без статики.
+    pub fn peak_provider(&self) -> &str {
+        &self.peak_provider
     }
 
     /// Ключи карты (агенты + default) — кросс-гвард с конфигом.
@@ -119,9 +121,13 @@ impl SpawnModels {
         self.assignments.get(key).copied()
     }
 
+    fn alias_required(&self, key: &str) -> ModelAlias {
+        self.alias_for_key(key)
+            .unwrap_or_else(|| panic!("[executor.models].{key}: нет назначения (uwuwu#1798)"))
+    }
+
     pub fn alias_for_agent(&self, agent: Agent) -> ModelAlias {
-        self.alias_for_key(naming::agent_name(agent))
-            .unwrap_or_else(|| canonical_assignments()[naming::agent_name(agent)])
+        self.alias_required(naming::agent_name(agent))
     }
 
     pub fn model_for_alias(&self, alias: ModelAlias) -> &SpawnModel {
@@ -136,15 +142,13 @@ impl SpawnModels {
     /// Сдвиг сложности (#1689): алиас ключа сдвигается на уровень до
     /// выбора raw-модели. Приоритет сюда не передаётся — только Complexity.
     pub fn for_key_shifted(&self, key: &str, complexity: Complexity) -> SpawnModel {
-        let alias = self.alias_or_canon(key);
-        self.model_for_alias(alias.shift(complexity.tier_delta()))
+        self.model_for_alias(self.alias_required(key).shift(complexity.tier_delta()))
             .clone()
     }
 
     /// Уровень, на котором реально уходит сессия — для поля `alias` в логах.
-    /// Одна семантика на всех пяти событиях спавна/гейта (#1689 ревью).
     pub fn alias_for_key_shifted(&self, key: &str, complexity: Complexity) -> ModelAlias {
-        self.alias_or_canon(key).shift(complexity.tier_delta())
+        self.alias_required(key).shift(complexity.tier_delta())
     }
 
     /// То же для агента конвейера: один вызов для всех стадийных спавнов.
@@ -153,9 +157,7 @@ impl SpawnModels {
     }
 
     /// Модель этапа конвейера: именованный слот берёт модель своего
-    /// агента со сдвигом сложности, безымянный — default (#1923 ревью
-    /// Low-1). Единственный резолв для спавна, wakeup, мягкого пинга —
-    /// копии в pipeline разъехались бы при правке пика.
+    /// агента со сдвигом сложности, безымянный — default (#1923).
     pub fn for_stage(&self, slot: Slot, complexity: Complexity) -> SpawnModel {
         Agent::of_slot(slot)
             .map(|agent| self.for_agent_shifted(agent, complexity))
@@ -163,9 +165,6 @@ impl SpawnModels {
     }
 
     /// Уровень алиаса той же модели этапа — для поля `alias` логов.
-    /// Рядом с `for_stage`, чтобы `alias` и `model` в одной записи лога
-    /// всегда считались по одному правилу слот → агент → ключ карты
-    /// (#1923 ревью раунда 3).
     pub fn alias_for_stage(&self, slot: Slot, complexity: Complexity) -> ModelAlias {
         Agent::of_slot(slot)
             .map(|agent| self.alias_for_key_shifted(naming::agent_name(agent), complexity))
@@ -176,46 +175,47 @@ impl SpawnModels {
     pub fn for_agent(&self, agent: Agent) -> SpawnModel {
         self.get(naming::agent_name(agent))
             .cloned()
-            .unwrap_or_else(|| self.fallback(naming::agent_name(agent)))
-    }
-
-    /// Модель bootstrap-сессий подготовки env (ключ "default"). Рабочие
-    /// дев-сессии берут ключ "developer" (for_agent).
-    pub fn for_default(&self) -> SpawnModel {
-        self.get("default")
-            .cloned()
-            .unwrap_or_else(|| self.fallback("default"))
-    }
-
-    /// Единственный фолбэк «ключа нет в карте» для всех резолвов: один warn,
-    /// канон-алиас, а для ключа вне канона — flash без паники (#1689 ревью).
-    fn alias_or_canon(&self, key: &str) -> ModelAlias {
-        if let Some(alias) = self.alias_for_key(key) {
-            return alias;
-        }
-        tracing::warn!(
-            event = "spawn_models.key_missing",
-            key = %key,
-            "Карта моделей: нет ключа — секция [executor.models] неполна, \
-             применён канон-алиас"
-        );
-        canonical_assignments()
-            .get(key)
-            .copied()
             .unwrap_or_else(|| {
-                tracing::warn!(
-                    event = "spawn_models.key_unknown",
-                    key = %key,
-                    "Ключ вне канона — применён базовый flash"
-                );
-                ModelAlias::Flash
+                panic!(
+                    "[executor.models].{}: нет назначения",
+                    naming::agent_name(agent)
+                )
             })
     }
 
-    /// Отсутствие ключа — не тихий дефолт: громкий warn + канон. Падать
-    /// нельзя — один неполный ключ не должен ронять весь конвейер.
-    fn fallback(&self, key: &str) -> SpawnModel {
-        let alias = self.alias_or_canon(key);
-        Self::canonical().model_for_alias(alias).clone()
+    /// Модель bootstrap-сессий подготовки env (ключ "default").
+    pub fn for_default(&self) -> SpawnModel {
+        self.get("default")
+            .cloned()
+            .unwrap_or_else(|| panic!("[executor.models].default: нет назначения"))
     }
+}
+
+/// Тестовая раскладка назначений: пара с алиасами и провайдером пика —
+/// единый фикстур для всех сцен тика (uwuwu#1798).
+#[cfg(test)]
+pub(crate) fn test_assignments() -> HashMap<String, ModelAlias> {
+    [
+        ("default", ModelAlias::Common),
+        ("developer", ModelAlias::Flash),
+        ("plan-reviewer", ModelAlias::Smart),
+        ("code-quality-reviewer", ModelAlias::Smart),
+        ("tester", ModelAlias::Flash),
+        ("test-reviewer", ModelAlias::Smart),
+        ("analyst", ModelAlias::Common),
+        ("analyst-reviewer", ModelAlias::Common),
+        ("dreamer", ModelAlias::Smart),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect()
+}
+
+#[cfg(test)]
+pub fn models_fixture() -> SpawnModels {
+    SpawnModels::new(
+        crate::model_aliases::ModelAliases::test_aliases(),
+        test_assignments(),
+        "zai-coding-plan".to_string(),
+    )
 }

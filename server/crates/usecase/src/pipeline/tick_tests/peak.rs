@@ -40,7 +40,7 @@ fn dreamer_peak_window() -> PeakWindow {
 }
 
 /// #2113: в пике не спавнится новый носитель и не будится существующий —
-/// оба дрим-действия откладываются, watermark и дневной кап не пишутся.
+/// оба дрим-действия откладываются, watermark не пишется.
 #[tokio::test]
 async fn dreamer_defers_spawn_and_wakeup_in_peak_2113() {
     let state = Arc::new(MemState(Mutex::default()));
@@ -126,15 +126,31 @@ async fn dreamer_off_provider_runs_in_peak_2113() {
     let state = Arc::new(MemState(Mutex::default()));
     let sessions = Arc::new(FakeSessions::new());
     sessions.extra.lock().unwrap().push(revived_target());
-    let off = uwuwu_domain::SpawnModel::parse("off-peak/flash#high")
-        .expect("явная модель чужого провайдера");
     let u = DreamerUseCase {
         clock: Arc::new(DreamPeakClock),
         peak: dreamer_peak_window(),
-        models: Arc::new(crate::spawn_models::SpawnModels::new(
-            crate::model_aliases::ModelAliases::new(off.clone(), off.clone(), off),
-            crate::spawn_models::canonical_assignments(),
-        )),
+        models: Arc::new(
+            crate::spawn_models::SpawnModels::from_config(
+                &std::collections::HashMap::from([
+                    ("flash".to_string(), "off-peak/flash#high".to_string()),
+                    ("common".to_string(), "off-peak/flash#high".to_string()),
+                    ("smart".to_string(), "off-peak/flash#high".to_string()),
+                ]),
+                &std::collections::HashMap::from([
+                    ("default".to_string(), "flash".to_string()),
+                    ("developer".to_string(), "flash".to_string()),
+                    ("analyst".to_string(), "flash".to_string()),
+                    ("tester".to_string(), "flash".to_string()),
+                    ("plan-reviewer".to_string(), "flash".to_string()),
+                    ("code-quality-reviewer".to_string(), "flash".to_string()),
+                    ("test-reviewer".to_string(), "flash".to_string()),
+                    ("analyst-reviewer".to_string(), "flash".to_string()),
+                    ("dreamer".to_string(), "flash".to_string()),
+                ]),
+                "zai-coding-plan",
+            )
+            .expect("карта валидна"),
+        ),
         ..dreamer_uc(state, sessions.clone(), 7)
     };
     assert_eq!(
@@ -315,7 +331,7 @@ async fn analyst_compact_defers_in_peak_window_1661() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: state.clone(),
         clock: Arc::new(PeakCompactClock),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         cup: 7,
         peak: PeakWindow {
             enabled: true,
@@ -1222,10 +1238,9 @@ async fn glm_busy_turn_aborted_in_peak_2206() {
 /// opencode-go не подпадает под пик: его идущий ход не прерывается.
 #[tokio::test]
 async fn opencode_go_busy_turn_kept_in_peak_2206() {
-    let model =
-        crate::spawn_models::SpawnModels::canonical().for_agent(uwuwu_domain::Agent::Developer);
+    let model = crate::spawn_models::models_fixture().for_agent(uwuwu_domain::Agent::Developer);
     assert!(
-        !crate::spawn_models::peak_applies(&model),
+        !crate::spawn_models::peak_applies(&model, "zai-coding-plan"),
         "пин раскладки: developer на opencode-go"
     );
     let (u, _, sessions, _) = fixture_usecase_with_models(
@@ -1234,7 +1249,7 @@ async fn opencode_go_busy_turn_kept_in_peak_2206() {
         Arc::new(MemState(Mutex::default())),
         Arc::new(PeakClock),
         FakeSessions::new(),
-        Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        Arc::new(crate::spawn_models::models_fixture()),
     );
     live_busy(&sessions, "ses_go_busy");
     u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
@@ -1306,7 +1321,7 @@ async fn stall_soft_ping_passes_peak_for_off_provider_2206() {
             liveness_unknown: true,
             ..FakeSessions::new()
         },
-        Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        Arc::new(crate::spawn_models::models_fixture()),
     );
     let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
 

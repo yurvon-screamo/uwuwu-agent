@@ -214,7 +214,7 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
             prs: prs.clone(),
             clock: Arc::new(FixedClock),
             state,
-            models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+            models: Arc::new(crate::spawn_models::models_fixture()),
             boot_ms: 0,
             quota: None,
         }
@@ -279,7 +279,7 @@ async fn foreign_executor_failure_does_not_blind_project_guard() {
         prs: prs.clone(),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -422,7 +422,7 @@ async fn idle_sessions_do_not_hold_cup() {
         prs: prs.clone(),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -742,7 +742,7 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
         }),
         clock: clock.clone(),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };

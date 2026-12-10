@@ -8,7 +8,7 @@
 use reqwest::StatusCode;
 use std::io::Read;
 use std::time::{Duration, Instant};
-use uwuwu_usecase::runtime_cfg::github as cfg;
+use uwuwu_usecase::runtime_values as cfg;
 use uwuwu_usecase::{sanitize_slug, BulkDoc, UsecaseError, UsecaseResult};
 
 /// Все рабочие числа приходят из `[github]` config.toml (uwuwu#1726).

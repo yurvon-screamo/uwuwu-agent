@@ -13,16 +13,18 @@ ALWAYS RESPOND IN RUSSIAN.
 - Before a destructive or irreversible operation (delete, move/overwrite, force-push, DB migration), make a backup. Normal edits are not destructive.
 - Before complicating a solution for a hypothetical race or unlikely security scenario, explain the problem, probability and cost, get consent. Do not expand scope for theoretical robustness.
 - Statuses for the owner — concise: a table, bullets or a list, not a long report.
+- Инструмент ищется `command -v <tool>` и листингом известных bin-каталогов; дотфайлы (`.bashrc`, `.profile`, `.config/*`) в сессии не читаются — там креды; имя переменной — `grep -o -E 'export [A-Z_]+' <файл>`.
 
 ## MCP uwuwu
 
 - Tool contracts — the uwuwu MCP server's tools/list, not memory or this doc; absent tools do not exist — a discrepancy is a server task.
+- Return forms (hint — the contract is tools/list): `task_get`/`docs_read`/`docs_ls`/`person_show`/`search`/`session_export` and all mutations return strings — slice with `String(r).slice(...)`, never `Object.keys` or `JSON.stringify` on a card; `task_list` returns a parsed array; a mutation receipt is a confirmation string (number, `body_hash`), not a new object — verify the result with `task_get`.
 - Mutations (task_*/docs_*) return the final state or an explicit error. ECONNRESET is not a broken tool: reads — retry 2–3 times with no delay, batches — per element; a lost response means unknown outcome: read the carrier back, retry only if absent.
 - `uwuwu_task_*` — rows: Title/Status/Branch/PR/Type; body = issue body, comments = issue comments; titles unique; `number` = row-id, no fuzzy resolution.
 - Doc addressing: `uwuwu_docs_read(slug)`, `uwuwu_docs_ls(path)`; a notebook prefix resolves into its root's children.
 - `uwuwu_goal_list(project)` before a project task: goals set direction; work against an in-progress goal → flag the owner; the goal body is owner-maintained.
 - Own sessionID — `OPENCODE_SESSION_ID` in the shell env; terminals do not get it.
-- Outside the MCP surface (goal registry, persona, semantic maintenance, batch row deletion) — open a server task, do not bypass it. Scratch — `<env>/scratch`, never /tmp.
+- Outside the MCP surface (goal registry, persona, semantic maintenance, batch row deletion) — open a server task, do not bypass it.
 
 ## Task work
 
@@ -41,7 +43,7 @@ Take a task to the end; the body is a living document.
 
 - **Reviewers' verdict status edits carry the structured verdict key** (`verdict: approve|request_changes` on `task_edit`): Low-only uses `verdict: approve`; otherwise the round cap counts a green verdict. Review statuses = developer's ball to the stage agent. Details — `agents/plan-reviewer.md`, `agents/code-quality-reviewer.md`, `agents/tester.md`, `agents/test-reviewer.md`; verdicts arrive as wakeup comments — do not call the reviewer. Cap: seventh request_changes → Needs attention.
 - **Fast-track**: owner move to In Progress spawns an implement agent, no Design/Plan review; Result review mandatory; a short plan — at the agent's discretion, as the body's first section. `fact_track` (set on create or on an existing row with `task_edit(fact_track: true)` — no recreation; mutually exclusive with direct and draft) runs In Progress → Result review → Review, no Design/Testing; clean approve → Review, Testing refused. The scope of a `fact_track` row grown into a rework stops at Needs attention with a question about moving to Design. A new In Progress row without a factory record gets a fresh agent; a live dev claim (`uwuwu_task_claim`) means work is running. Moving a tracked row to In Progress wakes its agent; re-setting the status does not.
-- Direct tasks: `uwuwu_task_create(direct: true)` births a row into In Progress bypassing the stages; the session sets Review, fills the PR cell and hands the ball to the owner; the verbatim order is the body's source. No factory env: create the worktree+branch off main yourself, fill the Branch cell via `task_edit`, clean up after the merge. Ordinary create sets Analys; no self-assignment. Empty status — owner's legacy draft. Todo → Design — owner's move; agents never move tasks to Todo.
+- Direct tasks: before `uwuwu_task_create(direct: true)`, scan the board (`uwuwu_task_list`) for open rows on the same pain; a hit → a question to the owner in the same session (absorb or separate), the answer recorded in the direct row's body. `uwuwu_task_create(direct: true)` births a row into In Progress bypassing the stages; the session sets Review, fills the PR cell and hands the ball to the owner; the verbatim order is the body's source. No spawn — call `task-env <row>` (the same deterministic setup the pipeline uses); env not needed — work in the current tree; fill the Branch cell via `task_edit`, clean up after the merge. Ordinary create sets Analys; no self-assignment. Empty status — owner's legacy draft. Todo → Design — owner's move; agents never move tasks to Todo.
 - PR cell — URL, always filled (docs-only — the wiki artifact URL); one main PR, a second goes into body/comment. `task_edit` accepts only http(s)://; the branch goes into `branch`.
 - Task body — clean, not a log: § Итог → Постановка → План (at finish — Решение) → Проверка → Отчёт инженера; no H1; canon — `~/uwuwu-agent/TASK-TEMPLATE.md` (the agent's master-checkout file, not in the wiki). Re-read and restructure; no bottom append. No counters: a bare digit rots — give a command or qualify.
 - Type column: bug | spike | docs | other | feature | refactoring | legacy | qa | infrastructure. Bug — strict TDD (red first; no reproduction → ask). Spike — no code, body report → Needs attention. Refactoring — no behavior change. Docs/other — full pipeline as feature.

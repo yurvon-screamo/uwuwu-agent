@@ -1,6 +1,6 @@
 //! Действие сталл-раунда: мягкий пинг/автопинг, эскалация владельцу.
 
-use super::stall_gates::{StallAct, STALL_MAX_PINGS, STALL_SOFT_SILENCE_MS};
+use super::stall_gates::StallAct;
 use super::tick::{BoardPlan, CupGate, TickUseCase};
 use crate::error::UsecaseResult;
 use crate::naming;
@@ -57,7 +57,7 @@ impl TickUseCase {
         cup: CupGate,
         last_activity: Option<u64>,
     ) -> UsecaseResult<StallAct> {
-        if count < STALL_MAX_PINGS {
+        if count < crate::runtime_values::stall_max_pings() {
             return self
                 .stall_ping_round(
                     board,
@@ -161,7 +161,8 @@ impl TickUseCase {
                 last_activity,
             ) {
                 if active < entered {
-                    if now.saturating_sub(entered) < STALL_SOFT_SILENCE_MS {
+                    if now.saturating_sub(entered) < crate::runtime_values::stall_soft_silence_ms()
+                    {
                         tracing::info!(
                             event = "stall.soft_ping_held_no_turn",
                             number = task.number(),
@@ -177,7 +178,11 @@ impl TickUseCase {
             // Пик держит не-high только этапов целевого провайдера;
             // high обходит окно везде, кроме ревьюер-стадий.
             let model = self.stage_model(slot, task);
-            let policy = crate::spawn_models::peak_policy_for_model(cup.policy, &model);
+            let policy = crate::spawn_models::peak_policy_for_model(
+                cup.policy,
+                &model,
+                self.models.peak_provider(),
+            );
             if policy.peak.holds(self.clock.utc_minute())
                 && (task.priority() != Priority::High
                     || !crate::spawn_models::peak_high_bypass(slot))

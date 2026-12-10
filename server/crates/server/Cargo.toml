@@ -40,6 +40,7 @@ tar = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+uwuwu-usecase = { path = "../usecase", features = ["test-support"] }
 http-body-util = { workspace = true }
 tower = { workspace = true }
 # start_paused у #[tokio::test]: виртуальное время для пина таймаута (#1831)

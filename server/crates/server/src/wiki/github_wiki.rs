@@ -43,13 +43,13 @@ impl GitHubWiki {
             grep_http: reqwest::Client::builder()
                 .user_agent(concat!("uwuwu-server/", env!("CARGO_PKG_VERSION")))
                 .timeout(Duration::from_secs(
-                    uwuwu_usecase::runtime_cfg::github::docs_grep_timeout_secs(),
+                    uwuwu_usecase::runtime_values::docs_grep_timeout_secs(),
                 ))
                 .build()
                 .expect("reqwest tarball client"),
             tree_cache: Mutex::new(None),
             shas_cache: Mutex::new(None),
-            ttl: Duration::from_secs(uwuwu_usecase::runtime_cfg::github::wiki_cache_ttl_secs()),
+            ttl: Duration::from_secs(uwuwu_usecase::runtime_values::wiki_cache_ttl_secs()),
         }
     }
 

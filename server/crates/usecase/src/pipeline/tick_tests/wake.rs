@@ -382,7 +382,7 @@ async fn wake_pins_the_slot_agent() {
 #[tokio::test]
 async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
     let task = dev_task(1, "ses_dev");
-    let expected = crate::spawn_models::SpawnModels::canonical()
+    let expected = crate::spawn_models::models_fixture()
         .for_agent_shifted(Agent::Developer, task.complexity());
     let expected_target = format!("ses_dev|{}", model_label(&expected));
     let (u, sessions, _) = wake_usecase(
@@ -428,7 +428,7 @@ async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
 async fn complexity_change_actualizes_live_session_model() {
     use uwuwu_domain::Complexity;
 
-    let models = crate::spawn_models::SpawnModels::canonical();
+    let models = crate::spawn_models::models_fixture();
     let regular = models.for_agent_shifted(Agent::Developer, Complexity::Regular);
     let high = models.for_agent_shifted(Agent::Developer, Complexity::High);
     assert_ne!(
@@ -533,7 +533,7 @@ async fn wakeup_held_when_cup_full() {
         prs: prs.clone(),
         clock: Arc::new(FixedClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -612,7 +612,7 @@ async fn wakeup_delivery_occupies_cup_slot() {
         prs: prs.clone(),
         clock: Arc::new(FixedClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -721,7 +721,7 @@ async fn undelivered_comment_is_not_marked_seen() {
             prs: prs.clone(),
             clock: Arc::new(FixedClock),
             state: state.clone(),
-            models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+            models: Arc::new(crate::spawn_models::models_fixture()),
             boot_ms: 0,
             quota: None,
         };
@@ -818,7 +818,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         }),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -927,7 +927,7 @@ async fn multi_comment_tail_delivered_together() {
         }),
         clock: Arc::new(FixedClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -1000,7 +1000,7 @@ async fn inflight_comment_delivered_after_agent_reply() {
         }),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };

@@ -4,7 +4,6 @@
 use super::*;
 use crate::pipeline::stall_gates::StallAct;
 use crate::pipeline::tick::CupGate;
-use crate::spawn_models::SpawnModels;
 
 fn boundary_usecase(
     rows: Vec<Task>,
@@ -18,7 +17,7 @@ fn boundary_usecase(
         state,
         Arc::new(FixedClock),
         sessions,
-        Arc::new(SpawnModels::canonical()),
+        Arc::new(crate::spawn_models::models_fixture()),
     );
     (usecase, board, sessions)
 }

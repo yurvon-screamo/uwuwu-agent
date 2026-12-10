@@ -56,8 +56,10 @@ cup = 10
 # (минуты от полуночи UTC), off = false; этапы других провайдеров не откладываются (#1680)
 peak = { enabled = true, start_min = 360, end_min = 600 }
 
-# Инцидент-сигнализация сталл-детекта (#1281): N+ эскалаций за скользящее
-# окно — один ТГ-сигнал владельцу. Секция не задана — off.
+# Инцидент-сигнализация сталл-детекта (#1281) и потерь работы (#1980):
+# один ТГ-сигнал на эпизод. Секция не задана — off; включение — строго
+# после того, как владелец поставил tg_token_env в Railway и задал chat id:
+# секция без env — громкий отказ старта (notify_section_without_env_fails_startup).
 # [notify]
 # tg_token_env = "UWUWU_NOTIFY_TG_TOKEN"
 # tg_chat_id = 0
@@ -182,6 +184,7 @@ stall_ping_every_ms = 7200000
 stall_max_pings = 2
 stall_soft_silence_ms = 900000
 stall_soft_every_ms = 1800000
+stall_job_horizon_ms = 3600000
 probe_degrade_min_rows = 5
 session_lost_escalate_after = 3
 limit_signal_threshold = 1
@@ -190,7 +193,6 @@ analyst_wave_cooldown_ms = 900000
 analyst_cycle_limit = 3
 analyst_review_cooldown_ms = 900000
 dreamer_idle_ms = 1800000
-dreamer_day_cap = 24
 cron_dir = "cron"
 cron_run_silence_ms = 21600000
 cron_late_fire_window_ms = 86400000
@@ -215,7 +217,6 @@ questions_ttl_ms = 21600000
 spawn_budget_window_ms = 3600000
 memory_snapshot_period_ms = 1800000
 sidecar_timeout_ms = 120000
-semantic_sync_timeout_ms = 0
 task_env_gc_script = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh"
 
 [api]

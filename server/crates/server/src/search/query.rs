@@ -24,7 +24,7 @@ pub(super) async fn vector_search(
         .vector_search(qv.clone())
         .map_err(|e| err(format!("vector build: {e}")))?;
     let stream = vq
-        .limit(top * 3)
+        .limit(top * uwuwu_usecase::runtime_values::query_overfetch_factor())
         .execute()
         .await
         .map_err(|e| err(format!("vector: {e}")))?;
@@ -93,7 +93,7 @@ async fn token_hits(
     let stream = table
         .query()
         .full_text_search(q)
-        .limit(top * 3)
+        .limit(top * uwuwu_usecase::runtime_values::query_overfetch_factor())
         .execute()
         .await
         .map_err(|e| {

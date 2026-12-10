@@ -10,7 +10,6 @@ use super::tick::{BoardPlan, Mode, TickOutcome, TickPlan, TickUseCase};
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
 use crate::ports::{AgentSessionGateway, Liveness};
-use crate::runtime_cfg;
 use crate::spawn_models::peak_policy_for_model;
 use crate::tasks::questions::{QuestionRecord, QuestionStateWire};
 use uwuwu_domain::{Priority, Slot, UnansweredReason};
@@ -126,7 +125,7 @@ impl TickUseCase {
         active_now: &mut usize,
         out: &mut TickOutcome,
     ) {
-        if !pass_active(runtime_cfg::pipeline::questions_enabled(), plan.mode) {
+        if !pass_active(crate::runtime_values::questions_enabled(), plan.mode) {
             return;
         }
         let mut ctx = Pass {
@@ -248,7 +247,7 @@ impl TickUseCase {
             );
         }
         let model = self.models.for_stage(role.slot(), complexity);
-        let policy = peak_policy_for_model(ctx.plan.policy, &model);
+        let policy = peak_policy_for_model(ctx.plan.policy, &model, self.models.peak_provider());
         if policy.peak.holds(self.clock.utc_minute())
             && (priority != Priority::High || !crate::spawn_models::peak_high_bypass(role.slot()))
         {
@@ -349,7 +348,7 @@ impl TickUseCase {
             .unwrap_or(Slot::Dev);
         let fields = self.board.issue_fields(number).await?;
         let model = self.models.for_stage(asker_slot, fields.complexity());
-        let policy = peak_policy_for_model(ctx.plan.policy, &model);
+        let policy = peak_policy_for_model(ctx.plan.policy, &model, self.models.peak_provider());
         if policy.peak.holds(self.clock.utc_minute())
             && (fields.priority() != Priority::High
                 || !crate::spawn_models::peak_high_bypass(asker_slot))
@@ -458,7 +457,7 @@ impl TickUseCase {
         out: &mut TickOutcome,
     ) {
         let now = self.clock.now_ms();
-        let ttl = runtime_cfg::pipeline::questions_ttl_ms();
+        let ttl = crate::runtime_values::questions_ttl_ms();
         if !record.is_open() || now.saturating_sub(record.asked_ms) <= ttl {
             return;
         }

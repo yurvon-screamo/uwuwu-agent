@@ -2002,7 +2002,13 @@ async fn docs_delete_reports_backup_and_removes_live_doc() {
     assert!(answer.contains("blob sha "), "{answer}");
     assert!(answer.contains("commit "), "{answer}");
     assert!(answer.contains("\nbackup: blobs/uwuwu/misc/"), "{answer}");
-    assert!(answer.contains("TTL 7 days"), "{answer}");
+    assert!(
+        answer.contains(&format!(
+            "TTL {} s",
+            crate::api::test_support::PRESIGN_TTL_SECS
+        )),
+        "{answer}"
+    );
     assert!(
         answer.contains("\npost-check: absent in tree at "),
         "{answer}"

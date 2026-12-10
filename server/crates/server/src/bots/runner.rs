@@ -18,10 +18,10 @@ use uwuwu_usecase::{
 };
 
 pub(crate) fn tg_poll_sec() -> u64 {
-    uwuwu_usecase::runtime_cfg::bots::tg_poll_sec()
+    uwuwu_usecase::runtime_values::tg_poll_sec()
 }
 pub(crate) fn retry_pause_ms() -> u64 {
-    uwuwu_usecase::runtime_cfg::bots::retry_pause_ms()
+    uwuwu_usecase::runtime_values::retry_pause_ms()
 }
 const FALLBACK: &str = "Не успел ответить — напиши ещё раз.";
 /// Потолок скачивания Bot API: документированные «20 MB» — двоичные,

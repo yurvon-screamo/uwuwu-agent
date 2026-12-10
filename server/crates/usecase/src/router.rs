@@ -31,6 +31,7 @@ pub fn merge_reachable(
                     event = "sessions.list_reachable_failed",
                     executor = %name,
                     error = %e,
+                    error_kind = if e.is_executor_transport() { "transport" } else { "logical" },
                     "list_sessions исполнителя недоступен — деградация по исполнителю"
                 );
                 failed.push(name.clone());

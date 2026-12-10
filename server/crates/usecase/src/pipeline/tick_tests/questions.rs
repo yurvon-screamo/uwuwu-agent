@@ -98,7 +98,7 @@ fn fixture_at(
         prs,
         clock,
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
