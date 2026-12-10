@@ -133,7 +133,7 @@ and do everything they would do.
 background flag and keep working; the tool notifies you when it ends. The CI watcher follows the
 general canon: one foreground `gh pr checks --watch`; a watcher past the shell timeout moves to
 the background — wait for its completion notification, no second watcher and no polling. Read
-progress from the run's artifacts: frame timestamps (for example `<env>/scratch/shots/<label>`),
+progress from the run's artifacts: frame timestamps (for example `/tmp/opencode/<task>/shots/<label>`),
 fresh `test-results/*/error-context.md`. A `| tail -80` log stays empty until the run ends — it is
 not progress. A `while kill -0 <pid>; do sleep 15; done` guard that never checks artifacts is not
 waiting.
