@@ -10,14 +10,10 @@ use crate::spawn_models::SpawnModels;
 use std::sync::Arc;
 use uwuwu_domain::{Agent, AgentSlot, PeakWindow, SpawnModel, Status, Task};
 
-/// Кулдаун волны по строке (анти-шторм, как у спавнов слотов).
-const WAVE_COOLDOWN_MS: u64 = 15 * 60_000;
-/// Цикл-гвард: три круга без выхода в Todo — тупик владельцу (канон
-/// «третий круг»). Круг = возврат строки из Review Analys в Analys
-/// (#1241): счётчик инкрементится наблюдением смены статусов, захват
-/// волны кругом НЕ считается (умирающая безвердиктная сессия — ретрай
-/// кулдауном, без эскалации).
-const CYCLE_LIMIT: u32 = 3;
+// Кулдаун волны и цикл-гвард — [pipeline] analyst_wave_cooldown_ms /
+// analyst_cycle_limit (uwuwu#1798). Круг = возврат строки из Review Analys
+// в Analys (#1241): счётчик инкрементится наблюдением смены статусов,
+// захват волны кругом НЕ считается (умирающая сессия — ретрай кулдауном).
 
 pub struct AnalystUseCase {
     pub board: Arc<dyn TaskBoardRepo>,
@@ -191,7 +187,9 @@ impl AnalystUseCase {
                 let fresh = self
                     .state
                     .last_analys_ms(&tb.board, t.number())
-                    .map(|ts| now.saturating_sub(ts) >= WAVE_COOLDOWN_MS)
+                    .map(|ts| {
+                        now.saturating_sub(ts) >= crate::runtime_values::analyst_wave_cooldown_ms()
+                    })
                     .unwrap_or(true);
                 if !fresh {
                     continue;
@@ -201,7 +199,7 @@ impl AnalystUseCase {
                     .analys_loop(&tb.board, t.number())
                     .map(|(_, r)| r)
                     .unwrap_or(0);
-                if rounds >= CYCLE_LIMIT {
+                if rounds >= crate::runtime_values::analyst_cycle_limit() {
                     self.escalate(tb, t, rounds).await;
                     continue;
                 }
@@ -366,6 +364,7 @@ impl AnalystUseCase {
             policy,
             cup: self.cup,
             peak: Some(&self.peak),
+            peak_provider: self.models.peak_provider(),
         }
         .run()
         .await;

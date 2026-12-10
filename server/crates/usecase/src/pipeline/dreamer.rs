@@ -4,15 +4,12 @@
 //! снова, #1306), вечный скип — только не-источники опыта (боты).
 use crate::error::UsecaseResult;
 use crate::naming;
-use crate::pipeline::stall_gates::STALL_JOB_HORIZON_MS;
 use crate::ports::{Clock, DreamerMark, SessionInfo, SessionSpec, TickStateStore};
 use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
 use std::sync::Arc;
 use uwuwu_domain::{Agent, AgentSlot, PeakWindow};
 
-/// Idle-порог: уснувшая = нет активности 30 минут и есть финал.
-const IDLE_MS: u64 = 30 * 60_000;
 /// Страховка от вечного маркера `tool-calls` после оборванного хода:
 /// глубокий прогон может длиться часами, но маркер старше горизонта
 /// уже не удерживает пост-обработку (прецедент зомби-гарда session_busy).
@@ -74,7 +71,7 @@ impl DreamerUseCase {
         // нет, кандидат остаётся и обрабатывается после конца окна. Гигиена
         // state выше уже сделана — пик не копит мёртвые записи.
         let dreamer_model = self.models.for_agent(Agent::Dreamer);
-        if crate::spawn_models::peak_applies(&dreamer_model)
+        if crate::spawn_models::peak_applies(&dreamer_model, self.models.peak_provider())
             && self.peak.holds(self.clock.utc_minute())
         {
             tracing::info!(
@@ -136,7 +133,7 @@ impl DreamerUseCase {
     }
 
     /// Кандидат пост-обработки: финал + реальная работа (токены > 0,
-    /// не пустышки) + idle ≥ IDLE_MS + не сайдкар-агент + свежесть против
+    /// не пустышки) + idle ≥ crate::runtime_values::dreamer_idle_ms() + не сайдкар-агент + свежесть против
     /// watermark (#1306): UpTo-позиция ниже активности — сессия снова
     /// кандидат (revival); Forever — вечный скип (боты).
     fn is_fresh_candidate(&self, s: &SessionInfo, now: u64) -> bool {
@@ -150,7 +147,8 @@ impl DreamerUseCase {
         if s.outcome.is_empty() || s.total_tokens == 0 {
             return false;
         }
-        if now.saturating_sub(s.updated_ms) <= IDLE_MS {
+        // Idle-порог — [pipeline] dreamer_idle_ms (uwuwu#1798).
+        if now.saturating_sub(s.updated_ms) <= crate::runtime_values::dreamer_idle_ms() {
             return false;
         }
         if naming::parse_agent(&s.agent)
@@ -173,7 +171,7 @@ impl DreamerUseCase {
     /// отказ не маскируется под тихий «джобов нет».
     async fn held_by_live_job(&self, s: &SessionInfo) -> bool {
         match self.sessions.background_busy_any(&s.id).await {
-            Ok(Some(age)) if age < STALL_JOB_HORIZON_MS => {
+            Ok(Some(age)) if age < crate::runtime_values::stall_job_horizon_ms() => {
                 tracing::info!(
                     event = "dreamer.live_job_skip",
                     target = %s.id,

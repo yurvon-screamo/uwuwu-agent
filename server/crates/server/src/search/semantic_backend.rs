@@ -203,10 +203,9 @@ impl LanceSemanticBackend {
     }
 
     /// Обслуживание таблиц после чурна (#1436): компакция мелких фрагментов
-    /// и prune версий/файлов по ретеншену. Ретеншен и политика компакции —
-    /// параметры: прод-вызов из sync_index берёт `PROD_RETENTION` /
-    /// `PROD_COMPACTION`, интеграционный пин — свои (чурн-петля теста
-    /// живёт секунды, строк в таблице единицы).
+    /// и prune версий/файлов по ретеншену. Ретеншен — параметр: прод-вызов
+    /// из sync_index — ключ `[search] retention_secs`, интеграционный пин —
+    /// ноль (чурн-петля теста живёт секунды).
     pub async fn maintain(
         &self,
         older_than: Duration,
@@ -410,7 +409,11 @@ impl LanceSemanticBackend {
             "#{} {}\n\n{}",
             digest.number,
             digest.title,
-            digest.body.chars().take(4000).collect::<String>()
+            digest
+                .body
+                .chars()
+                .take(uwuwu_usecase::runtime_values::digest_chars())
+                .collect::<String>()
         );
         let h = Self::hash(&text);
         if known.get(&slug).copied() == Some(h) {
@@ -432,7 +435,10 @@ impl LanceSemanticBackend {
             return Ok(changed);
         };
         let mut changed = changed;
-        for digest in issues.recent_issues(400).await? {
+        for digest in issues
+            .recent_issues(uwuwu_usecase::runtime_values::recent_issues_cap())
+            .await?
+        {
             if changed >= budget {
                 break;
             }
@@ -506,7 +512,7 @@ impl SemanticBackend for LanceSemanticBackend {
             // (громкий warn вместо тишины и вместо часового бэкоффа синка).
             if let Err(e) = self
                 .maintain(
-                    crate::search::maintenance::PROD_RETENTION,
+                    std::time::Duration::from_secs(uwuwu_usecase::runtime_values::retention_secs()),
                     crate::search::maintenance::PROD_COMPACTION,
                 )
                 .await

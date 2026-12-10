@@ -109,7 +109,7 @@ pub(super) fn tick_over(
         }),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     }
@@ -340,7 +340,7 @@ pub(super) fn quota_stall_usecase(
         }),
         clock: Arc::new(BigClock),
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
         quota,
     }

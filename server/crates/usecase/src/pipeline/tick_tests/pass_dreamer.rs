@@ -42,7 +42,7 @@ async fn dreamer_held_when_cup_full() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: Arc::new(MemState(Mutex::default())),
         clock: Arc::new(BigClock),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         checkout: "/tmp/checkout".into(),
         cup: 1,
         peak: PeakWindow::default(),

@@ -14,7 +14,7 @@ mod pv2_tests;
 /// `[github] http_timeout_secs` config.toml; положительность проверяется
 /// на старте (`Config::validate_runtime`).
 pub(crate) fn http_timeout() -> std::time::Duration {
-    std::time::Duration::from_secs(uwuwu_usecase::runtime_cfg::github::http_timeout_secs())
+    std::time::Duration::from_secs(uwuwu_usecase::runtime_values::http_timeout_secs())
 }
 
 pub use fields::{

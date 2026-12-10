@@ -11,18 +11,23 @@ use std::sync::Arc;
 use uuid::Uuid;
 use uwuwu_domain::BlobKey;
 
-/// Потолок файла хранилища — `[blob] max_bytes` (uwuwu#1726).
-pub fn blob_max_bytes() -> usize {
-    crate::runtime_cfg::blob::max_bytes()
+/// Лимиты хранилища — `[blob]` загруженного конфига (uwuwu#1798).
+/// Единственный источник — типизированный `Config`, второго слоя нет.
+#[derive(Debug, Clone)]
+pub struct BlobLimits {
+    pub max_bytes: usize,
+    pub presign_ttl_secs: u64,
+    pub presign_put_ttl_secs: u64,
 }
 
-/// Потолок SigV4: presigned URL живёт максимум 7 суток (604 800 с) —
-/// больше SigV4 не подписывает.
-pub const BLOB_PRESIGN_TTL_SECS: u64 = 7 * 24 * 60 * 60;
-
-/// Срок presigned PUT для заливки агентом: байты идут из shell мимо
-/// контекста модели; подпись живёт несколько минут, не сутки.
-pub const BLOB_PRESIGN_PUT_TTL_SECS: u64 = 5 * 60;
+#[cfg(test)]
+pub(crate) fn test_blob_limits() -> BlobLimits {
+    BlobLimits {
+        max_bytes: 20 * 1024 * 1024,
+        presign_ttl_secs: 7 * 24 * 60 * 60,
+        presign_put_ttl_secs: 5 * 60,
+    }
+}
 
 /// Цель вложения: проект обязателен (сегмент ключа), задача опциональна
 /// (без неё сегмент `misc` — вложения к докам вики и пр.).
@@ -75,19 +80,27 @@ enum BlobBackend {
 
 pub struct BlobUseCase {
     backend: BlobBackend,
+    limits: BlobLimits,
 }
 
 impl BlobUseCase {
-    pub fn ready(store: Arc<dyn BlobStore>) -> Self {
+    pub fn ready(store: Arc<dyn BlobStore>, limits: BlobLimits) -> Self {
         Self {
             backend: BlobBackend::Ready(store),
+            limits,
         }
     }
 
-    pub fn missing(env_names: Vec<String>) -> Self {
+    pub fn missing(env_names: Vec<String>, limits: BlobLimits) -> Self {
         Self {
             backend: BlobBackend::Missing(env_names),
+            limits,
         }
+    }
+
+    /// Срок GET-подписи для текста квитанций — из `[blob]`.
+    pub fn presign_ttl_secs(&self) -> u64 {
+        self.limits.presign_ttl_secs
     }
 
     fn store(&self) -> UsecaseResult<&Arc<dyn BlobStore>> {
@@ -104,7 +117,7 @@ impl BlobUseCase {
     /// Повторный put тех же байтов даёт тот же ключ (идемпотентно).
     pub async fn place(&self, target: &BlobPlace, bytes: &[u8]) -> UsecaseResult<BlobPutReceipt> {
         let store = self.store()?;
-        let max_bytes = blob_max_bytes();
+        let max_bytes = self.limits.max_bytes;
         if bytes.len() > max_bytes {
             return Err(UsecaseError::BlobTooBig(format!(
                 "{} bytes over the {} limit ([blob] max_bytes)",
@@ -137,7 +150,7 @@ impl BlobUseCase {
             url: store.presign_get_url(&key),
             key: key.as_str().to_string(),
             content_type,
-            put_ttl_secs: BLOB_PRESIGN_PUT_TTL_SECS,
+            put_ttl_secs: self.limits.presign_put_ttl_secs,
         })
     }
 
@@ -159,7 +172,7 @@ impl BlobUseCase {
             UsecaseError::BlobBadKey(format!("the text blob key failed the guard: {key}"))
         })?;
         let bytes = store.get(&key).await?;
-        let max_bytes = blob_max_bytes();
+        let max_bytes = self.limits.max_bytes;
         if bytes.len() > max_bytes {
             return Err(UsecaseError::BlobTooBig(format!(
                 "{} bytes over the {} limit ([blob] max_bytes)",

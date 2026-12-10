@@ -26,7 +26,7 @@ pub(crate) fn committed_configs_root() -> std::path::PathBuf {
 /// больше ~17 минут — безумие, а не шкала. Отношение «таймаут <
 /// tick poll_sec» пинится на живом носителе (пины потребителей) —
 /// у ops-стендов poll_sec ужимлен ради скорости, инвариант там
-/// намеренно не держится. Прямое чтение файлов, не runtime_cfg::RAW —
+/// намеренно не держится. Прямое чтение файлов, не снимок runtime_values —
 /// покрытие всех носителей, не только живого.
 #[test]
 fn committed_configs_http_timeouts_are_seconds_scale() {

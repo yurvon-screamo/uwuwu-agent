@@ -25,6 +25,8 @@ pub(crate) struct CompactPass<'a> {
     pub(crate) policy: &'a CompactPolicy,
     pub(crate) cup: usize,
     pub(crate) peak: Option<&'a PeakWindow>,
+    /// Провайдер peak-окна из `[pipeline]` — через карту моделей юзкейса.
+    pub(crate) peak_provider: &'a str,
 }
 
 impl CompactPass<'_> {
@@ -78,7 +80,8 @@ impl CompactPass<'_> {
                 continue;
             };
             if let Some(peak) = self.peak {
-                if crate::spawn_models::peak_applies(&model) && peak.holds(self.clock.utc_minute())
+                if crate::spawn_models::peak_applies(&model, self.peak_provider)
+                    && peak.holds(self.clock.utc_minute())
                 {
                     tracing::info!(
                         event = %event("compact_deferred_peak"),

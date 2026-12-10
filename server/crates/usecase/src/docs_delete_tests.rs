@@ -157,7 +157,13 @@ fn usecase(
         fail: blob_fail,
     });
     (
-        DocsDeleteUseCase::new(wiki.clone(), Arc::new(BlobUseCase::ready(blob.clone()))),
+        DocsDeleteUseCase::new(
+            wiki.clone(),
+            Arc::new(BlobUseCase::ready(
+                blob.clone(),
+                crate::blobs::test_blob_limits(),
+            )),
+        ),
         wiki,
         blob,
     )
