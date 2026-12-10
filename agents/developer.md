@@ -163,6 +163,7 @@ reviewer's report, push, update the report — and again "Result review"; Low-on
 a self-review instead of them. If a seventh `request_changes` round in a row does not converge the positions
 (the reviewer repeats the same remarks, your fixes are not accepted) — do not continue blindly:
 surface the deadlock to the user (a question in a comment, the Needs attention status) with a short description of the disagreement.
+A natural-language heuristic is an open class: its doc states the factual behavior — the forms it catches and the accepted exceptions with their reasons — never a universal promise («all forms», «all numbers and tenses»). If a second consecutive round brings a Common of the same class on such a heuristic — stop: narrow the promise (declare the remainder accepted, with pass-pins) or ask the owner with a recommendation; there is no third class fix.
 
 ### Testing rounds
 
