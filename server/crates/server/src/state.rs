@@ -15,7 +15,10 @@ use uwuwu_usecase::CronRunTrack;
 use uwuwu_usecase::CronStateStore;
 use uwuwu_usecase::DreamerMark;
 use uwuwu_usecase::QuestionRecord;
+use uwuwu_usecase::TaskDream;
+use uwuwu_usecase::TaskDreamerStore;
 use uwuwu_usecase::TickStateStore;
+use uwuwu_usecase::TASK_DREAM_RETENTION_MS;
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -113,6 +116,10 @@ struct StateFile {
     /// «исходная → дример-сессия» — инвариант 1:1 ADR-005 (#1306).
     #[serde(default)]
     dreamer_links: BTreeMap<String, String>,
+    /// Задачный ран дримера (#1956): seed-миграция и метки Done-циклов
+    /// строк «{board}#{number}» → {pos, dreamer}.
+    #[serde(default)]
+    dreamer_tasks: TaskDreams,
     /// Legacy вечных маркеров (эпоха до #1306): читается со старого ключа,
     /// мигрирует при загрузке в `UpTo(now)`, в новом файле не пишется.
     #[serde(
@@ -1271,6 +1278,69 @@ impl TickStateStore for JsonStateStore {
     }
 }
 
+/// Метка Done-цикла строки для задачного рана дримера (#1956).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct TaskDreamRow {
+    /// Позиция закрытия, покрытая раном (closed_at или время метки).
+    #[serde(default)]
+    pos: u64,
+    /// Носитель рана (ADR-005 1:1): wakeup вместо второго спавна.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dreamer: Option<String>,
+}
+
+/// Секция задачного дримера: seed-миграция + метки строк.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct TaskDreams {
+    /// Seed первого запуска: старые Done-строки помечены без спавна.
+    #[serde(default)]
+    seeded: bool,
+    #[serde(default)]
+    rows: BTreeMap<String, TaskDreamRow>,
+}
+
+impl TaskDreamerStore for JsonStateStore {
+    fn seeded(&self) -> bool {
+        self.state.lock().expect("state lock").dreamer_tasks.seeded
+    }
+
+    fn mark_seeded(&self) {
+        self.state.lock().expect("state lock").dreamer_tasks.seeded = true;
+    }
+
+    fn task_dream(&self, row: &str) -> Option<TaskDream> {
+        self.state
+            .lock()
+            .expect("state lock")
+            .dreamer_tasks
+            .rows
+            .get(row)
+            .map(|r| TaskDream {
+                pos: r.pos,
+                dreamer: r.dreamer.clone(),
+            })
+    }
+
+    fn mark_task_dream(&self, row: &str, pos: u64) {
+        let mut guard = self.state.lock().expect("state lock");
+        let entry = guard.dreamer_tasks.rows.entry(row.to_string()).or_default();
+        entry.pos = pos;
+    }
+
+    fn link_task_dreamer(&self, row: &str, dreamer: &str) {
+        let mut guard = self.state.lock().expect("state lock");
+        let entry = guard.dreamer_tasks.rows.entry(row.to_string()).or_default();
+        entry.dreamer = Some(dreamer.to_string());
+    }
+
+    fn prune_task_dreams(&self, live_rows: &std::collections::HashSet<String>, now_ms: u64) {
+        let mut guard = self.state.lock().expect("state lock");
+        guard.dreamer_tasks.rows.retain(|row, mark| {
+            live_rows.contains(row) || now_ms.saturating_sub(mark.pos) < TASK_DREAM_RETENTION_MS
+        });
+    }
+}
+
 impl BotStateStore for JsonStateStore {
     fn bot_session(&self, slug: &str) -> Option<String> {
         self.state
@@ -1672,6 +1742,33 @@ mod tests {
         assert_eq!(
             s.dreamer_session("ses_a").as_deref(),
             Some("ses_dream_a"),
+            "линк носителя переживает рестарт"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn task_dream_marks_persist_across_restart() {
+        // #1956: метки Done-циклов и линк задачного носителя переживают
+        // рестарт — повторного рана на тот же цикл нет, wakeup достижим.
+        let dir =
+            std::env::temp_dir().join(format!("uwuwu-state-task-dream-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        {
+            let s = store(path.clone());
+            s.mark_task_dream("B#77", 100_500);
+            s.link_task_dreamer("B#77", "ses_dream_77");
+            s.mark_seeded();
+            TickStateStore::save(&s).unwrap();
+        }
+        let s = store(path.clone());
+        assert!(s.seeded(), "seed-миграция переживает рестарт");
+        let mark = s.task_dream("B#77").expect("метка строки");
+        assert_eq!(mark.pos, 100_500, "позиция Done-цикла переживает рестарт");
+        assert_eq!(
+            mark.dreamer.as_deref(),
+            Some("ses_dream_77"),
             "линк носителя переживает рестарт"
         );
         std::fs::remove_dir_all(&dir).ok();

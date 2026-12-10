@@ -719,6 +719,7 @@ async fn dreamer_title_carries_marker() {
         checkout: "/tmp/checkout".into(),
         cup: 7,
         peak: PeakWindow::default(),
+        tasks: None,
     };
     assert_eq!(u.tick().await.unwrap(), 1);
     let specs = sessions.specs.lock().unwrap();

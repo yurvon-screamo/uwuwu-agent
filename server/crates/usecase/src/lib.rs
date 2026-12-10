@@ -61,15 +61,16 @@ pub use pipeline::env_gc;
 pub use pipeline::sweeper;
 pub use pipeline::{
     executor::ExecutorLoudness, incident::IncidentLoudness, AnalystBoard, AnalystReviewUseCase,
-    AnalystUseCase, BoardPlan, DreamerUseCase, Mode, TickOutcome, TickPlan, TickUseCase,
-    ANALYST_REVIEW_WAVE_MARKER, ANALYST_WAVE_MARKER, QUESTION_PROMPT_MARKER, STAGE_PROMPTS,
+    AnalystUseCase, BoardPlan, DreamerBoard, DreamerUseCase, Mode, TaskDreamerDeps, TickOutcome,
+    TickPlan, TickUseCase, ANALYST_REVIEW_WAVE_MARKER, ANALYST_WAVE_MARKER, QUESTION_PROMPT_MARKER,
+    STAGE_PROMPTS, TASK_DREAM_RETENTION_MS,
 };
 pub use ports::{
     AgentSessionGateway, AppendOutcome, AssistantReply, Clock, CommentRef, CronRow, CronRunTrack,
     CronStateStore, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueDigest,
     IssueFieldStore, IssueIndexSource, IssueView, Liveness, PostCheck, PrGateway, PrProbe, PrState,
     QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery,
-    TaskBoardRepo, TickStateStore, WikiRepo,
+    TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore, WikiRepo,
 };
 pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};

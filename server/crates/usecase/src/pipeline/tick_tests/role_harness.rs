@@ -177,6 +177,7 @@ pub(super) fn dreamer_uc(
         checkout: "/tmp/checkout".into(),
         cup,
         peak: PeakWindow::default(),
+        tasks: None,
     }
 }
 
