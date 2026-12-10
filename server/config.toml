@@ -49,7 +49,9 @@ tester = "flash"
 test-reviewer = "smart"
 analyst = "common"
 analyst-reviewer = "common"
-dreamer = "smart"
+# Временно (решение владельца 10.12, #2284): дример выгребает накопленную
+# очередь корневых сессий; считаем на flash, вернуть smart после разгрузки.
+dreamer = "flash"
 
 [policy]
 cup = 10
