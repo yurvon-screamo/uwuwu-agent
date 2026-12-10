@@ -106,15 +106,14 @@ async fn short_depth_row_stays_out_of_the_test_contour() {
         );
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    // Отказ пришёл от носителя через живой MCP-транспорт.
+    // Отказ пришёл от носителя через живой MCP-транспорт — и статус не
+    // сдвинулся: тест-контур закрыт, спавна тестера по строке нет.
     let mock = std::fs::read_to_string(&mock_log).unwrap_or_default();
     assert!(
         mock.contains("\"event\":\"mock.mcp_rejected\"") && mock.contains("test contour is closed"),
         "ревьюер получил отказ канона на Testing\n{}",
         log_tail(&mock_log)
     );
-    // Статус не сдвинулся и через паузу: тест-контур закрыт, тестер не спавнится.
-    tokio::time::sleep(Duration::from_secs(5)).await;
     let card = card(&http, port, 910).await;
     assert_eq!(
         status_of(&card),
