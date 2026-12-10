@@ -263,7 +263,7 @@ pub fn format_report(report: &GrepReport) -> String {
 mod tests {
     use super::*;
 
-    const SHA: &str = "ba9fbdbf0000000000000000000000000000000";
+    const SHA: &str = "ba9fbdbf00000000000000000000000000000000";
 
     fn doc(slug: &str, content: &str) -> BulkDoc {
         BulkDoc {
@@ -480,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_snapshot_is_a_refusal_not_a_zero() {
+    fn port_without_snapshot_refuses_loudly() {
         use crate::WikiRepo;
         use async_trait::async_trait;
         struct EmptyWiki;
@@ -520,5 +520,54 @@ mod tests {
             top: Some(50),
         }));
         assert!(matches!(err, Err(GrepError::Source(_))), "{err:?}");
+    }
+
+    #[test]
+    fn empty_snapshot_from_port_refuses_instead_of_a_clean_zero() {
+        use crate::UsecaseResult;
+        use crate::WikiRepo;
+        use async_trait::async_trait;
+        struct EmptySnapshotWiki;
+        #[async_trait]
+        impl WikiRepo for EmptySnapshotWiki {
+            async fn read_docs(&self) -> UsecaseResult<(String, Vec<BulkDoc>)> {
+                Ok((SHA.into(), Vec::new()))
+            }
+            async fn read_doc(&self, _slug: &str) -> crate::UsecaseResult<Option<String>> {
+                unimplemented!("не читается")
+            }
+            async fn list_docs(&self, _prefix: &str) -> crate::UsecaseResult<Vec<String>> {
+                unimplemented!("не читается")
+            }
+            async fn doc_shas(&self) -> crate::UsecaseResult<Vec<(String, String)>> {
+                unimplemented!("не читается")
+            }
+            async fn write_doc(&self, _s: &str, _c: &str, _m: &str) -> crate::UsecaseResult<()> {
+                unimplemented!("не читается")
+            }
+            async fn append_doc(
+                &self,
+                _s: &str,
+                _l: &str,
+                _m: &str,
+                _n: &str,
+            ) -> crate::UsecaseResult<crate::AppendOutcome> {
+                unimplemented!("не читается")
+            }
+        }
+        let usecase = DocsGrepUseCase {
+            wiki: Arc::new(EmptySnapshotWiki),
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let err = rt
+            .block_on(usecase.run(&GrepRequest {
+                pattern: "env:false".into(),
+                prefix: String::new(),
+                top: Some(50),
+            }))
+            .expect_err("пустой снимок не должен выглядеть как «ничего не найдено»");
+        assert_eq!(err, GrepError::Source("wiki snapshot has no docs".into()));
     }
 }

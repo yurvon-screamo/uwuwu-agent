@@ -2947,8 +2947,9 @@ async fn docs_grep_over_mcp_wire_returns_string_header_and_parseable_hits() {
         .expect("форма возврата — строка");
     let mut lines = text.lines();
     let head = lines.next().expect("сводка первой строкой");
-    assert!(
-        head.starts_with("sha: 0000000000000000000000000000000000000000; matches: 2; lines: 1; shown: 2; truncated: no; docs_seen: 1"),
+    assert_eq!(
+        head,
+        "sha: 0000000000000000000000000000000000000000; matches: 2; lines: 1; shown: 2; truncated: no; docs_seen: 1",
         "сводка: {head}"
     );
     let hits: Vec<_> = lines.collect();
@@ -2962,10 +2963,43 @@ async fn docs_grep_over_mcp_wire_returns_string_header_and_parseable_hits() {
     }
 }
 
-/// Пин тестировщика uwuwu#2053: по проводу MCP «нет вхождений» —
-/// не отказ; опечатка в префиксе видна по `docs_seen: 0`, а не по isError.
+/// Пин тестировщика uwuwu#2053: по проводу MCP провод без снимка —
+/// отказ, а не правдоподобный «ничего не найдено» (C-2 ревью тестов).
 #[tokio::test]
-async fn docs_grep_over_mcp_wire_distinguishes_honest_zero_from_refusal() {
+async fn docs_grep_over_mcp_wire_refuses_port_without_snapshot() {
+    let (tools, _aux) = tool_hub(
+        Arc::new(super::test_support::StubWiki),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let app = super::mcp_router(Arc::new(super::McpState {
+        bearer: Arc::new("t-bearer".into()),
+        tools,
+        oauth: None,
+    }));
+
+    // Act
+    let answer = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_grep",
+        json!({ "pattern": "env:false" }),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(answer["result"]["isError"], Value::Bool(true), "{answer}");
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(text.contains("read_docs is not implemented"), "{text}");
+    assert!(!text.contains("matches:"), "{text}");
+}
+
+/// Пин тестировщика uwuwu#2053: отсутствующая игла — не отказ,
+/// `docs_seen` называет число доступных доков.
+#[tokio::test]
+async fn docs_grep_over_mcp_wire_honest_zero_names_docs_seen() {
     // Arrange
     let app = super::mcp_router(Arc::new(super::McpState {
         bearer: Arc::new("t-bearer".into()),
@@ -2982,21 +3016,78 @@ async fn docs_grep_over_mcp_wire_distinguishes_honest_zero_from_refusal() {
     assert_eq!(seeded["result"]["isError"], Value::Bool(false), "{seeded}");
 
     // Act
-    let absent = mcp_call(
+    let answer = mcp_call(
         &app,
         "t-bearer",
         "docs_grep",
         json!({ "pattern": "NEEDLE_ABSENT_2053", "path": "Projects/uwuwu" }),
     )
     .await;
-    let typo = mcp_call(
+
+    // Assert
+    assert_eq!(answer["result"]["isError"], Value::Bool(false), "{answer}");
+    assert_eq!(
+        answer["result"]["content"][0]["text"]
+            .as_str()
+            .expect("строка")
+            .lines()
+            .next()
+            .expect("сводка"),
+        "sha: 0000000000000000000000000000000000000000; matches: 0; lines: 0; shown: 0; truncated: no; docs_seen: 1"
+    );
+}
+
+/// Пин тестировщика uwuwu#2053: опечатка в префиксе видна по
+/// `docs_seen: 0` — единственный признак, что доки вообще не выбраны.
+#[tokio::test]
+async fn docs_grep_over_mcp_wire_prefix_typo_is_docs_seen_zero() {
+    let app = super::mcp_router(Arc::new(super::McpState {
+        bearer: Arc::new("t-bearer".into()),
+        tools: hub(),
+        oauth: None,
+    }));
+    let seeded = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_write",
+        json!({ "slug": "Projects/uwuwu/Grep typo fixture 2053", "content": "MARKER2053\n" }),
+    )
+    .await;
+    assert_eq!(seeded["result"]["isError"], Value::Bool(false), "{seeded}");
+
+    // Act
+    let answer = mcp_call(
         &app,
         "t-bearer",
         "docs_grep",
         json!({ "pattern": "MARKER2053", "path": "Projects/nonexistent" }),
     )
     .await;
-    let bad = mcp_call(
+
+    // Assert
+    assert_eq!(answer["result"]["isError"], Value::Bool(false), "{answer}");
+    assert_eq!(
+        answer["result"]["content"][0]["text"]
+            .as_str()
+            .expect("строка")
+            .lines()
+            .next()
+            .expect("сводка"),
+        "sha: 0000000000000000000000000000000000000000; matches: 0; lines: 0; shown: 0; truncated: no; docs_seen: 0"
+    );
+}
+
+/// Пин тестировщика uwuwu#2053: многострочная игла отклоняется до чтения.
+#[tokio::test]
+async fn docs_grep_over_mcp_wire_multiline_needle_refuses_before_read() {
+    let app = super::mcp_router(Arc::new(super::McpState {
+        bearer: Arc::new("t-bearer".into()),
+        tools: hub(),
+        oauth: None,
+    }));
+
+    // Act
+    let answer = mcp_call(
         &app,
         "t-bearer",
         "docs_grep",
@@ -3005,34 +3096,157 @@ async fn docs_grep_over_mcp_wire_distinguishes_honest_zero_from_refusal() {
     .await;
 
     // Assert
-    let absent_text = absent["result"]["content"][0]["text"]
-        .as_str()
-        .expect("строка")
-        .lines()
-        .next()
-        .expect("сводка");
-    assert_eq!(absent["result"]["isError"], Value::Bool(false), "{absent}");
+    assert_eq!(answer["result"]["isError"], Value::Bool(true), "{answer}");
     assert!(
-        absent_text.contains("matches: 0") && absent_text.contains("docs_seen: 1"),
-        "{absent_text}"
-    );
-    let typo_text = typo["result"]["content"][0]["text"]
-        .as_str()
-        .expect("строка")
-        .lines()
-        .next()
-        .expect("сводка");
-    assert_eq!(typo["result"]["isError"], Value::Bool(false), "{typo}");
-    assert!(
-        typo_text.contains("matches: 0") && typo_text.contains("docs_seen: 0"),
-        "{typo_text}"
-    );
-    assert_eq!(bad["result"]["isError"], Value::Bool(true), "{bad}");
-    assert!(
-        bad["result"]["content"][0]["text"]
+        answer["result"]["content"][0]["text"]
             .as_str()
             .unwrap_or_default()
             .contains("pattern must be a single line"),
-        "{bad}"
+        "{answer}"
     );
+}
+
+/// Сид дока для пинов `top` через живой диспетчер.
+async fn seed_grep_fixture(tools: &ToolHub, slug: &str, content: &str) {
+    call(
+        tools,
+        "docs_write",
+        json!({ "slug": slug, "content": content }),
+    )
+    .await
+    .expect("seed doc");
+}
+
+/// Сводка целиком: `contains` и `starts_with` не ловят лишний `docs_seen`.
+fn grep_fixture_summary(out: &str) -> &str {
+    out.lines().next().expect("сводка первой строкой")
+}
+
+/// Пин тестировщика uwuwu#2053 (ревью тестов C-1): `top: 1` усекает
+/// вывод до одного хита, но total остаётся точным.
+#[tokio::test]
+async fn docs_grep_top_one_keeps_exact_total_and_shows_one_hit() {
+    let tools = hub();
+    seed_grep_fixture(
+        &tools,
+        "Projects/uwuwu/Grep top one 2053",
+        &"TOKEN2053".repeat(250),
+    )
+    .await;
+
+    // Act
+    let out = call(
+        &tools,
+        "docs_grep",
+        json!({ "pattern": "TOKEN2053", "top": 1 }),
+    )
+    .await
+    .expect("grep");
+
+    // Assert
+    assert_eq!(
+        grep_fixture_summary(&out),
+        "sha: 0000000000000000000000000000000000000000; matches: 250; lines: 1; shown: 1; truncated: yes; docs_seen: 1"
+    );
+    assert_eq!(out.lines().count(), 2, "сводка и один хит: {out}");
+}
+
+/// Пин тестировщика uwuwu#2053 (ревью тестов C-1): `top` капится
+/// на 200, при exceed ровно 200 `truncated` остаётся честным `no`.
+#[tokio::test]
+async fn docs_grep_caps_top_at_200_and_reports_truncation_honestly() {
+    let tools = hub();
+    seed_grep_fixture(
+        &tools,
+        "Projects/uwuwu/Grep cap 251 2053",
+        &"TOKEN251".repeat(251),
+    )
+    .await;
+    seed_grep_fixture(
+        &tools,
+        "Projects/uwuwu/Grep cap 200 2053",
+        &"TOKEN200".repeat(200),
+    )
+    .await;
+
+    // Act / Assert
+    for (pattern, top, matches, truncated) in [
+        ("TOKEN251", 200, 251, "yes"),
+        ("TOKEN251", 201, 251, "yes"),
+        ("TOKEN200", 201, 200, "no"),
+    ] {
+        let out = call(
+            &tools,
+            "docs_grep",
+            json!({
+                "pattern": pattern,
+                "top": top,
+                "path": format!("Projects/uwuwu/Grep cap {matches} 2053"),
+            }),
+        )
+        .await
+        .expect("grep");
+        assert_eq!(
+            grep_fixture_summary(&out),
+            format!(
+                "sha: 0000000000000000000000000000000000000000; matches: {matches}; lines: 1; shown: 200; truncated: {truncated}; docs_seen: 1"
+            ),
+            "{pattern} top={top}: {out}"
+        );
+        assert_eq!(out.lines().count(), 201, "{pattern} top={top}");
+    }
+}
+
+/// Пин тестировщика uwuwu#2053 (ревью тестов C-1): без `top`
+/// показывается 50 вхождений, total точный.
+#[tokio::test]
+async fn docs_grep_defaults_to_50_shown_hits() {
+    let tools = hub();
+    seed_grep_fixture(
+        &tools,
+        "Projects/uwuwu/Grep default 2053",
+        &"TOKEN60".repeat(60),
+    )
+    .await;
+
+    // Act
+    let out = call(&tools, "docs_grep", json!({ "pattern": "TOKEN60" }))
+        .await
+        .expect("grep");
+
+    // Assert
+    assert_eq!(
+        grep_fixture_summary(&out),
+        "sha: 0000000000000000000000000000000000000000; matches: 60; lines: 1; shown: 50; truncated: yes; docs_seen: 1"
+    );
+    assert_eq!(out.lines().count(), 51, "сводка и 50 хитов: {out}");
+}
+
+/// Пин тестировщика uwuwu#2053 (ревью тестов C-1): игла ровно в 256
+/// скаляров принимается в обоих алфавитах — счёт идёт по знакам.
+#[tokio::test]
+async fn docs_grep_accepts_256_scalar_pattern_in_both_alphabets() {
+    let tools = hub();
+    for (slug, needle) in [
+        ("Projects/uwuwu/Grep ascii 2053", "a".repeat(256)),
+        ("Projects/uwuwu/Grep cyrillic 2053", "Ж".repeat(256)),
+    ] {
+        seed_grep_fixture(&tools, slug, &needle).await;
+
+        // Act
+        let out = call(
+            &tools,
+            "docs_grep",
+            json!({ "pattern": needle, "path": slug }),
+        )
+        .await
+        .expect("grep");
+
+        // Assert
+        assert_eq!(
+            grep_fixture_summary(&out),
+            "sha: 0000000000000000000000000000000000000000; matches: 1; lines: 1; shown: 1; truncated: no; docs_seen: 1",
+            "{slug}: {out}"
+        );
+    }
 }

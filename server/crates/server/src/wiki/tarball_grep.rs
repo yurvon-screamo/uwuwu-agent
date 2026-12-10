@@ -382,7 +382,9 @@ mod tests {
                     continue;
                 }
                 if path.len() <= 255 {
-                    // Крейт сам разложит имя на ustar prefix/name.
+                    // Короткие имена идут в ustar name, имена с точкой
+                    // разбиения — в prefix/name; без неё крейт пишет GNU L
+                    // (в живом архиве хаба такого носителя нет).
                     let mut fh = tar::Header::new_ustar();
                     fh.set_size(body.len() as u64);
                     fh.set_mode(0o644);
@@ -519,6 +521,14 @@ mod tests {
             err_text(decode_snapshot(b"", &cfg(100, 1000), Instant::now()))
                 .contains("wiki tarball")
         );
+    }
+
+    #[test]
+    fn archive_without_md_docs_under_docs_is_a_refusal() {
+        let root = format!("yurvon-screamo-uwuwu-hub-{SHA}");
+        let bytes = gz_tar(&[(&format!("{root}/LICENSE"), b"mit")]);
+        let msg = err_text(decode_snapshot(&bytes, &cfg(100, 1000), Instant::now()));
+        assert!(msg.contains("no .md docs under docs/"), "{msg}");
     }
 
     #[test]
