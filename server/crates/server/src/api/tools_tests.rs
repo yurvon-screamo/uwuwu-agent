@@ -825,6 +825,50 @@ fn descriptors_expose_depth_on_create_and_edit() {
     );
 }
 
+/// #2163 (UC-1): маршрут по глубине заявлен в описаниях `depth` обоих
+/// дескрипторов — это второй носитель правила после канона (серверного
+/// гарда на вход в Design нет, в In Progress строку переводит рука
+/// владельца). Правка фразы в дескрипторе краснит пин.
+#[test]
+fn descriptor_depth_route_phrase_is_pinned() {
+    let list = tool_descriptors();
+    let depth_of = |name: &str| {
+        let tool = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"].as_str() == Some(name))
+            .unwrap_or_else(|| panic!("{name} на поверхности"));
+        tool["inputSchema"]["properties"]["depth"]["description"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{name}: у depth есть описание"))
+            .to_string()
+    };
+    let create = depth_of("task_create");
+    for clause in [
+        "full — Design + dev + testing",
+        "lite — Design + dev, no testing",
+        "fast — dev only (In Progress → Result review → Review, no Design)",
+        "A non-full depth is mutually exclusive with direct and draft",
+    ] {
+        assert!(
+            create.contains(clause),
+            "дескриптор task_create: фраза «{clause}» потеряна: {create}"
+        );
+    }
+    let edit = depth_of("task_edit");
+    for clause in [
+        "full|lite|fast: pipeline depth on an existing row",
+        "fast on a row in Design/Plan review",
+        "In a combined depth+status edit both the pair and the transition are checked against the NEW values",
+    ] {
+        assert!(
+            edit.contains(clause),
+            "дескриптор task_edit: фраза «{clause}» потеряна: {edit}"
+        );
+    }
+}
+
 /// #1922: draft — create-only флаг: create рекламит ключ,
 /// task_edit — нет (подъём драфта идёт через owner_answer).
 #[test]
@@ -1388,7 +1432,7 @@ async fn empty_depth_argument_leaves_the_cell_untouched() {
         json!({ "project": "uwuwu", "title": "пустая глубина", "body": "б", "depth": "lite" }),
     )
     .await
-    .expect("пустое значение — не ошибка разбора");
+    .expect("create строки «Упрощённый» принят");
     let n = receipt_number(&created);
     call(
         &tools,
@@ -2081,6 +2125,59 @@ async fn task_create_retired_fact_track_names_depth_recipe() {
     assert!(
         err.contains("retired") && err.contains("depth: \"fast\""),
         "{err}"
+    );
+}
+
+/// #2163: выведенный тип `legacy` на границе MCP — громкий отказ с рецептом
+/// `refactoring`, а не тихий алиас на записи (юнит `parse_task_type` держит
+/// только парсер; граничный пин — здесь).
+#[tokio::test]
+async fn task_create_retired_legacy_type_names_refactoring_recipe() {
+    let (tools, _memory) = hub();
+    let err = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "legacy create", "body": "б", "type": "legacy" }),
+    )
+    .await
+    .expect_err("выведенный тип — отказ");
+    assert!(
+        err.contains("is retired (#2163) — merged into refactoring"),
+        "{err}"
+    );
+    assert!(err.contains("send type: \"refactoring\""), "{err}");
+}
+
+/// #2163: тот же отказ на правке — ячейка типа строки не меняется.
+#[tokio::test]
+async fn task_edit_retired_legacy_type_keeps_carrier() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "legacy edit", "body": "б" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    let err = call(
+        &tools,
+        "task_edit",
+        json!({ "number": n, "type": "legacy" }),
+    )
+    .await
+    .expect_err("выведенный тип — отказ");
+    assert!(
+        err.contains("is retired (#2163) — merged into refactoring"),
+        "{err}"
+    );
+    assert!(err.contains("send type: \"refactoring\""), "{err}");
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(
+        card.contains("type: feature"),
+        "ячейка типа не тронута: {card}"
     );
 }
 
