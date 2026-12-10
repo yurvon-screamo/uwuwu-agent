@@ -477,6 +477,7 @@ impl AgentSessionGateway for FakeSessions {
             .into_iter()
             .map(|(id, b)| SessionInfo {
                 id,
+                parent_id: None,
                 title: String::new(),
                 agent: String::new(),
                 directory: String::new(),

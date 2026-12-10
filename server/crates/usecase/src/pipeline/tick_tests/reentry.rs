@@ -332,6 +332,7 @@ async fn test_reentry_held_when_cup_full_marker_persists() {
         .unwrap()
         .push(crate::ports::SessionInfo {
             id: "ses_other_busy".into(),
+            parent_id: None,
             title: String::new(),
             agent: String::new(),
             directory: String::new(),
@@ -631,6 +632,7 @@ async fn round_prompt_held_when_cup_full_marker_persists() {
         .unwrap()
         .push(crate::ports::SessionInfo {
             id: "ses_other_busy".into(),
+            parent_id: None,
             title: String::new(),
             agent: String::new(),
             directory: String::new(),

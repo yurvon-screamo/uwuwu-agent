@@ -86,6 +86,7 @@ fn done_row(n: u64, closed_at: u64) -> Task {
 fn env_session(id: &str, number: u64) -> SessionInfo {
     SessionInfo {
         id: id.into(),
+        parent_id: None,
         title: format!("#{number} 🔨 задача"),
         agent: "developer".into(),
         directory: format!("{ENV_ROOT}/{number}/repo"),
@@ -100,6 +101,7 @@ fn env_session(id: &str, number: u64) -> SessionInfo {
 fn cron_session(id: &str) -> SessionInfo {
     SessionInfo {
         id: id.into(),
+        parent_id: None,
         title: "⏰ крон · 10.12".into(),
         agent: String::new(),
         directory: "/tmp/checkout".into(),
@@ -107,6 +109,26 @@ fn cron_session(id: &str) -> SessionInfo {
         outcome: "succeeded".into(),
         total_tokens: 400,
         busy: false,
+    }
+}
+
+/// Дочерний агент крона/чата: не самостоятельный источник (#2284).
+fn child_session(id: &str) -> SessionInfo {
+    SessionInfo {
+        parent_id: Some("ses_cron".into()),
+        title: "Аудит write-path и новых модулей".into(),
+        agent: "general".into(),
+        ..cron_session(id)
+    }
+}
+
+/// Ручной чат владельца: остаётся посессионным источником (#2284).
+fn chat_session(id: &str) -> SessionInfo {
+    SessionInfo {
+        title: "Запуск foilcap ai-toolbox на ноутбуке".into(),
+        agent: "developer".into(),
+        directory: "/tmp/true-wash".into(),
+        ..cron_session(id)
     }
 }
 
@@ -259,6 +281,44 @@ async fn cron_session_still_dreams_per_session() {
     let prompts = sessions.prompts.lock().unwrap();
     assert_eq!(prompts.len(), 1);
     assert!(prompts[0].contains("Post-processing"), "{prompts:?}");
+}
+
+#[tokio::test]
+async fn child_session_of_a_cron_is_not_dreamed() {
+    // Слово владельца 10.12: «на дочек нахуй». Дочерний агент крона — не
+    // отдельный 🌙-ран; его работа входит в родителя.
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(child_session("ses_child"));
+    let (u, _) = task_uc(state, sessions.clone(), vec![]);
+
+    assert_eq!(u.tick().await.unwrap(), 0);
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+    assert!(sessions.spawned.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn manual_chat_still_dreams_per_session() {
+    // Ручной чат владельца не исключаем: у него нет родителя.
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(chat_session("ses_chat"));
+    let (u, _) = task_uc(state, sessions.clone(), vec![]);
+
+    assert_eq!(u.tick().await.unwrap(), 1, "ручной чат дримится как раньше");
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1);
+    assert!(prompts[0].contains("ses_chat"), "{prompts:?}");
 }
 
 #[tokio::test]
