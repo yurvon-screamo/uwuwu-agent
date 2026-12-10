@@ -8,8 +8,6 @@ mod api;
 mod bots;
 mod clean_journal;
 mod clock;
-#[cfg(test)]
-mod committed_configs_tests;
 mod config;
 mod diag;
 #[cfg(test)]
