@@ -74,3 +74,26 @@ fn short_depth_scope_growth_clause_is_present_in_agents_md() {
         &["The scope of a `lite`/`fast` row grown into a rework stops at Needs attention with a question about switching the depth to `full` (or promoting the row to Design)."],
     );
 }
+
+/// #2163: пересмотренный список типов (8 значений, `legacy` слит в
+/// `refactoring`) — канон AGENTS.md и скелет TASK-TEMPLATE.md. Возврат
+/// `legacy` в перечни краснит пины: тип без определения в списке — это
+/// расхождение канона с `TaskType`, а не косметика.
+#[test]
+fn type_lists_drop_legacy_in_canon_docs() {
+    let canon = repo_file("AGENTS.md");
+    assert_clauses(
+        &canon,
+        "AGENTS.md",
+        &["bug | spike | docs | other | feature | refactoring | qa | infrastructure"],
+    );
+    let template = repo_file("TASK-TEMPLATE.md");
+    assert_clauses(
+        &template,
+        "TASK-TEMPLATE.md",
+        &[
+            "**feature** and every type of its pipeline (docs, other, refactoring, qa, infrastructure):",
+            "docs/other/refactoring/qa/infrastructure — records only when the task carries a new or",
+        ],
+    );
+}

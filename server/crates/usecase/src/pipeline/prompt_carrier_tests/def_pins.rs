@@ -212,6 +212,23 @@ fn developer_def_pins_low_only_short_depth_route() {
     );
 }
 
+/// #2163: граница владения глубиной в ревью аналитики — аналитик ставит
+/// глубину при создании, живую строку меняет слово владельца. Пин держит
+/// клаузу целиком (перенос строки свёрнут, прецедент #1828): правка любой
+/// смысловой части краснит тест.
+#[test]
+fn analyst_reviewer_def_pins_depth_ownership() {
+    let reviewer = agent_doc("analyst-reviewer").replace("\n  ", " ");
+    assert_clauses(
+        &reviewer,
+        "analyst-reviewer",
+        &[
+            "The analyst sets `depth` when creating a row; changing the depth of a live row is the owner's `task_edit`",
+            "`fast` is for a row without a tester and without Design",
+        ],
+    );
+}
+
 #[test]
 fn tester_def_pins_reentry_delta_mode() {
     let tester = agent_doc("tester");
