@@ -337,10 +337,6 @@ mod tests {
                 let mut header = tar::Header::new_gnu();
                 header.set_size(body.len() as u64);
                 header.set_mode(0o644);
-                if *path == "pax_global_header" {
-                    // В живом архиве служебная запись имеет тип `g`.
-                    header.set_entry_type(tar::EntryType::new(b'g'));
-                }
                 header.set_cksum();
                 builder
                     .append_data(&mut header, path, *body)
@@ -351,24 +347,53 @@ mod tests {
         gz.finish().expect("gzip finish")
     }
 
-    /// Живой хаб пишет длинное имя не GNU `L`, а расширением PAX `x` с
-    /// `path=`, оставляя в ustar-поле заглушку `<sha1>.data`. Так же
-    /// записываем здесь, чтобы тест держал ветку `pax_extensions`, а не
-    /// `long_pathname` крейта (90d2db55: 508 таких записей из 1734).
+    /// Запись PAX с длиной в префиксе: `<len> <field>=<value>\n`.
+    fn pax_record(field: &str, value: &str) -> String {
+        let payload = format!("{field}={value}\n");
+        let mut len = format!("0 {payload}").len();
+        loop {
+            let next = format!("{len} {payload}").len();
+            if next == len {
+                break;
+            }
+            len = next;
+        }
+        format!("{len} {payload}")
+    }
+
+    /// Живой хаб несёт три носителя имени: короткий и средний ложатся в
+    /// ustar `prefix`/`name`, очень длинный — в PAX `x` с `path=` и заглушкой
+    /// `<sha1>.data`, служебная запись — одной записью типа `g`.
     fn gz_tar_github(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         {
             let mut builder = tar::Builder::new(&mut gz);
             for (path, body) in entries {
-                let mut len = format!("0 path={path}\n").len();
-                loop {
-                    let next = format!("{len} path={path}\n").len();
-                    if next == len {
-                        break;
-                    }
-                    len = next;
+                if *path == "pax_global_header" {
+                    let rec = pax_record("comment", "x");
+                    let mut gh = tar::Header::new_ustar();
+                    gh.set_size(rec.len() as u64);
+                    gh.set_mode(0o644);
+                    gh.set_entry_type(tar::EntryType::new(b'g'));
+                    gh.set_cksum();
+                    builder
+                        .append_data(&mut gh, "pax_global_header", rec.as_bytes())
+                        .expect("global pax");
+                    continue;
                 }
-                let pax = format!("{len} path={path}\n");
+                if path.len() <= 255 {
+                    // Крейт сам разложит имя на ustar prefix/name.
+                    let mut fh = tar::Header::new_ustar();
+                    fh.set_size(body.len() as u64);
+                    fh.set_mode(0o644);
+                    fh.set_entry_type(tar::EntryType::Regular);
+                    fh.set_cksum();
+                    builder
+                        .append_data(&mut fh, path, *body)
+                        .expect("ustar prefix/name");
+                    continue;
+                }
+                let pax = pax_record("path", path);
                 let mut ph = tar::Header::new_ustar();
                 ph.set_size(pax.len() as u64);
                 ph.set_mode(0o644);
