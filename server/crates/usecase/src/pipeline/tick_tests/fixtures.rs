@@ -340,9 +340,9 @@ pub(super) fn plan_review_task(n: u64, session: &str) -> Task {
 /// uwuwu#1798: именованный фикстур моделей — явные значения, не второй
 /// источник из встроенного конфига.
 pub(super) const PEAK_PROVIDER: &str = "zai-coding-plan";
-const FLASH_RAW: &str = "opencode-go/hy4-flash#high";
+const FLASH_RAW: &str = "opencode-go/muse-ember-1.1-free#high";
 const SMART_RAW: &str = "zai-coding-plan/glm-5.4#high";
-const COMMON_RAW: &str = "opencode-go/deepseek-v4.1-flash#high";
+const COMMON_RAW: &str = "opencode-go/muse-ember-1.1-free#high";
 
 pub(super) fn flash_raw() -> String {
     FLASH_RAW.to_string()

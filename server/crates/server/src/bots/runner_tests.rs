@@ -5,8 +5,8 @@
 /// Фикстур алиасов бот-контура (uwuwu#1798) — явные raw-модели.
 fn test_aliases() -> ModelAliases {
     let aliases: HashMap<String, String> = [
-        ("flash", "opencode-go/hy4-flash#high"),
-        ("common", "opencode-go/deepseek-v4.1-flash#high"),
+        ("flash", "opencode-go/muse-ember-1.1-free#high"),
+        ("common", "opencode-go/muse-ember-1.1-free#high"),
         ("smart", "zai-coding-plan/glm-5.4#high"),
     ]
     .into_iter()
@@ -1832,8 +1832,8 @@ fn stop_reason_discriminates_the_three_cases() {
     use uwuwu_usecase::ModelAliases;
     fn test_aliases() -> ModelAliases {
         let aliases: std::collections::HashMap<String, String> = [
-            ("flash", "opencode-go/hy4-flash#high"),
-            ("common", "opencode-go/deepseek-v4.1-flash#high"),
+            ("flash", "opencode-go/muse-ember-1.1-free#high"),
+            ("common", "opencode-go/muse-ember-1.1-free#high"),
             ("smart", "zai-coding-plan/glm-5.4#high"),
         ]
         .into_iter()

@@ -33,8 +33,8 @@ pub(crate) fn blob_limits() -> uwuwu_usecase::BlobLimits {
 /// источник из встроенного конфига и не канон-фолбэк.
 pub(crate) fn models_fixture() -> uwuwu_usecase::SpawnModels {
     let aliases: HashMap<String, String> = [
-        ("flash", "opencode-go/hy4-flash#high"),
-        ("common", "opencode-go/deepseek-v4.1-flash#high"),
+        ("flash", "opencode-go/muse-ember-1.1-free#high"),
+        ("common", "opencode-go/muse-ember-1.1-free#high"),
         ("smart", "zai-coding-plan/glm-5.4#high"),
     ]
     .into_iter()

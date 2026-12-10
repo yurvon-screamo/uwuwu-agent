@@ -17,8 +17,8 @@ fn strings(pairs: &[(&str, &str)]) -> HashMap<String, String> {
 /// Именованный фикстур алиасов — явные raw-модели, не встроенный конфиг.
 fn fixture_alias_raws() -> HashMap<String, String> {
     strings(&[
-        ("flash", "opencode-go/hy4-flash#high"),
-        ("common", "opencode-go/deepseek-v4.1-flash#high"),
+        ("flash", "opencode-go/muse-ember-1.1-free#high"),
+        ("common", "opencode-go/muse-ember-1.1-free#high"),
         ("smart", "zai-coding-plan/glm-5.4#high"),
     ])
 }
@@ -51,15 +51,16 @@ fn from_parts(
 #[test]
 fn complexity_shift_moves_alias_before_raw_model_selection() {
     let models = from_parts(None, None).expect("фикстур валиден");
-    let flash = SpawnModel::parse("opencode-go/hy4-flash#high").unwrap();
-    let common = SpawnModel::parse("opencode-go/deepseek-v4.1-flash#high").unwrap();
+    let flash = SpawnModel::parse("opencode-go/muse-ember-1.1-free#high").unwrap();
+    let common = SpawnModel::parse("opencode-go/muse-ember-1.1-free#high").unwrap();
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::Regular),
         flash
     );
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::High),
-        common
+        common,
+        "alias реально двинулся вверх (raw-строка та же)"
     );
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::Low),
@@ -77,6 +78,12 @@ fn complexity_shift_moves_alias_before_raw_model_selection() {
         smart,
         "высокая на верхней границе — smart остаётся smart"
     );
+    // Под flash и common — одна модель: alias-shift виден только по ключу,
+    // а не по raw-строке, поэтому и проверяем ключ отдельно.
+    assert_eq!(
+        models.alias_for_key_shifted("developer", Complexity::High),
+        ModelAlias::Common
+    );
 }
 
 #[test]
@@ -91,7 +98,7 @@ fn alias_level_stays_available_at_runtime() {
     assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Common));
     assert_eq!(
         models.model_for_alias(ModelAlias::Common),
-        &SpawnModel::parse("opencode-go/deepseek-v4.1-flash#high").unwrap()
+        &SpawnModel::parse("opencode-go/muse-ember-1.1-free#high").unwrap()
     );
 }
 
@@ -130,7 +137,7 @@ fn custom_assignment_moves_agent_and_its_runtime_alias() {
     let models = from_parts(Some(&aliases), Some(&assignments)).expect("карта валидна");
     assert_eq!(
         models.for_agent(Agent::Tester),
-        SpawnModel::parse("opencode-go/hy4-flash#high").unwrap()
+        SpawnModel::parse("opencode-go/muse-ember-1.1-free#high").unwrap()
     );
     assert_eq!(models.alias_for_agent(Agent::Tester), ModelAlias::Flash);
     assert_eq!(
