@@ -75,6 +75,33 @@ fn short_depth_scope_growth_clause_is_present_in_agents_md() {
     );
 }
 
+/// #2163 (UC-1): маршрут по глубине — канон `AGENTS.md` держит его в четырёх
+/// точках: буллет Fast-track (глубина правится `task_edit`, route lite/fast,
+/// закрытый тест-контур), строка таблицы ролей (approve ревьюера результата),
+/// клауза владельца полей живой строки и `task_edit(depth: …)`. Без пина
+/// «`lite` — Design + dev, no tester» теряется зелёным прогоном — сервер
+/// Design не гардит, в In Progress строку переводит рука владельца.
+#[test]
+fn depth_route_clauses_are_pinned_in_agents_md() {
+    let canon = repo_file("AGENTS.md");
+    assert_clauses(
+        &canon,
+        "AGENTS.md",
+        &[
+            // строка ролей: approve ревьювера результата по глубине
+            "| Result reviewer | In Progress (request_changes, Low-only approve), Testing (clean approve), Review (lite/fast approve) |",
+            // буллет Fast-track: точка правки глубины и пара с direct/draft
+            "Pipeline depth (`depth` on `task_create` or `task_edit(depth: …)` — no recreation; a non-full depth is mutually exclusive with direct and draft)",
+            // route lite/fast — «Design остаётся» и «Design нет»
+            "sets the route: `full` — Design + dev + testing; `lite` — Design + dev, no tester; `fast` — In Progress → Result review → Review, no Design and no tester.",
+            // закрытый тест-контур укороченной глубины
+            "A `lite`/`fast` row has the test contour closed: a clean approve → Review, Testing refused.",
+            // владелец полей живой строки
+            "`complexity`, `priority` и `depth` живой строки меняют владелец и аналитик на триаже",
+        ],
+    );
+}
+
 /// #2163: пересмотренный список типов (8 значений, `legacy` слит в
 /// `refactoring`) — канон AGENTS.md и скелет TASK-TEMPLATE.md. Клауза
 /// перечня идёт до `| infrastructure. Definitions`, поэтому дописанный в
@@ -100,8 +127,9 @@ fn type_lists_drop_legacy_in_canon_docs() {
 }
 
 /// #2163 (NFT-1): определения восьми типов в general-каноне — каждая
-/// клауза свёрена дословно, состав типов — из канона `TASK_TYPES`: тип без
-/// определения или переписанное определение краснит пин.
+/// клауза свёрена дословно, а имена определений сверяются множеством с
+/// каноном `TASK_TYPES` (не только числом): переименованный тип, тип без
+/// определения и лишнее определение краснят пин.
 #[test]
 fn type_definitions_are_pinned_in_agents_md() {
     let expected: &[(&str, &str)] = &[
@@ -129,11 +157,6 @@ fn type_definitions_are_pinned_in_agents_md() {
             "a question, a summary, a one-off order without a repository artifact",
         ),
     ];
-    assert_eq!(
-        expected.len(),
-        crate::naming::TASK_TYPES.len(),
-        "определения покрывают ровно канон типов"
-    );
     let canon = repo_file("AGENTS.md");
     for (kind, definition) in expected {
         let clause = format!("{kind} — {definition}");
@@ -142,10 +165,54 @@ fn type_definitions_are_pinned_in_agents_md() {
             "AGENTS.md: определение типа «{kind}» потеряно или переписано"
         );
     }
+    // Имена — из текста канона, а не из списка ожиданий: набор обязан
+    // совпасть с `TASK_TYPES` (как в пине матрицы у аналитика).
+    let definitions = definitions_segment(&canon);
+    let mut names = definition_names(definitions);
+    names.sort_unstable();
+    let mut canon_names: Vec<String> = crate::naming::TASK_TYPES
+        .iter()
+        .map(|t| crate::naming::task_type_name(*t).to_string())
+        .collect();
+    canon_names.sort_unstable();
+    assert_eq!(
+        names, canon_names,
+        "AGENTS.md: определения покрывают ровно канон типов — без пропусков и без чужих"
+    );
     // UC-2: матрица — рекомендация триажа, не запрет
     assert_clauses(
         &canon,
         "AGENTS.md",
         &["Depth matrix type → depth — `agents/analyst.md` (Contract): the recommendation for triage, not a ban; a deviation is fixed with a reason in the body."],
     );
+}
+
+/// Куски строки Type-колонки: «Definitions: …» до клаузы матрицы.
+fn definitions_segment(canon: &str) -> &str {
+    let line = canon
+        .lines()
+        .find(|l| l.starts_with("- Type column"))
+        .expect("AGENTS.md: строка Type-колонки на месте");
+    let start = line
+        .find("Definitions: ")
+        .expect("AGENTS.md: перечень определений на месте")
+        + "Definitions: ".len();
+    let end = line
+        .find(". Depth matrix type → depth")
+        .expect("AGENTS.md: клауза матрицы на месте");
+    &line[start..end + 1]
+}
+
+/// Имена определений из сегмента: в каждом куске после «; » имя стоит
+/// перед « — ». Кусок без « — » или с длинной фразой перед ним
+/// («no reproduction → ask)») именем не считается.
+fn definition_names(segment: &str) -> Vec<String> {
+    segment
+        .split("; ")
+        .filter_map(|chunk| chunk.split(" — ").next())
+        .filter(|word| {
+            !word.is_empty() && word.len() < 20 && word.chars().all(|c| c.is_ascii_lowercase())
+        })
+        .map(str::to_string)
+        .collect()
 }
