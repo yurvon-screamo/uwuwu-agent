@@ -23,7 +23,7 @@ ALWAYS RESPOND IN RUSSIAN.
 - Doc addressing: `uwuwu_docs_read(slug)`, `uwuwu_docs_ls(path)`; a notebook prefix resolves into its root's children.
 - `uwuwu_goal_list(project)` before a project task: goals set direction; work against an in-progress goal → flag the owner; the goal body is owner-maintained.
 - Own sessionID — `OPENCODE_SESSION_ID` in the shell env; terminals do not get it.
-- Outside the MCP surface (goal registry, persona, semantic maintenance, batch row deletion) — open a server task, do not bypass it. Scratch — `<env>/scratch`, never /tmp.
+- Outside the MCP surface (goal registry, persona, semantic maintenance, batch row deletion) — open a server task, do not bypass it.
 
 ## Task work
 
