@@ -1296,8 +1296,9 @@ async fn task_create_fast_depth_short_pipe() {
 }
 
 /// #2163, сценарий 1 приёмки: строка «Упрощённый» (русская форма аргумента)
-/// идёт с Design и без тест-контура — тестер по ней не спавнится, обе ветки
-/// входа в Testing закрыты, выход из ревью результата — только в Review.
+/// идёт с Design и без тест-контура — обе ветки входа в Testing закрыты,
+/// выход из ревью результата только в Review; спавн тестера на живой тик
+/// держит пин стенда `depth_route_stand_e2e`.
 #[tokio::test]
 async fn task_create_lite_depth_accepts_russian_form_and_keeps_design() {
     let (tools, _memory) = hub();
@@ -1374,42 +1375,57 @@ async fn task_create_lite_depth_accepts_russian_form_and_keeps_design() {
     .expect("Result review → Review открыт");
 }
 
-/// #2163: пустая строка глубины — «не задано» (дескриптор обещает: ячейка
-/// не трогается, читается Полной), а не ошибка разбора: клиенты шлют пустое
-/// из разобранной формы.
+/// #2163: пустая строка глубины — «не задано»: ячейка не трогается, строка
+/// сохраняет свою глубину. Проба на строке «Упрощённый», а не на пустой:
+/// пустая читается Полной, и разница «не тронута»/«записана Полная» видна
+/// только на укороченном значении (ревью тестов, раунд 1).
 #[tokio::test]
 async fn empty_depth_argument_leaves_the_cell_untouched() {
     let (tools, _memory) = hub();
     let created = call(
         &tools,
         "task_create",
-        json!({ "project": "uwuwu", "title": "пустая глубина", "body": "б", "depth": "" }),
+        json!({ "project": "uwuwu", "title": "пустая глубина", "body": "б", "depth": "lite" }),
     )
     .await
     .expect("пустое значение — не ошибка разбора");
     let n = receipt_number(&created);
-    let card = call(&tools, "task_get", json!({ "number": n }))
-        .await
-        .expect("task_get ок");
-    assert!(
-        card.contains("depth: full"),
-        "пустая ячейка читается Полной: {card}"
-    );
     call(
         &tools,
         "task_edit",
-        json!({ "number": n, "depth": "", "priority": "medium" }),
+        json!({ "number": n, "depth": "", "priority": "medium", "automerge": true }),
     )
     .await
     .expect("пустая глубина не мешает непустому патчу");
     let card = call(&tools, "task_get", json!({ "number": n }))
         .await
         .expect("task_get ок");
-    assert!(card.contains("depth: full"), "ячейка не тронута: {card}");
+    assert!(
+        card.contains("depth: lite"),
+        "пустое значение не сбрасывает глубину: {card}"
+    );
+    // следствие: тест-контур по-прежнему закрыт
+    call(
+        &tools,
+        "task_edit",
+        json!({ "number": n, "status": "In Progress" }),
+    )
+    .await
+    .expect("Analys → In Progress легален");
+    let refused = call(
+        &tools,
+        "task_edit",
+        json!({ "number": n, "status": "Testing" }),
+    )
+    .await
+    .expect_err("тест-контур укороченной строки закрыт");
+    assert!(refused.contains("test contour is closed"), "{refused}");
 }
 
 /// #2163, сценарий 3 приёмки: смена глубины на живой строке с вопросом
 /// владельцу (Needs attention) — ячейка пишется, номер, тело и тред целы.
+/// Клауза сценария «после возврата в In Progress тест-контур закрыт» —
+/// пин `task_edit_turns_an_existing_row_into_fast_depth` там же.
 #[tokio::test]
 async fn task_edit_depth_on_needs_attention_row_keeps_number_body_and_thread() {
     let (tools, _memory) = hub();
