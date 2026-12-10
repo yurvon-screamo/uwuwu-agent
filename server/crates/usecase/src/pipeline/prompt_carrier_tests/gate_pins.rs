@@ -76,16 +76,17 @@ fn short_depth_scope_growth_clause_is_present_in_agents_md() {
 }
 
 /// #2163: пересмотренный список типов (8 значений, `legacy` слит в
-/// `refactoring`) — канон AGENTS.md и скелет TASK-TEMPLATE.md. Возврат
-/// `legacy` в перечни краснит пины: тип без определения в списке — это
-/// расхождение канона с `TaskType`, а не косметика.
+/// `refactoring`) — канон AGENTS.md и скелет TASK-TEMPLATE.md. Клауза
+/// перечня идёт до `| infrastructure. Definitions`, поэтому дописанный в
+/// конец `| legacy` тоже краснит пин; определения типов держит соседний
+/// `type_definitions_are_pinned_in_agents_md`.
 #[test]
 fn type_lists_drop_legacy_in_canon_docs() {
     let canon = repo_file("AGENTS.md");
     assert_clauses(
         &canon,
         "AGENTS.md",
-        &["bug | spike | docs | other | feature | refactoring | qa | infrastructure"],
+        &["bug | spike | docs | other | feature | refactoring | qa | infrastructure. Definitions:"],
     );
     let template = repo_file("TASK-TEMPLATE.md");
     assert_clauses(
@@ -95,5 +96,56 @@ fn type_lists_drop_legacy_in_canon_docs() {
             "**feature** and every type of its pipeline (docs, other, refactoring, qa, infrastructure):",
             "docs/other/refactoring/qa/infrastructure — records only when the task carries a new or",
         ],
+    );
+}
+
+/// #2163 (NFT-1): определения восьми типов в general-каноне — каждая
+/// клауза свёрена дословно, состав типов — из канона `TASK_TYPES`: тип без
+/// определения или переписанное определение краснит пин.
+#[test]
+fn type_definitions_are_pinned_in_agents_md() {
+    let expected: &[(&str, &str)] = &[
+        (
+            "bug",
+            "behavior diverging from the expected, a repro needed (strict TDD, red first; no reproduction → ask)",
+        ),
+        ("feature", "new or changed behavior"),
+        (
+            "refactoring",
+            "code shape without new functionality, including removal of dead and legacy code (`legacy` is merged here)",
+        ),
+        (
+            "infrastructure",
+            "the live contour: deploy, configs, creds, CI, daemons, data migrations",
+        ),
+        (
+            "spike",
+            "research, the answer is a conclusion, not code (no code, body report → Needs attention)",
+        ),
+        ("qa", "tests and check contours, no production code"),
+        ("docs", "text: wiki, README, task bodies"),
+        (
+            "other",
+            "a question, a summary, a one-off order without a repository artifact",
+        ),
+    ];
+    assert_eq!(
+        expected.len(),
+        crate::naming::TASK_TYPES.len(),
+        "определения покрывают ровно канон типов"
+    );
+    let canon = repo_file("AGENTS.md");
+    for (kind, definition) in expected {
+        let clause = format!("{kind} — {definition}");
+        assert!(
+            canon.contains(&clause),
+            "AGENTS.md: определение типа «{kind}» потеряно или переписано"
+        );
+    }
+    // UC-2: матрица — рекомендация триажа, не запрет
+    assert_clauses(
+        &canon,
+        "AGENTS.md",
+        &["Depth matrix type → depth — `agents/analyst.md` (Contract): the recommendation for triage, not a ban; a deviation is fixed with a reason in the body."],
     );
 }

@@ -229,6 +229,117 @@ fn analyst_reviewer_def_pins_depth_ownership() {
     );
 }
 
+/// #2163 (UC-2): матрица «тип → глубина» у аналитика — второй предмет
+/// задачи, а не украшение дефа. Пин держит каждую строку (тип, глубина,
+/// причина) и покрытие: тип канона без строки матрицы или чужая строка —
+/// красный. Правка одной клетки (docs → `full`) краснит пин.
+#[test]
+fn analyst_def_pins_depth_matrix_rows() {
+    // Ожидание — значения из утверждённой матрицы; состав типов — из
+    // канона (`TASK_TYPES`), чтобы строка и тип не разъезжались.
+    let expected: &[(&str, &str, &str)] = &[
+        (
+            "bug",
+            "`full`",
+            "the red test and the test contour are the fix",
+        ),
+        (
+            "feature",
+            "`full`",
+            "the plan and the tests are part of the work",
+        ),
+        (
+            "refactoring",
+            "`full`",
+            "tests prove the behavior did not change",
+        ),
+        (
+            "infrastructure",
+            "`full`",
+            "the price of an error on the live contour",
+        ),
+        (
+            "spike",
+            "`lite`",
+            "the plan of hypotheses matters, there is nothing to test",
+        ),
+        ("qa", "`lite`", "the test author is not a separate tester"),
+        ("docs", "`fast`", "no plan and no test contour"),
+        ("other", "`fast`", "the pipe is rare and short"),
+    ];
+    let analyst = agent_doc("analyst");
+    let rows = depth_matrix_rows(&analyst);
+    assert!(
+        !rows.is_empty(),
+        "analyst: таблица «Type | Depth | Why» не найдена в дефе"
+    );
+    for (kind, depth, why) in expected {
+        assert!(
+            rows.iter()
+                .any(|(t, d, w)| t == kind && d == depth && w == why),
+            "analyst: строка матрицы «{kind} | {depth} | {why}» потеряна или изменена"
+        );
+    }
+    let mut matrix_types: Vec<&str> = rows.iter().map(|(t, _, _)| t.as_str()).collect();
+    matrix_types.sort_unstable();
+    let mut canon_types: Vec<&str> = crate::naming::TASK_TYPES
+        .iter()
+        .map(|t| crate::naming::task_type_name(*t))
+        .collect();
+    canon_types.sort_unstable();
+    assert_eq!(
+        matrix_types, canon_types,
+        "analyst: матрица покрывает ровно канон типов — без чужих и без пропусков"
+    );
+    assert_clauses(
+        &analyst,
+        "analyst",
+        &[
+            "The matrix is a recommendation for triage, not a ban: a deviation is legal, fix the reason in the body",
+        ],
+    );
+}
+
+/// Строки таблицы «Type | Depth | Why» дефа аналитика: (тип, глубина,
+/// причина). Разделитель шапки и чужие таблицы не попадают.
+fn depth_matrix_rows(doc: &str) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in doc.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("| Type | Depth | Why |") {
+            inside = true;
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        if !trimmed.starts_with('|') {
+            break;
+        }
+        let cells: Vec<&str> = trimmed
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect();
+        if cells.len() != 3 {
+            continue;
+        }
+        if cells
+            .iter()
+            .all(|c| c.chars().all(|ch| ch == '-' || ch == ':'))
+        {
+            continue; // разделитель шапки
+        }
+        out.push((
+            cells[0].to_string(),
+            cells[1].to_string(),
+            cells[2].to_string(),
+        ));
+    }
+    out
+}
+
 #[test]
 fn tester_def_pins_reentry_delta_mode() {
     let tester = agent_doc("tester");
