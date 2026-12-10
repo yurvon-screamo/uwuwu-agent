@@ -1374,6 +1374,40 @@ async fn task_create_lite_depth_accepts_russian_form_and_keeps_design() {
     .expect("Result review → Review открыт");
 }
 
+/// #2163: пустая строка глубины — «не задано» (дескриптор обещает: ячейка
+/// не трогается, читается Полной), а не ошибка разбора: клиенты шлют пустое
+/// из разобранной формы.
+#[tokio::test]
+async fn empty_depth_argument_leaves_the_cell_untouched() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "пустая глубина", "body": "б", "depth": "" }),
+    )
+    .await
+    .expect("пустое значение — не ошибка разбора");
+    let n = receipt_number(&created);
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(
+        card.contains("depth: full"),
+        "пустая ячейка читается Полной: {card}"
+    );
+    call(
+        &tools,
+        "task_edit",
+        json!({ "number": n, "depth": "", "priority": "medium" }),
+    )
+    .await
+    .expect("пустая глубина не мешает непустому патчу");
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(card.contains("depth: full"), "ячейка не тронута: {card}");
+}
+
 /// #2163, сценарий 3 приёмки: смена глубины на живой строке с вопросом
 /// владельцу (Needs attention) — ячейка пишется, номер, тело и тред целы.
 #[tokio::test]
