@@ -2898,3 +2898,141 @@ async fn docs_grep_prefix_miss_is_zero_not_a_refusal() {
     assert!(out.contains("matches: 0") && out.contains("docs_seen: 0"));
     assert_eq!(out.lines().count(), 1, "хитов нет");
 }
+
+/// Пин тестировщика uwuwu#2053: главный путь тула по проводу MCP.
+/// Диспетчерные пины выше не покрывают JSON-RPC-конверт и bearer —
+/// агент видит именно их, а не результат прямого `tools.call`.
+#[tokio::test]
+async fn docs_grep_over_mcp_wire_returns_string_header_and_parseable_hits() {
+    // Arrange
+    let app = super::mcp_router(Arc::new(super::McpState {
+        bearer: Arc::new("t-bearer".into()),
+        tools: hub(),
+        oauth: None,
+    }));
+    let slug = "Projects/uwuwu/Grep wire fixture 2053";
+    let seeded = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_write",
+        json!({ "slug": slug, "content": "MARKER2053 aaMARKER2053\n" }),
+    )
+    .await;
+    assert_eq!(seeded["result"]["isError"], Value::Bool(false), "{seeded}");
+    let stored = mcp_call(&app, "t-bearer", "docs_read", json!({ "slug": slug })).await;
+    let stored = stored["result"]["content"][0]["text"]
+        .as_str()
+        .expect("сид прочитан")
+        .to_string();
+    let (line_no, line) = stored
+        .lines()
+        .enumerate()
+        .find(|(_, l)| l.contains("MARKER2053"))
+        .expect("игла в сиде");
+    let cols: Vec<_> = line.match_indices("MARKER2053").map(|(i, _)| i).collect();
+
+    // Act
+    let answer = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_grep",
+        json!({ "pattern": "MARKER2053", "path": "Projects/uwuwu" }),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(answer["result"]["isError"], Value::Bool(false), "{answer}");
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .expect("форма возврата — строка");
+    let mut lines = text.lines();
+    let head = lines.next().expect("сводка первой строкой");
+    assert!(
+        head.starts_with("sha: 0000000000000000000000000000000000000000; matches: 2; lines: 1; shown: 2; truncated: no; docs_seen: 1"),
+        "сводка: {head}"
+    );
+    let hits: Vec<_> = lines.collect();
+    assert_eq!(hits.len(), 2, "два вхождения на одной строке: {text}");
+    for (hit, col) in hits.iter().zip(cols) {
+        assert_eq!(hit.split('\t').count(), 4, "три табуляции: {hit}");
+        assert!(
+            hit.starts_with(&format!("{slug}\t{}\t{col}\t", line_no + 1)),
+            "строка и 0-based колонка: {hit}"
+        );
+    }
+}
+
+/// Пин тестировщика uwuwu#2053: по проводу MCP «нет вхождений» —
+/// не отказ; опечатка в префиксе видна по `docs_seen: 0`, а не по isError.
+#[tokio::test]
+async fn docs_grep_over_mcp_wire_distinguishes_honest_zero_from_refusal() {
+    // Arrange
+    let app = super::mcp_router(Arc::new(super::McpState {
+        bearer: Arc::new("t-bearer".into()),
+        tools: hub(),
+        oauth: None,
+    }));
+    let seeded = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_write",
+        json!({ "slug": "Projects/uwuwu/Grep zero fixture 2053", "content": "MARKER2053\n" }),
+    )
+    .await;
+    assert_eq!(seeded["result"]["isError"], Value::Bool(false), "{seeded}");
+
+    // Act
+    let absent = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_grep",
+        json!({ "pattern": "NEEDLE_ABSENT_2053", "path": "Projects/uwuwu" }),
+    )
+    .await;
+    let typo = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_grep",
+        json!({ "pattern": "MARKER2053", "path": "Projects/nonexistent" }),
+    )
+    .await;
+    let bad = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_grep",
+        json!({ "pattern": "MARKER2053\nпродолжение" }),
+    )
+    .await;
+
+    // Assert
+    let absent_text = absent["result"]["content"][0]["text"]
+        .as_str()
+        .expect("строка")
+        .lines()
+        .next()
+        .expect("сводка");
+    assert_eq!(absent["result"]["isError"], Value::Bool(false), "{absent}");
+    assert!(
+        absent_text.contains("matches: 0") && absent_text.contains("docs_seen: 1"),
+        "{absent_text}"
+    );
+    let typo_text = typo["result"]["content"][0]["text"]
+        .as_str()
+        .expect("строка")
+        .lines()
+        .next()
+        .expect("сводка");
+    assert_eq!(typo["result"]["isError"], Value::Bool(false), "{typo}");
+    assert!(
+        typo_text.contains("matches: 0") && typo_text.contains("docs_seen: 0"),
+        "{typo_text}"
+    );
+    assert_eq!(bad["result"]["isError"], Value::Bool(true), "{bad}");
+    assert!(
+        bad["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("pattern must be a single line"),
+        "{bad}"
+    );
+}
