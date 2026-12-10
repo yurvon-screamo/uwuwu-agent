@@ -1295,6 +1295,144 @@ async fn task_create_fast_depth_short_pipe() {
     .expect("fact_track-ребро ReviewResult → Review открыто");
 }
 
+/// #2163, сценарий 1 приёмки: строка «Упрощённый» (русская форма аргумента)
+/// идёт с Design и без тест-контура — тестер по ней не спавнится, обе ветки
+/// входа в Testing закрыты, выход из ревью результата — только в Review.
+#[tokio::test]
+async fn task_create_lite_depth_accepts_russian_form_and_keeps_design() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "глубина по-русски", "body": "б", "depth": "Упрощённый" }),
+    )
+    .await
+    .expect("русская форма глубины — легальный аргумент границы MCP");
+    assert!(
+        created.contains("depth lite"),
+        "квитанция называет глубину: {created}"
+    );
+    let n = receipt_number(&created);
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get ок");
+    assert!(card.contains("depth: lite"), "fm несёт глубину: {card}");
+
+    // выход из Analys (гейт полей) и маршрут до Design: lite Design не теряет
+    call(
+        &tools,
+        "task_edit",
+        json!({ "number": n, "priority": "medium", "automerge": true }),
+    )
+    .await
+    .expect("поля разбора заполнены (гейт Analys)");
+    for to in ["Review Analys", "Todo", "Design"] {
+        call(&tools, "task_edit", json!({ "number": n, "status": to }))
+            .await
+            .unwrap_or_else(|e| panic!("ход в {to} легален: {e}"));
+    }
+    // тест-контур закрыт: оба входа в Testing запрещены, выход — в Review
+    call(
+        &tools,
+        "task_edit",
+        json!({ "number": n, "status": "In Progress" }),
+    )
+    .await
+    .expect("Design → In Progress легален");
+    let busy = call(
+        &tools,
+        "task_edit",
+        json!({ "number": n, "status": "Testing" }),
+    )
+    .await
+    .expect_err("In Progress → Testing закрыт укороченной глубине");
+    assert!(busy.contains("test contour is closed"), "{busy}");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "number": n, "status": "Result review" }),
+    )
+    .await
+    .expect("In Progress → Result review легален");
+    let verdict = call(
+        &tools,
+        "task_edit",
+        json!({ "number": n, "status": "Testing" }),
+    )
+    .await
+    .expect_err("Result review → Testing закрыт укороченной глубине");
+    assert!(
+        verdict.contains("clean approve goes to Review"),
+        "{verdict}"
+    );
+    call(
+        &tools,
+        "task_edit",
+        json!({ "number": n, "status": "Review" }),
+    )
+    .await
+    .expect("Result review → Review открыт");
+}
+
+/// #2163, сценарий 3 приёмки: смена глубины на живой строке с вопросом
+/// владельцу (Needs attention) — ячейка пишется, номер, тело и тред целы.
+#[tokio::test]
+async fn task_edit_depth_on_needs_attention_row_keeps_number_body_and_thread() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "глубина на строке с вопросом", "body": "## Постановка\n\nтело на месте", "priority": "medium" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    call(
+        &tools,
+        "task_comment",
+        json!({ "number": n, "text": "тред остаётся на месте" }),
+    )
+    .await
+    .expect("коммент поставлен");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "number": n, "status": "Needs attention" }),
+    )
+    .await
+    .expect("Analys → Needs attention легален");
+    let before = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get до правки");
+    call(&tools, "task_edit", json!({ "number": n, "depth": "fast" }))
+        .await
+        .expect("укороченная глубина на Needs attention проходит");
+    let after = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("task_get после правки");
+    let fm = |card: &str, key: &str| {
+        card.lines()
+            .find_map(|l| l.strip_prefix(&format!("{key}: ")).map(|v| v.to_string()))
+            .unwrap_or_else(|| panic!("fm-ключ {key} в карточке: {card}"))
+    };
+    assert!(after.contains("depth: fast"), "глубина записана: {after}");
+    assert!(
+        after.lines().next() == before.lines().next(),
+        "номер, тайтл и статус не сдвинулись"
+    );
+    assert!(after.contains("Needs attention"), "стадия та же: {after}");
+    assert_eq!(
+        fm(&after, "body_hash"),
+        fm(&before, "body_hash"),
+        "тело цело"
+    );
+    assert_eq!(fm(&after, "body_bytes"), fm(&before, "body_bytes"));
+    assert!(
+        after.contains("тред остаётся на месте"),
+        "тред не тронут: {after}"
+    );
+}
+
 /// #2163 (ранее #1989): глубина ставится на существующей строке одной
 /// правкой — без пересоздания и смены номера.
 #[tokio::test]
