@@ -55,6 +55,9 @@ pub struct EnvGcOutcome {
     pub candidates: usize,
     /// Строк, удержанных живой сессией в env (переедут следующим тиком).
     pub held_live: usize,
+    /// Строк, удержанных незавершённым задачным раном дримера (слово
+    /// владельца 10.12: очистка только после дримера).
+    pub held_dream: usize,
     /// Строк батча, принятых исполнителем одной командой (растёт только
     /// после Ok команды; транспортный отказ — все failed, dispatched = 0).
     pub dispatched: usize,
@@ -85,6 +88,9 @@ pub struct EnvGcCtx<'a> {
     pub models: &'a SpawnModels,
     /// Носитель доски — свежие пробы статуса строк (ревалидация ревайва).
     pub board: &'a dyn TaskBoardRepo,
+    /// Метки задачного дримера: env и сессии строки — материал её рана,
+    /// снос ждёт пост-обработку (слово владельца 10.12).
+    pub task_dreams: &'a dyn crate::ports::TaskDreamerStore,
     /// Строки с уже исчезнувшим env — не занимают батч.
     pub gone: &'a EnvGcGone,
 }
@@ -193,6 +199,25 @@ pub async fn sweep_envs(ctx: &EnvGcCtx<'_>, policy: EnvGcPolicy) -> UsecaseResul
     {
         if ctx.gone.is_gone(ctx.board_name, t.number(), t.closed_at()) {
             out.gone += 1;
+        } else if ctx.task_dreams.seeded()
+            && crate::pipeline::dreamer::task_dream_pending(
+                ctx.task_dreams
+                    .task_dream(&format!("{}#{}", ctx.board_name, t.number())),
+                t.closed_at(),
+            )
+        {
+            // Слово владельца 10.12: очистка только после дримера. Пик-окно
+            // или CUP могут держать задачный ран часами, а env-gc сносит
+            // env и сессии строки уже через час после закрытия: материал
+            // рана исчез бы до пост-обработки. До seed-миграции меток нет
+            // по определению — тогда снос идёт как раньше.
+            out.held_dream += 1;
+            tracing::info!(
+                event = "env.gc.held_dream",
+                board = ctx.board_name,
+                number = t.number(),
+                "задачный ран дримера ещё не отработал — снос после дримера"
+            );
         } else {
             candidates.push(t);
         }
@@ -308,6 +333,7 @@ pub async fn sweep_envs(ctx: &EnvGcCtx<'_>, policy: EnvGcPolicy) -> UsecaseResul
         board = ctx.board_name,
         candidates = out.candidates,
         held = out.held_live,
+        held_dream = out.held_dream,
         revoked = out.revoked,
         gone = out.gone,
         batch = batch.len(),
