@@ -207,3 +207,19 @@ fn tester_def_pins_reentry_delta_mode() {
         &["**Delta mode (a re-entry after the bug loop)**"],
     );
 }
+
+#[test]
+fn tester_def_pins_coverage_pin_red_proof() {
+    // #2283: пин покрытия без красного доказательства пином не является —
+    // тестер обобщал мутации проверенных групп на все. Мутации канон-доков
+    // гоняются в detached ворктри, иначе правка уходит в живые инструкции сессии.
+    let tester = agent_doc("tester");
+    assert_clauses(
+        &tester,
+        "tester",
+        &[
+            "A coverage pin goes to push only after it was seen red",
+            "Mutate canon docs in a detached worktree, not the live one",
+        ],
+    );
+}
