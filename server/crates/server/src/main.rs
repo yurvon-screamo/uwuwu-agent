@@ -827,8 +827,8 @@ async fn run(
         let clock2 = clock.clone();
 
         // На локальной Ollama квотных 429 больше нет (#1687): любой отказ
-        // синка (транспорт, таймаут, неверный ответ) — час тишины, чтобы не
-        // долбить лежащий релей каждые 180 с.
+        // синка (транспорт, таймаут, неверный ответ) — пауза [search] sync_backoff_ms,
+        // чтобы не долбить лежащий релей каждые poll_sec.
         let backoff_until = Arc::new(std::sync::Mutex::new(0u64));
         sidecars.push(Sidecar {
             name: "semantic-sync".into(),
@@ -856,7 +856,7 @@ async fn run(
                             *backoff.lock().expect("backoff lock") = until;
                             tracing::warn!(event = "semantic.backoff",
                                 until_ms = until, error = %e,
-                                "Semantic sync: отказ, тишина на час");
+                                "Semantic sync: отказ, тишина до until_ms ([search] sync_backoff_ms)");
                             Ok(())
                         }
                     }
@@ -878,7 +878,7 @@ async fn run(
     }));
 
     // Срез B' #1294: разводка «куча vs cgroup-учёт» — первая точка сразу
-    // (бут), дальше каждые 30 мин (page cache от mmap LanceDB прогревается
+    // (бут), дальше по [pipeline] memory_snapshot_period_ms (page cache от mmap LanceDB прогревается
     // работой; Railway-метрика = cgroup current, куча = RSS).
     let memory_task = tokio::spawn(memory_loop());
 
@@ -1137,7 +1137,7 @@ async fn incident_signal(
 
 /// Сигнал лимитного окна (#1477): паузы — не инцидент сбоя, а норма
 /// контура; владельцу нужен факт начала окна — один ТГ на окно
-/// (threshold 1, cooldown 6 ч ≥ окна). [notify] не настроен — громкий лог.
+/// (порог и кулдаун из [pipeline]). [notify] не настроен — громкий лог.
 async fn limit_pause_signal(
     notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
     loudness: &mut IncidentLoudness,

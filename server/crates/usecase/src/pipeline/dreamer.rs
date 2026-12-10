@@ -10,8 +10,6 @@ use crate::spawn_models::SpawnModels;
 use std::sync::Arc;
 use uwuwu_domain::{Agent, AgentSlot, PeakWindow};
 
-// Idle-порог — [pipeline] dreamer_idle_ms (uwuwu#1798).
-
 /// Страховка от вечного маркера `tool-calls` после оборванного хода:
 /// глубокий прогон может длиться часами, но маркер старше горизонта
 /// уже не удерживает пост-обработку (прецедент зомби-гарда session_busy).
@@ -149,6 +147,7 @@ impl DreamerUseCase {
         if s.outcome.is_empty() || s.total_tokens == 0 {
             return false;
         }
+        // Idle-порог — [pipeline] dreamer_idle_ms (uwuwu#1798).
         if now.saturating_sub(s.updated_ms) <= crate::runtime_values::dreamer_idle_ms() {
             return false;
         }

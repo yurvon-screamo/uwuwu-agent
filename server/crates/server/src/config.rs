@@ -50,9 +50,8 @@ pub struct ExecutorCfg {
 }
 
 /// Дополнительный именованный исполнитель ([[executors]]): подмножество
-/// полей дефолтного — карта моделей у именованных не вводится: модель
-/// кладётся сервером в тело спавна из карты `[executor.models]` /
-/// (`#1154`: модель кладётся сервером в тело спавна).
+/// полей дефолтного — карта моделей у именованных не вводится: сервер
+/// кладёт модель в тело спавна из карты `[executor.models]` (#1154).
 #[derive(Debug, Clone, Deserialize)]
 pub struct NamedExecutorCfg {
     pub name: String,
@@ -598,7 +597,6 @@ impl Config {
     /// Обязательность секций рантайма (uwuwu#1798): секции — не `Option`,
     /// отсутствие поля ловит serde с именем, лишний ключ — deny_unknown_fields.
     /// Здесь проверяются состав карт, нуль-семантика и коридоры.
-    /// Все старт-проверки по секциям; отказ называет ключ и секцию.
     /// Старт-проверки по секциям конфига; отказ называет ключ и секцию.
     fn validate_runtime(&self) -> Result<(), ConfigError> {
         self.validate_executor()?;
@@ -755,16 +753,21 @@ impl Config {
                 "executor_unavailable_cooldown_ms",
                 p.executor_unavailable_cooldown_ms > 0,
             ),
-            ("cron_dir", !p.cron_dir.trim().is_empty()),
-            (
-                "task_env_gc_script",
-                !p.task_env_gc_script.trim().is_empty(),
-            ),
-            ("peak_provider", !p.peak_provider.trim().is_empty()),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
                     "[pipeline] {name} должен быть > 0"
+                )));
+            }
+        }
+        for (name, empty) in [
+            ("cron_dir", p.cron_dir.trim().is_empty()),
+            ("task_env_gc_script", p.task_env_gc_script.trim().is_empty()),
+            ("peak_provider", p.peak_provider.trim().is_empty()),
+        ] {
+            if empty {
+                return Err(ConfigError::Validation(format!(
+                    "[pipeline] {name} не может быть пустым"
                 )));
             }
         }
@@ -787,13 +790,17 @@ impl Config {
             ("query_overfetch_factor", s.query_overfetch_factor > 0),
             ("retention_secs", s.retention_secs > 0),
             ("sync_backoff_ms", s.sync_backoff_ms > 0),
-            ("embed_model", !s.embed_model.trim().is_empty()),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
                     "[search] {name} должен быть > 0"
                 )));
             }
+        }
+        if s.embed_model.trim().is_empty() {
+            return Err(ConfigError::Validation(
+                "[search] embed_model не может быть пустым".into(),
+            ));
         }
         Ok(())
     }
@@ -1966,6 +1973,8 @@ env_root = "/tmp/env"
     fn zero_runtime_keys_are_rejected_on_load_with_key_and_section() {
         for (key, section) in [
             ("budget_floor", "pipeline"),
+            ("questions_round_cap", "pipeline"),
+            ("questions_ttl_ms", "pipeline"),
             ("env_gc_verdict_deadline_ms", "pipeline"),
             ("env_gc_bootstrap_delete_attempts", "pipeline"),
             ("presign_put_ttl_secs", "blob"),

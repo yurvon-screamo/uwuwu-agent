@@ -395,8 +395,7 @@ impl JsonStateStore {
                     guard.review_verdicts.remove(&k);
                 }
             }
-            // Возрастной GC реестров постов и курсоров: неделя — горизонт
-            // журнала комментов задачи.
+            // Возрастной GC реестров постов и курсоров: горизонт — [api] post_retention_days.
             let week_ago = self.clock.now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
             guard.seen.retain(|_, entry| entry.at_ms >= week_ago);
             if guard.seen.len() > uwuwu_usecase::runtime_values::state_cap() {
@@ -417,7 +416,7 @@ impl JsonStateStore {
             }
             // legacy-ключи триажа (эпоха до #1135) — вечный мёртвый груз
             guard.spawns.retain(|k, _| !k.ends_with(":triage"));
-            // Реестр серверных постов (#1204): записи старше недели мертвы
+            // Реестр серверных постов (#1204): записи старше [api] post_retention_days мертвы
             // (журнал комментов задачи держит последнюю сотню) — возрастной
             // GC; кап — страховка от аномального роста.
             let week_ago = self.clock.now_ms().saturating_sub(
@@ -1915,7 +1914,7 @@ mod tests {
 
     #[test]
     fn review_rounds_gc_caps_the_map() {
-        // #1311: GC-кап 5000 в save_now — карта счётчиков не растёт вечно
+        // #1311: GC-кап [pipeline] state_cap в save_now — карта счётчиков не растёт вечно
         // (сиблинг-семантика spawn_loops/own_comments); срез — старейший
         // ключ (BTreeMap-порядок)
         let dir = std::env::temp_dir().join(format!("uwuwu-state-rr-gc-{}", std::process::id()));
@@ -1972,7 +1971,7 @@ mod tests {
 
     #[test]
     fn review_verdicts_gc_caps_the_map() {
-        // #1837: тот же GC-кап 5000, что у карты счётчиков
+        // #1837: тот же GC-кап [pipeline] state_cap, что у карты счётчиков
         let dir = std::env::temp_dir().join(format!("uwuwu-state-rv-gc-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");

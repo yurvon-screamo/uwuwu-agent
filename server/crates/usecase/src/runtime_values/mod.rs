@@ -20,7 +20,7 @@ pub use fixture::test_values;
 static VALUES: OnceLock<RuntimeValues> = OnceLock::new();
 
 /// Инициализация из загруженного конфига. Повторный вызов (тесты) не
-/// перезаписывает уже установленный снимок — как и раньше в runtime_cfg.
+/// перезаписывает уже установленный снимок (первая запись выигрывает).
 pub fn init(values: RuntimeValues) {
     let _ = VALUES.set(values);
 }
