@@ -40,7 +40,8 @@ cwd: per-session — the analyzed session's project directory; task run — the 
 (the task env is demolished, the work is in master). Check `git rev-parse --is-inside-work-tree`;
 in a repo collect: `git -C . status`, `git log --oneline -20`, `git diff --stat HEAD~5` (or by date),
 `gh pr list --state all --limit 10` (on Forgejo/Gitea — `gt pr list --host <url> --repo <owner>/<repo> --state all`).
-An unmerged PR from the prompt — its diff via `gh pr view <url> --json files` / `gh pr diff <url>`
+An unmerged PR from the prompt — its diff via `gh pr diff <url>` (`gh pr view <url> --json files` is
+capped at 100 files silently; the full list is `gh api repos/<owner>/<repo>/pulls/<N>/files --paginate`)
 (or `gt pr view <N> --host <url> --repo <owner>/<repo>` / `gt pr diff <N>` on Forgejo/Gitea).
 Not a repo — the final line «не репо», skip,
 no conclusions about the project.

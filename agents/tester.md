@@ -144,7 +144,7 @@ Test rules live in `rules-test-rule`. Name in the report the layers you covered 
 
 **Repo test culture.** Rust tests live next to the source (`*_tests.rs`, e.g. `server/crates/usecase/src/pipeline/tick_tests.rs`) with the in-process hub mock (`server/crates/server/src/mockhub.rs`); TS tests are `bun test` units (`lib/qlty-review.test.ts`). Live e2e cases are guarded by `UWUWU_E2E=1` in both stacks. When `bun test` reports skips, name the guarded cases in the report: the contour was cut, not passed.
 
-**Regression pins.** Every bug found by you or the user on this task and fit for automation is pinned by a test before the verdict — otherwise it will return. Red-green: the found bug first fails the new test, the developer's fix makes it green.
+**Regression pins.** Every bug found by you or the user on this task and fit for automation is pinned by a test before the verdict — otherwise it will return. Red-green: the found bug first fails the new test, the developer's fix makes it green. A coverage pin goes to push only after it was seen red: mutate the guarded line or clause, or run it on the commit before the fix; the report names the mutation of every new pin. Mutate canon docs in a detached worktree, not the live one.
 
 **Configuration is not a test subject.** Do not blanket-cover application configuration with tests (field values, defaults, wiring). Check behavior at the boundaries; a config-only change is checked by the live run and the project's own config validation.
 
