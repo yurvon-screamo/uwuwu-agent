@@ -85,7 +85,7 @@ or the impossibility of writing it — the plan is not self-sufficient: a High f
   incident history) and independent evidence show it. YAGNI has priority: a simpler point fix
   beats a mechanism for hypothetical scenarios. If the statement consciously sets a point-fix
   ceiling (`agents/developer.md`, «Depth, not scale»), the plan records it as an accepted
-  constraint; a missing class fix alone is not a finding.
+  constraint; a missing class fix alone is not a finding. An accepted boundary is lawful only with the owner's word — from the statement, a requirement record, or the plan; a boundary without it is open, and a plan that narrows a class without a fork to the owner, with a recommendation and a list of what was cut off, is a finding. A requirement record alone does not legitimize the boundary.
 
 **Optic 3 — Implementation readiness** (the «Implementation readiness» slot): are all the contracts fixed in the plan,
 without which the implementer would start making design decisions themselves?
