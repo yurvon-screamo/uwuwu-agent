@@ -2963,7 +2963,7 @@ async fn docs_grep_over_mcp_wire_returns_string_header_and_parseable_hits() {
     }
 }
 
-/// Пин тестировщика uwuwu#2053: по проводу MCP провод без снимка —
+/// Пин тестировщика uwuwu#2053: по проводу MCP порт без снимка —
 /// отказ, а не правдоподобный «ничего не найдено» (C-2 ревью тестов).
 #[tokio::test]
 async fn docs_grep_over_mcp_wire_refuses_port_without_snapshot() {
@@ -3173,6 +3173,7 @@ async fn docs_grep_caps_top_at_200_and_reports_truncation_honestly() {
     for (pattern, top, matches, truncated) in [
         ("TOKEN251", 200, 251, "yes"),
         ("TOKEN251", 201, 251, "yes"),
+        ("TOKEN251", 300, 251, "yes"),
         ("TOKEN200", 201, 200, "no"),
     ] {
         let out = call(
