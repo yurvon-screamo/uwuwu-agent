@@ -13,6 +13,53 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
+/// Современная ревизия MCP (#2313): per-request `_meta` вместо initialize.
+pub const MODERN_PROTOCOL_VERSION: &str = "2026-07-28";
+/// Поддерживаемые ревизии в порядке спеки: modern первой.
+pub const SUPPORTED_PROTOCOL_VERSIONS: [&str; 2] = [MODERN_PROTOCOL_VERSION, PROTOCOL_VERSION];
+
+const META_PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Era {
+    Modern,
+    Legacy,
+}
+
+/// Эра запроса (#2321): объявленная версия живёт только в `params._meta`
+/// (полный ключ спеки; короткий `protocolVersion` — запасной вариант
+/// клиентов). Без `_meta` запрос легаси независимо от заголовков.
+fn declared_version(msg: &Value) -> Option<String> {
+    let meta = msg.get("params")?.get("_meta")?;
+    meta.get(META_PROTOCOL_VERSION_KEY)
+        .or_else(|| meta.get("protocolVersion"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+}
+
+fn era_of(msg: &Value) -> Result<Era, String> {
+    match declared_version(msg).as_deref() {
+        None | Some(PROTOCOL_VERSION) => Ok(Era::Legacy),
+        Some(MODERN_PROTOCOL_VERSION) => Ok(Era::Modern),
+        Some(other) => Err(other.to_string()),
+    }
+}
+
+fn discover_result() -> Value {
+    json!({
+        "resultType": "complete",
+        "supportedVersions": SUPPORTED_PROTOCOL_VERSIONS,
+        "capabilities": { "tools": { "listChanged": false } },
+        "ttlMs": 0,
+        "cacheScope": "private",
+        "_meta": {
+            "io.modelcontextprotocol/serverInfo": {
+                "name": "uwuwu-server",
+                "version": env!("CARGO_PKG_VERSION"),
+            }
+        }
+    })
+}
 
 /// Потолок тела MCP-запроса: blob_put гонит файл base64-строкой в JSON-RPC
 /// (20 MiB → ~28 MiB тело) — дефолт axum (2 MiB) отрезал бы молча (#1292).
@@ -112,21 +159,90 @@ async fn handle(
         )
             .into_response();
     }
+    // Версионный гейт перед диспетчем (#2321): незнакомая объявленная
+    // версия — UnsupportedProtocolVersionError на любой метод.
+    let era = match era_of(&msg) {
+        Ok(era) => era,
+        Err(requested) => {
+            return json_error_data(
+                id,
+                -32022,
+                "Unsupported protocol version",
+                Some(json!({
+                    "supported": SUPPORTED_PROTOCOL_VERSIONS,
+                    "requested": requested,
+                })),
+                StatusCode::BAD_REQUEST,
+            );
+        }
+    };
+    // Modern-запрос обязан зеркалить версию в заголовок; легаси-трафик
+    // заголовками не трогаем (заголовок без _meta игнорируется).
+    if era == Era::Modern {
+        let header = headers
+            .get("MCP-Protocol-Version")
+            .and_then(|v| v.to_str().ok());
+        if header != Some(MODERN_PROTOCOL_VERSION) {
+            return json_error_data(
+                id,
+                -32020,
+                "Header mismatch",
+                Some(json!({
+                    "expected": MODERN_PROTOCOL_VERSION,
+                    "received": header,
+                })),
+                StatusCode::BAD_REQUEST,
+            );
+        }
+    }
+    // server/discover — bootstrap modern-эры: клиент вправе спросить
+    // список версий до любого запроса; без _meta это не легаси-метод,
+    // а проба, поэтому отвечаем modern-формой после гейтов выше.
+    if method == "server/discover" {
+        return json_ok(id, discover_result());
+    }
+    let modern = era == Era::Modern;
     let result = match method {
-        "initialize" => Some(initialize_result()),
-        "tools/list" => Some(json!({ "tools": state.tools.descriptors() })),
+        "initialize" if !modern => Some(initialize_result()),
+        "tools/list" => {
+            let mut result = json!({ "tools": state.tools.descriptors() });
+            if modern {
+                result["resultType"] = json!("complete");
+                result["ttlMs"] = json!(0);
+                result["cacheScope"] = json!("private");
+            }
+            Some(result)
+        }
         "tools/call" => match state.tools.call(&msg).await {
-            Ok(content) => Some(json!({ "content": content, "isError": false })),
-            Err(user_msg) => Some(json!({
-                "content": [{ "type": "text", "text": user_msg }],
-                "isError": true
-            })),
+            Ok(content) => {
+                let mut result = json!({ "content": content, "isError": false });
+                if modern {
+                    result["resultType"] = json!("complete");
+                }
+                Some(result)
+            }
+            Err(user_msg) => {
+                let mut result = json!({
+                    "content": [{ "type": "text", "text": user_msg }],
+                    "isError": true
+                });
+                if modern {
+                    result["resultType"] = json!("complete");
+                }
+                Some(result)
+            }
         },
-        "ping" => Some(json!({})),
+        "ping" if !modern => Some(json!({})),
         _ => None,
     };
     match result {
         Some(result) => json_ok(id, result),
+        None if modern => json_error_status(
+            id,
+            -32601,
+            &format!("method not found: {method}"),
+            StatusCode::NOT_FOUND,
+        ),
         None => json_error(id, -32601, &format!("method not found: {method}")),
     }
 }
@@ -153,16 +269,37 @@ fn json_ok(id: Option<Value>, result: Value) -> Response {
 }
 
 fn json_error(id: Option<Value>, code: i64, message: &str) -> Response {
+    let status = if code == -32000 {
+        StatusCode::UNAUTHORIZED
+    } else {
+        StatusCode::OK
+    };
+    json_error_data(id, code, message, None, status)
+}
+
+fn json_error_status(id: Option<Value>, code: i64, message: &str, status: StatusCode) -> Response {
+    json_error_data(id, code, message, None, status)
+}
+
+/// JSON-RPC ошибка с опциональным `data` (modern-эра #2321: тело
+/// `-32022`/`-32020` несёт supported/requested) и явным HTTP-статусом:
+/// спека Streamable HTTP требует 400/404 там, где легаси жил на 200.
+fn json_error_data(
+    id: Option<Value>,
+    code: i64,
+    message: &str,
+    data: Option<Value>,
+    status: StatusCode,
+) -> Response {
+    let mut error = json!({ "code": code, "message": message });
+    if let Some(data) = data {
+        error["data"] = data;
+    }
     Response::builder()
-        .status(if code == -32000 {
-            StatusCode::UNAUTHORIZED
-        } else {
-            StatusCode::OK
-        })
+        .status(status)
         .header("content-type", "application/json")
         .body(axum::body::Body::from(
-            json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
-                .to_string(),
+            json!({ "jsonrpc": "2.0", "id": id, "error": error }).to_string(),
         ))
         .expect("static response")
 }
@@ -401,5 +538,227 @@ mod tests {
             stored.contains("Наполнитель пробы"),
             "носитель в хабе цел: {stored}"
         );
+    }
+
+    async fn post_raw(
+        app: &Router,
+        payload: Value,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, Value) {
+        let mut builder = axum::http::Request::builder()
+            .method(axum::http::Method::POST)
+            .uri("/mcp")
+            .header("authorization", "Bearer test-bearer")
+            .header("content-type", "application/json");
+        for (k, v) in headers {
+            builder = builder.header(*k, *v);
+        }
+        let response = app
+            .clone()
+            .oneshot(
+                builder
+                    .body(axum::body::Body::from(payload.to_string()))
+                    .expect("request ok"),
+            )
+            .await
+            .expect("service ok");
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), BODY_LIMIT_BYTES)
+            .await
+            .expect("body ok");
+        let msg: Value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).expect("json ok")
+        };
+        (status, msg)
+    }
+
+    fn modern_meta() -> Value {
+        json!({
+            "_meta": {
+                META_PROTOCOL_VERSION_KEY: MODERN_PROTOCOL_VERSION,
+                "io.modelcontextprotocol/clientInfo": { "name": "probe", "version": "1" }
+            }
+        })
+    }
+
+    /// Dual-era таблица (#2321): discover-форма, modern tools, явная
+    /// легаси-версия и запросы без _meta на одном проводе.
+    #[tokio::test]
+    async fn dual_era_discover_and_modern_tools() {
+        let app = app();
+
+        // bootstrap без _meta — modern-форма целиком
+        let (status, body) = post_raw(
+            &app,
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {} }),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let r = &body["result"];
+        assert_eq!(r["resultType"], "complete");
+        assert_eq!(r["ttlMs"], 0);
+        assert_eq!(r["cacheScope"], "private");
+        assert_eq!(
+            r["supportedVersions"],
+            json!([MODERN_PROTOCOL_VERSION, PROTOCOL_VERSION])
+        );
+        assert_eq!(r["capabilities"]["tools"]["listChanged"], false);
+        assert_eq!(
+            r["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+            "uwuwu-server"
+        );
+
+        // modern tools/list — те же подсказки
+        let mut payload = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
+        payload["params"] = modern_meta();
+        let (status, body) = post_raw(
+            &app,
+            payload,
+            &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["resultType"], "complete");
+        assert_eq!(body["result"]["ttlMs"], 0);
+        assert_eq!(body["result"]["cacheScope"], "private");
+        assert!(body["result"]["tools"].is_array());
+
+        // modern tools/call — только resultType
+        let mut payload = json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": { "name": "goal_list", "arguments": {} }
+        });
+        payload["params"]["_meta"] = modern_meta()["_meta"].clone();
+        let (status, body) = post_raw(
+            &app,
+            payload,
+            &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["resultType"], "complete");
+        assert_eq!(body["result"]["isError"], json!(false), "{body}");
+        assert!(body["result"]["ttlMs"].is_null());
+
+        // явная легаси-версия в _meta — легаси-семантика без resultType
+        let payload = json!({
+            "jsonrpc": "2.0", "id": 4, "method": "tools/list",
+            "params": { "_meta": { META_PROTOCOL_VERSION_KEY: PROTOCOL_VERSION } }
+        });
+        let (status, body) = post_raw(&app, payload, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["result"]["resultType"].is_null(), "{body}");
+        assert!(body["result"]["ttlMs"].is_null(), "{body}");
+
+        // без _meta — прежнее поведение: initialize/ ping живы, tools без resultType
+        let (status, body) = post_raw(
+            &app,
+            json!({ "jsonrpc": "2.0", "id": 5, "method": "initialize", "params": {} }),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["protocolVersion"], PROTOCOL_VERSION);
+        let (status, body) = post_raw(
+            &app,
+            json!({ "jsonrpc": "2.0", "id": 6, "method": "ping" }),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"], json!({}));
+    }
+
+    #[tokio::test]
+    async fn dual_era_version_gate_and_header_gate() {
+        let app = app();
+
+        // незнакомая версия на обычном методе и на discover — 400/-32022 с data
+        for method in ["tools/list", "server/discover"] {
+            let payload = json!({
+                "jsonrpc": "2.0", "id": 1, "method": method,
+                "params": { "_meta": { META_PROTOCOL_VERSION_KEY: "1900-01-01" } }
+            });
+            let (status, body) = post_raw(&app, payload, &[]).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{method}: {body}");
+            assert_eq!(body["error"]["code"], -32022, "{body}");
+            assert_eq!(body["error"]["data"]["requested"], "1900-01-01");
+            assert_eq!(
+                body["error"]["data"]["supported"],
+                json!([MODERN_PROTOCOL_VERSION, PROTOCOL_VERSION])
+            );
+        }
+
+        // modern без заголовка и с несовпадающим — 400/-32020
+        for headers in [
+            vec![],
+            vec![("MCP-Protocol-Version", PROTOCOL_VERSION)],
+            vec![("MCP-Protocol-Version", "1900-01-01")],
+        ] {
+            let mut payload = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
+            payload["params"] = modern_meta();
+            let (status, body) = post_raw(&app, payload, &headers).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{headers:?}: {body}");
+            assert_eq!(body["error"]["code"], -32020, "{body}");
+        }
+
+        // заголовок без _meta игнорируется (легаси)
+        let (status, body) = post_raw(
+            &app,
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "ping" }),
+            &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    #[tokio::test]
+    async fn dual_era_modern_legacy_methods_are_404_legacy_unknown_is_200() {
+        let app = app();
+        for method in ["initialize", "ping", "no/such"] {
+            let mut payload = json!({ "jsonrpc": "2.0", "id": 1, "method": method });
+            payload["params"] = modern_meta();
+            let (status, body) = post_raw(
+                &app,
+                payload,
+                &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
+            )
+            .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method}: {body}");
+            assert_eq!(body["error"]["code"], -32601, "{body}");
+        }
+        // легаси неизвестный метод — прежний HTTP 200
+        let (status, body) = post_raw(
+            &app,
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "no/such" }),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["error"]["code"], -32601, "{body}");
+    }
+
+    #[tokio::test]
+    async fn discover_without_bearer_is_401() {
+        let app = app();
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method(axum::http::Method::POST)
+                    .uri("/mcp")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover" })
+                            .to_string(),
+                    ))
+                    .expect("request ok"),
+            )
+            .await
+            .expect("service ok");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 }
