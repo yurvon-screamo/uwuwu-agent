@@ -160,4 +160,3 @@ pub(crate) async fn delete_goal(
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
-

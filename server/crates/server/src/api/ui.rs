@@ -14,10 +14,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
-use uwuwu_usecase::{
-    CronUseCase, NewTask, SessionRouter, TaskWriteUseCase, TaskWriter,
-    WikiRepo,
-};
+use uwuwu_usecase::{CronUseCase, NewTask, SessionRouter, TaskWriteUseCase, TaskWriter, WikiRepo};
 
 pub struct UiState {
     pub pg: Arc<PostgresBoard>,
@@ -36,21 +33,41 @@ pub fn router(_state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/projects/{p}/tasks", post(create_task))
         .route(
             "/api/tasks/{n}",
-            get(super::ui_card::task_card).patch(super::ui_write::patch_task).delete(super::ui_repair::delete_task),
+            get(super::ui_card::task_card)
+                .patch(super::ui_write::patch_task)
+                .delete(super::ui_repair::delete_task),
         )
-        .route("/api/tasks/{n}/comments", post(super::ui_write::post_comment))
+        .route(
+            "/api/tasks/{n}/comments",
+            post(super::ui_write::post_comment),
+        )
         .route("/api/tasks/{n}/close", post(super::ui_repair::close_task))
         .route("/api/tasks/{n}/reopen", post(super::ui_repair::reopen_task))
-        .route("/api/tasks/{n}/restore", post(super::ui_repair::restore_task))
+        .route(
+            "/api/tasks/{n}/restore",
+            post(super::ui_repair::restore_task),
+        )
         .route("/api/tasks/{n}/abort", post(super::ui_repair::abort_task))
-        .route("/api/tasks/{n}/sessions/{slot}/clear", post(super::ui_repair::clear_session))
-        .route("/api/projects/{p}/goals", get(super::ui_goals::list_goals).post(super::ui_goals::create_goal))
+        .route(
+            "/api/tasks/{n}/sessions/{slot}/clear",
+            post(super::ui_repair::clear_session),
+        )
+        .route(
+            "/api/projects/{p}/goals",
+            get(super::ui_goals::list_goals).post(super::ui_goals::create_goal),
+        )
         .route(
             "/api/projects/{p}/goals/{id}",
             patch(super::ui_goals::edit_goal).delete(super::ui_goals::delete_goal),
         )
-        .route("/api/crons", get(super::ui_crons::list_crons).post(super::ui_crons::create_cron))
-        .route("/api/crons/{name}", patch(super::ui_crons::edit_cron).delete(super::ui_crons::delete_cron))
+        .route(
+            "/api/crons",
+            get(super::ui_crons::list_crons).post(super::ui_crons::create_cron),
+        )
+        .route(
+            "/api/crons/{name}",
+            patch(super::ui_crons::edit_cron).delete(super::ui_crons::delete_cron),
+        )
 }
 
 pub(crate) fn ui(state: &AppState) -> Option<Arc<UiState>> {

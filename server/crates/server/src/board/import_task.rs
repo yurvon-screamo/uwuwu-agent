@@ -17,9 +17,8 @@ pub async fn fetch_milestones(repo: &str, token: &str) -> UsecaseResult<Vec<Mile
     let client = reqwest::Client::new();
     let mut out = Vec::new();
     for state in ["open", "closed"] {
-        let url = format!(
-            "https://api.github.com/repos/{repo}/milestones?state={state}&per_page=100"
-        );
+        let url =
+            format!("https://api.github.com/repos/{repo}/milestones?state={state}&per_page=100");
         let resp = client
             .get(&url)
             .header("Authorization", format!("Bearer {token}"))

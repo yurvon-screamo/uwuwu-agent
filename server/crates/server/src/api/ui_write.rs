@@ -7,9 +7,7 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
-use uwuwu_usecase::{
-    TaskPatch, TaskWriter,
-};
+use uwuwu_usecase::{TaskPatch, TaskWriter};
 
 use super::ui::{err, gate, ok, project_of, sql_exec, ui};
 #[derive(Debug, Deserialize)]
@@ -119,4 +117,3 @@ pub(crate) async fn post_comment(
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }
-

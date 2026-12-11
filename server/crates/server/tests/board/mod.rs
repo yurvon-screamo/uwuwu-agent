@@ -7,7 +7,9 @@ pub mod inner;
 // PG-хелперы доски: своя БД на тест (паттерн wiki_pg_contract).
 use crate::db;
 use inner::PostgresBoard;
-pub async fn pg_board(label: &str) -> Option<(PostgresBoard, deadpool_postgres::Pool, String, String)> {
+pub async fn pg_board(
+    label: &str,
+) -> Option<(PostgresBoard, deadpool_postgres::Pool, String, String)> {
     let url = match std::env::var("TEST_DATABASE_URL") {
         Ok(v) if !v.trim().is_empty() => v,
         _ => {
@@ -71,4 +73,3 @@ pub async fn cleanup(pool: deadpool_postgres::Pool, dbname: String, admin_url: S
         admin.close();
     }
 }
-

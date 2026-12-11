@@ -86,4 +86,3 @@ pub(crate) async fn task_card(
         })).collect::<Vec<_>>(),
     }))
 }
-

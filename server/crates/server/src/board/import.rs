@@ -54,7 +54,17 @@ pub async fn import_hub(
     for (project, board) in boards {
         let rows = hub.read_board(board).await?;
         for task in &rows {
-            super::import_task::import_task(&pool, hub, project, board, task, &mut report.tasks, &mut report.comments, &mut report.sessions).await?;
+            super::import_task::import_task(
+                &pool,
+                hub,
+                project,
+                board,
+                task,
+                &mut report.tasks,
+                &mut report.comments,
+                &mut report.sessions,
+            )
+            .await?;
         }
     }
     // Цели: milestones хаба (open и closed), префикс [проект] в тайтле.
@@ -90,4 +100,3 @@ pub async fn import_hub(
         .map_err(db::map_err)?;
     Ok(report)
 }
-
