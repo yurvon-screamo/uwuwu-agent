@@ -166,8 +166,8 @@ async fn docs_append_multiline_block_with_fence_is_verbatim() {
 }
 
 /// #2332: пустой и пробельный блок — громкий отказ append-empty без
-/// записи: содержимое дока байт-в-байт прежнее (fm-штамп не тронут,
-/// сид без fm — чтение после отказа равно сиду).
+/// записи: содержимое дока байт-в-байт прежнее, включая буквальный
+/// fm-штамп lastmod сида.
 #[tokio::test]
 async fn docs_append_refuses_empty_block_without_writing() {
     let wiki = Arc::new(CountingWiki::new());
@@ -177,7 +177,7 @@ async fn docs_append_refuses_empty_block_without_writing() {
         Arc::new(StubCronState::default()),
     );
     let slug = "Experience/devops/Пустой блок (#2332)";
-    let seeded = "# Журнал\n\nпервая запись\n";
+    let seeded = "---\ntitle: Журнал\nlastmod: 2026-11-16T04:00:00+09:00\n---\n\n# Журнал\n\nпервая запись\n";
     uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
         .await
         .expect("seed verbatim");
@@ -193,6 +193,26 @@ async fn docs_append_refuses_empty_block_without_writing() {
             .await
             .expect("read");
         assert_eq!(stored, seeded, "док изменён отказом пустого блока");
+        assert_eq!(
+            lastmod_value(&stored),
+            Some("2026-11-16T04:00:00+09:00"),
+            "fm-штамп lastmod тронут отказом пустого блока"
+        );
+    }
+}
+
+/// #2332 (Low-1 ревью результата): slug пустой строкой проверяется
+/// раньше гарда append-empty при любом line и получает
+/// empty_slug_error; отсутствующий ключ slug — прежний combined
+/// текст (пин пустого вызова выше).
+#[tokio::test]
+async fn docs_append_empty_slug_string_precedes_append_empty_guard() {
+    let tools = hub();
+    for line in ["", "строка"] {
+        let err = call(&tools, "docs_append", json!({ "slug": "", "line": line }))
+            .await
+            .expect_err("отказ пустого slug");
+        assert_eq!(err, "slug is required (nothing left after sanitization)");
     }
 }
 
