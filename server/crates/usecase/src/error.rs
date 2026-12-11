@@ -56,6 +56,16 @@ pub enum UsecaseError {
     /// версии (статус, усечение, битый ответ, транспорт). Какой-либо
     /// мутации этим вердиктом не обещаем: ответ мог потеряться после PATCH.
     PrecheckUnavailable(String),
+    /// Хранилище секретов (#1892) не сконфигурировано: нет секции
+    /// `[secrets]` в загружаемом конфиге сервера.
+    SecretsNotConfigured(String),
+    /// Проект вызова не присутствует в `[[project]]` загруженного
+    /// конфига: бакета для него нет, запись молча не создаётся.
+    SecretUnknownProject(String),
+    /// Ключ секрета не прошёл доменный гард `SecretKey` (#1892).
+    SecretBadKey(String),
+    /// Носитель хранилища секретов отказал (#1892): деталь без значения.
+    SecretIo(String),
     /// Эмбеддинг-маршрут упёрся в лимиты провайдера (HTTP 429, #1363):
     /// временная — ретрай осмыслен в том же часу; бэкофф из RetryInfo.
     RateLimited {
@@ -86,6 +96,10 @@ impl fmt::Display for UsecaseError {
             Self::RaceRef(m) => write!(f, "competing ref: {m}"),
             Self::DocAbsentAtRef(m) => write!(f, "doc absent at ref: {m}"),
             Self::PrecheckUnavailable(m) => write!(f, "precheck unavailable: {m}"),
+            Self::SecretsNotConfigured(m) => write!(f, "secrets are not configured: {m}"),
+            Self::SecretUnknownProject(m) => write!(f, "secret unknown project: {m}"),
+            Self::SecretBadKey(m) => write!(f, "secret bad key: {m}"),
+            Self::SecretIo(m) => write!(f, "secret store: {m}"),
             Self::RateLimited {
                 service,
                 retry_after_secs,

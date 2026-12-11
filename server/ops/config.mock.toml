@@ -165,3 +165,8 @@ session_max_pages = 100
 gate_http_timeout_secs = 20
 poll_limit = 5
 list_limit = 10
+
+# Хранилище секретов (#1892): redb-файл рядом со state.json; кэш 16 МиБ
+# (16777216) — канон; без секции secret_* тулы отказывают громко.
+[secrets]
+cache_size_bytes = 16777216
