@@ -131,7 +131,11 @@ From the dump — **long-lived** owner facts: stated preferences, communication 
 before writing — already there (yours or the owner's) → do not duplicate. Privacy: no credentials,
 addresses, health, finances; in doubt — do not write. Ephemeral session context — out. Record form —
 as in step 5: a dated observation with a decision quote; the persona goes into every session, so a
-wrong fact reproduces widest. Nothing to take — a normal outcome, do not put it in the final line.
+wrong fact reproduces widest.
+
+**Verbatim quotes (NFT-1, uwuwu#2243, approved by the owner 11.12.2026):** a quote marked «дословно» is cut from the session dump programmatically — a slice of the dump, never retyped — and a record from a task body is not a source for a verbatim quote; if no dump exists, mark the quote «по записи в теле задачи».
+
+Nothing to take — a normal outcome, do not put it in the final line.
 
 ### 7. Infra tasks (always)
 
