@@ -62,7 +62,7 @@ describe("ci.yml — контракт автоматического CI (uwuwu#2
 
   test("changes публикует ровно rust/plugins/stand/scripts", () => {
     for (const name of ["rust", "plugins", "stand", "scripts"]) {
-      const expr = name + ": ${{ steps.areas.outputs." + name + " }}"
+      const expr = [name, ": ${{ steps.areas.outputs.", name, " }}"].join("")
       expect(changes).toContain(expr)
     }
   })
