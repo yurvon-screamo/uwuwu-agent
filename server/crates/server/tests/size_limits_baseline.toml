@@ -17,7 +17,7 @@
 "server/crates/server/src/api/tools.rs" = 2928
 "server/crates/server/src/api/tools_pins_tests.rs" = 4039
 "server/crates/server/src/api/tools_tests.rs" = 5764
-"server/crates/server/src/api/ui.rs" = 204
+"server/crates/server/src/api/ui.rs" = 221
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
 "server/crates/server/src/board/fields.rs" = 523
 "server/crates/server/src/board/repo.rs" = 632
