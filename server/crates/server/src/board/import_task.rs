@@ -62,7 +62,7 @@ pub async fn import_task(
 ) -> UsecaseResult<()> {
     let number = task.number();
     let view = hub.read_issue(board, number).await?;
-    let fields = hub.issue_fields(number).await.unwrap_or_default();
+    let fields = hub.issue_fields(number).await?;
     let kind = task
         .kind()
         .map(|k| uwuwu_usecase::task_type_name(k).to_string());
@@ -165,4 +165,14 @@ pub async fn import_task(
     tx.commit().await.map_err(db::map_err)?;
     *report_tasks += 1;
     Ok(())
+}
+
+/// Проект milestone по префиксу `[проект]` в тайтле (дельта-удаление целей).
+pub fn milestone_project(g: &Milestone) -> Option<String> {
+    let rest = g.title.trim().strip_prefix('[')?;
+    let (proj, name) = rest.split_once(']')?;
+    if proj.is_empty() || name.trim().is_empty() {
+        return None;
+    }
+    Some(proj.to_string())
 }

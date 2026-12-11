@@ -129,12 +129,12 @@ impl PostgresBoard {
         Ok(PostedComment {
             node_id,
             database_id: Some(id as u64),
-            html_url: format!("/tasks/{number}#comment-{id}"),
+            html_url: String::new(),
         })
     }
 
-    pub(crate) async fn w_issue_html_url(&self, number: u64) -> Option<String> {
-        Some(format!("/tasks/{number}"))
+    pub(crate) async fn w_issue_html_url(&self, _number: u64) -> Option<String> {
+        None
     }
 
     pub(crate) async fn w_close_issue(&self, number: u64) -> UsecaseResult<()> {

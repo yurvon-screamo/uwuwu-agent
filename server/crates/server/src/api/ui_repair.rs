@@ -64,11 +64,11 @@ pub(crate) async fn close_task(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    if let Err(resp) = reason_comment(&ui, n, b.reason.as_deref()).await {
-        return *resp;
-    }
-    match ui.writer.close(n as u64, false).await {
-        Ok(()) => ok(json!({ "number": n, "status": "Done" })),
+    match crate::board::scoped_actor("owner", ui.writer.close(n as u64, false)).await {
+        Ok(()) => match reason_comment(&ui, n, b.reason.as_deref()).await {
+            Ok(()) => ok(json!({ "number": n, "status": "Done" })),
+            Err(resp) => *resp,
+        },
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }
@@ -153,7 +153,7 @@ pub(crate) async fn clear_session(
             &format!("unknown slot «{slot_raw}»"),
         );
     };
-    match ui.pg.clear_session("", n as u64, slot).await {
+    match crate::board::scoped_actor("owner", ui.pg.clear_session("", n as u64, slot)).await {
         Ok(()) => ok(json!({ "number": n, "slot": slot_raw, "cleared": true })),
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
@@ -182,7 +182,8 @@ pub(crate) async fn abort_task(
         .await;
     let status = match status_row {
         Ok(Some(r)) => uwuwu_usecase::parse_status(&r.get::<_, String>("status")),
-        _ => return err(StatusCode::NOT_FOUND, &format!("task #{n}")),
+        Ok(None) => return err(StatusCode::NOT_FOUND, &format!("task #{n}")),
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };
     let Some(slot) = status.stage_slot() else {
         return err(
@@ -203,12 +204,13 @@ pub(crate) async fn abort_task(
         .await;
     let session_id = match session_row {
         Ok(Some(r)) => r.get::<_, String>("session_id"),
-        _ => {
+        Ok(None) => {
             return err(
                 StatusCode::BAD_REQUEST,
                 &format!("слот {} пуст", uwuwu_usecase::slot_key(slot)),
             )
         }
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };
     match ui
         .sessions

@@ -168,6 +168,76 @@ async fn board_crud_sessions_comments_body_goals() {
         .expect("events");
     assert!(row.get::<_, i64>(0) >= 5);
 
+    // Ремонтный набор (ревью раунд 2): override синхронизирует closed_at,
+    // двойное удаление и restore живой строки — громкие гарды, журнал с актором.
+    let st = board
+        .override_status(n, Status::InProgress, "owner")
+        .await
+        .expect("override reopen");
+    assert_eq!(st, board::inner::Repair::Done);
+    assert_eq!(
+        board.row_status("Задачи uwuwu", n).await.expect("status"),
+        Some(Status::InProgress),
+        "closed_at сброшен override: row_status больше не врёт Done"
+    );
+    let del1 = board.soft_delete(n, "owner").await.expect("soft delete");
+    assert_eq!(del1, board::inner::Repair::Done);
+    let del2 = board.soft_delete(n, "owner").await.expect("second delete");
+    assert_eq!(del2, board::inner::Repair::AlreadyDeleted);
+    let prev: Option<String> = client
+        .query_one(
+            "SELECT prev_status FROM tasks WHERE number = $1",
+            &[&(n as i64)],
+        )
+        .await
+        .expect("prev row")
+        .get(0);
+    assert_eq!(
+        prev.as_deref(),
+        Some("In Progress"),
+        "prev_status не затёрт"
+    );
+    let wrong = board
+        .restore_row_repair(424242, "owner")
+        .await
+        .expect("restore missing");
+    assert_eq!(wrong, board::inner::Repair::NotFound);
+
+    // post_comment_as: актор владельца в строке комментария и журнале;
+    // reply_to чужой задачи — громкий отказ.
+    let posted2 = board
+        .post_comment_as(n, "Комментарий владельца", "owner", None)
+        .await
+        .expect("owner comment");
+    let actor_row = client
+        .query_one(
+            "SELECT actor_kind FROM task_comments WHERE id = $1",
+            &[&(posted2.database_id.unwrap() as i64)],
+        )
+        .await
+        .expect("comment row");
+    assert_eq!(actor_row.get::<_, String>(0), "owner");
+    assert!(board
+        .post_comment_as(n, "x", "owner", Some(999_999_999))
+        .await
+        .is_err());
+
+    // Цели: последовательность не сталкивает проекты (Common-4).
+    let g1 = board
+        .create_goal("uwuwu", "Цель UI", "", "open")
+        .await
+        .expect("goal1");
+    let g2 = board
+        .create_goal("demo", "Цель demo", "", "open")
+        .await
+        .expect("goal2");
+    assert_ne!(g1, g2);
+    assert!(!board
+        .edit_goal(987654321, Some("x"), None, None)
+        .await
+        .expect("edit missing"));
+    assert!(!board.delete_goal(987654321).await.expect("delete missing"));
+
     drop(client);
     cleanup(pool, dbname, admin).await;
 }

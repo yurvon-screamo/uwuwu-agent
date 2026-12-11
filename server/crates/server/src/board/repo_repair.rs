@@ -19,6 +19,20 @@ impl PostgresBoard {
         let mut client = self.pool.get().await.map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
+        if let Some(rid) = reply_to {
+            let owner_row = tx
+                .query_opt("SELECT number FROM task_comments WHERE id = $1", &[&rid])
+                .await
+                .map_err(db::map_err)?;
+            match owner_row {
+                Some(r) if r.get::<_, i64>("number") == number as i64 => {}
+                _ => {
+                    return Err(uwuwu_usecase::UsecaseError::Board(format!(
+                        "reply_to #{rid} не принадлежит задаче #{number}"
+                    )))
+                }
+            }
+        }
         let node_id = format!("task-comment-{}", uuid::Uuid::new_v4());
         let row = tx
             .query_one(
@@ -41,7 +55,7 @@ impl PostgresBoard {
         Ok(PostedComment {
             node_id,
             database_id: Some(id as u64),
-            html_url: format!("/tasks/{number}#comment-{id}"),
+            html_url: String::new(),
         })
     }
 

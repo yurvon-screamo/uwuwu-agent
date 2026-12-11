@@ -121,7 +121,7 @@ pub(crate) async fn patch_task(
         owner_answer: None,
         verdict: None,
     };
-    match ui.writer.edit(&project, n as u64, patch).await {
+    match crate::board::scoped_actor("owner", ui.writer.edit(&project, n as u64, patch)).await {
         Ok(_) => ok(json!({ "number": n, "updated": true })),
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }

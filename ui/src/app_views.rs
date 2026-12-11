@@ -131,79 +131,95 @@ impl App {
     }
 
     pub(crate) fn modals(&mut self, ctx: &egui::Context) {
+        self.new_task_modal(ctx);
+        self.goal_modal(ctx);
+        self.cron_modal(ctx);
+        self.reason_modal(ctx);
+    }
+
+    fn new_task_modal(&mut self, ctx: &egui::Context) {
         if self.new_task.open {
             let mut close = false;
             let mut open_new_task = self.new_task.open;
             egui::Window::new("Новая задача").open(&mut open_new_task).show(ctx, |ui| {
-                ui.label("Название"); ui.text_edit_singleline(&mut self.new_task.title);
-                ui.label("Приоритет"); ui.text_edit_singleline(&mut self.new_task.priority);
-                ui.label("Сложность"); ui.text_edit_singleline(&mut self.new_task.complexity);
-                ui.checkbox(&mut self.new_task.automerge, "Автомерж");
-                ui.label("Постановка"); ui.text_edit_multiline(&mut self.new_task.body);
-                if ui.button("Создать").clicked() {
-                    self.api.spawn_send(self.tx(), "POST".into(), format!("/api/projects/{}/tasks", self.project),
-                        serde_json::json!({ "title": self.new_task.title, "body": self.new_task.body, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "automerge": self.new_task.automerge }));
-                    close = true;
-                }
-            });
+                    ui.label("Название"); ui.text_edit_singleline(&mut self.new_task.title);
+                    ui.label("Приоритет"); ui.text_edit_singleline(&mut self.new_task.priority);
+                    ui.label("Сложность"); ui.text_edit_singleline(&mut self.new_task.complexity);
+                    ui.checkbox(&mut self.new_task.automerge, "Автомерж");
+                    ui.label("Постановка"); ui.text_edit_multiline(&mut self.new_task.body);
+                    if ui.button("Создать").clicked() {
+                        self.api.spawn_send(self.tx(), "POST".into(), format!("/api/projects/{}/tasks", self.project),
+                            serde_json::json!({ "title": self.new_task.title, "body": self.new_task.body, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "automerge": self.new_task.automerge }));
+                        close = true;
+                    }
+                });
             self.new_task.open = open_new_task;
             if close {
                 self.new_task.open = false;
             }
         }
+    }
+
+    fn goal_modal(&mut self, ctx: &egui::Context) {
         if self.goal_modal.open {
             let mut close = false;
             let mut open_goal_modal = self.goal_modal.open;
             egui::Window::new("Цель").open(&mut open_goal_modal).show(ctx, |ui| {
-                ui.label("Название"); ui.text_edit_singleline(&mut self.goal_modal.title);
-                ui.label("Описание"); ui.text_edit_multiline(&mut self.goal_modal.body);
-                ui.label("Статус");
-                egui::ComboBox::from_id_salt("goal_status").selected_text(self.goal_modal.status.clone()).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.goal_modal.status, "open".to_string(), "В работе");
-                    ui.selectable_value(&mut self.goal_modal.status, "closed".to_string(), "Достигнута");
-                });
-                if ui.button("Сохранить").clicked() {
-                    match self.goal_modal.id {
-                        Some(id) => self.api.spawn_send(self.tx(), "PATCH".into(), format!("/api/projects/{}/goals/{id}", self.project),
-                            serde_json::json!({ "title": self.goal_modal.title, "body": self.goal_modal.body, "status": self.goal_modal.status })),
-                        None => self.api.spawn_send(self.tx(), "POST".into(), format!("/api/projects/{}/goals", self.project),
-                            serde_json::json!({ "title": self.goal_modal.title, "body": self.goal_modal.body, "status": self.goal_modal.status })),
+                    ui.label("Название"); ui.text_edit_singleline(&mut self.goal_modal.title);
+                    ui.label("Описание"); ui.text_edit_multiline(&mut self.goal_modal.body);
+                    ui.label("Статус");
+                    egui::ComboBox::from_id_salt("goal_status").selected_text(self.goal_modal.status.clone()).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.goal_modal.status, "open".to_string(), "В работе");
+                        ui.selectable_value(&mut self.goal_modal.status, "closed".to_string(), "Достигнута");
+                    });
+                    if ui.button("Сохранить").clicked() {
+                        match self.goal_modal.id {
+                            Some(id) => self.api.spawn_send(self.tx(), "PATCH".into(), format!("/api/projects/{}/goals/{id}", self.project),
+                                serde_json::json!({ "title": self.goal_modal.title, "body": self.goal_modal.body, "status": self.goal_modal.status })),
+                            None => self.api.spawn_send(self.tx(), "POST".into(), format!("/api/projects/{}/goals", self.project),
+                                serde_json::json!({ "title": self.goal_modal.title, "body": self.goal_modal.body, "status": self.goal_modal.status })),
+                        }
+                        close = true;
                     }
-                    close = true;
-                }
-            });
+                });
             self.goal_modal.open = open_goal_modal;
             if close {
                 self.goal_modal.open = false;
             }
         }
+    }
+
+    fn cron_modal(&mut self, ctx: &egui::Context) {
         if self.cron_modal.open {
             let mut close = false;
             let mut open_cron_modal = self.cron_modal.open;
             egui::Window::new("Расписание").open(&mut open_cron_modal).show(ctx, |ui| {
-                if !self.cron_modal.editing {
-                    ui.label("Имя"); ui.text_edit_singleline(&mut self.cron_modal.name);
-                }
-                ui.label("Название"); ui.text_edit_singleline(&mut self.cron_modal.title);
-                ui.label("Расписание (cron-expr, интервал 30m, daily 09:00)"); ui.text_edit_singleline(&mut self.cron_modal.schedule);
-                ui.label("Проект"); ui.text_edit_singleline(&mut self.cron_modal.project);
-                ui.label("Агент"); ui.text_edit_singleline(&mut self.cron_modal.agent);
-                ui.label("Инструкция"); ui.text_edit_multiline(&mut self.cron_modal.body);
-                if ui.button("Сохранить").clicked() {
-                    let body = serde_json::json!({ "name": self.cron_modal.name, "title": self.cron_modal.title, "schedule": self.cron_modal.schedule, "project": self.cron_modal.project, "agent": self.cron_modal.agent, "body": self.cron_modal.body });
-                    if self.cron_modal.editing {
-                        self.api.spawn_send(self.tx(), "PATCH".into(), format!("/api/crons/{}", self.cron_modal.name), body);
-                    } else {
-                        self.api.spawn_send(self.tx(), "POST".into(), "/api/crons".into(), body);
+                    if !self.cron_modal.editing {
+                        ui.label("Имя"); ui.text_edit_singleline(&mut self.cron_modal.name);
                     }
-                    close = true;
-                }
-            });
+                    ui.label("Название"); ui.text_edit_singleline(&mut self.cron_modal.title);
+                    ui.label("Расписание (cron-expr, интервал 30m, daily 09:00)"); ui.text_edit_singleline(&mut self.cron_modal.schedule);
+                    ui.label("Проект"); ui.text_edit_singleline(&mut self.cron_modal.project);
+                    ui.label("Агент"); ui.text_edit_singleline(&mut self.cron_modal.agent);
+                    ui.label("Инструкция"); ui.text_edit_multiline(&mut self.cron_modal.body);
+                    if ui.button("Сохранить").clicked() {
+                        let body = serde_json::json!({ "name": self.cron_modal.name, "title": self.cron_modal.title, "schedule": self.cron_modal.schedule, "project": self.cron_modal.project, "agent": self.cron_modal.agent, "body": self.cron_modal.body });
+                        if self.cron_modal.editing {
+                            self.api.spawn_send(self.tx(), "PATCH".into(), format!("/api/crons/{}", self.cron_modal.name), body);
+                        } else {
+                            self.api.spawn_send(self.tx(), "POST".into(), "/api/crons".into(), body);
+                        }
+                        close = true;
+                    }
+                });
             self.cron_modal.open = open_cron_modal;
             if close {
                 self.cron_modal.open = false;
             }
         }
+    }
+
+    fn reason_modal(&mut self, ctx: &egui::Context) {
         if self.reason_modal.open {
             let mut close = false;
             let title = match self.reason_modal.action.as_str() {

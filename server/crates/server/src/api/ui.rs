@@ -1,7 +1,6 @@
 //! REST API интерфейса задач (#1531 С6): доски, карточка, цели,
 //! расписание, ремонтный набор владельца. Гейт — `gate_ok` из http.rs:
-//! кука oc_gate опенкода или bearer сервера (bearer снимается слиянием
-//! #2318 — тогда останется только кука/OAuth, порядок зафиксирован в плане).
+//! только кука oc_gate опенкода (#2318 в мастере: bearer-ветка снесена).
 //! Записи идут юзкейсами писателя задач и методами адаптера с журналом.
 
 use super::http::{gate_ok, AppState};
@@ -186,10 +185,17 @@ async fn create_task(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
+    let kind = match b.kind.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => match uwuwu_usecase::parse_task_type(raw) {
+            Some(k) => Some(k),
+            None => return err(StatusCode::BAD_REQUEST, &format!("неизвестный тип «{raw}»")),
+        },
+        _ => None,
+    };
     let spec = NewTask {
         title: b.title,
         body_md: b.body.unwrap_or_default(),
-        kind: b.kind.as_deref().and_then(uwuwu_usecase::parse_task_type),
+        kind,
         priority: b.priority.unwrap_or_default(),
         complexity: b.complexity.unwrap_or_default(),
         automerge: b.automerge.unwrap_or(true),

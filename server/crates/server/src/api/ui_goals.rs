@@ -62,6 +62,14 @@ pub(crate) async fn create_goal(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
+    if let Some(st) = b.status.as_deref() {
+        if st != "open" && st != "closed" {
+            return err(
+                StatusCode::BAD_REQUEST,
+                &format!("неизвестный статус цели «{st}»"),
+            );
+        }
+    }
     let status = if b.status.as_deref() == Some("closed") {
         "closed"
     } else {
@@ -128,9 +136,42 @@ pub(crate) async fn delete_goal(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
+    match goal_project(&ui, _p.clone(), id).await {
+        Ok(false) => return err(StatusCode::NOT_FOUND, &format!("goal #{id}")),
+        Ok(true) => {}
+        Err(resp) => return *resp,
+    }
     match ui.pg.delete_goal(id).await {
         Ok(true) => ok(json!({ "id": id, "deleted": true })),
         Ok(false) => err(StatusCode::NOT_FOUND, &format!("goal #{id}")),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// Проект цели из пути обязан совпадать с проектом строки (404 при чужом id).
+async fn goal_project(
+    ui: &super::ui::UiState,
+    project: String,
+    id: i64,
+) -> Result<bool, Box<axum::response::Response>> {
+    let client = match ui.pg.pool().get().await {
+        Ok(c) => c,
+        Err(e) => {
+            return Err(Box::new(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &e.to_string(),
+            )))
+        }
+    };
+    let row = client
+        .query_opt("SELECT project FROM goals WHERE id = $1", &[&id])
+        .await;
+    match row {
+        Ok(Some(r)) => Ok(r.get::<_, String>("project") == project),
+        Ok(None) => Ok(false),
+        Err(e) => Err(Box::new(err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &e.to_string(),
+        ))),
     }
 }

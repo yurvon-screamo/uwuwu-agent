@@ -330,12 +330,13 @@ fn build_secrets_usecase(
     }
 }
 
-async fn run(
-    cfg: Config,
-    secrets: config::Secrets,
-    plan: Arc<uwuwu_usecase::TickPlan>,
-    config_path: PathBuf,
-) -> Result<(), String> {
+/// Одноразовый импорт хаба (#1531 С8): UWUWU_IMPORT_HUB=1 — импорт и выход.
+/// Вынесено из run() под гейт размеров (ревью раунд 2, Common-2).
+async fn run_import_if_requested(
+    cfg: &Config,
+    secrets: &config::Secrets,
+    plan: &uwuwu_usecase::TickPlan,
+) -> Result<bool, String> {
     // Одноразовый импорт хаба (#1531 С8): UWUWU_IMPORT_HUB=1 — импорт и выход.
     if std::env::var("UWUWU_IMPORT_HUB").is_ok_and(|v| v == "1") {
         let delta = std::env::var("UWUWU_IMPORT_DELTA").is_ok_and(|v| v == "1");
@@ -368,11 +369,27 @@ async fn run(
             "import done: tasks={} comments={} sessions={} goals={} delta={}",
             report.tasks, report.comments, report.sessions, report.goals, delta
         );
-        return Ok(());
+        return Ok(true);
     }
-    // Композиция: реализации портов → оркестратор
-    // Хаб: github (прод) | memory (E2E-стенд без GitHub/rate-limit);
-    // memory-стенд держит и вики (seed UWUWU_MOCK_DOCS) — полный e2e без сети
+    Ok(false)
+}
+
+/// Проводка носителя задач: memory | postgres | github хабы и пул.
+struct BoardWiring {
+    board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
+    field_store: Arc<dyn uwuwu_usecase::IssueFieldStore>,
+    memory_hub: Option<Arc<mockhub::MemoryHub>>,
+    github_hub: Option<Arc<github::GitHubHub>>,
+    pg_hub: Option<Arc<board::PostgresBoard>>,
+    pg_pool: Option<deadpool_postgres::Pool>,
+}
+
+/// Сборка доски и пула PostgreSQL (вынесено из run(), гейт размеров).
+async fn build_board_wiring(
+    cfg: &Config,
+    secrets: &config::Secrets,
+    plan: &uwuwu_usecase::TickPlan,
+) -> Result<BoardWiring, String> {
     let use_memory_hub = cfg.hub.driver == "memory";
     let memory_hub: Option<Arc<mockhub::MemoryHub>> = if use_memory_hub {
         Some(Arc::new(mockhub::MemoryHub::from_env()))
@@ -431,6 +448,32 @@ async fn run(
             )
         }
     };
+    Ok(BoardWiring {
+        board,
+        field_store,
+        memory_hub,
+        github_hub,
+        pg_hub,
+        pg_pool,
+    })
+}
+
+async fn run(
+    cfg: Config,
+    secrets: config::Secrets,
+    plan: Arc<uwuwu_usecase::TickPlan>,
+    config_path: PathBuf,
+) -> Result<(), String> {
+    if run_import_if_requested(&cfg, &secrets, &plan).await? {
+        return Ok(());
+    }
+    let wiring = build_board_wiring(&cfg, &secrets, &plan).await?;
+    let board = wiring.board;
+    let field_store = wiring.field_store;
+    let memory_hub = wiring.memory_hub;
+    let github_hub = wiring.github_hub;
+    let pg_hub = wiring.pg_hub;
+    let pg_pool = wiring.pg_pool;
     // Исполнители и роутер «проект → executor» (#1203)
     let clock = Arc::new(clock::SystemClock);
     let sessions = build_sessions(&cfg, &secrets, clock.clone())?;

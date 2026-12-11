@@ -102,14 +102,9 @@ impl Api {
         &self,
         req: reqwest::blocking::RequestBuilder,
     ) -> reqwest::blocking::RequestBuilder {
-        // #2318: статичный bearer снесён — нативный клиент ходит кукой
-        // oc_gate из env UWUWU_UI_TOKEN=oc_gate=<hash>; префикс не oc_gate —
-        // легаси-bearer для стендов до слияния.
-        if self.token.starts_with("oc_gate=") {
-            req.header("Cookie", &self.token)
-        } else {
-            req.header("Authorization", format!("Bearer {}", self.token))
-        }
+        // #2318 в мастере: статичный bearer снесён — нативный клиент ходит
+        // только кукой oc_gate из env UWUWU_UI_URL/UI_TOKEN (oc_gate=<hash>).
+        req.header("Cookie", &self.token)
     }
 
     fn get_json(&self, path: &str) -> Result<Value, String> {
@@ -184,7 +179,7 @@ impl Api {
 
     fn fetch_board(&self, project: &str) -> Result<Vec<TaskRow>, String> {
         let v = self.get_json(&format!("/api/projects/{project}/board"))?;
-        Ok(serde_json::from_value(v["tasks"].clone()).unwrap_or_default())
+        serde_json::from_value(v["tasks"].clone()).map_err(|e| format!("board: {e}"))
     }
 
     pub fn spawn_card(&self, tx: Sender<Msg>, number: i64) {
@@ -205,9 +200,10 @@ impl Api {
         std::thread::spawn(move || {
             let _ = tx.send(
                 match api.get_json(&format!("/api/projects/{project}/goals")) {
-                    Ok(v) => {
-                        Msg::Goals(serde_json::from_value(v["goals"].clone()).unwrap_or_default())
-                    }
+                    Ok(v) => match serde_json::from_value(v["goals"].clone()) {
+                        Ok(rows) => Msg::Goals(rows),
+                        Err(e) => Msg::Done(Err(format!("goals: {e}"))),
+                    },
                     Err(e) => Msg::Done(Err(e)),
                 },
             );
@@ -218,7 +214,10 @@ impl Api {
         let api = self.clone();
         std::thread::spawn(move || {
             let _ = tx.send(match api.get_json("/api/crons") {
-                Ok(v) => Msg::Crons(serde_json::from_value(v["crons"].clone()).unwrap_or_default()),
+                Ok(v) => match serde_json::from_value(v["crons"].clone()) {
+                    Ok(rows) => Msg::Crons(rows),
+                    Err(e) => Msg::Done(Err(format!("crons: {e}"))),
+                },
                 Err(e) => Msg::Done(Err(e)),
             });
         });

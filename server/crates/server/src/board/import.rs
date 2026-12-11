@@ -71,6 +71,25 @@ pub async fn import_hub(
     }
     // Цели: milestones хаба (open и closed), префикс [проект] в тайтле.
     let goals = super::import_task::fetch_milestones(hub_repo, gh_token).await?;
+    if delta {
+        // Дельта: цели, снятые в хабе после снапшота, удаляем из копии.
+        for (project, _) in boards {
+            let kept: Vec<i64> = goals
+                .iter()
+                .filter(|g| {
+                    super::import_task::milestone_project(g).as_deref() == Some(project.as_str())
+                })
+                .map(|g| g.number)
+                .collect();
+            client
+                .execute(
+                    "DELETE FROM goals WHERE project = $1 AND NOT (id = ANY($2))",
+                    &[project, &kept],
+                )
+                .await
+                .map_err(db::map_err)?;
+        }
+    }
     for g in &goals {
         let (proj, title) = match milestones_project_prefix(&g.title) {
             Some(v) => v,

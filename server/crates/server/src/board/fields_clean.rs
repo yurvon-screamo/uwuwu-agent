@@ -94,7 +94,7 @@ impl CleanBoardRepo for PostgresBoard {
         db::set_local_timeouts(&tx).await?;
         let row = tx
             .query_opt(
-                "SELECT prev_status FROM tasks WHERE number = $1 FOR UPDATE",
+                "SELECT prev_status, status FROM tasks WHERE number = $1 FOR UPDATE",
                 &[&(number as i64)],
             )
             .await
@@ -102,6 +102,13 @@ impl CleanBoardRepo for PostgresBoard {
         let Some(row) = row else {
             return Err(not_found(number));
         };
+        let cur: String = row.get("status");
+        let raw_given = status_raw.is_some_and(|s| !s.trim().is_empty());
+        if !raw_given && cur != "Deleted" {
+            // Живая строка без status_raw: оракул статус не трогает.
+            tx.commit().await.map_err(db::map_err)?;
+            return Ok(number);
+        }
         let target = status_raw
             .filter(|s| !s.trim().is_empty())
             .map(|s| uwuwu_usecase::status_name(uwuwu_usecase::parse_status(s)).to_string())

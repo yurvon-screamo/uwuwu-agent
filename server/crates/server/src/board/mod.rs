@@ -21,6 +21,24 @@ use std::collections::BTreeMap;
 use uwuwu_domain::{BranchName, PrUrl, SessionRef, Slot, Task, TaskFields, Vcs};
 use uwuwu_usecase::{slot_key, UsecaseError, UsecaseResult};
 
+tokio::task_local! {
+    /// Актор текущего REST-вызова (скоуп владельца на writer-пути, Common-1
+    /// раунда 2): адаптер читает его в event() вместо литерала agent.
+    pub static ACTOR_KIND: String;
+}
+
+/// Актор по умолчанию для MCP/конвейерных путей без скоупа.
+pub fn current_actor() -> String {
+    ACTOR_KIND
+        .try_with(|a| a.clone())
+        .unwrap_or_else(|_| "agent".to_string())
+}
+
+/// Выполнить будущую работу под актором (REST-владелец).
+pub async fn scoped_actor<Fut: std::future::Future>(kind: &str, fut: Fut) -> Fut::Output {
+    ACTOR_KIND.scope(kind.to_string(), fut).await
+}
+
 pub struct PostgresBoard {
     pool: Pool,
     /// (project, board) из конфига: board — имя доски, project — ключ строк.
@@ -89,7 +107,7 @@ pub async fn event(
     op: &str,
     payload: &str,
 ) -> UsecaseResult<()> {
-    event_as(tx, number, "agent", None, op, payload).await
+    event_as(tx, number, &current_actor(), None, op, payload).await
 }
 
 /// Журнал событий с явным актором (ремонтный набор и REST-владелец).

@@ -1,7 +1,7 @@
 # Сгенерировано пином size_limits (uwuwu#2333), не править руками.
 # Bless: UWUWU_SIZE_LIMITS_BLESS=1 cargo test -p uwuwu-server --test size_limits
 [files]
-"server/crates/domain/src/cron.rs" = 556
+"server/crates/domain/src/cron.rs" = 576
 "server/crates/domain/src/guard.rs" = 285
 "server/crates/domain/src/pipeline.rs" = 917
 "server/crates/domain/src/question.rs" = 354
@@ -17,11 +17,12 @@
 "server/crates/server/src/api/tools.rs" = 3009
 "server/crates/server/src/api/tools_pins_tests.rs" = 4256
 "server/crates/server/src/api/tools_tests.rs" = 5967
-"server/crates/server/src/api/ui.rs" = 213
-"server/crates/server/src/api/ui_crons.rs" = 204
-"server/crates/server/src/api/ui_repair.rs" = 222
+"server/crates/server/src/api/ui.rs" = 219
+"server/crates/server/src/api/ui_crons.rs" = 253
+"server/crates/server/src/api/ui_repair.rs" = 224
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
-"server/crates/server/src/board/mod.rs" = 295
+"server/crates/server/src/board/mod.rs" = 313
+"server/crates/server/src/board/repo_repair.rs" = 212
 "server/crates/server/src/board/repo_write.rs" = 210
 "server/crates/server/src/board/repo_write2.rs" = 218
 "server/crates/server/src/clean_journal.rs" = 247
@@ -38,7 +39,7 @@
 "server/crates/server/src/github/hub_snapshot_tests.rs" = 221
 "server/crates/server/src/github/prgate.rs" = 471
 "server/crates/server/src/github/pv2.rs" = 525
-"server/crates/server/src/main.rs" = 1617
+"server/crates/server/src/main.rs" = 1660
 "server/crates/server/src/mockhub.rs" = 2162
 "server/crates/server/src/prgate.rs" = 323
 "server/crates/server/src/quota_tests.rs" = 270
@@ -52,6 +53,7 @@
 "server/crates/server/src/wiki/bootstrap.rs" = 285
 "server/crates/server/src/wiki/postgres_wiki.rs" = 301
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 388
+"server/crates/server/tests/board_pg_contract.rs" = 243
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 287
 "server/crates/server/tests/common/mod.rs" = 205
 "server/crates/server/tests/common/stand.rs" = 647
@@ -166,7 +168,7 @@ lines = 143
 file = "server/crates/server/src/board/import.rs"
 name = "import_hub"
 ordinal = 1
-lines = 112
+lines = 131
 
 [[functions]]
 file = "server/crates/server/src/board/import_task.rs"
@@ -190,7 +192,7 @@ lines = 112
 file = "server/crates/server/src/main.rs"
 name = "run"
 ordinal = 1
-lines = 712
+lines = 627
 
 [[functions]]
 file = "server/crates/server/src/main.rs"

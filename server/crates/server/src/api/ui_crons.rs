@@ -28,6 +28,11 @@ pub(crate) async fn list_crons(
                     AgentSlot::Role(a) => uwuwu_usecase::agent_name(*a).to_string(),
                 };
                 let row = ui.crons.state.cron_row(uwuwu_usecase::cron_name(&m.slug));
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or_default();
+                let next_fire_ms = m.schedule.next_fire_ms(now_ms, row.last_fire_ms);
                 json!({
                     "name": uwuwu_usecase::cron_name(&m.slug),
                     "slug": m.slug,
@@ -36,6 +41,7 @@ pub(crate) async fn list_crons(
                     "project": m.project,
                     "agent": agent,
                     "last_fire_ms": row.last_fire_ms,
+                    "next_fire_ms": next_fire_ms,
                     "body": m.body,
                 })
             }).collect::<Vec<_>>()
@@ -107,7 +113,16 @@ pub(crate) async fn create_cron(
     match ui.wiki.write_doc(&slug, &doc, "cron create from UI").await {
         Ok(()) => match verify_cron_roundtrip(&ui, &slug, &b).await {
             Ok(()) => ok(json!({ "name": b.name, "slug": slug })),
-            Err(resp) => *resp,
+            Err(resp) => {
+                // Откат: битый мастер не должен остаться в вики.
+                if let Ok(Some(snap)) = ui.wiki.read_doc_with_sha(&slug).await {
+                    let _ = ui
+                        .wiki
+                        .delete_doc(&slug, &snap.blob_sha, "cron create rollback")
+                        .await;
+                }
+                *resp
+            }
         },
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
@@ -135,11 +150,31 @@ pub(crate) async fn edit_cron(
         );
     }
     let slug = format!("cron/{name}/README");
+    let old_doc = match ui.wiki.read_doc(&slug).await {
+        Ok(v) => v,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    };
     let doc = cron_doc(&b, &name);
     match ui.wiki.write_doc(&slug, &doc, "cron edit from UI").await {
         Ok(()) => match verify_cron_roundtrip(&ui, &slug, &b).await {
             Ok(()) => ok(json!({ "name": name, "slug": slug })),
-            Err(resp) => *resp,
+            Err(resp) => {
+                // Откат: вернуть прежнее содержимое (или удалить новое).
+                match &old_doc {
+                    Some(old) => {
+                        let _ = ui.wiki.write_doc(&slug, old, "cron edit rollback").await;
+                    }
+                    None => {
+                        if let Ok(Some(snap)) = ui.wiki.read_doc_with_sha(&slug).await {
+                            let _ = ui
+                                .wiki
+                                .delete_doc(&slug, &snap.blob_sha, "cron edit rollback")
+                                .await;
+                        }
+                    }
+                }
+                *resp
+            }
         },
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
@@ -168,8 +203,22 @@ async fn verify_cron_roundtrip(
     };
     let parsed = uwuwu_usecase::parse_master(slug, &md);
     let expected = uwuwu_usecase::parse_schedule_text(&b.schedule);
+    let want_title = b.title.as_deref().unwrap_or("");
+    let want_agent = b.agent.as_deref().unwrap_or("developer");
+    let got_agent = parsed.as_ref().map(|m| match &m.agent {
+        uwuwu_domain::AgentSlot::Default => "default".to_string(),
+        uwuwu_domain::AgentSlot::Role(a) => uwuwu_usecase::agent_name(*a).to_string(),
+    });
     match (parsed, expected) {
-        (Some(m), Some(exp)) if m.schedule == exp && m.project == b.project => Ok(()),
+        (Some(m), Some(exp))
+            if m.schedule == exp
+                && m.project == b.project
+                && (want_title.is_empty() || m.title == want_title)
+                && got_agent.as_deref() == Some(want_agent)
+                && m.body.trim() == b.body.as_deref().unwrap_or("").trim() =>
+        {
+            Ok(())
+        }
         _ => Err(Box::new(err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "cron roundtrip: записанный мастер не парсится обратно с теми же полями",

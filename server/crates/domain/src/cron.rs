@@ -113,6 +113,26 @@ impl Schedule {
             }
         }
     }
+
+    /// Следующий момент файра строго после `after_ms` при факте `last_run`:
+    /// минутный скан через тот же is_due (семантика одна на показ и на файр).
+    /// Once — до 370 суток, остальные виды — 9 суток (cron-expr плотнее).
+    pub fn next_fire_ms(&self, after_ms: u64, last_run: Option<u64>) -> Option<u64> {
+        let cap_days: u64 = match &self.kind {
+            ScheduleKind::Once { .. } => 370,
+            _ => 9,
+        };
+        let start = after_ms / 60_000 * 60_000 + 60_000;
+        let end = start.saturating_add(cap_days * 86_400_000);
+        let mut t = start;
+        while t <= end {
+            if self.is_due(t, last_run, 86_400_000) {
+                return Some(t);
+            }
+            t += 60_000;
+        }
+        None
+    }
 }
 
 /// Положительный интервал в минутах (>0 — инвариант).
