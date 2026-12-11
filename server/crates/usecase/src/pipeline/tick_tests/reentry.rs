@@ -332,6 +332,7 @@ async fn test_reentry_held_when_cup_full_marker_persists() {
         .unwrap()
         .push(crate::ports::SessionInfo {
             id: "ses_other_busy".into(),
+            parent_id: None,
             title: String::new(),
             agent: String::new(),
             directory: String::new(),
@@ -631,6 +632,7 @@ async fn round_prompt_held_when_cup_full_marker_persists() {
         .unwrap()
         .push(crate::ports::SessionInfo {
             id: "ses_other_busy".into(),
+            parent_id: None,
             title: String::new(),
             agent: String::new(),
             directory: String::new(),
@@ -830,7 +832,7 @@ async fn round_prompt_actualizes_live_session_model() {
     );
     let mut t = t;
     t.apply_fields(f);
-    let expected = crate::spawn_models::SpawnModels::canonical()
+    let expected = crate::spawn_models::models_fixture()
         .for_agent_shifted(Agent::CodeQualityReviewer, t.complexity());
     let expected_target = format!("ses_rev_cycle|{}", model_label(&expected));
     let mut fake = FakeSessions::new();

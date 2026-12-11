@@ -1091,7 +1091,7 @@ fn radical_shrink(old: usize, new: usize) -> bool {
 /// подозрителен при любом размере (одна константа #1409).
 /// Значение — `[api] section_guard_floor` (uwuwu#1726).
 fn section_guard_floor() -> usize {
-    crate::runtime_cfg::api::section_guard_floor()
+    crate::runtime_values::section_guard_floor()
 }
 
 /// Контрольное чтение носителя после успешной мутации (честная квитанция
@@ -1125,8 +1125,8 @@ where
     M: Fn(&T) -> bool,
 {
     let mut stale = false;
-    let attempts = crate::runtime_cfg::pipeline::verify_attempts();
-    let pause_ms = crate::runtime_cfg::pipeline::verify_pause_ms();
+    let attempts = crate::runtime_values::verify_attempts();
+    let pause_ms = crate::runtime_values::verify_pause_ms();
     for attempt in 0..attempts {
         if attempt > 0 {
             clock.sleep_ms(pause_ms);
@@ -1978,7 +1978,11 @@ impl TaskWriteUseCase {
 /// вырезаем из любого входа — тело не несёт fm независимо от дисциплины
 /// вызывающего (инцидент #1151: дример завёл задачу с fm в теле).
 fn render_create_body(spec: &NewTask) -> String {
-    let safe_title: String = spec.title.chars().take(120).collect();
+    let safe_title: String = spec
+        .title
+        .chars()
+        .take(crate::runtime_values::title_max_chars())
+        .collect();
     let content = if spec.body_md.is_empty() {
         safe_title
     } else {

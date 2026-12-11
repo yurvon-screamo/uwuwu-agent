@@ -72,7 +72,7 @@ pub(super) fn usecase_with_state(
         prs: prs.clone(),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -151,7 +151,7 @@ pub(super) fn fixture_usecase(
         state,
         clock,
         sessions,
-        Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        Arc::new(crate::spawn_models::models_fixture()),
     )
 }
 
@@ -161,7 +161,8 @@ pub(super) fn glm_models() -> Arc<crate::spawn_models::SpawnModels> {
     let aliases = crate::model_aliases::ModelAliases::new(glm.clone(), glm.clone(), glm);
     Arc::new(crate::spawn_models::SpawnModels::new(
         aliases,
-        crate::spawn_models::canonical_assignments(),
+        crate::spawn_models::test_assignments(),
+        PEAK_PROVIDER.to_string(),
     ))
 }
 
@@ -176,13 +177,35 @@ pub(super) fn explicit_models() -> Arc<crate::spawn_models::SpawnModels> {
     .into_iter()
     .map(|(key, value)| (key.to_string(), value.to_string()))
     .collect();
-    let assignments = crate::spawn_models::canonical_assignments()
+    let assignments = crate::spawn_models::test_assignments()
         .into_iter()
         .map(|(key, alias)| (key, alias.as_str().to_string()))
         .collect();
     Arc::new(
-        crate::spawn_models::SpawnModels::from_config(Some(&raws), Some(&assignments))
+        crate::spawn_models::SpawnModels::from_config(&raws, &assignments, PEAK_PROVIDER)
             .expect("явная карта валидна"),
+    )
+}
+
+/// Явная пик-карта (#2284: smart больше не GLM): smart живёт у провайдера
+/// пика, flash/common — как в живой раскладке. Пик-сценарии правят именно
+/// поведение окна, поэтому карту собирают сами, а не берут живую.
+pub(super) fn explicit_peak_models() -> Arc<crate::spawn_models::SpawnModels> {
+    let raws: HashMap<String, String> = [
+        ("flash", &flash_raw()),
+        ("common", &common_raw()),
+        ("smart", &peak_raw()),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value.to_string()))
+    .collect();
+    let assignments = crate::spawn_models::test_assignments()
+        .into_iter()
+        .map(|(key, alias)| (key, alias.as_str().to_string()))
+        .collect();
+    Arc::new(
+        crate::spawn_models::SpawnModels::from_config(&raws, &assignments, PEAK_PROVIDER)
+            .expect("явная пик-карта валидна"),
     )
 }
 
@@ -235,7 +258,7 @@ pub(super) fn usecase_with_sessions(
         prs: prs.clone(),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -287,7 +310,7 @@ pub(super) fn routed_usecase(
         }),
         clock,
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     }
@@ -336,21 +359,27 @@ pub(super) fn plan_review_task(n: u64, session: &str) -> Task {
     t
 }
 
-/// uwuwu#1726: ожидания моделей берутся из конфига, а не из литералов.
+/// uwuwu#1798: именованный фикстур моделей — явные значения, не второй
+/// источник из встроенного конфига.
+pub(super) const PEAK_PROVIDER: &str = "zai-coding-plan";
+const FLASH_RAW: &str = "opencode-go/muse-ember-1.1-free#high";
+const SMART_RAW: &str = "opencode-go/muse-ember-1.1-free#max";
+const COMMON_RAW: &str = "opencode-go/muse-ember-1.1-free#high";
+
 pub(super) fn flash_raw() -> String {
-    crate::runtime_cfg::executor::aliases()["flash"].clone()
+    FLASH_RAW.to_string()
 }
 pub(super) fn smart_raw() -> String {
-    crate::runtime_cfg::executor::aliases()["smart"].clone()
+    SMART_RAW.to_string()
 }
 pub(super) fn common_raw() -> String {
-    crate::runtime_cfg::executor::aliases()["common"].clone()
+    COMMON_RAW.to_string()
 }
 
 /// Модель целевого провайдера пика — из `[pipeline] peak_provider`,
 /// а не из алиаса `smart`: смена smart не должна ломать тесты пика.
 pub(super) fn peak_raw() -> String {
-    format!("{}/glm-test#high", crate::spawn_models::peak_provider())
+    format!("{PEAK_PROVIDER}/glm-test#high")
 }
 pub(super) fn variant_of(raw: &str) -> String {
     raw.rsplit('#').next().unwrap_or("high").to_string()

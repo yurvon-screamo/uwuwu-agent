@@ -20,7 +20,7 @@ use crate::pipeline::dreamer::DreamerUseCase;
 use crate::pipeline::tick_tests::{board_with_rows, empty_tick_state, FixedClock};
 use crate::ports::{DreamerMark, TickStateStore};
 use crate::router::SessionRouter;
-use crate::spawn_models::SpawnModels;
+use crate::spawn_models::models_fixture;
 use std::sync::Arc;
 use uwuwu_domain::{PeakWindow, Status, Task};
 
@@ -35,7 +35,7 @@ fn analyst(sessions: Arc<SessionRouter>) -> AnalystUseCase {
         sessions,
         state: empty_tick_state(),
         clock: Arc::new(FixedClock),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         cup: 7,
         // Ревью #1609 раунд 2: контракт #1607 — peak/compact обязательны;
         // безопасные дефолты (механика off) не влияют на деградацию list.
@@ -59,7 +59,7 @@ fn analyst_review(sessions: Arc<SessionRouter>) -> AnalystReviewUseCase {
         sessions,
         state: empty_tick_state(),
         clock: Arc::new(FixedClock),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         cup: 7,
         compact: None,
     }
@@ -70,10 +70,11 @@ fn dreamer(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>) -> Drea
         sessions,
         state,
         clock: Arc::new(DreamerClock),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         checkout: "/tmp/checkout".into(),
         cup: 7,
         peak: PeakWindow::default(),
+        tasks: None,
     }
 }
 

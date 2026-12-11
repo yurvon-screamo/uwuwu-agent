@@ -118,6 +118,7 @@ pub(crate) fn dreamer_target() -> SessionInfo {
     let now = DreamerClock.now_ms();
     SessionInfo {
         id: "ses_target".into(),
+        parent_id: None,
         title: String::new(),
         agent: String::new(),
         directory: String::new(),

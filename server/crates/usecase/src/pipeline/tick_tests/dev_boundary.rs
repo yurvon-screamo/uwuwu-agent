@@ -4,7 +4,6 @@
 use super::*;
 use crate::pipeline::stall_gates::StallAct;
 use crate::pipeline::tick::CupGate;
-use crate::spawn_models::SpawnModels;
 
 fn boundary_usecase(
     rows: Vec<Task>,
@@ -18,7 +17,7 @@ fn boundary_usecase(
         state,
         Arc::new(FixedClock),
         sessions,
-        Arc::new(SpawnModels::canonical()),
+        Arc::new(crate::spawn_models::models_fixture()),
     );
     (usecase, board, sessions)
 }
@@ -300,6 +299,7 @@ async fn full_cup_defers_boundary_delivery_and_keeps_record() {
         .unwrap()
         .push(crate::ports::SessionInfo {
             id: "ses_other_busy".into(),
+            parent_id: None,
             title: String::new(),
             agent: String::new(),
             directory: String::new(),

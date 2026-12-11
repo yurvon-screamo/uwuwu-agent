@@ -7,13 +7,6 @@
 
 use crate::task::Slot;
 
-/// Окно «живого следа» сессии без финала: ход в полёте (outcome пуст)
-/// держит спавн, пока след свежий. Верхняя граница страхует зомби-сессии
-/// (крэш хода без финала — outcome не проставится никогда): после окна
-/// спавн разрешается, повторы каппирует луп-гвард. Окно покрывает
-/// провайдер-тишину (инцидент #1150: 72 мин до первого токена).
-pub const SLOT_SESSION_LIVE_MS: u64 = 2 * 60 * 60_000;
-
 /// Слепок сессии исполнителя для гарда (минимум из SessionInfo).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSighting {
@@ -41,8 +34,8 @@ pub enum SpawnGuard {
 }
 
 /// Ход сессии в полёте: финала нет И след свежий (зомби-страховка).
-pub fn sighting_is_live(s: &SessionSighting, now_ms: u64) -> bool {
-    s.outcome.is_empty() && now_ms.saturating_sub(s.updated_ms) < SLOT_SESSION_LIVE_MS
+pub fn sighting_is_live(s: &SessionSighting, now_ms: u64, live_ms: u64) -> bool {
+    s.outcome.is_empty() && now_ms.saturating_sub(s.updated_ms) < live_ms
 }
 
 /// Directory matching: exact equality with the env root or its `repo/`
@@ -95,11 +88,12 @@ pub fn spawn_guard(
     env_dir: &str,
     slot: Slot,
     now_ms: u64,
+    live_ms: u64,
 ) -> SpawnGuard {
     let held = sightings.iter().any(|s| {
         slot_agent_matches(slot, &s.agent)
             && directory_matches(&s.directory, env_dir)
-            && sighting_is_live(s, now_ms)
+            && sighting_is_live(s, now_ms, live_ms)
     });
     if held {
         SpawnGuard::Hold
@@ -137,14 +131,18 @@ mod tests {
 
     const ENV: &str = "/env/1/repo";
     const NOW: u64 = 10_000_000;
+    const LIVE_MS: u64 = 2 * 60 * 60_000;
 
     #[test]
     fn live_is_empty_outcome_with_fresh_trace() {
         let fresh = sighting("s1", ENV, "", "", NOW - 60_000);
-        assert!(sighting_is_live(&fresh, NOW), "ход в полёте — живая");
-        let zombie = sighting("s2", ENV, "", "", NOW - SLOT_SESSION_LIVE_MS - 1);
         assert!(
-            !sighting_is_live(&zombie, NOW),
+            sighting_is_live(&fresh, NOW, LIVE_MS),
+            "ход в полёте — живая"
+        );
+        let zombie = sighting("s2", ENV, "", "", NOW - LIVE_MS - 1);
+        assert!(
+            !sighting_is_live(&zombie, NOW, LIVE_MS),
             "тишина за окном следа — зомби-страховка разрешает спавн"
         );
     }
@@ -153,7 +151,7 @@ mod tests {
     fn finished_outcome_is_not_live_even_fresh() {
         let done = sighting("s1", ENV, "", "succeeded", NOW - 1_000);
         assert!(
-            !sighting_is_live(&done, NOW),
+            !sighting_is_live(&done, NOW, LIVE_MS),
             "финал хода — спавн нового раунда не держится"
         );
     }
@@ -162,7 +160,7 @@ mod tests {
     fn hold_on_live_dev_family_in_env() {
         let orphan = sighting("s1", ENV, "", "", NOW - 60_000);
         assert_eq!(
-            spawn_guard(&[orphan], ENV, Slot::Dev, NOW),
+            spawn_guard(&[orphan], ENV, Slot::Dev, NOW, LIVE_MS),
             SpawnGuard::Hold,
             "сирота дев-семьи в env держит спавн (#1150)"
         );
@@ -174,13 +172,13 @@ mod tests {
         // что и легаси-пустая; спавн поверх живого пиненого дева держится
         let pinned = sighting("s1", ENV, "developer", "", NOW - 60_000);
         assert_eq!(
-            spawn_guard(&[pinned], ENV, Slot::Dev, NOW),
+            spawn_guard(&[pinned], ENV, Slot::Dev, NOW, LIVE_MS),
             SpawnGuard::Hold,
             "пиненый дев держит спавн своей семьи"
         );
         let analyst = sighting("s2", ENV, "analyst", "", NOW - 60_000);
         assert_eq!(
-            spawn_guard(&[analyst], ENV, Slot::Dev, NOW),
+            spawn_guard(&[analyst], ENV, Slot::Dev, NOW, LIVE_MS),
             SpawnGuard::Allow,
             "чужая роль (аналитик) дев-спавн не держит"
         );
@@ -190,7 +188,7 @@ mod tests {
     fn reviewer_session_does_not_hold_dev_spawn() {
         let reviewer = sighting("s1", ENV, "code-quality-reviewer", "", NOW - 60_000);
         assert_eq!(
-            spawn_guard(&[reviewer], ENV, Slot::Dev, NOW),
+            spawn_guard(&[reviewer], ENV, Slot::Dev, NOW, LIVE_MS),
             SpawnGuard::Allow,
             "чужая семья (ревьювер за вердиктом) не держит дев-спавн"
         );
@@ -204,13 +202,14 @@ mod tests {
                 std::slice::from_ref(&reviewer),
                 ENV,
                 Slot::ResultReview,
-                NOW
+                NOW,
+                LIVE_MS
             ),
             SpawnGuard::Hold,
             "живой ревьювер держит спавн своего слота"
         );
         assert_eq!(
-            spawn_guard(&[reviewer], ENV, Slot::Test, NOW),
+            spawn_guard(&[reviewer], ENV, Slot::Test, NOW, LIVE_MS),
             SpawnGuard::Allow,
             "чужой слот не держится"
         );
@@ -221,7 +220,7 @@ mod tests {
         let other = sighting("s1", "/env/2/repo", "", "", NOW - 60_000);
         let blank = sighting("s2", "", "", "", NOW - 60_000);
         assert_eq!(
-            spawn_guard(&[other, blank], ENV, Slot::Dev, NOW),
+            spawn_guard(&[other, blank], ENV, Slot::Dev, NOW, LIVE_MS),
             SpawnGuard::Allow,
             "чужая строка и слепок без location не держат (ревью Common-1)"
         );
@@ -234,12 +233,12 @@ mod tests {
         let root = sighting("s_root", "/env/1", "", "", NOW - 60_000);
         let repo = sighting("s_repo", "/env/1/repo", "developer", "", NOW - 60_000);
         assert_eq!(
-            spawn_guard(&[root], "/env/1", Slot::Dev, NOW),
+            spawn_guard(&[root], "/env/1", Slot::Dev, NOW, LIVE_MS),
             SpawnGuard::Hold,
             "live legacy session in the env root holds the spawn"
         );
         assert_eq!(
-            spawn_guard(&[repo], "/env/1", Slot::Dev, NOW),
+            spawn_guard(&[repo], "/env/1", Slot::Dev, NOW, LIVE_MS),
             SpawnGuard::Hold,
             "live session in repo/ holds the spawn"
         );
@@ -250,7 +249,7 @@ mod tests {
         let neighbour = sighting("s1", "/env/10/repo", "", "", NOW - 60_000);
         let nested = sighting("s2", "/env/1/repo/child", "", "", NOW - 60_000);
         assert_eq!(
-            spawn_guard(&[neighbour, nested], "/env/1", Slot::Dev, NOW),
+            spawn_guard(&[neighbour, nested], "/env/1", Slot::Dev, NOW, LIVE_MS),
             SpawnGuard::Allow,
             "prefix match must not leak to a neighbouring row or nested path"
         );

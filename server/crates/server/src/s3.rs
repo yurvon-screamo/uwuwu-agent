@@ -7,19 +7,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
 use uwuwu_domain::BlobKey;
-use uwuwu_usecase::{
-    BlobStore, UsecaseError, UsecaseResult, BLOB_PRESIGN_PUT_TTL_SECS, BLOB_PRESIGN_TTL_SECS,
-};
+use uwuwu_usecase::{BlobStore, UsecaseError, UsecaseResult};
 
 #[cfg(test)]
 use std::sync::Mutex;
-
-/// Срок presigned PUT — `[blob] put_sign_ttl_secs` (uwuwu#1726): подпись
-/// тратится сразу при отправке — короткий срок безопаснее (в отличие от
-/// GET-ссылки, живущей в носителях).
-fn put_sign_ttl_secs() -> u64 {
-    uwuwu_usecase::runtime_cfg::blob::put_sign_ttl_secs()
-}
 
 /// Серверное чтение blob — новый сетевой вызов прямо на пути MCP-запроса.
 /// Свой бюджет, отдельный от подписи PUT и от github-клиента (#1502):
@@ -48,6 +39,11 @@ pub struct TigrisConfig {
     pub bucket: String,
     pub access_key: String,
     pub secret: String,
+    /// Лимиты из `[blob]` загруженного конфига (uwuwu#1798).
+    pub max_bytes: usize,
+    pub presign_ttl_secs: u64,
+    pub presign_put_ttl_secs: u64,
+    pub put_sign_ttl_secs: u64,
 }
 
 /// Прод-носитель: приватный бакет Tigris (ACL private). Анонимные
@@ -56,6 +52,8 @@ pub struct TigrisConfig {
 pub struct TigrisBlobStore {
     bucket: Bucket,
     credentials: Credentials,
+    limits: uwuwu_usecase::BlobLimits,
+    put_sign_ttl_secs: u64,
     client: reqwest::Client,
     /// Чтение стоит на пути MCP-запроса — отдельный клиент с бюджетом,
     /// чтобы медленная заливка put не диктовала таймаут чтения.
@@ -81,6 +79,12 @@ impl TigrisBlobStore {
         Ok(Self {
             bucket,
             credentials: Credentials::new(config.access_key, config.secret),
+            limits: uwuwu_usecase::BlobLimits {
+                max_bytes: config.max_bytes,
+                presign_ttl_secs: config.presign_ttl_secs,
+                presign_put_ttl_secs: config.presign_put_ttl_secs,
+            },
+            put_sign_ttl_secs: config.put_sign_ttl_secs,
             client: reqwest::Client::new(),
             get_client: reqwest::Client::builder()
                 .timeout(BLOB_GET_TIMEOUT)
@@ -97,7 +101,7 @@ impl BlobStore for TigrisBlobStore {
             .bucket
             .put_object(Some(&self.credentials), key.as_str());
         action.headers_mut().insert("content-type", content_type);
-        let url = action.sign(Duration::from_secs(put_sign_ttl_secs()));
+        let url = action.sign(Duration::from_secs(self.put_sign_ttl_secs));
         let response = self
             .client
             .put(url)
@@ -125,13 +129,13 @@ impl BlobStore for TigrisBlobStore {
             .map_err(|e| UsecaseError::Blob(format!("get {}: {e}", key.as_str())))?
             .error_for_status()
             .map_err(|e| UsecaseError::Blob(format!("get {}: {e}", key.as_str())))?;
-        read_bounded(response, uwuwu_usecase::blob_max_bytes(), key.as_str()).await
+        read_bounded(response, self.limits.max_bytes, key.as_str()).await
     }
 
     fn presign_get_url(&self, key: &BlobKey) -> String {
         self.bucket
             .get_object(Some(&self.credentials), key.as_str())
-            .sign(Duration::from_secs(BLOB_PRESIGN_TTL_SECS))
+            .sign(Duration::from_secs(self.limits.presign_ttl_secs))
             .to_string()
     }
 
@@ -141,7 +145,7 @@ impl BlobStore for TigrisBlobStore {
             .put_object(Some(&self.credentials), key.as_str());
         action.headers_mut().insert("content-type", content_type);
         action
-            .sign(Duration::from_secs(BLOB_PRESIGN_PUT_TTL_SECS))
+            .sign(Duration::from_secs(self.limits.presign_put_ttl_secs))
             .to_string()
     }
 }
@@ -242,6 +246,10 @@ mod tests {
             bucket: "uwuwu-blobs".to_string(),
             access_key: "tid_key".to_string(),
             secret: "tid_secret".to_string(),
+            max_bytes: 20 * 1024 * 1024,
+            presign_ttl_secs: 7 * 24 * 60 * 60,
+            presign_put_ttl_secs: 5 * 60,
+            put_sign_ttl_secs: 60,
         })
         .expect("конфиг валиден")
     }
@@ -254,6 +262,10 @@ mod tests {
             bucket: "b".to_string(),
             access_key: "k".to_string(),
             secret: "s".to_string(),
+            max_bytes: 20 * 1024 * 1024,
+            presign_ttl_secs: 7 * 24 * 60 * 60,
+            presign_put_ttl_secs: 5 * 60,
+            put_sign_ttl_secs: 60,
         })
         .expect_err("громкий отказ конфига");
         assert!(err.contains("UWUWU_S3_ENDPOINT"), "{err}");
@@ -396,6 +408,10 @@ mod tests {
             bucket: "uwuwu-blobs-it".to_string(),
             access_key: "tid_it".to_string(),
             secret: "tid_it".to_string(),
+            max_bytes: 20 * 1024 * 1024,
+            presign_ttl_secs: 7 * 24 * 60 * 60,
+            presign_put_ttl_secs: 5 * 60,
+            put_sign_ttl_secs: 60,
         })
         .expect("конфиг валиден");
         let key = BlobKey::parse("blobs/uwuwu/1292/a1b2c3d4-скрин.png").expect("ключ валиден");

@@ -15,12 +15,10 @@ use std::sync::{Arc, Mutex};
 use uwuwu_domain::{
     decide, gate_with_high_bypass, spawn_guard, Action, Awaits, Gate, LoopOutcome, Priority,
     ReviewRoundStep, SessionSighting, Slot, SpawnGuard, SpawnLoop, SpawnPolicy, Status, Task,
-    REVIEW_ROUND_CAP,
 };
 
 /// Режим конвейера: observe — только решения в лог; live — исполнение.
-/// Кулдаун спавна слота строки: 15 минут (анти-шторм любого происхождения).
-pub const SPAWN_COOLDOWN_MS: u64 = 15 * 60_000;
+/// Кулдаун спавна слота строки — [pipeline] spawn_cooldown_ms (uwuwu#1798).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -66,6 +64,13 @@ pub struct TickPlan {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct TickOutcome {
     pub actions_failed: usize,
+    /// Транспортные отказы исполнителя (#1980): уходят в громкость потерь
+    /// работы. GitHub-мутации и логические отказы ответа сюда не попадают.
+    /// Счёт ведётся в точке `log_action_failed`, отдельно от `actions_failed`.
+    pub transport_losses: usize,
+    /// Номера строк транспортных отказов — один коммент на строку на эпизод
+    /// публикует tick_loop; дедуп по номеру хранится там же.
+    pub transport_loss_rows: Vec<u64>,
     pub rows_total: usize,
     pub spawns_allowed: usize,
     pub spawns_done: usize,
@@ -197,15 +202,8 @@ impl CupGate {
     }
 }
 
-/// Полоса отказов пробы за тик, при которой тик сигнализирует деградацию
-/// пробы одним громким событием (прецедент ограниченной деградации
-/// ADR-086); обработка остальных строк не останавливается — изоляция
-/// построчная (#1281).
-pub const PROBE_DEGRADE_MIN_ROWS: usize = 5;
-
-/// Порог потерянных доставок до парковки (#1288): тик ≈ 3–5 мин, три
-/// неудачи подряд ≈ 9–15 мин; один сбой не паркуем (урок #1281).
-pub const SESSION_LOST_ESCALATE_AFTER: u32 = 3;
+// Полоса отказов пробы и порог потерянных доставок читаются из `[pipeline]`
+// через runtime_values (uwuwu#1798); прежние константы сняты.
 
 /// Оркестратор тика: порты внедряются извне (композиция в uwuwu-server).
 pub struct TickUseCase {
@@ -408,7 +406,14 @@ impl TickUseCase {
         let Some(list) = ctx.sightings else {
             return Some(SpawnHold::BlindScan);
         };
-        if spawn_guard(list, &board.env_dir(task.number()), slot, now_ms) == SpawnGuard::Hold {
+        if spawn_guard(
+            list,
+            &board.env_dir(task.number()),
+            slot,
+            now_ms,
+            crate::runtime_values::slot_session_live_ms(),
+        ) == SpawnGuard::Hold
+        {
             Some(SpawnHold::Live)
         } else {
             None
@@ -670,7 +675,7 @@ impl TickUseCase {
                         continue;
                     }
                     let model = self.models.for_stage(slot, t.complexity());
-                    if !crate::spawn_models::peak_applies(&model) {
+                    if !crate::spawn_models::peak_applies(&model, self.models.peak_provider()) {
                         continue;
                     }
                     victims.push(PeakAbortCandidate {
@@ -725,7 +730,7 @@ impl TickUseCase {
         // Полоса отказов пробы за тик — одно громкое событие деградации
         // (массовый Err = класс гейт-окна #1160); обработка строк при этом
         // не останавливалась — изоляция построчная (#1281).
-        if out.probe_failed >= PROBE_DEGRADE_MIN_ROWS {
+        if out.probe_failed >= crate::runtime_values::probe_degrade_min_rows() {
             tracing::error!(
                 event = "stall.probe_degraded",
                 probe_failed = out.probe_failed,
@@ -918,7 +923,11 @@ impl TickUseCase {
         // работают в окне. CUP и исключение High остаются в доменном gate.
         let complexity = task.complexity();
         let slot_model = self.models.for_stage(slot, complexity);
-        let policy = crate::spawn_models::peak_policy_for_model(view.plan.policy, &slot_model);
+        let policy = crate::spawn_models::peak_policy_for_model(
+            view.plan.policy,
+            &slot_model,
+            self.models.peak_provider(),
+        );
         let high_bypass = crate::spawn_models::peak_high_bypass(slot);
         let mut gated = gate_with_high_bypass(
             task,
@@ -998,7 +1007,7 @@ impl TickUseCase {
             last.map(|ts| self.clock.now_ms().saturating_sub(ts))
                 .unwrap_or(u64::MAX)
         };
-        if cooldown_left < SPAWN_COOLDOWN_MS {
+        if cooldown_left < crate::runtime_values::spawn_cooldown_ms() {
             effects.out.observed += 1;
             return None;
         }
@@ -1103,7 +1112,7 @@ impl TickUseCase {
             }
             Err(e) => {
                 effects.out.actions_failed += 1;
-                self.log_action_failed(view.task_ref, e);
+                self.log_action_failed(effects.out, view.task_ref, e);
             }
         }
     }
@@ -1145,12 +1154,47 @@ impl TickUseCase {
                 .project(&view.board.project)
                 .delete_session(&session)
                 .await;
-            self.log_action_failed(view.task_ref, e);
+            self.log_action_failed(effects.out, view.task_ref, e);
         } else {
             effects.out.spawns_done += 1;
             // свежая сессия в ячейке — счётчик прошлой устарел (#1288)
             self.state
                 .clear_lost_session(&view.board.board, task.number());
+        }
+    }
+
+    /// Тело коммента тихого отказа пробы (#2212, NFT-1). Единая точка
+    /// сборки: дедуп сравнивает именно этот текст с самым последним
+    /// комментарием ленты (фильтра по классу нет): смена текста ошибки
+    /// даёт новый коммент.
+    pub(crate) fn automerge_probe_failure_comment(error: &str) -> String {
+        format!("автомерж: проба PR отказала — {error}, строка остаётся в Review")
+    }
+
+    /// NFT-1 (#2212): отказ пробы оставляет след в задаче. Дедуп по
+    /// последнему комментарию ленты: тот же текст уже в ленте — второй пост не
+    /// нужен. Отказ чтения ленты не глушит причину (fail-open), отказ
+    /// поста уходит в лог через общий `action.failed`. `Pending` (NFT-2)
+    /// сюда не попадает: это норма без следа.
+    async fn report_automerge_probe_failure(
+        &self,
+        out: &mut TickOutcome,
+        task: &Task,
+        message: &str,
+    ) {
+        let body = Self::automerge_probe_failure_comment(message);
+        match self.board.latest_comments(task.number()).await {
+            Ok(comments) if comments.last().is_some_and(|last| last.body == body) => return,
+            Ok(_) => {}
+            Err(e) => tracing::warn!(
+                event = "automerge.failure_comment_dedup_read_failed",
+                number = task.number(),
+                error = %e,
+                "Лента комментов недоступна — дедуп отказа, причина публикуется"
+            ),
+        }
+        if let Err(e) = self.board.post_comment(task.number(), &body).await {
+            self.log_action_failed(out, task, e);
         }
     }
 
@@ -1172,10 +1216,21 @@ impl TickUseCase {
             );
             return Ok(());
         }
-        let merged = self
-            .automerge(view.board, task, effects.out)
-            .await
-            .map_err(|e| self.log_action_failed(task, e))?;
+        let merged = match self.automerge(view.board, task, effects.out).await {
+            Ok(merged) => merged,
+            Err(e) => {
+                // NFT-1 (#2212): только отказ пробы (Pr) даёт коммент —
+                // причина обязана дойти до задачи, иначе строка висит в
+                // Review без следа (инстанс origa#2052). Отказы bounce
+                // (Board/Session) под этот текст не попадают: там проба
+                // прошла и «проба PR отказала» было бы ложью
+                if let UsecaseError::Pr(message) = &e {
+                    self.report_automerge_probe_failure(effects.out, task, message)
+                        .await;
+                }
+                return Err(self.log_action_failed(effects.out, task, e));
+            }
+        };
         if merged {
             effects.out.automerge_accepted += 1;
         }
@@ -1385,7 +1440,7 @@ impl TickUseCase {
         out: &mut TickOutcome,
     ) {
         match self
-            .wakeup_if_fresh(board, plan.policy, task, *active_now, ctx)
+            .wakeup_if_fresh(board, plan.policy, task, *active_now, ctx, out)
             .await
         {
             Ok(WakeAct::Woke) => {
@@ -1468,7 +1523,7 @@ impl TickUseCase {
     ) {
         if !matches!(e, UsecaseError::SessionNotFound(_)) {
             out.actions_failed += 1;
-            self.log_action_failed(task, e);
+            self.log_action_failed(out, task, e);
             return;
         }
         tracing::warn!(
@@ -1478,7 +1533,7 @@ impl TickUseCase {
             "Доставка в сессию стадии отклонена (dead-session) — маршрутизация потери"
         );
         match self
-            .session_lost_pass(board, plan, task, *active_now, ctx)
+            .session_lost_pass(board, plan, task, *active_now, ctx, out)
             .await
         {
             Ok(LostAct::Respawned) => {
@@ -1494,7 +1549,7 @@ impl TickUseCase {
             Ok(LostAct::Counted) => {}
             Err(e) => {
                 out.actions_failed += 1;
-                self.log_action_failed(task, e);
+                self.log_action_failed(out, task, e);
             }
         }
     }
@@ -1503,7 +1558,7 @@ impl TickUseCase {
     /// домен, счётчик — персистентный state тика. Считаются переходы
     /// «ревьювер вернул строку в работу» (ReviewResult→InProgress /
     /// ReviewPlan→Design — констатация request_changes без парсинга
-    /// вердиктов, ADR-106); кап — REVIEW_ROUND_CAP. Кап достигнут —
+    /// вердиктов, ADR-106); кап — [pipeline] review_round_cap. Кап достигнут —
     /// эскалация: Needs attention + структурный дайджест вместо раунда
     /// N+1, конвейер бросает строку. Возвращает true — строка снята
     /// с тика (вызывающему: continue).
@@ -1531,7 +1586,13 @@ impl TickUseCase {
         } else {
             Slot::ResultReview
         };
-        match uwuwu_domain::review_round_step(prev, task.status(), rounds, verdict) {
+        match uwuwu_domain::review_round_step(
+            prev,
+            task.status(),
+            rounds,
+            verdict,
+            crate::runtime_values::review_round_cap(),
+        ) {
             ReviewRoundStep::Count { escalate } => {
                 let next = rounds + 1;
                 self.state
@@ -1568,7 +1629,7 @@ impl TickUseCase {
             Ok(cleared) => cleared,
             Err(e) => {
                 out.actions_failed += 1;
-                self.log_action_failed(task, e);
+                self.log_action_failed(out, task, e);
                 None
             }
         }
@@ -1591,7 +1652,7 @@ impl TickUseCase {
             event = "review.rounds_escalated",
             number = task.number(),
             rounds = next,
-            cap = REVIEW_ROUND_CAP,
+            cap = crate::runtime_values::review_round_cap(),
             "Кап ревью-раундов: подряд request_changes без approve"
         );
         // дайджест: id последней ревью-сессии из слота строки
@@ -1603,9 +1664,10 @@ impl TickUseCase {
             .unwrap_or_else(|| "—".into());
         let digest = format!(
             "⚠︎ Review-round cap: the {next}th request_changes in a row without an approve \
-             (the {REVIEW_ROUND_CAP} threshold) — round {} is not assigned, the row is in \
+             (the {} threshold) — round {} is not assigned, the row is in \
              Needs attention, owner's triage. The findings and verdicts — in the thread \
              above; the last review session: {last}.",
+            crate::runtime_values::review_round_cap(),
             next + 1
         );
         if let Err(e) = self
@@ -1614,12 +1676,12 @@ impl TickUseCase {
             .await
         {
             out.actions_failed += 1;
-            self.log_action_failed(task, e);
+            self.log_action_failed(out, task, e);
             return false;
         }
         if let Err(e) = self.board.post_comment(task.number(), &digest).await {
             out.actions_failed += 1;
-            self.log_action_failed(task, e);
+            self.log_action_failed(out, task, e);
         }
         self.state.set_review_rounds(&board.board, task.number(), 0);
         // инкремент после set_status: отказ паркинга не насчитывает
@@ -1635,8 +1697,17 @@ impl TickUseCase {
         self.models.for_stage(slot, task.complexity())
     }
 
-    pub(crate) fn log_action_failed(&self, task: &Task, e: UsecaseError) -> UsecaseError {
+    pub(crate) fn log_action_failed(
+        &self,
+        out: &mut TickOutcome,
+        task: &Task,
+        e: UsecaseError,
+    ) -> UsecaseError {
         tracing::error!(event = "action.failed", number = task.number(), error = %e, "Action failed");
+        if e.is_executor_transport() {
+            out.transport_losses += 1;
+            out.transport_loss_rows.push(task.number());
+        }
         e
     }
 }

@@ -32,12 +32,15 @@ url = "https://opencode.uwuwu.net"
 
 # Алиасы моделей (#1684): raw-модель указывается один раз на алиасе.
 # Уровни flash < common < smart; канон и оба файла конфига синхронны.
-# Раскладка 04.12 (слово владельца): flash и common — opencode-go,
-# под peak GLM не попадают (#1680); smart — GLM.
+# Раскладка: все три алиаса — opencode-go muse-ember-1.1-free (#2284,
+# решение владельца 11.12): flash/common — #high, smart — #max.
+# Ключи расходятся только вариантом и как точки отображения в UI.
+# GLM из раскладки убран целиком: пик-окно провайдера zai-coding-plan
+# никого больше не держит (#1680 оставлен как мёртвая настройка).
 [executor.model_aliases]
-flash = "opencode-go/hy4-flash#high"
-common = "opencode-go/deepseek-v4.1-flash#high"
-smart = "zai-coding-plan/glm-5.4#high"
+flash = "opencode-go/muse-ember-1.1-free#high"
+common = "opencode-go/muse-ember-1.1-free#high"
+smart = "opencode-go/muse-ember-1.1-free#max"
 
 # Агент/default → алиас. Raw-моделей здесь нет (#1684).
 [executor.models]
@@ -49,7 +52,9 @@ tester = "flash"
 test-reviewer = "smart"
 analyst = "common"
 analyst-reviewer = "common"
-dreamer = "smart"
+# Временно (решение владельца 10.12, #2284): дример выгребает накопленную
+# очередь корневых сессий; считаем на flash, вернуть smart после разгрузки.
+dreamer = "flash"
 
 [policy]
 cup = 10
@@ -152,6 +157,7 @@ stall_ping_every_ms = 7200000
 stall_max_pings = 2
 stall_soft_silence_ms = 900000
 stall_soft_every_ms = 1800000
+stall_job_horizon_ms = 3600000
 probe_degrade_min_rows = 5
 session_lost_escalate_after = 3
 limit_signal_threshold = 1
@@ -160,7 +166,6 @@ analyst_wave_cooldown_ms = 900000
 analyst_cycle_limit = 3
 analyst_review_cooldown_ms = 900000
 dreamer_idle_ms = 1800000
-dreamer_day_cap = 24
 cron_dir = "cron"
 cron_run_silence_ms = 21600000
 cron_late_fire_window_ms = 86400000
@@ -185,7 +190,6 @@ questions_ttl_ms = 21600000
 spawn_budget_window_ms = 3600000
 memory_snapshot_period_ms = 1800000
 sidecar_timeout_ms = 120000
-semantic_sync_timeout_ms = 0
 task_env_gc_script = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh"
 
 [api]

@@ -9,8 +9,7 @@ use uwuwu_domain::ModelRef;
 use uwuwu_usecase::{AgentSessionGateway, AssistantReply, Liveness, SessionInfo, SessionSpec};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
-/// Пауза опроса ленты сессии (канал вердиктов shell env-gc).
-const USER_MSG_POLL: Duration = Duration::from_millis(3_000);
+// Пауза опроса ленты сессии — [bots] user_msg_poll_ms (uwuwu#1798).
 
 pub struct OpencodeClient {
     base: String,
@@ -53,12 +52,13 @@ fn message_activity_ms(msg: &Value) -> Option<u64> {
 /// Возраст `time.busy` не доказывает оборванный ход: живой длинный ход
 /// продолжает писать сообщения, оборванный — молчит.
 fn session_busy(s: &serde_json::Value, now_ms: u64) -> bool {
-    const STALE_UPDATE_MS: u64 = 30 * 60_000;
     let busy_ms = s["time"]["busy"].as_u64();
     let idle_ms = s["time"]["idle"].as_u64();
     let updated_ms = s["time"]["updated"].as_u64();
     busy_ms.is_some_and(|b| idle_ms.is_none_or(|i| b > i))
-        && updated_ms.is_some_and(|u| now_ms.saturating_sub(u) < STALE_UPDATE_MS)
+        && updated_ms.is_some_and(|u| {
+            now_ms.saturating_sub(u) < uwuwu_usecase::runtime_values::stale_update_ms()
+        })
 }
 
 /// Тело ответа message-эндпоинта opencode: голый массив ИЛИ обёртка
@@ -128,6 +128,10 @@ fn parse_session_page(
                             .unwrap_or_default()
                             .to_string(),
                         updated_ms: s["time"]["updated"].as_u64().unwrap_or_default(),
+                        parent_id: s["parentID"]
+                            .as_str()
+                            .or_else(|| s["parent_id"].as_str())
+                            .map(str::to_string),
                         outcome: s["outcome"].as_str().unwrap_or_default().to_string(),
                         total_tokens: s["tokens"]["input"].as_u64().unwrap_or_default()
                             + s["tokens"]["output"].as_u64().unwrap_or_default(),
@@ -224,6 +228,33 @@ fn starts_with_ci(haystack: &str, needle: &[u8]) -> bool {
             .all(|(b, n)| b.to_ascii_lowercase() == *n)
 }
 
+/// Класс транспортного отказа (#1980, срез 0): reqwest-строка
+/// «error sending request for url» не различает обрыв установки соединения
+/// и таймаут, поэтому класс уходит отдельным structured-полем.
+fn transport_error_kind(error: &reqwest::Error) -> &'static str {
+    if error.is_connect() {
+        "connect"
+    } else if error.is_timeout() {
+        "timeout"
+    } else if error.is_request() {
+        "request"
+    } else {
+        "other"
+    }
+}
+
+/// Последнее звено цепи cause — причина, которой нет в Display reqwest
+/// (#1980): Connection timed out / Connection reset by peer и т. п.
+fn transport_error_source(error: &reqwest::Error) -> String {
+    let mut source = std::error::Error::source(error);
+    let mut detail = String::new();
+    while let Some(cause) = source {
+        detail = cause.to_string();
+        source = cause.source();
+    }
+    detail
+}
+
 impl OpencodeClient {
     /// gate_cookie — значение Cookie-хедера целиком (oc_gate=...):
     /// потребляется в дефолтные хедеры клиента, полем не хранится.
@@ -239,7 +270,7 @@ impl OpencodeClient {
             http: reqwest::Client::builder()
                 .default_headers(headers)
                 .timeout(Duration::from_secs(
-                    uwuwu_usecase::runtime_cfg::bots::gate_http_timeout_secs(),
+                    uwuwu_usecase::runtime_values::gate_http_timeout_secs(),
                 ))
                 .build()
                 .expect("reqwest client"),
@@ -271,10 +302,17 @@ impl OpencodeClient {
         if let Some(b) = body {
             req = req.json(&b);
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| UsecaseError::Session(format!("transport {path}: {e}")))?;
+        let resp = req.send().await.map_err(|e| {
+            tracing::warn!(
+                event = "executor.transport_failed",
+                base = %self.base,
+                path = %path,
+                error_kind = transport_error_kind(&e),
+                error_source = %transport_error_source(&e),
+                "Транспортный отказ исполнителя до HTTP-ответа"
+            );
+            UsecaseError::ExecutorTransport(format!("{path}: {e}"))
+        })?;
         let status = resp.status();
         // content-type в owned-строку до text() (он потребляет resp)
         let content_type = resp
@@ -282,10 +320,19 @@ impl OpencodeClient {
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| UsecaseError::Session(format!("body {path}: {e}")))?;
+        let text = resp.text().await.map_err(|e| {
+            // Обрыв посередине ответа — тот же транспортный класс, что и
+            // отказ до HTTP-ответа (#1980): мутация могла примениться.
+            tracing::warn!(
+                event = "executor.transport_failed",
+                base = %self.base,
+                path = %path,
+                error_kind = transport_error_kind(&e),
+                error_source = %transport_error_source(&e),
+                "Обрыв чтения тела ответа исполнителя"
+            );
+            UsecaseError::ExecutorTransport(format!("body {path}: {e}"))
+        })?;
         // HTML-ответ гейта (без-cookie заглушка «Войти») — отказ пробы,
         // не данные: молчаливый Null здесь давал Ok(пусто) в списке
         // сессий, ложный Alive/Dead в liveness и «успешную» недоставку
@@ -607,8 +654,8 @@ impl AgentSessionGateway for OpencodeClient {
         // source и env-гарда: churn спавнов кладёт новые сессии наверх.
         // uwuwu#1726: лимиты страниц списка сессий — [bots] session_page_limit
         // и session_max_pages, не константы в коде.
-        let page_limit = uwuwu_usecase::runtime_cfg::bots::session_page_limit();
-        let max_pages = uwuwu_usecase::runtime_cfg::bots::session_max_pages();
+        let page_limit = uwuwu_usecase::runtime_values::session_page_limit();
+        let max_pages = uwuwu_usecase::runtime_values::session_max_pages();
         let mut out = Vec::new();
         let mut cursor: Option<String> = None;
         for _ in 0..max_pages {
@@ -710,7 +757,10 @@ impl AgentSessionGateway for OpencodeClient {
         let (status, resp) = self
             .call(
                 None,
-                &format!("/session/{session}/message?limit=5&order=desc"),
+                &format!(
+                    "/session/{session}/message?limit={}&order=desc",
+                    uwuwu_usecase::runtime_values::poll_limit()
+                ),
                 reqwest::Method::GET,
                 None,
             )
@@ -785,7 +835,10 @@ impl AgentSessionGateway for OpencodeClient {
             if started.elapsed().as_millis() as u64 >= budget_ms {
                 return Ok(None);
             }
-            tokio::time::sleep(USER_MSG_POLL).await;
+            tokio::time::sleep(std::time::Duration::from_millis(
+                uwuwu_usecase::runtime_values::user_msg_poll_ms(),
+            ))
+            .await;
         }
     }
 
@@ -801,7 +854,10 @@ impl AgentSessionGateway for OpencodeClient {
         let (status, resp) = self
             .call(
                 None,
-                &format!("/session/{session}/message?limit=10&order=desc"),
+                &format!(
+                    "/session/{session}/message?limit={}&order=desc",
+                    uwuwu_usecase::runtime_values::list_limit()
+                ),
                 reqwest::Method::GET,
                 None,
             )
@@ -899,7 +955,10 @@ impl OpencodeClient {
         let (status, resp) = self
             .call(
                 None,
-                &format!("/session/{session}/message?limit=10&order=desc"),
+                &format!(
+                    "/session/{session}/message?limit={}&order=desc",
+                    uwuwu_usecase::runtime_values::list_limit()
+                ),
                 reqwest::Method::GET,
                 None,
             )
@@ -2185,6 +2244,36 @@ mod tests {
         );
         let h = hits.lock().expect("hits");
         assert_eq!(h.iter().filter(|l| l.ends_with("/model")).count(), 2);
+    }
+
+    #[tokio::test]
+    async fn refused_send_is_typed_transport_with_structured_cause() {
+        // #1980, срез 0: единственный продюсер класса ExecutorTransport —
+        // reqwest::send(). Закрытый порт даёт connect-ошибку без инфраструктуры.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        drop(listener);
+        let url = format!("http://127.0.0.1:{port}/api/session");
+
+        let raw = reqwest::Client::new()
+            .get(&url)
+            .send()
+            .await
+            .expect_err("закрытый порт");
+        assert_eq!(transport_error_kind(&raw), "connect");
+        assert!(
+            !transport_error_source(&raw).is_empty(),
+            "причина из цепи cause видна structured-полем"
+        );
+
+        let err = client(&format!("http://127.0.0.1:{port}"))
+            .list_sessions()
+            .await
+            .expect_err("транспортный отказ");
+        assert!(
+            matches!(err, UsecaseError::ExecutorTransport(_)),
+            "send-ошибка — транспортный класс, не логический Session: {err}"
+        );
     }
 }
 

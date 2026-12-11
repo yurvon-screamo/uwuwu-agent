@@ -70,11 +70,19 @@ impl ModelAliases {
         }
     }
 
-    /// Канон владельца: smart — как раньше, common с 27.11 — та же raw-модель,
-    /// что и flash (решение владельца; совпадение уровней допустимо временно).
-    pub fn canonical() -> Self {
-        let raw = crate::runtime_cfg::executor::aliases();
-        Self::from_map(&raw).expect("config.toml [executor.model_aliases]: валидный канон")
+    /// Тестовый фикстур алиасов (uwuwu#1798): явные raw-модели, не второй
+    /// источник. Продовый канон снесён — значения приходят из `Config`.
+    #[cfg(test)]
+    pub(crate) fn test_aliases() -> Self {
+        let raw: HashMap<String, String> = [
+            ("flash", "opencode-go/muse-ember-1.1-free#high"),
+            ("common", "opencode-go/muse-ember-1.1-free#high"),
+            ("smart", "opencode-go/muse-ember-1.1-free#max"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        Self::from_map(&raw).expect("fixture aliases валидны")
     }
 
     pub fn get(&self, alias: ModelAlias) -> &SpawnModel {

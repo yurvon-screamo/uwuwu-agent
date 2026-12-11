@@ -382,7 +382,7 @@ async fn wake_pins_the_slot_agent() {
 #[tokio::test]
 async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
     let task = dev_task(1, "ses_dev");
-    let expected = crate::spawn_models::SpawnModels::canonical()
+    let expected = crate::spawn_models::models_fixture()
         .for_agent_shifted(Agent::Developer, task.complexity());
     let expected_target = format!("ses_dev|{}", model_label(&expected));
     let (u, sessions, _) = wake_usecase(
@@ -421,20 +421,23 @@ async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
 
 /// #1933: ось сложности. Смена `Complexity` строки доезжает до живой
 /// сессии: тик считает модель по текущей сложности (сдвиг алиаса
-/// flash → common), а не по спавн-модели сессии. Пин держит путь
-/// «сложность → for_stage → switch_model» в обе стороны оси: Regular и
-/// High на одной и той же строке дают разные модели — сдвиг не односторонний.
+/// flash → common, а для агента на flash под одной моделью — и сдвига
+/// не видно), а не по спавн-модели сессии. Пин держит путь
+/// «сложность → for_stage → switch_model» на ось, где модели всплывают:
+/// smart строка (план-ревью) при Low уходит в flash-модель, при Regular
+/// остаётся smart. Под flash и common — одна и та же модель (решение
+/// владельца 11.12, #2284).
 #[tokio::test]
 async fn complexity_change_actualizes_live_session_model() {
     use uwuwu_domain::Complexity;
 
-    let models = crate::spawn_models::SpawnModels::canonical();
+    let models = crate::spawn_models::models_fixture();
     let regular = models.for_agent_shifted(Agent::Developer, Complexity::Regular);
     let high = models.for_agent_shifted(Agent::Developer, Complexity::High);
     assert_ne!(
-        model_label(&regular),
-        model_label(&high),
-        "сложность сдвигает алиас — иначе пин ничего не проверяет"
+        models.alias_for_key_shifted("developer", Complexity::Regular),
+        models.alias_for_key_shifted("developer", Complexity::High),
+        "сдвиг алиаса по сложности виден по ключу, даже когда сырые модели одинаковы"
     );
 
     // Направление оси: каждая сложность — своя модель живой сессии.
@@ -511,6 +514,7 @@ async fn wakeup_held_when_cup_full() {
             .unwrap()
             .push(crate::ports::SessionInfo {
                 id: id.into(),
+                parent_id: None,
                 title: String::new(),
                 agent: String::new(),
                 directory: String::new(),
@@ -533,7 +537,7 @@ async fn wakeup_held_when_cup_full() {
         prs: prs.clone(),
         clock: Arc::new(FixedClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -591,6 +595,7 @@ async fn wakeup_delivery_occupies_cup_slot() {
         .unwrap()
         .push(crate::ports::SessionInfo {
             id: "ses_wake_180".into(),
+            parent_id: None,
             title: String::new(),
             agent: String::new(),
             updated_ms: 0,
@@ -612,7 +617,7 @@ async fn wakeup_delivery_occupies_cup_slot() {
         prs: prs.clone(),
         clock: Arc::new(FixedClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -721,7 +726,7 @@ async fn undelivered_comment_is_not_marked_seen() {
             prs: prs.clone(),
             clock: Arc::new(FixedClock),
             state: state.clone(),
-            models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+            models: Arc::new(crate::spawn_models::models_fixture()),
             boot_ms: 0,
             quota: None,
         };
@@ -818,7 +823,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         }),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -927,7 +932,7 @@ async fn multi_comment_tail_delivered_together() {
         }),
         clock: Arc::new(FixedClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -1000,7 +1005,7 @@ async fn inflight_comment_delivered_after_agent_reply() {
         }),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };

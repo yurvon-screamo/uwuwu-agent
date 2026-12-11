@@ -21,29 +21,12 @@ mod row;
 pub use gone::EnvGcGone;
 use row::{collect_verdicts, preflight_row, revalidate_row};
 
-/// Батч-кап прохода (путь клина): rm мульти-ГБ каталогов медленный,
-/// остаток переезжает следующими проходами.
-pub fn env_gc_batch_cap() -> usize {
-    crate::runtime_cfg::pipeline::env_gc_cap()
-}
-
-/// Бюджет прохода (мс): пост-батчинг это цена прохода, а не строки —
-/// скрипт батча исполняется внутри синхронного POST shell (проба
-/// #1526: ответ после полного завершения shell-блока), per-request
-/// таймаут команды обязан его покрывать; недождённые строки переезжают
-/// следующим проходом.
-pub fn env_gc_verdict_deadline_ms() -> u64 {
-    crate::runtime_cfg::pipeline::env_gc_deadline_ms()
-}
-
 /// Прямой вызов скрипта сноса в cwd bootstrap-сессии (чекаут проекта).
 /// Абсолютный $HOME-путь — как было в шаблоне slash-команды: носитель
 /// скрипта не зависит от проекта доски, cwd (чекаут) нужен только
 /// ownership-гарду worktree. Slash-команда вырезана (#1526): её
 /// user-сообщение «ENV-GC … / Служебная команда конвейера…» плодило
 /// мусорные сессии в листинге исполнителя и жгло LLM-поворот на проход.
-pub const TASK_ENV_GC_SCRIPT: &str = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh";
-
 /// Титул bootstrap-сессии прохода по доске. Точный ключ рипера
 /// протухших сессий: матчинг только по нему (SessionInfo.title с
 /// носителя), каталог/агент для опознания не годятся.
@@ -53,11 +36,16 @@ pub fn env_gc_bootstrap_title(board_name: &str) -> String {
 
 /// Политика прохода: возраст-порог и observe-гейт (срез 4 плана #1431:
 /// проба перед live-флипом).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvGcPolicy {
     pub now_ms: u64,
     pub age_hours: u32,
     pub observe: bool,
+    /// Кап батча, бюджет POST, ретрай гашения и путь скрипта — из `[pipeline]`.
+    pub batch_cap: usize,
+    pub deadline_ms: u64,
+    pub delete_attempts: u32,
+    pub script: String,
 }
 
 /// Итог прохода по одной доске (наблюдаемость в логах).
@@ -67,6 +55,9 @@ pub struct EnvGcOutcome {
     pub candidates: usize,
     /// Строк, удержанных живой сессией в env (переедут следующим тиком).
     pub held_live: usize,
+    /// Строк, удержанных незавершённым задачным раном дримера (слово
+    /// владельца 10.12: очистка только после дримера).
+    pub held_dream: usize,
     /// Строк батча, принятых исполнителем одной командой (растёт только
     /// после Ok команды; транспортный отказ — все failed, dispatched = 0).
     pub dispatched: usize,
@@ -97,6 +88,9 @@ pub struct EnvGcCtx<'a> {
     pub models: &'a SpawnModels,
     /// Носитель доски — свежие пробы статуса строк (ревалидация ревайва).
     pub board: &'a dyn TaskBoardRepo,
+    /// Метки задачного дримера: env и сессии строки — материал её рана,
+    /// снос ждёт пост-обработку (слово владельца 10.12).
+    pub task_dreams: &'a dyn crate::ports::TaskDreamerStore,
     /// Строки с уже исчезнувшим env — не занимают батч.
     pub gone: &'a EnvGcGone,
 }
@@ -105,11 +99,11 @@ pub struct EnvGcCtx<'a> {
 /// в лог (тихий `let _` давал утечку при занятой сессии — класс
 /// протухших «env-gc …» в листинге исполнителя, #1526). Без slash-команд
 /// в сессии LLM-ход не стартует — гашение штатное, ретрай на форс-мажор.
-async fn delete_bootstrap(sessions: &Gateway, bootstrap: &str, board_name: &str) {
-    for attempt in 1..=3u32 {
+async fn delete_bootstrap(sessions: &Gateway, bootstrap: &str, board_name: &str, attempts: u32) {
+    for attempt in 1..=attempts {
         match sessions.delete_session(bootstrap).await {
             Ok(()) => return,
-            Err(e) if attempt < 3 => {
+            Err(e) if attempt < attempts => {
                 tracing::warn!(
                     event = "env.bootstrap_delete_retry",
                     board = board_name,
@@ -205,6 +199,25 @@ pub async fn sweep_envs(ctx: &EnvGcCtx<'_>, policy: EnvGcPolicy) -> UsecaseResul
     {
         if ctx.gone.is_gone(ctx.board_name, t.number(), t.closed_at()) {
             out.gone += 1;
+        } else if ctx.task_dreams.seeded()
+            && crate::pipeline::dreamer::task_dream_pending(
+                ctx.task_dreams
+                    .task_dream(&format!("{}#{}", ctx.board_name, t.number())),
+                t.closed_at(),
+            )
+        {
+            // Слово владельца 10.12: очистка только после дримера. Пик-окно
+            // или CUP могут держать задачный ран часами, а env-gc сносит
+            // env и сессии строки уже через час после закрытия: материал
+            // рана исчез бы до пост-обработки. До seed-миграции меток нет
+            // по определению — тогда снос идёт как раньше.
+            out.held_dream += 1;
+            tracing::info!(
+                event = "env.gc.held_dream",
+                board = ctx.board_name,
+                number = t.number(),
+                "задачный ран дримера ещё не отработал — снос после дримера"
+            );
         } else {
             candidates.push(t);
         }
@@ -253,7 +266,7 @@ pub async fn sweep_envs(ctx: &EnvGcCtx<'_>, policy: EnvGcPolicy) -> UsecaseResul
             updated_ms: s.updated_ms,
         })
         .collect();
-    let targets: Vec<&Task> = candidates.into_iter().take(env_gc_batch_cap()).collect();
+    let targets: Vec<&Task> = candidates.into_iter().take(policy.batch_cap).collect();
     // Рипер протухших bootstrap-сессий — до создания своей, чтобы не
     // задеть текущий проход (титулы совпадают, своих id ещё нет).
     reap_stale_bootstraps(ctx.sessions, ctx.board_name, &list).await;
@@ -298,6 +311,8 @@ pub async fn sweep_envs(ctx: &EnvGcCtx<'_>, policy: EnvGcPolicy) -> UsecaseResul
             targets: &batch,
             gone: ctx.gone,
             out: &mut out,
+            deadline_ms: policy.deadline_ms,
+            script: &policy.script,
         };
         collect_verdicts(&mut verdict).await;
     }
@@ -305,13 +320,20 @@ pub async fn sweep_envs(ctx: &EnvGcCtx<'_>, policy: EnvGcPolicy) -> UsecaseResul
     // утечку при занятой сессии — класс протухших «env-gc …» в листинге).
     // Без шелла в сессии LLM-ход не стартует — гашение штатное.
     if let Some(bootstrap) = &bootstrap {
-        delete_bootstrap(ctx.sessions, bootstrap, ctx.board_name).await;
+        delete_bootstrap(
+            ctx.sessions,
+            bootstrap,
+            ctx.board_name,
+            policy.delete_attempts,
+        )
+        .await;
     }
     tracing::info!(
         event = "env.gc.completed",
         board = ctx.board_name,
         candidates = out.candidates,
         held = out.held_live,
+        held_dream = out.held_dream,
         revoked = out.revoked,
         gone = out.gone,
         batch = batch.len(),

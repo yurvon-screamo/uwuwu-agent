@@ -23,6 +23,7 @@ impl FakeGw {
                 ids.iter()
                     .map(|id| SessionInfo {
                         id: (*id).to_string(),
+                        parent_id: None,
                         title: String::new(),
                         agent: String::new(),
                         directory: String::new(),

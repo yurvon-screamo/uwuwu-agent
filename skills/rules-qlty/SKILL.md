@@ -27,6 +27,7 @@ The Lint row of the engineer report is one of these forms — a bare «qlty clea
 - `qlty: delta clean (upstream <main>, N targets checked)` — qlty reports «No issues» and `--verbose` prints `Checked N modified file(s)` with N>0.
 - `qlty: delta n/a — no checkable targets (Checked line absent), baseline N` — empty diff, pure-deletion PR, excluded-only delta, synchronized branch.
 - `qlty: delta P findings, baseline N` — P = findings on PR lines; all fixed before the PR.
+- `qlty: n/a — repo not initialised; lint: <command> — <result>` — the repository has no `.qlty/` (qlty not initialised): `qlty_review` is not called, the machine layer is the repository's native toolchain.
 
 Invocations:
 

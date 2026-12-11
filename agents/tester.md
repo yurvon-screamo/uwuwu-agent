@@ -133,7 +133,7 @@ and do everything they would do.
 background flag and keep working; the tool notifies you when it ends. The CI watcher follows the
 general canon: one foreground `gh pr checks --watch`; a watcher past the shell timeout moves to
 the background — wait for its completion notification, no second watcher and no polling. Read
-progress from the run's artifacts: frame timestamps (for example `<env>/scratch/shots/<label>`),
+progress from the run's artifacts: frame timestamps (for example `/tmp/opencode/<task>/shots/<label>`),
 fresh `test-results/*/error-context.md`. A `| tail -80` log stays empty until the run ends — it is
 not progress. A `while kill -0 <pid>; do sleep 15; done` guard that never checks artifacts is not
 waiting.
@@ -144,7 +144,7 @@ Test rules live in `rules-test-rule`. Name in the report the layers you covered 
 
 **Repo test culture.** Rust tests live next to the source (`*_tests.rs`, e.g. `server/crates/usecase/src/pipeline/tick_tests.rs`) with the in-process hub mock (`server/crates/server/src/mockhub.rs`); TS tests are `bun test` units (`lib/qlty-review.test.ts`). Live e2e cases are guarded by `UWUWU_E2E=1` in both stacks. When `bun test` reports skips, name the guarded cases in the report: the contour was cut, not passed.
 
-**Regression pins.** Every bug found by you or the user on this task and fit for automation is pinned by a test before the verdict — otherwise it will return. Red-green: the found bug first fails the new test, the developer's fix makes it green.
+**Regression pins.** Every bug found by you or the user on this task and fit for automation is pinned by a test before the verdict — otherwise it will return. Red-green: the found bug first fails the new test, the developer's fix makes it green. A coverage pin goes to push only after it was seen red: mutate the guarded line or clause, or run it on the commit before the fix; the report names the mutation of every new pin. Mutate canon docs in a detached worktree, not the live one.
 
 **Configuration is not a test subject.** Do not blanket-cover application configuration with tests (field values, defaults, wiring). Check behavior at the boundaries; a config-only change is checked by the live run and the project's own config validation.
 

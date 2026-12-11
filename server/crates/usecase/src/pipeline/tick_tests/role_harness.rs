@@ -68,7 +68,7 @@ pub(super) fn analyst_uc_with_cup(
         sessions: Arc::new(SessionRouter::uniform(sessions)),
         state,
         clock: Arc::new(FixedClock),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         cup,
         peak: PeakWindow {
             enabled: false,
@@ -103,7 +103,7 @@ pub(super) fn review_uc_with_cup(
         sessions: Arc::new(SessionRouter::uniform(sessions)),
         state,
         clock: Arc::new(FixedClock),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         cup,
         compact: None,
     };
@@ -136,6 +136,7 @@ pub(super) fn fake_session(
 ) -> crate::ports::SessionInfo {
     crate::ports::SessionInfo {
         id: id.into(),
+        parent_id: None,
         title: String::new(),
         agent: agent.into(),
         directory: String::new(),
@@ -173,10 +174,11 @@ pub(super) fn dreamer_uc(
         sessions: Arc::new(SessionRouter::uniform(sessions)),
         state,
         clock: Arc::new(DreamClock),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         checkout: "/tmp/checkout".into(),
         cup,
         peak: PeakWindow::default(),
+        tasks: None,
     }
 }
 
@@ -214,7 +216,7 @@ pub(super) fn analyst_compact_uc(
         sessions: Arc::new(SessionRouter::uniform(sessions)),
         state,
         clock,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         cup,
         peak: PeakWindow {
             enabled: false,
@@ -251,7 +253,7 @@ pub(super) fn review_compact_uc(
         sessions: Arc::new(SessionRouter::uniform(sessions)),
         state,
         clock,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         cup,
         compact: policy,
     }
@@ -674,7 +676,7 @@ pub(super) fn tick_with_clock(
         prs: prs.clone(),
         clock,
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -806,7 +808,7 @@ pub(super) fn multi_board_usecase_with_clock(
         }),
         clock,
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     }
@@ -892,7 +894,7 @@ pub(super) fn lost_usecase(
         prs,
         clock,
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -941,7 +943,7 @@ pub(super) fn parked(board: &FakeBoard) -> bool {
 
 /// Часы матрицы: фаза «пик / после окна» (тест переключает между тиками —
 /// «время вышло из окна») + монотонный now_ms с шагом 16 мин: реальный
-/// тик ≥ минута, шаг переступает кулдаун спавна 15 мин (`SPAWN_COOLDOWN_MS`).
+/// тик ≥ минута, шаг переступает кулдаун спавна 15 мин (`crate::runtime_values::spawn_cooldown_ms()`).
 pub(super) struct MatrixClock {
     pub(super) in_peak: AtomicBool,
     pub(super) now_ms: Mutex<u64>,

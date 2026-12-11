@@ -22,7 +22,7 @@ use crate::ports::{
     AgentSessionGateway, AssistantReply, Clock, Liveness, SessionInfo, SessionSpec, TickStateStore,
 };
 use crate::router::SessionRouter;
-use crate::spawn_models::SpawnModels;
+use crate::spawn_models::models_fixture;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{Agent, PeakWindow, Slot, Status, Task};
@@ -202,16 +202,18 @@ fn dreamer_usecase(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>)
         sessions,
         state,
         clock: Arc::new(DreamerClock),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         checkout: "/tmp/checkout".into(),
         cup: 7,
         peak: PeakWindow::default(),
+        tasks: None,
     }
 }
 
 fn live_dreamer_session(id: &str) -> SessionInfo {
     SessionInfo {
         id: id.into(),
+        parent_id: None,
         title: String::new(),
         agent: String::new(),
         directory: String::new(),

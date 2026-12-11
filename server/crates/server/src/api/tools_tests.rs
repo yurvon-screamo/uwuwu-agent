@@ -4,8 +4,8 @@
 //! квитанция полного task_body. Мок-hub — в памяти, без GitHub.
 
 use super::test_support::{
-    blob_usecase, blob_usecase_missing, fm_hash, receipt_number, tool_hub, tool_hub_on_board,
-    StubCronState, StubSessions, StubState, StubWiki,
+    blob_usecase, blob_usecase_missing, fm_hash, models_fixture, receipt_number, tool_hub,
+    tool_hub_on_board, StubCronState, StubSessions, StubState, StubWiki,
 };
 use super::tools::{tool_descriptors, ToolHub};
 use crate::clock::SystemClock;
@@ -735,7 +735,7 @@ async fn fast_track_from_draft_and_todo() {
                 StubSessions,
             ))),
             Arc::new(SystemClock),
-            Arc::new(uwuwu_usecase::SpawnModels::canonical()),
+            Arc::new(models_fixture()),
             Default::default(),
             7,
             Arc::new(StubCronState::default()),
@@ -2418,7 +2418,7 @@ async fn task_get_declares_body_bytes_and_comments_window_on_overflow() {
         .await
         .expect("get");
     // Граница хвоста — [api] card_comments, не литерал (uwuwu#1726).
-    let window = uwuwu_usecase::runtime_cfg::api::card_comments();
+    let window = uwuwu_usecase::runtime_values::card_comments();
 
     // Потребительская сверка (аналог TextEncoder в Code Mode): заявленное
     // body_bytes == байтам UTF-8 среза тела между fm-блоком и заголовком
@@ -2472,7 +2472,7 @@ async fn task_get_comments_window_full_when_within_limit() {
 /// остаются за границей.
 #[tokio::test]
 async fn task_get_comments_tail_carries_latest_window_in_chronological_order() {
-    let window = uwuwu_usecase::runtime_cfg::api::card_comments();
+    let window = uwuwu_usecase::runtime_values::card_comments();
     let total = window + 2;
     let (tools, _memory) = hub();
     let (number, _) = create_task(&tools, "t: хвост latest", "## П\n\nx.\n").await;
@@ -3339,14 +3339,23 @@ async fn blob_put_returns_key_and_url_get_resigns_by_key() {
         .expect("key in the receipt");
     assert!(key.starts_with("blobs/uwuwu/1292/"), "{put}");
     assert!(key.ends_with("скрин от МПНЧ.png"), "имя сохранено: {put}");
-    assert!(put.contains("URL (TTL 7 days): memory://"), "{put}");
+    assert!(
+        put.contains(&format!(
+            "URL (TTL {} s): memory://",
+            crate::api::test_support::PRESIGN_TTL_SECS
+        )),
+        "{put}"
+    );
     assert!(put.contains("image/png"), "{put}");
 
     let get = call(&tools, "blob_get", json!({ "key": key }))
         .await
         .expect("get ok");
     assert!(
-        get.contains(&format!("URL (TTL 7 days): memory://{key}")),
+        get.contains(&format!(
+            "URL (TTL {} s): memory://{key}",
+            crate::api::test_support::PRESIGN_TTL_SECS
+        )),
         "{get}"
     );
     assert!(
@@ -3372,7 +3381,13 @@ async fn blob_put_presign_mode_returns_both_urls_without_bytes() {
     assert!(key.starts_with("blobs/uwuwu/1537/"), "{put}");
     assert!(put.contains("PUT URL (TTL 300 s"), "{put}");
     assert!(put.contains("memory-put://"), "{put}");
-    assert!(put.contains("URL (TTL 7 days): memory://"), "{put}");
+    assert!(
+        put.contains(&format!(
+            "URL (TTL {} s): memory://",
+            crate::api::test_support::PRESIGN_TTL_SECS
+        )),
+        "{put}"
+    );
     assert!(put.contains("image/png"), "{put}");
 
     let get = call(&tools, "blob_get", json!({ "key": key }))
@@ -3506,7 +3521,7 @@ async fn blob_put_over_limit_is_loud_through_dispatcher() {
     // границе, отказ юзкейса доходит агенту как текст ошибки (тестировщик
     // #1292 — диспетчерский слой поверх юзкейс-теста place()).
     let (tools, _memory) = hub();
-    let big = vec![b'a'; uwuwu_usecase::blob_max_bytes() + 1];
+    let big = vec![b'a'; crate::api::test_support::blob_limits().max_bytes + 1];
     let err = call(
         &tools,
         "blob_put",
@@ -4230,7 +4245,10 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
     let store = Arc::new(HttpBlobStore { fake });
     let (tools, _memory) = tool_hub(
         Arc::new(StubWiki),
-        Arc::new(uwuwu_usecase::BlobUseCase::ready(store)),
+        Arc::new(uwuwu_usecase::BlobUseCase::ready(
+            store,
+            crate::api::test_support::blob_limits(),
+        )),
         Arc::new(StubCronState::default()),
     );
     let mcp = crate::api::mcp_router(Arc::new(McpState {
@@ -4262,7 +4280,12 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
         .to_string();
     let get_url = receipt
         .lines()
-        .find(|l| l.starts_with("URL (TTL 7 days): "))
+        .find(|l| {
+            l.starts_with(&format!(
+                "URL (TTL {} s): ",
+                crate::api::test_support::PRESIGN_TTL_SECS
+            ))
+        })
         .expect("GET URL в квитанции")
         .rsplit(": ")
         .next()
@@ -4375,9 +4398,10 @@ async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
     let fake = BlobHttpFake::start().await;
     let (tools, _memory) = tool_hub(
         Arc::new(StubWiki),
-        Arc::new(uwuwu_usecase::BlobUseCase::ready(Arc::new(HttpBlobStore {
-            fake,
-        }))),
+        Arc::new(uwuwu_usecase::BlobUseCase::ready(
+            Arc::new(HttpBlobStore { fake }),
+            crate::api::test_support::blob_limits(),
+        )),
         Arc::new(StubCronState::default()),
     );
     let mcp = crate::api::mcp_router(Arc::new(McpState {
@@ -5219,7 +5243,13 @@ async fn blob_put_null_data_base64_reserves_over_wire_and_wrong_type_refuses() {
         .unwrap_or_default();
     assert!(receipt.starts_with("key: blobs/uwuwu/1537/"), "{receipt}");
     assert!(receipt.contains("PUT URL (TTL 300 s"), "{receipt}");
-    assert!(receipt.contains("URL (TTL 7 days): memory://"), "{receipt}");
+    assert!(
+        receipt.contains(&format!(
+            "URL (TTL {} s): memory://",
+            crate::api::test_support::PRESIGN_TTL_SECS
+        )),
+        "{receipt}"
+    );
 
     let (_, wrong) = call_tool_wire(
         &mcp,
@@ -5392,7 +5422,10 @@ async fn empty_blob_never_clears_the_task_body() {
     // кладём напрямую в носитель: ровно то, что остаётся после
     // промашной заливки пресайном (потерянный --data-binary).
     let store = Arc::new(crate::s3::MemoryBlobStore::default());
-    let blobs = Arc::new(uwuwu_usecase::BlobUseCase::ready(store.clone()));
+    let blobs = Arc::new(uwuwu_usecase::BlobUseCase::ready(
+        store.clone(),
+        crate::api::test_support::blob_limits(),
+    ));
     let (tools, _memory) = tool_hub(
         Arc::new(StubWiki),
         blobs,

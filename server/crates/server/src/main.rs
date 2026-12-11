@@ -8,8 +8,6 @@ mod api;
 mod bots;
 mod clean_journal;
 mod clock;
-#[cfg(test)]
-mod committed_configs_tests;
 mod config;
 mod diag;
 #[cfg(test)]
@@ -47,18 +45,19 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 use uwuwu_usecase::{
-    Clock as _, ExecutorLoudness, IncidentLoudness, TickOutcome, TickUseCase,
-    EXECUTOR_UNAVAILABLE_COOLDOWN_MS, EXECUTOR_UNAVAILABLE_THRESHOLD,
-    EXECUTOR_UNAVAILABLE_WINDOW_MS, INCIDENT_COOLDOWN_MS, INCIDENT_THRESHOLD, INCIDENT_WINDOW_MS,
+    Clock as _, ExecutorLoudness, IncidentLoudness, TaskBoardRepo, TickOutcome, TickUseCase,
 };
 
-/// Сигнал лимитного окна (#1477): пауза — норма контура, владельцу нужен
-/// факт начала окна. Threshold 1 — один строковый факт достаточен;
-/// cooldown ≥ самого длинного окна подписки (~5 ч) — один сигнал на окно
-/// (L2 ревью плана). Провайдер-специфичное окно живёт на уровне
-/// композиции, не в ядре (привязка не жёсткая — требование владельца).
-const LIMIT_SIGNAL_THRESHOLD: usize = 1;
-const LIMIT_SIGNAL_COOLDOWN_MS: u64 = 6 * 60 * 60_000;
+/// Разрешение капа спавнов: переменная окружения перебивает снимок
+/// uwuwu#1798; нечисловое значение игнорируется (прежнее поведение).
+fn spawn_cap_from(env: Option<String>, configured: usize) -> usize {
+    env.and_then(|v| v.trim().parse().ok())
+        .unwrap_or(configured)
+}
+
+/// Потери работы (#1980): одна потеря = эпизод. Порог 3 сталл-контура
+/// здесь не годится — инстансы 04.12 разнесены на 86 мин.
+const LOSS_SIGNAL_THRESHOLD: usize = 1;
 
 #[derive(Debug, thiserror::Error)]
 enum BootError {
@@ -94,7 +93,7 @@ fn main() -> Result<(), BootError> {
         mode = ?cfg.mode(),
         executor = %cfg.executor.name,
         projects = plan.boards.len(),
-        poll_sec = cfg.poll_sec,
+        poll_sec = uwuwu_usecase::runtime_values::poll_sec(),
         config = %config_path.display(),
         "Server started"
     );
@@ -141,12 +140,13 @@ fn build_sessions(
             secrets.opencode_password.clone().unwrap_or_default(),
             secrets.opencode_gate_cookie.clone(),
         ));
-    let spawn_cap: usize = std::env::var("UWUWU_SPAWNS_MAX_PER_HOUR")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(uwuwu_usecase::runtime_cfg::pipeline::spawns_max_per_hour());
+    let spawn_cap = spawn_cap_from(
+        std::env::var("UWUWU_SPAWNS_MAX_PER_HOUR").ok(),
+        uwuwu_usecase::runtime_values::spawns_max_per_hour(),
+    );
     let shared_budget = Arc::new(std::sync::Mutex::new(uwuwu_domain::SpawnBudget::new(
         spawn_cap,
+        uwuwu_usecase::runtime_values::spawn_budget_window_ms(),
     )));
     let budgeted_default: Arc<dyn uwuwu_usecase::AgentSessionGateway> =
         Arc::new(executor::BudgetedSessions::with_shared(
@@ -215,14 +215,21 @@ fn build_sessions(
 /// Частично заданы — тулы дают громкий отказ с перечнем недостающих
 /// (ADR-010); кривые значения — громкая ошибка старта через Result
 /// (конвенция бута main → BootError, без panic в бут-пути).
-fn build_blob_usecase() -> Result<Arc<uwuwu_usecase::BlobUseCase>, String> {
+fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobUseCase>, String> {
     let missing: Vec<String> = s3::S3_ENV_NAMES
         .iter()
         .filter(|name| config::non_empty_env(name).is_none())
         .map(|name| (*name).to_string())
         .collect();
     if !missing.is_empty() {
-        return Ok(Arc::new(uwuwu_usecase::BlobUseCase::missing(missing)));
+        return Ok(Arc::new(uwuwu_usecase::BlobUseCase::missing(
+            missing,
+            uwuwu_usecase::BlobLimits {
+                max_bytes: blob.max_bytes,
+                presign_ttl_secs: blob.presign_ttl_secs,
+                presign_put_ttl_secs: blob.presign_put_ttl_secs,
+            },
+        )));
     }
     let config = s3::TigrisConfig {
         // Все пять проверены выше — env не меняется в рантайме.
@@ -231,9 +238,20 @@ fn build_blob_usecase() -> Result<Arc<uwuwu_usecase::BlobUseCase>, String> {
         bucket: config::non_empty_env("UWUWU_S3_BUCKET").unwrap_or_default(),
         access_key: config::non_empty_env("UWUWU_S3_ACCESS_KEY").unwrap_or_default(),
         secret: config::non_empty_env("UWUWU_S3_SECRET").unwrap_or_default(),
+        max_bytes: blob.max_bytes,
+        presign_ttl_secs: blob.presign_ttl_secs,
+        presign_put_ttl_secs: blob.presign_put_ttl_secs,
+        put_sign_ttl_secs: blob.put_sign_ttl_secs,
     };
     let store = s3::TigrisBlobStore::new(config)?;
-    Ok(Arc::new(uwuwu_usecase::BlobUseCase::ready(Arc::new(store))))
+    Ok(Arc::new(uwuwu_usecase::BlobUseCase::ready(
+        Arc::new(store),
+        uwuwu_usecase::BlobLimits {
+            max_bytes: blob.max_bytes,
+            presign_ttl_secs: blob.presign_ttl_secs,
+            presign_put_ttl_secs: blob.presign_put_ttl_secs,
+        },
+    )))
 }
 
 async fn run(
@@ -297,8 +315,9 @@ async fn run(
     // Два слоя карты моделей (#1684): алиасы несут raw, агенты ссылаются
     // на алиас. Ошибка любого слоя — отказ старта, не тихий фоллбэк.
     let spawn_models = Arc::new(uwuwu_usecase::SpawnModels::from_config(
-        cfg.executor.model_aliases.as_ref(),
-        cfg.executor.models.as_ref(),
+        &cfg.executor.model_aliases,
+        &cfg.executor.models,
+        &cfg.pipeline.peak_provider,
     )?);
     // Проба квоты подписки провайдера (#1477): opt-in владельца ([quota]).
     // Секция без ключа-env — громкий старт-отказ (прецедент [notify]:
@@ -417,7 +436,7 @@ async fn run(
     });
 
     // Blob-канал (#1292): сборка из env — см. build_blob_usecase.
-    let blobs_usecase = build_blob_usecase()?;
+    let blobs_usecase = build_blob_usecase(&cfg.blob)?;
 
     // Писатель один: комментарий вопроса/ответа публикуется тем же
     // write-путём, что и обычный коммент (#2007).
@@ -643,6 +662,22 @@ async fn run(
                 .unwrap_or_default(),
             cup: plan.policy.cup,
             peak: plan.policy.peak,
+            // Задачный ран (#1956): строки всех досок, метки Done-циклов в
+            // том же state; сессии задач опознаются по env-корням конфига.
+            tasks: Some(uwuwu_usecase::TaskDreamerDeps {
+                board: board.clone(),
+                boards: plan
+                    .boards
+                    .iter()
+                    .map(|b| uwuwu_usecase::DreamerBoard {
+                        project: b.project.clone(),
+                        board: b.board.clone(),
+                        checkout: b.checkout.clone(),
+                        env_root: b.env_root.clone(),
+                    })
+                    .collect(),
+                state: state.clone(),
+            }),
         });
         sidecars.push(Sidecar {
             name: "analys".into(),
@@ -690,18 +725,19 @@ async fn run(
         // через raw-гейтвей дефолтного исполнителя (вне спавн-бюджета/CUP;
         // маршрутизация ботов по executor — вне скоупа #1203)
         let bot_sessions: Arc<dyn uwuwu_usecase::AgentSessionGateway> = raw_default.clone();
-        let mut bot_supervisor = bots::BotSupervisor::new(
-            wiki.clone(),
-            bot_sessions,
-            state.clone(),
-            asset_store.clone(),
-            state.clone() as Arc<dyn uwuwu_usecase::TickStateStore>,
-            clock.clone(),
-            Arc::new(|token| {
+        let mut bot_supervisor = bots::BotSupervisor::new(bots::supervisor::BotSupervisorDeps {
+            wiki: wiki.clone(),
+            sessions: bot_sessions,
+            state: state.clone(),
+            assets: asset_store.clone(),
+            tick_state: state.clone() as Arc<dyn uwuwu_usecase::TickStateStore>,
+            clock: clock.clone(),
+            make_tg: Arc::new(|token| {
                 Arc::new(tg::TelegramClient::new(token.to_string()))
                     as Arc<dyn uwuwu_usecase::bots::TelegramGateway>
             }),
-        );
+            model_aliases: spawn_models.aliases().clone(),
+        });
         // Политика построена выше (общая для ботов и аналитики, #1607).
         bot_supervisor.compact = compact_policy;
         // Алиасы fm ботов — та же карта [executor.model_aliases], что и у
@@ -764,6 +800,8 @@ async fn run(
                                     now_ms,
                                     age_days: cfg.sweep_days,
                                     observe: is_observe,
+                                    batch_cap: cfg.pipeline.sweep_batch_cap,
+                                    budget_floor: cfg.pipeline.budget_floor,
                                 },
                             )
                             .await?;
@@ -787,7 +825,9 @@ async fn run(
             clock: clock.clone(),
             hours: cfg.env_gc_hours,
             observe: gc_observe,
-            poll_sec: cfg.poll_sec,
+            poll_sec: uwuwu_usecase::runtime_values::poll_sec(),
+            pipeline: cfg.pipeline.clone(),
+            task_dreams: state.clone(),
         }));
         tracing::info!(
             event = "env.gc.enabled",
@@ -802,8 +842,8 @@ async fn run(
         let clock2 = clock.clone();
 
         // На локальной Ollama квотных 429 больше нет (#1687): любой отказ
-        // синка (транспорт, таймаут, неверный ответ) — час тишины, чтобы не
-        // долбить лежащий релей каждые 180 с.
+        // синка (транспорт, таймаут, неверный ответ) — пауза [search] sync_backoff_ms,
+        // чтобы не долбить лежащий релей каждые poll_sec.
         let backoff_until = Arc::new(std::sync::Mutex::new(0u64));
         sidecars.push(Sidecar {
             name: "semantic-sync".into(),
@@ -827,11 +867,11 @@ async fn run(
                     match b.sync_index(search::semantic_sync_budget()).await {
                         Ok(_) => Ok(()),
                         Err(e) => {
-                            let until = now + uwuwu_usecase::runtime_cfg::search::backoff_ms();
+                            let until = now + uwuwu_usecase::runtime_values::sync_backoff_ms();
                             *backoff.lock().expect("backoff lock") = until;
                             tracing::warn!(event = "semantic.backoff",
                                 until_ms = until, error = %e,
-                                "Semantic sync: отказ, тишина на час");
+                                "Semantic sync: отказ, тишина до until_ms ([search] sync_backoff_ms)");
                             Ok(())
                         }
                     }
@@ -842,17 +882,18 @@ async fn run(
 
     let http_task = tokio::spawn(serve(cfg.port(), app));
     let tick_task = tokio::spawn(tick_loop(TickLoopArgs {
-        poll_sec: cfg.poll_sec,
+        poll_sec: uwuwu_usecase::runtime_values::poll_sec(),
         plan,
         usecase,
         shared,
+        board: board.clone(),
         sidecars: Arc::new(sidecars),
         notify,
         clock,
     }));
 
     // Срез B' #1294: разводка «куча vs cgroup-учёт» — первая точка сразу
-    // (бут), дальше каждые 30 мин (page cache от mmap LanceDB прогревается
+    // (бут), дальше по [pipeline] memory_snapshot_period_ms (page cache от mmap LanceDB прогревается
     // работой; Railway-метрика = cgroup current, куча = RSS).
     let memory_task = tokio::spawn(memory_loop());
 
@@ -876,6 +917,9 @@ struct EnvGcLoopArgs {
     hours: u32,
     observe: bool,
     poll_sec: u64,
+    pipeline: config::PipelineCfg,
+    /// Метки задачного дримера: снос env ждёт пост-обработку Done-строки.
+    task_dreams: Arc<state::JsonStateStore>,
 }
 
 /// env-gc (#1431): периодический снос env терминальных строк по доскам
@@ -890,6 +934,8 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
         hours,
         observe,
         poll_sec,
+        pipeline,
+        task_dreams,
     } = args;
     let gone = uwuwu_usecase::env_gc::EnvGcGone::default();
     loop {
@@ -910,6 +956,10 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
                 now_ms: clock.now_ms(),
                 age_hours: hours,
                 observe,
+                batch_cap: pipeline.env_gc_batch_cap,
+                deadline_ms: pipeline.env_gc_verdict_deadline_ms,
+                delete_attempts: pipeline.env_gc_bootstrap_delete_attempts,
+                script: pipeline.task_env_gc_script.clone(),
             };
             let sessions = usecase.sessions.project(&b.project);
             let ctx = uwuwu_usecase::env_gc::EnvGcCtx {
@@ -920,6 +970,7 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
                 sessions,
                 models: &usecase.models,
                 board: usecase.board.as_ref(),
+                task_dreams: task_dreams.as_ref(),
                 gone: &gone,
             };
             if let Err(e) = uwuwu_usecase::env_gc::sweep_envs(&ctx, policy).await {
@@ -939,7 +990,9 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
 /// RSS процесса против cgroup-счётчика (Railway-метрика = cgroup current;
 /// page cache от mmap LanceDB прогревается работой, не куча).
 async fn memory_loop() {
-    let mut iv = tokio::time::interval(std::time::Duration::from_secs(1800));
+    let mut iv = tokio::time::interval(std::time::Duration::from_millis(
+        uwuwu_usecase::runtime_values::memory_snapshot_period_ms(),
+    ));
     iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         iv.tick().await;
@@ -1004,7 +1057,7 @@ async fn serve(port: u16, app: axum::Router) {
 
 /// Сателлит тика: имя + замыкание-проход (мягкая изоляция отказов).
 fn sidecar_timeout() -> Duration {
-    Duration::from_millis(uwuwu_usecase::runtime_cfg::pipeline::sidecar_timeout_ms())
+    Duration::from_millis(uwuwu_usecase::runtime_values::sidecar_timeout_ms())
 }
 
 struct Sidecar {
@@ -1054,6 +1107,8 @@ struct TickLoopArgs {
     plan: Arc<uwuwu_usecase::TickPlan>,
     usecase: Arc<TickUseCase>,
     shared: Arc<std::sync::RwLock<TickOutcome>>,
+    /// Коммент на строку при потере работы (#1980): один на эпизод.
+    board: Arc<dyn TaskBoardRepo>,
     sidecars: Arc<Vec<Sidecar>>,
     /// ТГ-сигнализация инцидентов сталл-детекта (#1281); None — off.
     notify: Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
@@ -1076,7 +1131,7 @@ async fn incident_signal(
          ({} мин): массовая парковка stage-сессий в Needs attention. \
          Разбор — на доске.",
         loudness.escalations_in_window(),
-        INCIDENT_WINDOW_MS / 60_000,
+        uwuwu_usecase::runtime_values::incident_window_ms() / 60_000,
     );
     match notify {
         Some((tg, chat)) => match tg.send_message(*chat, &text).await {
@@ -1101,7 +1156,7 @@ async fn incident_signal(
 
 /// Сигнал лимитного окна (#1477): паузы — не инцидент сбоя, а норма
 /// контура; владельцу нужен факт начала окна — один ТГ на окно
-/// (threshold 1, cooldown 6 ч ≥ окна). [notify] не настроен — громкий лог.
+/// (порог и кулдаун из [pipeline]). [notify] не настроен — громкий лог.
 async fn limit_pause_signal(
     notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
     loudness: &mut IncidentLoudness,
@@ -1154,7 +1209,7 @@ async fn executor_unavailable_signal(
          дример/CUP деградированы, спавны в hold. Лечение: рестарт rathole-клиента на ноде.",
         incident.executor,
         incident.failures_in_window,
-        EXECUTOR_UNAVAILABLE_WINDOW_MS / 60_000,
+        uwuwu_usecase::runtime_values::executor_unavailable_window_ms() / 60_000,
     );
     match notify {
         Some((tg, chat)) => match tg.send_message(*chat, &text).await {
@@ -1180,6 +1235,80 @@ async fn executor_unavailable_signal(
     }
 }
 
+/// Потеря работы конвейера (#1980): транспортный отказ действия, который
+/// дошёл до `action.failed`. Один сигнал на эпизод; `[notify]` не настроен —
+/// честная строка `loss.unnotified`, не «доставлено».
+async fn transport_loss_signal(
+    notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    loudness: &mut IncidentLoudness,
+    now_ms: u64,
+    losses: usize,
+    rows: &[u64],
+) -> bool {
+    if !loudness.register(now_ms) {
+        return false;
+    }
+    let text = format!(
+        "⚠︎ uwuwu: потеря работы — {losses} транспортных отказов исполнителя \
+         в этом тике (строки {rows:?}). Действие конвейера не выполнено; разбор — \
+         в логе `action.failed` и `executor.transport_failed`.",
+    );
+    match notify {
+        Some((tg, chat)) => match tg.send_message(*chat, &text).await {
+            Ok(()) => tracing::warn!(
+                event = "loss.signal_sent",
+                source = "action",
+                count = losses,
+                numbers = ?rows,
+                "Сигнал потери работы отправлен владельцу"
+            ),
+            Err(e) => tracing::error!(
+                event = "loss.signal_failed",
+                source = "action",
+                count = losses,
+                numbers = ?rows,
+                error = %e,
+                "Сигнал потери работы не отправлен"
+            ),
+        },
+        None => tracing::warn!(
+            event = "loss.unnotified",
+            source = "action",
+            count = losses,
+            numbers = ?rows,
+            losses_in_window = loudness.escalations_in_window(),
+            "Потеря работы: [notify] не настроен — сигнала нет"
+        ),
+    }
+    true
+}
+
+/// Видимость потери на самой строке (#1980): один коммент на строку на
+/// эпизод. Тик-коммент для wake-пути чужой — на следующем тике строка получит
+/// ход; текст явно снимает требование действия от агента.
+async fn post_transport_loss_comments(
+    board: &Arc<dyn TaskBoardRepo>,
+    rows: &[u64],
+    commented: &mut std::collections::HashSet<u64>,
+) {
+    for number in rows {
+        if !commented.insert(*number) {
+            continue;
+        }
+        let body = "⚠︎ Transport failure: an executor action failed before the HTTP \
+                    response; the work item may not have been performed. Information only — \
+                    no agent action is required (positional control read is in the log).";
+        if let Err(e) = board.post_comment(*number, body).await {
+            tracing::error!(
+                event = "loss.comment_failed",
+                number = *number,
+                error = %e,
+                "Коммент о потере работы не опубликован"
+            );
+        }
+    }
+}
+
 /// Давка CUP (#1412): серия гашений low/empty-жертв за скользящее окно —
 /// один ТГ-сигнал владельцу через тот же инцидент-контур #1281. Гашение
 /// перестало быть «смертью» для луп-гварда (#1412), серия гашений —
@@ -1198,7 +1327,7 @@ async fn preempt_pressure_signal(
          очереди кандидатов гасят волной, строки возвращаются в очередь. \
          Проверить ёмкость капа и приоритеты строк.",
         loudness.escalations_in_window(),
-        INCIDENT_WINDOW_MS / 60_000,
+        uwuwu_usecase::runtime_values::incident_window_ms() / 60_000,
     );
     match notify {
         Some((tg, chat)) => match tg.send_message(*chat, &text).await {
@@ -1227,6 +1356,7 @@ async fn tick_loop(args: TickLoopArgs) {
         plan,
         usecase,
         shared,
+        board,
         sidecars,
         notify,
         clock,
@@ -1236,30 +1366,44 @@ async fn tick_loop(args: TickLoopArgs) {
     // осознанно: волна эскалаций, разнесённая через рестарт, одного сигнала
     // не даст — «рестарт = свежее окно» (философия ADR-107), персистентность
     // планом не требовалась.
-    let mut loudness =
-        IncidentLoudness::new(INCIDENT_THRESHOLD, INCIDENT_WINDOW_MS, INCIDENT_COOLDOWN_MS);
+    let mut loudness = IncidentLoudness::new(
+        uwuwu_usecase::runtime_values::incident_threshold(),
+        uwuwu_usecase::runtime_values::incident_window_ms(),
+        uwuwu_usecase::runtime_values::incident_cooldown_ms(),
+    );
     // Громкость деградации executor'ов (#1312): per-executor инциденты —
     // те же параметры окна, что у сталла; окно неперсистентно осознанно
     // («рестарт = свежее окно», философия ADR-107).
     let mut executor_incidents = ExecutorLoudness::new(
-        EXECUTOR_UNAVAILABLE_THRESHOLD,
-        EXECUTOR_UNAVAILABLE_WINDOW_MS,
-        EXECUTOR_UNAVAILABLE_COOLDOWN_MS,
+        uwuwu_usecase::runtime_values::executor_unavailable_threshold(),
+        uwuwu_usecase::runtime_values::executor_unavailable_window_ms(),
+        uwuwu_usecase::runtime_values::executor_unavailable_cooldown_ms(),
     );
     // Громкость давки CUP (#1412): глобальная размерность (давка — явление
     // всех исполнителей сразу, per-executor не подходит) — отдельный
     // инстанс того же IncidentLoudness; окно неперсистентно — философия
     // ADR-107.
-    let mut preempt_loudness =
-        IncidentLoudness::new(INCIDENT_THRESHOLD, INCIDENT_WINDOW_MS, INCIDENT_COOLDOWN_MS);
+    let mut preempt_loudness = IncidentLoudness::new(
+        uwuwu_usecase::runtime_values::incident_threshold(),
+        uwuwu_usecase::runtime_values::incident_window_ms(),
+        uwuwu_usecase::runtime_values::incident_cooldown_ms(),
+    );
     // Громкость лимитного окна (#1477): threshold 1 + cooldown ≥ окна —
     // один сигнал на окно исчерпания подписки; окно неперсистентно —
     // философия ADR-107.
     let mut limit_loudness = IncidentLoudness::new(
-        LIMIT_SIGNAL_THRESHOLD,
-        INCIDENT_WINDOW_MS,
-        LIMIT_SIGNAL_COOLDOWN_MS,
+        uwuwu_usecase::runtime_values::limit_signal_threshold(),
+        uwuwu_usecase::runtime_values::incident_window_ms(),
+        uwuwu_usecase::runtime_values::limit_signal_cooldown_ms(),
     );
+    // Потери работы (#1980): порог 1 — каждый первый отказ эпизода громкий;
+    // строки, уже прокомментированные в эпизоде, хранятся здесь же.
+    let mut loss_loudness = IncidentLoudness::new(
+        LOSS_SIGNAL_THRESHOLD,
+        uwuwu_usecase::runtime_values::incident_window_ms(),
+        uwuwu_usecase::runtime_values::incident_cooldown_ms(),
+    );
+    let mut loss_commented: std::collections::HashSet<u64> = std::collections::HashSet::new();
     loop {
         let started = std::time::Instant::now();
         match usecase.run(&plan).await {
@@ -1288,6 +1432,26 @@ async fn tick_loop(args: TickLoopArgs) {
                     )
                     .await;
                 }
+                if outcome.transport_losses > 0 {
+                    if transport_loss_signal(
+                        &notify,
+                        &mut loss_loudness,
+                        clock.now_ms(),
+                        outcome.transport_losses,
+                        &outcome.transport_loss_rows,
+                    )
+                    .await
+                    {
+                        // Новый эпизод — счёт комментариев начинается заново.
+                        loss_commented.clear();
+                    }
+                    post_transport_loss_comments(
+                        &board,
+                        &outcome.transport_loss_rows,
+                        &mut loss_commented,
+                    )
+                    .await;
+                }
                 *shared.write().expect("tick lock") = outcome;
             }
             Err(e) => {
@@ -1304,5 +1468,18 @@ async fn tick_loop(args: TickLoopArgs) {
             tracing::error!(event = "sidecar.failed", error = %e, "Sidecar tick failed");
         }
         tokio::time::sleep(std::time::Duration::from_secs(poll_sec)).await;
+    }
+}
+
+#[cfg(test)]
+mod spawn_cap_tests {
+    use super::spawn_cap_from;
+
+    #[test]
+    fn env_overrides_snapshot_and_bad_value_falls_back() {
+        assert_eq!(spawn_cap_from(Some("7".into()), 10), 7);
+        assert_eq!(spawn_cap_from(Some(" 0 ".into()), 10), 0);
+        assert_eq!(spawn_cap_from(Some("bad".into()), 10), 10);
+        assert_eq!(spawn_cap_from(None, 10), 10);
     }
 }

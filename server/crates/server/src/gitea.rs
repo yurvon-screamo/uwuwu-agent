@@ -51,6 +51,13 @@ pub(crate) fn classify_pr(body: &Value) -> PrState {
     PrState::Open {
         mergeable,
         ci_green: true,
+        // Конвенция ADR-112: вендорная проба свежести живёт в адаптере;
+        // у Gitea её нет, true — НЕ доказательство. Required-чеки держит
+        // форж (#1848), а актуальность базы branch protection гарантирует
+        // лишь при block_on_outdated_branch. Факт для git.l4a.ru не
+        // подтверждён: токен из GITEA_TOKENS без admin-прав, true-wash
+        // фабрикой не управляется; остаток класса #2189 записан в тело задачи
+        base_fresh: true,
     }
 }
 

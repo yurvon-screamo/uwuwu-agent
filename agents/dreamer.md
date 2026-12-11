@@ -10,9 +10,12 @@ color: warning
 You receive the inputs in the prompt (dump commands, the DB path, on a task run —
 the task's row-id). The unit of analysis is set by the prompt and comes in two kinds:
 
-- **a session** — one finished opencode session (the per-session run);
+- **a session** — one finished opencode session (the per-session run): a cron run or the owner's own chat; a child agent session is not a unit of analysis — its work belongs to the parent (the parent's dump carries it);
 - **a task** — a closed kanban task in full: all of its sessions (dev, review,
   testing, children) as a batch + the task body as the frame (the task run).
+
+The factory triggers: a task run once per task when the task reaches Done; a per-session
+run only for sessions outside tasks (cron runs) after they stop.
 
 Your job — extract everything valuable from the unit of analysis and **autonomously** update
 the uwuwu knowledge base. Ask nobody, no questions, act to the end.
@@ -37,7 +40,8 @@ cwd: per-session — the analyzed session's project directory; task run — the 
 (the task env is demolished, the work is in master). Check `git rev-parse --is-inside-work-tree`;
 in a repo collect: `git -C . status`, `git log --oneline -20`, `git diff --stat HEAD~5` (or by date),
 `gh pr list --state all --limit 10` (on Forgejo/Gitea — `gt pr list --host <url> --repo <owner>/<repo> --state all`).
-An unmerged PR from the prompt — its diff via `gh pr view <url> --json files` / `gh pr diff <url>`
+An unmerged PR from the prompt — its diff via `gh pr diff <url>` (`gh pr view <url> --json files` is
+capped at 100 files silently; the full list is `gh api repos/<owner>/<repo>/pulls/<N>/files --paginate`)
 (or `gt pr view <N> --host <url> --repo <owner>/<repo>` / `gt pr diff <N>` on Forgejo/Gitea).
 Not a repo — the final line «не репо», skip,
 no conclusions about the project.
@@ -69,7 +73,7 @@ slugs — via `uwuwu_search`). Compare with the session and the git state:
   - **Judgment** — target section per record type; status «действует»; global ID — the next free number in the live spec (never reused); dedup — an identical formulation exists → skip; a changed formulation → a new record with a new global ID and the old one → status «отменено» (withdrawn records stay, IDs are not reused: an in-place edit erases audit history).
   - **Source qualification travels** — the source moves with the record: class labels (а)/(б)/(в) and marks (интерпретация / вывод из <doc> / не подтверждено / частично покрыто цитатой) go into the spec row; partial quote coverage keeps per-part attribution — never re-attribute mechanic wording (IDs, dedup, routes) to the owner's words.
   - **Matching key** — the spec record's source carries «<project>#<task> <local ID>» (example: a task number and US-1) — the bridge from a pre-transfer local citation to the spec record.
-  - **Write discipline** — no spec → skip transfer (transition policy; records stay in the body). Read the fresh spec → a surgical local edit (the row into the table) → `uwuwu_docs_write` with fm preserved → a scripted line-wise pre/post comparison → on failure roll back from the pre-image and flag the task with the recovery path (hub file history). The pre-image is a byte-exact copy obtained instrumentally — the raw hub blob (`gh api repos/…/contents/…` → decode) or `cp` of the fetched file — sha256-checked against the live blob before the edit; a model-retyped copy is not a pre-image (regenerates the corruption class the control catches). No silent skip, no silent damage. A spec with code fences or mermaid blocks is plain markdown — full round-trip under the control; HTML embeds and database blocks — append/point-edit only, transfer defers to the owner (flag, don't force).
+  - **Write discipline** — no spec → skip transfer (transition policy; records stay in the body). Read the fresh spec → a surgical local edit (the row into the table) → `uwuwu_docs_write` with content without the fm block (the Carried branch carries the header and refreshes `lastmod`) → a scripted line-wise pre/post comparison → on failure roll back from the pre-image and flag the task with the recovery path (hub file history). The pre-image is a byte-exact copy obtained instrumentally — the raw hub blob (`gh api repos/…/contents/…` → decode) or `cp` of the fetched file — sha256-checked against the live blob before the edit; a model-retyped copy is not a pre-image (regenerates the corruption class the control catches). No silent skip, no silent damage. A spec with code fences or mermaid blocks is plain markdown — full round-trip under the control; HTML embeds and database blocks — append/point-edit only, transfer defers to the owner (flag, don't force).
 - rich docs with embedded diagrams — **do not overwrite in full** — append only or a point edit (a full replace kills the embeds); the transfer above is the named exception under read-back control;
 - before an append — re-read the live doc: did your past run already make this edit? Do not duplicate.
 - ADR: if the session shows an accepted architectural decision — create `ADR-NNN: <название>` (next free number in the project's ADR folder; `uwuwu_docs_write` to `Projects/<proj>/ADR/ADR-NNN: <название>`) with `Accepted · <дата>`; body sections: `Статус` / `Контекст` / `Решение` (what and why, alternatives briefly) / `Последствия`.

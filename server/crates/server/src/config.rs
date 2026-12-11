@@ -38,22 +38,20 @@ fn default_hub_driver() -> String {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExecutorCfg {
     pub name: String,
     pub url: String,
     /// Назначение алиасов агентам: имя агента (+ "default" для bootstrap)
-    /// → имя алиаса flash/common/smart — #1684. Отсутствует — канон
-    /// владельца (SpawnModels::canonical). Raw-строки живут в model_aliases.
-    pub models: Option<HashMap<String, String>>,
-    /// Алиасы flash/common/smart → raw-модель (#1684). Отсутствует —
-    /// канон владельца (ModelAliases::canonical).
-    pub model_aliases: Option<HashMap<String, String>>,
+    /// → имя алиаса flash/common/smart. Единственный носитель — [executor].
+    pub models: HashMap<String, String>,
+    /// Алиасы flash/common/smart → raw-модель. Единственный носитель — [executor].
+    pub model_aliases: HashMap<String, String>,
 }
 
 /// Дополнительный именованный исполнитель ([[executors]]): подмножество
-/// полей дефолтного — карта моделей у именованных не вводится: модель
-/// кладётся сервером в тело спавна из карты `[executor.models]` /
-/// `canonical()` (#1154).
+/// полей дефолтного — карта моделей у именованных не вводится: сервер
+/// кладёт модель в тело спавна из карты `[executor.models]` (#1154).
 #[derive(Debug, Clone, Deserialize)]
 pub struct NamedExecutorCfg {
     pub name: String,
@@ -252,26 +250,20 @@ pub struct Config {
     /// отказ старта (канон секретов, как [notify]/[quota]).
     #[serde(default)]
     pub oauth: Option<OauthCfg>,
-    /// Операционные значения рантайма (аудит uwuwu#1726). Секции обязательны
-    /// в загружаемом файле: `Config::load` отказывает старт с именем секции.
-    /// `Option` здесь — шов для тестовых inline-конфигов, не второй механизм.
-    #[serde(default)]
-    pub search: Option<SearchCfg>,
-    #[serde(default)]
-    pub pipeline: Option<PipelineCfg>,
-    #[serde(default)]
-    pub api: Option<ApiCfg>,
-    #[serde(default)]
-    pub github: Option<GithubCfg>,
-    #[serde(default)]
-    pub blob: Option<BlobCfg>,
-    #[serde(default)]
-    pub bots: Option<BotsCfg>,
+    /// Операционные значения рантайма (uwuwu#1798): единый типизированный
+    /// источник. Секции обязательны в загружаемом файле — отсутствие или
+    /// лишний ключ дают отказ старта с именем (`deny_unknown_fields`).
+    pub search: SearchCfg,
+    pub pipeline: PipelineCfg,
+    pub api: ApiCfg,
+    pub github: GithubCfg,
+    pub blob: BlobCfg,
+    pub bots: BotsCfg,
 }
 
 /// Поиск и эмбеддинги: единственный носитель значений — `[search]` TOML.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SearchCfg {
     pub semantic_sync_budget: usize,
     pub embed_model: String,
@@ -289,8 +281,8 @@ pub struct SearchCfg {
 }
 
 /// Значения конвейера: капы, пороги, таймауты, окна.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PipelineCfg {
     pub peak_provider: String,
     pub sweep_batch_cap: usize,
@@ -308,6 +300,7 @@ pub struct PipelineCfg {
     pub stall_max_pings: u32,
     pub stall_soft_silence_ms: u64,
     pub stall_soft_every_ms: u64,
+    pub stall_job_horizon_ms: u64,
     pub probe_degrade_min_rows: usize,
     pub session_lost_escalate_after: u32,
     pub limit_signal_threshold: usize,
@@ -316,7 +309,6 @@ pub struct PipelineCfg {
     pub analyst_cycle_limit: u32,
     pub analyst_review_cooldown_ms: u64,
     pub dreamer_idle_ms: u64,
-    pub dreamer_day_cap: u32,
     pub cron_dir: String,
     pub cron_run_silence_ms: u64,
     pub cron_late_fire_window_ms: u64,
@@ -334,7 +326,6 @@ pub struct PipelineCfg {
     pub spawn_budget_window_ms: u64,
     pub memory_snapshot_period_ms: u64,
     pub sidecar_timeout_ms: u64,
-    pub semantic_sync_timeout_ms: u64,
     pub task_env_gc_script: String,
     /// Вопросы агентов роли задачи (#2007): выключатель прохода доставки.
     /// Тулы при выключенном механизме честно отказывают (`task_answer`
@@ -347,8 +338,8 @@ pub struct PipelineCfg {
 }
 
 /// MCP-слой и карточки задач.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ApiCfg {
     pub default_project: String,
     pub card_comments: usize,
@@ -360,8 +351,8 @@ pub struct ApiCfg {
 }
 
 /// REST-клиенты GitHub/Gitea.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GithubCfg {
     pub http_timeout_secs: u64,
     pub page_size: usize,
@@ -383,8 +374,8 @@ pub struct GithubCfg {
 }
 
 /// Blob-канал (Tigris/S3).
-#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BlobCfg {
     pub max_bytes: usize,
     pub presign_ttl_secs: u64,
@@ -393,8 +384,8 @@ pub struct BlobCfg {
 }
 
 /// Боты и опенкод-клиент.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BotsCfg {
     pub tg_poll_sec: u64,
     pub retry_pause_ms: u64,
@@ -497,36 +488,142 @@ impl Config {
         // Общий конфиг процесса устанавливается только после успешной
         // проверки: отклонённый файл не должен менять поведение соседних
         // тестов/вызовов (uwuwu#1726).
-        uwuwu_usecase::runtime_cfg::init_from_str(&raw).map_err(ConfigError::Validation)?;
+        uwuwu_usecase::runtime_values::init(cfg.snapshot());
         Ok(cfg)
     }
 
-    /// Обязательность секций рантайма (uwuwu#1726): отсутствие = отказ старта
-    /// с именем секции, а не тихий дефолт из кода. Вызывается только на пути
-    /// файловой загрузки; inline-конфиги тестов собираются через билдер.
-    fn validate_runtime(&self) -> Result<(), ConfigError> {
-        for (name, present) in [
-            ("search", self.search.is_some()),
-            ("pipeline", self.pipeline.is_some()),
-            ("api", self.api.is_some()),
-            ("github", self.github.is_some()),
-            ("blob", self.blob.is_some()),
-            ("bots", self.bots.is_some()),
-        ] {
-            if !present {
-                return Err(ConfigError::Validation(format!(
-                    "отсутствует обязательная секция [{name}]"
-                )));
-            }
+    /// Типизированный снимок значений для глубинных потребителей — из
+    /// загруженного и проверенного `Config`, без второго(raw) слоя.
+    fn snapshot(&self) -> uwuwu_usecase::RuntimeValues {
+        uwuwu_usecase::RuntimeValues {
+            poll_sec: self.poll_sec,
+            verify_attempts: self.pipeline.verify_attempts,
+            verify_pause_ms: self.pipeline.verify_pause_ms,
+            clean_cap: self.pipeline.clean_batch_cap,
+            spawns_max_per_hour: self.pipeline.spawns_max_per_hour,
+            sidecar_timeout_ms: self.pipeline.sidecar_timeout_ms,
+            default_project: self.api.default_project.clone(),
+            card_comments: self.api.card_comments,
+            section_guard_floor: self.api.section_guard_floor,
+            person_slug: self.api.person_slug.clone(),
+            http_timeout_secs: self.github.http_timeout_secs,
+            page_size: self.github.page_size,
+            max_pages: self.github.max_pages,
+            gql_budget_low: self.github.gql_budget_low,
+            wiki_cache_ttl_secs: self.github.wiki_cache_ttl_secs,
+            session_page_limit: self.bots.session_page_limit,
+            session_max_pages: self.bots.session_max_pages,
+            gate_http_timeout_secs: self.bots.gate_http_timeout_secs,
+            tg_poll_sec: self.bots.tg_poll_sec,
+            retry_pause_ms: self.bots.retry_pause_ms,
+            tg_http_timeout_secs: self.bots.tg_http_timeout_secs,
+            guard_backoff_base_ms: self.bots.guard_backoff_base_ms,
+            guard_backoff_cap_ms: self.bots.guard_backoff_cap_ms,
+            guard_healthy_ms: self.bots.guard_healthy_ms,
+            reply_cap_ms: self.bots.reply_cap_ms,
+            reply_poll_ms: self.bots.reply_poll_ms,
+            bot_debounce_ms: self.bots.bot_debounce_ms,
+            semantic_sync_budget: self.search.semantic_sync_budget,
+            embed_model: self.search.embed_model.clone(),
+            embed_dims: self.search.embed_dims,
+            embed_batch: self.search.embed_batch,
+            connect_secs: self.search.connect_secs,
+            query_total_secs: self.search.query_total_secs,
+            batch_total_secs: self.search.batch_total_secs,
+            sync_backoff_ms: self.search.sync_backoff_ms,
+            chunk_chars: self.search.chunk_chars,
+            digest_chars: self.search.digest_chars,
+            recent_issues_cap: self.search.recent_issues_cap,
+            query_overfetch_factor: self.search.query_overfetch_factor,
+            retention_secs: self.search.retention_secs,
+            slot_session_live_ms: self.pipeline.slot_session_live_ms,
+            review_round_cap: self.pipeline.review_round_cap,
+            clean_journal_cap: self.pipeline.clean_journal_cap,
+            spawn_cooldown_ms: self.pipeline.spawn_cooldown_ms,
+            stall_silence_ms: self.pipeline.stall_silence_ms,
+            stall_ping_every_ms: self.pipeline.stall_ping_every_ms,
+            stall_max_pings: self.pipeline.stall_max_pings,
+            stall_soft_silence_ms: self.pipeline.stall_soft_silence_ms,
+            stall_soft_every_ms: self.pipeline.stall_soft_every_ms,
+            stall_job_horizon_ms: self.pipeline.stall_job_horizon_ms,
+            probe_degrade_min_rows: self.pipeline.probe_degrade_min_rows,
+            session_lost_escalate_after: self.pipeline.session_lost_escalate_after,
+            limit_signal_threshold: self.pipeline.limit_signal_threshold,
+            limit_signal_cooldown_ms: self.pipeline.limit_signal_cooldown_ms,
+            analyst_wave_cooldown_ms: self.pipeline.analyst_wave_cooldown_ms,
+            analyst_cycle_limit: self.pipeline.analyst_cycle_limit,
+            analyst_review_cooldown_ms: self.pipeline.analyst_review_cooldown_ms,
+            dreamer_idle_ms: self.pipeline.dreamer_idle_ms,
+            cron_dir: self.pipeline.cron_dir.clone(),
+            cron_run_silence_ms: self.pipeline.cron_run_silence_ms,
+            cron_late_fire_window_ms: self.pipeline.cron_late_fire_window_ms,
+            incident_threshold: self.pipeline.incident_threshold,
+            incident_window_ms: self.pipeline.incident_window_ms,
+            incident_cooldown_ms: self.pipeline.incident_cooldown_ms,
+            executor_unavailable_threshold: self.pipeline.executor_unavailable_threshold,
+            executor_unavailable_window_ms: self.pipeline.executor_unavailable_window_ms,
+            executor_unavailable_cooldown_ms: self.pipeline.executor_unavailable_cooldown_ms,
+            task_env_command_budget_ms: self.pipeline.task_env_command_budget_ms,
+            state_cap: self.pipeline.state_cap,
+            spawn_budget_window_ms: self.pipeline.spawn_budget_window_ms,
+            memory_snapshot_period_ms: self.pipeline.memory_snapshot_period_ms,
+            title_max_chars: self.api.title_max_chars,
+            goal_gist_glyphs: self.api.goal_gist_glyphs,
+            post_retention_days: self.api.post_retention_days,
+            verify_gql_attempts: self.github.verify_gql_attempts,
+            verify_gql_pause_ms: self.github.verify_gql_pause_ms,
+            transport_retry_pause_ms: self.github.transport_retry_pause_ms,
+            transport_retry_attempts: self.github.transport_retry_attempts,
+            item_pages: self.github.item_pages,
+            items_ttl_secs: self.github.items_ttl_secs,
+            meta_ttl_secs: self.github.meta_ttl_secs,
+            status_ttl_secs: self.github.status_ttl_secs,
+            snap_cache_ttl_secs: self.github.snap_cache_ttl_secs,
+            status_cache_ttl_secs: self.github.status_cache_ttl_secs,
+            gql_backoff_secs: self.github.gql_backoff_secs,
+            rest_per_page: self.github.rest_per_page,
+            asset_name_max_bytes: self.bots.asset_name_max_bytes,
+            chunk_reply_chars: self.bots.chunk_reply_chars,
+            user_msg_poll_ms: self.bots.user_msg_poll_ms,
+            stale_update_ms: self.bots.stale_update_ms,
+            poll_limit: self.bots.poll_limit,
+            list_limit: self.bots.list_limit,
+            questions_enabled: self.pipeline.questions_enabled,
+            questions_round_cap: self.pipeline.questions_round_cap,
+            questions_ttl_ms: self.pipeline.questions_ttl_ms,
         }
-        let p = self.pipeline.as_ref().expect("validated");
-        // Карты моделей: единственный носитель — [executor]; отсутствие или
-        // неполная карта — отказ старта с именем ключа (uwuwu#1726).
-        let Some(aliases) = self.executor.model_aliases.as_ref() else {
-            return Err(ConfigError::Validation(
-                "отсутствует обязательная секция [executor.model_aliases]".into(),
-            ));
-        };
+    }
+
+    /// Обязательность секций рантайма (uwuwu#1798): секции — не `Option`,
+    /// отсутствие поля ловит serde с именем, лишний ключ — deny_unknown_fields.
+    /// Здесь проверяются состав карт, нуль-семантика и коридоры.
+    /// Старт-проверки по секциям конфига; отказ называет ключ и секцию.
+    fn validate_runtime(&self) -> Result<(), ConfigError> {
+        self.validate_executor()?;
+        self.validate_pipeline()?;
+        self.validate_search()?;
+        self.validate_api()?;
+        self.validate_github()?;
+        self.validate_bots()?;
+        self.validate_blob()?;
+        Ok(())
+    }
+
+    fn validate_executor(&self) -> Result<(), ConfigError> {
+        // Карты моделей: единственный носитель — [executor]. Полнота по
+        // алиасам/агентам и отказ на лишние ключи — здесь, с именем ключа.
+        let aliases = &self.executor.model_aliases;
+        let mut extra_aliases: Vec<&str> = aliases
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !["flash", "common", "smart"].contains(k))
+            .collect();
+        extra_aliases.sort_unstable();
+        if let Some(key) = extra_aliases.first() {
+            return Err(ConfigError::Validation(format!(
+                "[executor.model_aliases].{key}: лишний алиас"
+            )));
+        }
         for key in ["flash", "common", "smart"] {
             if !aliases.contains_key(key) {
                 return Err(ConfigError::Validation(format!(
@@ -534,11 +631,31 @@ impl Config {
                 )));
             }
         }
-        let Some(models) = self.executor.models.as_ref() else {
-            return Err(ConfigError::Validation(
-                "отсутствует обязательная секция [executor.models]".into(),
-            ));
-        };
+        let models = &self.executor.models;
+        let mut allowed: Vec<&str> = [
+            uwuwu_usecase::agent_name(uwuwu_domain::Agent::Developer),
+            uwuwu_usecase::agent_name(uwuwu_domain::Agent::PlanReviewer),
+            uwuwu_usecase::agent_name(uwuwu_domain::Agent::CodeQualityReviewer),
+            uwuwu_usecase::agent_name(uwuwu_domain::Agent::Tester),
+            uwuwu_usecase::agent_name(uwuwu_domain::Agent::TestReviewer),
+            uwuwu_usecase::agent_name(uwuwu_domain::Agent::Analyst),
+            uwuwu_usecase::agent_name(uwuwu_domain::Agent::AnalystReviewer),
+            uwuwu_usecase::agent_name(uwuwu_domain::Agent::Dreamer),
+            "default",
+        ]
+        .to_vec();
+        allowed.sort_unstable();
+        let mut extra_models: Vec<&str> = models
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !allowed.iter().any(|a| a == k))
+            .collect();
+        extra_models.sort_unstable();
+        if let Some(key) = extra_models.first() {
+            return Err(ConfigError::Validation(format!(
+                "[executor.models].{key}: лишний агент"
+            )));
+        }
         // uwuwu#1726: имена агентов выводим из доменного Agent через
         // канонический agent_name — строковый дрейф теперь ловится компилятором.
         for agent in [
@@ -564,19 +681,102 @@ impl Config {
                 "[executor.models].default: нет назначения".into(),
             ));
         }
-        let b = self.blob.as_ref().expect("validated");
-        if b.presign_ttl_secs > 7 * 24 * 60 * 60 {
-            return Err(ConfigError::Validation(
-                "[blob] presign_ttl_secs > 7 суток: подпись SigV4 не живёт дольше".into(),
-            ));
+        Ok(())
+    }
+
+    /// Старт-проверки секции [pipeline] (uwuwu#1798).
+    fn validate_pipeline(&self) -> Result<(), ConfigError> {
+        let p = &self.pipeline;
+        for (name, ok) in [
+            ("review_round_cap", p.review_round_cap > 0),
+            ("slot_session_live_ms", p.slot_session_live_ms > 0),
+            ("clean_journal_cap", p.clean_journal_cap > 0),
+            ("spawn_cooldown_ms", p.spawn_cooldown_ms > 0),
+            ("stall_silence_ms", p.stall_silence_ms > 0),
+            ("stall_ping_every_ms", p.stall_ping_every_ms > 0),
+            ("stall_max_pings", p.stall_max_pings > 0),
+            ("stall_soft_silence_ms", p.stall_soft_silence_ms > 0),
+            ("stall_soft_every_ms", p.stall_soft_every_ms > 0),
+            ("stall_job_horizon_ms", p.stall_job_horizon_ms > 0),
+            ("probe_degrade_min_rows", p.probe_degrade_min_rows > 0),
+            ("limit_signal_threshold", p.limit_signal_threshold > 0),
+            ("limit_signal_cooldown_ms", p.limit_signal_cooldown_ms > 0),
+            ("analyst_wave_cooldown_ms", p.analyst_wave_cooldown_ms > 0),
+            ("analyst_cycle_limit", p.analyst_cycle_limit > 0),
+            (
+                "analyst_review_cooldown_ms",
+                p.analyst_review_cooldown_ms > 0,
+            ),
+            ("dreamer_idle_ms", p.dreamer_idle_ms > 0),
+            ("cron_run_silence_ms", p.cron_run_silence_ms > 0),
+            ("cron_late_fire_window_ms", p.cron_late_fire_window_ms > 0),
+            ("questions_round_cap", p.questions_round_cap > 0),
+            ("questions_ttl_ms", p.questions_ttl_ms > 0),
+            ("incident_threshold", p.incident_threshold > 0),
+            ("incident_window_ms", p.incident_window_ms > 0),
+            ("incident_cooldown_ms", p.incident_cooldown_ms > 0),
+            ("state_cap", p.state_cap > 0),
+            ("spawn_budget_window_ms", p.spawn_budget_window_ms > 0),
+            ("memory_snapshot_period_ms", p.memory_snapshot_period_ms > 0),
+            ("sidecar_timeout_ms", p.sidecar_timeout_ms > 0),
+            ("budget_floor", p.budget_floor > 0),
+            ("sweep_batch_cap", p.sweep_batch_cap > 0),
+            ("env_gc_batch_cap", p.env_gc_batch_cap > 0),
+            (
+                "env_gc_verdict_deadline_ms",
+                p.env_gc_verdict_deadline_ms > 0,
+            ),
+            (
+                "env_gc_bootstrap_delete_attempts",
+                p.env_gc_bootstrap_delete_attempts > 0,
+            ),
+            ("clean_batch_cap", p.clean_batch_cap > 0),
+            ("verify_attempts", p.verify_attempts > 0),
+            ("verify_pause_ms", p.verify_pause_ms > 0),
+            (
+                "session_lost_escalate_after",
+                p.session_lost_escalate_after > 0,
+            ),
+            (
+                "task_env_command_budget_ms",
+                p.task_env_command_budget_ms > 0,
+            ),
+            (
+                "executor_unavailable_threshold",
+                p.executor_unavailable_threshold > 0,
+            ),
+            (
+                "executor_unavailable_window_ms",
+                p.executor_unavailable_window_ms > 0,
+            ),
+            (
+                "executor_unavailable_cooldown_ms",
+                p.executor_unavailable_cooldown_ms > 0,
+            ),
+        ] {
+            if !ok {
+                return Err(ConfigError::Validation(format!(
+                    "[pipeline] {name} должен быть > 0"
+                )));
+            }
         }
-        let s = self.search.as_ref().expect("validated");
-        let a = self.api.as_ref().expect("validated");
-        if a.person_slug.trim().is_empty() {
-            return Err(ConfigError::Validation(
-                "[api] person_slug не может быть пустым".into(),
-            ));
+        for (name, empty) in [
+            ("cron_dir", p.cron_dir.trim().is_empty()),
+            ("task_env_gc_script", p.task_env_gc_script.trim().is_empty()),
+            ("peak_provider", p.peak_provider.trim().is_empty()),
+        ] {
+            if empty {
+                return Err(ConfigError::Validation(format!(
+                    "[pipeline] {name} не может быть пустым"
+                )));
+            }
         }
+        Ok(())
+    }
+
+    /// Старт-проверки секции [search] (uwuwu#1798).
+    fn validate_search(&self) -> Result<(), ConfigError> {
+        let s = &self.search;
         for (name, ok) in [
             ("semantic_sync_budget", s.semantic_sync_budget > 0),
             ("embed_dims", s.embed_dims > 0),
@@ -584,6 +784,12 @@ impl Config {
             ("connect_secs", s.connect_secs > 0),
             ("query_total_secs", s.query_total_secs > 0),
             ("batch_total_secs", s.batch_total_secs > 0),
+            ("chunk_chars", s.chunk_chars > 0),
+            ("digest_chars", s.digest_chars > 0),
+            ("recent_issues_cap", s.recent_issues_cap > 0),
+            ("query_overfetch_factor", s.query_overfetch_factor > 0),
+            ("retention_secs", s.retention_secs > 0),
+            ("sync_backoff_ms", s.sync_backoff_ms > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
@@ -591,13 +797,54 @@ impl Config {
                 )));
             }
         }
-        let g = self.github.as_ref().expect("validated");
-        // Аргумент `first` GraphQL GitHub обязан лежать в 1..100 — страницу
-        // больше 100 шлюз не вернёт (документация «Using pagination in the
-        // GraphQL API»). Верхняя граница держит запас к лимиту шлюза.
+        if s.embed_model.trim().is_empty() {
+            return Err(ConfigError::Validation(
+                "[search] embed_model не может быть пустым".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Старт-проверки секции [api] (uwuwu#1798).
+    fn validate_api(&self) -> Result<(), ConfigError> {
+        let a = &self.api;
+        if a.person_slug.trim().is_empty() {
+            return Err(ConfigError::Validation(
+                "[api] person_slug не может быть пустым".into(),
+            ));
+        }
+        if a.default_project.trim().is_empty() {
+            return Err(ConfigError::Validation(
+                "[api] default_project не может быть пустым".into(),
+            ));
+        }
+        for (name, ok) in [
+            ("card_comments", a.card_comments > 0),
+            ("section_guard_floor", a.section_guard_floor > 0),
+            ("title_max_chars", a.title_max_chars > 0),
+            ("goal_gist_glyphs", a.goal_gist_glyphs > 0),
+            ("post_retention_days", a.post_retention_days > 0),
+        ] {
+            if !ok {
+                return Err(ConfigError::Validation(format!(
+                    "[api] {name} должен быть > 0"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Старт-проверки секции [github] (uwuwu#1798).
+    fn validate_github(&self) -> Result<(), ConfigError> {
+        let g = &self.github;
         if g.page_size > 100 {
             return Err(ConfigError::Validation(
                 "[github] page_size > 100: GraphQL GitHub принимает first в 1..100".into(),
+            ));
+        }
+        if g.rest_per_page > 100 {
+            return Err(ConfigError::Validation(
+                "[github] rest_per_page > 100: GitHub молча обрежет per_page до 100".into(),
             ));
         }
         for (name, ok) in [
@@ -606,6 +853,18 @@ impl Config {
             ("gql_budget_low", g.gql_budget_low > 0),
             ("page_size", g.page_size > 0),
             ("max_pages", g.max_pages > 0),
+            ("verify_gql_attempts", g.verify_gql_attempts > 0),
+            ("verify_gql_pause_ms", g.verify_gql_pause_ms > 0),
+            ("transport_retry_pause_ms", g.transport_retry_pause_ms > 0),
+            ("transport_retry_attempts", g.transport_retry_attempts > 0),
+            ("item_pages", g.item_pages > 0),
+            ("items_ttl_secs", g.items_ttl_secs > 0),
+            ("meta_ttl_secs", g.meta_ttl_secs > 0),
+            ("status_ttl_secs", g.status_ttl_secs > 0),
+            ("snap_cache_ttl_secs", g.snap_cache_ttl_secs > 0),
+            ("status_cache_ttl_secs", g.status_cache_ttl_secs > 0),
+            ("gql_backoff_secs", g.gql_backoff_secs > 0),
+            ("rest_per_page", g.rest_per_page > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
@@ -613,7 +872,17 @@ impl Config {
                 )));
             }
         }
-        let bots = self.bots.as_ref().expect("validated");
+        if g.status_ttl_secs < g.items_ttl_secs {
+            return Err(ConfigError::Validation(
+                "[github] status_ttl_secs < items_ttl_secs: инвариант #1346".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Старт-проверки секции [bots] (uwuwu#1798).
+    fn validate_bots(&self) -> Result<(), ConfigError> {
+        let bots = &self.bots;
         for (name, ok) in [
             ("tg_poll_sec", bots.tg_poll_sec > 0),
             ("retry_pause_ms", bots.retry_pause_ms > 0),
@@ -627,6 +896,12 @@ impl Config {
             ("bot_debounce_ms", bots.bot_debounce_ms > 0),
             ("session_page_limit", bots.session_page_limit > 0),
             ("session_max_pages", bots.session_max_pages > 0),
+            ("asset_name_max_bytes", bots.asset_name_max_bytes > 0),
+            ("chunk_reply_chars", bots.chunk_reply_chars > 0),
+            ("user_msg_poll_ms", bots.user_msg_poll_ms > 0),
+            ("stale_update_ms", bots.stale_update_ms > 0),
+            ("poll_limit", bots.poll_limit > 0),
+            ("list_limit", bots.list_limit > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
@@ -634,35 +909,28 @@ impl Config {
                 )));
             }
         }
-        for (section, name, ok) in [
-            ("pipeline", "sidecar_timeout_ms", p.sidecar_timeout_ms > 0),
-            (
-                "pipeline",
-                "env_gc_verdict_deadline_ms",
-                p.env_gc_verdict_deadline_ms > 0,
-            ),
-            ("pipeline", "budget_floor", p.budget_floor > 0),
-            ("search", "sync_backoff_ms", s.sync_backoff_ms > 0),
-            ("pipeline", "sweep_batch_cap", p.sweep_batch_cap > 0),
-            ("pipeline", "env_gc_batch_cap", p.env_gc_batch_cap > 0),
-            ("pipeline", "clean_batch_cap", p.clean_batch_cap > 0),
-            ("pipeline", "verify_attempts", p.verify_attempts > 0),
-            ("pipeline", "verify_pause_ms", p.verify_pause_ms > 0),
-            ("api", "card_comments", a.card_comments > 0),
-            ("api", "section_guard_floor", a.section_guard_floor > 0),
-            ("blob", "max_bytes", b.max_bytes > 0),
-            ("blob", "put_sign_ttl_secs", b.put_sign_ttl_secs > 0),
+        Ok(())
+    }
+
+    /// Старт-проверки секции [blob] (uwuwu#1798).
+    fn validate_blob(&self) -> Result<(), ConfigError> {
+        let b = &self.blob;
+        if b.presign_ttl_secs > 7 * 24 * 60 * 60 {
+            return Err(ConfigError::Validation(
+                "[blob] presign_ttl_secs > 7 суток: подпись SigV4 не живёт дольше".into(),
+            ));
+        }
+        for (name, ok) in [
+            ("presign_put_ttl_secs", b.presign_put_ttl_secs > 0),
+            ("presign_ttl_secs", b.presign_ttl_secs > 0),
+            ("max_bytes", b.max_bytes > 0),
+            ("put_sign_ttl_secs", b.put_sign_ttl_secs > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
-                    "[{section}] {name} должен быть > 0"
+                    "[blob] {name} должен быть > 0"
                 )));
             }
-        }
-        if g.status_ttl_secs < g.items_ttl_secs {
-            return Err(ConfigError::Validation(
-                "[github] status_ttl_secs < items_ttl_secs: инвариант #1346".into(),
-            ));
         }
         Ok(())
     }
@@ -1023,8 +1291,40 @@ fn parse_gitea_tokens(raw: &str) -> Result<HashMap<String, String>, ConfigError>
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// uwuwu#1798: единый тестовый билдер. Inline-каркас теста не несёт
+    /// операционные секции — недостающие берутся из коммитнутого носителя.
+    /// Секции, уже присутствующие в каркасе, не перезаписываются.
+    fn parse_test_config(src: &str) -> Result<Config, toml::de::Error> {
+        let base: toml::Value =
+            toml::from_str(&committed_config()).expect("committed config валиден");
+        let mut value: toml::Value = toml::from_str(src)?;
+        let table = value.as_table_mut().expect("корень TOML — таблица");
+        if let Some(executor) = table
+            .get_mut("executor")
+            .and_then(toml::Value::as_table_mut)
+        {
+            if let Some(base_executor) = base.get("executor") {
+                for key in ["model_aliases", "models"] {
+                    if !executor.contains_key(key) {
+                        if let Some(v) = base_executor.get(key) {
+                            executor.insert(key.to_string(), v.clone());
+                        }
+                    }
+                }
+            }
+        }
+        for section in ["search", "pipeline", "api", "github", "blob", "bots"] {
+            if !table.contains_key(section) {
+                if let Some(v) = base.get(section) {
+                    table.insert(section.to_string(), v.clone());
+                }
+            }
+        }
+        toml::from_str(&toml::to_string(&value).expect("toml сериализуется"))
+    }
 
     fn example() -> &'static str {
         include_str!("../../../config.example.toml")
@@ -1066,7 +1366,7 @@ mod tests {
     /// поведение: шаблон грузится и даёт валидный план, без чисел.
     #[test]
     fn example_config_builds_tick_plan() {
-        let cfg = toml::from_str::<Config>(example()).expect("example валиден");
+        let cfg = parse_test_config(example()).expect("example валиден");
         let plan = cfg.to_tick_plan().expect("проекты валидны");
         assert!(
             !plan.boards.is_empty(),
@@ -1087,7 +1387,7 @@ mod tests {
             cup = 7
             peak = { enabled = false, start_min = 0, end_min = 0 }
         "#;
-        let err = toml::from_str::<Config>(raw).expect_err("должен упасть");
+        let err = parse_test_config(raw).expect_err("должен упасть");
         assert!(err.to_string().contains("project"), "{err}");
     }
 
@@ -1111,7 +1411,7 @@ mod tests {
             checkout = "/c"
             env_root = "/e"
         "#;
-        let cfg = toml::from_str::<Config>(raw).expect("toml парсится");
+        let cfg = parse_test_config(raw).expect("toml парсится");
         let err = cfg.to_tick_plan().expect_err("домен отклоняет");
         assert!(err.contains("owner/name"), "{err}");
     }
@@ -1145,7 +1445,7 @@ mod tests {
              checkout = \"D:/game-project\"\nenv_root = \"D:/e\"\nexecutor = \"node-b\"\n",
             base_two_projects()
         );
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         assert_eq!(cfg.executors.len(), 1);
         assert_eq!(cfg.executors[0].name, "node-b");
         assert_eq!(
@@ -1159,7 +1459,7 @@ mod tests {
     #[test]
     fn project_without_executor_defaults_silently() {
         let raw = base_two_projects();
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         assert!(
             cfg.project[0].executor.is_none(),
             "нет поля — дефолтный исполнитель (обратная совместимость)"
@@ -1174,7 +1474,7 @@ mod tests {
              [[executors]]\nname = \"node-b\"\nurl = \"http://127.0.0.1:3\"\n",
             base_two_projects()
         );
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         let err = cfg.validate().expect_err("дубль имени должен падать");
         assert!(err.to_string().contains("уже в конфиге"), "{err}");
     }
@@ -1188,7 +1488,7 @@ mod tests {
                 "{}\n[compact]\nidle_min = 0\nmin_context_pct = {pct}\ncooldown_min = 1\n",
                 base_two_projects()
             );
-            let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+            let cfg = parse_test_config(&raw).expect("toml парсится");
             let err = cfg.validate().expect_err("битый [compact] должен падать");
             assert!(err.to_string().contains("min_context_pct"), "{err}");
         }
@@ -1197,7 +1497,7 @@ mod tests {
             "{}\n[compact]\nidle_min = 0\nmin_context_pct = 0.0\ncooldown_min = 1\n",
             base_two_projects()
         );
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         cfg.validate().expect("нулевые пороги легальны");
     }
 
@@ -1207,7 +1507,7 @@ mod tests {
             "{}\n[[executors]]\nname = \"node-a\"\nurl = \"http://127.0.0.1:2\"\n",
             base_two_projects()
         );
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         let err = cfg.validate().expect_err("имя дефолта должно падать");
         assert!(
             err.to_string().contains("дублирует имя дефолтного"),
@@ -1221,7 +1521,7 @@ mod tests {
             "{}\n[[executors]]\nname = \"node-b\"\nurl = \"127.0.0.1:2\"\n",
             base_two_projects()
         );
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         let err = cfg.validate().expect_err("не-http url должен падать");
         assert!(err.to_string().contains("не http(s)"), "{err}");
     }
@@ -1252,7 +1552,7 @@ env_root = "/tmp/env"
     /// Срез 5 #1281: секция [notify] не задана — сигнализация off.
     #[test]
     fn notify_absent_section_is_off() {
-        let cfg = toml::from_str::<Config>(&minimal()).expect("toml парсится");
+        let cfg = parse_test_config(&minimal()).expect("toml парсится");
         let notify = cfg.tg_notify().expect("off-вариант не ошибка старта");
         assert!(notify.is_none(), "нет [notify] — сигнализация off");
     }
@@ -1264,7 +1564,7 @@ env_root = "/tmp/env"
             "{}\n[notify]\ntg_token_env = \"UWUWU_TEST_NOTIFY_ABSENT\"\ntg_chat_id = 42\n",
             minimal()
         );
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         let err = cfg
             .tg_notify()
             .expect_err("секция без env должна валить старт");
@@ -1314,7 +1614,7 @@ env_root = "/tmp/env"
             "{}\n[oauth]\nissuer = \"https://auth.example\"\nresource = \"https://auth.example/mcp\"\npassword_env = \"{KEY}\"\n",
             minimal()
         );
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         let res = cfg.secrets();
         // Гварды сняты в конце скоупа; результат проверяем после восстановления.
         drop(_gh);
@@ -1337,7 +1637,7 @@ env_root = "/tmp/env"
             "{}\n[notify]\ntg_token_env = \"{KEY}\"\ntg_chat_id = 42\n",
             minimal()
         );
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         let notify = cfg.tg_notify().expect("env задан — пара читается");
         assert_eq!(notify, Some(("tok-123".to_string(), 42)));
         std::env::remove_var(KEY);
@@ -1352,7 +1652,7 @@ env_root = "/tmp/env"
         // фаза 1 (красная на master): TOML-ключ port доходит до port()
         std::env::remove_var("PORT");
         let raw = format!("port = 18090\n{}", minimal());
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         assert_eq!(
             cfg.port(),
             18090,
@@ -1375,7 +1675,7 @@ env_root = "/tmp/env"
              checkout = \"D:/game-project\"\nenv_root = \"D:/e\"\nexecutor = \"нет-такого\"\n",
             base_two_projects()
         );
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         let err = cfg
             .validate()
             .expect_err("неизвестный executor должен падать");
@@ -1386,7 +1686,7 @@ env_root = "/tmp/env"
     fn env_gc_defaults_are_off_and_observe() {
         // Safe defaults (#1431): kill-switch 0 + observe — деструктивная
         // механика стартует только наблюдением и по явному конфигу
-        let cfg = toml::from_str::<Config>(&minimal()).expect("toml парсится");
+        let cfg = parse_test_config(&minimal()).expect("toml парсится");
         assert_eq!(cfg.env_gc_hours, 0, "дефолт кода — выключен");
         assert!(cfg.env_gc_observe, "дефолт кода — observe");
         cfg.validate().expect("дефолты валидны");
@@ -1402,7 +1702,7 @@ env_root = "/tmp/env"
             "sweep_days = 1\nenv_gc_hours = 24\n{}\n",
             base_two_projects()
         );
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         let err = cfg.validate().expect_err("инвариант порядка обязан падать");
         assert!(err.to_string().contains("env_gc_hours"), "{err}");
     }
@@ -1415,7 +1715,7 @@ env_root = "/tmp/env"
             "sweep_days = 1\nenv_gc_hours = 23\n{}\n",
             base_two_projects()
         );
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         cfg.validate().expect("порог меньше окна архивации");
     }
 
@@ -1427,7 +1727,7 @@ env_root = "/tmp/env"
             "sweep_days = 0\nenv_gc_hours = 1\n{}\n",
             base_two_projects()
         );
-        let cfg = toml::from_str::<Config>(&raw).expect("toml парсится");
+        let cfg = parse_test_config(&raw).expect("toml парсится");
         cfg.validate()
             .expect("клин выключен — инвариант не применим");
     }
@@ -1448,7 +1748,7 @@ env_root = "/tmp/env"
     /// подписки» Деплоймента.
     #[test]
     fn committed_config_carries_quota_gate_1822() {
-        let cfg = toml::from_str::<Config>(&committed_config()).expect("прод-конфиг валиден");
+        let cfg = parse_test_config(&committed_config()).expect("прод-конфиг валиден");
         let q = cfg.quota.as_ref().unwrap_or_else(|| {
             panic!(
                 "гейт квоты активирован в проде (#1822): секции [quota] нет — \
@@ -1472,7 +1772,7 @@ env_root = "/tmp/env"
     #[test]
     fn pipeline_config_carries_code_carrier_contract_1333() {
         let raw = include_str!("../../../config.toml");
-        let cfg = toml::from_str::<Config>(raw).expect("прод-конфиг валиден");
+        let cfg = parse_test_config(raw).expect("прод-конфиг валиден");
         // uwuwu#1726: проверяем структуру, а не значения конфига.
         for p in &cfg.project {
             assert!(!p.checkout.is_empty(), "checkout {} задан", p.name);
@@ -1502,7 +1802,7 @@ env_root = "/tmp/env"
             .unwrap_or(default_path);
         let raw = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("конфиг читается ({}): {e}", path.display()));
-        let cfg = toml::from_str::<Config>(&raw).expect("конфиг парсится");
+        let cfg = parse_test_config(&raw).expect("конфиг парсится");
         assert!(!cfg.project.is_empty(), "в конфиге есть проекты");
         // Проба живёт на ноде дефолтного экзекьютора: проекты, привязанные к
         // именованному экзекьютору за релеем (checkout — путь той ноды),
@@ -1552,14 +1852,14 @@ env_root = "/tmp/env"
             "{}\n[quota]\nbase_url = \"https://api.z.ai\"\npath = \"/api/monitor/usage/quota/limit\"\napi_key_env = \"UWUWU_ZAI_API_KEY\"\n",
             example()
         );
-        let cfg = toml::from_str::<Config>(&good).expect("toml парсится");
+        let cfg = parse_test_config(&good).expect("toml парсится");
         cfg.validate().expect("непустой base_url валиден");
 
         let bad = format!(
             "{}\n[quota]\nbase_url = \"\"\npath = \"/api/monitor/usage/quota/limit\"\napi_key_env = \"UWUWU_ZAI_API_KEY\"\n",
             example()
         );
-        let cfg = toml::from_str::<Config>(&bad).expect("toml парсится");
+        let cfg = parse_test_config(&bad).expect("toml парсится");
         let err = cfg.validate().expect_err("пустой base_url должен падать");
         assert!(
             err.to_string().contains("base_url"),
@@ -1567,29 +1867,15 @@ env_root = "/tmp/env"
         );
     }
 
-    /// uwuwu#1726: бесконтактная проверка носителей — каждый коммитнутый
-    /// конфиг грузится и проходит обязательные секции. Без утверждений о
-    /// значениях: правка любого числа в TOML не ломает этот тест.
-    /// Список носителей и корень — единые, в committed_configs_tests
-    /// (ревью круг 2: один источник знания о наборе носителей).
-    #[test]
-    fn committed_configs_load_with_required_sections() {
-        let root = crate::committed_configs_tests::committed_configs_root();
-        for rel in crate::committed_configs_tests::COMMITTED_CONFIG_RELS {
-            let path = root.join(rel);
-            Config::load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        }
-    }
-
     /// Коммитнутый носитель — один источник для всех тестов загрузки.
-    fn committed_config() -> String {
+    pub(crate) fn committed_config() -> String {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         std::fs::read_to_string(root.join("config.toml")).expect("config.toml")
     }
 
     /// Загрузка из произвольного текста тем же путём, что и старт сервера.
     /// Временный каталог убирается до возврата результата, при любом исходе.
-    fn load_text(src: &str) -> Result<Config, ConfigError> {
+    pub(crate) fn load_text(src: &str) -> Result<Config, ConfigError> {
         static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!(
             "uwu-cfg-text-test-{}-{}",
@@ -1620,23 +1906,151 @@ env_root = "/tmp/env"
         load_text(&toml::to_string(&table).expect("toml сериализуется"))
     }
 
+    /// uwuwu#1798: лишний ключ секции или карты — отказ старта с именем
+    /// ключа (deny_unknown_fields), тихого дефолта нет.
+    #[test]
+    fn extra_keys_in_sections_and_model_maps_are_named_on_load() {
+        let base = committed_config();
+        for section in ["search", "pipeline", "api", "github", "blob", "bots"] {
+            let mut table: toml::Value = toml::from_str(&base).expect("toml валиден");
+            table[section]
+                .as_table_mut()
+                .expect("секция")
+                .insert("uwuwu_probe_extra_key".into(), toml::Value::Integer(1));
+            let err = load_text(&toml::to_string(&table).expect("toml"))
+                .expect_err("лишний ключ секции отклоняет загрузку");
+            assert!(
+                err.to_string().contains("uwuwu_probe_extra_key"),
+                "[{section}]: {err}"
+            );
+        }
+        for map in ["models", "model_aliases"] {
+            let mut table: toml::Value = toml::from_str(&base).expect("toml валиден");
+            table["executor"][map]
+                .as_table_mut()
+                .expect("карта")
+                .insert(
+                    "uwuwu_probe_extra_key".into(),
+                    toml::Value::String("flash".into()),
+                );
+            let err = load_text(&toml::to_string(&table).expect("toml"))
+                .expect_err("лишний ключ карты отклоняет загрузку");
+            assert!(
+                err.to_string().contains("uwuwu_probe_extra_key"),
+                "[executor.{map}]: {err}"
+            );
+        }
+    }
+
+    /// Нуль в spawns_max_per_hour — легальный kill-switch, не старт-отказ.
+    #[test]
+    fn zero_spawns_max_per_hour_is_a_legal_kill_switch() {
+        let cfg = load_with_override("spawns_max_per_hour", "pipeline", toml::Value::Integer(0))
+            .expect("kill-switch грузится");
+        assert_eq!(cfg.pipeline.spawns_max_per_hour, 0);
+    }
+
     /// uwuwu#1726: старт-проверка обязана называть ключ и секцию.
     #[test]
     fn zero_runtime_keys_are_rejected_on_load_with_key_and_section() {
         for (key, section) in [
-            ("http_timeout_secs", "github"),
-            ("tg_poll_sec", "bots"),
-            ("bot_debounce_ms", "bots"),
-            ("sidecar_timeout_ms", "pipeline"),
-            ("sync_backoff_ms", "search"),
-            ("session_page_limit", "bots"),
-            ("session_max_pages", "bots"),
-            ("verify_attempts", "pipeline"),
-            ("verify_pause_ms", "pipeline"),
-            ("card_comments", "api"),
-            ("section_guard_floor", "api"),
+            ("budget_floor", "pipeline"),
+            ("questions_round_cap", "pipeline"),
+            ("questions_ttl_ms", "pipeline"),
+            ("env_gc_verdict_deadline_ms", "pipeline"),
+            ("env_gc_bootstrap_delete_attempts", "pipeline"),
+            ("presign_put_ttl_secs", "blob"),
+            ("env_gc_batch_cap", "pipeline"),
             ("max_bytes", "blob"),
             ("put_sign_ttl_secs", "blob"),
+            ("sweep_batch_cap", "pipeline"),
+            ("verify_pause_ms", "pipeline"),
+            ("analyst_cycle_limit", "pipeline"),
+            ("analyst_review_cooldown_ms", "pipeline"),
+            ("analyst_wave_cooldown_ms", "pipeline"),
+            ("asset_name_max_bytes", "bots"),
+            ("batch_total_secs", "search"),
+            ("bot_debounce_ms", "bots"),
+            ("card_comments", "api"),
+            ("chunk_chars", "search"),
+            ("chunk_reply_chars", "bots"),
+            ("clean_batch_cap", "pipeline"),
+            ("clean_journal_cap", "pipeline"),
+            ("connect_secs", "search"),
+            ("cron_late_fire_window_ms", "pipeline"),
+            ("cron_run_silence_ms", "pipeline"),
+            ("digest_chars", "search"),
+            ("dreamer_idle_ms", "pipeline"),
+            ("embed_batch", "search"),
+            ("embed_dims", "search"),
+            ("executor_unavailable_cooldown_ms", "pipeline"),
+            ("executor_unavailable_threshold", "pipeline"),
+            ("executor_unavailable_window_ms", "pipeline"),
+            ("gate_http_timeout_secs", "bots"),
+            ("goal_gist_glyphs", "api"),
+            ("gql_backoff_secs", "github"),
+            ("gql_budget_low", "github"),
+            ("guard_backoff_base_ms", "bots"),
+            ("guard_backoff_cap_ms", "bots"),
+            ("guard_healthy_ms", "bots"),
+            ("http_timeout_secs", "github"),
+            ("incident_cooldown_ms", "pipeline"),
+            ("incident_threshold", "pipeline"),
+            ("incident_window_ms", "pipeline"),
+            ("item_pages", "github"),
+            ("items_ttl_secs", "github"),
+            ("limit_signal_cooldown_ms", "pipeline"),
+            ("limit_signal_threshold", "pipeline"),
+            ("list_limit", "bots"),
+            ("max_pages", "github"),
+            ("memory_snapshot_period_ms", "pipeline"),
+            ("meta_ttl_secs", "github"),
+            ("page_size", "github"),
+            ("poll_limit", "bots"),
+            ("post_retention_days", "api"),
+            ("probe_degrade_min_rows", "pipeline"),
+            ("query_overfetch_factor", "search"),
+            ("query_total_secs", "search"),
+            ("recent_issues_cap", "search"),
+            ("reply_cap_ms", "bots"),
+            ("reply_poll_ms", "bots"),
+            ("rest_per_page", "github"),
+            ("retention_secs", "search"),
+            ("retry_pause_ms", "bots"),
+            ("review_round_cap", "pipeline"),
+            ("section_guard_floor", "api"),
+            ("semantic_sync_budget", "search"),
+            ("session_lost_escalate_after", "pipeline"),
+            ("session_max_pages", "bots"),
+            ("session_page_limit", "bots"),
+            ("sidecar_timeout_ms", "pipeline"),
+            ("slot_session_live_ms", "pipeline"),
+            ("snap_cache_ttl_secs", "github"),
+            ("spawn_budget_window_ms", "pipeline"),
+            ("spawn_cooldown_ms", "pipeline"),
+            ("stale_update_ms", "bots"),
+            ("stall_job_horizon_ms", "pipeline"),
+            ("stall_max_pings", "pipeline"),
+            ("stall_ping_every_ms", "pipeline"),
+            ("stall_silence_ms", "pipeline"),
+            ("stall_soft_every_ms", "pipeline"),
+            ("stall_soft_silence_ms", "pipeline"),
+            ("state_cap", "pipeline"),
+            ("status_cache_ttl_secs", "github"),
+            ("status_ttl_secs", "github"),
+            ("sync_backoff_ms", "search"),
+            ("task_env_command_budget_ms", "pipeline"),
+            ("tg_http_timeout_secs", "bots"),
+            ("tg_poll_sec", "bots"),
+            ("title_max_chars", "api"),
+            ("transport_retry_attempts", "github"),
+            ("transport_retry_pause_ms", "github"),
+            ("user_msg_poll_ms", "bots"),
+            ("verify_attempts", "pipeline"),
+            ("verify_gql_attempts", "github"),
+            ("verify_gql_pause_ms", "github"),
+            ("verify_pause_ms", "pipeline"),
+            ("wiki_cache_ttl_secs", "github"),
         ] {
             let err = load_with_override(key, section, toml::Value::Integer(0))
                 .expect_err("нуль ключа отклонён на загрузке");
@@ -1710,6 +2124,8 @@ env_root = "/tmp/env"
 
     /// Каждая обязательная секция, вырезанная из носителя, даёт отказ с её
     /// именем — без тихого дефолта из кода (сценарий «отсутствие ключа»).
+    /// uwuwu#1798: секции — не `Option`, отсутствие ловит serde и называет
+    /// поле в сообщении `missing field`.
     #[test]
     fn required_sections_missing_from_carrier_are_named_on_load() {
         let base = committed_config();
@@ -1718,10 +2134,27 @@ env_root = "/tmp/env"
             assert_ne!(edited, base, "[{section}] не найден в носителе");
             let err =
                 load_text(&edited).expect_err("отсутствие обязательной секции отклоняет загрузку");
-            assert!(
-                err.to_string().contains(&format!("[{section}]")),
-                "{section}: {err}"
-            );
+            assert!(err.to_string().contains(section), "{section}: {err}");
+        }
+    }
+
+    /// uwuwu#1798: отсутствие одного ключа обязательной секции — отказ
+    /// с именем ключа (serde без дефолтов), не тихий дефолт из кода.
+    #[test]
+    fn missing_single_key_in_required_section_is_named_on_load() {
+        let base = committed_config();
+        for (section, key) in [
+            ("pipeline", "stall_silence_ms"),
+            ("search", "retention_secs"),
+            ("api", "title_max_chars"),
+            ("github", "page_size"),
+            ("blob", "max_bytes"),
+            ("bots", "list_limit"),
+        ] {
+            let edited = without_assignment(&base, section, key);
+            assert_ne!(edited, base, "[{section}] {key} не найден в носителе");
+            let err = load_text(&edited).expect_err("пропущенный ключ отклоняет загрузку");
+            assert!(err.to_string().contains(key), "[{section}] {key}: {err}");
         }
     }
 
@@ -1774,11 +2207,22 @@ env_root = "/tmp/env"
         assert!(err.to_string().contains("presign_ttl_secs"), "{err}");
     }
 
+    /// uwuwu#1798: `rest_per_page` — коридор 1..=100, как у page_size.
+    #[test]
+    fn rest_per_page_corridor_is_enforced_on_load() {
+        let cfg = load_with_override("rest_per_page", "github", toml::Value::Integer(100))
+            .expect("верхняя граница");
+        assert_eq!(cfg.github.rest_per_page, 100);
+        let err = load_with_override("rest_per_page", "github", toml::Value::Integer(101))
+            .expect_err("выше границы");
+        assert!(err.to_string().contains("rest_per_page"), "{err}");
+    }
+
     /// Однострочная правка значения в носителе доезжает до загрузки с
     /// валидацией — `Config::load`, а не до голого `toml::from_str`. Тест не
     /// зашит на число: ожидание выводится из прочитанного значения.
-    /// Потребительскую половину in-process проверить нельзя: `runtime_cfg` —
-    /// `OnceLock` и задаётся один раз (остаток #1798 «две модели конфига»).
+    /// uwuwu#1798: вторая половина пути — `Config::snapshot()` и аксессор
+    /// снимка — проверяется поток-локальным оверрайдом из этого же теста.
     #[test]
     fn one_line_value_edit_reaches_validated_config_load_without_value_pins() {
         let table: toml::Value = toml::from_str(&committed_config()).expect("toml валиден");
@@ -1789,9 +2233,16 @@ env_root = "/tmp/env"
         let cfg = load_with_override("card_comments", "api", toml::Value::Integer(edited_value))
             .expect("конфиг грузится после правки");
         assert_eq!(
-            cfg.api.expect("[api]").card_comments,
-            edited_value as usize,
+            cfg.api.card_comments, edited_value as usize,
             "значение приходит из файла, а не из литерала в коде"
+        );
+        // uwuwu#1798: звено Config -> snapshot -> аксессор. Общий снимок
+        // не перезаписывается — оверрайд поток-локальный с гардом.
+        let _guard = uwuwu_usecase::runtime_values::override_for_test(cfg.snapshot());
+        assert_eq!(
+            uwuwu_usecase::runtime_values::card_comments(),
+            edited_value as usize,
+            "правка TOML доезжает до потребителя через snapshot()"
         );
     }
 }

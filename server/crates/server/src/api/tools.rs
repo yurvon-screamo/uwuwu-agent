@@ -38,7 +38,7 @@ pub struct ToolHub {
 
 /// Дефолтный проект для инструментов без явного project — `[api] default_project` config.toml.
 pub fn default_project() -> String {
-    uwuwu_usecase::runtime_cfg::api::default_project()
+    uwuwu_usecase::runtime_values::default_project()
 }
 
 /// Мутационные тулы: имена — семантический факт «тул мутирует носитель»
@@ -505,9 +505,7 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "cron_list",
-            "Returns a string: text inventory lines. Cron inventory (masters \
-             /cron/<name>/README.md: schedule + machine accounting — last fire, \
-             fail counter)",
+            "Returns a string: Cron inventory (masters under [pipeline] cron_dir: schedule + machine accounting — last fire, fail counter)",
             object(json!({
                 "project": string("filter by project (master fm project); without it — all crons")
             }))
@@ -968,7 +966,11 @@ impl ToolHub {
             twins: verdict.twins.clone(),
         };
         match usecase.delete(request).await {
-            Ok(receipt) => ok_text(delete_receipt_text(&receipt, degraded)),
+            Ok(receipt) => ok_text(delete_receipt_text(
+                &receipt,
+                degraded,
+                self.blobs.presign_ttl_secs(),
+            )),
             Err(UsecaseError::DocAbsent(_)) => Err(delete_absent_error(&slug, &verdict.twins)),
             Err(e) => {
                 let mut text = delete_refusal_error(&e);
@@ -1410,8 +1412,12 @@ impl ToolHub {
             .await
             .map_err(|e| e.to_string())?;
         ok_text(format!(
-            "key: {}\nURL (TTL 7 days): {}\n{}; {} bytes",
-            receipt.key, receipt.url, receipt.content_type, receipt.size
+            "key: {}\nURL (TTL {} s): {}\n{}; {} bytes",
+            receipt.key,
+            self.blobs.presign_ttl_secs(),
+            receipt.url,
+            receipt.content_type,
+            receipt.size
         ))
     }
 
@@ -1419,10 +1425,15 @@ impl ToolHub {
         let receipt = self.blobs.reserve(target).map_err(|e| e.to_string())?;
         ok_text(format!(
             "key: {}\nPUT URL (TTL {} s; send Content-Type: {}): {}\n\
-             URL (TTL 7 days): {}\n\
+             URL (TTL {} s): {}\n\
              upload the bytes with curl from the shell; verify the GET URL before \
              writing the link, and reuse the key from this receipt",
-            receipt.key, receipt.put_ttl_secs, receipt.content_type, receipt.put_url, receipt.url
+            receipt.key,
+            receipt.put_ttl_secs,
+            receipt.content_type,
+            receipt.put_url,
+            self.blobs.presign_ttl_secs(),
+            receipt.url
         ))
     }
 
@@ -1437,8 +1448,9 @@ impl ToolHub {
         )?;
         let url = self.blobs.fresh_url(&key).map_err(|e| e.to_string())?;
         ok_text(format!(
-            "URL (TTL 7 days): {url}\n(object existence is not checked — \
-             the signature is local; replace the URL in the carrier with text tools)"
+            "URL (TTL {} s): {url}\n(object existence is not checked — \
+             the signature is local; replace the URL in the carrier with text tools)",
+            self.blobs.presign_ttl_secs()
         ))
     }
 }
@@ -1636,7 +1648,7 @@ fn append_missing_error(slug: &str, candidates: &[String]) -> String {
 /// таргета — файл в корне вики, корень держит только папки; для
 /// много-сегментного — вне канонического набора) + кандидаты суффикса.
 fn root_prefix_error(slug: &str, candidates: &[String]) -> String {
-    let roots = slug_guard::ROOT_FOLDERS.join(", ");
+    let roots = slug_guard::root_folders().join(", ");
     let fact = if slug.contains('/') {
         format!("refused: root-prefix — «{slug}» is outside the wiki root ({roots})")
     } else {
@@ -1667,14 +1679,18 @@ fn suffix_collision_error(slug: &str, candidates: &[String]) -> String {
 }
 
 /// Квитанция удаления (#1658): ветка, бэкап, пост-проверка, тёзки.
-fn delete_receipt_text(receipt: &DeleteReceipt, degraded: Option<&'static str>) -> String {
+fn delete_receipt_text(
+    receipt: &DeleteReceipt,
+    degraded: Option<&'static str>,
+    ttl_secs: u64,
+) -> String {
     let mut out = format!(
         "deleted: «{}» (path {}, blob sha {}, commit {})",
         receipt.slug, receipt.path, receipt.old_blob_sha, receipt.commit_sha
     );
     out.push_str(&format!(
-        "\nbackup: {} (presigned GET: {}, TTL 7 days)",
-        receipt.backup_key, receipt.backup_url
+        "\nbackup: {} (presigned GET: {}, TTL {} s)",
+        receipt.backup_key, receipt.backup_url, ttl_secs
     ));
     let check = match &receipt.post_check {
         PostCheck::ConfirmedAbsent => format!("absent in tree at {}", receipt.commit_sha),

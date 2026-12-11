@@ -50,6 +50,26 @@ pub(crate) struct Pv2Item {
     pub(crate) status: Option<String>,
 }
 
+/// URL страницы list items: per_page и fields — два разных числа, и их
+/// перестановка (регрессия #1798, рестаур-фикс) давала HTTP 400
+/// «Field cannot be found» на всей доске. Единая точка сборки обеих
+/// страниц (первой и пагинации) — пин в pv2_tests.
+pub(crate) fn items_page_url(
+    owner: &str,
+    project_number: u64,
+    status_field_id: u64,
+    per_page: usize,
+    after: Option<&str>,
+) -> String {
+    let mut url = format!(
+        "/users/{owner}/projectsV2/{project_number}/items?per_page={per_page}&fields={status_field_id}"
+    );
+    if let Some(after) = after {
+        url.push_str(&format!("&after={after}"));
+    }
+    url
+}
+
 /// Ответ REST: не-2xx отдаётся наверх со статусом — толерантные ветки
 /// (404 снесённой строки) разбирают сами (прецедент hub.rest/fields.rest);
 /// Err — только transport/gherr-классы (403/429).
@@ -79,23 +99,19 @@ pub(crate) struct Pv2Rest {
     status_wt: TtlCache<String>,
 }
 
-const ITEM_PAGES: usize = 10;
-/// TTL items-индекса доски (карта целиком: item_entry при TTL-смерти
-/// или миссе любого number заменяет её через fetch_items+put —
-/// до-записные статусы строк возвращаются лаг-фетчами носителя).
-/// Связка с STATUS_TTL — инвариант #1346, см. ниже.
-const ITEMS_TTL: std::time::Duration = std::time::Duration::from_secs(240);
-/// Write-through статусов строк (read-лаг Projects v2 минутного
-/// масштаба — проба среза 0 #1236; инцидент #1345: гард в окне
-/// 60–240 с от записи читал до-записный статус из items-карты).
-/// Связка с ITEMS_TTL — инвариант #1346: STATUS_TTL покрывает
-/// максимум возраста items-карты, до-записное значение нашей строки
-/// не просачивается в гард-чтение, пока wt жив. Дрейф ниже ITEMS_TTL
-/// тихо открывает стейл-окно — живая проба приёмки #1346 его вернёт.
-/// pub(crate): пауза живого пина #1615 привязана к окну — рост TTL сам
-/// сдвигает пин за пределы wt-окна, магическая константа не дрейфует.
-pub(crate) const STATUS_TTL: std::time::Duration = std::time::Duration::from_secs(240);
-const META_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+// TTL items-индекса и write-through статусов строк — [github]
+// items_ttl_secs / status_ttl_secs (uwuwu#1798). Инвариант #1346:
+// status TTL покрывает возраст items-карты, до-записное значение строки
+// не просачивается в гард-чтение, пока wt жив. Живой пин #1615 привязан
+// к окну — рост TTL сдвигает пин.
+
+pub(crate) fn items_ttl() -> std::time::Duration {
+    std::time::Duration::from_secs(uwuwu_usecase::runtime_values::items_ttl_secs())
+}
+
+pub(crate) fn status_ttl() -> std::time::Duration {
+    std::time::Duration::from_secs(uwuwu_usecase::runtime_values::status_ttl_secs())
+}
 
 impl Pv2Rest {
     pub(crate) fn new(repo: String, token: String) -> Self {
@@ -107,9 +123,11 @@ impl Pv2Rest {
                 .timeout(http_timeout())
                 .build()
                 .expect("reqwest client"),
-            meta: TtlCache::new(META_TTL),
-            items: TtlCache::new(ITEMS_TTL),
-            status_wt: TtlCache::new(STATUS_TTL),
+            meta: TtlCache::new(std::time::Duration::from_secs(
+                uwuwu_usecase::runtime_values::meta_ttl_secs(),
+            )),
+            items: TtlCache::new(items_ttl()),
+            status_wt: TtlCache::new(status_ttl()),
         }
     }
 
@@ -182,7 +200,10 @@ impl Pv2Rest {
         let projects = self
             .rest(
                 reqwest::Method::GET,
-                &format!("/users/{owner}/projectsV2?per_page=100"),
+                &format!(
+                    "/users/{owner}/projectsV2?per_page={}",
+                    uwuwu_usecase::runtime_values::rest_per_page()
+                ),
                 None,
             )
             .await?;
@@ -206,7 +227,10 @@ impl Pv2Rest {
         let fields = self
             .rest(
                 reqwest::Method::GET,
-                &format!("/users/{owner}/projectsV2/{number}/fields?per_page=100"),
+                &format!(
+                    "/users/{owner}/projectsV2/{number}/fields?per_page={}",
+                    uwuwu_usecase::runtime_values::rest_per_page()
+                ),
                 None,
             )
             .await?;
@@ -250,11 +274,14 @@ impl Pv2Rest {
         // fields=<Status field id>: list items по умолчанию несёт только
         // Title — Status-значения строк приходят только с этим параметром
         // (тест-раунд #1236: GET items/{id} слеп к Status навсегда)
-        let mut url = format!(
-            "/users/{owner}/projectsV2/{}/items?per_page=100&fields={}",
-            meta.project_number, meta.status_field_id
+        let mut url = items_page_url(
+            owner,
+            meta.project_number,
+            meta.status_field_id,
+            uwuwu_usecase::runtime_values::rest_per_page(),
+            None,
         );
-        for _ in 0..ITEM_PAGES {
+        for _ in 0..uwuwu_usecase::runtime_values::item_pages() {
             let resp = self.rest(reqwest::Method::GET, &url, None).await?;
             if !resp.status.is_success() {
                 return Err(UsecaseError::Board(format!(
@@ -271,9 +298,12 @@ impl Pv2Rest {
             }
             match next_after(resp.link.as_deref()) {
                 Some(after) => {
-                    url = format!(
-                        "/users/{owner}/projectsV2/{}/items?per_page=100&fields={}&after={after}",
-                        meta.project_number, meta.status_field_id
+                    url = items_page_url(
+                        owner,
+                        meta.project_number,
+                        meta.status_field_id,
+                        uwuwu_usecase::runtime_values::rest_per_page(),
+                        Some(&after),
                     );
                 }
                 // пагинация исчерпана — индекс полный
@@ -283,7 +313,8 @@ impl Pv2Rest {
         // молчаливая обрезка хвоста = «строка не на доске» для живых строк
         // (ревью 2 Common-1) — громкий гард, зеркально snapshot_fetch
         Err(UsecaseError::Board(format!(
-            "board «{board}»: the item index exceeded {ITEM_PAGES} pages — the guard"
+            "board «{board}»: the item index exceeded {} pages — the guard",
+            uwuwu_usecase::runtime_values::item_pages()
         )))
     }
 
