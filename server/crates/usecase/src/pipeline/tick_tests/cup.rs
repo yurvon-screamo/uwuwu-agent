@@ -732,6 +732,43 @@ async fn cup_never_preempts_bot_or_manual_sessions_2271() {
     assert!(sessions.aborted.lock().unwrap().is_empty());
 }
 
+/// Срез H, ревью раунда 1 (#2271): строчная сессия не попадает в
+/// нестрочный пул по совпадению маркера (агент dreamer), даже когда
+/// её строка жертвенные фильтры не проходит (приоритет High). Иначе
+/// гашение ушло бы нестрочным путём — с удалением, но без снятия ячейки.
+#[tokio::test]
+async fn cup_row_session_matching_dreamer_pattern_is_never_nonrow_victim_2271() {
+    let holder = row_with_session(1, "ses_row_dreamer", Priority::High);
+    let mut waiter = task(2, Status::InProgress);
+    waiter.set_priority(Priority::High);
+    let (u, board, sessions, _) = usecase(vec![holder, waiter], PrState::Missing);
+    sessions.extra.lock().unwrap().extend([nonrow_session(
+        "ses_row_dreamer",
+        "🌙 дример #1",
+        "dreamer",
+    )]);
+    let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
+
+    assert_eq!(out.preempts, 0, "строчная сессия вне нестрочного пула");
+    assert_eq!(out.spawns_done, 0, "кап по-прежнему занят строчной сессией");
+    assert!(
+        sessions.deleted.lock().unwrap().is_empty(),
+        "строчная сессия не удалена: {:?}",
+        sessions.deleted.lock().unwrap()
+    );
+    assert!(sessions.aborted.lock().unwrap().is_empty());
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("clear#1")),
+        "ячейка строки 1 не тронута: {:?}",
+        board.log.lock().unwrap()
+    );
+}
+
 #[tokio::test]
 async fn cup_preempted_victim_defers_while_cap_full() {
     // Пин resume-пути: погашенная жертва (dead-сессия) не респавнится,

@@ -456,6 +456,33 @@ async fn stale_compaction_marker_does_not_defer_the_task_run() {
     assert_eq!(sessions.spawned.lock().unwrap().len(), 1);
 }
 
+/// Срез B граница горизонта (#2271): маркер ровно в возрасте
+/// TURN_STALE_MS (6 ч) — уже не «моложе горизонта», ран идёт.
+#[tokio::test]
+async fn compaction_marker_at_stale_horizon_does_not_defer_the_task_run() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(env_session("ses_dev", 77));
+    *sessions.compaction_ms.lock().unwrap() = Some(DREAM_NOW - 6 * 3_600_000);
+    let (u, _) = task_uc(
+        state,
+        sessions.clone(),
+        vec![done_row(77, DREAM_NOW - 60_000)],
+    );
+
+    assert_eq!(
+        u.tick().await.unwrap(),
+        1,
+        "маркер возраста горизонта не держит"
+    );
+    assert_eq!(sessions.spawned.lock().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn compaction_probe_failure_is_fail_open_for_the_task_run() {
     let state = Arc::new(MemState(Mutex::default()));
