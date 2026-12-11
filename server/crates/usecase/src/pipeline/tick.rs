@@ -650,6 +650,11 @@ impl TickUseCase {
         // и спавнам этого же тика.
         let peak_victims = if plan.mode == Mode::Live && plan.policy.peak.holds(now) {
             let mut victims = Vec::new();
+            // Срез G (#2271): общую сессию двух строк пик гасит один раз —
+            // дедуп по сессии здесь, до peak_abort_pass, чтобы active_now
+            // и peak_aborts не двигались дважды на одну сессию.
+            let mut seen_sessions: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
             for (bp, tasks) in boards.iter() {
                 for t in tasks.iter() {
                     // Low #2206: дебаг-гейт одной строки изолирует и пик.
@@ -675,6 +680,9 @@ impl TickUseCase {
                     }
                     let model = self.models.for_stage(slot, t.complexity());
                     if !crate::spawn_models::peak_applies(&model, self.models.peak_provider()) {
+                        continue;
+                    }
+                    if !seen_sessions.insert(session.to_string()) {
                         continue;
                     }
                     victims.push(PeakAbortCandidate {

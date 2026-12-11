@@ -1527,3 +1527,34 @@ async fn high_glm_reviewer_busy_turn_aborted_in_peak_2206() {
         .iter()
         .any(|line| line.starts_with("clear#")));
 }
+
+/// Срез G (#2271): одна busy-сессия ведёт две строки (общая сессия
+/// стадии) — пик гасит её один раз: второй abort той же сессии и
+/// двойное уменьшение active_now недопустимы.
+#[tokio::test]
+async fn shared_session_aborted_once_in_peak_2271() {
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![
+            row_with_session(1, "ses_shared", Priority::Low),
+            row_with_session(2, "ses_shared", Priority::Low),
+        ],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        glm_models(),
+    );
+    live_busy(&sessions, "ses_shared");
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_shared"],
+        "общая сессия гасится ровно один раз"
+    );
+    assert_eq!(out.peak_aborts, 1, "счётчик пика — один на сессию");
+    assert!(
+        sessions.deleted.lock().unwrap().is_empty(),
+        "пик сессию не удаляет"
+    );
+}
