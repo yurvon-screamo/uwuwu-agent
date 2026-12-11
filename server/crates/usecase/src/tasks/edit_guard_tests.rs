@@ -110,7 +110,7 @@ impl TaskBoardRepo for StaleBoard {
         _p: Option<&str>,
         _a: Option<bool>,
         _d: Option<bool>,
-        _f: Option<bool>,
+        _f: Option<&str>,
         _c: Option<&str>,
     ) -> UsecaseResult<()> {
         Ok(())
@@ -705,7 +705,7 @@ async fn fact_track_testing_refusal_names_the_recipe_per_edge() {
             "отказ {from:?} несёт рецепт ребра: {text}"
         );
     }
-    // Обычная строка подсказку про fact_track не получает.
+    // Обычная строка подсказку про укороченную глубину не получает.
     let board = Arc::new(StaleBoard {
         snapshot: vec![StaleBoard::task(11, Status::ReviewResult)],
         carrier: vec![StaleBoard::task(11, Status::ReviewResult)],
@@ -726,7 +726,7 @@ async fn fact_track_testing_refusal_names_the_recipe_per_edge() {
         .await
         .expect_err("ReviewResult → Review без флага закрыт");
     assert!(
-        !err.to_string().contains("fact_track row"),
+        !err.to_string().contains("lite/fast row"),
         "обычная строка рецепта не получает: {err}"
     );
 }

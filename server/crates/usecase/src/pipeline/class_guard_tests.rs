@@ -60,7 +60,7 @@ impl ConflictSink for Sink {
 fn pair_task(status: Status) -> Task {
     let mut t = Task::new(7, "t".into(), status);
     t.set_direct(true);
-    t.set_fact_track(true);
+    t.set_depth(uwuwu_domain::Depth::Fast);
     t
 }
 
@@ -138,11 +138,11 @@ async fn neither_flag_alone_is_guarded() {
     direct.set_direct(true);
     assert_eq!(run(&sink, &st, &direct).await, ClassGuard::Clear);
     let mut fact = Task::new(9, "t".into(), Status::InProgress);
-    fact.set_fact_track(true);
+    fact.set_depth(uwuwu_domain::Depth::Fast);
     assert_eq!(
         run(&sink, &st, &fact).await,
         ClassGuard::Clear,
-        "одиночный fact_track — легальная форма после среза A"
+        "одиночная укороченная глубина — легальная форма после среза A"
     );
     // пара на строке вне активной стадии (очередь) — не гардится
     assert_eq!(
