@@ -229,19 +229,19 @@ pub fn tool_descriptors() -> Value {
             "docs_grep",
             "Returns a string: tab-separated lines with a summary header; not an object. \
              Exact literal substring search across all wiki docs (case-sensitive, no regex): \
-             the header carries the 40-hex commit sha, exact match count, line count, shown, \
+             the header carries the 40-hex snapshot fingerprint, exact match count, line count, shown, \
              truncated, docs_seen and optional ws_normalized; each following line is \
              slug<TAB>line<TAB>column<TAB>fragment. Column is a Unicode-scalar offset, not bytes; \
              line numbers start at 1; the fragment window is 160 scalars on each side of the \
              needle. The needle must be a single line: a newline or carriage return is refused. \
              Counts are exact even when output is capped at top hits (default 50, max 200); with \
-             truncated: yes, shown is the first top hits in commit-tree file order, not a \
+             truncated: yes, shown is the first top hits in slug order, not a \
              sample. \
              docs_seen is the number of docs named by path: 0 means the prefix matched no doc \
              (check for a typo), while matches: 0 with docs_seen > 0 is an honest absence. \
              Tabs/newlines in slugs and fragments become <WS> and add ws_normalized to the \
              header. An empty archive or a broken/capped read is a loud refusal, never a false \
-             empty result. One tarball of one commit is fetched per call",
+             empty result. One snapshot of the wiki store is read per call",
             object(json!({
                 "pattern": string("literal substring (case-sensitive; regex is not supported)"),
                 "path": string("optional slug prefix, e.g. Projects/uwuwu; empty — whole wiki"),
@@ -459,7 +459,7 @@ pub fn tool_descriptors() -> Value {
             "docs_append",
             "Returns a string: receipt with the slug, the resulting line \
              count and the fm branch; not the doc. Append a line to the end of an \
-             EXISTING wiki doc (experience articles, doc appendices; ff-only commit). \
+             EXISTING wiki doc (experience articles, doc appendices; versioned append). \
              The fm `lastmod` is refreshed at append when the header is readable; \
              without fm the header is not invented, and an unreadable fm block is \
              reported without blocking the line. Never creates a file: a missing doc \
@@ -468,7 +468,7 @@ pub fn tool_descriptors() -> Value {
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "line": string("the whole line (markdown)"),
-                "message": string("commit message; default append")
+                "message": string("revision message; default append")
             }))
         ),
         tool(
@@ -486,22 +486,22 @@ pub fn tool_descriptors() -> Value {
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "content": string("full markdown"),
-                "message": string("commit message; default write")
+                "message": string("revision message; default write")
             }))
         ),
         tool(
             "docs_delete",
             "Returns a string: receipt with the branch, backup key and post-check; \
              not the doc. Delete a wiki doc by full slug. A verbatim backup is stored \
-             in the private blob bucket BEFORE the ff-only delete; the receipt names the \
+             in the private blob bucket BEFORE the versioned delete; the receipt names the \
              branch (deleted, absent, refused), the backup key and the post-check. \
              Refuses slugs outside the wiki roots; a longer suffix twin is reported as \
-             information, not a refusal. When the tree read fails, the delete is refused \
+             information, not a refusal. When the live read fails, the delete is refused \
              before mutation: the error names the degradation; the snapshot is checked \
-             against the commit tree",
+             against the current version",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
-                "message": string("commit message; default delete")
+                "message": string("revision message; default delete")
             }))
         ),
         tool(
@@ -1679,7 +1679,7 @@ fn delete_receipt_text(
     ttl_secs: u64,
 ) -> String {
     let mut out = format!(
-        "deleted: «{}» (path {}, blob sha {}, commit {})",
+        "deleted: «{}» (path {}, version {}, revision {})",
         receipt.slug, receipt.path, receipt.old_blob_sha, receipt.commit_sha
     );
     out.push_str(&format!(
@@ -1687,7 +1687,7 @@ fn delete_receipt_text(
         receipt.backup_key, receipt.backup_url, ttl_secs
     ));
     let check = match &receipt.post_check {
-        PostCheck::ConfirmedAbsent => format!("absent in tree at {}", receipt.commit_sha),
+        PostCheck::ConfirmedAbsent => format!("absent at revision {}", receipt.commit_sha),
         PostCheck::Disagreement(reason) => {
             format!("⚠ disagreement — {reason}; verify before retry")
         }

@@ -1,9 +1,11 @@
-//! Серверное чтение вики одним GET tarball коммита (uwuwu#2053).
+//! Одноразовый импорт вики одним GET tarball коммита (uwuwu#2216, S4).
+//! Модуль переехал из wiki/tarball_grep.rs (#2053): боевой docs_grep
+//! читает снимок из PostgreSQL, здесь остался только разбор архива для
+//! импорта на буте. Сносится в срезе S6 вместе с bootstrap.
 //!
 //! Один запрос на вызов, sha из префикса архива, codeload-редирект идёт
 //! внутри reqwest. Никаких HTTP-моков (ADR-110): здесь живут чистые функции
-//! URL/отбора/предиката повтора и разбора, проверяемые на архивах из памяти,
-//! плюс адаптер с живым `#[ignore]`-тестом.
+//! URL/отбора/предиката повтора и разбора, проверяемые на архивах из памяти.
 
 use reqwest::StatusCode;
 use std::io::Read;
@@ -79,7 +81,7 @@ pub(crate) fn sha_from_path(path: &str) -> Result<String, String> {
         .get(first.len().saturating_sub(40)..)
         .unwrap_or_default();
     if first.len() <= 40 || !uwuwu_usecase::docs_grep::is_sha40(tail) {
-        return Err(format!("tarball prefix «{first}» has no 40-hex sha tail"));
+        return Err(format!("archive prefix «{first}» has no 40-hex sha tail"));
     }
     Ok(tail.to_string())
 }
@@ -154,7 +156,7 @@ async fn fetch_body(
         let status = resp.status();
         let headers = resp.headers().clone();
         if let Some(fail) = crate::gherr::classify(status, &headers) {
-            return Err(UsecaseError::Board(format!("wiki tarball: {fail}")));
+            return Err(UsecaseError::Board(format!("wiki archive: {fail}")));
         }
         let kind = RetryKind::Status(status);
         if retry_allowed(kind, attempt, conf, started.elapsed()) {
@@ -163,7 +165,7 @@ async fn fetch_body(
             continue;
         }
         if !status.is_success() {
-            return Err(UsecaseError::Board(format!("wiki tarball: HTTP {status}")));
+            return Err(UsecaseError::Board(format!("wiki archive: HTTP {status}")));
         }
         // Обрыв тела после заголовка — тот же класс обрыва транспорта:
         // до успешной загрузки архива, ретрай уместен.
@@ -192,7 +194,7 @@ async fn fetch_body(
         }
     }
     Err(UsecaseError::Board(format!(
-        "wiki tarball: {} attempts exhausted",
+        "wiki archive: {} attempts exhausted",
         conf.attempts
     )))
 }
@@ -209,16 +211,16 @@ fn fetch_error(
     if kind == RetryKind::Timeout {
         return deadline_error(deadline, elapsed);
     }
-    UsecaseError::Board(format!("wiki tarball {stage}: {detail}"))
+    UsecaseError::Board(format!("wiki archive {stage}: {detail}"))
 }
 
 fn retry_warn(attempt: u32, kind: RetryKind, error: &str) {
     tracing::warn!(
-        event = "wiki.bulk.retry",
+        event = "wiki.archive.retry",
         attempt,
         ?kind,
         error,
-        "tarball refused or broke before decoding; one short retry"
+        "archive refused or broke before decoding; one short retry"
     );
 }
 
@@ -237,7 +239,7 @@ fn decode_snapshot(
     let mut archive = tar::Archive::new(decoder);
     let entries = archive
         .entries()
-        .map_err(|e| UsecaseError::Board(format!("wiki tarball entries: {e}")))?;
+        .map_err(|e| UsecaseError::Board(format!("wiki archive entries: {e}")))?;
 
     let mut sha: Option<String> = None;
     let mut docs: Vec<BulkDoc> = Vec::new();
@@ -248,12 +250,12 @@ fn decode_snapshot(
         }
         let mut entry = entry.map_err(|e| {
             UsecaseError::Board(format!(
-                "wiki tarball: failed to read archive entry #{index}: {e}"
+                "wiki archive: failed to read archive entry #{index}: {e}"
             ))
         })?;
         let path = entry
             .path()
-            .map_err(|e| UsecaseError::Board(format!("wiki tarball path at #{index}: {e}")))?
+            .map_err(|e| UsecaseError::Board(format!("wiki archive path at #{index}: {e}")))?
             .to_string_lossy()
             .into_owned();
         // Служебная запись PAX: sha-префикса нет; живой архив хаба её несёт.
@@ -265,7 +267,7 @@ fn decode_snapshot(
             None => sha = Some(entry_sha),
             Some(known) if *known != entry_sha => {
                 return Err(UsecaseError::Board(format!(
-                    "wiki tarball: mixed commit prefixes «{known}» and «{entry_sha}»"
+                    "wiki archive: mixed commit prefixes «{known}» and «{entry_sha}»"
                 )));
             }
             Some(_) => {}
@@ -278,33 +280,41 @@ fn decode_snapshot(
             continue;
         };
         if docs.len() >= conf.docs_cap {
-            tracing::warn!(event = "wiki.bulk.cap", kind = "docs", cap = conf.docs_cap);
+            tracing::warn!(
+                event = "wiki.archive.cap",
+                kind = "docs",
+                cap = conf.docs_cap
+            );
             return Err(UsecaseError::Board(format!(
-                "wiki tarball: docs cap {} exceeded at «{slug}»",
+                "wiki archive: docs cap {} exceeded at «{slug}»",
                 conf.docs_cap
             )));
         }
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes).map_err(|e| {
-            UsecaseError::Board(format!("wiki tarball: failed to read «{slug}»: {e}"))
+            UsecaseError::Board(format!("wiki archive: failed to read «{slug}»: {e}"))
         })?;
         // То же декодирование, что у fetch_doc: байты → lossy UTF-8.
         let content = String::from_utf8_lossy(&bytes).into_owned();
         text_bytes = text_bytes.saturating_add(bytes.len());
         if text_bytes > conf.text_cap {
-            tracing::warn!(event = "wiki.bulk.cap", kind = "text", cap = conf.text_cap);
+            tracing::warn!(
+                event = "wiki.archive.cap",
+                kind = "text",
+                cap = conf.text_cap
+            );
             return Err(UsecaseError::Board(format!(
-                "wiki tarball: text cap {} bytes exceeded at «{slug}»",
+                "wiki archive: text cap {} bytes exceeded at «{slug}»",
                 conf.text_cap
             )));
         }
         docs.push(BulkDoc { slug, content });
     }
     // Обрыв gzip выпадает здесь же как Err из next(), а не как тихий конец.
-    let sha = sha.ok_or_else(|| UsecaseError::Board("wiki tarball: empty archive".into()))?;
+    let sha = sha.ok_or_else(|| UsecaseError::Board("wiki archive: empty archive".into()))?;
     if docs.is_empty() {
         return Err(UsecaseError::Board(
-            "wiki tarball: no .md docs under docs/".into(),
+            "wiki archive: no .md docs under docs/".into(),
         ));
     }
     if started.elapsed() > conf.deadline {
@@ -314,9 +324,9 @@ fn decode_snapshot(
 }
 
 fn deadline_error(deadline: &Duration, elapsed: Duration) -> UsecaseError {
-    tracing::warn!(event = "wiki.bulk.deadline", secs = deadline.as_secs());
+    tracing::warn!(event = "wiki.archive.deadline", secs = deadline.as_secs());
     UsecaseError::Board(format!(
-        "wiki tarball: deadline {}s exceeded at {}ms",
+        "wiki archive: deadline {}s exceeded at {}ms",
         deadline.as_secs(),
         elapsed.as_millis()
     ))
@@ -479,7 +489,7 @@ mod tests {
         );
         assert_eq!(
             timeout.to_string(),
-            "board: wiki tarball: deadline 30s exceeded at 30012ms"
+            "board: wiki archive: deadline 30s exceeded at 30012ms"
         );
         let broken = fetch_error(
             "body",
@@ -490,7 +500,7 @@ mod tests {
         );
         assert!(broken
             .to_string()
-            .contains("wiki tarball body: connection reset"));
+            .contains("wiki archive body: connection reset"));
     }
 
     #[test]
@@ -507,7 +517,7 @@ mod tests {
             &cfg(100, 10_000_000),
             Instant::now(),
         ));
-        assert!(msg.contains("wiki tarball"), "{msg}");
+        assert!(msg.contains("wiki archive"), "{msg}");
     }
 
     #[test]
@@ -515,11 +525,11 @@ mod tests {
         let html = b"<html><body>rate limit</body></html>";
         assert!(
             err_text(decode_snapshot(html, &cfg(100, 1000), Instant::now()))
-                .contains("wiki tarball")
+                .contains("wiki archive")
         );
         assert!(
             err_text(decode_snapshot(b"", &cfg(100, 1000), Instant::now()))
-                .contains("wiki tarball")
+                .contains("wiki archive")
         );
     }
 

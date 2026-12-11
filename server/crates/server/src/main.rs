@@ -9,6 +9,7 @@ mod bots;
 mod clean_journal;
 mod clock;
 mod config;
+mod db;
 mod diag;
 #[cfg(test)]
 mod direct_tick_tests;
@@ -87,6 +88,30 @@ fn main() -> Result<(), BootError> {
         }
     }
     let secrets = cfg.secrets()?;
+    // Одноразовый режим wiki-import (uwuwu#2216, S4/S5): миграции и импорт
+    // архива хаба в БД из DATABASE_URL, затем выход. Репетиция переключения
+    // и тесты импорта; полный сервер не поднимается.
+    if std::env::args().any(|a| a == "wiki-import") {
+        let pool =
+            db::open_pool(&secrets.database_url).map_err(|e| BootError::Runtime(e.to_string()))?;
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| BootError::Runtime(e.to_string()))?;
+        return rt
+            .block_on(async {
+                db::migrations::migrate(&secrets.database_url).await?;
+                wiki::bootstrap::ensure_imported(
+                    &pool,
+                    &cfg.hub.repo,
+                    "main",
+                    &secrets.gh_token,
+                    true,
+                )
+                .await
+            })
+            .map_err(|e| BootError::Runtime(e.to_string()));
+    }
     let plan = Arc::new(cfg.to_tick_plan().map_err(BootError::Runtime)?);
     tracing::info!(
         event = "server.started",
@@ -374,17 +399,35 @@ async fn run(
         boards_cfg.iter().map(|(p, _)| p.clone()).collect(),
         format!("https://github.com/{}/milestones", cfg.hub.repo),
     ));
+    // PostgreSQL вики и поиска (uwuwu#2216): пул и миграции до адаптеров,
+    // одноразовый импорт на буте по метке db_meta (флаг env только до
+    // переключения). Вне memory-драйвера DATABASE_URL обязателен (secrets).
+    let wiki_pool: Option<deadpool_postgres::Pool> = match memory_hub {
+        Some(_) => None,
+        None => {
+            let pool = db::open_pool(&secrets.database_url).map_err(|e| e.to_string())?;
+            db::migrations::migrate(&secrets.database_url)
+                .await
+                .map_err(|e| e.to_string())?;
+            let bootstrap_flag = std::env::var("UWUWU_WIKI_BOOTSTRAP")
+                .map(|v| v == "1")
+                .unwrap_or(false);
+            wiki::bootstrap::ensure_imported(
+                &pool,
+                &cfg.hub.repo,
+                "main",
+                &secrets.gh_token,
+                bootstrap_flag,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Some(pool)
+        }
+    };
     let wiki: Arc<dyn uwuwu_usecase::WikiRepo> = match &memory_hub {
         Some(mem) => mem.clone(),
-        None => Arc::new(wiki::GitHubWiki::with_writer(
-            cfg.hub.repo.clone(),
-            "main".to_string(),
-            secrets.gh_token.clone(),
-            Some(Arc::new(wiki::GitWikiWriter::new(
-                cfg.hub.repo.clone(),
-                "main".to_string(),
-                secrets.gh_token.clone(),
-            ))),
+        None => Arc::new(wiki::PostgresWiki::new(
+            wiki_pool.clone().expect("pool собран вне memory-режима"),
         )),
     };
     // Ассеты ботов (#1171): прод — коммит в hub-репо (ff-only), e2e/
@@ -392,7 +435,7 @@ async fn run(
     let asset_store: Arc<dyn uwuwu_usecase::bots::BotAssetStore> = match &memory_hub {
         Some(_) => Arc::new(bots::MemoryAssetStore::default()),
         None => Arc::new(bots::GitAssetStore::new(
-            Arc::new(wiki::GitWikiWriter::new(
+            Arc::new(bots::GitWriter::new(
                 cfg.hub.repo.clone(),
                 "main".to_string(),
                 secrets.gh_token.clone(),
@@ -401,8 +444,9 @@ async fn run(
             "main".to_string(),
         )),
     };
-    // Семантика: LanceDB embedded + локальная Ollama через релей (#1687).
+    // Семантика: PostgreSQL/pgvector + локальная Ollama через релей (#1687, #2216).
     // Включение — наличием UWUWU_EMBED_URL; без неё поиск честно без индекса.
+    // Отказ открытия (размерность/доступность PG) — громкий отказ старта.
     let embed_url = std::env::var("UWUWU_EMBED_URL")
         .ok()
         .filter(|v| !v.is_empty());
@@ -414,20 +458,13 @@ async fn run(
             let issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>> = github_hub
                 .clone()
                 .map(|gh| gh as Arc<dyn uwuwu_usecase::IssueIndexSource>);
-            match search::LanceSemanticBackend::open(
-                cfg.state_path(&config_path).with_file_name("lancedb"),
-                wiki.clone(),
-                issues,
-                embed,
-            )
-            .await
-            {
-                Ok(b) => Some(Arc::new(b)),
-                Err(e) => {
-                    tracing::error!(event = "semantic.open_failed", error = %e, "LanceDB open failed");
-                    None
-                }
-            }
+            let pool = wiki_pool
+                .clone()
+                .ok_or_else(|| "semantic: PostgreSQL-пул недоступен в memory-режиме".to_string())?;
+            let backend = search::PgSemanticBackend::open(pool, wiki.clone(), issues, embed)
+                .await
+                .map_err(|e| e.to_string())?;
+            Some(Arc::new(backend) as Arc<dyn uwuwu_usecase::SemanticBackend>)
         }
         None => None,
     };
@@ -510,6 +547,8 @@ async fn run(
         bearer: Arc::new(secrets.bearer.clone()),
         mode: mode_label,
         tick: shared.clone(),
+        wiki_db: wiki_pool.clone(),
+        gate_cookie: secrets.opencode_gate_cookie.clone().map(Arc::new),
     });
     // OAuth 2.1 для MCP-клиентов (#1814): секция [oauth] отсутствует —
     // None, поведение сети как раньше. Секция без env не доезжает сюда:

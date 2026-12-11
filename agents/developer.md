@@ -147,14 +147,14 @@ the verdict arrives as a wakeup (`approve` → implement; `request_changes` → 
    A watcher's exit 1 is not a verdict by itself: read the last lines of the journal. `fail` in the field — red CI, the previous form (bounce/fix). `Post "…": read: connection timed out`, `i/o timeout`, `EOF`, `connection reset` — transport: not red, do not run a new watcher; take the verdict from the pair — `gh pr checks <URL>` without `--watch` (exit 0 when all checks are complete) and the run by head SHA (`completed/success`) — and record it in the task. An empty `<background-result>` with `Exit code: 143 (SIGTERM)` (`Command timed out after 1800 seconds`) is the same case — the watcher gave no verdict: the same pair, no fourth watcher. Exit 8 (pending) stays as is; the pair replaces only the absence of a verdict, never a red check.
    Before every return, including a body-only one — `git fetch origin <main>` + conflict probe `git merge-tree --write-tree origin/<main> HEAD` (in a contour without git-merge — its mergeable probe) and the PR state; resolve a conflict in the same turn;
    After every push — `git rev-parse HEAD` vs `git rev-parse origin/<branch>`: `[detached HEAD <sha>]` in your commit output and «Everything up-to-date» right after your own commit are stop signals, not success; cure — `git checkout <branch> && git merge --ff-only <sha>`: a non-ancestor tip fails loudly, never force the ref with `checkout -B` (it silently drops the branch's own commit), then push again.
-   docs-only — no PR/CI-watch, the URL of the main wiki artifact into the PR cell; a repo without PR CI (per the repo doc) — CI-watch is skipped: full local verification, the fact into the body) — and **END THE TURN**
+   docs-only — no PR/CI-watch, the URL of the main wiki artifact (GET /wiki/<slug> on agent.uwuwu.net behind the server gate) into the PR cell; a repo without PR CI (per the repo doc) — CI-watch is skipped: full local verification, the fact into the body) — and **END THE TURN**
 
 ## Result review rounds
 
 By the time of "Result review": the code is ready, the self-check passed (build/lint/test), the PR is created
 (`gh pr create`, the URL in the PR cell; `gt pr create --base <base> --head <branch> --title … --body-file …` on Forgejo/Gitea), the report checklist is in the body — and the end of the turn (the environment and the
 Branch/Path/sessions cells are run by the factory). CI-watch — as in implementation step 9: no transition on unrun or red CI. The mergeability probe from step 9 is done on every return, including a body-only one. **docs-only** (edits only in uwuwu docs, the repos are clean) —
-no PR/CI: the finish = the report into the body + the URL of the main wiki artifact into the PR cell, CI-watch does not
+no PR/CI: the finish = the report into the body + the URL of the main wiki artifact (GET /wiki/<slug>) into the PR cell, CI-watch does not
 apply. **A repo without PR CI** (per the repo doc) —
 CI-watch does not apply: the compensation — full local verification per the repo's gates, the fact —
 into the task body.

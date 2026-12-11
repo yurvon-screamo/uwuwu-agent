@@ -1,0 +1,342 @@
+//! SemanticBackend на PostgreSQL/pgvector (uwuwu#2216): чанки и векторы
+//! в search_chunks (HNSW cosine) + tsvector GIN, инкремент — doc_hash в
+//! search_meta. Полнотекст — один AND-запрос plainto_tsquery; семантика —
+//! ANN с ef_search от top × query_overfetch_factor и свёрткой по slug.
+//! Гард размерности: аннотация колонки ≠ [search] embed_dims — громкий
+//! отказ открытия, не тихий снос индекса.
+
+use super::semantic::{chunk_text, search_dims, Embedder};
+use crate::db;
+use async_trait::async_trait;
+use deadpool_postgres::Pool;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+use uwuwu_usecase::{SemanticBackend, UsecaseResult, WikiRepo};
+
+pub struct PgSemanticBackend {
+    pool: Pool,
+    wiki: Arc<dyn WikiRepo>,
+    issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>>,
+    embeddings: Arc<dyn Embedder>,
+}
+
+enum DocSyncOutcome {
+    Reindexed,
+    Unchanged,
+}
+
+impl PgSemanticBackend {
+    pub async fn open(
+        pool: Pool,
+        wiki: Arc<dyn WikiRepo>,
+        issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>>,
+        embeddings: Arc<dyn Embedder>,
+    ) -> UsecaseResult<Self> {
+        let backend = Self {
+            pool,
+            wiki,
+            issues,
+            embeddings,
+        };
+        backend.ensure_dims().await?;
+        Ok(backend)
+    }
+
+    /// Гард размерности: фактическая аннотация колонки embedding против
+    /// [search] embed_dims. Расхождение — отказ с именем, не переиндексация.
+    async fn ensure_dims(&self) -> UsecaseResult<()> {
+        let client = self.pool.get().await.map_err(db::map_err)?;
+        let row = client
+            .query_opt(
+                "SELECT format_type(a.atttypid, a.atttypmod) \
+                 FROM pg_attribute a \
+                 JOIN pg_class c ON c.oid = a.attrelid \
+                 WHERE c.relname = 'search_chunks' AND a.attname = 'embedding'",
+                &[],
+            )
+            .await
+            .map_err(db::map_err)?;
+        let Some(row) = row else {
+            return Err(db::err(
+                "search_chunks.embedding не найден: схема не применена (миграции V2)".into(),
+            ));
+        };
+        let declared: String = row.get(0);
+        let want = format!("vector({})", search_dims());
+        if declared != want {
+            return Err(db::err(format!(
+                "размерность вектора расходится: колонка {declared}, конфиг embed_dims={} ({want}) — смена модели эмбеддинга требует миграции",
+                search_dims()
+            )));
+        }
+        Ok(())
+    }
+
+    async fn known_hashes(&self) -> UsecaseResult<HashMap<String, String>> {
+        let client = self.pool.get().await.map_err(db::map_err)?;
+        let rows = client
+            .query("SELECT slug, doc_hash FROM search_meta", &[])
+            .await
+            .map_err(db::map_err)?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get::<_, String>(0), r.get::<_, String>(1)))
+            .collect())
+    }
+
+    /// Переиндексация одного слаги в одной транзакции: чанки, векторы, мета.
+    async fn reindex(&self, slug: &str, texts: Vec<String>, hash: &str) -> UsecaseResult<()> {
+        let vectors: Vec<Vec<f32>> = if texts.is_empty() {
+            Vec::new()
+        } else {
+            let docs: Vec<(String, String)> = texts
+                .iter()
+                .map(|t| (slug.to_string(), t.clone()))
+                .collect();
+            self.embeddings.embed_docs(&docs).await?
+        };
+        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let tx = client.transaction().await.map_err(db::map_err)?;
+        db::set_local_timeouts(&tx).await?;
+        tx.execute("DELETE FROM search_chunks WHERE slug = $1", &[&slug])
+            .await
+            .map_err(db::map_err)?;
+        tx.execute("DELETE FROM search_meta WHERE slug = $1", &[&slug])
+            .await
+            .map_err(db::map_err)?;
+        for (idx, (text, vector)) in texts.iter().zip(vectors.iter()).enumerate() {
+            let literal = format!(
+                "[{}]",
+                vector
+                    .iter()
+                    .map(|v| v.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            let idx_i32 = idx as i32;
+            tx.execute(
+                "INSERT INTO search_chunks (slug, idx, text, embedding) VALUES ($1, $2, $3, $4::text::vector)",
+                &[&slug, &idx_i32, &text.as_str(), &literal.as_str()],
+            )
+            .await
+            .map_err(db::map_err)?;
+        }
+        tx.execute(
+            "INSERT INTO search_meta (slug, doc_hash) VALUES ($1, $2)",
+            &[&slug, &hash],
+        )
+        .await
+        .map_err(db::map_err)?;
+        tx.commit().await.map_err(db::map_err)?;
+        Ok(())
+    }
+
+    async fn sync_wiki_doc(
+        &self,
+        slug: &str,
+        known: &HashMap<String, String>,
+    ) -> UsecaseResult<DocSyncOutcome> {
+        let Some(md) = self.wiki.read_doc(slug).await? else {
+            return Ok(DocSyncOutcome::Unchanged);
+        };
+        let hash = db::doc_hash(&md);
+        if known.get(slug).map(String::as_str) == Some(hash.as_str()) {
+            return Ok(DocSyncOutcome::Unchanged);
+        }
+        let texts = chunk_text(&md);
+        self.reindex(slug, texts, &hash).await?;
+        Ok(DocSyncOutcome::Reindexed)
+    }
+
+    async fn sync_issue_digest(
+        &self,
+        digest: &uwuwu_usecase::IssueDigest,
+        known: &HashMap<String, String>,
+    ) -> UsecaseResult<DocSyncOutcome> {
+        let slug = format!("task-{}", digest.number);
+        let text = format!(
+            "#{} {}\n\n{}",
+            digest.number,
+            digest.title,
+            digest
+                .body
+                .chars()
+                .take(uwuwu_usecase::runtime_values::digest_chars())
+                .collect::<String>()
+        );
+        let hash = db::doc_hash(&text);
+        if known.get(&slug).map(String::as_str) == Some(hash.as_str()) {
+            return Ok(DocSyncOutcome::Unchanged);
+        }
+        let texts = chunk_text(&text);
+        self.reindex(&slug, texts, &hash).await?;
+        Ok(DocSyncOutcome::Reindexed)
+    }
+
+    async fn sync_issues(
+        &self,
+        budget: usize,
+        changed: usize,
+        known: &HashMap<String, String>,
+    ) -> UsecaseResult<usize> {
+        let Some(issues) = &self.issues else {
+            return Ok(changed);
+        };
+        let mut changed = changed;
+        for digest in issues
+            .recent_issues(uwuwu_usecase::runtime_values::recent_issues_cap())
+            .await?
+        {
+            if changed >= budget {
+                break;
+            }
+            match self.sync_issue_digest(&digest, known).await? {
+                DocSyncOutcome::Reindexed => changed += 1,
+                DocSyncOutcome::Unchanged => {}
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Числа индекса из SQL для события semantic.index_state.
+    async fn index_state(&self) -> (Option<i64>, Option<i64>) {
+        let client = match self.pool.get().await {
+            Ok(c) => c,
+            Err(_) => return (None, None),
+        };
+        let docs = client
+            .query_one("SELECT count(*) FROM search_meta", &[])
+            .await
+            .ok()
+            .map(|r| r.get::<_, i64>(0));
+        let chunks = client
+            .query_one("SELECT count(*) FROM search_chunks", &[])
+            .await
+            .ok()
+            .map(|r| r.get::<_, i64>(0));
+        (docs, chunks)
+    }
+}
+
+#[async_trait]
+impl SemanticBackend for PgSemanticBackend {
+    async fn search(&self, query: &str, top: usize) -> UsecaseResult<Vec<(f32, String)>> {
+        let started = Instant::now();
+        let qv = self.embeddings.embed_query(query).await?;
+        let embed_ms = started.elapsed().as_millis() as u64;
+        let literal = format!(
+            "[{}]",
+            qv.iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let overfetch = uwuwu_usecase::runtime_values::query_overfetch_factor().max(1);
+        let inner_limit = top.saturating_mul(overfetch) as i64;
+        let ef = inner_limit.clamp(40, 1000);
+        if inner_limit > 1000 {
+            tracing::warn!(
+                event = "search.top_over_ef",
+                top,
+                "top × overfetch выше потолка ef_search=1000 — выдача усечена ANN"
+            );
+        }
+        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let tx = client.transaction().await.map_err(db::map_err)?;
+        db::set_local_timeouts(&tx).await?;
+        tx.batch_execute(&format!("SET LOCAL hnsw.ef_search = {ef}"))
+            .await
+            .map_err(db::map_err)?;
+        let rows = tx
+            .query(
+                "SELECT slug, max(sim) AS sim FROM (\
+                     SELECT slug, 1 - (embedding <=> $1::text::vector) AS sim \
+                     FROM search_chunks ORDER BY embedding <=> $1::text::vector LIMIT $2\
+                 ) sub GROUP BY slug ORDER BY max(sim) DESC LIMIT $3",
+                &[&literal.as_str(), &inner_limit, &(top as i64)],
+            )
+            .await
+            .map_err(db::map_err)?;
+        tx.commit().await.map_err(db::map_err).ok();
+        let vector_ms = started.elapsed().as_millis() as u64 - embed_ms;
+        tracing::info!(
+            event = "search.timing",
+            embed_ms,
+            fulltext_ms = 0u64,
+            vector_ms,
+            "search timing split (NFT-2a instrument)"
+        );
+        Ok(rows
+            .iter()
+            .map(|r| (r.get::<_, f64>(1) as f32, r.get::<_, String>(0)))
+            .collect())
+    }
+
+    async fn fulltext(&self, tokens: &[String], top: usize) -> UsecaseResult<Vec<String>> {
+        let started = Instant::now();
+        if tokens.is_empty() {
+            return Ok(Vec::new());
+        }
+        let needle = tokens.join(" ");
+        let client = self.pool.get().await.map_err(db::map_err)?;
+        let rows = client
+            .query(
+                "SELECT slug FROM search_chunks \
+                 WHERE tsv @@ plainto_tsquery('simple', $1) \
+                 GROUP BY slug \
+                 ORDER BY max(ts_rank_cd(tsv, plainto_tsquery('simple', $1))) DESC \
+                 LIMIT $2",
+                &[&needle.as_str(), &(top as i64)],
+            )
+            .await
+            .map_err(db::map_err)?;
+        tracing::info!(
+            event = "search.timing",
+            embed_ms = 0u64,
+            fulltext_ms = started.elapsed().as_millis() as u64,
+            vector_ms = 0u64,
+            "search timing split (NFT-2a instrument)"
+        );
+        Ok(rows.iter().map(|r| r.get::<_, String>(0)).collect())
+    }
+
+    async fn sync_index(&self, budget: usize) -> UsecaseResult<usize> {
+        let shas: Vec<(String, String)> = self.wiki.doc_shas().await?;
+        let known = self.known_hashes().await?;
+        let mut changed = 0usize;
+        for (slug, sha) in &shas {
+            if changed >= budget {
+                break;
+            }
+            if known.get(slug).map(String::as_str) == Some(sha.as_str()) {
+                continue;
+            }
+            match self.sync_wiki_doc(slug, &known).await? {
+                DocSyncOutcome::Reindexed => changed += 1,
+                DocSyncOutcome::Unchanged => {}
+            }
+        }
+        let changed = self.sync_issues(budget, changed, &known).await?;
+        let (docs, chunks) = self.index_state().await;
+        tracing::info!(
+            event = "semantic.index_state",
+            docs,
+            chunks,
+            dim = search_dims(),
+            "PG index state"
+        );
+        if changed > 0 {
+            tracing::info!(event = "semantic.sync", docs = changed, "PG index synced");
+            // HNSW-скан не видит свеже вставленные кортежи до VACUUM
+            // (проверено на живом pgvector 0.8.7): без этого семантика
+            // молча теряет только что проиндексированные доки до автоввакуума.
+            if let Ok(client) = self.pool.get().await {
+                if let Err(e) = client.simple_query("VACUUM ANALYZE search_chunks").await {
+                    tracing::warn!(event = "semantic.vacuum_failed", error = %e, "VACUUM ANALYZE search_chunks failed — sync result intact");
+                }
+            }
+        }
+        Ok(changed)
+    }
+}

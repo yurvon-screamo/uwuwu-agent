@@ -2,8 +2,11 @@
 //! деградация при мёртвом маршруте, снятие квотных реликтов Gemini и
 //! событие полноты индекса. Только тест-код: поверх зеркала `src/search`
 //! (крейт бинарный, lib-таргета нет), прода не тронута.
-//! Один файл на предмет: каждое `mod search;` компилирует и гоняет зеркало.
+//! Один файл на предмет: каждое зеркало компилирует и гоняет зеркало.
 
+#[allow(dead_code)]
+#[path = "../src/db/mod.rs"]
+mod db;
 mod search;
 
 use std::collections::HashMap;
@@ -14,9 +17,9 @@ use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use search::pg_backend::PgSemanticBackend;
 use search::semantic::{embed_model, search_dims, ClientTimeouts, Embedder, OllamaEmbeddings};
-use search::semantic_backend::LanceSemanticBackend;
-use search::support::{lance_dir, FakeWiki, FixedEmbedder, TempDirGuard};
+use search::support::{pg_test, FakeWiki, FixedEmbedder};
 use serde_json::Value;
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer};
@@ -244,13 +247,14 @@ async fn batch_size_and_timeouts_follow_config() {
 }
 
 /// NFT-1: URL задан, но Ollama недоступна — секция semantic честно пишет
-/// причину, FTS продолжает выдавать попадания по уже накопленному индексу.
+/// причину, полнотекст продолжает выдавать попадания по накопленному индексу.
 #[tokio::test]
 async fn dead_ollama_renders_unavailable_while_fulltext_lives() {
     const SLUG: &str = "Experience/platform/Пин деградации Ollama";
     const DOC: &str = "# Пин\n\nRailway деплой идёт мержем в master.";
-    let guard = TempDirGuard(lance_dir("semantic-contract-dead"));
-    let dir = guard.0.clone();
+    let Some(pg) = pg_test("semantic-contract-dead").await else {
+        return;
+    };
     let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
         docs: HashMap::from([(SLUG.to_string(), (DOC.to_string(), "sha-test".to_string()))]),
     });
@@ -259,7 +263,7 @@ async fn dead_ollama_renders_unavailable_while_fulltext_lives() {
     // клиентом на закрытом порту — то состояние, что даёт прод при битом релее.
     {
         let seed =
-            LanceSemanticBackend::open(dir.clone(), wiki.clone(), None, Arc::new(FixedEmbedder))
+            PgSemanticBackend::open(pg.pool.clone(), wiki.clone(), None, Arc::new(FixedEmbedder))
                 .await
                 .expect("seed open");
         seed.sync_index(10).await.expect("seed sync");
@@ -268,7 +272,7 @@ async fn dead_ollama_renders_unavailable_while_fulltext_lives() {
         "http://127.0.0.1:1".to_string(),
         embed_model().to_string(),
     ));
-    let backend = LanceSemanticBackend::open(dir, wiki, None, dead)
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, dead)
         .await
         .expect("reopen с мертвым клиентом");
     let uc = SearchUseCase {
@@ -292,54 +296,7 @@ async fn dead_ollama_renders_unavailable_while_fulltext_lives() {
             && semantic.slug.contains("transport"),
         "честная причина транспортного отказа, факт: {semantic:?}"
     );
-}
-
-/// Дата суточного окна старого капа: полночь Pacific, фиксированный UTC-8.
-fn legacy_budget_day() -> String {
-    let offset = chrono::FixedOffset::west_opt(8 * 3600).expect("UTC-8");
-    chrono::Utc::now()
-        .with_timezone(&offset)
-        .format("%Y-%m-%d")
-        .to_string()
-}
-
-/// Квотный реликт (#1687): файл в схеме настоящего ридера с капом 700
-/// (`day`/`spent`) больше не останавливает синк и не переписывает файл.
-#[tokio::test]
-async fn exhausted_legacy_budget_does_not_stop_sync() {
-    let budget = format!(r#"{{"day":"{}","spent":700}}"#, legacy_budget_day());
-    let guard = TempDirGuard(lance_dir("semantic-contract-budget"));
-    let dir = guard.0.clone();
-    std::fs::create_dir_all(&dir).expect("volume dir");
-    let budget_file = dir.join("semantic_budget.json");
-    std::fs::write(&budget_file, &budget).expect("exhausted budget");
-
-    let docs: HashMap<String, (String, String)> = (0..2)
-        .map(|i| {
-            (
-                format!("Experience/platform/Пин бюджета {i}"),
-                (
-                    format!("# Пин {i}\n\nТекст документа номер {i}."),
-                    format!("sha-{i}"),
-                ),
-            )
-        })
-        .collect();
-    let wiki = Arc::new(FakeWiki { docs });
-    let backend = LanceSemanticBackend::open(dir, wiki, None, Arc::new(FixedEmbedder))
-        .await
-        .expect("open");
-
-    assert_eq!(
-        backend.sync_index(19).await.expect("синк проходит кап"),
-        2,
-        "старый суточный кап не блокирует индексацию"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&budget_file).expect("budget file readable"),
-        budget,
-        "квотный файл не переписывается"
-    );
+    pg.cleanup().await;
 }
 
 /// Емкостный гард прод-тика (в проде — `SEMANTIC_SYNC_BUDGET = 512`) — не квота:
@@ -347,8 +304,9 @@ async fn exhausted_legacy_budget_does_not_stop_sync() {
 /// остаток доезжает следующим тиком, третий тик — no-op.
 #[tokio::test]
 async fn sync_capacity_guard_limits_tick_to_19_docs() {
-    let guard = TempDirGuard(lance_dir("semantic-contract-capacity"));
-    let dir = guard.0.clone();
+    let Some(pg) = pg_test("semantic-contract-capacity").await else {
+        return;
+    };
     let docs: HashMap<String, (String, String)> = (0..21)
         .map(|i| {
             (
@@ -361,13 +319,14 @@ async fn sync_capacity_guard_limits_tick_to_19_docs() {
         })
         .collect();
     let wiki = Arc::new(FakeWiki { docs });
-    let backend = LanceSemanticBackend::open(dir, wiki, None, Arc::new(FixedEmbedder))
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
         .await
         .expect("open");
 
     assert_eq!(backend.sync_index(19).await.expect("тик 1"), 19);
     assert_eq!(backend.sync_index(19).await.expect("тик 2"), 2);
     assert_eq!(backend.sync_index(19).await.expect("тик 3"), 0);
+    pg.cleanup().await;
 }
 
 // ——— событие полноты индекса ———
@@ -466,8 +425,9 @@ async fn index_state_is_logged_on_tick_with_changes_and_on_empty_tick() {
     init_subscriber();
     let before = capture().0.lock().expect("lock").len();
 
-    let guard = TempDirGuard(lance_dir("semantic-contract-index"));
-    let dir = guard.0.clone();
+    let Some(pg) = pg_test("semantic-contract-index").await else {
+        return;
+    };
     // Три дока с разным числом длинных абзацев: каждый абзац >1200 байт
     // (кириллица в String::len — два байта на букву), чанковка режет по
     // каждому. docs=3, chunks=2+3+4=9 — пары различают таблицы doc_meta и
@@ -488,7 +448,7 @@ async fn index_state_is_logged_on_tick_with_changes_and_on_empty_tick() {
         })
         .collect();
     let wiki = Arc::new(FakeWiki { docs });
-    let backend = LanceSemanticBackend::open(dir, wiki, None, Arc::new(FixedEmbedder))
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
         .await
         .expect("open");
 
@@ -501,4 +461,5 @@ async fn index_state_is_logged_on_tick_with_changes_and_on_empty_tick() {
     assert_eq!(events.len(), 2, "по событию на тик, факт: {events:?}");
     assert_eq!(events[0], (3, 9), "docs=doc_meta, chunks=chunks");
     assert_eq!(events[1], events[0], "счётчики неизменны на changed=0");
+    pg.cleanup().await;
 }

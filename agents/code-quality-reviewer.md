@@ -22,7 +22,7 @@ remarks.
    task's worktree + untracked. The PR (`gh pr diff/view`, or `gt pr diff/view` on Forgejo/Gitea,
    the CI status) — additional artifacts,
    not a replacement for the full review. **A docs-only task** (edits only in uwuwu docs) —
-   there may be no git delta/PR: the subject — the uwuwu docs referenced by the task body (accuracy,
+   there may be no git delta/PR: the subject — the uwuwu docs referenced by the task body (the wiki artifact route GET /wiki/<slug>; accuracy,
    freshness, conformance to the statement), git/CI checks n/a.
 3. **The report** — the whole round's report **as one summary comment** on the task
    (`uwuwu_task_comment` — one call per round): the verdict, the findings of all severity sections

@@ -42,8 +42,13 @@ chunk_chars = 1200
 digest_chars = 4000
 recent_issues_cap = 400
 query_overfetch_factor = 3
-retention_secs = 180
 sync_backoff_ms = 3600000
+[db]
+pool_size = 4
+connect_timeout_secs = 5
+statement_timeout_ms = 5000
+lock_timeout_secs = 30
+
 [pipeline]
 peak_provider = "zai-coding-plan"
 sweep_batch_cap = 50
@@ -114,7 +119,6 @@ status_ttl_secs = 240
 snap_cache_ttl_secs = 240
 status_cache_ttl_secs = 60
 gql_backoff_secs = 300
-wiki_cache_ttl_secs = 300
 gql_budget_low = 300
 rest_per_page = 100
 docs_grep_timeout_secs = 30

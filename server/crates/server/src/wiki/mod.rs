@@ -1,12 +1,10 @@
-//! Вики-адаптеры: git-клон (ff-only push) и GitHub Contents REST.
+//! Вики: PostgreSQL-адаптер (прод), разовый импорт архива хаба и
+//! append-математика (общая с memory-стендом).
 
-mod append;
-mod github_wiki;
-mod gitwiki;
-mod tarball_grep;
-mod witness;
+pub(crate) mod append;
+pub(crate) mod archive;
+pub(crate) mod bootstrap;
+mod postgres_wiki;
 
 pub(crate) use append::append_to;
-pub(crate) use github_wiki::encode_path;
-pub use github_wiki::GitHubWiki;
-pub use gitwiki::GitWikiWriter;
+pub use postgres_wiki::PostgresWiki;

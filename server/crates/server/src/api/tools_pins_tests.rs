@@ -1999,8 +1999,8 @@ async fn docs_delete_reports_backup_and_removes_live_doc() {
         answer.starts_with("deleted: «Projects/uwuwu/Удаляемый»"),
         "{answer}"
     );
-    assert!(answer.contains("blob sha "), "{answer}");
-    assert!(answer.contains("commit "), "{answer}");
+    assert!(answer.contains("version "), "{answer}");
+    assert!(answer.contains("revision "), "{answer}");
     assert!(answer.contains("\nbackup: blobs/uwuwu/misc/"), "{answer}");
     assert!(
         answer.contains(&format!(
@@ -2010,7 +2010,7 @@ async fn docs_delete_reports_backup_and_removes_live_doc() {
         "{answer}"
     );
     assert!(
-        answer.contains("\npost-check: absent in tree at "),
+        answer.contains("\npost-check: absent at revision "),
         "{answer}"
     );
     let ls = call(&tools, "docs_ls", json!({ "path": "Projects/uwuwu" }))
@@ -2784,7 +2784,7 @@ fn return_form_trap_hints_present() {
             "docs_grep",
             &[
                 "not an object",
-                "40-hex commit sha",
+                "40-hex snapshot fingerprint",
                 "Unicode-scalar offset",
                 "tab-separated",
                 "truncated",

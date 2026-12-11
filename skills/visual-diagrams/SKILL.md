@@ -1,6 +1,6 @@
 ---
 name: visual-diagrams
-description: Diagrams and visual explanations — mermaid and static SVG/HTML in uwuwu (hub — issues render mermaid natively, docs/*.md in uwuwu-hub render HTML/SVG as a file, JS is not executed anywhere). Use when a diagram/visualization is needed — on user request, when the text is unclear, for architecture conclusions.
+description: Diagrams and visual explanations — mermaid and static SVG/HTML in uwuwu (hub — issues render mermaid natively, wiki docs (PostgreSQL store, uwuwu#2216) are viewed via the GET /wiki/<slug> route, JS is not executed anywhere). Use when a diagram/visualization is needed — on user request, when the text is unclear, for architecture conclusions.
 ---
 
 # Visual Diagrams
@@ -13,7 +13,7 @@ Form follows content. This is not «boxes with arrows» — it is the full expre
 - Text flowcharts/sequences → **mermaid** (inline; GitHub renders mermaid fences in issues natively)
 - Take `assets/template-vesper.html` (the theme for flat HTML) — the palette + typography; the layout and shapes are your own, driven by the content
 - No JS/CDN/animations: GitHub sanitizes html — script is not executed, do not build in interactivity
-- Where to insert: into the **issue body** — a mermaid fence or a picture (asset → raw URL); into a **wiki doc** (docs/*.md in uwuwu-hub) — an HTML/SVG block renders natively when viewing the file
+- Where to insert: into the **issue body** — a mermaid fence or a picture (asset → raw URL); into a **wiki doc** (write via docs_write; the store is PostgreSQL) — an HTML/SVG block renders when viewing it through the GET /wiki/<slug> route
 
 ## Two layers of visuals (the ontology of choice)
 
@@ -37,7 +37,7 @@ When architecture = **a model** (stable element ids, several linked views, a dep
 
 ## Capabilities (hub, live-check 11.2026)
 
-- **docs/*.md uwuwu-hub**: GitHub renders md files with inline-HTML/SVG/`<div>` layouts (sanitization: no script)
+- **wiki docs (PostgreSQL store)**: the GET /wiki/<slug> route serves the markdown (inline-HTML/SVG/`<div>` layouts as authored; no script, no UI)
 - **issue bodies**: mermaid — natively; inline-HTML is sanitized harder (styles are cut) — diagrams in issues via mermaid or a picture
 - **JS is not executed anywhere** — diagrams are static; animations/steppers/CDN (unpkg/jsdelivr) — do not work, do not build them in
 

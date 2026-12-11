@@ -197,3 +197,16 @@ fn live_cargo_audit_has_no_rustsec_2026_0592() {
         "живой cargo audit нашёл {ADVISORY}: {hits:?}"
     );
 }
+
+/// Пин среза #2216: LanceDB вырезан целиком — пакета lancedb нет ни в
+/// lockfile, ни, как следствие, в дереве зависимостей прод-бинаря.
+#[test]
+fn lancedb_absent_from_lockfile() {
+    let lock = lockfile_path();
+    let text = std::fs::read_to_string(&lock)
+        .unwrap_or_else(|e| panic!("не прочитан {}: {e}", lock.display()));
+    assert!(
+        !text.contains("name = \"lancedb\""),
+        "lancedb вернулся в Cargo.lock — LanceDB обязан оставаться вырезанным (uwuwu#2216)"
+    );
+}

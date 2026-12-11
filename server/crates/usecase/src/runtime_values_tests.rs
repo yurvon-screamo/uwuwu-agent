@@ -105,7 +105,6 @@ fn every_snapshot_field_follows_override() {
     check_field!(page_size);
     check_field!(max_pages);
     check_field!(gql_budget_low);
-    check_field!(wiki_cache_ttl_secs);
     check_field!(session_page_limit);
     check_field!(session_max_pages);
     check_field!(gate_http_timeout_secs);
@@ -130,7 +129,10 @@ fn every_snapshot_field_follows_override() {
     check_field!(digest_chars);
     check_field!(recent_issues_cap);
     check_field!(query_overfetch_factor);
-    check_field!(retention_secs);
+    check_field!(db_pool_size);
+    check_field!(db_connect_timeout_secs);
+    check_field!(db_statement_timeout_ms);
+    check_field!(db_lock_timeout_secs);
     check_field!(slot_session_live_ms);
     check_field!(review_round_cap);
     check_field!(clean_journal_cap);
