@@ -18,6 +18,8 @@
 //! по слову владельца 26.11 они оставлены как есть, флип дефолта — отдельное
 //! решение. Тест защищает именно рецепт шапки, не конфиг-значения.
 
+mod common;
+
 use std::fs;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -182,7 +184,18 @@ async fn observe_stand_from_real_config_is_read_only_and_quiet() {
     let log_path = dir.join("server.log");
     let state_path = dir.join("state.json");
     let port = free_port();
-    let bearer = "config-memory-observe-bearer";
+    // Копия живого конфига + loopback-[oauth] на фактический порт (#2318): гейт
+    // /mcp только OAuth, статичный bearer снесён — проба initialize
+    // ниже идёт настоящим токеном флоу.
+    let cfg_text = fs::read_to_string(config_path()).expect("ops/config.memory.toml читается");
+    let cfg_path = dir.join("config.toml");
+    fs::write(
+        &cfg_path,
+        format!(
+            "{cfg_text}\n[oauth]\nissuer = \"http://127.0.0.1:{port}\"\nresource = \"http://127.0.0.1:{port}/mcp\"\npassword_env = \"UWUWU_OAUTH_LOGIN_PASSWORD\"\n"
+        ),
+    )
+    .expect("копия конфига записана");
 
     // Дословно по шапке: каталог server/, путь ops/config.memory.toml,
     // observe переменной, без мока, без пароля опенкода. Уровень лога
@@ -193,9 +206,9 @@ async fn observe_stand_from_real_config_is_read_only_and_quiet() {
         .env_remove("UWUWU_OPENCODE_PASSWORD")
         .env_remove("UWUWU_EXECUTOR_URL")
         .env("RUST_LOG", "info")
-        .env("UWUWU_SERVER_CONFIG", "ops/config.memory.toml")
+        .env("UWUWU_SERVER_CONFIG", &cfg_path)
         .env("UWUWU_SERVER_MODE", "observe")
-        .env("UWUWU_SERVER_BEARER", bearer)
+        .env("UWUWU_OAUTH_LOGIN_PASSWORD", "e2e-pass")
         .env("GH_TOKEN", "dummy-e2e-token")
         .env("UWUWU_SERVER_STATE", &state_path)
         .env("PORT", port.to_string())
@@ -298,12 +311,15 @@ async fn observe_stand_from_real_config_is_read_only_and_quiet() {
         "ожидаемые без мока WARN не появились\nлог:\n{out}"
     );
 
+    let token = common::stand::oauth_access_token(port, "e2e-pass")
+        .await
+        .expect("OAuth-флоу пробы initialize");
     let http = reqwest::Client::new();
     let resp = http
         .post(format!("http://127.0.0.1:{port}/mcp"))
         .header("Content-Type", "application/json")
         .header("Accept", "application/json, text/event-stream")
-        .header("Authorization", format!("Bearer {bearer}"))
+        .header("Authorization", format!("Bearer {token}"))
         .json(&serde_json::json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -347,13 +363,12 @@ async fn observe_gate_holds_with_reachable_mock() {
     let state_path = dir.join("state.json");
     let port = free_port();
     let mock_port = free_port();
-    let bearer = "config-memory-mock-bearer";
 
     let mock_out = fs::File::create(&mock_log).expect("лог мока открыт");
     let mock = Command::new(env!("CARGO_BIN_EXE_mock_opencode"))
         .env("RUST_LOG", "info")
         .env("MOCK_MODE", "agent")
-        .env("MOCK_MCP_TOKEN", bearer)
+        .env("MOCK_MCP_TOKEN", "")
         .env("MOCK_PORT", mock_port.to_string())
         .stdout(Stdio::from(mock_out.try_clone().expect("лог мока clone")))
         .stderr(Stdio::from(mock_out))
@@ -387,7 +402,6 @@ async fn observe_gate_holds_with_reachable_mock() {
         .env("RUST_LOG", "info")
         .env("UWUWU_SERVER_CONFIG", "ops/config.memory.toml")
         .env("UWUWU_SERVER_MODE", "observe")
-        .env("UWUWU_SERVER_BEARER", bearer)
         .env("GH_TOKEN", "dummy-e2e-token")
         .env("UWUWU_SERVER_STATE", &state_path)
         .env("PORT", port.to_string())

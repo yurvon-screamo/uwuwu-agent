@@ -21,7 +21,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, BEARER};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -148,10 +148,10 @@ fn spawn_fields(dir: &Path, number: u64, slot: &str) -> Option<Value> {
 }
 
 /// tools/list через тот же JSON-RPC: дескриптор complexity — часть контракта.
-async fn tool_properties(http: &reqwest::Client, port: u16) -> Vec<Value> {
+async fn tool_properties(http: &reqwest::Client, port: u16, token: &str) -> Vec<Value> {
     let resp = http
         .post(format!("http://127.0.0.1:{port}/mcp"))
-        .header("Authorization", format!("Bearer {BEARER}"))
+        .header("Authorization", format!("Bearer {token}"))
         .json(&json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}
         }))
@@ -199,7 +199,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     let http = reqwest::Client::new();
 
     // Контракт аргумента: create/edit несут complexity, list — нет.
-    let tools = tool_properties(&http, stand.port).await;
+    let tools = tool_properties(&http, stand.port, &stand.token).await;
     let props = |name: &str| {
         tools
             .iter()
@@ -215,7 +215,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     let created = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_create",
         json!({
             "project": "stand", "title": "e2e high shift",
@@ -229,7 +229,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     let card = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_get",
         json!({ "project": "stand", "number": high }),
     )
@@ -238,7 +238,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     let moved = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_edit",
         json!({ "project": "stand", "number": high, "status": "In Progress" }),
     )
@@ -252,7 +252,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     let created = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_create",
         json!({
             "project": "stand", "title": "e2e low shift",
@@ -266,7 +266,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     let card = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_get",
         json!({ "project": "stand", "number": low }),
     )
@@ -276,7 +276,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
         let moved = mcp_call(
             &http,
             stand.port,
-            BEARER,
+            &stand.token,
             "task_edit",
             json!({ "project": "stand", "number": low, "status": status }),
         )
@@ -288,7 +288,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     let list = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_list",
         json!({ "project": "stand" }),
     )
@@ -303,7 +303,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     let rejected = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_edit",
         json!({ "project": "stand", "number": high, "complexity": "мусор" }),
     )
@@ -315,7 +315,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     let card = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_get",
         json!({ "project": "stand", "number": high }),
     )

@@ -21,7 +21,7 @@
 mod common;
 
 use common::stand::{
-    e2e_enabled, log_tail, mcp_call, spawn_stand, spawn_stand_tweaked, Stand, StandOptions, BEARER,
+    e2e_enabled, log_tail, mcp_call, spawn_stand, spawn_stand_tweaked, Stand, StandOptions,
 };
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -175,7 +175,6 @@ async fn create_session(http: &reqwest::Client, mock_port: u16, dir: &Path, titl
 const LIVE_MOCK_ENV: &[(&str, &str)] = &[
     ("MOCK_MODE", "agent"),
     ("MOCK_MCP_URL", "http://127.0.0.1:{port}"),
-    ("MOCK_MCP_TOKEN", BEARER),
     ("MOCK_MCP_PROJECT", "stand"),
 ];
 
@@ -183,7 +182,6 @@ const LIVE_MOCK_ENV: &[(&str, &str)] = &[
 const LIVE_MOCK_ENV_HOLD: &[(&str, &str)] = &[
     ("MOCK_MODE", "agent"),
     ("MOCK_MCP_URL", "http://127.0.0.1:{port}"),
-    ("MOCK_MCP_TOKEN", BEARER),
     ("MOCK_MCP_PROJECT", "stand"),
     ("MOCK_VERDICTS", "test:hold"),
 ];
@@ -233,7 +231,7 @@ async fn question_loop_delivers_without_the_owner() {
     let receipt = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_ask",
         json!({
             "number": ROW,
@@ -278,7 +276,7 @@ async fn question_loop_delivers_without_the_owner() {
     let card = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_get",
         json!({ "number": ROW, "project": "stand" }),
     )
@@ -330,7 +328,7 @@ async fn closed_row_question_loop_delivers_without_the_owner() {
     let claim = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_claim",
         json!({ "number": ROW_CLOSED, "project": "stand", "session": author }),
     )
@@ -345,7 +343,7 @@ async fn closed_row_question_loop_delivers_without_the_owner() {
     let receipt = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_ask",
         json!({
             "number": ROW_CLOSED,
@@ -394,7 +392,7 @@ async fn closed_row_question_loop_delivers_without_the_owner() {
     let card = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_get",
         json!({ "number": ROW_CLOSED, "project": "stand" }),
     )
@@ -456,7 +454,7 @@ async fn disabled_mechanism_refuses_ask_and_closes_by_fresh_read() {
     let refused = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_ask",
         json!({
             "number": ROW,
@@ -478,7 +476,7 @@ async fn disabled_mechanism_refuses_ask_and_closes_by_fresh_read() {
     let closed = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_answer",
         json!({
             "number": ROW,
@@ -501,7 +499,7 @@ async fn disabled_mechanism_refuses_ask_and_closes_by_fresh_read() {
     let card = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_get",
         json!({ "number": ROW, "project": "stand" }),
     )

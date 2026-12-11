@@ -43,7 +43,7 @@ source "$(dirname "$0")/stand_ports.sh"
 ports="$(stand_pick_ports 2)"
 read -r PORT_SRV_D PORT_MOCK_D <<<"$ports"
 PORT_MOCK="${PORT_MOCK:-$PORT_MOCK_D}"; PORT_SRV="${PORT_SRV:-$PORT_SRV_D}"
-BEARER="${UWUWU_SERVER_BEARER:-stand-e2e-bearer}"
+TOKEN_FILE="/tmp/uwuwu-stand-token-$PORT_SRV"  # OAuth-токен стенда (#2318): свежий после каждого старта сервера
 # config.secrets() валидирует GH_TOKEN безусловно (non_empty_env), хотя
 # memory-driver в GitHub не ходит — дамми достаточно (основной e2e.sh
 # молча полагается на GH_TOKEN окружения хоста; тут — явная ручка)
@@ -67,7 +67,7 @@ say()  { printf '\033[1;34m[e2e-peak]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[e2e-peak FAIL]\033[0m %s\n' "$*"; KEEP=1; exit 1; }
 mcp()  { # MCP-вызов на локальный сервер (нужен только для claims ячейки #2206)
   curl -s --max-time 10 -X POST "http://127.0.0.1:$PORT_SRV/mcp" \
-    -H "Authorization: Bearer $BEARER" -H 'Content-Type: application/json' \
+    -H "Authorization: Bearer $(cat "$TOKEN_FILE" 2>/dev/null)" -H 'Content-Type: application/json' \
     -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"
 }
 
@@ -135,6 +135,7 @@ checkout = "/home/operator/uwuwu-agent"
 env_root = "/home/operator/agents-env"
 EOF
 stand_append_runtime_sections "$CONFIG"
+stand_append_oauth_section "$CONFIG" "$PORT_SRV"
 # uwuwu#1798: развязка от живых карт моделей и провайдера пика. Секции
 # дописаны полностью (частичная [pipeline] сервер не принял бы: у PipelineCfg
 # нет serde-дефолтов) — подменяем только значения, от которых зависит фаза 1.
@@ -173,10 +174,11 @@ BUSY_SID=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])')
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_BUSY:In Progress:Medium;Задачи uwuwu:$SEED_M:Design:Medium;Задачи uwuwu:$SEED_H:Design:High;Задачи uwuwu:$SEED_P:In Progress:Medium" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 sleep 2
 # Ячейка Dev строки 2063 — живая busy-сессия; пик обязан прервать её ход.
 PEAK_SID=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session" \
@@ -227,10 +229,11 @@ sleep 1
 [ -f "$STATE" ] || fail "state.json не пережил рестарт (носитель потерян)"
 UWUWU_SERVER_CONFIG=$CONFIG_OFF UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_BUSY:In Progress:Medium;Задачи uwuwu:$SEED_M:Design:Medium;Задачи uwuwu:$SEED_H:Design:High;Задачи uwuwu:$SEED_P:In Progress:Medium" \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 sleep 25   # первый тик после конца окна
 grep -q '"event":"spawn.done","number":'$SEED_M "$LOG_SRV" \
   || fail "medium $SEED_M не выехал после конца окна (отложенный спавн потерян?)"
@@ -251,15 +254,16 @@ rm -f "$STATE"
 LOG_SRV_DREAM="$RUN_DIR/server-dream-peak.log"
 LOG_MOCK_DREAM="$RUN_DIR/mock-dream-peak.log"
 MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 \
+  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=300 \
   "$BIN_MOCK" >"$LOG_MOCK_DREAM" 2>&1 &
 MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_DREAM" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 # юзер: рабочая сессия отработала (финал, токены > 0), затем уснула
 WORK_RESP=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session" \
   -H 'Content-Type: application/json' -d '{"title":"dream-work-2113"}')
@@ -286,9 +290,10 @@ sleep 1
 [ -f "$STATE" ] || fail "state.json не пережил рестарт в фазе дримера"
 UWUWU_SERVER_CONFIG=$CONFIG_OFF UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV_DREAM" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 sleep 25   # первый тик после конца окна
 grep -q '"event":"dreamer.spawned"' "$LOG_SRV_DREAM" \
   || fail "дрим не выехал после конца окна (кандидат потерян?)"

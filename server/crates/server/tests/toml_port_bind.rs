@@ -171,25 +171,7 @@ max_bytes = 20971520
 presign_ttl_secs = 604800
 presign_put_ttl_secs = 300
 put_sign_ttl_secs = 60
-[bots]
-tg_poll_sec = 25
-retry_pause_ms = 10000
-tg_http_timeout_secs = 35
-guard_backoff_base_ms = 30000
-guard_backoff_cap_ms = 1800000
-guard_healthy_ms = 600000
-reply_cap_ms = 3600000
-reply_poll_ms = 2000
 asset_name_max_bytes = 120
-chunk_reply_chars = 4000
-bot_debounce_ms = 60000
-user_msg_poll_ms = 3000
-stale_update_ms = 1800000
-session_page_limit = 1000
-session_max_pages = 100
-gate_http_timeout_secs = 20
-poll_limit = 5
-list_limit = 10
 "#,
         ),
     )
@@ -200,7 +182,6 @@ list_limit = 10
         .env_remove("PORT")
         .env("UWUWU_SERVER_CONFIG", &cfg)
         .env("GH_TOKEN", "test")
-        .env("UWUWU_SERVER_BEARER", "test")
         .env("UWUWU_OPENCODE_PASSWORD", "mockpass")
         .stdout(Stdio::from(
             std::fs::File::create(&log).expect("лог открыт"),
@@ -308,7 +289,6 @@ fn missing_required_section_fails_startup_with_section_name() {
         .env("UWUWU_SERVER_CONFIG", &cfg)
         .env("UWUWU_SERVER_STATE", dir.join("state.json"))
         .env("GH_TOKEN", "test")
-        .env("UWUWU_SERVER_BEARER", "test")
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr_file))
         .spawn()

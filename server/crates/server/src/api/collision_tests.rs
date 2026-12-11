@@ -12,7 +12,6 @@ use std::sync::Arc;
 use uwuwu_domain::Status;
 use uwuwu_usecase::{RowRef, TaskBoardRepo};
 
-const BEARER: &str = "collision-probe";
 const HUB_REPO: &str = "acme/hub";
 const FOREIGN_REPO: &str = "yurvon-screamo/demo-project";
 const DEMO_PROJECT_BOARD: &str = "Задачи demo-project";
@@ -22,6 +21,8 @@ struct Fixture {
     app: axum::Router,
     tools: Arc<ToolHub>,
     memory: Arc<MemoryHub>,
+    token: String,
+    _oauth_dir: crate::api::oauth::support::TmpDir,
 }
 
 fn row(number: u64, title: &str, status: Status, item_id: &str, repo: &str) -> RowRef {
@@ -34,7 +35,7 @@ fn row(number: u64, title: &str, status: Status, item_id: &str, repo: &str) -> R
     }
 }
 
-fn build_tools(memory: Arc<MemoryHub>) -> Fixture {
+async fn build_tools(memory: Arc<MemoryHub>) -> Fixture {
     // Две доски стенда — общей фабрикой test_support: тёзки инстанса стоят
     // на доске проекта, дефолтная для номера пуста.
     let boards = vec![
@@ -52,18 +53,24 @@ fn build_tools(memory: Arc<MemoryHub>) -> Fixture {
         memory.clone(),
         boards,
     );
+    let (gate, token, dir) = super::test_support::oauth_gate_and_token().await;
     let app = crate::api::mcp_router(Arc::new(McpState {
-        bearer: Arc::new(BEARER.to_string()),
         tools: tools.clone(),
-        oauth: None,
+        oauth: Some(gate),
     }));
-    Fixture { app, tools, memory }
+    Fixture {
+        app,
+        tools,
+        memory,
+        token,
+        _oauth_dir: dir,
+    }
 }
 
 /// Топология инстанса: обе строки 1028 стоят на доске проекта, дефолтная
 /// доска для номера пуста. Вызов без `project` обязан отклоняться так же,
 /// как вызов с ним.
-fn fixture_instance_topology() -> Fixture {
+async fn fixture_instance_topology() -> Fixture {
     let memory = Arc::new(MemoryHub::with_seed_on_board(
         DEMO_PROJECT_BOARD,
         1028,
@@ -95,11 +102,11 @@ fn fixture_instance_topology() -> Fixture {
         ),
         Some(DEMO_PROJECT_BOARD),
     );
-    build_tools(memory)
+    build_tools(memory).await
 }
 
 /// Одиночная строка чужого репозитория на доске проекта.
-fn fixture_single_foreign() -> Fixture {
+async fn fixture_single_foreign() -> Fixture {
     let memory = Arc::new(MemoryHub::with_seed_on_board(
         DEMO_PROJECT_BOARD,
         1029,
@@ -115,15 +122,15 @@ fn fixture_single_foreign() -> Fixture {
         ),
         Some(DEMO_PROJECT_BOARD),
     );
-    build_tools(memory)
+    build_tools(memory).await
 }
 
-fn fixture() -> Fixture {
-    fixture_instance_topology()
+async fn fixture() -> Fixture {
+    fixture_instance_topology().await
 }
 
 async fn call(f: &Fixture, name: &str, args: Value) -> (StatusCode, Value) {
-    call_tool_wire(&f.app, name, args, BEARER).await
+    call_tool_wire(&f.app, name, args, &f.token).await
 }
 
 fn text(response: &Value) -> String {
@@ -146,7 +153,7 @@ fn refused(response: &Value, name: &str) -> String {
 
 #[tokio::test]
 async fn task_get_refuses_a_number_shared_by_two_rows_and_names_both() {
-    let f = fixture();
+    let f = fixture().await;
     let (status, response) = call(
         &f,
         "task_get",
@@ -167,7 +174,7 @@ async fn calls_without_project_are_refused_by_any_board_scan() {
     // Топология инстанса: тёзки на доске проекта, дефолтная пуста.
     // Гард сканирует все доски — иначе пять мутаций молча уходили бы в
     // хаб-эпик.
-    let f = fixture_instance_topology();
+    let f = fixture_instance_topology().await;
     for (name, args) in [
         ("task_get", json!({ "number": 1028 })),
         (
@@ -192,7 +199,7 @@ async fn calls_without_project_are_refused_by_any_board_scan() {
 async fn explicit_project_on_a_board_without_the_row_is_refused_too() {
     // Отказ не зависит от значения `project`: явный проект на доске без
     // строки (дефолт "uwuwu" в топологии инстанса) гард не отключает.
-    let f = fixture_instance_topology();
+    let f = fixture_instance_topology().await;
     for (name, args) in [
         ("task_get", json!({ "number": 1028, "project": "uwuwu" })),
         (
@@ -218,7 +225,7 @@ async fn explicit_project_on_a_board_without_the_row_is_refused_too() {
 
 #[tokio::test]
 async fn a_single_row_of_a_foreign_repo_is_refused_too() {
-    let f = fixture_single_foreign();
+    let f = fixture_single_foreign().await;
     let (status, response) = call(
         &f,
         "task_get",
@@ -233,7 +240,7 @@ async fn a_single_row_of_a_foreign_repo_is_refused_too() {
 
 #[tokio::test]
 async fn every_number_addressed_tool_refuses_without_touching_either_row() {
-    let f = fixture();
+    let f = fixture().await;
     let before = f.memory.read_issue("", 1028).await.expect("before");
     let before_body = before.body.clone();
     for (name, args) in [
@@ -274,7 +281,7 @@ async fn every_number_addressed_tool_refuses_without_touching_either_row() {
 
 #[tokio::test]
 async fn unique_number_still_addresses_the_row_as_before() {
-    let f = fixture();
+    let f = fixture().await;
     let created = f
         .tools
         .call(&json!({

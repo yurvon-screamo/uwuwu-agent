@@ -8,7 +8,7 @@ use uwuwu_domain::ModelRef;
 use uwuwu_usecase::{AgentSessionGateway, AssistantReply, Liveness, SessionInfo, SessionSpec};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
-// Пауза опроса ленты сессии — [bots] user_msg_poll_ms (uwuwu#1798).
+// Пауза опроса ленты сессии — [executor] user_msg_poll_ms (uwuwu#1798, #2318 S1).
 
 pub struct OpencodeClient {
     base: String,

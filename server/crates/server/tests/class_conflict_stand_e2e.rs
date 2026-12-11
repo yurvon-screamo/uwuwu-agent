@@ -9,7 +9,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions, BEARER};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -42,7 +42,7 @@ async fn class_pair_is_explained_once_and_parked() {
         let card = mcp_call(
             &http,
             stand.port,
-            BEARER,
+            &stand.token,
             "task_get",
             json!({"number": 903, "project": "stand"}),
         )

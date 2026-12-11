@@ -10,7 +10,6 @@ use uwuwu_usecase::{BoardPlan, Mode, TickPlan};
 pub const ENV_CONFIG: &str = "UWUWU_SERVER_CONFIG";
 pub const ENV_GH_TOKEN: &str = "GH_TOKEN";
 pub const ENV_OPENCODE_PASSWORD: &str = "UWUWU_OPENCODE_PASSWORD";
-pub const ENV_BEARER: &str = "UWUWU_SERVER_BEARER";
 pub const ENV_STATE_PATH: &str = "UWUWU_SERVER_STATE";
 pub const ENV_MODE: &str = "UWUWU_SERVER_MODE";
 pub const ENV_OPENCODE_GATE: &str = "UWUWU_OPENCODE_GATE";
@@ -38,11 +37,58 @@ fn default_hub_driver() -> String {
     "github".into()
 }
 
+fn default_session_page_limit() -> usize {
+    1000
+}
+
+fn default_session_max_pages() -> usize {
+    100
+}
+
+fn default_gate_http_timeout_secs() -> u64 {
+    20
+}
+
+fn default_stale_update_ms() -> u64 {
+    1_800_000
+}
+
+fn default_poll_limit() -> usize {
+    5
+}
+
+fn default_user_msg_poll_ms() -> u64 {
+    3000
+}
+
+fn default_list_limit() -> usize {
+    10
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutorCfg {
     pub name: String,
     pub url: String,
+    /// Пагинация списка сессий и HTTP-таймаут гейта опенкода (#2318 S1:
+    /// переехали из [bots] — потребитель executor-клиент). Дефолты —
+    /// продовые величины; в канон-конфигах значения заданы явно.
+    #[serde(default = "default_session_page_limit")]
+    pub session_page_limit: usize,
+    #[serde(default = "default_session_max_pages")]
+    pub session_max_pages: usize,
+    #[serde(default = "default_gate_http_timeout_secs")]
+    pub gate_http_timeout_secs: u64,
+    /// Свежесть sighting'а union-скана (executor-клиент, #2318 S1).
+    #[serde(default = "default_stale_update_ms")]
+    pub stale_update_ms: u64,
+    /// Поллинг passive-сессий и лимиты листингов (executor-клиент, #2318 S1).
+    #[serde(default = "default_poll_limit")]
+    pub poll_limit: usize,
+    #[serde(default = "default_user_msg_poll_ms")]
+    pub user_msg_poll_ms: u64,
+    #[serde(default = "default_list_limit")]
+    pub list_limit: usize,
     /// Назначение алиасов агентам: имя агента (+ "default" для bootstrap)
     /// → имя алиаса flash/common/smart. Единственный носитель — [executor].
     pub models: HashMap<String, String>,
@@ -80,6 +126,19 @@ pub struct NotifyCfg {
     pub tg_token_env: String,
     /// Chat id получателя сигналов.
     pub tg_chat_id: i64,
+    /// Таймаут HTTP-клиента ТГ (#2318 S1: переехал из [bots] — клиент
+    /// сигнализации его единственный потребитель). Дефолт — продовая
+    /// величина 35с; секции [notify] нет — сигнализация off, значение
+    /// снапшота берётся из DEFAULT_TG_HTTP_TIMEOUT_SECS.
+    #[serde(default = "default_tg_http_timeout_secs")]
+    pub tg_http_timeout_secs: u64,
+}
+
+/// Продовая величина таймаута ТГ-клиента (была [bots] tg_http_timeout_secs).
+pub const DEFAULT_TG_HTTP_TIMEOUT_SECS: u64 = 35;
+
+fn default_tg_http_timeout_secs() -> u64 {
+    DEFAULT_TG_HTTP_TIMEOUT_SECS
 }
 
 /// Проба квоты подписки провайдера моделей (#1477): гейт лимитной тишины
@@ -273,7 +332,6 @@ pub struct Config {
     pub api: ApiCfg,
     pub github: GithubCfg,
     pub blob: BlobCfg,
-    pub bots: BotsCfg,
     /// Хранилище секретов (#1892): секции нет — `secret_*` тулы отвечают
     /// громким отказом, сервер работает; тихого фолбэка на env/доки нет.
     #[serde(default)]
@@ -424,30 +482,14 @@ pub struct BlobCfg {
     pub presign_ttl_secs: u64,
     pub presign_put_ttl_secs: u64,
     pub put_sign_ttl_secs: u64,
+    /// Потолок нормализации имени файла (#2318 S1: переехал из [bots] —
+    /// потребитель blob-канал). Дефолт — продовая величина 120.
+    #[serde(default = "default_asset_name_max_bytes")]
+    pub asset_name_max_bytes: usize,
 }
 
-/// Боты и опенкод-клиент.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BotsCfg {
-    pub tg_poll_sec: u64,
-    pub retry_pause_ms: u64,
-    pub tg_http_timeout_secs: u64,
-    pub guard_backoff_base_ms: u64,
-    pub guard_backoff_cap_ms: u64,
-    pub guard_healthy_ms: u64,
-    pub reply_cap_ms: u64,
-    pub reply_poll_ms: u64,
-    pub asset_name_max_bytes: usize,
-    pub chunk_reply_chars: usize,
-    pub bot_debounce_ms: u64,
-    pub user_msg_poll_ms: u64,
-    pub stale_update_ms: u64,
-    pub session_page_limit: usize,
-    pub session_max_pages: usize,
-    pub gate_http_timeout_secs: u64,
-    pub poll_limit: usize,
-    pub list_limit: usize,
+fn default_asset_name_max_bytes() -> usize {
+    120
 }
 
 fn default_poll() -> u64 {
@@ -472,7 +514,6 @@ pub struct Secrets {
     pub opencode_gate_cookie: Option<String>,
     /// Gitea-токены PR-гейта: host → token (#1269).
     pub gitea_tokens: HashMap<String, String>,
-    pub bearer: String,
     /// Пароль владельца для /oauth/login (#1814): Some — секция [oauth]
     /// есть и env задан; None — OAuth выключен, страница логина 404.
     pub oauth_login_password: Option<String>,
@@ -555,18 +596,13 @@ impl Config {
             page_size: self.github.page_size,
             max_pages: self.github.max_pages,
             gql_budget_low: self.github.gql_budget_low,
-            session_page_limit: self.bots.session_page_limit,
-            session_max_pages: self.bots.session_max_pages,
-            gate_http_timeout_secs: self.bots.gate_http_timeout_secs,
-            tg_poll_sec: self.bots.tg_poll_sec,
-            retry_pause_ms: self.bots.retry_pause_ms,
-            tg_http_timeout_secs: self.bots.tg_http_timeout_secs,
-            guard_backoff_base_ms: self.bots.guard_backoff_base_ms,
-            guard_backoff_cap_ms: self.bots.guard_backoff_cap_ms,
-            guard_healthy_ms: self.bots.guard_healthy_ms,
-            reply_cap_ms: self.bots.reply_cap_ms,
-            reply_poll_ms: self.bots.reply_poll_ms,
-            bot_debounce_ms: self.bots.bot_debounce_ms,
+            session_page_limit: self.executor.session_page_limit,
+            session_max_pages: self.executor.session_max_pages,
+            gate_http_timeout_secs: self.executor.gate_http_timeout_secs,
+            tg_http_timeout_secs: self
+                .notify
+                .as_ref()
+                .map_or(DEFAULT_TG_HTTP_TIMEOUT_SECS, |n| n.tg_http_timeout_secs),
             semantic_sync_budget: self.search.semantic_sync_budget,
             embed_model: self.search.embed_model.clone(),
             embed_dims: self.search.embed_dims,
@@ -634,12 +670,11 @@ impl Config {
             docs_grep_deadline_secs: self.github.docs_grep_deadline_secs,
             docs_grep_docs_cap: self.github.docs_grep_docs_cap,
             docs_grep_text_cap_bytes: self.github.docs_grep_text_cap_bytes,
-            asset_name_max_bytes: self.bots.asset_name_max_bytes,
-            chunk_reply_chars: self.bots.chunk_reply_chars,
-            user_msg_poll_ms: self.bots.user_msg_poll_ms,
-            stale_update_ms: self.bots.stale_update_ms,
-            poll_limit: self.bots.poll_limit,
-            list_limit: self.bots.list_limit,
+            asset_name_max_bytes: self.blob.asset_name_max_bytes,
+            user_msg_poll_ms: self.executor.user_msg_poll_ms,
+            stale_update_ms: self.executor.stale_update_ms,
+            poll_limit: self.executor.poll_limit,
+            list_limit: self.executor.list_limit,
             questions_enabled: self.pipeline.questions_enabled,
             questions_round_cap: self.pipeline.questions_round_cap,
             questions_ttl_ms: self.pipeline.questions_ttl_ms,
@@ -657,12 +692,32 @@ impl Config {
         self.validate_db()?;
         self.validate_api()?;
         self.validate_github()?;
-        self.validate_bots()?;
         self.validate_blob()?;
+        self.validate_notify()?;
         Ok(())
     }
 
     fn validate_executor(&self) -> Result<(), ConfigError> {
+        // (#2318 S1): переехавшие из [bots] величины executor-клиента —
+        // ноль здесь не легален ни в одной.
+        for (name, ok) in [
+            ("session_page_limit", self.executor.session_page_limit > 0),
+            ("session_max_pages", self.executor.session_max_pages > 0),
+            (
+                "gate_http_timeout_secs",
+                self.executor.gate_http_timeout_secs > 0,
+            ),
+            ("stale_update_ms", self.executor.stale_update_ms > 0),
+            ("poll_limit", self.executor.poll_limit > 0),
+            ("user_msg_poll_ms", self.executor.user_msg_poll_ms > 0),
+            ("list_limit", self.executor.list_limit > 0),
+        ] {
+            if !ok {
+                return Err(ConfigError::Validation(format!(
+                    "[executor] {name} должен быть > 0"
+                )));
+            }
+        }
         // Карты моделей: единственный носитель — [executor]. Полнота по
         // алиасам/агентам и отказ на лишние ключи — здесь, с именем ключа.
         let aliases = &self.executor.model_aliases;
@@ -954,33 +1009,14 @@ impl Config {
         Ok(())
     }
 
-    /// Старт-проверки секции [bots] (uwuwu#1798).
-    fn validate_bots(&self) -> Result<(), ConfigError> {
-        let bots = &self.bots;
-        for (name, ok) in [
-            ("tg_poll_sec", bots.tg_poll_sec > 0),
-            ("retry_pause_ms", bots.retry_pause_ms > 0),
-            ("tg_http_timeout_secs", bots.tg_http_timeout_secs > 0),
-            ("gate_http_timeout_secs", bots.gate_http_timeout_secs > 0),
-            ("guard_backoff_base_ms", bots.guard_backoff_base_ms > 0),
-            ("guard_backoff_cap_ms", bots.guard_backoff_cap_ms > 0),
-            ("guard_healthy_ms", bots.guard_healthy_ms > 0),
-            ("reply_cap_ms", bots.reply_cap_ms > 0),
-            ("reply_poll_ms", bots.reply_poll_ms > 0),
-            ("bot_debounce_ms", bots.bot_debounce_ms > 0),
-            ("session_page_limit", bots.session_page_limit > 0),
-            ("session_max_pages", bots.session_max_pages > 0),
-            ("asset_name_max_bytes", bots.asset_name_max_bytes > 0),
-            ("chunk_reply_chars", bots.chunk_reply_chars > 0),
-            ("user_msg_poll_ms", bots.user_msg_poll_ms > 0),
-            ("stale_update_ms", bots.stale_update_ms > 0),
-            ("poll_limit", bots.poll_limit > 0),
-            ("list_limit", bots.list_limit > 0),
-        ] {
-            if !ok {
-                return Err(ConfigError::Validation(format!(
-                    "[bots] {name} должен быть > 0"
-                )));
+    /// Старт-проверки секции [notify] (#2318 S1): включённая секция с
+    /// нулевым таймаутом ТГ-клиента — опечатка, а не «без таймаута».
+    fn validate_notify(&self) -> Result<(), ConfigError> {
+        if let Some(n) = &self.notify {
+            if n.tg_http_timeout_secs == 0 {
+                return Err(ConfigError::Validation(
+                    "[notify] tg_http_timeout_secs должен быть > 0".into(),
+                ));
             }
         }
         Ok(())
@@ -999,6 +1035,7 @@ impl Config {
             ("presign_ttl_secs", b.presign_ttl_secs > 0),
             ("max_bytes", b.max_bytes > 0),
             ("put_sign_ttl_secs", b.put_sign_ttl_secs > 0),
+            ("asset_name_max_bytes", b.asset_name_max_bytes > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
@@ -1209,9 +1246,6 @@ impl Config {
         let gh_token = non_empty_env(ENV_GH_TOKEN).ok_or_else(|| {
             ConfigError::Validation(format!("{ENV_GH_TOKEN} обязателен (доступ к hub)"))
         })?;
-        let bearer = non_empty_env(ENV_BEARER).ok_or_else(|| {
-            ConfigError::Validation(format!("{ENV_BEARER} обязателен (HTTP/MCP гейт)"))
-        })?;
         let opencode_password = non_empty_env(ENV_OPENCODE_PASSWORD);
         let opencode_gate_cookie = non_empty_env(ENV_OPENCODE_GATE);
         let gitea_tokens = match non_empty_env(ENV_GITEA_TOKENS) {
@@ -1250,7 +1284,6 @@ impl Config {
             opencode_password,
             opencode_gate_cookie,
             gitea_tokens,
-            bearer,
             oauth_login_password,
             database_url,
         })
@@ -1437,7 +1470,7 @@ pub(crate) mod tests {
                 }
             }
         }
-        for section in ["search", "pipeline", "api", "github", "blob", "bots", "db"] {
+        for section in ["search", "pipeline", "api", "github", "blob", "db"] {
             if !table.contains_key(section) {
                 if let Some(v) = base.get(section) {
                     table.insert(section.to_string(), v.clone());
@@ -1729,7 +1762,6 @@ env_root = "/tmp/env"
             }
         }
         let _gh = EnvGuard::set(ENV_GH_TOKEN, "test");
-        let _bearer = EnvGuard::set(ENV_BEARER, "test");
         let _absent = EnvGuard::remove(KEY);
         let raw = format!(
             "{}\n[oauth]\nissuer = \"https://auth.example\"\nresource = \"https://auth.example/mcp\"\npassword_env = \"{KEY}\"\n",
@@ -1739,7 +1771,6 @@ env_root = "/tmp/env"
         let res = cfg.secrets();
         // Гварды сняты в конце скоупа; результат проверяем после восстановления.
         drop(_gh);
-        drop(_bearer);
         drop(_absent);
         let err = res.expect_err("секция без env должна валить старт");
         assert!(
@@ -2068,7 +2099,7 @@ env_root = "/tmp/env"
     #[test]
     fn extra_keys_in_sections_and_model_maps_are_named_on_load() {
         let base = committed_config();
-        for section in ["search", "pipeline", "api", "github", "blob", "bots"] {
+        for section in ["search", "pipeline", "api", "github", "blob"] {
             let mut table: toml::Value = toml::from_str(&base).expect("toml валиден");
             table[section]
                 .as_table_mut()
@@ -2125,12 +2156,10 @@ env_root = "/tmp/env"
             ("analyst_cycle_limit", "pipeline"),
             ("analyst_review_cooldown_ms", "pipeline"),
             ("analyst_wave_cooldown_ms", "pipeline"),
-            ("asset_name_max_bytes", "bots"),
+            ("asset_name_max_bytes", "blob"),
             ("batch_total_secs", "search"),
-            ("bot_debounce_ms", "bots"),
             ("card_comments", "api"),
             ("chunk_chars", "search"),
-            ("chunk_reply_chars", "bots"),
             ("clean_batch_cap", "pipeline"),
             ("clean_journal_cap", "pipeline"),
             ("connect_secs", "search"),
@@ -2148,13 +2177,10 @@ env_root = "/tmp/env"
             ("executor_unavailable_cooldown_ms", "pipeline"),
             ("executor_unavailable_threshold", "pipeline"),
             ("executor_unavailable_window_ms", "pipeline"),
-            ("gate_http_timeout_secs", "bots"),
+            ("gate_http_timeout_secs", "executor"),
             ("goal_gist_glyphs", "api"),
             ("gql_backoff_secs", "github"),
             ("gql_budget_low", "github"),
-            ("guard_backoff_base_ms", "bots"),
-            ("guard_backoff_cap_ms", "bots"),
-            ("guard_healthy_ms", "bots"),
             ("http_timeout_secs", "github"),
             ("incident_cooldown_ms", "pipeline"),
             ("incident_threshold", "pipeline"),
@@ -2163,33 +2189,30 @@ env_root = "/tmp/env"
             ("items_ttl_secs", "github"),
             ("limit_signal_cooldown_ms", "pipeline"),
             ("limit_signal_threshold", "pipeline"),
-            ("list_limit", "bots"),
+            ("list_limit", "executor"),
             ("max_pages", "github"),
             ("memory_snapshot_period_ms", "pipeline"),
             ("meta_ttl_secs", "github"),
             ("page_size", "github"),
-            ("poll_limit", "bots"),
+            ("poll_limit", "executor"),
             ("post_retention_days", "api"),
             ("probe_degrade_min_rows", "pipeline"),
             ("query_overfetch_factor", "search"),
             ("query_total_secs", "search"),
             ("recent_issues_cap", "search"),
-            ("reply_cap_ms", "bots"),
-            ("reply_poll_ms", "bots"),
             ("rest_per_page", "github"),
-            ("retry_pause_ms", "bots"),
             ("review_round_cap", "pipeline"),
             ("section_guard_floor", "api"),
             ("semantic_sync_budget", "search"),
             ("session_lost_escalate_after", "pipeline"),
-            ("session_max_pages", "bots"),
-            ("session_page_limit", "bots"),
+            ("session_max_pages", "executor"),
+            ("session_page_limit", "executor"),
             ("sidecar_timeout_ms", "pipeline"),
             ("slot_session_live_ms", "pipeline"),
             ("snap_cache_ttl_secs", "github"),
             ("spawn_budget_window_ms", "pipeline"),
             ("spawn_cooldown_ms", "pipeline"),
-            ("stale_update_ms", "bots"),
+            ("stale_update_ms", "executor"),
             ("stall_job_horizon_ms", "pipeline"),
             ("stall_max_pings", "pipeline"),
             ("stall_ping_every_ms", "pipeline"),
@@ -2201,12 +2224,10 @@ env_root = "/tmp/env"
             ("status_ttl_secs", "github"),
             ("sync_backoff_ms", "search"),
             ("task_env_command_budget_ms", "pipeline"),
-            ("tg_http_timeout_secs", "bots"),
-            ("tg_poll_sec", "bots"),
             ("title_max_chars", "api"),
             ("transport_retry_attempts", "github"),
             ("transport_retry_pause_ms", "github"),
-            ("user_msg_poll_ms", "bots"),
+            ("user_msg_poll_ms", "executor"),
             ("verify_attempts", "pipeline"),
             ("verify_gql_attempts", "github"),
             ("verify_gql_pause_ms", "github"),
@@ -2217,6 +2238,20 @@ env_root = "/tmp/env"
             assert!(err.to_string().contains(key), "{key}: {err}");
             assert!(err.to_string().contains(section), "{section}: {err}");
         }
+    }
+
+    /// #2318 S1: нулевой таймаут ТГ-клиента в [notify] — отказ с именем
+    /// ключа (секции [notify] в носителе может не быть — отдельный путь,
+    /// не через load_with_override).
+    #[test]
+    fn zero_tg_http_timeout_in_notify_is_rejected_on_load() {
+        let src = format!(
+            "{}\n[notify]\ntg_token_env = \"UWUWU_TEST_NOTIFY_ABSENT\"\ntg_chat_id = 42\ntg_http_timeout_secs = 0\n",
+            committed_config()
+        );
+        let err = load_text(&src).expect_err("нуль tg_http_timeout_secs отклонён");
+        assert!(err.to_string().contains("tg_http_timeout_secs"), "{err}");
+        assert!(err.to_string().contains("notify"), "{err}");
     }
 
     /// uwuwu#1726: пустой слаг персоны ломает person_show — отказ на загрузке.
@@ -2289,7 +2324,7 @@ env_root = "/tmp/env"
     #[test]
     fn required_sections_missing_from_carrier_are_named_on_load() {
         let base = committed_config();
-        for section in ["search", "pipeline", "api", "github", "blob", "bots"] {
+        for section in ["search", "pipeline", "api", "github", "blob"] {
             let edited = without_section(&base, section);
             assert_ne!(edited, base, "[{section}] не найден в носителе");
             let err =
@@ -2309,7 +2344,7 @@ env_root = "/tmp/env"
             ("api", "title_max_chars"),
             ("github", "page_size"),
             ("blob", "max_bytes"),
-            ("bots", "list_limit"),
+            ("github", "rest_per_page"),
         ] {
             let edited = without_assignment(&base, section, key);
             assert_ne!(edited, base, "[{section}] {key} не найден в носителе");

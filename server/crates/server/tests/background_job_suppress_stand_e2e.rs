@@ -19,7 +19,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions, BEARER};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -168,7 +168,7 @@ async fn background_job_suppresses_stall_then_releases_when_job_ends() {
     let row = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_get",
         json!({ "number": 903, "project": PROJECT_STAND }),
     )

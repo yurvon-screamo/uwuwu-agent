@@ -1,7 +1,7 @@
 //! Юнит-матрица blob-канала (#1292): лимит, дедуп-ключ, content-type,
 //! идемпотентность, громкость отказа без конфига.
 
-use super::{content_type_for, sha8_hex, BlobLimits, BlobPlace, BlobUseCase};
+use super::{content_type_for, normalize_asset_name, sha8_hex, BlobLimits, BlobPlace, BlobUseCase};
 
 /// Фикстур лимитов из `[blob]` — значения совпадают с живым носителем.
 fn limits() -> BlobLimits {
@@ -346,6 +346,19 @@ async fn read_text_refuses_an_object_over_the_blob_limit() {
         .await
         .expect_err("сверх лимита — громкий отказ");
     assert!(matches!(err, UsecaseError::BlobTooBig(_)), "{err}");
+}
+
+/// Санитайз имени (#1171, переезд в blob-канал #2318 S1): сепараторы
+/// сплющены в один компонент, вырожденное имя — фолбэк `file-<stamp>.bin`.
+#[test]
+fn normalize_asset_name_flattens_and_falls_back() {
+    assert_eq!(
+        normalize_asset_name(Some("../../etc/passwd"), "1"),
+        ".._.._etc_passwd"
+    );
+    assert_eq!(normalize_asset_name(Some(".."), "222"), "file-222.bin");
+    assert_eq!(normalize_asset_name(None, "333"), "file-333.bin");
+    assert_eq!(normalize_asset_name(Some("скрин.png"), "111"), "скрин.png");
 }
 
 #[tokio::test]

@@ -22,7 +22,7 @@ pub use store::FileClientStore;
 pub const CURSOR_CALLBACK: &str = "cursor://anysphere.cursor-mcp/oauth/callback";
 
 #[cfg(test)]
-mod support;
+pub(crate) mod support;
 #[cfg(test)]
 mod tests_config;
 #[cfg(test)]

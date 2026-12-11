@@ -21,7 +21,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions, BEARER};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -189,7 +189,7 @@ async fn compaction_running_holds_row_then_releases_when_marker_clears() {
     let row = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_get",
         json!({ "number": 903, "project": PROJECT_STAND }),
     )
@@ -221,7 +221,7 @@ async fn compaction_running_holds_row_then_releases_when_marker_clears() {
     let row = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_get",
         json!({ "number": 903, "project": PROJECT_STAND }),
     )

@@ -16,7 +16,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions, BEARER};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -116,7 +116,7 @@ async fn cron_fire_machine_accounting_without_journal() {
     }
 
     // 3. cron_list — машинный учёт наружу: last fire + fails, без «never».
-    let list = mcp_call(&http, stand.port, BEARER, "cron_list", json!({})).await;
+    let list = mcp_call(&http, stand.port, &stand.token, "cron_list", json!({})).await;
     assert!(
         list.contains("E2E заявитель") && list.contains("E2E исполнитель"),
         "{list}"
@@ -144,7 +144,7 @@ async fn cron_fire_machine_accounting_without_journal() {
     let docs = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "docs_ls",
         json!({ "path": "cron" }),
     )
@@ -263,7 +263,7 @@ async fn corrupt_state_restart_anchors_without_catchup() {
             .unwrap_or(false)),
         "якорь спавнит раны — регрессия масс-догона: {rows:?}"
     );
-    let list = mcp_call(&http, stand.port, BEARER, "cron_list", json!({})).await;
+    let list = mcp_call(&http, stand.port, &stand.token, "cron_list", json!({})).await;
     assert!(
         list.contains("last fire never"),
         "после якоря учёт обязан показывать never: {list}"

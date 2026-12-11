@@ -10,11 +10,11 @@
 /// Динамический вывод первых сегментов дерева отвергнут: один паразит
 /// легализует семью; новая корневая папка — осознанная правка кода.
 /// Папка кронов — [pipeline] cron_dir загруженного конфига (uwuwu#1798).
-pub const ROOT_FOLDERS: [&str; 4] = ["Experience", "Projects", "bot", "person"];
+pub const ROOT_FOLDERS: [&str; 3] = ["Experience", "Projects", "person"];
 
 pub fn root_folders() -> Vec<String> {
     let mut roots: Vec<String> = ROOT_FOLDERS.iter().map(|s| (*s).to_string()).collect();
-    roots.insert(3, crate::runtime_values::cron_dir());
+    roots.insert(2, crate::runtime_values::cron_dir());
     roots
 }
 

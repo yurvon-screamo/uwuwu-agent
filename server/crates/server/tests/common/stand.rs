@@ -12,8 +12,6 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-pub const BEARER: &str = "e2e-stand-bearer";
-
 /// То, чем один стенд отличается от другого: секции конфига и env сервера.
 pub struct StandOptions<'a> {
     /// Томл перед `[hub]`: верхнеуровневые ключи (например, `sweep_days`,
@@ -46,6 +44,9 @@ pub struct Stand {
     pub server: Child,
     pub port: u16,
     pub mock_port: u16,
+    /// Access-токен OAuth, выданный харнесом после старта сервера (#2318):
+    /// единственный кред для /mcp в стендах.
+    pub token: String,
 }
 
 impl Drop for Stand {
@@ -245,6 +246,14 @@ pub async fn spawn_stand_tweaked(
     } else {
         mock_port
     };
+    // OAuth-секция харнеса (#2318): стенд без своей [oauth] получает
+    // loopback-секцию на свой порт; пароль — env сервера ниже.
+    let oauth_cfg = if opts.config_extra.contains("[oauth]") {
+        String::new()
+    } else {
+        "[oauth]\nissuer = \"http://127.0.0.1:{port}\"\nresource = \"http://127.0.0.1:{port}/mcp\"\npassword_env = \"UWUWU_OAUTH_LOGIN_PASSWORD\"\n".to_string()
+    };
+    let config_extra = format!("{}{oauth_cfg}", opts.config_extra);
     let mut config = format!(
         "mode = \"live\"\npoll_sec = 10\nport = {server_port}\n\n\
          {config_extra}\
@@ -255,10 +264,8 @@ pub async fn spawn_stand_tweaked(
          [policy]\ncup = 2\n\n[policy.peak]\nenabled = false\nstart_min = 360\nend_min = 600\n\n\
          [[project]]\nname = \"stand\"\nboard = \"stand\"\nrepo = \"e2e/stand\"\n\
          checkout = \"{dir}/checkout\"\nenv_root = \"{dir}\"\n",
-        config_extra = opts
-            .config_extra
-            .replace("{port}", &server_port.to_string()),
-        models = if opts.config_extra.contains("[executor.model_aliases]") {
+        config_extra = config_extra.replace("{port}", &server_port.to_string()),
+        models = if config_extra.contains("[executor.model_aliases]") {
             ""
         } else {
             super::DEFAULT_MODELS
@@ -273,6 +280,46 @@ pub async fn spawn_stand_tweaked(
         std::fs::write(dir.join("state.json"), raw).expect("pre-state");
     }
 
+    let server_log = std::fs::File::create(dir.join("server.log")).expect("server log");
+    let mut server_cmd = Command::new(bin_exe("uwuwu-server"));
+    server_cmd
+        .env("UWUWU_SERVER_CONFIG", dir.join("config.toml"))
+        .env("UWUWU_SERVER_STATE", dir.join("state.json"))
+        .env("UWUWU_OAUTH_LOGIN_PASSWORD", "e2e")
+        .env("UWUWU_OPENCODE_PASSWORD", "e2e")
+        .env("GH_TOKEN", "e2e-dummy-token")
+        .env("RUST_LOG", "info");
+    for (name, value) in opts.server_env {
+        server_cmd.env(name, value);
+    }
+    let oauth_password = opts
+        .server_env
+        .iter()
+        .find(|(name, _)| *name == "UWUWU_OAUTH_LOGIN_PASSWORD")
+        .map(|(_, value)| *value)
+        .unwrap_or("e2e")
+        .to_string();
+    let server = server_cmd
+        .stdout(Stdio::from(
+            server_log.try_clone().expect("server log clone"),
+        ))
+        .stderr(Stdio::from(server_log))
+        .spawn()
+        .expect("spawn uwuwu-server");
+
+    let http = reqwest::Client::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    assert!(
+        health(&http, server_port, deadline).await,
+        "сервер стенда не поднялся\n{}",
+        log_tail(&dir.join("server.log"))
+    );
+    // Токен до мока: мок в agent-режиме ходит в /mcp с MOCK_MCP_TOKEN,
+    // а токен существует только после OAuth-флоу живого сервера.
+    let token = oauth_access_token(server_port, &oauth_password)
+        .await
+        .expect("OAuth-флоу харнеса");
+
     let mock_log = std::fs::File::create(dir.join("mock.log")).expect("mock log");
     let mut mock_cmd = Command::new(bin_exe("mock_opencode"));
     mock_cmd
@@ -282,52 +329,26 @@ pub async fn spawn_stand_tweaked(
     // Env мока стенда: харнес process-env сам не читает, значения ставятся
     // поверх окружения, которое мок наследует от тест-процесса (шелл и
     // `MOCK_*` видны) — нужное тест задаёт явно в `mock_env`. Кроме env
-    // стенда харнес закрепляет `MOCK_PORT` и `MOCK_STEP_MS=500` (дефолт
-    // мока — 1500).
+    // стенда харнес закрепляет `MOCK_PORT`, `MOCK_STEP_MS=500` (дефолт
+    // мока — 1500) и `MOCK_MCP_TOKEN` выданным токеном.
     for (name, value) in opts.mock_env {
         mock_cmd.env(name, value.replace("{port}", &server_port.to_string()));
     }
+    mock_cmd.env("MOCK_MCP_TOKEN", &token);
     let mock = mock_cmd
         .stdout(Stdio::from(mock_log.try_clone().expect("mock log clone")))
         .stderr(Stdio::from(mock_log))
         .spawn()
         .expect("spawn mock_opencode");
 
-    let server_log = std::fs::File::create(dir.join("server.log")).expect("server log");
-    let mut server_cmd = Command::new(bin_exe("uwuwu-server"));
-    server_cmd
-        .env("UWUWU_SERVER_CONFIG", dir.join("config.toml"))
-        .env("UWUWU_SERVER_STATE", dir.join("state.json"))
-        .env("UWUWU_SERVER_BEARER", BEARER)
-        .env("UWUWU_OPENCODE_PASSWORD", "e2e")
-        .env("GH_TOKEN", "e2e-dummy-token")
-        .env("RUST_LOG", "info");
-    for (name, value) in opts.server_env {
-        server_cmd.env(name, value);
-    }
-    let server = server_cmd
-        .stdout(Stdio::from(
-            server_log.try_clone().expect("server log clone"),
-        ))
-        .stderr(Stdio::from(server_log))
-        .spawn()
-        .expect("spawn uwuwu-server");
-
-    let stand = Stand {
+    Stand {
         dir: dir.to_path_buf(),
         mock,
         server,
         port: server_port,
         mock_port,
-    };
-    let http = reqwest::Client::new();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    assert!(
-        health(&http, stand.port, deadline).await,
-        "сервер стенда не поднялся\n{}",
-        log_tail(&stand.dir.join("server.log"))
-    );
-    stand
+        token,
+    }
 }
 
 pub fn log_tail(path: &Path) -> String {
@@ -341,7 +362,6 @@ async fn health(http: &reqwest::Client, port: u16, deadline: Instant) -> bool {
     while Instant::now() < deadline {
         if let Ok(resp) = http
             .get(format!("http://127.0.0.1:{port}/health"))
-            .header("Authorization", format!("Bearer {BEARER}"))
             .timeout(Duration::from_secs(2))
             .send()
             .await
@@ -367,10 +387,16 @@ impl Drop for DirGuard {
 
 /// Сырой JSON-RPC вызов по проводу стенда (#2331): нужен тестам,
 /// которым важно isError и tools/list, а не только текст ответа.
-pub async fn mcp_raw(http: &reqwest::Client, port: u16, method: &str, params: Value) -> Value {
+pub async fn mcp_raw(
+    http: &reqwest::Client,
+    port: u16,
+    token: &str,
+    method: &str,
+    params: Value,
+) -> Value {
     let resp = http
         .post(format!("http://127.0.0.1:{port}/mcp"))
-        .header("Authorization", format!("Bearer {BEARER}"))
+        .header("Authorization", format!("Bearer {token}"))
         .json(&json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -388,12 +414,14 @@ pub async fn mcp_raw(http: &reqwest::Client, port: u16, method: &str, params: Va
 pub async fn mcp_call_full(
     http: &reqwest::Client,
     port: u16,
+    token: &str,
     tool: &str,
     args: Value,
 ) -> (bool, String) {
     let body = mcp_raw(
         http,
         port,
+        token,
         "tools/call",
         json!({ "name": tool, "arguments": args }),
     )
@@ -409,13 +437,13 @@ pub async fn mcp_call_full(
 pub async fn mcp_call(
     http: &reqwest::Client,
     port: u16,
-    bearer: &str,
+    token: &str,
     tool: &str,
     args: Value,
 ) -> String {
     let resp = http
         .post(format!("http://127.0.0.1:{port}/mcp"))
-        .header("Authorization", format!("Bearer {bearer}"))
+        .header("Authorization", format!("Bearer {token}"))
         .json(&json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -431,4 +459,189 @@ pub async fn mcp_call(
         .as_str()
         .unwrap_or_default()
         .to_string()
+}
+
+/// Полный OAuth-флоу харнеса (#2318 S2): DCR → authorize → login
+/// владельцем → consent → code → token (PKCE S256). Сжатая копия
+/// флоу oauth_stand_e2e без discovery-ассертов: стендам нужен только
+/// живой access-токен. Пути AS известны (support.rs/oauth-роутер).
+pub async fn oauth_access_token(port: u16, password: &str) -> Result<String, String> {
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+
+    const CALLBACK: &str = "http://localhost:8787/callback";
+    let base = format!("http://127.0.0.1:{port}");
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let enc = |s: &str| {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect::<String>()
+    };
+    let hidden = |page: &str, name: &str| -> Result<String, String> {
+        let marker = format!("name=\"{name}\" value=\"");
+        let start = page
+            .find(&marker)
+            .ok_or_else(|| format!("поле {name} не найдено на странице"))?
+            + marker.len();
+        let rest = &page[start..];
+        let end = rest.find('"').ok_or("закрывающая кавычка поля")?;
+        Ok(rest[..end]
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&"))
+    };
+
+    // DCR.
+    let resp = http
+        .post(format!("{base}/register"))
+        .json(&json!({
+            "redirect_uris": [CALLBACK],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "token_endpoint_auth_method": "none",
+        }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if resp.status() != reqwest::StatusCode::CREATED {
+        return Err(format!("DCR: статус {}", resp.status()));
+    }
+    let reg: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let client_id = reg["client_id"]
+        .as_str()
+        .ok_or("DCR без client_id")?
+        .to_string();
+
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_string();
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(Sha256::digest(verifier.as_bytes()));
+    let auth_url = format!(
+        "{base}/authorize?response_type=code&client_id={client_id}&redirect_uri={}&code_challenge={challenge}&code_challenge_method=S256&resource={}&scope=mcp%3Atools",
+        enc(CALLBACK),
+        enc(&format!("{base}/mcp")),
+    );
+
+    // Анонимный authorize → 303 на логин.
+    let resp = http
+        .get(&auth_url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let login_url = resp
+        .headers()
+        .get("location")
+        .ok_or("authorize без location")?
+        .to_str()
+        .map_err(|e| e.to_string())?
+        .to_string();
+
+    // Логин владельца: страница → POST → сессионная кука.
+    let page = http
+        .get(format!("{base}{login_url}"))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let nonce = hidden(&page, "nonce")?;
+    let next = hidden(&page, "next")?;
+    let resp = http
+        .post(format!("{base}/oauth/login"))
+        .form(&json!({"next": next, "nonce": nonce, "password": password}))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let cookie = resp
+        .headers()
+        .get("set-cookie")
+        .ok_or("логин без Set-Cookie")?
+        .to_str()
+        .map_err(|e| e.to_string())?
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+
+    // Согласие → код на callback.
+    let page = http
+        .get(&auth_url)
+        .header("Cookie", &cookie)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let csrf = hidden(&page, "csrf_token")?;
+    let return_to = hidden(&page, "return_to")?;
+    let resp = http
+        .post(format!("{base}/oauth/consent"))
+        .header("Cookie", &cookie)
+        .form(&json!({"csrf_token": csrf, "return_to": return_to, "action": "allow"}))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let back = resp
+        .headers()
+        .get("location")
+        .ok_or("consent без location")?
+        .to_str()
+        .map_err(|e| e.to_string())?
+        .to_string();
+    let resp = http
+        .get(format!("{base}{back}"))
+        .header("Cookie", &cookie)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let redirect = resp
+        .headers()
+        .get("location")
+        .ok_or("authorize после согласия без location")?
+        .to_str()
+        .map_err(|e| e.to_string())?
+        .to_string();
+    let code = redirect
+        .split('?')
+        .nth(1)
+        .and_then(|q| {
+            q.split('&').find_map(|pair| {
+                pair.split_once('=')
+                    .and_then(|(k, v)| (k == "code").then(|| v.to_string()))
+            })
+        })
+        .ok_or("redirect без code")?;
+
+    // Обмен кода на токены.
+    let resp = http
+        .post(format!("{base}/token"))
+        .form(&json!({
+            "grant_type": "authorization_code",
+            "code": code,
+            "client_id": client_id,
+            "redirect_uri": CALLBACK,
+            "code_verifier": verifier,
+            "resource": format!("{base}/mcp"),
+        }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if resp.status() != reqwest::StatusCode::OK {
+        return Err(format!("token: статус {}", resp.status()));
+    }
+    let tokens: Value = resp.json().await.map_err(|e| e.to_string())?;
+    tokens["access_token"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "token без access_token".to_string())
 }

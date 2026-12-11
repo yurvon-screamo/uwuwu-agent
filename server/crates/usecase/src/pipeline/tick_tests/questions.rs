@@ -36,14 +36,14 @@ fn comments() -> Vec<CommentRef> {
     vec![
         CommentRef {
             id: "c_q".into(),
-            created_ms: 10,
             database_id: None,
+            created_ms: 10,
             body: "**Вопрос q-1 к роли author** (спрашивающий: ses_asker)\n\nЧто с грамматикой?\n\n_Ответ: task_answer(...)_".into(),
         },
         CommentRef {
             id: "c_a".into(),
-            created_ms: 150,
             database_id: None,
+            created_ms: 150,
             body: "> **Вопрос q-1 к роли author**\n\n**Answer to q-1**\n\nГрамматика покрыта.".into(),
         },
     ]
@@ -520,20 +520,20 @@ fn addressed_comments_do_not_become_round_material_or_dev_boundary() {
     let comments = vec![
         CommentRef {
             id: "c_old".into(),
-            created_ms: 10,
             database_id: None,
+            created_ms: 10,
             body: "старый".into(),
         },
         CommentRef {
             id: "c_verdict".into(),
-            created_ms: 40,
             database_id: None,
+            created_ms: 40,
             body: "вердикт".into(),
         },
         CommentRef {
             id: "c_q".into(),
-            created_ms: 90,
             database_id: None,
+            created_ms: 90,
             body: "**Вопрос q-1 к роли tester**".into(),
         },
     ];
@@ -814,20 +814,20 @@ async fn raw_tail_drops_addressed_comments_but_moves_the_cursor() {
         comments: vec![
             CommentRef {
                 id: "c_seen".into(),
-                created_ms: 5,
                 database_id: None,
+                created_ms: 5,
                 body: "уже доставлено".into(),
             },
             CommentRef {
                 id: "c_plain".into(),
-                created_ms: 10,
                 database_id: None,
+                created_ms: 10,
                 body: "обычный коммент".into(),
             },
             CommentRef {
                 id: "c_q".into(),
-                created_ms: 20,
                 database_id: None,
+                created_ms: 20,
                 body: "**Вопрос q-1 к роли tester**".into(),
             },
         ],

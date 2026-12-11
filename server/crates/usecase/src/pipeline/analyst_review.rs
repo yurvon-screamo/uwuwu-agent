@@ -3,7 +3,7 @@
 //! мертвая пересоздается, между волнами - нативный автокомпакт.
 //! Отмена эфимерности #1588 старшим словом владельца 25.11.2026.
 
-use crate::bots::CompactPolicy;
+use crate::compact::CompactPolicy;
 use crate::error::UsecaseResult;
 use crate::pipeline::compact_pass::CompactPass;
 use crate::ports::{SessionInfo, SessionSpec, TaskBoardRepo, TickStateStore};

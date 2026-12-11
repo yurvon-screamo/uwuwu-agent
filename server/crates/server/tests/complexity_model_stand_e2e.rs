@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions, BEARER};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -104,7 +104,7 @@ async fn complexity_edit_switches_the_live_session_model() {
     let receipt = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_edit",
         json!({"number": 903, "project": "stand", "complexity": "high"}),
     )

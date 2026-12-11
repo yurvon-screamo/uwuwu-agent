@@ -30,8 +30,7 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
             &[
                 "For a fix by mechanism, check all occurrences of the mechanism. Deliver either a class fix or an explicit exception list with reasons.",
                 "Growing file-complexity in a touched file between tasks is Common at minimum. A note in the file header does not close it.",
-                "Transport self-check and blind-catalog rule",
-                "`~/uwuwu-agent/scripts/uwu-mcp-call.sh check`",
+                "Blind-catalog rule",
                 "`opencode api get /api/mcp` decides",
                 "2 minutes for the catalog-change",
                 "Never hand-roll raw MCP clients",
@@ -305,6 +304,37 @@ fn direct_entry_on_live_row_clause_is_present_in_agents_md() {
         &[
             "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft with full depth, then `task_claim` and the direct-row finish (Review + PR cell); the flag cannot be set — a question to the owner before the first factory status.",
         ],
+    );
+}
+
+/// #2318 S0/S2: tracked `opencode.json` — сервер uwuwu в OAuth-режиме:
+/// нет `oauth: false` (иначе `opencode mcp auth` флоу не запускает), нет
+/// заголовка Authorization со статичным токеном (после сноса bearer
+/// каждый запрос ловил бы 401), URL канонический — переезд на railway-
+/// домен ронял бинарь сверкой покрытия resource.
+#[test]
+fn opencode_json_uwuwu_server_is_oauth_mode_2318() {
+    let config = repo_file("opencode.json");
+    let v: serde_json::Value =
+        serde_json::from_str(&config).expect("opencode.json — валидный JSON");
+    let srv = &v["mcp"]["servers"]["uwuwu"];
+    assert_eq!(srv["url"], "https://mcp.agent.uwuwu.net/mcp", "{srv}");
+    assert_ne!(
+        srv.get("oauth"),
+        Some(&serde_json::Value::Bool(false)),
+        "oauth: false отключает OAuth-флоу клиента: {srv}"
+    );
+    // Поиск ключа без учёта регистра: HTTP-заголовок регистронезависим,
+    // строчный `authorization` пина обязан ловить так же, как канон.
+    let auth_header = srv.get("headers").and_then(|h| {
+        h.as_object().and_then(|m| {
+            m.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("Authorization"))
+        })
+    });
+    assert!(
+        auth_header.is_none(),
+        "статичный Authorization в tracked-конфиге мёртв после #2318: {srv}"
     );
 }
 

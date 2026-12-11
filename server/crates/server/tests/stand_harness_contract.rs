@@ -151,6 +151,7 @@ fn stand_drop_kills_and_reaps_both_children() {
         server,
         port: 0,
         mock_port: 0,
+        token: String::new(),
     };
     assert!(process_alive(mock_pid), "холостой mock жив до drop");
     assert!(process_alive(server_pid), "холостой server жив до drop");

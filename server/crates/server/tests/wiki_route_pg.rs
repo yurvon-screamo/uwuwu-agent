@@ -1,6 +1,6 @@
 //! PG-интеграционные тесты маршрута артефакта GET /wiki/<slug> (uwuwu#2277):
 //! живой док 200, ?rev= живая/удалённая/неизвестная ревизии, diff ?from=&to=,
-//! половинчатый diff — 400, гейт bearer и кука oc_gate.
+//! половинчатый diff — 400, гейт только кука oc_gate (#2318).
 
 #[allow(dead_code)]
 #[path = "../src/db/mod.rs"]
@@ -27,7 +27,6 @@ use http_body_util::BodyExt;
 use search::support::pg_test;
 use std::sync::Arc;
 use tower::ServiceExt;
-use uwuwu_usecase::TickOutcome;
 
 const SLUG: &str = "Projects/uwuwu/Route";
 const REV1: &str = "1111111111111111111111111111111111111111";
@@ -63,9 +62,7 @@ async fn seeded_app() -> Option<(axum::Router, search::support::PgTest)> {
     }
     drop(client);
     let state = Arc::new(http_api::AppState {
-        bearer: Arc::new("s3cret".into()),
         mode: "observe",
-        tick: Arc::new(std::sync::RwLock::new(TickOutcome::default())),
         wiki_db: Some(pg.pool.clone()),
         gate_cookie: Some(Arc::new("oc_gate=xyz".into())),
         ui: None,
@@ -73,10 +70,10 @@ async fn seeded_app() -> Option<(axum::Router, search::support::PgTest)> {
     Some((http_api::router(state), pg))
 }
 
-async fn get(app: &axum::Router, uri: &str, bearer: bool) -> (StatusCode, String, String) {
+async fn get(app: &axum::Router, uri: &str, with_cookie: bool) -> (StatusCode, String, String) {
     let mut req = Request::builder().uri(uri);
-    if bearer {
-        req = req.header("authorization", "Bearer s3cret");
+    if with_cookie {
+        req = req.header("cookie", "oc_gate=xyz");
     }
     let res = app
         .clone()
@@ -95,7 +92,7 @@ async fn get(app: &axum::Router, uri: &str, bearer: bool) -> (StatusCode, String
 }
 
 #[tokio::test]
-async fn live_doc_200_with_bearer_and_cookie() {
+async fn live_doc_200_with_cookie_and_bearer_header_alone_is_401() {
     let Some((app, pg)) = seeded_app().await else {
         return;
     };
@@ -104,7 +101,21 @@ async fn live_doc_200_with_bearer_and_cookie() {
     assert!(ctype.contains("text/markdown"), "{ctype}");
     assert_eq!(body, "# Route v2\n");
 
-    // Кука гейта вместо bearer.
+    // Bearer-заголовок без куки гейт не открывает (#2318).
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/wiki/{SLUG}"))
+                .header("authorization", "Bearer s3cret")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // Кука гейта среди прочих.
     let res = app
         .clone()
         .oneshot(

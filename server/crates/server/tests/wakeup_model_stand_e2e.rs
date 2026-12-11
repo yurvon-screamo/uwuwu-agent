@@ -19,7 +19,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions, BEARER};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -164,7 +164,7 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
     let comment = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_comment",
         json!({"number": 903, "text": "продолжай с актуальной моделью", "project": "stand"}),
     )
@@ -241,7 +241,7 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
     let repeat = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_comment",
         json!({"number": 903, "text": "ещё коммент", "project": "stand"}),
     )
@@ -333,7 +333,7 @@ async fn wakeup_without_variant_does_not_loop_model_switch() {
         let comment = mcp_call(
             &http,
             stand.port,
-            BEARER,
+            &stand.token,
             "task_comment",
             json!({"number": 903, "text": text, "project": "stand"}),
         )

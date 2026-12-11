@@ -200,7 +200,7 @@ pub(super) fn analyst_compact_uc(
     state: Arc<MemState>,
     sessions: Arc<FakeSessions>,
     clock: Arc<dyn Clock>,
-    policy: Option<crate::bots::CompactPolicy>,
+    policy: Option<crate::compact::CompactPolicy>,
     cup: usize,
 ) -> AnalystUseCase {
     AnalystUseCase {
@@ -237,7 +237,7 @@ pub(super) fn review_compact_uc(
     state: Arc<MemState>,
     sessions: Arc<FakeSessions>,
     clock: Arc<dyn Clock>,
-    policy: Option<crate::bots::CompactPolicy>,
+    policy: Option<crate::compact::CompactPolicy>,
     cup: usize,
 ) -> AnalystReviewUseCase {
     AnalystReviewUseCase {
@@ -265,8 +265,8 @@ pub(super) fn review_compact_uc(
 
 /// Политика прохода тестов: те же числа, что в живом конфиге — idle 4ч,
 /// доля 62%, коулдаун 1ч (санкция владельца 25.11 в #1607).
-pub(super) fn compact_policy_1607() -> crate::bots::CompactPolicy {
-    crate::bots::CompactPolicy {
+pub(super) fn compact_policy_1607() -> crate::compact::CompactPolicy {
+    crate::compact::CompactPolicy {
         idle_ms: 240 * 60_000,
         min_context_pct: 62.0,
         cooldown_ms: 60 * 60_000,

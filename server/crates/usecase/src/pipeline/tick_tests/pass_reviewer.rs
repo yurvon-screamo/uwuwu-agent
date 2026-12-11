@@ -174,7 +174,7 @@ async fn reviewer_recreates_on_checkout_divergence() {
 async fn reviewer_compact_fires_on_idle_master() {
     // #1634 срез 3: idle + занятость — нативный compact мастер-сессии.
     // e2e-контур: мок часов/порогов вместо реальных 240 мин idle.
-    use crate::bots::{compact_verdict, CompactFacts, CompactPolicy};
+    use crate::compact::{compact_verdict, CompactFacts, CompactPolicy};
     let policy = CompactPolicy {
         idle_ms: 1,
         min_context_pct: 1.0,
@@ -339,7 +339,7 @@ async fn reviewer_compact_skips_dead_binding() {
         comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
-    let policy = crate::bots::CompactPolicy {
+    let policy = crate::compact::CompactPolicy {
         idle_ms: 1,
         min_context_pct: 1.0,
         cooldown_ms: 0,
@@ -394,7 +394,7 @@ async fn reviewer_compact_skips_unknown_binding() {
         comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
-    let policy = crate::bots::CompactPolicy {
+    let policy = crate::compact::CompactPolicy {
         idle_ms: 1,
         min_context_pct: 1.0,
         cooldown_ms: 0,
@@ -453,7 +453,7 @@ async fn reviewer_compact_held_when_cup_full() {
         comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
     });
-    let policy = crate::bots::CompactPolicy {
+    let policy = crate::compact::CompactPolicy {
         idle_ms: 1,
         min_context_pct: 1.0,
         cooldown_ms: 0,

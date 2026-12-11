@@ -6,7 +6,6 @@
 
 mod api;
 mod board;
-mod bots;
 mod clean_journal;
 mod clock;
 #[cfg(test)]
@@ -49,9 +48,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
-use uwuwu_usecase::{
-    Clock as _, ExecutorLoudness, IncidentLoudness, TaskBoardRepo, TickOutcome, TickUseCase,
-};
+use uwuwu_usecase::{Clock as _, ExecutorLoudness, IncidentLoudness, TaskBoardRepo, TickUseCase};
 
 /// Разрешение капа спавнов: переменная окружения перебивает снимок
 /// uwuwu#1798; нечисловое значение игнорируется (прежнее поведение).
@@ -156,13 +153,7 @@ fn build_sessions(
     cfg: &Config,
     secrets: &config::Secrets,
     clock: Arc<dyn uwuwu_usecase::Clock>,
-) -> Result<
-    (
-        Arc<dyn uwuwu_usecase::AgentSessionGateway>,
-        Arc<uwuwu_usecase::SessionRouter>,
-    ),
-    String,
-> {
+) -> Result<Arc<uwuwu_usecase::SessionRouter>, String> {
     let raw_default: Arc<dyn uwuwu_usecase::AgentSessionGateway> =
         Arc::new(executor::OpencodeClient::new(
             cfg.executor.url.clone(),
@@ -237,7 +228,7 @@ fn build_sessions(
         named,
         by_project,
     ));
-    Ok((raw_default, router))
+    Ok(router)
 }
 
 /// Blob-канал (#1292): приватный бакет Tigris через env UWUWU_S3_*.
@@ -440,9 +431,9 @@ async fn run(
             )
         }
     };
-    // Исполнители и роутер «проект → executor» (#1203); боты — raw-дефолт
+    // Исполнители и роутер «проект → executor» (#1203)
     let clock = Arc::new(clock::SystemClock);
-    let (raw_default, sessions) = build_sessions(&cfg, &secrets, clock.clone())?;
+    let sessions = build_sessions(&cfg, &secrets, clock.clone())?;
     // PR-гейт: диспетчер по хосту PR-URL — GitHub + Gitea (#1269)
     let prs = Arc::new(prgate::RoutedPrGateway::new(
         github::GhPrGateway::new(secrets.gh_token.clone()),
@@ -492,7 +483,6 @@ async fn run(
         quota,
     });
 
-    let shared: Arc<std::sync::RwLock<TickOutcome>> = Arc::default();
     let mode_label: &'static str = match plan.mode {
         uwuwu_usecase::Mode::Observe => "observe",
         uwuwu_usecase::Mode::Live => "live",
@@ -557,20 +547,6 @@ async fn run(
         Some(mem) => mem.clone(),
         None => Arc::new(wiki::PostgresWiki::new(
             wiki_pool.clone().expect("pool собран вне memory-режима"),
-        )),
-    };
-    // Ассеты ботов (#1171): прод — коммит в hub-репо (ff-only), e2e/
-    // memory — приёмник стенда (полный media-флоу без GitHub).
-    let asset_store: Arc<dyn uwuwu_usecase::bots::BotAssetStore> = match &memory_hub {
-        Some(_) => Arc::new(bots::MemoryAssetStore::default()),
-        None => Arc::new(bots::GitAssetStore::new(
-            Arc::new(bots::GitWriter::new(
-                cfg.hub.repo.clone(),
-                "main".to_string(),
-                secrets.gh_token.clone(),
-            )),
-            cfg.hub.repo.clone(),
-            "main".to_string(),
         )),
     };
     // Семантика: PostgreSQL/pgvector + локальная Ollama через релей (#1687, #2216).
@@ -706,16 +682,14 @@ async fn run(
         })
     });
     let http_state = Arc::new(api::AppState {
-        bearer: Arc::new(secrets.bearer.clone()),
         mode: mode_label,
-        tick: shared.clone(),
         wiki_db: wiki_pool.clone(),
         gate_cookie: secrets.opencode_gate_cookie.clone().map(Arc::new),
         ui: ui_state,
     });
-    // OAuth 2.1 для MCP-клиентов (#1814): секция [oauth] отсутствует —
-    // None, поведение сети как раньше. Секция без env не доезжает сюда:
-    // secrets() громко отказал на старте.
+    // OAuth 2.1 для MCP-клиентов (#1814): единственный гейт /mcp
+    // (#2318). Секция [oauth] отсутствует — None: /mcp fail-closed 401.
+    // Секция без env не доезжает сюда: secrets() отказал на старте.
     let mut app = api::http_router(http_state);
     let mut mcp_oauth = None;
     if let (Some(oauth_cfg), Some(password)) = (&cfg.oauth, &secrets.oauth_login_password) {
@@ -730,7 +704,6 @@ async fn run(
         mcp_oauth = Some(gate);
     }
     let mcp_state = Arc::new(api::McpState {
-        bearer: Arc::new(secrets.bearer.clone()),
         tools: tool_hub,
         oauth: mcp_oauth,
     });
@@ -746,7 +719,7 @@ async fn run(
         .map(|(token, chat)| {
             (
                 Arc::new(tg::TelegramClient::new(token))
-                    as Arc<dyn uwuwu_usecase::bots::TelegramGateway>,
+                    as Arc<dyn uwuwu_usecase::tg::TelegramGateway>,
                 chat,
             )
         });
@@ -806,10 +779,10 @@ async fn run(
     // минутных полей секции. Одна политика — два потребителя: проход
     // ботов и проход мастер-сессий аналитики (доля 40% — санкция
     // владельца 26.11 в #1676: flash ~192k, 5.4 ~312k).
-    let compact_policy: Option<uwuwu_usecase::bots::CompactPolicy> =
+    let compact_policy: Option<uwuwu_usecase::compact::CompactPolicy> =
         cfg.compact
             .clone()
-            .map(|c| uwuwu_usecase::bots::CompactPolicy {
+            .map(|c| uwuwu_usecase::compact::CompactPolicy {
                 idle_ms: c.idle_min * 60_000,
                 min_context_pct: c.min_context_pct,
                 cooldown_ms: c.cooldown_min * 60_000,
@@ -848,7 +821,7 @@ async fn run(
             compact: cfg
                 .compact
                 .clone()
-                .map(|c| uwuwu_usecase::bots::CompactPolicy {
+                .map(|c| uwuwu_usecase::compact::CompactPolicy {
                     idle_ms: c.idle_min * 60_000,
                     min_context_pct: c.min_context_pct,
                     cooldown_ms: c.cooldown_min * 60_000,
@@ -922,46 +895,6 @@ async fn run(
             }),
         });
     }
-    {
-        // боты (#1150): тик супервизора быстрый (wiki-скан) — обычный
-        // сайдкар; long-poll живёт в per-bot задачах. Сессии ботов —
-        // через raw-гейтвей дефолтного исполнителя (вне спавн-бюджета/CUP;
-        // маршрутизация ботов по executor — вне скоупа #1203)
-        let bot_sessions: Arc<dyn uwuwu_usecase::AgentSessionGateway> = raw_default.clone();
-        let mut bot_supervisor = bots::BotSupervisor::new(bots::supervisor::BotSupervisorDeps {
-            wiki: wiki.clone(),
-            sessions: bot_sessions,
-            state: state.clone(),
-            assets: asset_store.clone(),
-            tick_state: state.clone() as Arc<dyn uwuwu_usecase::TickStateStore>,
-            clock: clock.clone(),
-            make_tg: Arc::new(|token| {
-                Arc::new(tg::TelegramClient::new(token.to_string()))
-                    as Arc<dyn uwuwu_usecase::bots::TelegramGateway>
-            }),
-            model_aliases: spawn_models.aliases().clone(),
-        });
-        // Политика построена выше (общая для ботов и аналитики, #1607).
-        bot_supervisor.compact = compact_policy;
-        // Алиасы fm ботов — та же карта [executor.model_aliases], что и у
-        // агентов (#1767); raw-модель задана один раз.
-        bot_supervisor.model_aliases = spawn_models.aliases().clone();
-        let bot_supervisor = Arc::new(bot_supervisor);
-        sidecars.push(Sidecar {
-            name: "bots".into(),
-            timeout: Some(sidecar_timeout()),
-            tick: Box::new(move || {
-                let s = bot_supervisor.clone();
-                Box::pin(async move {
-                    if is_observe {
-                        return Ok(());
-                    }
-                    s.tick().await
-                })
-            }),
-        });
-    }
-
     {
         // клин холодного ящика (#1293): терминальные строки старше
         // sweep_days суток уходят в архив Projects v2 — снапшот несёт
@@ -1088,7 +1021,6 @@ async fn run(
         poll_sec: uwuwu_usecase::runtime_values::poll_sec(),
         plan,
         usecase,
-        shared,
         board: board.clone(),
         sidecars: Arc::new(sidecars),
         notify,
@@ -1309,12 +1241,11 @@ struct TickLoopArgs {
     poll_sec: u64,
     plan: Arc<uwuwu_usecase::TickPlan>,
     usecase: Arc<TickUseCase>,
-    shared: Arc<std::sync::RwLock<TickOutcome>>,
     /// Коммент на строку при потере работы (#1980): один на эпизод.
     board: Arc<dyn TaskBoardRepo>,
     sidecars: Arc<Vec<Sidecar>>,
     /// ТГ-сигнализация инцидентов сталл-детекта (#1281); None — off.
-    notify: Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    notify: Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     clock: Arc<dyn uwuwu_usecase::Clock>,
 }
 
@@ -1322,7 +1253,7 @@ struct TickLoopArgs {
 /// при превышении порога и истёкшем cooldown — один ТГ-сигнал владельцу
 /// (канон «строка сбоя + ТГ» UC-02). [notify] не настроен — громкий лог.
 async fn incident_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     loudness: &mut IncidentLoudness,
     now_ms: u64,
 ) {
@@ -1361,7 +1292,7 @@ async fn incident_signal(
 /// контура; владельцу нужен факт начала окна — один ТГ на окно
 /// (порог и кулдаун из [pipeline]). [notify] не настроен — громкий лог.
 async fn limit_pause_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     loudness: &mut IncidentLoudness,
     now_ms: u64,
     rows_paused: usize,
@@ -1399,7 +1330,7 @@ async fn limit_pause_signal(
 /// скользящее окно — один ТГ-сигнал владельцу per-executor через тот же
 /// инцидент-контур #1281. [notify] не настроен — громкий лог.
 async fn executor_unavailable_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     incidents: &mut ExecutorLoudness,
     executor: &str,
     now_ms: u64,
@@ -1442,7 +1373,7 @@ async fn executor_unavailable_signal(
 /// дошёл до `action.failed`. Один сигнал на эпизод; `[notify]` не настроен —
 /// честная строка `loss.unnotified`, не «доставлено».
 async fn transport_loss_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     loudness: &mut IncidentLoudness,
     now_ms: u64,
     losses: usize,
@@ -1518,7 +1449,7 @@ async fn post_transport_loss_comments(
 /// сигнал ёмкости: очереди кандидатов гасят волной. [notify] не настроен
 /// — громкий лог.
 async fn preempt_pressure_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     loudness: &mut IncidentLoudness,
     now_ms: u64,
 ) {
@@ -1558,7 +1489,6 @@ async fn tick_loop(args: TickLoopArgs) {
         poll_sec,
         plan,
         usecase,
-        shared,
         board,
         sidecars,
         notify,
@@ -1655,7 +1585,6 @@ async fn tick_loop(args: TickLoopArgs) {
                     )
                     .await;
                 }
-                *shared.write().expect("tick lock") = outcome;
             }
             Err(e) => {
                 // тик не роняет сервер: следующий проход через poll_sec
