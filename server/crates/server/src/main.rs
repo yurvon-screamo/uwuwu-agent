@@ -30,6 +30,7 @@ mod quota_tests;
 mod rename_journal;
 mod s3;
 mod search;
+mod secrets;
 #[cfg(test)]
 mod sidecar_timeout_tests;
 mod state;
@@ -254,6 +255,62 @@ fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobU
     )))
 }
 
+/// Хранилище секретов (#1892): секции `[secrets]` нет — Missing (тулы
+/// отказывают громко); файл не открылся — Broken (сервер стартует, файл
+/// не перезаписывается); проекты-бакеты — все `[[project]]` конфига,
+/// включая записи-владельцы без конвейера (NFT-4).
+fn build_secrets_usecase(
+    cfg: &Config,
+    config_path: &std::path::Path,
+) -> Arc<uwuwu_usecase::SecretsUseCase> {
+    let projects: Vec<String> = cfg
+        .project
+        .iter()
+        .map(|p| p.name.trim().to_string())
+        .collect();
+    let Some(section) = &cfg.secrets else {
+        return Arc::new(uwuwu_usecase::SecretsUseCase::missing(projects));
+    };
+    let path = cfg.state_path(config_path).with_file_name("secrets.redb");
+    // Родительский каталог может отсутствовать на свежем вложенном
+    // UWUWU_STATE_PATH (создаст его только первый сейв state): создать
+    // заранее, иначе стор уйдёт в Broken до следующего рестарта (#1892 review).
+    if let Some(parent) = path.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            tracing::warn!(
+                event = "secrets.store_broken",
+                path = %parent.display(),
+                reason = %e,
+                "каталог хранилища секретов не создан: тулы будут отказывать"
+            );
+        }
+    }
+    match secrets::RedbSecretStore::open(&path, section.cache_size_bytes, projects.clone()) {
+        Ok(store) => {
+            tracing::info!(
+                event = "secrets.store_open",
+                path = %path.display(),
+                cache_size_bytes = section.cache_size_bytes,
+                projects = projects.len(),
+                "хранилище секретов открыто"
+            );
+            Arc::new(uwuwu_usecase::SecretsUseCase::ready(
+                Arc::new(store),
+                projects,
+            ))
+        }
+        Err(reason) => {
+            tracing::error!(
+                event = "secrets.store_broken",
+                path = %path.display(),
+                reason = %reason,
+                "хранилище секретов не открыто: secret_* тулы будут отказывать, файл не тронут"
+            );
+            Arc::new(uwuwu_usecase::SecretsUseCase::broken(reason, projects))
+        }
+    }
+}
+
 async fn run(
     cfg: Config,
     secrets: config::Secrets,
@@ -438,6 +495,9 @@ async fn run(
     // Blob-канал (#1292): сборка из env — см. build_blob_usecase.
     let blobs_usecase = build_blob_usecase(&cfg.blob)?;
 
+    // Хранилище секретов (#1892): redb рядом со state.json — см. build_secrets_usecase.
+    let secrets_usecase = build_secrets_usecase(&cfg, &config_path);
+
     // Писатель один: комментарий вопроса/ответа публикуется тем же
     // write-путём, что и обычный коммент (#2007).
     let task_writer = Arc::new(uwuwu_usecase::TaskWriteUseCase {
@@ -458,6 +518,7 @@ async fn run(
 
     let tool_hub = Arc::new(api::ToolHub {
         blobs: blobs_usecase,
+        secrets: secrets_usecase,
         tasks: task_view,
         goals: goals_view,
         docs: Arc::new(uwuwu_usecase::DocsView::new(wiki.clone())),

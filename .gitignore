@@ -11,6 +11,9 @@ memory/content/
 *.db-shm
 *.db-wal
 
+# Локальный файл хранилища секретов (#1892): значения уезжать в коммит не должны
+*.redb
+
 # Windows artefacts
 memory/nul
 nul
