@@ -3686,7 +3686,7 @@ async fn docs_grep_prefix_miss_is_zero_not_a_refusal() {
 }
 
 /// Пин тестировщика uwuwu#2053: главный путь тула по проводу MCP.
-/// Диспетчерные пины выше не покрывают JSON-RPC-конверт и bearer —
+/// Диспетчерные пины выше не покрывают JSON-RPC-конверт и OAuth-гейт —
 /// агент видит именно их, а не результат прямого `tools.call`.
 #[tokio::test]
 async fn docs_grep_over_mcp_wire_returns_string_header_and_parseable_hits() {

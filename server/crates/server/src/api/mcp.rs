@@ -371,7 +371,7 @@ mod tests {
     }
 
     /// Лимит тела отрезает на extractor'е: тело сверх BODY_LIMIT_BYTES —
-    /// 413 до bearer/парсинга (дефолт 2 MiB отрезал бы blob_put молча, #1292).
+    /// 413 до OAuth-гейта/парсинга (дефолт 2 MiB отрезал бы blob_put молча, #1292).
     #[tokio::test]
     async fn oversized_body_is_rejected_with_413() {
         let (app, token, _dir) = app().await;
@@ -865,7 +865,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn discover_without_bearer_is_401() {
+    async fn discover_without_token_is_401() {
         let (app, _token, _dir) = app().await;
         let response = app
             .clone()
