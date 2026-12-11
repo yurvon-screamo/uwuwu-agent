@@ -1107,16 +1107,19 @@ async fn first_wakeup_without_seen_delivers_all_after_reader_birth() {
             CommentRef {
                 id: "before-birth".into(),
                 created_ms: 1500,
+                database_id: None,
                 body: "дородовой коммент".into(),
             },
             CommentRef {
                 id: "verdict".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "вердикт ревьюера".into(),
             },
             CommentRef {
                 id: "later".into(),
                 created_ms: 7000,
+                database_id: None,
                 body: "чужой коммент после".into(),
             },
         ],
@@ -1149,6 +1152,7 @@ async fn first_wakeup_without_seen_delivers_all_after_reader_birth() {
 fn tail_comment(id: &str, created_ms: u64) -> CommentRef {
     CommentRef {
         id: id.into(),
+        database_id: None,
         created_ms,
         body: format!("тело {id}"),
     }

@@ -1,0 +1,158 @@
+use super::*;
+
+/// Стадия по спавн-промпту → канон-переход, который делает «агент» этой
+/// стадии. Маркеры — импорт из источника (STAGE_PROMPTS spawn_prompt,
+/// ANALYST*_WAVE_MARKER волн): правка промпта константой доезжает сюда
+/// автоматически; волны аналитика классифицируются своими маркерами.
+/// Возвращает (ключ стадии, статус-цель, вердикт-строка).
+pub(crate) fn stage_action_of_prompt(
+    prompt: &str,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    use uwuwu_usecase::{ANALYST_REVIEW_WAVE_MARKER, ANALYST_WAVE_MARKER, STAGE_PROMPTS};
+    let slot_stage = STAGE_PROMPTS
+        .iter()
+        .find(|(_, m)| prompt.contains(m))
+        .map(|(slot, _)| *slot);
+    // (стадия, статус-цель, вердикт-строка для коммента)
+    Some(match slot_stage {
+        Some(uwuwu_domain::Slot::Design) => {
+            ("design", "Plan review", "план собран, на ревью (мок)")
+        }
+        Some(uwuwu_domain::Slot::PlanReview) => ("plan", "In Progress", "план approve (мок)"),
+        Some(uwuwu_domain::Slot::Dev) => ("dev", "Result review", "реализация завершена (мок)"),
+        Some(uwuwu_domain::Slot::ResultReview) => ("result", "Testing", "ревью approve (мок)"),
+        // дефолт стенда: pass с тест-коммитами → ревью тестирования (#1413)
+        Some(uwuwu_domain::Slot::Test) => (
+            "test",
+            "Testing review",
+            "тест pass, есть тест-коммиты (мок)",
+        ),
+        Some(uwuwu_domain::Slot::TestReview) => {
+            ("test-review", "Review", "тест-ревью: чисто (мок)")
+        }
+        _ if prompt.contains(
+            ANALYST_WAVE_MARKER
+                .split("{project}")
+                .next()
+                .unwrap_or_default(),
+        ) =>
+        {
+            ("analys", "Review Analys", "аналитика: проработано (мок)")
+        }
+        _ if prompt.contains(
+            ANALYST_REVIEW_WAVE_MARKER
+                .split("{project}")
+                .next()
+                .unwrap_or_default(),
+        ) =>
+        {
+            ("analys-review", "Todo", "ревью аналитики: approve (мок)")
+        }
+        // wakeup/крон/дример/прочее: без перехода статуса
+        _ => ("other", "", "сводка (мок)"),
+    })
+}
+
+/// Сценарный вердикт ревью-стадии из MOCK_VERDICTS (очередь
+/// «stage:verdict» через «;», напр. «plan:request_changes;result:approve»).
+/// Расходуется по порядку; пустая очередь/нет записи — дефолт (approve).
+/// request_changes: plan → Design (возврат на утряску), result →
+/// In Progress (на доработку) — кейс ре-энтри (инцидент #1046).
+pub(crate) fn scripted_verdict(verdicts: &Mutex<Vec<String>>, stage: &str) -> Option<String> {
+    let mut q = verdicts.lock().expect("verdicts");
+    let prefix = format!("{stage}:");
+    let pos = q.iter().position(|v| v.starts_with(&prefix))?;
+    Some(q.remove(pos))
+}
+
+/// Действие «агента» при wakeup по ТЕКУЩЕМУ СТАТУСУ строки (стадию из
+/// промпта не извлечь — wakeup-промпт общий). Дев дорабатывает и ведёт
+/// на ревью, ревью-стадии подтверждают, тест проходит. Статусы с доски
+/// резолвятся доменно (parse_status — канон и легаси до rename #1383).
+pub(crate) fn action_for_status(status: &str) -> (&'static str, &'static str) {
+    use uwuwu_usecase::parse_status;
+    match parse_status(status) {
+        uwuwu_domain::Status::Design => ("Plan review", "план доработан (мок)"),
+        uwuwu_domain::Status::InProgress => ("Result review", "доработка завершена (мок)"),
+        uwuwu_domain::Status::ReviewResult => ("Testing", "ревью approve (мок)"),
+        // дефолт стенда: pass с тест-коммитами → ревью тестирования (#1413)
+        uwuwu_domain::Status::Testing => ("Testing review", "тест pass, есть тест-коммиты (мок)"),
+        uwuwu_domain::Status::ReviewTesting => ("Review", "тест-ревью approve (мок)"),
+        uwuwu_domain::Status::ReviewPlan => ("In Progress", "план approve (мок)"),
+        _ => ("", "сводка (мок)"),
+    }
+}
+
+/// Номер задачи из title сессии («#42 …»).
+pub(crate) fn task_number_of(title: &str) -> Option<u64> {
+    title
+        .strip_prefix('#')?
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Номера строк волн аналитики из промпта (строки списка «- #N «…»»).
+pub(crate) fn wave_numbers(prompt: &str) -> Vec<u64> {
+    prompt
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim().strip_prefix("- #")?;
+            l.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+        })
+        .collect()
+}
+
+/// Контекст MCP-вызовов мока: группирует базу, токен и проект одного вызова,
+/// чтобы хелперы «агента» не несли каждую строку отдельным параметром.
+pub(crate) struct McpCtx {
+    pub(crate) base: String,
+    pub(crate) token: String,
+    pub(crate) project: String,
+}
+
+impl McpCtx {
+    pub(crate) fn project_of(&self, mut args: Value) -> Value {
+        if !self.project.is_empty() {
+            args["project"] = Value::String(self.project.clone());
+        }
+        args
+    }
+}
+
+/// MCP-вызов uwuwu-server (tools/call). Ошибки — в лог, не роняют мок.
+pub(crate) async fn mcp_call(base: &str, token: &str, tool: &str, args: Value) -> String {
+    let client = reqwest::Client::new();
+    let mut req = client
+        .post(format!("{base}/mcp"))
+        .timeout(Duration::from_secs(45))
+        .json(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": tool, "arguments": args }
+        }));
+    if !token.is_empty() {
+        req = req.bearer_auth(token);
+    }
+    match req.send().await {
+        Ok(resp) => {
+            let status = resp.status();
+            // JSON-RPC ошибки живут в теле при HTTP 200 — логируем результат
+            let body: Value = resp.json().await.unwrap_or(Value::Null);
+            let is_err = body["result"]["isError"].as_bool().unwrap_or(false);
+            let text = body["result"]["content"][0]["text"].as_str().unwrap_or("");
+            if is_err {
+                tracing::warn!(event = "mock.mcp_rejected", tool, %status, reply = %text,
+                    "uwuwu отклонил вызов");
+            } else {
+                tracing::info!(event = "mock.mcp_call", tool, %status, reply = %text,
+                    "→ uwuwu");
+            }
+            text.to_string()
+        }
+        Err(e) => {
+            tracing::warn!(event = "mock.mcp_failed", tool, error = %e, "uwuwu недоступен");
+            String::new()
+        }
+    }
+}
