@@ -661,11 +661,12 @@ async fn fact_track_row_finishes_to_review() {
             11,
             TaskPatch {
                 status: Some(Status::UserReview),
+                verdict: Some(ReviewVerdict::Approve),
                 ..Default::default()
             },
         )
         .await
-        .expect("fact_track-ребро ReviewResult → Review открыто флагом");
+        .expect("fact_track-ребро ReviewResult → Review открыто флагом и вердиктом (#2279)");
     assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
 }
 
@@ -1131,9 +1132,19 @@ async fn assert_cache_edge_no_fresh_read(
     fields: Arc<dyn IssueFieldStore>,
     carrier: Status,
     target: Status,
+    verdict: Option<ReviewVerdict>,
 ) -> Arc<StaleBoard> {
     let board = board(carrier, carrier, Some(carrier), false);
-    edit_status_with(&board, fields, target)
+    writer_with(board.clone(), fields)
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status: Some(target),
+                verdict,
+                ..Default::default()
+            },
+        )
         .await
         .expect("легальное ребро по кеш-виду проходит fast path");
     assert_eq!(board.writes(), vec![(11, target)]);
@@ -1155,6 +1166,7 @@ async fn ordinary_cache_edge_spends_no_fresh_read() {
         Arc::new(FilledFields),
         Status::InProgress,
         Status::ReviewResult,
+        None,
     )
     .await;
 }
@@ -1171,6 +1183,7 @@ async fn direct_cache_edge_spends_no_fresh_read() {
         Arc::new(DirectFields),
         Status::InProgress,
         Status::UserReview,
+        None,
     )
     .await;
 }
@@ -1184,8 +1197,86 @@ async fn fact_track_cache_edge_spends_no_fresh_read() {
         Arc::new(FactTrackFields),
         Status::ReviewResult,
         Status::UserReview,
+        Some(ReviewVerdict::Approve),
     )
     .await;
+}
+
+/// Вердиктный гейт короткой глубины (#2279, профилактика #1998):
+/// ребро ReviewResult → Review на lite/fast доменом открыто, но Review
+/// ставит ревьюер результатом раунда — без `verdict: approve` в том же
+/// вызове write-path отказывает на обеих ветках guard_current:
+/// свежей (кеш-вид = target или отсутствует) и кеш-ветке, включая
+/// stale-cache подветку со свежей сверкой. Мутации при отказе нет.
+#[tokio::test]
+async fn short_row_review_without_approve_is_refused_on_all_guard_branches() {
+    // (носитель, кеш-вид): свежая ветка — кеша нет (None) и кеш = target;
+    // кеш-ветка — кеш = ReviewResult; stale-cache — кеш отстаёт
+    // (InProgress), носитель живёт ReviewResult.
+    let branches: [(Status, Option<Status>); 4] = [
+        (Status::ReviewResult, None),
+        (Status::ReviewResult, Some(Status::UserReview)),
+        (Status::ReviewResult, Some(Status::ReviewResult)),
+        (Status::ReviewResult, Some(Status::InProgress)),
+    ];
+    for (carrier, cached) in branches {
+        for verdict in [None, Some(ReviewVerdict::RequestChanges)] {
+            let b = board(carrier, carrier, cached, false);
+            let err = writer_with(b.clone(), Arc::new(FactTrackFields))
+                .edit(
+                    "uwuwu",
+                    11,
+                    TaskPatch {
+                        status: Some(Status::UserReview),
+                        verdict,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .expect_err("без approve короткая строка в Review не уходит (#2279)");
+            let text = err.to_string();
+            assert!(
+                text.contains("requires verdict: approve"),
+                "отказ называет рецепт (кеш {cached:?}, вердикт {verdict:?}): {text}"
+            );
+            assert!(
+                b.writes().is_empty(),
+                "мутации нет (кеш {cached:?}, вердикт {verdict:?}): {:?}",
+                b.writes()
+            );
+        }
+    }
+}
+
+/// Позитив гейта #2279: `verdict: approve` в том же вызове открывает
+/// ребро на свежей и кеш-ветках (stale-cache сверка — с approve).
+#[tokio::test]
+async fn short_row_review_with_approve_passes_on_all_guard_branches() {
+    let branches: [(Status, Option<Status>); 3] = [
+        (Status::ReviewResult, None),
+        (Status::ReviewResult, Some(Status::ReviewResult)),
+        (Status::ReviewResult, Some(Status::InProgress)),
+    ];
+    for (carrier, cached) in branches {
+        let b = board(carrier, carrier, cached, false);
+        writer_with(b.clone(), Arc::new(FactTrackFields))
+            .edit(
+                "uwuwu",
+                11,
+                TaskPatch {
+                    status: Some(Status::UserReview),
+                    verdict: Some(ReviewVerdict::Approve),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("approve в том же вызове открывает ребро (#2279)");
+        assert_eq!(
+            b.writes(),
+            vec![(11, Status::UserReview)],
+            "запись ровно одна (кеш {cached:?})"
+        );
+    }
 }
 
 /// Фикстура вердикт-тестов (#1837): строка в Result review, state с

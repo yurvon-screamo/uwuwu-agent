@@ -624,7 +624,15 @@ impl TaskWriter for TaskWriteUseCase {
         if let Some(status) = patch.status {
             let answer = patch.owner_answer.as_deref();
             let (current, answer_used) = self
-                .guard_canon(&board, number, status, answer, patch.depth, patch.direct)
+                .guard_canon(
+                    &board,
+                    number,
+                    status,
+                    answer,
+                    patch.verdict,
+                    patch.depth,
+                    patch.direct,
+                )
                 .await?;
             owner_answer_ignored = answer.is_some() && !answer_used;
             verdict_without_transition = patch.verdict.is_some() && current == status;
@@ -1595,6 +1603,7 @@ impl TaskWriteUseCase {
         number: u64,
         status: Status,
         owner_answer: Option<&str>,
+        verdict: Option<ReviewVerdict>,
         patch_depth: Option<Depth>,
         patch_direct: Option<bool>,
     ) -> UsecaseResult<(Status, bool)> {
@@ -1613,6 +1622,11 @@ impl TaskWriteUseCase {
                 let direct = patch_direct.unwrap_or(carrier_direct);
                 let depth = patch_depth.unwrap_or(carrier_depth);
                 if uwuwu_domain::Status::can_transition_with(current, status, direct, depth) {
+                    if let Some(err) =
+                        Self::short_review_verdict_refusal(current, status, depth, verdict)
+                    {
+                        return Err(err);
+                    }
                     return Ok((current, false));
                 }
                 if uwuwu_domain::Status::can_transition_with_answer(
@@ -1641,6 +1655,11 @@ impl TaskWriteUseCase {
                 let direct = patch_direct.unwrap_or(carrier_direct);
                 let depth = patch_depth.unwrap_or(carrier_depth);
                 if uwuwu_domain::Status::can_transition_with(cached, status, direct, depth) {
+                    if let Some(err) =
+                        Self::short_review_verdict_refusal(cached, status, depth, verdict)
+                    {
+                        return Err(err);
+                    }
                     return Ok((cached, false));
                 }
                 if uwuwu_domain::Status::can_transition_with_answer(
@@ -1686,6 +1705,11 @@ impl TaskWriteUseCase {
                         depth,
                     }));
                 }
+                if let Some(err) =
+                    Self::short_review_verdict_refusal(fresh, status, depth, verdict)
+                {
+                    return Err(err);
+                }
                 tracing::warn!(
                     event = "board.guard_stale_cache",
                     number,
@@ -1695,6 +1719,35 @@ impl TaskWriteUseCase {
                 );
                 Ok((fresh, answer_used))
             }
+        }
+    }
+
+    /// Вердиктный гейт короткой глубины (#2279, профилактика #1998):
+    /// ребро ReviewResult → Review доменом открыто для lite/fast, но
+    /// Review на этом ребре ставит ревьюер результатом раунда — без
+    /// `verdict: approve` в том же вызове переход отказывается здесь,
+    /// на пути записи; доменный `can_transition_with` не трогается.
+    /// Полная глубина гейтом не затронута (ребро доменом закрыто).
+    /// Остаток принят владельцем: гейт актора не различает, подделанный
+    /// approve сессия разработчика передать может — закрывается
+    /// видимая форма обхода, не подделка.
+    fn short_review_verdict_refusal(
+        current: Status,
+        to: Status,
+        depth: Depth,
+        verdict: Option<ReviewVerdict>,
+    ) -> Option<UsecaseError> {
+        if depth.is_short()
+            && current == Status::ReviewResult
+            && to == Status::UserReview
+            && verdict != Some(ReviewVerdict::Approve)
+        {
+            Some(UsecaseError::Board(format!(
+                "transition {:?} → {:?} on a lite/fast row requires verdict: approve in the same call (#2279) — one write = transition + verdict; Review is set by the reviewer as the round verdict",
+                current, to
+            )))
+        } else {
+            None
         }
     }
 
