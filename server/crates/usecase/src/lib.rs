@@ -25,6 +25,7 @@ mod router_tests;
 pub mod runtime_values;
 #[cfg(test)]
 mod runtime_values_tests;
+pub mod secrets;
 pub use runtime_values::RuntimeValues;
 mod search;
 #[cfg(test)]
@@ -74,6 +75,7 @@ pub use ports::{
 };
 pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
+pub use secrets::{redact_values, SecretStore, SecretsUseCase};
 pub use spawn_models::SpawnModels;
 pub use tasks::board_status::{
     verify_attempts, BoardStatusRenameUseCase, BoardStatusRepo, RenameReport, StatusFieldImage,

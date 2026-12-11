@@ -30,6 +30,8 @@ pub struct ToolHub {
     pub crons: Arc<uwuwu_usecase::CronUseCase>,
     /// Blob-канал (#1292): вложения к задачам/докам через приватный S3.
     pub blobs: Arc<BlobUseCase>,
+    /// Хранилище секретов (#1892): redb на volume, бакет на проект.
+    pub secrets: Arc<uwuwu_usecase::SecretsUseCase>,
     /// Реестр целей проекта (#1216): milestones hub, префикс [проект] в тайтле.
     pub goals: Arc<uwuwu_usecase::GoalsView>,
     /// Вопросы агентов роли задачи (#2007): адресация «строка × роль».
@@ -59,6 +61,8 @@ const MUTATION_TOOLS: &[&str] = &[
     "task_body",
     "task_body_section",
     "blob_put",
+    "secret_put",
+    "secret_delete",
     "docs_write",
     "docs_append",
     "docs_delete",
@@ -106,6 +110,8 @@ const READ_TOOLS: &[&str] = &[
     "search",
     "session_export",
     "blob_get",
+    "secret_get",
+    "secret_list",
 ];
 
 /// Legacy-ключи: читаются хендлерами, в схему не рекламируются —
@@ -499,7 +505,8 @@ pub fn tool_descriptors() -> Value {
             "session_export",
             "Returns a string: the export text; the executor already unwrapped \
              the {data} envelope — do not look for a .data field. Export an opencode \
-             session (content for the dreamer/audit)",
+             session (content for the dreamer/audit); current secret values \
+             are replaced with <redacted> before delivery (#1892)",
             object(json!({
                 "session": string("session id (ses_…)")
             }))
@@ -602,6 +609,53 @@ pub fn tool_descriptors() -> Value {
             object(json!({ "key": string("key from blob_put (blobs/…) or \
                              a legacy key of a migrated attachment (assets/<path>)") }))
         ),
+        tool(
+            "secret_put",
+            "Returns a string: receipt with the secret reference \
+             (secret:<project>:<key>) for the wiki doc; the receipt says \
+             whether the key was created or overwritten and never contains \
+             the value. Store a secret value in the project's bucket \
+             (redb, #1892): project is required and has no default — an \
+             omitted project is refused, never silently routed to a \
+             default bucket. Key: 1-128 chars, no / : space ` | #",
+            object(json!({
+                "project": string("project name (required, no default)"),
+                "key": string("secret key (1-128 chars, no / : space ` | #)"),
+                "value": string("secret value; no length limit")
+            }))
+        ),
+        tool(
+            "secret_get",
+            "Returns a string: the secret value — to the caller only; \
+             nothing else is returned. Resolution of a wiki reference \
+             secret:<project>:<key>: read the project and key out of the \
+             reference and call with exactly those. project is required \
+             and has no default. A missing key is refused with the \
+             reference in the error text",
+            object(json!({
+                "project": string("project name (required, no default)"),
+                "key": string("secret key")
+            }))
+        ),
+        tool(
+            "secret_delete",
+            "Returns a string: receipt saying whether the key existed and \
+             was deleted, or was already absent. project is required and \
+             has no default",
+            object(json!({
+                "project": string("project name (required, no default)"),
+                "key": string("secret key")
+            }))
+        ),
+        tool(
+            "secret_list",
+            "Returns a string: newline-joined secret keys of the project \
+             bucket, without values; an empty bucket answers so explicitly. \
+             project is required and has no default",
+            object(json!({
+                "project": string("project name (required, no default)")
+            }))
+        ),
     ])
 }
 
@@ -667,6 +721,10 @@ impl ToolHub {
             "task_body_section" => self.task_body_section(&project, args).await,
             "blob_put" => self.blob_put(&project, args).await,
             "blob_get" => self.blob_get(args).await,
+            "secret_put" => self.secret_put(args).await,
+            "secret_get" => self.secret_get(args).await,
+            "secret_delete" => self.secret_delete(args).await,
+            "secret_list" => self.secret_list(args).await,
             other => Err(format!("unknown tool: {other}")),
         }
     }
@@ -1024,7 +1082,10 @@ impl ToolHub {
             .export_session_any(&session)
             .await
             .map_err(|e| e.to_string())?;
-        ok_text(export)
+        // Контур неутечки (#1892 §5): экспорт сессий уходит дримеру —
+        // текущие значения стора редактируются до отдачи.
+        let snapshot = self.secrets.values_snapshot().await;
+        ok_text(uwuwu_usecase::redact_values(&export, &snapshot))
     }
 
     async fn task_create(&self, project: &str, args: &Value) -> Result<Value, String> {
@@ -1424,6 +1485,96 @@ impl ToolHub {
              the signature is local; replace the URL in the carrier with text tools)",
             self.blobs.presign_ttl_secs()
         ))
+    }
+
+    /// Секретный тул: project из аргумента обязателен, дефолт диспетчера
+    /// ([api] default_project) не применяется — иначе запись молча уходит
+    /// в бакет uwuwu (#1892 §1). Возвращает (project, key).
+    fn secret_target(&self, args: &Value) -> Result<(String, uwuwu_domain::SecretKey), String> {
+        let project = arg_str(args, "project").trim().to_string();
+        if project.is_empty() {
+            return Err("secret: project is required (no default)".into());
+        }
+        let raw_key = arg_str(args, "key");
+        let key = uwuwu_domain::SecretKey::parse(&raw_key).ok_or_else(|| {
+            format!("secret bad key: {raw_key} (1-128 chars, no / : space ` | #)")
+        })?;
+        Ok((project, key))
+    }
+
+    async fn secret_put(&self, args: &Value) -> Result<Value, String> {
+        let (project, key) = self.secret_target(args)?;
+        let raw_value = args
+            .get("value")
+            .and_then(|v| v.as_str())
+            .ok_or("secret_put: value is required (string)")?;
+        if raw_value.is_empty() {
+            return Err("secret_put: value is required (non-empty)".into());
+        }
+        let value = uwuwu_domain::SecretValue::new(raw_value.to_string());
+        let overwritten = self
+            .secrets
+            .put(&project, &key, &value)
+            .await
+            .map_err(|e| e.to_string())?;
+        let reference = uwuwu_domain::secret_ref(&project, &key);
+        if overwritten {
+            ok_text(format!("secret overwritten: {reference}"))
+        } else {
+            ok_text(format!("secret created: {reference}"))
+        }
+    }
+
+    async fn secret_get(&self, args: &Value) -> Result<Value, String> {
+        let (project, key) = self.secret_target(args)?;
+        let found = self
+            .secrets
+            .get(&project, &key)
+            .await
+            .map_err(|e| e.to_string())?;
+        match found {
+            Some(value) => ok_text(value.as_str().to_string()),
+            None => Err(format!(
+                "ключ не найден: {}",
+                uwuwu_domain::secret_ref(&project, &key)
+            )),
+        }
+    }
+
+    async fn secret_delete(&self, args: &Value) -> Result<Value, String> {
+        let (project, key) = self.secret_target(args)?;
+        let removed = self
+            .secrets
+            .delete(&project, &key)
+            .await
+            .map_err(|e| e.to_string())?;
+        let reference = uwuwu_domain::secret_ref(&project, &key);
+        if removed {
+            ok_text(format!("secret deleted: {reference}"))
+        } else {
+            ok_text(format!("secret was absent: {reference}"))
+        }
+    }
+
+    async fn secret_list(&self, args: &Value) -> Result<Value, String> {
+        let project = arg_str(args, "project").trim().to_string();
+        if project.is_empty() {
+            return Err("secret: project is required (no default)".into());
+        }
+        let keys = self
+            .secrets
+            .list_keys(&project)
+            .await
+            .map_err(|e| e.to_string())?;
+        if keys.is_empty() {
+            return ok_text(format!("no secrets in project {project}"));
+        }
+        ok_text(
+            keys.iter()
+                .map(|k| k.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
     }
 }
 
@@ -2097,7 +2248,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 27, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 31, "контракт поверхности: {names:?}");
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -2199,7 +2350,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 27, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 31, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);
