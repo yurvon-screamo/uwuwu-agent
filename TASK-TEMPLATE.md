@@ -30,7 +30,7 @@ Body sections themselves stay Russian: task bodies are user-facing content the o
 
 The order is fixed by type. Optional sections do not breed empty stubs.
 
-- **feature** and every type of its pipeline (docs, other, refactoring, legacy, qa, infrastructure):
+- **feature** and every type of its pipeline (docs, other, refactoring, qa, infrastructure):
   `## Итог` (the first section; appears at the finish, written by the developer and updated on their
   rounds; not part of the create skeleton) → `## Постановка` (context → what to do) →
   `## План` (at the finish — `## Решение`) → `## Юзкейсы` (opt.) → `## Сиквенсы` (opt.) →
@@ -50,7 +50,7 @@ The order is fixed by type. Optional sections do not breed empty stubs.
 the formulation; (б) a link to an existing spec record — no duplicate minted; (в) a canon doc
 with the canon mark when derived. Local IDs — Latin (US-1, UC-2, NFT-3); the dreamer assigns
 global IDs at transfer; IDs are not reused, withdrawn records remain. Bug/spike — no records;
-docs/other/refactoring/legacy/qa/infrastructure — records only when the task carries a new or
+docs/other/refactoring/qa/infrastructure — records only when the task carries a new or
 changed requirement. Direct/fast-track rows: the session formulates records from the owner's
 verbatim order (source = the order itself). A record without a source is invalid.
 Rows that left analytics before this rule go as is — a missing records table is not a defect.
@@ -63,8 +63,7 @@ Rows that left analytics before this rule go as is — a missing records table i
 - Conversational inserts («я посмотрел…», «ок, поправлю») — impersonal form.
 - Progress logs: turn progress — kanban statuses and comments, not the body.
 - Duplicate sections; appending paragraphs at the bottom without re-reading the whole.
-- Live counters — a bare digit rots within a day: a number only with a reproduction command,
-  otherwise qualitatively.
+- Live counters — «Как проверено» names the verdict on a named commit («на `abc1234` — `cargo test --workspace` зелёный, 344 passed»): the number is a fact of that state, not a promise of a live digit; a number does not move without a new commit.
 
 ## Template: the «Итог» section (the final header, all types)
 

@@ -8,7 +8,7 @@
 use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
 use crate::pipeline::analyst_review::AnalystReviewUseCase;
 use crate::pipeline::dreamer::DreamerUseCase;
-use crate::pipeline::tick::{BoardPlan, Mode, TickOutcome, TickUseCase, PROBE_DEGRADE_MIN_ROWS};
+use crate::pipeline::tick::{BoardPlan, Mode, TickOutcome, TickUseCase};
 use crate::ports::{
     AgentSessionGateway, Clock, CommentRef, DreamerMark, PrState, TaskBoardRepo, TickStateStore,
 };
@@ -30,10 +30,12 @@ mod fixtures;
 mod harness;
 mod kit;
 mod limit;
+mod loss;
 mod lost;
 mod pass_analyst;
 mod pass_compact;
 mod pass_dreamer;
+mod pass_dreamer_task;
 mod pass_reviewer;
 mod peak;
 mod questions;

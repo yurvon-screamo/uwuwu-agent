@@ -118,7 +118,7 @@ async fn direct_row_with_lost_session_is_never_resurrected() {
         prs,
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -506,7 +506,7 @@ async fn orphan_deleted_when_set_session_fails() {
         }),
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     };
@@ -792,12 +792,13 @@ async fn low_complexity_lost_resurrection_passes_peak() {
             vec![CommentRef {
                 id: "c1".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "доставка потеряна".into(),
             }],
             state,
             Arc::new(PeakClock),
             sessions,
-            explicit_models(),
+            explicit_peak_models(),
         );
 
         let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();

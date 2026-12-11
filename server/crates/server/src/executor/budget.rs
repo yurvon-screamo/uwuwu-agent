@@ -242,7 +242,10 @@ mod tests {
         let inner = Arc::new(Counting(Arc::new(AtomicUsize::new(1))));
         let budgeted = BudgetedSessions::with_shared(
             inner.clone(),
-            Arc::new(Mutex::new(SpawnBudget::new(2))),
+            Arc::new(Mutex::new(SpawnBudget::new(
+                2,
+                uwuwu_usecase::runtime_values::spawn_budget_window_ms(),
+            ))),
             Arc::new(ConstClock),
         );
         for _ in 0..5 {
@@ -264,7 +267,10 @@ mod tests {
         // цепочку тик → декоратор → адаптер; чтение бюджета не тратит.
         let budgeted = BudgetedSessions::with_shared(
             Arc::new(Counting(Arc::new(AtomicUsize::new(1)))),
-            Arc::new(Mutex::new(SpawnBudget::new(1))),
+            Arc::new(Mutex::new(SpawnBudget::new(
+                1,
+                uwuwu_usecase::runtime_values::spawn_budget_window_ms(),
+            ))),
             Arc::new(ConstClock),
         );
         assert_eq!(
@@ -284,7 +290,10 @@ mod tests {
         // гашения жертвы — peek без мутаций окна, kill-switch = false
         let budgeted = BudgetedSessions::with_shared(
             Arc::new(Counting(Arc::new(AtomicUsize::new(1)))),
-            Arc::new(Mutex::new(SpawnBudget::new(2))),
+            Arc::new(Mutex::new(SpawnBudget::new(
+                2,
+                uwuwu_usecase::runtime_values::spawn_budget_window_ms(),
+            ))),
             Arc::new(ConstClock),
         );
         assert!(budgeted.spawn_allowed(), "свежее окно — проба true");
@@ -303,7 +312,10 @@ mod tests {
         // kill-switch
         let killed = BudgetedSessions::with_shared(
             Arc::new(Counting(Arc::new(AtomicUsize::new(1)))),
-            Arc::new(Mutex::new(SpawnBudget::new(0))),
+            Arc::new(Mutex::new(SpawnBudget::new(
+                0,
+                uwuwu_usecase::runtime_values::spawn_budget_window_ms(),
+            ))),
             Arc::new(ConstClock),
         );
         assert!(!killed.spawn_allowed(), "kill-switch — пробы нет");

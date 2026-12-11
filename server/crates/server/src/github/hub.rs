@@ -89,12 +89,12 @@ const BOARD_ITEMS_QUERY: &str = r#"
 /// лимиту шлюза на случай замедления бэкенда GitHub (замер 23.11:
 /// 100 строк — 2–3 с, шлюз обрывал документ на 10 с).
 fn page_size() -> usize {
-    uwuwu_usecase::runtime_cfg::github::page_size()
+    uwuwu_usecase::runtime_values::page_size()
 }
 /// Потолок страниц на снимок — гард бесконечной пагинации. Вместе с
 /// page_size держит прежний потолок строк доски.
 fn max_pages() -> usize {
-    uwuwu_usecase::runtime_cfg::github::max_pages()
+    uwuwu_usecase::runtime_values::max_pages()
 }
 
 /// TTL-кеш значений по ключу (#1243): цена обращения к GitHub GraphQL
@@ -159,13 +159,9 @@ enum VerifyOutcome {
     Mismatch,
 }
 
-/// Бюджет verify статусной записи (#1437): попыток и пауз между ними.
-/// Точечный GraphQL-рид (issue → projectItems → fieldValues) сходится
-/// ~2с (проба S1: 1.96–2.33с) — 5×1с покрывает измеренный разброс с
-/// запасом; цена квоты — один точечный рид на попытку (квотная
-/// дисциплина ADR-113 держится: полные снапшоты досок verify не тянет).
-const VERIFY_GQL_ATTEMPTS: usize = 5;
-const VERIFY_GQL_PAUSE_MS: u64 = 1000;
+// Verify статусной записи (#1437): попытки и паузы из [github]
+// verify_gql_attempts / verify_gql_pause_ms (uwuwu#1798); квотная
+// дисциплина ADR-113 прежняя — один точечный рид на попытку.
 
 /// Единый тег классификации в тексте отказа gql-транспорта: kind —
 /// «RATE_LIMITED» (Core/Secondary и GraphQL-лимит) или «PERMISSION»
@@ -204,18 +200,19 @@ fn is_transport_flap(e: &UsecaseError) -> bool {
         .contains("gh graphql [transport]")
 }
 
-/// Политика короткого ретрая чтения (#1330): разовый транспортный флап —
-/// одна повторная попытка после паузы; rate limit/permission (ADR-110),
-/// graphql errors и исчерпание попыток — Err наверх как есть. Константы
-/// кода сознательно (прецедент #1281): всего 2 попытки, пауза 3 сек.
-const TRANSPORT_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(3);
-const TRANSPORT_RETRY_ATTEMPTS: u32 = 2;
+// Политика короткого ретрая чтения (#1330): разовый транспортный флап —
+// одна повторная попытка после паузы; rate limit/permission (ADR-110),
+// graphql errors и исчерпание попыток — Err наверх как есть. Число попыток
+// и пауза — [github] загруженного конфига (uwuwu#1798).
 
 fn retry_after_flap(e: &UsecaseError, attempt: u32) -> Option<std::time::Duration> {
-    if attempt >= TRANSPORT_RETRY_ATTEMPTS || !is_transport_flap(e) {
+    if attempt >= uwuwu_usecase::runtime_values::transport_retry_attempts() || !is_transport_flap(e)
+    {
         return None;
     }
-    Some(TRANSPORT_RETRY_PAUSE)
+    Some(std::time::Duration::from_millis(
+        uwuwu_usecase::runtime_values::transport_retry_pause_ms(),
+    ))
 }
 
 #[derive(Default, Clone)]
@@ -249,8 +246,12 @@ impl GitHubHub {
             // рефреш раз в два тика (−50% GraphQL-трафика; доска 746 строк
             // выжигала часовой бюджет, инцидент 18.11), мутации шарят
             // снимок. Свежесть статусов для decide — ≤ двух тиков.
-            snap_cache: TtlCache::new(std::time::Duration::from_secs(240)),
-            status_cache: TtlCache::new(std::time::Duration::from_secs(60)),
+            snap_cache: TtlCache::new(std::time::Duration::from_secs(
+                uwuwu_usecase::runtime_values::snap_cache_ttl_secs(),
+            )),
+            status_cache: TtlCache::new(std::time::Duration::from_secs(
+                uwuwu_usecase::runtime_values::status_cache_ttl_secs(),
+            )),
             gql_block: std::sync::RwLock::new(None),
             last_rate_limit: std::sync::RwLock::new(None),
         }
@@ -312,15 +313,17 @@ impl GitHubHub {
         if let Some(errors) = body.get("errors") {
             // rate limit: детект — одна точка gherr (оба формата GitHub:
             // легаси RATE_LIMITED и новый RATE_LIMIT — #1243/#1156).
-            // Классифицированный отказ громкий; бэкофф-блок 5 мин поверх —
-            // окно rolling, лобовые ретраи каждые poll_sec только шумят
+            // Классифицированный отказ громкий; окно rolling, лобовые
+            // ретраи каждые poll_sec только шумят.
             if let Some(fail) = crate::gherr::classify_gql_errors(&body) {
-                let until = now + std::time::Duration::from_secs(5 * 60);
+                let backoff = uwuwu_usecase::runtime_values::gql_backoff_secs();
+                let until = now + std::time::Duration::from_secs(backoff);
                 self.block_gql_until(until);
                 tracing::warn!(
                     event = "gql.rate_limited",
                     until = ?until,
-                    "GraphQL rate limit: бэкофф 5 мин (снапшоты без кеша выжигали бюджет — #1243)"
+                    "GraphQL rate limit: бэкофф {} мин (снапшоты без кеша выжигали бюджет — #1243)",
+                    backoff / 60
                 );
                 return Err(gh_tagged(&fail));
             }
@@ -414,7 +417,7 @@ impl GitHubHub {
         // бюджетная наблюдаемость: remaining несёт каждая страница строк
         if let Some(rl) = self.last_rate_limit.read().expect("rl lock").as_ref() {
             let remaining = rl.0;
-            if remaining < uwuwu_usecase::runtime_cfg::github::gql_budget_low() {
+            if remaining < uwuwu_usecase::runtime_values::gql_budget_low() {
                 tracing::warn!(
                     event = "gql.budget_low",
                     remaining,
@@ -562,7 +565,7 @@ impl GitHubHub {
         priority: Option<&str>,
         automerge: Option<bool>,
         direct: Option<bool>,
-        fact_track: Option<bool>,
+        depth: Option<&str>,
         complexity: Option<&str>,
     ) {
         let now = std::time::Instant::now();
@@ -590,8 +593,8 @@ impl GitHubHub {
             if let Some(d) = direct {
                 task.set_direct(d);
             }
-            if let Some(f) = fact_track {
-                task.set_fact_track(f);
+            if let Some(d) = depth {
+                task.set_depth(uwuwu_usecase::parse_depth(d));
             }
         }
         self.snap_cache.put(board, (rows, meta), now);
@@ -700,9 +703,12 @@ impl GitHubHub {
     /// опции при английском каноне — raw в Confirmed может быть
     /// легаси-русским, семантика равна.
     async fn verify_status(&self, board: &str, number: u64, expected: Status) -> VerifyOutcome {
-        for attempt in 0..VERIFY_GQL_ATTEMPTS {
+        for attempt in 0..uwuwu_usecase::runtime_values::verify_gql_attempts() {
             if attempt > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(VERIFY_GQL_PAUSE_MS)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    uwuwu_usecase::runtime_values::verify_gql_pause_ms(),
+                ))
+                .await;
             }
             match self.gql_issue_status(board, number).await {
                 Ok(Some((raw, _))) if uwuwu_usecase::parse_status(&raw) == expected => {
@@ -781,8 +787,9 @@ impl GitHubHub {
             .rest(
                 reqwest::Method::GET,
                 &format!(
-                    "/repos/{}/issues/{number}/comments?per_page=100&direction=desc",
-                    self.repo
+                    "/repos/{}/issues/{number}/comments?per_page={}&direction=desc",
+                    self.repo,
+                    uwuwu_usecase::runtime_values::rest_per_page()
                 ),
                 None,
             )
@@ -801,6 +808,7 @@ impl GitHubHub {
                             chrono::DateTime::parse_from_rfc3339(c["created_at"].as_str()?).ok()?;
                         Some(CommentRef {
                             id: c["node_id"].as_str()?.to_string(),
+                            database_id: c["id"].as_u64(),
                             created_ms: created.timestamp_millis() as u64,
                             body: c["body"].as_str().unwrap_or_default().to_string(),
                         })
@@ -942,10 +950,11 @@ fn parse_page(items: &[Value], meta: &mut BoardMeta) -> Vec<Task> {
             task.set_complexity(uwuwu_usecase::parse_complexity(&v.complexity));
             task.set_automerge(v.automerge);
             task.set_direct(v.direct);
-            task.set_fact_track(v.fact_track);
+            task.set_depth(v.depth_value(number));
             // тип — нативный issue Type на issue-узле (не ячейка доски;
-            // #1271): null/Task/неизвестное имя → None
-            task.set_kind(uwuwu_usecase::parse_task_type(
+            // #1271): null/Task/неизвестное имя → None; слитый legacy
+            // читается алиасом (#2163) — только на чтении носителя
+            task.set_kind(uwuwu_usecase::parse_task_type_carrier(
                 issue["issueType"]["name"].as_str().unwrap_or_default(),
             ));
             let item_id = item["id"].as_str().unwrap_or_default().to_string();
@@ -990,7 +999,24 @@ struct ItemValues {
     complexity: String,
     automerge: bool,
     direct: bool,
-    fact_track: bool,
+    /// Сырое значение поля глубины (#2163): Some — ячейка Depth несёт
+    /// значение. None — поля нет, читаем легаси-флаг фоллбеком.
+    depth: Option<String>,
+    /// Легаси-поле FactTrack (#1631): читается только как фоллбек, когда
+    /// ячейки Depth нет. Код это поле не пишет с #2163.
+    fact_track_legacy: Option<String>,
+}
+
+impl ItemValues {
+    /// Глубина строки из снапшота: правило чтения одно на все сайты
+    /// (`naming::depth_from_carrier`, #2163).
+    fn depth_value(&self, number: u64) -> uwuwu_domain::Depth {
+        uwuwu_usecase::depth_from_carrier(
+            self.depth.as_deref(),
+            self.fact_track_legacy.as_deref(),
+            number,
+        )
+    }
 }
 
 fn item_values(item: &Value) -> ItemValues {
@@ -1000,7 +1026,8 @@ fn item_values(item: &Value) -> ItemValues {
         complexity: String::new(),
         automerge: false,
         direct: false,
-        fact_track: false,
+        depth: None,
+        fact_track_legacy: None,
     };
     if let Some(vals) = item["fieldValues"]["nodes"].as_array() {
         for v in vals {
@@ -1021,7 +1048,8 @@ fn item_values(item: &Value) -> ItemValues {
                 // автомерж (#1232): новое имя, legacy «Autodone» — back-compat
                 "Automerge" | "Autodone" => out.automerge = value == "on" || value == "true",
                 uwuwu_usecase::F_DIRECT => out.direct = value == "on",
-                uwuwu_usecase::F_FACT_TRACK => out.fact_track = value == "on",
+                uwuwu_usecase::F_DEPTH => out.depth = Some(value.to_string()),
+                uwuwu_usecase::F_FACT_TRACK => out.fact_track_legacy = Some(value.to_string()),
                 _ => {}
             }
         }
@@ -1033,10 +1061,27 @@ fn trunc(s: &str) -> String {
     s.chars().take(200).collect()
 }
 
+/// Путь/запрос в URL: пробелы и не-ascii — percent-encoding (без новой
+/// зависимости: кодируем всё вне безопасного множества). Переехал из
+/// wiki/github_wiki.rs при сносе GitHub-вики (uwuwu#2216): потребители —
+/// этот модуль и raw-ссылки ассетов ботов.
+pub(crate) fn encode_path(path: &str) -> String {
+    let mut out = String::new();
+    for b in path.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'/' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 /// Маппинг сырых имён полей → типизированный TaskFields (домен не знает имён;
 /// невалидные значения полей (не-ses_ id, не-http URL) → None: мусор в ячейке
 /// не становится заявкой — валидация в value-объектах домена).
-fn map_task_fields(raw: &Fields) -> uwuwu_domain::TaskFields {
+fn map_task_fields(raw: &Fields, number: u64) -> uwuwu_domain::TaskFields {
     use uwuwu_domain::{Slot, TaskFields, Vcs};
     let s = |v: Option<&String>| v.and_then(|s| uwuwu_domain::SessionRef::parse(s));
     // Слоты выводятся из единого разворота github/fields.rs: три
@@ -1109,14 +1154,15 @@ fn map_task_fields(raw: &Fields) -> uwuwu_domain::TaskFields {
         .unwrap_or(uwuwu_domain::Complexity::Regular);
     let mut fields = TaskFields::new(assignments, vcs, priority, direct);
     fields.set_complexity(complexity);
-    // fact_track (#1933): тот же канонический источник, что у direct.
-    // До этого флаг жил только в Pv2-скане: на доске без колонки тик
-    // его не видел, а `task_edit` видел — расходились два зрения.
-    fields.set_fact_track(
-        raw.get(uwuwu_usecase::F_FACT_TRACK)
-            .map(|v| v == "on")
-            .unwrap_or(false),
-    );
+    // Глубина (#2163, ранее fact_track #1933): тот же канонический
+    // источник, что у direct. Правило чтения — одно на все сайты
+    // (`naming::depth_from_carrier`): Depth сильнее легаси-флага, warn на
+    // неизвестное значение с номером строки.
+    fields.set_depth(uwuwu_usecase::depth_from_carrier(
+        raw.get(uwuwu_usecase::F_DEPTH).map(String::as_str),
+        raw.get(uwuwu_usecase::F_FACT_TRACK).map(String::as_str),
+        number,
+    ));
     fields
 }
 
@@ -1263,7 +1309,7 @@ impl TaskBoardRepo for GitHubHub {
         priority: Option<&str>,
         automerge: Option<bool>,
         direct: Option<bool>,
-        fact_track: Option<bool>,
+        depth: Option<&str>,
         complexity: Option<&str>,
     ) -> UsecaseResult<()> {
         // поля — нативные issue (REST), как и у set_branch
@@ -1292,11 +1338,8 @@ impl TaskBoardRepo for GitHubHub {
                 Some(if d { "on" } else { "off" }.to_string()),
             ));
         }
-        if let Some(f) = fact_track {
-            patch.push((
-                uwuwu_usecase::F_FACT_TRACK,
-                Some(if f { "on" } else { "off" }.to_string()),
-            ));
+        if let Some(d) = depth {
+            patch.push((uwuwu_usecase::F_DEPTH, Some(d.trim().to_string())));
         }
         if !patch.is_empty() {
             self.fields.store(number, &patch).await?;
@@ -1304,7 +1347,7 @@ impl TaskBoardRepo for GitHubHub {
         // read-your-writes (#1258): кеш-гигиена снапшота — write-through
         // записанных значений при живой строке, инвалидация при отсутствующей
         self.settle_board_cells(
-            board, number, priority, automerge, direct, fact_track, complexity,
+            board, number, priority, automerge, direct, depth, complexity,
         );
         Ok(())
     }
@@ -1321,7 +1364,11 @@ impl TaskBoardRepo for GitHubHub {
         Ok(())
     }
 
-    async fn post_comment(&self, number: u64, body: &str) -> UsecaseResult<String> {
+    async fn post_comment(
+        &self,
+        number: u64,
+        body: &str,
+    ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
         let (status, resp) = self
             .rest(
                 reqwest::Method::POST,
@@ -1336,7 +1383,16 @@ impl TaskBoardRepo for GitHubHub {
         }
         // node_id — та же идентичность, что в журнале latest_comments;
         // пусто (нестандартный ответ) — маркировка невозможна, fail-open.
-        Ok(resp["node_id"].as_str().unwrap_or_default().to_string())
+        // database_id/html_url — из того же ответа POST (#2270).
+        Ok(uwuwu_usecase::PostedComment {
+            node_id: resp["node_id"].as_str().unwrap_or_default().to_string(),
+            database_id: resp["id"].as_u64(),
+            html_url: resp["html_url"].as_str().unwrap_or_default().to_string(),
+        })
+    }
+
+    async fn issue_html_url(&self, number: u64) -> Option<String> {
+        Some(format!("https://github.com/{}/issues/{number}", self.repo))
     }
 
     async fn close_issue(&self, number: u64) -> UsecaseResult<()> {
@@ -1363,7 +1419,7 @@ impl TaskBoardRepo for GitHubHub {
         let raw = parse_field_values(&issue);
         warn_complexity_if_unknown(raw.get(crate::github::fields::F_COMPLEXITY), number);
         let mut task = Task::new(number, title, status);
-        task.apply_fields(map_task_fields(&raw));
+        task.apply_fields(map_task_fields(&raw, number));
         // automerge с носителя (fm-вью честен, баг-репорт тестировщика #1232:
         // read_issue не мапил значение — task_get врал automerge: false);
         // тик-путь (snapshot item_values) уже читал, это REST-путь MCP
@@ -1375,8 +1431,9 @@ impl TaskBoardRepo for GitHubHub {
         task.set_automerge(automerge);
         task.set_automerge(automerge);
         // тип — нативный issue Type (верхний уровень GET issue, не
-        // issue_field_values; #1271) — REST-путь MCP честен, как тик-путь
-        task.set_kind(uwuwu_usecase::parse_task_type(
+        // issue_field_values; #1271) — REST-путь MCP честен, как тик-путь;
+        // legacy-алиас — тот же, что на тик-пути (#2163)
+        task.set_kind(uwuwu_usecase::parse_task_type_carrier(
             issue["type"]["name"].as_str().unwrap_or_default(),
         ));
         let comments = self.all_comments(number).await?;
@@ -1472,7 +1529,7 @@ impl TaskBoardRepo for GitHubHub {
             .await?;
         let raw = parse_field_values(&issue);
         warn_complexity_if_unknown(raw.get(crate::github::fields::F_COMPLEXITY), number);
-        Ok(map_task_fields(&raw))
+        Ok(map_task_fields(&raw, number))
     }
 
     async fn rename_issue(&self, number: u64, title: &str) -> UsecaseResult<()> {
@@ -1565,15 +1622,15 @@ impl TaskBoardRepo for GitHubHub {
     async fn issues_with_title(&self, title: &str) -> UsecaseResult<Vec<u64>> {
         // REST search — вне GraphQL-бюджета (#1293, dup_check create);
         // поиск фразой + клиентский фильтр точного равенства тайтла.
-        // percent-encode — реюз вики-энкодера (без новой зависимости,
-        // канон github_wiki::encode_path)
+        // percent-encode — локальный энкодер пути (без новой зависимости)
         let query = format!("repo:{} in:title \"{}\"", self.repo, title.replace('"', ""));
         let (status, body) = self
             .rest(
                 reqwest::Method::GET,
                 &format!(
-                    "/search/issues?q={}&per_page=100",
-                    crate::wiki::encode_path(&query)
+                    "/search/issues?q={}&per_page={}",
+                    encode_path(&query),
+                    uwuwu_usecase::runtime_values::rest_per_page()
                 ),
                 None,
             )
@@ -1610,6 +1667,131 @@ impl TaskBoardRepo for GitHubHub {
     async fn latest_comments(&self, number: u64) -> UsecaseResult<Vec<CommentRef>> {
         self.all_comments(number).await
     }
+
+    /// История тела (#2270): GraphQL `Issue.userContentEdits`, новейшие
+    /// первыми, страница 100 от свежего края до пересечения границы
+    /// `after_ms` (исключительная) или исчерпания истории. Скан длиннее
+    /// 500 правок без достижения границы — громкий отказ. Возврат:
+    /// окно новейших `limit` из отфильтрованного множества + trailing
+    /// предшественник (первая правка не позже границы), если есть.
+    async fn body_edits(
+        &self,
+        number: u64,
+        after_ms: u64,
+        limit: usize,
+    ) -> UsecaseResult<uwuwu_usecase::BodyEdits> {
+        const PAGE: u32 = 100;
+        const SCAN_CAP: usize = 500;
+        let (owner, name) = self.repo.split_once('/').unwrap_or((&self.repo, ""));
+        let mut filtered: Vec<uwuwu_usecase::BodyEdit> = Vec::new();
+        let mut predecessor: Option<uwuwu_usecase::BodyEdit> = None;
+        let mut cursor: Option<String> = None;
+        let mut scanned = 0usize;
+        loop {
+            let data = self
+                .gql_retrying(
+                    BODY_EDITS_QUERY,
+                    json!({
+                        "owner": owner,
+                        "name": name,
+                        "number": number,
+                        "first": PAGE,
+                        "after": cursor,
+                    }),
+                )
+                .await?;
+            let (page, has_next, end_cursor) = parse_body_edits_page(&data, number)?;
+            let mut crossed = false;
+            for edit in page {
+                scanned += 1;
+                if edit.edited_ms > after_ms {
+                    filtered.push(edit);
+                } else {
+                    predecessor = Some(edit);
+                    crossed = true;
+                    break;
+                }
+            }
+            // Кап скана — до break по исчерпанию: длинная история без
+            // границы отказывает и на последней странице, не только
+            // между страницами (Low ревью #2270).
+            if scan_cap_exceeded(scanned, crossed, SCAN_CAP) {
+                return Err(UsecaseError::Board(format!(
+                    "body history #{number}: scan exceeded {SCAN_CAP} edits without reaching \
+                     the after boundary — refusing to truncate silently; pass a later after"
+                )));
+            }
+            if crossed || !has_next {
+                break;
+            }
+            cursor = end_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        let total = filtered.len();
+        let shown = total.min(limit);
+        // Предшественник окна: следующая старшая правка отфильтрованного
+        // множества, либо пред-after правка скана, когда окно покрывает
+        // всё множество.
+        let predecessor = filtered.get(shown).cloned().or(predecessor);
+        let edits: Vec<uwuwu_usecase::BodyEdit> = filtered[..shown].to_vec();
+        Ok(uwuwu_usecase::BodyEdits {
+            total,
+            edits,
+            predecessor,
+        })
+    }
+}
+
+/// Кап скана истории: превышен, когда граница не достигнута, — включая
+/// исчерпание истории (последняя страница без пересечения границы).
+fn scan_cap_exceeded(scanned: usize, crossed: bool, cap: usize) -> bool {
+    !crossed && scanned > cap
+}
+
+const BODY_EDITS_QUERY: &str =
+    "query($owner: String!, $name: String!, $number: Int!, $first: Int!, $after: String) \
+    { repository(owner: $owner, name: $name) { issue(number: $number) { \
+    userContentEdits(first: $first, after: $after) { \
+    pageInfo { hasNextPage endCursor } \
+    edges { node { editedAt editor { login } diff } } } } } }";
+
+/// Страница userContentEdits → (правки в порядке выдачи носителя,
+/// hasNextPage, endCursor). Чистая функция — пин на фикстуре без сети.
+fn parse_body_edits_page(
+    data: &Value,
+    number: u64,
+) -> UsecaseResult<(Vec<uwuwu_usecase::BodyEdit>, bool, Option<String>)> {
+    let conn = &data["repository"]["issue"]["userContentEdits"];
+    if conn.is_null() {
+        return Err(UsecaseError::Board(format!(
+            "body history #{number}: issue not found on the carrier"
+        )));
+    }
+    let mut edits = Vec::new();
+    if let Some(edges) = conn["edges"].as_array() {
+        for edge in edges {
+            let node = &edge["node"];
+            let Some(edited_at) = node["editedAt"].as_str() else {
+                continue;
+            };
+            let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(edited_at) else {
+                continue;
+            };
+            edits.push(uwuwu_usecase::BodyEdit {
+                edited_ms: parsed.timestamp_millis().max(0) as u64,
+                editor: node["editor"]["login"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                after_body: node["diff"].as_str().unwrap_or_default().to_string(),
+            });
+        }
+    }
+    let has_next = conn["pageInfo"]["hasNextPage"].as_bool().unwrap_or(false);
+    let cursor = conn["pageInfo"]["endCursor"].as_str().map(str::to_string);
+    Ok((edits, has_next, cursor))
 }
 
 /// Эхо-проверка replace_body: GitHub нормализует пустое тело в null
@@ -1619,6 +1801,60 @@ impl TaskBoardRepo for GitHubHub {
 /// записано, байт-в-байт.
 fn body_echo_applied(sent: &str, echoed: &serde_json::Value) -> bool {
     echoed["body"].as_str() == Some(sent) || (sent.is_empty() && echoed["body"].is_null())
+}
+
+#[cfg(test)]
+mod body_edits_page_tests {
+    use super::parse_body_edits_page;
+    use serde_json::json;
+
+    /// Фикстура страницы userContentEdits (#2270): поле diff несёт полный
+    /// после-образ; порядок выдачи — новейшие первыми.
+    #[test]
+    fn parses_page_fixture_newest_first() {
+        let data = json!({
+            "repository": { "issue": { "userContentEdits": {
+                "pageInfo": { "hasNextPage": true, "endCursor": "cur1" },
+                "edges": [
+                    { "node": { "editedAt": "2026-12-11T06:23:20Z",
+                                "editor": { "login": "yurvon-screamo" },
+                                "diff": "## Постановка\n\nновая\n" } },
+                    { "node": { "editedAt": "2026-12-11T06:22:51Z",
+                                "editor": { "login": "bot" },
+                                "diff": "## Постановка\n\nстарая\n" } }
+                ]
+            } } }
+        });
+        let (edits, has_next, cursor) = parse_body_edits_page(&data, 2270).expect("страница");
+        assert!(has_next);
+        assert_eq!(cursor.as_deref(), Some("cur1"));
+        assert_eq!(edits.len(), 2);
+        assert_eq!(edits[0].editor, "yurvon-screamo");
+        assert!(edits[0].after_body.contains("новая"));
+        assert!(edits[0].edited_ms > edits[1].edited_ms, "новейшие первыми");
+    }
+
+    #[test]
+    fn missing_issue_is_loud() {
+        let data = json!({ "repository": { "issue": null } });
+        assert!(parse_body_edits_page(&data, 2270).is_err());
+    }
+
+    /// Low ревью #2270: кап достижим и при исчерпании истории без
+    /// пересечения границы; достигнутая граница кап снимает.
+    #[test]
+    fn scan_cap_fires_on_exhaustion_completion_too() {
+        use super::scan_cap_exceeded;
+        assert!(
+            scan_cap_exceeded(501, false, 500),
+            "исчерпание длиннее капа — отказ"
+        );
+        assert!(!scan_cap_exceeded(500, false, 500), "ровно кап — ещё скан");
+        assert!(
+            !scan_cap_exceeded(600, true, 500),
+            "граница достигнута — капа нет"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1702,8 +1938,9 @@ impl GoalsRepo for GitHubHub {
             .rest(
                 reqwest::Method::GET,
                 &format!(
-                    "/repos/{}/milestones?state=open&per_page=100",
-                    crate::wiki::encode_path(&self.repo)
+                    "/repos/{}/milestones?state=open&per_page={}",
+                    encode_path(&self.repo),
+                    uwuwu_usecase::runtime_values::rest_per_page()
                 ),
                 None,
             )
@@ -1797,7 +2034,7 @@ mod http_timeout_tests {
         let d = http_timeout();
         assert!(
             d > std::time::Duration::ZERO
-                && d < std::time::Duration::from_secs(uwuwu_usecase::runtime_cfg::poll_sec()),
+                && d < std::time::Duration::from_secs(uwuwu_usecase::runtime_values::poll_sec()),
             "github http_timeout = {d:?} вне коридора секунд 1..poll_sec (#1831)"
         );
     }
@@ -2131,8 +2368,9 @@ impl uwuwu_usecase::IssueIndexSource for GitHubHub {
                 .rest(
                     reqwest::Method::GET,
                     &format!(
-                        "/repos/{}/issues?state=all&per_page=100&page={page}",
-                        self.repo
+                        "/repos/{}/issues?state=all&per_page={}&page={page}",
+                        self.repo,
+                        uwuwu_usecase::runtime_values::rest_per_page()
                     ),
                     None,
                 )
@@ -2997,7 +3235,7 @@ mod tests {
     ///
     /// Граница гарантии (Low дельта-раунда #1615): стейл-ветка гарда
     /// срабатывает только если лаг REST-листа длиннее паузы
-    /// (STATUS_TTL + запас) — принудить лаг пин не может; при
+    /// ([github] status_ttl_secs + запас) — принудить лаг пин не может; при
     /// сошедшемся кеш-виде гард идёт fast path и пин зелёный так же
     /// без фикса. Детерминированный регресс класса несёт юнит
     /// (edit_guard_tests на расщеплённой правде); этот пин — смоук
@@ -3100,13 +3338,13 @@ mod tests {
                     uwuwu_domain::Status::ReviewAnalys,
                     "#{n}: носитель несёт Review Analys после ребра 1"
                 );
-                // Пауза переживает wt-окно щита #1346: STATUS_TTL + запас —
+                // Пауза переживает wt-окно щита #1346: [github] status_ttl_secs + запас —
                 // у следующего гарда запись давняя, тот самый режим
                 // инстанса #1612. Привязка к константе (Low дельта-раунда
                 // #1615): рост TTL сам сдвигает пин за окно, молчаливой
                 // деградации в зелёный нет
                 std::thread::sleep(
-                    crate::github::pv2::STATUS_TTL + std::time::Duration::from_secs(5),
+                    crate::github::pv2::status_ttl() + std::time::Duration::from_secs(5),
                 );
                 // Ребро 2 (пин #1615): Review Analys → Todo — легальное
                 // ребро UC-01 проходит без ложного «вне канона» при любом
@@ -3263,7 +3501,9 @@ mod tests {
         let flap = gh_transport_tagged("не-JSON (HTTP 502): eof".into());
         assert_eq!(
             retry_after_flap(&flap, 1),
-            Some(std::time::Duration::from_secs(3)),
+            Some(std::time::Duration::from_millis(
+                uwuwu_usecase::runtime_values::transport_retry_pause_ms()
+            )),
             "флап на первой попытке → пауза перед повтором"
         );
         assert_eq!(
@@ -3502,58 +3742,85 @@ mod tests {
         let mut on = Fields::new();
         on.insert(uwuwu_usecase::F_DIRECT.to_string(), "on".into());
         assert!(
-            map_task_fields(&on).direct(),
+            map_task_fields(&on, 1).direct(),
             "REST Direct=on → TaskFields.direct"
         );
         assert!(
-            !map_task_fields(&Fields::new()).direct(),
+            !map_task_fields(&Fields::new(), 1).direct(),
             "нет поля — не direct (дефолт false)"
         );
     }
 
-    /// Флаг fact_track через enrichment (#1933): тот же канонический
-    /// путь, что у direct — иначе тик слеп на доске без колонки, а
-    /// `task_edit` флаг видит: два зрения расходятся.
+    /// Глубина через enrichment (#2163, ранее fact_track #1933): тот же
+    /// канонический путь, что у direct — иначе тик слеп на доске без
+    /// колонки, а `task_edit` значение видит: два зрения расходятся.
+    /// Depth сильнее легаси-флага; флаг читается только фоллбеком.
     #[test]
-    fn map_task_fields_carries_fact_track_from_rest_carrier() {
-        let mut on = Fields::new();
-        on.insert(uwuwu_usecase::F_FACT_TRACK.to_string(), "on".into());
-        assert!(
-            map_task_fields(&on).fact_track(),
-            "REST FactTrack=on → TaskFields.fact_track"
+    fn map_task_fields_carries_depth_from_rest_carrier() {
+        let mut depth = Fields::new();
+        depth.insert(uwuwu_usecase::F_DEPTH.to_string(), "lite".into());
+        assert_eq!(
+            map_task_fields(&depth, 1).depth(),
+            uwuwu_domain::Depth::Lite,
+            "REST Depth=lite → TaskFields.depth"
         );
-        assert!(
-            !map_task_fields(&Fields::new()).fact_track(),
-            "нет поля — не fact_track (дефолт false)"
+        let mut legacy = Fields::new();
+        legacy.insert(uwuwu_usecase::F_FACT_TRACK.to_string(), "on".into());
+        assert_eq!(
+            map_task_fields(&legacy, 1).depth(),
+            uwuwu_domain::Depth::Fast,
+            "легаси FactTrack=on → фоллбек Fast"
+        );
+        let mut both = Fields::new();
+        both.insert(uwuwu_usecase::F_DEPTH.to_string(), "full".into());
+        both.insert(uwuwu_usecase::F_FACT_TRACK.to_string(), "on".into());
+        assert_eq!(
+            map_task_fields(&both, 1).depth(),
+            uwuwu_domain::Depth::Full,
+            "явное Depth сильнее легаси-флага"
+        );
+        assert_eq!(
+            map_task_fields(&Fields::new(), 1).depth(),
+            uwuwu_domain::Depth::Full,
+            "нет полей — Полный (дефолт)"
         );
     }
 
-    /// Строковый контракт FactTrack на тик-пути снапшота (#1631, тестировщик):
-    /// тот же issue-backed шейп, что у Direct — «on» поднимает флаг, «off»
-    /// и чужая опция — нет; отсутствие поля — обычная строка. Сломанный
-    /// парс (чужое имя поля/опции) убивает укороченный пайп тихо: гард
-    /// на REST fields.load отвечает отказом на ReviewResult → Review,
-    /// а тесты юзкейса на моках остаются зелёными — пин здесь.
+    /// Строковый контракт Depth на тик-пути снапшота (#2163): тот же
+    /// issue-backed шейп, что у Direct — канон-значения читаются, чужая
+    /// опция уходит в дефолт Полный; отсутствие поля — Полный. Легаси-флаг
+    /// FactTrack читается только фоллбеком, когда ячейки Depth нет.
     #[test]
-    fn item_values_fact_track_flag_string_contract() {
-        let item = |fact_track: &str| {
+    fn item_values_depth_string_contract() {
+        let item = |depth: &str| {
             json!({
-                "content": { "__typename": "Issue", "number": 1631, "title": "t", "state": "open" },
+                "content": { "__typename": "Issue", "number": 2163, "title": "t", "state": "open" },
                 "fieldValues": { "nodes": [
                     { "__typename": "ProjectV2ItemIssueFieldValue",
-                      "field": { "__typename": "ProjectV2SingleSelectField", "name": "FactTrack" },
+                      "field": { "__typename": "ProjectV2SingleSelectField", "name": "Depth" },
                       "issueFieldValue": {
                           "__typename": "IssueFieldSingleSelectValue",
-                          "name": fact_track, "value": fact_track, "optionId": "IFSSO_f"
+                          "name": depth, "value": depth, "optionId": "IFSSO_d"
                       } },
                 ]}
             })
         };
-        assert!(item_values(&item("on")).fact_track, "«on» — флаг поднят");
-        assert!(!item_values(&item("off")).fact_track, "«off» — флаг опущен");
-        assert!(
-            !item_values(&item("true")).fact_track,
-            "чужая опция флаг не поднимает (парсинг строгий)"
+        assert_eq!(
+            item_values(&item("fast")).depth_value(1),
+            uwuwu_domain::Depth::Fast
+        );
+        assert_eq!(
+            item_values(&item("lite")).depth_value(1),
+            uwuwu_domain::Depth::Lite
+        );
+        assert_eq!(
+            item_values(&item("full")).depth_value(1),
+            uwuwu_domain::Depth::Full
+        );
+        assert_eq!(
+            item_values(&item("мусор")).depth_value(1),
+            uwuwu_domain::Depth::Full,
+            "чужая опция глубину не поднимает (парсинг строгий, дефолт Полный)"
         );
         let bare = json!({
             "content": { "__typename": "Issue", "number": 1, "title": "t", "state": "open" },
@@ -3561,20 +3828,34 @@ mod tests {
                 { "name": "In Progress", "field": { "name": "Status" } },
             ]}
         });
-        assert!(!item_values(&bare).fact_track, "нет поля — обычная строка");
+        assert_eq!(item_values(&bare).depth_value(1), uwuwu_domain::Depth::Full);
     }
 
-    /// Pv2-own шейп (значение на верхнем уровне узла): FactTrack=on
-    /// читается и оттуда — шейп колонок доски (#1631, тестировщик).
+    /// Легаси-поле FactTrack читается фоллбеком, когда ячейки Depth нет:
+    /// on → Fast, off → Full. Новый сервер флаг не пишет.
     #[test]
-    fn item_values_fact_track_board_column_shape() {
-        let item = json!({
-            "content": { "__typename": "Issue", "number": 2, "title": "t", "state": "open" },
-            "fieldValues": { "nodes": [
-                { "name": "on", "field": { "name": "FactTrack" } },
-            ]}
-        });
-        assert!(item_values(&item).fact_track);
+    fn item_values_fact_track_is_a_depth_fallback() {
+        let item = |fact_track: &str| {
+            json!({
+                "content": { "__typename": "Issue", "number": 2, "title": "t", "state": "open" },
+                "fieldValues": { "nodes": [
+                    { "name": fact_track, "field": { "name": "FactTrack" } },
+                ]}
+            })
+        };
+        assert_eq!(
+            item_values(&item("on")).depth_value(1),
+            uwuwu_domain::Depth::Fast
+        );
+        assert_eq!(
+            item_values(&item("off")).depth_value(1),
+            uwuwu_domain::Depth::Full
+        );
+        assert_eq!(
+            item_values(&item("true")).depth_value(1),
+            uwuwu_domain::Depth::Full,
+            "чужая опция фоллбек не поднимает"
+        );
     }
 
     #[test]
@@ -3886,7 +4167,7 @@ mod slot_mapping_tests {
         // читалась без сессии → тик спамил спавн-дублей (бюджет маскировал)
         let mut raw = Fields::new();
         raw.insert("Сессия dev".into(), "ses_abc123".into());
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         let t = uwuwu_domain::Task::new(1, "t".into(), uwuwu_domain::Status::Design);
         let mut task = t;
         task.apply_fields(f);
@@ -3908,7 +4189,7 @@ mod slot_mapping_tests {
         let mut raw = Fields::new();
         raw.insert("Сессия ревью тестов".into(), "ses_testrev".into());
         let mut task = uwuwu_domain::Task::new(2, "t".into(), uwuwu_domain::Status::ReviewTesting);
-        task.apply_fields(map_task_fields(&raw));
+        task.apply_fields(map_task_fields(&raw, 2));
         assert_eq!(
             task.session_of(uwuwu_domain::Slot::TestReview),
             Some("ses_testrev")
@@ -3964,7 +4245,7 @@ mod slot_mapping_tests {
         ] {
             assert!(raw.contains_key(name), "поле {name} не записано в Arrange");
         }
-        let prod = map_task_fields(&raw);
+        let prod = map_task_fields(&raw, 1);
         let mock = hub.issue_fields(99).await.expect("поля мока");
 
         // Act + Assert: по слоту, чтобы падение называло носитель и сессию.
@@ -3994,7 +4275,7 @@ mod slot_mapping_tests {
         raw.insert("Сессия ревью тестов".into(), "ses_test".into());
         // Act
         let mut task = uwuwu_domain::Task::new(6, "t".into(), uwuwu_domain::Status::ReviewTesting);
-        task.apply_fields(map_task_fields(&raw));
+        task.apply_fields(map_task_fields(&raw, 2));
         // Assert
         assert_eq!(
             task.session_of(uwuwu_domain::Slot::PlanReview),
@@ -4021,7 +4302,7 @@ mod slot_mapping_tests {
         let mut raw = Fields::new();
         raw.insert("Сессия план-ревью".into(), "ses_plan".into());
         let mut task = uwuwu_domain::Task::new(3, "t".into(), uwuwu_domain::Status::ReviewResult);
-        task.apply_fields(map_task_fields(&raw));
+        task.apply_fields(map_task_fields(&raw, 2));
         assert_eq!(
             task.session_of(uwuwu_domain::Slot::PlanReview),
             Some("ses_plan")
@@ -4041,7 +4322,7 @@ mod slot_mapping_tests {
         let mut raw = Fields::new();
         raw.insert("Сессия ревью".into(), "ses_old".into());
         let mut task = uwuwu_domain::Task::new(4, "t".into(), uwuwu_domain::Status::ReviewResult);
-        task.apply_fields(map_task_fields(&raw));
+        task.apply_fields(map_task_fields(&raw, 2));
         assert_eq!(
             task.session_of(uwuwu_domain::Slot::PlanReview),
             Some("ses_old")
@@ -4057,7 +4338,7 @@ mod slot_mapping_tests {
         raw.insert("Сессия план-ревью".into(), "ses_plan".into());
         raw.insert("Сессия ревью".into(), "ses_old".into());
         let mut task = uwuwu_domain::Task::new(5, "t".into(), uwuwu_domain::Status::ReviewPlan);
-        task.apply_fields(map_task_fields(&raw));
+        task.apply_fields(map_task_fields(&raw, 2));
         assert_eq!(
             task.session_of(uwuwu_domain::Slot::PlanReview),
             Some("ses_plan")
@@ -4123,23 +4404,62 @@ mod slot_mapping_tests {
         );
     }
 
+    /// #2163: warn семейства глубины — событие несёт номер строки,
+    /// пустое и отсутствующее значение молчат. Семейный близнец complexity.
+    #[test]
+    fn depth_unknown_value_warns_but_empty_stays_silent() {
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let guard = tracing::dispatcher::set_default(&tracing::Dispatch::new(EventTrap(
+            Arc::clone(&records),
+        )));
+        let garbage = "мусор".to_string();
+        assert_eq!(
+            uwuwu_usecase::depth_from_carrier(Some(&garbage), None, 77),
+            uwuwu_domain::Depth::Full,
+            "мусор читается Полным"
+        );
+        assert_eq!(
+            uwuwu_usecase::depth_from_carrier(Some(""), None, 78),
+            uwuwu_domain::Depth::Full
+        );
+        assert_eq!(
+            uwuwu_usecase::depth_from_carrier(None, Some("on"), 79),
+            uwuwu_domain::Depth::Fast,
+            "флаг-фоллбек"
+        );
+        drop(guard);
+        let logged = records.lock().expect("trap lock").clone();
+        assert!(
+            logged.iter().any(|r| r.contains("depth.unknown_value")),
+            "мусор породил warn: {logged:?}"
+        );
+        assert!(
+            logged.iter().any(|r| r == "number=77"),
+            "событие несёт номер задачи: {logged:?}"
+        );
+        assert!(
+            !logged.iter().any(|r| r == "number=78" || r == "number=79"),
+            "пустое/отсутствующее значение молча: {logged:?}"
+        );
+    }
+
     #[test]
     fn complexity_field_maps_to_domain_and_defaults_to_regular() {
         let mut raw = Fields::new();
         raw.insert(uwuwu_usecase::F_COMPLEXITY.into(), "высокая".into());
         assert_eq!(
-            map_task_fields(&raw).complexity(),
+            map_task_fields(&raw, 1).complexity(),
             uwuwu_domain::Complexity::High,
             "русский алиас с носителя мапится в домен"
         );
         assert_eq!(
-            map_task_fields(&Fields::new()).complexity(),
+            map_task_fields(&Fields::new(), 1).complexity(),
             uwuwu_domain::Complexity::Regular,
             "отсутствующее поле — общая сложность"
         );
         raw.insert(uwuwu_usecase::F_COMPLEXITY.into(), "мусор".into());
         assert_eq!(
-            map_task_fields(&raw).complexity(),
+            map_task_fields(&raw, 1).complexity(),
             uwuwu_domain::Complexity::Regular,
             "мусор на носителе не роняет резолв"
         );
@@ -4148,7 +4468,7 @@ mod slot_mapping_tests {
     #[test]
     fn priority_field_absent_maps_empty() {
         // отсутствующее поле — самый частый кейс доски: не High и не паника
-        let f = map_task_fields(&Fields::new());
+        let f = map_task_fields(&Fields::new(), 1);
         assert_eq!(f.priority(), uwuwu_domain::Priority::Empty);
     }
 
@@ -4164,7 +4484,11 @@ mod slot_mapping_tests {
         ] {
             let mut raw = Fields::new();
             raw.insert(crate::github::fields::F_PRIORITY.into(), value.into());
-            assert_eq!(map_task_fields(&raw).priority(), expected, "value: {value}");
+            assert_eq!(
+                map_task_fields(&raw, 1).priority(),
+                expected,
+                "value: {value}"
+            );
         }
     }
 
@@ -4174,20 +4498,20 @@ mod slot_mapping_tests {
         // иначе гейт пика морозил ВСЕ спавны, включая high
         let mut raw = Fields::new();
         raw.insert("Приоритет".into(), "high".into());
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         assert_eq!(f.priority(), uwuwu_domain::Priority::High);
 
         let mut raw = Fields::new();
         raw.insert("Приоритет".into(), "Medium".into());
         assert_eq!(
-            map_task_fields(&raw).priority(),
+            map_task_fields(&raw, 1).priority(),
             uwuwu_domain::Priority::Medium
         );
 
         let mut raw = Fields::new();
         raw.insert("Приоритет".into(), "что-то-иное".into());
         assert_eq!(
-            map_task_fields(&raw).priority(),
+            map_task_fields(&raw, 1).priority(),
             uwuwu_domain::Priority::Empty
         );
     }
@@ -4207,7 +4531,7 @@ mod vcs_mapping_tests {
             "https://github.com/yurvon-screamo/uwuwu-hub/blob/main/docs/Projects/uwuwu/Design%20Spec.md"
                 .into(),
         );
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         assert!(
             f.pr().is_some(),
             "безветочный артефакт-URL обязан рендериться в fm"
@@ -4224,7 +4548,7 @@ mod vcs_mapping_tests {
             "PR".into(),
             "https://git.saas.example/saas-project/deploy/pulls/9".into(),
         );
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         assert!(f.pr().is_some(), "чужовендорный pull без ветки — рендер");
         assert!(f.branch().is_none());
     }
@@ -4237,7 +4561,7 @@ mod vcs_mapping_tests {
             "PR".into(),
             "https://github.com/yurvon-screamo/uwuwu-agent/pull/293".into(),
         );
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         assert!(f.pr().is_some());
         assert_eq!(f.branch().map(|b| b.as_str()), Some("work/task-1"));
     }
@@ -4252,7 +4576,7 @@ mod vcs_mapping_tests {
             "PR".into(),
             "https://github.com/yurvon-screamo/uwuwu-hub/blob/main/docs/x.md".into(),
         );
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         assert!(f.pr().is_some());
         assert_eq!(f.branch().map(|b| b.as_str()), Some("main"));
     }
@@ -4261,14 +4585,14 @@ mod vcs_mapping_tests {
     fn branch_without_pr_maps_branch() {
         let mut raw = Fields::new();
         raw.insert("Branch".into(), "work/task-2".into());
-        let f = map_task_fields(&raw);
+        let f = map_task_fields(&raw, 1);
         assert!(f.pr().is_none());
         assert_eq!(f.branch().map(|b| b.as_str()), Some("work/task-2"));
     }
 
     #[test]
     fn empty_vcs_fields_map_local() {
-        let f = map_task_fields(&Fields::new());
+        let f = map_task_fields(&Fields::new(), 1);
         assert!(f.pr().is_none());
         assert!(f.branch().is_none());
     }

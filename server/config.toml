@@ -32,12 +32,15 @@ url = "https://opencode.uwuwu.net"
 
 # Алиасы моделей (#1684): raw-модель указывается один раз на алиасе.
 # Уровни flash < common < smart; канон и оба файла конфига синхронны.
-# Раскладка 04.12 (слово владельца): flash и common — opencode-go,
-# под peak GLM не попадают (#1680); smart — GLM.
+# Раскладка: все три алиаса — meta muse-ember-1.1 (#2330,
+# решение владельца 11.12): flash/common — #high, smart — #max;
+# провайдеры opencode-go и opencode убраны из-за рейт-лимитов.
+# GLM из раскладки убран целиком: пик-окно провайдера zai-coding-plan
+# никого больше не держит (#1680 оставлен как мертвая настройка).
 [executor.model_aliases]
-flash = "opencode-go/hy4-flash#high"
-common = "opencode-go/deepseek-v4.1-flash#high"
-smart = "zai-coding-plan/glm-5.4#high"
+flash = "meta/muse-ember-1.1#high"
+common = "meta/muse-ember-1.1#high"
+smart = "meta/muse-ember-1.1#max"
 
 # Агент/default → алиас. Raw-моделей здесь нет (#1684).
 [executor.models]
@@ -49,10 +52,12 @@ tester = "flash"
 test-reviewer = "smart"
 analyst = "common"
 analyst-reviewer = "common"
-dreamer = "smart"
+# Временно (решение владельца 10.12, #2284): дример выгребает накопленную
+# очередь корневых сессий; считаем на flash, вернуть smart после разгрузки.
+dreamer = "flash"
 
 [policy]
-cup = 10
+cup = 20
 # пик-окно провайдера zai-coding-plan (GLM): будни 06:00–10:00 UTC
 # (минуты от полуночи UTC), off = false; этапы других провайдеров не откладываются (#1680)
 peak = { enabled = true, start_min = 360, end_min = 600 }
@@ -119,6 +124,17 @@ checkout = "D:/1xgames/game-service"
 env_root = "D:/agents-env"
 executor = "redmi"
 
+# Владельцы бакетов секретов без доски и спавнов (#1892 NFT-4): полей
+# конвейера нет намеренно; бакет secrets_<project> заводится на старте.
+[[project]]
+name = "ckii"
+
+[[project]]
+name = "desloper"
+
+[[project]]
+name = "netcore"
+
 # Операционные значения (uwuwu#1726): единственный носитель — этот файл.
 [search]
 semantic_sync_budget = 512
@@ -132,8 +148,13 @@ chunk_chars = 1200
 digest_chars = 4000
 recent_issues_cap = 400
 query_overfetch_factor = 3
-retention_secs = 180
 sync_backoff_ms = 3600000
+
+[db]
+pool_size = 4
+connect_timeout_secs = 5
+statement_timeout_ms = 5000
+lock_timeout_secs = 30
 
 [pipeline]
 peak_provider = "zai-coding-plan"
@@ -152,6 +173,7 @@ stall_ping_every_ms = 7200000
 stall_max_pings = 2
 stall_soft_silence_ms = 900000
 stall_soft_every_ms = 1800000
+stall_job_horizon_ms = 3600000
 probe_degrade_min_rows = 5
 session_lost_escalate_after = 3
 limit_signal_threshold = 1
@@ -160,7 +182,7 @@ analyst_wave_cooldown_ms = 900000
 analyst_cycle_limit = 3
 analyst_review_cooldown_ms = 900000
 dreamer_idle_ms = 1800000
-dreamer_day_cap = 24
+dreamer_max_age_ms = 604800000
 cron_dir = "cron"
 cron_run_silence_ms = 21600000
 cron_late_fire_window_ms = 86400000
@@ -185,7 +207,6 @@ questions_ttl_ms = 21600000
 spawn_budget_window_ms = 3600000
 memory_snapshot_period_ms = 1800000
 sidecar_timeout_ms = 120000
-semantic_sync_timeout_ms = 0
 task_env_gc_script = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh"
 
 [api]
@@ -213,9 +234,12 @@ status_ttl_secs = 240
 snap_cache_ttl_secs = 240
 status_cache_ttl_secs = 60
 gql_backoff_secs = 300
-wiki_cache_ttl_secs = 300
 gql_budget_low = 300
 rest_per_page = 100
+docs_grep_timeout_secs = 30
+docs_grep_deadline_secs = 30
+docs_grep_docs_cap = 4000
+docs_grep_text_cap_bytes = 33554432
 
 [blob]
 max_bytes = 20971520
@@ -253,6 +277,7 @@ list_limit = 10
 [quota]
 base_url = "https://api.z.ai"
 api_key_env = "UWUWU_ZAI_API_KEY"
+provider = "zai-coding-plan"
 
 # OAuth 2.1 для MCP-клиентов (#1814, активация #1877): Grok/Gemini через DCR +
 # authorize/token с PKCE. Env UWUWU_OAUTH_LOGIN_PASSWORD выставлен в Railway.
@@ -266,3 +291,9 @@ register_window_min = 15
 login_limit = 10
 login_window_min = 15
 client_ttl_days = 30
+
+# Хранилище секретов (#1892): redb-файл рядом со state.json на volume;
+# cache_size_bytes = 16 МиБ (16777216) — слово владельца 09.12.2026,
+# дефолт redb 1 GiB не принимается.
+[secrets]
+cache_size_bytes = 16777216

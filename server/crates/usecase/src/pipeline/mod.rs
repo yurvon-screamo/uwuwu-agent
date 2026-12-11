@@ -42,6 +42,6 @@ pub(crate) mod tick_tests;
 pub use actions::STAGE_PROMPTS;
 pub use analyst::{AnalystBoard, AnalystUseCase, ANALYST_WAVE_MARKER};
 pub use analyst_review::{AnalystReviewUseCase, ANALYST_REVIEW_WAVE_MARKER};
-pub use dreamer::DreamerUseCase;
+pub use dreamer::{DreamerBoard, DreamerUseCase, TaskDreamerDeps, TASK_DREAM_RETENTION_MS};
 pub use questions::QUESTION_PROMPT_MARKER;
 pub use tick::{BoardPlan, Mode, TickOutcome, TickPlan, TickUseCase};

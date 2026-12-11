@@ -33,6 +33,17 @@ fn assert_clauses(doc: &str, agent: &str, clauses: &[&str]) {
     }
 }
 
+/// Док в корне репо (AGENTS.md, скиллы, opencode.json — не из `agents/`):
+/// поднят из `gate_pins` в родителя при пинах #2220/#2178 (uwuwu#2267),
+/// чтобы носители вне `agents/` пинились тем же семейством.
+fn repo_file(rel: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .join(rel);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("repo doc {} unreadable: {e}", path.display()))
+}
+
 /// uwuwu#2013: файл пина живёт, только пока родитель его подключил. Снятая
 /// строка `mod` оставляет файл тестов на диске, но тест не исполняется:
 /// семейство зелёное, а гарантия клаузы мертва.

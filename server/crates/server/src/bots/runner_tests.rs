@@ -2,6 +2,12 @@
 //! (private-only, greeting, реплай, чанки, сессии) и матрица жизненного
 //! цикла супервизора (spawn/stop/recreate/re-arm/hot/state/бэкофф).
 
+/// Фикстур алиасов бот-контура (uwuwu#2312): делегирует единственной
+/// точке крейта usecase.
+fn test_aliases() -> ModelAliases {
+    ModelAliases::test_aliases()
+}
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -464,6 +470,7 @@ impl AgentSessionGateway for FakeSessions {
             .into_iter()
             .map(|(id, b)| SessionInfo {
                 id,
+                parent_id: None,
                 title: String::new(),
                 agent: String::new(),
                 directory: String::new(),
@@ -599,11 +606,7 @@ impl TickStateStore for MemTickState {
         None
     }
     fn link_dreamer_session(&self, _source: &str, _dreamer: &str) {}
-    fn prune_dreamer(&self, _live: &std::collections::HashSet<String>) {}
-    fn dreamer_day_spawns(&self, _day: &str) -> u32 {
-        0
-    }
-    fn mark_dreamer_spawn(&self, _day: &str) {}
+    fn prune_dreamer(&self, _live: &std::collections::HashSet<String>, _now_ms: u64) {}
     fn last_spawn_ms(&self, _b: &str, _n: u64, _s: Slot) -> Option<u64> {
         None
     }
@@ -617,6 +620,10 @@ impl TickStateStore for MemTickState {
         None
     }
     fn set_dev_boundary(&self, _b: &str, _n: u64, _: Option<(u32, bool)>) {}
+    fn dev_resume(&self, _b: &str, _n: u64) -> Option<u32> {
+        None
+    }
+    fn set_dev_resume(&self, _b: &str, _n: u64, _: Option<u32>) {}
     fn mark_spawn(&self, _b: &str, _n: u64, _s: Slot, _at: u64) {}
     fn last_analys_ms(&self, _b: &str, _n: u64) -> Option<u64> {
         None
@@ -904,18 +911,19 @@ fn supervisor(
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
     );
-    let mut sup = BotSupervisor::new(
+    let mut sup = BotSupervisor::new(crate::bots::supervisor::BotSupervisorDeps {
         wiki,
         sessions,
         state,
-        FakeAssets::new(),
-        Arc::new(MemTickState::default()),
+        assets: FakeAssets::new(),
+        tick_state: Arc::new(MemTickState::default()),
         clock,
-        Arc::new(move |_| {
+        make_tg: Arc::new(move |_| {
             let handle = tg.clone();
             Arc::new(TgHandle(handle)) as Arc<dyn TelegramGateway>
         }),
-    );
+        model_aliases: test_aliases(),
+    });
     sup.token_of = Arc::new(move |env| tokens.get(env).cloned());
     sup.reply_cap_ms = 300;
     sup.reply_poll_ms = 10;
@@ -1813,7 +1821,10 @@ async fn broken_spec_fails_loudly_without_spawn() {
 fn stop_reason_discriminates_the_three_cases() {
     use super::supervisor::stop_reason;
     use uwuwu_domain::BotSpec;
-    use uwuwu_usecase::bots::parse_bot_doc;
+    use uwuwu_usecase::bots::parse_bot_doc_with_aliases;
+    fn parse_bot_doc(slug: &str, md: &str) -> Result<BotSpec, String> {
+        parse_bot_doc_with_aliases(slug, md, &test_aliases())
+    }
     // регресс диагностики: одна причина на случай, не одна строка на три
     assert_eq!(stop_reason(None), Some("док снесён или переименован"));
     let broken: Result<BotSpec, String> = Err("нет fm model".into());

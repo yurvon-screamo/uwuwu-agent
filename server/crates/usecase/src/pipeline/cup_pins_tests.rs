@@ -14,12 +14,12 @@ use crate::pipeline::{
 };
 use crate::ports::Clock;
 use crate::router::SessionRouter;
-use crate::spawn_models::SpawnModels;
+use crate::spawn_models::models_fixture;
 use std::sync::Arc;
 use uwuwu_domain::{PeakWindow, Status, Task, UtcMinute};
 
 /// Часы с большим now_ms — филлеры updated_ms=0 дозревают до idle-кандидатов
-/// дримера (IDLE_MS 30 мин) при фиксированном времени.
+/// дримера ([pipeline] dreamer_idle_ms) при фиксированном времени.
 pub(crate) struct DreamerClock;
 impl Clock for DreamerClock {
     fn utc_minute(&self) -> UtcMinute {
@@ -48,17 +48,20 @@ pub(crate) fn analyst_boards() -> Vec<AnalystBoard> {
 }
 
 fn dreamer(cup: usize) -> DreamerUseCase {
+    let state = empty_tick_state();
+    state.mark_dreamer_sessions_seeded();
     DreamerUseCase {
         sessions: Arc::new(SessionRouter::uniform(gateway_with_busy_sessions(
             2,
             "succeeded",
         ))),
-        state: empty_tick_state(),
+        state,
         clock: Arc::new(DreamerClock),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         checkout: "/tmp/checkout".into(),
         cup,
         peak: PeakWindow::default(),
+        tasks: None,
     }
 }
 
@@ -72,7 +75,7 @@ fn analyst_wave(cup: usize) -> AnalystUseCase {
         ))),
         state: empty_tick_state(),
         clock: Arc::new(FixedClock),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         cup,
         peak: PeakWindow {
             enabled: false,
@@ -93,7 +96,7 @@ fn analyst_review_wave(cup: usize) -> AnalystReviewUseCase {
         ))),
         state: empty_tick_state(),
         clock: Arc::new(FixedClock),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         cup,
         compact: None,
     }

@@ -31,6 +31,7 @@ pub fn merge_reachable(
                     event = "sessions.list_reachable_failed",
                     executor = %name,
                     error = %e,
+                    error_kind = if e.is_executor_transport() { "transport" } else { "logical" },
                     "list_sessions исполнителя недоступен — деградация по исполнителю"
                 );
                 failed.push(name.clone());
@@ -104,6 +105,16 @@ impl SessionRouter {
             }
         }
         &self.default_name
+    }
+
+    /// Гейтвей исполнителя по его имени в `all` (#2271 срез H): нестрочная
+    /// жертва найдена в списке конкретного исполнителя — гасить её обязан
+    /// он, а не дефолт проекта.
+    pub fn gateway_by_executor(&self, name: &str) -> Option<Gateway> {
+        self.all
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, g)| g.clone())
     }
 
     /// Per-executor list: результат каждого исполнителя поимённо (#1263).
@@ -185,6 +196,25 @@ impl SessionRouter {
         }
         Err(UsecaseError::Session(format!(
             "background_busy {session} — executors: {}",
+            failures.join("; ")
+        )))
+    }
+
+    /// Маркер running-компакции с веером по исполнителям (#2271, срез B):
+    /// семантика `background_busy_any` — первый Ok выигрывает, все отказы —
+    /// Err со списком причин. Прод-клиент читает голову хвоста журнала
+    /// (limit=1): компакция не головой — проба её не видит, как и у
+    /// сталл-гейта (#1857).
+    pub async fn compaction_running_any(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        let mut failures: Vec<String> = Vec::new();
+        for (name, gateway) in &self.all {
+            match gateway.compaction_running_ms(session).await {
+                Ok(started) => return Ok(started),
+                Err(e) => failures.push(format!("«{name}»: {e}")),
+            }
+        }
+        Err(UsecaseError::Session(format!(
+            "compaction_running {session} — executors: {}",
             failures.join("; ")
         )))
     }

@@ -1,8 +1,9 @@
-//! E2E среза B (#1933): пара классов `Direct`+`FactTrack` на живой
+//! E2E среза B (#1933, #2163): пара классов `Direct` + укороченная
+//! глубина (`classes=direct+ft` — легаси-алиас глубины Fast) на живой
 //! строке — тик объясняет причину одним комментом и паркует строку в
 //! Needs attention; строка снимается с тика.
-//! Пара приходит сидом стенда (`classes=direct+ft`): инвариант записи
-//! (create и `task_edit`) её не пропускает — владелец ставит её в UI доски.
+//! Пара приходит сидом стенда: инвариант записи (create и `task_edit`)
+//! её не пропускает — владелец ставит её в UI доски.
 //!
 //! Запуск: UWUWU_E2E=1 cargo test -p uwuwu-server --test class_conflict_stand_e2e
 
@@ -64,8 +65,8 @@ async fn class_pair_is_explained_once_and_parked() {
         "ровно одно объяснение в ленте: {card}"
     );
     assert!(
-        card.contains("FactTrack") && card.contains("In Progress"),
-        "объяснение называет флаги и рецепт: {card}"
+        card.contains("`Depth=full`") && card.contains("`Direct`") && card.contains("In Progress"),
+        "объяснение называет поле глубины, direct и рецепт: {card}"
     );
     let log = std::fs::read_to_string(&server_log).unwrap_or_default();
     assert!(

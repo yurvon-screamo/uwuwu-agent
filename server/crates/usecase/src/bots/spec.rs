@@ -16,13 +16,6 @@ fn field<'a>(fm: &'a std::collections::BTreeMap<String, String>, key: &str) -> O
         .filter(|v| !v.is_empty())
 }
 
-/// Парс док-спеки с канон-картой алиасов: точка входа для вызывающих без
-/// серверного конфига. Прод-супервизор использует
-/// [`parse_bot_doc_with_aliases`] — карту из `[executor.model_aliases]`.
-pub fn parse_bot_doc(slug: &str, md: &str) -> Result<BotSpec, String> {
-    parse_bot_doc_with_aliases(slug, md, &ModelAliases::canonical())
-}
-
 /// Парс док-спеки; Err — человекочитаемая причина (супервизор логирует
 /// warn раз на тик — bot.spec_invalid). Алиас `model` резолвится через
 /// переданную карту; legacy raw-id разбирается как раньше.
@@ -99,6 +92,11 @@ fn parse_raw_model(raw: &str) -> Result<BotModel, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Тестовый вход с явным фикстуром алиасов (uwuwu#1798).
+    fn parse_bot_doc(slug: &str, md: &str) -> Result<BotSpec, String> {
+        parse_bot_doc_with_aliases(slug, md, &ModelAliases::test_aliases())
+    }
 
     const DOC: &str = "---\ntitle: Помощник\nmodel: opencode-go/hy4-flash-free#low\n\
 token_env: UWUWU_BOT_TOKEN_HELPER\nowner: @operator\nworkspace: /home/operator/uwuwu-agent\n\
@@ -207,9 +205,11 @@ greeting: Привет!\nenabled: false\n---\n\n## Методичка\nсозд�
     #[test]
     fn legacy_entry_point_resolves_canonical_alias() {
         let spec = parse_bot_doc("s", &alias_doc("smart")).unwrap();
-        assert_eq!(spec.model.provider, "zai-coding-plan");
-        assert_eq!(spec.model.id, "glm-5.4");
-        assert_eq!(spec.model.variant.as_deref(), Some("high"));
+        let aliases = ModelAliases::test_aliases();
+        let want = aliases.get(ModelAlias::Smart);
+        assert_eq!(spec.model.provider, want.model.provider());
+        assert_eq!(spec.model.id, want.model.id());
+        assert_eq!(spec.model.variant, want.variant);
     }
 
     /// Опечатка в регистре алиаса — не тихая подмена моделью по умолчанию.

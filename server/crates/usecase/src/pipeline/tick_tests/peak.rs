@@ -40,7 +40,7 @@ fn dreamer_peak_window() -> PeakWindow {
 }
 
 /// #2113: в пике не спавнится новый носитель и не будится существующий —
-/// оба дрим-действия откладываются, watermark и дневной кап не пишутся.
+/// оба дрим-действия откладываются, watermark не пишется.
 #[tokio::test]
 async fn dreamer_defers_spawn_and_wakeup_in_peak_2113() {
     let state = Arc::new(MemState(Mutex::default()));
@@ -126,15 +126,31 @@ async fn dreamer_off_provider_runs_in_peak_2113() {
     let state = Arc::new(MemState(Mutex::default()));
     let sessions = Arc::new(FakeSessions::new());
     sessions.extra.lock().unwrap().push(revived_target());
-    let off = uwuwu_domain::SpawnModel::parse("off-peak/flash#high")
-        .expect("явная модель чужого провайдера");
     let u = DreamerUseCase {
         clock: Arc::new(DreamPeakClock),
         peak: dreamer_peak_window(),
-        models: Arc::new(crate::spawn_models::SpawnModels::new(
-            crate::model_aliases::ModelAliases::new(off.clone(), off.clone(), off),
-            crate::spawn_models::canonical_assignments(),
-        )),
+        models: Arc::new(
+            crate::spawn_models::SpawnModels::from_config(
+                &std::collections::HashMap::from([
+                    ("flash".to_string(), "off-peak/flash#high".to_string()),
+                    ("common".to_string(), "off-peak/flash#high".to_string()),
+                    ("smart".to_string(), "off-peak/flash#high".to_string()),
+                ]),
+                &std::collections::HashMap::from([
+                    ("default".to_string(), "flash".to_string()),
+                    ("developer".to_string(), "flash".to_string()),
+                    ("analyst".to_string(), "flash".to_string()),
+                    ("tester".to_string(), "flash".to_string()),
+                    ("plan-reviewer".to_string(), "flash".to_string()),
+                    ("code-quality-reviewer".to_string(), "flash".to_string()),
+                    ("test-reviewer".to_string(), "flash".to_string()),
+                    ("analyst-reviewer".to_string(), "flash".to_string()),
+                    ("dreamer".to_string(), "flash".to_string()),
+                ]),
+                "zai-coding-plan",
+            )
+            .expect("карта валидна"),
+        ),
         ..dreamer_uc(state, sessions.clone(), 7)
     };
     assert_eq!(
@@ -181,6 +197,7 @@ async fn medium_wakeup_deferred_in_peak() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент".into(),
         }],
         state,
@@ -211,6 +228,7 @@ async fn high_wakeup_passes_peak() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент".into(),
         }],
         state,
@@ -315,7 +333,7 @@ async fn analyst_compact_defers_in_peak_window_1661() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: state.clone(),
         clock: Arc::new(PeakCompactClock),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         cup: 7,
         peak: PeakWindow {
             enabled: true,
@@ -386,7 +404,7 @@ async fn compact_pass_peak_defers_only_target_provider_1661() {
 
 #[tokio::test]
 async fn low_complexity_moves_reviewer_out_of_peak_gate() {
-    // #1689: smart (GLM) → common (opencode-go) снимает peak-задержку,
+    // #1689: smart (GLM) → common (синтетика фикстуры test) снимает peak-задержку,
     // хотя приоритет Medium и окно GLM активны (#1680).
     let mut row = task(7, Status::ReviewPlan);
     row.set_priority(Priority::Medium);
@@ -397,7 +415,7 @@ async fn low_complexity_moves_reviewer_out_of_peak_gate() {
         Arc::new(MemState::empty()),
         Arc::new(PeakClock),
         FakeSessions::new(),
-        explicit_models(),
+        explicit_peak_models(),
     );
 
     let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
@@ -438,12 +456,13 @@ async fn low_complexity_wakeup_passes_peak() {
             vec![CommentRef {
                 id: "c1".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "свежий коммент".into(),
             }],
             state,
             Arc::new(PeakClock),
             FakeSessions::new(),
-            explicit_models(),
+            explicit_peak_models(),
         );
 
         let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
@@ -490,7 +509,7 @@ async fn low_complexity_dead_respawn_passes_peak() {
             state,
             Arc::new(PeakClock),
             sessions,
-            explicit_models(),
+            explicit_peak_models(),
         );
 
         let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
@@ -740,6 +759,7 @@ async fn peak_defers_medium_without_false_stalls_orphans_and_pending_wakeups() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент — будильник pendинг до конца окна".into(),
         }],
         state,
@@ -807,6 +827,7 @@ async fn deferred_wakeup_delivered_after_window_without_loss_or_dup() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент владельца".into(),
         }],
         state.clone(),
@@ -889,6 +910,7 @@ async fn continuation_wakeup_on_later_board_beats_new_design_on_first() {
             vec![CommentRef {
                 id: "c201".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "владелец: продолжай".into(),
             }],
         )]
@@ -1219,29 +1241,28 @@ async fn glm_busy_turn_aborted_in_peak_2206() {
     );
 }
 
-/// opencode-go не подпадает под пик: его идущий ход не прерывается.
+/// Вне-peak провайдер фикстуры (test) не подпадает под пик: его идущий ход не прерывается.
 #[tokio::test]
-async fn opencode_go_busy_turn_kept_in_peak_2206() {
-    let model =
-        crate::spawn_models::SpawnModels::canonical().for_agent(uwuwu_domain::Agent::Developer);
+async fn off_peak_provider_busy_turn_kept_in_peak_2206() {
+    let model = crate::spawn_models::models_fixture().for_agent(uwuwu_domain::Agent::Developer);
     assert!(
-        !crate::spawn_models::peak_applies(&model),
-        "пин раскладки: developer на opencode-go"
+        !crate::spawn_models::peak_applies(&model, "zai-coding-plan"),
+        "пин раскладки: developer на вне-peak провайдере фикстуры"
     );
     let (u, _, sessions, _) = fixture_usecase_with_models(
-        vec![row_with_session(2207, "ses_go_busy", Priority::Medium)],
+        vec![row_with_session(2207, "ses_offpeak_busy", Priority::Medium)],
         Vec::new(),
         Arc::new(MemState(Mutex::default())),
         Arc::new(PeakClock),
         FakeSessions::new(),
-        Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        Arc::new(crate::spawn_models::models_fixture()),
     );
-    live_busy(&sessions, "ses_go_busy");
+    live_busy(&sessions, "ses_offpeak_busy");
     u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
 
     assert!(
         sessions.aborted.lock().unwrap().is_empty(),
-        "ход opencode-go в пике не гасится"
+        "ход вне-peak провайдера в пике не гасится"
     );
 }
 
@@ -1292,11 +1313,11 @@ async fn stall_soft_ping_held_in_peak_for_glm_2206() {
     );
 }
 
-/// Та же тишина у opencode-go будится в пике — защита от перегиба гейта.
+/// Та же тишина у вне-peak провайдера фикстуры будится в пике — защита от перегиба гейта.
 #[tokio::test]
 async fn stall_soft_ping_passes_peak_for_off_provider_2206() {
     let (u, _, sessions, _) = fixture_usecase_with_models(
-        vec![row_with_session(2210, "ses_go_idle", Priority::Medium)],
+        vec![row_with_session(2210, "ses_offpeak_idle", Priority::Medium)],
         Vec::new(),
         Arc::new(MemState(Mutex::default())),
         Arc::new(PeakBigClock),
@@ -1306,11 +1327,11 @@ async fn stall_soft_ping_passes_peak_for_off_provider_2206() {
             liveness_unknown: true,
             ..FakeSessions::new()
         },
-        Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        Arc::new(crate::spawn_models::models_fixture()),
     );
     let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
 
-    assert_eq!(out.soft_pings, 1, "opencode-go будится в пике");
+    assert_eq!(out.soft_pings, 1, "вне-peak провайдер будится в пике");
     assert!(sessions
         .prompts
         .lock()
@@ -1511,4 +1532,60 @@ async fn high_glm_reviewer_busy_turn_aborted_in_peak_2206() {
         .unwrap()
         .iter()
         .any(|line| line.starts_with("clear#")));
+}
+
+/// Срез G (#2271): одна busy-сессия ведёт две строки (общая сессия
+/// стадии) — пик гасит её один раз: второй abort той же сессии и
+/// двойное уменьшение active_now недопустимы. Эффект для капа пинится
+/// следствием: при капе 2 (shared + чужая busy) после одинарного
+/// вычета спавнится ровно один ожидающий High-кандидат; двойной вычет
+/// пропустил бы обоих.
+#[tokio::test]
+async fn shared_session_aborted_once_in_peak_2271() {
+    let other = row_with_session(3, "ses_other", Priority::High);
+    let mut waiter4 = task(4, Status::InProgress);
+    waiter4.set_priority(Priority::High);
+    let mut waiter5 = task(5, Status::InProgress);
+    waiter5.set_priority(Priority::High);
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![
+            row_with_session(1, "ses_shared", Priority::Low),
+            row_with_session(2, "ses_shared", Priority::Low),
+            other,
+            waiter4,
+            waiter5,
+        ],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        glm_models(),
+    );
+    live_busy(&sessions, "ses_shared");
+    live_busy(&sessions, "ses_other");
+    let out = u.run(&peak_plan(Mode::Live, 2)).await.unwrap();
+
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_shared"],
+        "общая сессия гасится ровно один раз"
+    );
+    assert_eq!(out.peak_aborts, 1, "счётчик пика — один на сессию");
+    let prompts = sessions.prompts.lock().unwrap();
+    let spawned4 = prompts.iter().filter(|p| p.contains("Task #4")).count();
+    let spawned5 = prompts.iter().filter(|p| p.contains("Task #5")).count();
+    assert_eq!(
+        (spawned4, spawned5),
+        (1, 0),
+        "active_now уменьшен ровно на 1: спавн у одного ожидающего, второй держит кап: {prompts:?}"
+    );
+    assert!(
+        !sessions
+            .deleted
+            .lock()
+            .unwrap()
+            .contains(&"ses_shared".to_string()),
+        "пик жертву не удаляет: deleted={:?}",
+        sessions.deleted.lock().unwrap()
+    );
 }

@@ -18,6 +18,31 @@ impl TickUseCase {
         boundary
     }
 
+    /// Детект возврата из паузы (#2271 срез D): переход Needs attention →
+    /// In Progress при живой ячейке дева ставит запись `dev_resume` —
+    /// доставка промпта реализации без компакции (история реализации
+    /// продолжается, в отличие от границы плана). Запись живёт до
+    /// доставки/give-up внутри In Progress; выход из In Progress снимает
+    /// её, новая пара NA→IP ставит заново со счётом 0. Вход без prev
+    /// (fast-track) правило не триггерит: нужен именно prev = Needs attention.
+    pub(super) fn sync_dev_resume(&self, view: &RowView<'_>, prev: Option<Status>) {
+        let task = view.task_ref;
+        if task.status() != Status::InProgress {
+            self.state
+                .set_dev_resume(&view.board.board, task.number(), None);
+            return;
+        }
+        if prev == Some(Status::NeedsAttention) && task.session_of(Slot::Dev).is_some() {
+            self.state
+                .set_dev_resume(&view.board.board, task.number(), Some(0));
+            tracing::info!(
+                event = "stage.dev_resume_marked",
+                number = task.number(),
+                "Возврат из паузы: промпт реализации — в ту же сессию дева, без компакции"
+            );
+        }
+    }
+
     /// Approve плана ведёт в ту же сессию дева с компакцией. Соседняя пара
     /// статусов — основной путь. Для отложенного вердикта признак стадии
     /// ищется в активности ревьюверов: сессия, опубликовавшая вердикт, заканчивает

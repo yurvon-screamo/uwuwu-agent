@@ -19,7 +19,7 @@
       "template": "Phrase this as a series of Gherkin scenarios in Russian, so we understand each other precisely."
     },
     "fast": {
-      "template": "The user considers this a simple task; act without a uwuwu task."
+      "template": "The user considers this a simple task; act without a uwuwu task. Before work — uwuwu_person_show and uwuwu_search on the topic. Access and credentials come only from the project's access doc in the wiki — do not hunt through the machine (env, configs, histories, directories). If the wiki has no access doc, ask the owner."
     },
     "goal": {
       "template": "goal: $ARGUMENTS\n(The user has left — act fully autonomously, do not wait for instructions or questions.)",
@@ -48,6 +48,7 @@
   },
   "providers": {
     "opencode-go": {
+      "settings": { "apiKey": "{env:OPENCODE_GO_API_KEY}" },
       "models": {
         "hy4-flash": {
           "limit": {
@@ -80,9 +81,71 @@
   "lsp": true,
   "permissions": [
     {
+      "action": "*",
+      "effect": "allow",
+      "resource": "*"
+    },
+    {
+      "action": "question",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "subagent",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
       "action": "todowrite",
       "effect": "deny",
       "resource": "*"
+    },
+    {
+      "action": "generate_image",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "generate_video",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "classify",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "automation_*",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "opencode_*",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "browser",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "browser_*",
+      "effect": "deny",
+      "resource": "*"
+    }
+  ],
+  "policies": [
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "question:*"
+    },
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "subagent:*"
     }
   ],
   "plugins": []

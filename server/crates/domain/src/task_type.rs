@@ -1,6 +1,8 @@
 //! Тип задачи (нативный issue Type; канон AGENTS.md). Управляет пайплайном:
 //! Bug → строго TDD, Spike → код не писать. Idea/Analys выведены из канона
-//! (#1135): идеи прорабатывает аналитик до feature-уровня.
+//! (#1135): идеи прорабатывает аналитик до feature-уровня. Legacy слит в
+//! Refactoring (#2163): снос и сансет легаси-кода — та же работа над формой
+//! кода без новой функциональности.
 
 /// Тип задачи канона досок uwuwu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,7 +13,6 @@ pub enum TaskType {
     Other,
     Feature,
     Refactoring,
-    Legacy,
     Qa,
     Infrastructure,
 }
@@ -26,7 +27,8 @@ mod tests {
 
     #[test]
     fn enum_variants_canonical() {
-        // 9 типов канона (idea/analys удалены #1135) — компилятор держит состав
+        // 8 типов канона (#2163: legacy слит в refactoring; idea/analys
+        // удалены #1135) — компилятор держит состав
         let _ = [
             TaskType::Bug,
             TaskType::Spike,
@@ -34,7 +36,6 @@ mod tests {
             TaskType::Other,
             TaskType::Feature,
             TaskType::Refactoring,
-            TaskType::Legacy,
             TaskType::Qa,
             TaskType::Infrastructure,
         ];

@@ -32,11 +32,12 @@ url = "https://opencode.uwuwu.net"
 # спавна; деф-файлы агентов (agents/*.md) моделей не несут.
 # Алиасы (#1684): raw-модель — на алиасе, агент ссылается на алиас.
 # Формат raw: "provider/id[#variant]". Отсутствие секции — канон владельца.
-# Раскладка 04.12 (слово владельца): flash и common — opencode-go.
+# Раскладка: все три алиаса — meta muse-ember-1.1 (#2330,
+# решение владельца 11.12): flash/common — #high, smart — #max.
 [executor.model_aliases]
-flash = "opencode-go/hy4-flash#high"
-common = "opencode-go/deepseek-v4.1-flash#high"
-smart = "zai-coding-plan/glm-5.4#high"
+flash = "meta/muse-ember-1.1#high"
+common = "meta/muse-ember-1.1#high"
+smart = "meta/muse-ember-1.1#max"
 
 # Ключ "default" — bootstrap-сессии; рабочие Design/Dev пишут "developer".
 [executor.models]
@@ -51,13 +52,15 @@ analyst-reviewer = "common"
 dreamer = "smart"
 
 [policy]
-cup = 10
+cup = 20
 # пик-окно провайдера zai-coding-plan (GLM): будни 06:00–10:00 UTC
 # (минуты от полуночи UTC), off = false; этапы других провайдеров не откладываются (#1680)
 peak = { enabled = true, start_min = 360, end_min = 600 }
 
-# Инцидент-сигнализация сталл-детекта (#1281): N+ эскалаций за скользящее
-# окно — один ТГ-сигнал владельцу. Секция не задана — off.
+# Инцидент-сигнализация сталл-детекта (#1281) и потерь работы (#1980):
+# один ТГ-сигнал на эпизод. Секция не задана — off; включение — строго
+# после того, как владелец поставил tg_token_env в Railway и задал chat id:
+# секция без env — громкий отказ старта (notify_section_without_env_fails_startup).
 # [notify]
 # tg_token_env = "UWUWU_NOTIFY_TG_TOKEN"
 # tg_chat_id = 0
@@ -72,6 +75,7 @@ peak = { enabled = true, start_min = 360, end_min = 600 }
 # base_url = "https://api.z.ai"
 # path = "/api/monitor/usage/quota/limit"
 # api_key_env = "UWUWU_ZAI_API_KEY"
+# provider = "zai-coding-plan"
 
 # OAuth 2.1 для MCP-клиентов (#1814): Grok/Gemini через DCR +
 # authorize/token с PKCE. Секция не задана — OAuth выключен, поведение
@@ -162,8 +166,13 @@ chunk_chars = 1200
 digest_chars = 4000
 recent_issues_cap = 400
 query_overfetch_factor = 3
-retention_secs = 180
 sync_backoff_ms = 3600000
+
+[db]
+pool_size = 4
+connect_timeout_secs = 5
+statement_timeout_ms = 5000
+lock_timeout_secs = 30
 
 [pipeline]
 peak_provider = "zai-coding-plan"
@@ -182,6 +191,7 @@ stall_ping_every_ms = 7200000
 stall_max_pings = 2
 stall_soft_silence_ms = 900000
 stall_soft_every_ms = 1800000
+stall_job_horizon_ms = 3600000
 probe_degrade_min_rows = 5
 session_lost_escalate_after = 3
 limit_signal_threshold = 1
@@ -190,7 +200,7 @@ analyst_wave_cooldown_ms = 900000
 analyst_cycle_limit = 3
 analyst_review_cooldown_ms = 900000
 dreamer_idle_ms = 1800000
-dreamer_day_cap = 24
+dreamer_max_age_ms = 604800000
 cron_dir = "cron"
 cron_run_silence_ms = 21600000
 cron_late_fire_window_ms = 86400000
@@ -215,7 +225,6 @@ questions_ttl_ms = 21600000
 spawn_budget_window_ms = 3600000
 memory_snapshot_period_ms = 1800000
 sidecar_timeout_ms = 120000
-semantic_sync_timeout_ms = 0
 task_env_gc_script = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh"
 
 [api]
@@ -242,9 +251,12 @@ status_ttl_secs = 240
 snap_cache_ttl_secs = 240
 status_cache_ttl_secs = 60
 gql_backoff_secs = 300
-wiki_cache_ttl_secs = 300
 gql_budget_low = 300
 rest_per_page = 100
+docs_grep_timeout_secs = 30
+docs_grep_deadline_secs = 30
+docs_grep_docs_cap = 4000
+docs_grep_text_cap_bytes = 33554432
 
 [blob]
 max_bytes = 20971520
@@ -271,3 +283,8 @@ session_max_pages = 100
 gate_http_timeout_secs = 20
 poll_limit = 5
 list_limit = 10
+
+# Хранилище секретов (#1892): redb-файл рядом со state.json; кэш 16 МиБ
+# (16777216) — канон; без секции secret_* тулы отказывают громко.
+[secrets]
+cache_size_bytes = 16777216

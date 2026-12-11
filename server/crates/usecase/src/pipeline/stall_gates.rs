@@ -4,24 +4,14 @@
 use super::tick::{BoardPlan, TickOutcome, TickUseCase};
 use crate::ports::QuotaProbe;
 use std::sync::Arc;
-use uwuwu_domain::Task;
+use uwuwu_domain::{Slot, Task};
 
-/// Сталл-детект: stage-сессия жива, но ход завершён (тишина) и статус
-/// не переведён — строка висит до внешнего толчка (паттерн 16.11:
-/// #1151, #1135, #384 — агент заканчивает ход без статусной транзакции).
-/// Автопинг через час молчания, повтор через два, затем Needs attention.
-pub const STALL_SILENCE_MS: u64 = 60 * 60_000;
-pub const STALL_PING_EVERY_MS: u64 = 2 * 60 * 60_000;
-pub const STALL_MAX_PINGS: u32 = 2;
-/// Мягкий пинг (санкция владельца 16.11): ход завершён (idle), транзакция
-/// не закрыта — прямой промпт в сессию через 15 мин, повтор через 30.
-pub const STALL_SOFT_SILENCE_MS: u64 = 15 * 60_000;
-pub const STALL_SOFT_EVERY_MS: u64 = 30 * 60_000;
-/// Горизонт подавления сталл-детекта живым фоновым джобом (#1823,
-/// слово владельца 02.12.2026 «1 час»): running-джоб моложе горизонта —
-/// живая сессия, пинги/эскалация не выполняются; старше —
-/// прежняя механика (страховка потерянного хода ADR-044).
-pub const STALL_JOB_HORIZON_MS: u64 = 60 * 60_000;
+// Сталл-детект: stage-сессия жива, но ход завершён (тишина) и статус
+// не переведён — строка висит до внешнего толчка (паттерн 16.11).
+// Пороги и интервалы пингов читаются из `[pipeline]` (uwuwu#1798).
+// Горизонт подавления сталл-детекта живым фоновым джобом (#1823,
+// слово владельца 02.12.2026 «1 час») читается из `[pipeline]`
+// через runtime_values::stall_job_horizon_ms (uwuwu#1798).
 
 /// Результат прохода сталл-детекта по строке.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,9 +97,30 @@ impl TickUseCase {
     pub(crate) async fn quota_gate(
         &self,
         quota: &Arc<dyn QuotaProbe>,
+        slot: Slot,
         task: &Task,
         out: &mut TickOutcome,
     ) -> Option<StallAct> {
+        // Срез F (#2271, #2244): гейт применяется только к провайдеру
+        // модели этапа строки. Чужой провайдер пробу даже не вызывает —
+        // инцидент: 34 тика stall.limit_paused строки на opencode-go по
+        // исчерпанной zai-квоте. Пустой провайдер пробы (не привязана) —
+        // прежняя механика.
+        let bound = quota.provider();
+        if !bound.is_empty() {
+            let spawn = self.stage_model(slot, task);
+            let stage_provider = spawn.model.provider();
+            if bound != stage_provider {
+                tracing::debug!(
+                    event = "stall.quota_other_provider",
+                    number = task.number(),
+                    quota_provider = %bound,
+                    stage_provider = %stage_provider,
+                    "Лимитный гейт пропущен: квота другого провайдера"
+                );
+                return None;
+            }
+        }
         match quota.probe().await {
             Ok(snapshot) if snapshot.exhausted => {
                 // пауза — норма контура (#1477): info, как stall.soft_pinged,

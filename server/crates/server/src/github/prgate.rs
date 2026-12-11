@@ -114,25 +114,34 @@ fn merge_state_allows(state: &str) -> bool {
     matches!(state, "clean" | "unstable")
 }
 
-/// Чистая композиция ответа адаптера из трёх величин: `mergeable` из REST,
-/// `mergeable_state` GitHub и вердикта required-чеков. Конфликт остаётся
-/// открытым PR — его bounce делает потребитель по `mergeable: false`;
-/// `blocked` при зелёных required — ожидание, не зелёный и не bounce.
-fn compose_pr_state(mergeable: bool, merge_state: &str, verdict: Option<bool>) -> PrState {
+/// Чистая композиция ответа адаптера: `mergeable` из REST,
+/// `mergeable_state` GitHub, вердикт required-чеков и свежесть базы
+/// (#2189). Конфликт остаётся открытым PR — его bounce делает
+/// потребитель по `mergeable: false`; `blocked` при зелёных required —
+/// ожидание, не зелёный и не bounce.
+fn compose_pr_state(
+    mergeable: bool,
+    merge_state: &str,
+    verdict: Option<bool>,
+    base_fresh: bool,
+) -> PrState {
     if !mergeable {
         return PrState::Open {
             mergeable: false,
             ci_green: verdict.unwrap_or(false),
+            base_fresh,
         };
     }
     match verdict {
         Some(false) => PrState::Open {
             mergeable: true,
             ci_green: false,
+            base_fresh,
         },
         Some(true) if merge_state_allows(merge_state) => PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh,
         },
         _ => PrState::Pending,
     }
@@ -183,6 +192,30 @@ fn decode_response(
         return Ok(Value::Null);
     }
     Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
+}
+
+/// Свежесть базы (#2189): зелёный чек — снимок merge-рефа на момент рана.
+/// Доказательство свежести — первый родитель test-мержа `merge_commit_sha`,
+/// совпадающий с текущим концом базовой ветки. При `null` доступен только
+/// `base.sha`: это снимок на момент последнего расчёта мержабельности, а не
+/// живой конец ветки (ревью #2189, origa PR 1098/1064), поэтому фолбэк
+/// консервативен и почти всегда даёт false — fail-closed, не доказательство.
+/// Недочитанный снимок/конец — тоже false: сочетание головы с текущей
+/// базой без проверки не мержим. Чистая функция без HTTP (ADR-110):
+/// вендорная проба остаётся в адаптере.
+fn classify_base_fresh(pr: &Value, merge_parent: Option<&str>, current_tip: Option<&str>) -> bool {
+    let Some(tip) = current_tip else {
+        return false;
+    };
+    if pr["merge_commit_sha"].as_str().is_some() {
+        // test-мерж собран: его первый родитель — база на момент сборки
+        // merge-рефа; падение чтения родителя здесь уже false
+        return merge_parent == Some(tip);
+    }
+    match pr["base"]["sha"].as_str() {
+        Some(base) => base == tip,
+        None => false,
+    }
 }
 
 impl GhPrGateway {
@@ -280,6 +313,45 @@ impl GhPrGateway {
         Ok(classify_required_checks(&nodes))
     }
 
+    /// Свежесть базы по снимку рана против текущего конца ветки (#2189):
+    /// первый родитель `merge_commit_sha`, при null — консервативный
+    /// фолбэк на `base.sha` (снимок мержабельности, не доказательство);
+    /// конец ветки — `git/ref/heads/{base}`. Два дополнительных GET только
+    /// когда мерж уже напрашивается (mergeable и CI зелёные). Ошибки
+    /// транспорта — Err, как у остальных проб; недочитанный JSON/404 —
+    /// false (fail-closed).
+    async fn base_fresh(&self, owner: &str, repo: &str, pr: &Value) -> UsecaseResult<bool> {
+        let Some(base_ref) = pr["base"]["ref"].as_str() else {
+            return Ok(false);
+        };
+        let (ref_status, ref_body) = self
+            .get(&format!("/repos/{owner}/{repo}/git/ref/heads/{base_ref}"))
+            .await?;
+        let current_tip = if ref_status.is_success() {
+            ref_body["object"]["sha"].as_str()
+        } else {
+            None
+        };
+        let merge_parent = match pr["merge_commit_sha"].as_str() {
+            Some(sha) => {
+                let (status, commit) = self
+                    .get(&format!("/repos/{owner}/{repo}/commits/{sha}"))
+                    .await?;
+                if status.is_success() {
+                    commit["parents"][0]["sha"].as_str().map(str::to_string)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        Ok(classify_base_fresh(
+            pr,
+            merge_parent.as_deref(),
+            current_tip,
+        ))
+    }
+
     async fn probe_pull(
         &self,
         owner: &str,
@@ -312,10 +384,23 @@ impl GhPrGateway {
         // `mergeable_state` — verdict GitHub; required-чеки адаптера дают
         // красный/pending, но зелёный ветки не должен оборачиваться в
         // 405 и bounce, пока GitHub держит PR (gate ещё не отрепорчен,
-        // code quality, устаревшая база).
+        // ruleset code_scanning, устаревшая база).
         let state = pr["mergeable_state"].as_str().unwrap_or("unknown");
         let verdict = self.ci_verdict(owner, repo, number, pr_node_id).await?;
-        Ok(Some(compose_pr_state(mergeable, state, verdict)))
+        // Свежесть базы проверяем только при «мерж напрашивается»
+        // (#2189): конфликт и красный/ожидающий CI закрывают вердикт без GET.
+        let imminent = mergeable && verdict == Some(true) && merge_state_allows(state);
+        let base_fresh = if imminent {
+            self.base_fresh(owner, repo, &pr).await?
+        } else {
+            true
+        };
+        Ok(Some(compose_pr_state(
+            mergeable,
+            state,
+            verdict,
+            base_fresh,
+        )))
     }
 
     async fn probe_by_branch(
@@ -549,6 +634,49 @@ mod tests {
     }
 
     #[test]
+    fn base_fresh_when_test_merge_parent_is_current_tip() {
+        // merge_commit_sha — test-мерж: его первый родитель — база на момент
+        // сборки merge-рефа; совпадает с концом ветки — сочетание проверено
+        let pr = json!({ "merge_commit_sha": "test-merge", "base": { "sha": "old-base" } });
+        assert!(classify_base_fresh(&pr, Some("base-now"), Some("base-now")));
+    }
+
+    #[test]
+    fn base_stale_when_test_merge_parent_lags_current_tip() {
+        // #2189: инцидент origa#1067 — master ушёл после рана, текстового
+        // конфликта нет; первый родитель позади конца ветки — не мержим
+        let pr = json!({ "merge_commit_sha": "test-merge", "base": { "sha": "old-base" } });
+        assert!(!classify_base_fresh(
+            &pr,
+            Some("base-at-run"),
+            Some("base-now")
+        ));
+    }
+
+    #[test]
+    fn base_fallback_is_snapshot_not_freshness_proof() {
+        // Ревью #2189: при merge_commit_sha=null base.sha — снимок на момент
+        // последнего расчёта мержабельности, не живой конец ветки. Пиним
+        // поведение честно: расхождение — false (fail-closed), совпадение
+        // допускается как консервативный фолбэк, а не доказательство свежести
+        let pr = json!({ "merge_commit_sha": null, "base": { "sha": "base-now" } });
+        assert!(classify_base_fresh(&pr, None, Some("base-now")));
+        let stale = json!({ "merge_commit_sha": null, "base": { "sha": "base-at-open" } });
+        assert!(!classify_base_fresh(&stale, None, Some("base-now")));
+    }
+
+    #[test]
+    fn base_fresh_fail_closed_on_missing_data() {
+        // Недочитанный родитель/конец ветки — свежесть не доказана; при
+        // наличии test-мержа не подменяем его устаревшим base.sha
+        let pr = json!({ "merge_commit_sha": "test-merge", "base": { "sha": "base-now" } });
+        assert!(!classify_base_fresh(&pr, None, Some("base-now")));
+        assert!(!classify_base_fresh(&pr, Some("base-now"), None));
+        let empty = json!({});
+        assert!(!classify_base_fresh(&empty, None, Some("base-now")));
+    }
+
+    #[test]
     fn rejects_non_pull_urls() {
         // #1155: артефакт/чужие сущности не пробуются как PR
         assert_eq!(
@@ -608,25 +736,31 @@ mod tests {
         let open = |mergeable, ci_green| PrState::Open {
             mergeable,
             ci_green,
+            base_fresh: true,
         };
         let cases = [
-            (false, "dirty", Some(true), open(false, true)),
-            (false, "dirty", None, open(false, false)),
-            (false, "dirty", Some(false), open(false, false)),
-            (true, "clean", Some(true), open(true, true)),
-            (true, "unstable", Some(true), open(true, true)),
-            (true, "clean", Some(false), open(true, false)),
-            (true, "blocked", Some(true), PrState::Pending),
-            (true, "blocked", None, PrState::Pending),
-            (true, "blocked", Some(false), open(true, false)),
-            (true, "behind", Some(true), PrState::Pending),
-            (true, "unknown", Some(true), PrState::Pending),
+            (false, "dirty", Some(true), true, open(false, true)),
+            (false, "dirty", None, true, open(false, false)),
+            (false, "dirty", Some(false), true, open(false, false)),
+            (true, "clean", Some(true), true, open(true, true)),
+            (true, "clean", Some(true), false, PrState::Open {
+                mergeable: true,
+                ci_green: true,
+                base_fresh: false,
+            }),
+            (true, "unstable", Some(true), true, open(true, true)),
+            (true, "clean", Some(false), true, open(true, false)),
+            (true, "blocked", Some(true), true, PrState::Pending),
+            (true, "blocked", None, true, PrState::Pending),
+            (true, "blocked", Some(false), true, open(true, false)),
+            (true, "behind", Some(true), true, PrState::Pending),
+            (true, "unknown", Some(true), true, PrState::Pending),
         ];
-        for (mergeable, state, verdict, expected) in cases {
+        for (mergeable, state, verdict, base_fresh, expected) in cases {
             assert_eq!(
-                compose_pr_state(mergeable, state, verdict),
+                compose_pr_state(mergeable, state, verdict, base_fresh),
                 expected,
-                "mergeable={mergeable} state={state} verdict={verdict:?}"
+                "mergeable={mergeable} state={state} verdict={verdict:?} base_fresh={base_fresh}"
             );
         }
     }
@@ -681,6 +815,7 @@ mod tests {
             PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                base_fresh: true,
             },
             "URL: {green}"
         );
@@ -703,7 +838,8 @@ mod tests {
             red.state,
             PrState::Open {
                 mergeable: true,
-                ci_green: false
+                ci_green: false,
+                base_fresh: true,
             },
             "URL: {red_url}"
         );

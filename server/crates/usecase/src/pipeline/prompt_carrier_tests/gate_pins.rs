@@ -2,16 +2,7 @@
 //! канона (AGENTS.md). Удаление или переформулировка любой клаузы
 //! должна сделать пин красным.
 
-use super::{agent_doc, assert_clauses};
-
-/// Док в корне репо (AGENTS.md читается оттуда, не из `agents/`).
-fn repo_file(rel: &str) -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .join(rel);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("repo doc {} unreadable: {e}", path.display()))
-}
+use super::{agent_doc, assert_clauses, repo_file};
 
 /// #1734: каждый гейт обязан спрашивать про архитектуру UI — клауза живёт
 /// в методичке агента, которую спавн-карьера отдаёт по указателю выше.
@@ -30,7 +21,7 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
         (
             "plan-reviewer",
             &[
-                "Scope growth from a point fix to a rewrite without the owner's verbatim sanction is High. A `fact_track` row with a structural rewrite goes to the owner as a question before approval.",
+                "Scope growth from a point fix to a rewrite without the owner's verbatim sanction is High. A `lite`/`fast` row whose scope grew into a structural rewrite goes to the owner as a question before approval (the depth of a live row is the owner's word).",
                 "A UI plan with manual geometry is High (the class “violations of the project's architecture”).",
             ],
         ),
@@ -45,6 +36,7 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
                 "2 minutes for the catalog-change",
                 "Never hand-roll raw MCP clients",
                 "`gh api` against the hub is not a fallback.",
+                "First step of a repeat round: one `task_get` call with `history: true`",
             ],
         ),
         (
@@ -63,13 +55,271 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
     }
 }
 
-/// #1734, срез 2: точка остановки `fact_track` при выросшем скопе — в general-каноне.
+/// #1734/#2163: точка остановки укороченной глубины при выросшем скопе —
+/// в general-каноне.
 #[test]
-fn fact_track_scope_growth_clause_is_present_in_agents_md() {
+fn short_depth_scope_growth_clause_is_present_in_agents_md() {
     let canon = repo_file("AGENTS.md");
     assert_clauses(
         &canon,
         "AGENTS.md",
-        &["The scope of a `fact_track` row grown into a rework stops at Needs attention with a question about moving to Design."],
+        &["The scope of a `lite`/`fast` row grown into a rework stops at Needs attention with a question about switching the depth to `full` (or promoting the row to Design)."],
+    );
+}
+
+/// uwuwu#2317: правило строки каталога — канон `AGENTS.md` держит его
+/// целиком (док и строка каталога одной записью, нормализация резолва).
+#[test]
+fn catalog_row_rule_clause_is_present_in_agents_md_2317() {
+    let canon = repo_file("AGENTS.md");
+    assert_clauses(
+        &canon,
+        "AGENTS.md",
+        &["**Catalog rule (uwuwu#2317)**: a wiki doc and its row in the domain catalog (`*-индекс` / `Experience/_index`) are one write — `docs_write` does not know about the catalog, so the same edit adds/removes the catalog row and re-checks that the normalized link resolves. Normalization: strip `<>`, cut the literal `#` fragment before percent-decoding, drop the `.md` suffix, resolve `./`/`../` from the catalog file; a literal `#` in a filename is percent-encoded as `%23` in the target."],
+    );
+}
+
+/// #2163 (UC-1): маршрут по глубине — канон `AGENTS.md` держит его в четырёх
+/// точках: буллет Fast-track (глубина правится `task_edit`, route lite/fast,
+/// закрытый тест-контур), строка таблицы ролей (approve ревьюера результата),
+/// клауза владельца полей живой строки и `task_edit(depth: …)`. Без пина
+/// «`lite` — Design + dev, no tester» теряется зелёным прогоном — сервер
+/// Design не гардит, в In Progress строку переводит рука владельца.
+#[test]
+fn depth_route_clauses_are_pinned_in_agents_md() {
+    let canon = repo_file("AGENTS.md");
+    assert_clauses(
+        &canon,
+        "AGENTS.md",
+        &[
+            // строка ролей: approve ревьювера результата по глубине
+            "| Result reviewer | In Progress (request_changes, Low-only approve), Testing (clean approve), Review (lite/fast approve) |",
+            // буллет Fast-track: точка правки глубины и пара с direct/draft
+            "Pipeline depth (`depth` on `task_create` or `task_edit(depth: …)` — no recreation; a non-full depth is mutually exclusive with direct and draft)",
+            // route lite/fast — «Design остаётся» и «Design нет»
+            "sets the route: `full` — Design + dev + testing; `lite` — Design + dev, no tester; `fast` — In Progress → Result review → Review, no Design and no tester.",
+            // закрытый тест-контур укороченной глубины
+            "A `lite`/`fast` row has the test contour closed: a clean approve → Review, Testing refused.",
+            // владелец полей живой строки
+            "`complexity`, `priority` и `depth` живой строки меняют владелец и аналитик на триаже",
+        ],
+    );
+}
+
+/// #2163: пересмотренный список типов (8 значений, `legacy` слит в
+/// `refactoring`) — канон AGENTS.md и скелет TASK-TEMPLATE.md. Клауза
+/// перечня идёт до `| infrastructure. Definitions`, поэтому дописанный в
+/// конец `| legacy` тоже краснит пин; определения типов держит соседний
+/// `type_definitions_are_pinned_in_agents_md`.
+#[test]
+fn type_lists_drop_legacy_in_canon_docs() {
+    let canon = repo_file("AGENTS.md");
+    assert_clauses(
+        &canon,
+        "AGENTS.md",
+        &["bug | spike | docs | other | feature | refactoring | qa | infrastructure. Definitions:"],
+    );
+    let template = repo_file("TASK-TEMPLATE.md");
+    assert_clauses(
+        &template,
+        "TASK-TEMPLATE.md",
+        &[
+            "**feature** and every type of its pipeline (docs, other, refactoring, qa, infrastructure):",
+            "docs/other/refactoring/qa/infrastructure — records only when the task carries a new or",
+        ],
+    );
+}
+
+/// #2163 (NFT-1): определения восьми типов в general-каноне — каждая
+/// клауза свёрена дословно, а имена определений сверяются множеством с
+/// каноном `TASK_TYPES` (не только числом): переименованный тип, тип без
+/// определения и лишнее определение краснят пин.
+#[test]
+fn type_definitions_are_pinned_in_agents_md() {
+    let expected: &[(&str, &str)] = &[
+        (
+            "bug",
+            "behavior diverging from the expected, a repro needed (strict TDD, red first; no reproduction → ask)",
+        ),
+        ("feature", "new or changed behavior"),
+        (
+            "refactoring",
+            "code shape without new functionality, including removal of dead and legacy code (`legacy` is merged here)",
+        ),
+        (
+            "infrastructure",
+            "the live contour: deploy, configs, creds, CI, daemons, data migrations",
+        ),
+        (
+            "spike",
+            "research, the answer is a conclusion, not code (no code, body report → Needs attention)",
+        ),
+        ("qa", "tests and check contours, no production code"),
+        ("docs", "text: wiki, README, task bodies"),
+        (
+            "other",
+            "a question, a summary, a one-off order without a repository artifact",
+        ),
+    ];
+    let canon = repo_file("AGENTS.md");
+    for (kind, definition) in expected {
+        let clause = format!("{kind} — {definition}");
+        assert!(
+            canon.contains(&clause),
+            "AGENTS.md: определение типа «{kind}» потеряно или переписано"
+        );
+    }
+    // Имена — из текста канона, а не из списка ожиданий: набор обязан
+    // совпасть с `TASK_TYPES` (как в пине матрицы у аналитика).
+    let definitions = definitions_segment(&canon);
+    let mut names = definition_names(definitions);
+    names.sort_unstable();
+    let mut canon_names: Vec<String> = crate::naming::TASK_TYPES
+        .iter()
+        .map(|t| crate::naming::task_type_name(*t).to_string())
+        .collect();
+    canon_names.sort_unstable();
+    assert_eq!(
+        names, canon_names,
+        "AGENTS.md: определения покрывают ровно канон типов — без пропусков и без чужих"
+    );
+    // UC-2: матрица — рекомендация триажа, не запрет
+    assert_clauses(
+        &canon,
+        "AGENTS.md",
+        &["Depth matrix type → depth — `agents/analyst.md` (Contract): the recommendation for triage, not a ban; a deviation is fixed with a reason in the body."],
+    );
+}
+
+/// Куски строки Type-колонки: «Definitions: …» до клаузы матрицы.
+fn definitions_segment(canon: &str) -> &str {
+    let line = canon
+        .lines()
+        .find(|l| l.starts_with("- Type column"))
+        .expect("AGENTS.md: строка Type-колонки на месте");
+    let start = line
+        .find("Definitions: ")
+        .expect("AGENTS.md: перечень определений на месте")
+        + "Definitions: ".len();
+    let end = line
+        .find(". Depth matrix type → depth")
+        .expect("AGENTS.md: клауза матрицы на месте");
+    &line[start..end + 1]
+}
+
+/// Имена определений из сегмента: имя — всё до первого « — » в куске
+/// после «; ». Кусок без « — » пропускается (например, продолжение
+/// определения `bug`: «no reproduction → ask)»); фильтр по строчным
+/// буквам не нужен и вреден — он молча пропускал бы чужое определение
+/// с именем вне строчных букв (`DevOps`, `data-eng`).
+fn definition_names(segment: &str) -> Vec<String> {
+    segment
+        .split("; ")
+        .filter_map(|chunk| {
+            chunk
+                .split_once(" — ")
+                .map(|(name, _)| name.trim().to_string())
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// #1959 пп. 2 и 4: мутационные пробы — в копии дерева со своим target,
+/// никогда в ворктри (общий target перетирает бинарь ворктри).
+#[test]
+fn probe_in_copy_clauses_are_present_1959() {
+    let cases: &[(&str, &[&str])] = &[
+        (
+            "code-quality-reviewer",
+            &[
+                "Probes in a copy of the tree, never in the worktree",
+                "a target shared with the worktree is forbidden",
+            ],
+        ),
+        (
+            "test-reviewer",
+            &["with its own target", "CARGO_TARGET_DIR=<probe>/target"],
+        ),
+    ];
+    for (agent, clauses) in cases {
+        let doc = agent_doc(agent);
+        assert_clauses(&doc, agent, clauses);
+    }
+}
+
+/// #2220 п. 3: репо без `.qlty/` — `qlty_review` не зовётся, строка отчёта
+/// — `qlty: n/a …` (скилл — носитель в корне репо, не в `agents/`).
+#[test]
+fn qlty_not_initialised_clauses_are_present_2220() {
+    let doc = agent_doc("code-quality-reviewer");
+    assert_clauses(
+        &doc,
+        "code-quality-reviewer",
+        &["If the repository has no `.qlty/` (qlty not initialised here) — do not call `qlty_review`"],
+    );
+    let skill = repo_file("skills/rules-qlty/SKILL.md");
+    assert_clauses(
+        &skill,
+        "skills/rules-qlty/SKILL.md",
+        &["qlty: n/a — repo not initialised; lint:"],
+    );
+}
+
+/// #2180: эвристика естественного языка — открытый класс; док фиксирует
+/// фактическое поведение и принятые исключения, не универсальное обещание.
+#[test]
+fn natural_language_heuristic_clauses_are_present_2180() {
+    let doc = agent_doc("developer");
+    assert_clauses(
+        &doc,
+        "developer",
+        &[
+            "A natural-language heuristic is an open class",
+            "never a universal promise",
+            "there is no third class fix",
+        ],
+    );
+}
+
+/// #2219 (NFT-1): та же клауза слова владельца из чата — в дефе
+/// plan-reviewer (кросс-дефовый гейт, семейство этого файла).
+#[test]
+fn chat_owner_word_clause_is_pinned_in_plan_reviewer_def() {
+    let doc = agent_doc("plan-reviewer");
+    assert_clauses(
+        &doc,
+        "plan-reviewer",
+        &["The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment."],
+    );
+}
+
+/// #2287: вход директом на живой строке — канон `AGENTS.md`, подпункт
+/// «Direct tasks»: `task_edit(direct: true)` на строке не в Draft с
+/// полной глубиной; флаг поставить нельзя — вопрос владельцу.
+#[test]
+fn direct_entry_on_live_row_clause_is_present_in_agents_md() {
+    let canon = repo_file("AGENTS.md");
+    assert_clauses(
+        &canon,
+        "AGENTS.md",
+        &[
+            "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft with full depth, then `task_claim` and the direct-row finish (Review + PR cell); the flag cannot be set — a question to the owner before the first factory status.",
+        ],
+    );
+}
+
+/// #2178: шаблон `/fast` в `opencode.json` — сначала person/search, креды
+/// только из access-дока вики, дока нет — спросить владельца.
+#[test]
+fn fast_command_clauses_are_present_2178() {
+    let config = repo_file("opencode.json");
+    assert_clauses(
+        &config,
+        "opencode.json",
+        &[
+            "uwuwu_person_show and uwuwu_search",
+            "come only from the project's access doc in the wiki",
+            "If the wiki has no access doc, ask the owner",
+        ],
     );
 }

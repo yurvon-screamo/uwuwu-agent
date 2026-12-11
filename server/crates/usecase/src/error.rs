@@ -11,6 +11,11 @@ pub enum UsecaseError {
     Board(String),
     /// Исполнитель сессий (опенкод).
     Session(String),
+    /// Транспортный отказ до HTTP-ответа исполнителя (#1980): обрыв
+    /// соединения, таймаут установки, сброс. Отличается от `Session`
+    /// (логический отказ полученного ответа) — только этот класс идут
+    /// в громкость потерь работы и контрольное чтение перед повтором.
+    ExecutorTransport(String),
     /// PR-шлюз (пробы/мерж).
     Pr(String),
     /// Персистентное состояние тика.
@@ -51,6 +56,16 @@ pub enum UsecaseError {
     /// версии (статус, усечение, битый ответ, транспорт). Какой-либо
     /// мутации этим вердиктом не обещаем: ответ мог потеряться после PATCH.
     PrecheckUnavailable(String),
+    /// Хранилище секретов (#1892) не сконфигурировано: нет секции
+    /// `[secrets]` в загружаемом конфиге сервера.
+    SecretsNotConfigured(String),
+    /// Проект вызова не присутствует в `[[project]]` загруженного
+    /// конфига: бакета для него нет, запись молча не создаётся.
+    SecretUnknownProject(String),
+    /// Ключ секрета не прошёл доменный гард `SecretKey` (#1892).
+    SecretBadKey(String),
+    /// Носитель хранилища секретов отказал (#1892): деталь без значения.
+    SecretIo(String),
     /// Эмбеддинг-маршрут упёрся в лимиты провайдера (HTTP 429, #1363):
     /// временная — ретрай осмыслен в том же часу; бэкофф из RetryInfo.
     RateLimited {
@@ -64,6 +79,7 @@ impl fmt::Display for UsecaseError {
         match self {
             Self::Board(m) => write!(f, "board: {m}"),
             Self::Session(m) => write!(f, "session: {m}"),
+            Self::ExecutorTransport(m) => write!(f, "executor transport: {m}"),
             Self::Pr(m) => write!(f, "pr: {m}"),
             Self::State(m) => write!(f, "state: {m}"),
             Self::Telegram(m) => write!(f, "telegram: {m}"),
@@ -80,6 +96,10 @@ impl fmt::Display for UsecaseError {
             Self::RaceRef(m) => write!(f, "competing ref: {m}"),
             Self::DocAbsentAtRef(m) => write!(f, "doc absent at ref: {m}"),
             Self::PrecheckUnavailable(m) => write!(f, "precheck unavailable: {m}"),
+            Self::SecretsNotConfigured(m) => write!(f, "secrets are not configured: {m}"),
+            Self::SecretUnknownProject(m) => write!(f, "secret unknown project: {m}"),
+            Self::SecretBadKey(m) => write!(f, "secret bad key: {m}"),
+            Self::SecretIo(m) => write!(f, "secret store: {m}"),
             Self::RateLimited {
                 service,
                 retry_after_secs,
@@ -110,6 +130,14 @@ fn humanize_retry_secs(secs: u64) -> String {
         } else {
             format!("≈{hours} ч {rest} мин")
         }
+    }
+}
+
+impl UsecaseError {
+    /// Транспортный класс (#1980): потеря работы, для которой повтор
+    /// мутации без контрольного чтения недопустим (ADR-093).
+    pub fn is_executor_transport(&self) -> bool {
+        matches!(self, Self::ExecutorTransport(_))
     }
 }
 

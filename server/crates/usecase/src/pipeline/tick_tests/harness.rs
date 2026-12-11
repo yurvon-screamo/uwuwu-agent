@@ -27,6 +27,7 @@ pub(crate) fn gateway_with_busy_sessions(
         for i in 0..count {
             extra.push(crate::ports::SessionInfo {
                 id: format!("ses_fill_{i}"),
+                parent_id: None,
                 title: String::new(),
                 agent: String::new(),
                 directory: String::new(),
@@ -109,7 +110,7 @@ pub(super) fn tick_over(
         }),
         clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
     }
@@ -170,11 +171,13 @@ pub(super) fn review_window_comments() -> Vec<CommentRef> {
         CommentRef {
             id: "old-seen".into(),
             created_ms: 1000,
+            database_id: None,
             body: "старое".into(),
         },
         CommentRef {
             id: "verdict".into(),
             created_ms: 3000,
+            database_id: None,
             body: "request_changes ревьювера".into(),
         },
     ]
@@ -209,7 +212,7 @@ impl TaskBoardRepo for CommentBoard {
         _p: Option<&str>,
         _a: Option<bool>,
         _d: Option<bool>,
-        _f: Option<bool>,
+        _f: Option<&str>,
         _c: Option<&str>,
     ) -> UsecaseResult<()> {
         Ok(())
@@ -235,15 +238,23 @@ impl TaskBoardRepo for CommentBoard {
     async fn clear_session(&self, _b: &str, _n: u64, _slot: Slot) -> UsecaseResult<()> {
         Ok(())
     }
-    async fn post_comment(&self, _n: u64, body: &str) -> UsecaseResult<String> {
+    async fn post_comment(
+        &self,
+        _n: u64,
+        body: &str,
+    ) -> UsecaseResult<crate::ports::PostedComment> {
         let mut c = self.comments.lock().unwrap();
         let id = format!("fakec-{}", c.len() + 1);
         c.push(CommentRef {
             id: id.clone(),
             created_ms: 0,
+            database_id: None,
             body: body.to_string(),
         });
-        Ok(id)
+        Ok(crate::ports::PostedComment {
+            node_id: id,
+            ..Default::default()
+        })
     }
     async fn close_issue(&self, _n: u64) -> UsecaseResult<()> {
         Ok(())
@@ -340,7 +351,7 @@ pub(super) fn quota_stall_usecase(
         }),
         clock: Arc::new(BigClock),
         state,
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
         quota,
     }

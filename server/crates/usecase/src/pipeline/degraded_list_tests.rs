@@ -20,7 +20,7 @@ use crate::pipeline::dreamer::DreamerUseCase;
 use crate::pipeline::tick_tests::{board_with_rows, empty_tick_state, FixedClock};
 use crate::ports::{DreamerMark, TickStateStore};
 use crate::router::SessionRouter;
-use crate::spawn_models::SpawnModels;
+use crate::spawn_models::models_fixture;
 use std::sync::Arc;
 use uwuwu_domain::{PeakWindow, Status, Task};
 
@@ -35,7 +35,7 @@ fn analyst(sessions: Arc<SessionRouter>) -> AnalystUseCase {
         sessions,
         state: empty_tick_state(),
         clock: Arc::new(FixedClock),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         cup: 7,
         // Ревью #1609 раунд 2: контракт #1607 — peak/compact обязательны;
         // безопасные дефолты (механика off) не влияют на деградацию list.
@@ -59,7 +59,7 @@ fn analyst_review(sessions: Arc<SessionRouter>) -> AnalystReviewUseCase {
         sessions,
         state: empty_tick_state(),
         clock: Arc::new(FixedClock),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         cup: 7,
         compact: None,
     }
@@ -70,10 +70,11 @@ fn dreamer(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>) -> Drea
         sessions,
         state,
         clock: Arc::new(DreamerClock),
-        models: Arc::new(SpawnModels::canonical()),
+        models: Arc::new(models_fixture()),
         checkout: "/tmp/checkout".into(),
         cup: 7,
         peak: PeakWindow::default(),
+        tasks: None,
     }
 }
 
@@ -139,6 +140,56 @@ async fn dreamer_spawns_on_live_union_defers_prune_and_logs_degradation() {
     .await
     .unwrap();
     assert!(healthy.dreamer_mark("ses_dead").is_none());
+}
+
+#[tokio::test]
+async fn dreamer_seed_defers_on_partial_scan_and_runs_on_full_scan() {
+    // #2302/#2320: неполный скан seed откладывает — иначе сессии
+    // офлайн-исполнителя, невидимые в этот тик, заштормили бы позже.
+    // Пин на мутанте «seed без гарда полного скана»: флаг и метка
+    // посторонней сессии обязаны отсутствовать после частичного тика.
+    let mut bystander = dreamer_target();
+    bystander.id = "ses_bystander".into();
+    bystander.agent = "dreamer".into();
+    let bystander_updated = bystander.updated_ms;
+    let live = RecordingGw::new(false, vec![dreamer_target(), bystander]);
+    let state = empty_tick_state();
+    assert!(!state.dreamer_sessions_seeded(), "старт несеянный");
+    let spawned = dreamer(
+        router(live.clone(), RecordingGw::new(true, Vec::new())),
+        state.clone(),
+    )
+    .tick()
+    .await
+    .unwrap();
+    assert_eq!(spawned, 1, "цель дримится через живого исполнителя");
+    assert!(
+        !state.dreamer_sessions_seeded(),
+        "seed отложен частичным сканом"
+    );
+    assert_eq!(
+        state.dreamer_mark("ses_bystander"),
+        None,
+        "посторонняя сессия не посеяна неполным сканом"
+    );
+    // Полное зрение: seed догоняет в этом же тике обычным путём.
+    let spawned = dreamer(
+        router(live, RecordingGw::new(false, Vec::new())),
+        state.clone(),
+    )
+    .tick()
+    .await
+    .unwrap();
+    assert_eq!(spawned, 0, "повторного спавна по посеянной цели нет");
+    assert!(
+        state.dreamer_sessions_seeded(),
+        "seed выполнен полным сканом"
+    );
+    assert_eq!(
+        state.dreamer_mark("ses_bystander"),
+        Some(DreamerMark::UpTo(bystander_updated)),
+        "посторонняя сессия посеяна позицией активности"
+    );
 }
 
 /// Пинит точность сопоставления имени события: префиксный вариант

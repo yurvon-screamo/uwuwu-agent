@@ -95,7 +95,7 @@ impl TaskView {
             .comments
             .into_iter()
             .rev()
-            .take(crate::runtime_cfg::api::card_comments())
+            .take(crate::runtime_values::card_comments())
             .rev()
             .collect();
         Ok(CardView {
@@ -103,6 +103,124 @@ impl TaskView {
             comments_fetched,
         })
     }
+
+    /// Дельта тела (#2270): порт истории → рендер блока. Границы
+    /// (after/limit) валидирует хендлер; здесь — только композиция.
+    pub async fn body_history(
+        &self,
+        number: u64,
+        after_ms: u64,
+        limit: usize,
+    ) -> Result<String, ViewError> {
+        let edits = self.board.body_edits(number, after_ms, limit).await?;
+        Ok(render_body_history(&edits))
+    }
+}
+
+/// Рендер блока истории тела (#2270): заголовок `shown X of Y` (Y —
+/// отфильтрованное множество строго после after, не totalCount
+/// носителя) + записи по возрастанию: время, редактор, построчный
+/// diff между соседними после-образами. Предшественник старейшей
+/// показанной правки — поле predecessor порта; его нет только у
+/// старейшей правки истории (earliest recorded).
+pub fn render_body_history(edits: &crate::ports::BodyEdits) -> String {
+    let total = edits.total;
+    let shown = edits.edits.len();
+    let truncated = total > shown;
+    let mut out = format!(
+        "history: shown {shown} of {total} edits; truncated: {}\n",
+        if truncated { "yes" } else { "no" }
+    );
+    // Окно newest-first → печать по возрастанию; predecessor — база
+    // диффа старейшей показанной.
+    let ascending: Vec<&crate::ports::BodyEdit> = edits.edits.iter().rev().collect();
+    let predecessor = edits.predecessor.as_ref();
+    let mut prev_body: Option<&str> = predecessor.map(|p| p.after_body.as_str());
+    let mut first = true;
+    for edit in ascending {
+        out.push_str("---\n");
+        let stamp = iso_utc(edit.edited_ms);
+        if first && prev_body.is_none() {
+            out.push_str(&format!("{stamp} {} (earliest recorded)\n", edit.editor));
+            for line in diff_lines("", &edit.after_body) {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        } else {
+            out.push_str(&format!("{stamp} {}\n", edit.editor));
+            for line in diff_lines(prev_body.unwrap_or_default(), &edit.after_body) {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
+        prev_body = Some(&edit.after_body);
+        first = false;
+    }
+    out
+}
+
+/// Построчный diff между соседними после-образами: префиксы «-»/«+»/
+/// пробел. LCS по строкам; при взрыве произведения (гигантские тела) —
+/// честная полная замена (все строки минус, затем плюс), без молчаливой
+/// обрезки содержимого.
+pub fn diff_lines(prev: &str, next: &str) -> Vec<String> {
+    let a: Vec<&str> = prev.lines().collect();
+    let b: Vec<&str> = next.lines().collect();
+    let cap = 4_000_000usize;
+    if a.len().saturating_mul(b.len()) > cap {
+        let mut out: Vec<String> = a.iter().map(|l| format!("-{l}")).collect();
+        out.extend(b.iter().map(|l| format!("+{l}")));
+        return out;
+    }
+    // LCS-таблица снизу вверх.
+    let (n, m) = (a.len(), b.len());
+    let mut dp = vec![vec![0u32; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i][j] = if a[i] == b[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
+        }
+    }
+    let mut out = Vec::with_capacity(n + m);
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < n && j < m {
+        if a[i] == b[j] {
+            out.push(format!(" {}", a[i]));
+            i += 1;
+            j += 1;
+        } else if dp[i + 1][j] >= dp[i][j + 1] {
+            out.push(format!("-{}", a[i]));
+            i += 1;
+        } else {
+            out.push(format!("+{}", b[j]));
+            j += 1;
+        }
+    }
+    while i < n {
+        out.push(format!("-{}", a[i]));
+        i += 1;
+    }
+    while j < m {
+        out.push(format!("+{}", b[j]));
+        j += 1;
+    }
+    out
+}
+
+/// RFC3339 UTC того же формата, что метки карточки (YYYY-MM-DDTHH:MM:SSZ).
+fn iso_utc(ms: u64) -> String {
+    let secs = (ms / 1000) as i64;
+    let (y, mo, d) = uwuwu_domain::civil_from_days(secs.div_euclid(86400));
+    let tod = secs.rem_euclid(86400);
+    format!(
+        "{y:04}-{mo:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        tod / 3600,
+        (tod % 3600) / 60,
+        tod % 60
+    )
 }
 
 /// Чистая часть адресации. Опасность — несовпадение носителя адресованной
@@ -218,7 +336,7 @@ pub struct PersonView {
 /// Слаг персоны — `[api] person_slug` (uwuwu#1726). Именованный доступ,
 /// чтобы не держать копию значения в коде.
 fn person_slug() -> String {
-    crate::runtime_cfg::api::person_slug()
+    crate::runtime_values::person_slug()
 }
 
 impl PersonView {

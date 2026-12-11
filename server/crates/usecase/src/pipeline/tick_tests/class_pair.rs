@@ -1,4 +1,5 @@
-//! Гард классовой пары `Direct`+`FactTrack` в тике (#1933): точка
+//! Гард классовой пары `Direct` + укороченная глубина в тике (#1933,
+//! #2163): точка
 //! вставки до выхода «статус не менялся», парковка с объяснением,
 //! наблюдение без записей.
 
@@ -33,7 +34,7 @@ fn board_with_comments(task: Task, comments: Vec<CommentRef>) -> Arc<FakeBoard> 
 fn pair(row: Task) -> Task {
     let mut row = row;
     row.set_direct(true);
-    row.set_fact_track(true);
+    row.set_depth(uwuwu_domain::Depth::Fast);
     row
 }
 
@@ -62,8 +63,10 @@ async fn pair_rows_are_parked_with_one_explanation() {
         .collect();
     assert_eq!(comments.len(), 1, "ровно одно объяснение: {log:?}");
     assert!(
-        comments[0].contains("FactTrack") && comments[0].contains("In Progress"),
-        "объяснение называет флаги и рецепт: {}",
+        comments[0].contains("`Depth=full`")
+            && comments[0].contains("`Direct`")
+            && comments[0].contains("In Progress"),
+        "объяснение называет поле глубины, direct и рецепт: {}",
         comments[0]
     );
 }
@@ -82,7 +85,7 @@ async fn pair_seen_even_when_status_is_unchanged() {
     {
         let mut rows = board.rows.lock().unwrap();
         rows[0].set_direct(true);
-        rows[0].set_fact_track(true);
+        rows[0].set_depth(uwuwu_domain::Depth::Fast);
     }
     let second = u.run(&plan(Mode::Live, 7)).await.unwrap();
 
@@ -184,12 +187,12 @@ async fn park_failure_skips_the_row_and_keeps_one_explanation() {
     );
 }
 
-/// Одиночный `FactTrack` — легальная форма после среза A: тик её не
-/// гардит (ни объяснения, ни парковки), строка обслуживается обычным путём.
+/// Одиночная укороченная глубина — легальная форма после среза A: тик её
+/// не гардит (ни объяснения, ни парковки), строка обслуживается обычным путём.
 #[tokio::test]
-async fn single_fact_track_row_is_not_guarded() {
+async fn single_short_depth_row_is_not_guarded() {
     let mut row = dev_task(46, "ses_fact_only");
-    row.set_fact_track(true);
+    row.set_depth(uwuwu_domain::Depth::Fast);
     let board = board_with(row);
     let sessions = Arc::new(fake_sessions(Some(1000), true));
     let u = tick_over(board.clone(), sessions.clone(), Arc::new(MemState::empty()));
@@ -200,11 +203,11 @@ async fn single_fact_track_row_is_not_guarded() {
     let log = board.log.lock().unwrap();
     assert!(
         !log.iter().any(|l| l.starts_with("comment#46=")),
-        "одиночный fact_track не объясняется: {log:?}"
+        "одиночная укороченная глубина не объясняется: {log:?}"
     );
     assert!(
         !log.iter().any(|l| l == "status#46=NeedsAttention"),
-        "одиночный fact_track не паркуется: {log:?}"
+        "одиночная укороченная глубина не паркуется: {log:?}"
     );
 }
 
@@ -213,6 +216,7 @@ fn owner_comment() -> Vec<CommentRef> {
     vec![CommentRef {
         id: "c-pair".into(),
         created_ms: 3000,
+        database_id: None,
         body: "владелец: продолжай".into(),
     }]
 }

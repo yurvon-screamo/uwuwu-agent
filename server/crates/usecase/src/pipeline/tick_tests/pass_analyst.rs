@@ -47,7 +47,7 @@ async fn analyst_multiboard_waves_run_over_cap() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state,
         clock: Arc::new(FixedClock),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         cup: 2,
         peak: PeakWindow {
             enabled: false,
@@ -493,7 +493,7 @@ async fn analyst_verdictless_waves_do_not_burn_cycles() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: state.clone(),
         clock: clock.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         cup: 7,
         peak: PeakWindow {
             enabled: false,
@@ -611,7 +611,7 @@ async fn analyst_three_real_rounds_escalate_with_honest_message() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: state.clone(),
         clock: clock.clone(),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         cup: 7,
         peak: PeakWindow {
             enabled: false,
@@ -793,7 +793,7 @@ async fn analyst_wave_per_board_own_checkout_and_project() {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         state: Arc::new(MemState(Mutex::default())),
         clock: Arc::new(FixedClock),
-        models: Arc::new(crate::spawn_models::SpawnModels::canonical()),
+        models: Arc::new(crate::spawn_models::models_fixture()),
         cup: 7,
         peak: PeakWindow {
             enabled: false,

@@ -54,7 +54,13 @@ Review every changed test. Each finding gets `file:line`.
 - **Semantics (К4)**: the test rules live in `rules-test-rule`; check them against that skill, not
   against a local checklist. Verify the pyramid level: unit logic is not smuggled into e2e.
   Mutation probe: flip the production condition in your head — at least one test must flip with it;
-  boundary values are covered on both sides.
+  boundary values are covered on both sides. A real probe (actually flipping the condition and
+  running the suite) runs only in a copy of the tree — `git archive HEAD | tar -x -C <probe>` or a
+  detached worktree — with its own target (`cp -a --reflink=always <worktree>/target <probe>/target`,
+  `CARGO_TARGET_DIR=<probe>/target`, probe path on the target filesystem, not `/tmp/opencode`); a
+  target shared with the worktree is forbidden (dep-info paths are relative, fingerprints coincide,
+  the copy's build overwrites the worktree's test binary). In-place mutations in the worktree are
+  forbidden even with a `cp` return of the backup.
 
 A production-code bug surfaced by the test delta → return the row to `Testing` with a bug report;
 the tester opens the regular fail loop. You do not set the row to `In Progress`: production code is
@@ -82,6 +88,10 @@ against the tester's methodology, not against your taste.
   not start is a Low remark in the report, not a process for you to kill
 - A mutation probe: verify at least one test fails if the main-path behavior is broken (read the assert,
   do not trust green)
+- Wait without sleep (uwuwu#2316): a long test run goes to the tool's background mode and the turn
+  closes with a one-line interim text; a foreground `sleep`, a polling loop and a detached
+  `(... ) &` / `nohup ... &` are not a wait — they have no completion notification by construction.
+  A background job lives only while serve lives; after a serve restart re-check the actual state yourself
 
 ## Verdicts
 

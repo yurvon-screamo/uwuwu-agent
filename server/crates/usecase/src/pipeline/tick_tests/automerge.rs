@@ -1,6 +1,77 @@
-//! Автомерж строк: PR-ячейки, зелёный CI, конфликты.
+//! Автомерж строк: PR-ячейки, зелёный CI, конфликты, отказ пробы.
 
 use super::*;
+use crate::error::UsecaseError;
+use crate::ports::{PrGateway, PrProbe};
+use async_trait::async_trait;
+
+/// Проба, которая всегда отказывает (#2212; инстанс origa#2052 — `pr["id"]`
+/// вместо `node_id` давал Err на каждом открытом PR при зелёных тестах).
+struct FailingProbe {
+    error: String,
+}
+
+#[async_trait]
+impl PrGateway for FailingProbe {
+    async fn probe(
+        &self,
+        _repo: &str,
+        _pr: Option<&str>,
+        _branch: Option<&str>,
+    ) -> crate::error::UsecaseResult<PrProbe> {
+        Err(UsecaseError::Pr(self.error.clone()))
+    }
+
+    async fn merge(&self, _repo: &str, _pr: &str) -> crate::error::UsecaseResult<()> {
+        unreachable!("проба отказала — merge-API не зовётся")
+    }
+}
+
+/// Тик Review-строки с пробой, отдающей Err. `comments` — лента, которую
+/// доска отдаёт на следующем тике (моделирует read-after-write хаба).
+fn probe_failing_usecase(
+    number: u64,
+    error: &str,
+    comments: Vec<CommentRef>,
+) -> (TickUseCase, Arc<FakeBoard>) {
+    let mut task = task(number, Status::UserReview);
+    carrier(&mut task, number, true);
+    let board = Arc::new(FakeBoard {
+        rows: vec![task].into(),
+        log: Mutex::default(),
+        comments,
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
+    });
+    let sessions: Arc<dyn crate::ports::AgentSessionGateway> = Arc::new(FakeSessions::new());
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sessions)),
+        prs: Arc::new(FailingProbe {
+            error: error.to_string(),
+        }),
+        clock: Arc::new(FixedClock),
+        state: Arc::new(MemState(Mutex::default())),
+        models: Arc::new(crate::spawn_models::models_fixture()),
+        boot_ms: 0,
+        quota: None,
+    };
+    (u, board)
+}
+
+fn seeded_comment(number: u64, error: &str) -> CommentRef {
+    CommentRef {
+        id: format!("c-automerge-{number}"),
+        created_ms: 2,
+        database_id: None,
+        body: TickUseCase::automerge_probe_failure_comment(error),
+    }
+}
 
 #[tokio::test]
 async fn automerge_merged_is_noop_row_stays_review() {
@@ -103,6 +174,7 @@ async fn automerge_green_open_without_url_bounces_defensively() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
     );
 
@@ -144,6 +216,7 @@ async fn automerge_merge_failure_bounces_with_counter() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
     );
     prs.merge_fails.store(true, Ordering::Relaxed);
@@ -169,6 +242,7 @@ async fn automerge_red_ci_bounces_to_in_progress() {
         PrState::Open {
             mergeable: true,
             ci_green: false,
+            base_fresh: true,
         },
     );
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -199,6 +273,7 @@ async fn automerge_green_merges_row_stays_review() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
     );
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/5".into());
@@ -219,6 +294,46 @@ async fn automerge_green_merges_row_stays_review() {
 }
 
 #[tokio::test]
+async fn automerge_stale_base_bounces_without_merge() {
+    // #2189: зелёный CI считался на merge-рефе с базой на момент рана, а
+    // master с тех пор ушёл. Текстового конфликта нет, но checked-сочетания
+    // «голова + текущий master» не существует — мерж по устаревшему снимку
+    // недопустим, строка уходит в работу обновлять ветку
+    let mut t = task(12, Status::UserReview);
+    carrier(&mut t, 12, true);
+    let (u, board, _, prs) = usecase(
+        vec![t],
+        PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            base_fresh: false,
+        },
+    );
+    *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/12".into());
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.automerge_accepted, 0, "мерж по устаревшему merge-рефу");
+    assert_eq!(prs.merges.lock().unwrap().len(), 0, "merge-API не зовётся");
+    assert_eq!(
+        out.automerge_bounced, 1,
+        "старая база — bounce как конфликт"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter().any(|l| l.contains("status#12=InProgress")),
+        "строка уходит обновлять ветку: {log:?}"
+    );
+    assert!(
+        log.iter().any(|l| {
+            l.contains("comment#12=")
+                && l.contains(
+                    "базовая ветка ушла после рана — обнови ветку, верни в «Ревью результата»",
+                )
+        }),
+        "коммент называет причину и лечение: {log:?}"
+    );
+}
+
+#[tokio::test]
 async fn automerge_fills_empty_pr_cell_from_probe_before_merge() {
     // #1519 (дефект 2, скорректированная премиса): пустая canonical
     // PR-ячейка + PR найден веточной пробой — демон дозаполняет ячейку
@@ -232,6 +347,7 @@ async fn automerge_fills_empty_pr_cell_from_probe_before_merge() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
     );
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/77".into());
@@ -266,6 +382,7 @@ async fn automerge_repairs_stale_pr_cell_from_probe() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
     );
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/99".into());
@@ -298,6 +415,7 @@ async fn automerge_cell_fill_failure_bounces_without_merge() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            base_fresh: true,
         },
     );
     *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/79".into());
@@ -327,6 +445,7 @@ async fn automerge_conflict_bounces_to_in_progress() {
         PrState::Open {
             mergeable: false,
             ci_green: true,
+            base_fresh: true,
         },
     );
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -361,11 +480,17 @@ async fn automerge_missing_pr_with_branch_bounces() {
 #[tokio::test]
 async fn automerge_pending_is_quiet() {
     // mergeable считается / чеки бегут — вердикт следующего тика,
-    // строку не трогаем (#1232: ложный конфликт/green недопустим)
+    // строку не трогаем (#1232: ложный конфликт/green недопустим).
+    // NFT-2 (#2212): Pending без горизонта — норма, десять тиков подряд
+    // не дают ни комментария, ни счётчика состояния
     let mut t = task(9, Status::UserReview);
     carrier(&mut t, 9, true);
     let (u, board, _, _) = usecase(vec![t], PrState::Pending);
-    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    for _ in 0..10 {
+        let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+        assert_eq!(out.automerge_bounced, 0, "pending — не bounce");
+        assert_eq!(out.automerge_accepted, 0, "pending — не мерж");
+    }
     let log = board.log.lock().unwrap();
     assert!(
         !log.iter()
@@ -407,5 +532,106 @@ async fn automerge_docs_only_is_not_probed() {
         !log.iter()
             .any(|l| l.contains("status#7") || l.contains("comment#7")),
         "docs-only строка не трогается: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_error_leaves_one_comment_with_reason() {
+    // NFT-1 (#2212): отказ пробы не молчит — причина доходит до задачи;
+    // статус и счётчик bounce не меняются (это не возврат в работу)
+    let (u, board) = probe_failing_usecase(90, "GET /pull/90 → HTTP 500", vec![]);
+    let err = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
+    assert!(matches!(err, UsecaseError::Pr(_)), "{err:?}");
+    // Ревью Low: пин полного текста — возврат к error.to_string()
+    // (двойной префикс «pr:») этот тест больше не пропустит
+    let expected = format!(
+        "comment#90={}",
+        TickUseCase::automerge_probe_failure_comment("GET /pull/90 → HTTP 500")
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter().any(|l| l.as_str() == expected),
+        "причина отказа в задаче: {log:?}"
+    );
+    assert!(
+        !log.iter().any(|l| l.contains("status#90")),
+        "статус не меняется: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_error_posts_when_comment_feed_read_fails() {
+    // Ревью Low: fail-open — отказ чтения ленты не глушит причину:
+    // warn в лог, коммент публикуется
+    let (u, board) = probe_failing_usecase(94, "GET /pull/94 → HTTP 500", vec![]);
+    board.comments_fails.store(true, Ordering::Relaxed);
+
+    let _ = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
+
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("comment#94=") && l.contains("HTTP 500")),
+        "причина опубликована при отказе чтения: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_error_same_error_does_not_repeat_comment() {
+    // NFT-1 (#2212): лента уже несёт коммент нашего класса с той же
+    // причиной — повторный тик молчит (дедуп по последнему комментарию)
+    let (u, board) = probe_failing_usecase(
+        91,
+        "GET /pull/91 → HTTP 500",
+        vec![seeded_comment(91, "GET /pull/91 → HTTP 500")],
+    );
+
+    let _ = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
+
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.starts_with("comment#91=")),
+        "второй тик с той же ошибкой не пишет: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_bounce_write_failure_does_not_post_probe_comment() {
+    // Ревью Low (#2212): отказ записи в bounce — не отказ пробы: текст
+    // «проба PR отказала» там лгал бы (проба прошла, статус уже переводится)
+    let mut t = task(93, Status::UserReview);
+    carrier(&mut t, 93, true);
+    let (u, board, _, _) = usecase(vec![t], PrState::Closed);
+    board
+        .status_fails
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+
+    let err = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
+
+    assert!(!matches!(err, UsecaseError::Pr(_)), "{err:?}");
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.contains("проба PR отказала")),
+        "отказ bounce не комментируется текстом отказа пробы: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_error_new_error_posts_another_comment() {
+    // Дедуп по причине: в ленте коммент с прежней ошибкой, причина сменилась
+    // — новый коммент доходит, старый текст его не глушит
+    let (u, board) = probe_failing_usecase(
+        92,
+        "GET /pull/92 → timeout",
+        vec![seeded_comment(92, "GET /pull/92 → HTTP 500")],
+    );
+
+    let _ = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
+
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("comment#92=") && l.contains("timeout")),
+        "новая причина — новый коммент: {log:?}"
     );
 }

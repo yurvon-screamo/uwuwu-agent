@@ -31,17 +31,19 @@ fn analyst_def_pins_clauses_migrated_from_rust_prompts() {
     );
 }
 
-/// uwuwu#1887: новая клауза активации fact_track, не перенос из Rust-промптов.
-/// Отдельный тест: чистка семейства «мигрировавших» пинов не заденет её.
+/// uwuwu#1887/#2163: клауза активации глубины у аналитика, не перенос из
+/// Rust-промптов. Отдельный тест: чистка семейства «мигрировавших» пинов
+/// не заденет её.
 #[test]
-fn analyst_def_pins_fact_track_activation_clause() {
+fn analyst_def_pins_depth_activation_clause() {
     let analyst = agent_doc("analyst");
     assert_clauses(
         &analyst,
         "analyst",
         &[
-            "pass `fact_track: true` to `task_create` for every new row that needs no Design and no tester",
-            "Fast-track rows enter In Progress only from the owner's hand",
+            "pass `depth` from the matrix to `task_create` for every new row",
+            "`fast` rows enter In Progress only from the owner's hand",
+            "a non-full depth is mutually exclusive with direct and draft",
         ],
     );
 }
@@ -58,6 +60,18 @@ fn analyst_def_pins_belonging_check_step() {
         &flat,
         "analyst",
         &["Belonging: decide the target board by the repository of the result, not the source of the incident. Take the project name from `uwuwu_projects`; a repository name is not a project name. If the result belongs to another board, `task_create` there: title = old + «(перенос с <доска> #N)», where <доска> is the source board; body = the ready statement. Close the source with `task_close(not_planned: true)` (перенесено = дубль) and one comment «перенесено в <проект> #M — <url>». Gate: an owner decision or a resolved fork that lives only in the thread blocks the move — **Needs attention** with the thread linked. A review-verdict comment is not such history: carry its result into the body and move."],
+    );
+}
+
+/// uwuwu#2317: клауза строки каталога у аналитика — док и его строка
+/// доменного каталога одной записью; `docs_write` каталоги не ведёт.
+#[test]
+fn analyst_def_pins_catalog_row_clause_2317() {
+    let analyst = agent_doc("analyst");
+    assert_clauses(
+        &analyst,
+        "analyst",
+        &["a new, renamed or deleted doc gets its domain-catalog row in the same pass (uwuwu#2317); `docs_write` does not maintain catalogs"],
     );
 }
 
@@ -91,7 +105,7 @@ fn dreamer_def_pins_clauses_migrated_from_rust_prompts() {
         &dreamer,
         "dreamer",
         &[
-            "Per-session run: the dump in full — the command from the prompt",
+            "Per-session run: the compact dump from the prompt",
             "### 4. Project documentation hygiene",
             "Read the project docs **live**",
             "### 5. Experience (always)",
@@ -102,6 +116,34 @@ fn dreamer_def_pins_clauses_migrated_from_rust_prompts() {
             "none — create one",
             "Nothing to take — a normal",
         ],
+    );
+}
+
+/// uwuwu#2317: клауза строки каталога у дримера (разделы 4 и 5) —
+/// запись дока и строка каталога одним проходом, резолв после записи.
+#[test]
+fn dreamer_def_pins_catalog_row_clause_2317() {
+    let dreamer = agent_doc("dreamer");
+    assert_clauses(
+        &dreamer,
+        "dreamer",
+        &[
+            "**catalog row with the doc (uwuwu#2317)** — every `uwuwu_docs_write` that creates, renames or deletes a wiki doc does the domain-catalog row in the same pass",
+            "A newly created article gets its domain-catalog row in the same pass (section 4, «catalog row with the doc»)",
+        ],
+    );
+}
+
+/// uwuwu#2317 (tester): нормализационная половина клаузы у дримера —
+/// перечитать строку каталога и подтвердить резолв после записи; без неё
+/// пин выше держит заголовок буллета, но не процедуру проверки ссылки.
+#[test]
+fn dreamer_def_pins_catalog_row_normalization_clause_2317() {
+    let dreamer = agent_doc("dreamer");
+    assert_clauses(
+        &dreamer,
+        "dreamer",
+        &["After writing, re-read the catalog row and confirm the normalized link resolves (strip `<>`, cut the literal `#` fragment before percent-decoding, drop `.md`, resolve `./`/`../` from the catalog file; a literal `#` in a filename is encoded as `%23`)"],
     );
 }
 
@@ -158,7 +200,7 @@ fn developer_def_pins_final_full_rewrite_clause() {
     assert_clauses(
         &developer,
         "developer",
-        &["final formatting of a large body — one full rewrite from a fresh read with a snapshot in scratch (`## Итог` first, `## План` → `## Решение`) and an H2-list check against the expected layout after the rewrite; the sectional path — for edits along the way"],
+        &["final formatting of a large body — one full rewrite from a fresh read with a snapshot in `/tmp/opencode/<task>/` (`## Итог` first, `## План` → `## Решение`) and an H2-list check against the expected layout after the rewrite; the sectional path — for edits along the way"],
     );
 }
 
@@ -169,8 +211,8 @@ fn code_reviewer_def_pins_low_only_fix_owner() {
         &reviewer,
         "code-quality-reviewer",
         &[
-            "`fact_track` rows return to `Result review` with the fix mark — the developer makes this move after pushing the fix",
-            "`fact_track`-строки — обратно в `Result review` с пометкой о фиксе: это ход разработчика после пуша",
+            "`lite`/`fast` rows return to `Result review` with the fix mark — the developer makes this move after pushing the fix",
+            "`lite`/`fast`-строки — обратно в `Result review` с пометкой о фиксе: это ход разработчика после пуша",
         ],
     );
 }
@@ -186,16 +228,168 @@ fn tester_def_pins_environment_error_search_rule() {
 }
 
 #[test]
-fn code_reviewer_def_pins_fact_track_approve_route() {
-    // #1933: у fact_track-строки тест-контур закрыт — чистый approve
-    // уходит в Review. Без клаузы ревьювер пробует Testing, получает
-    // отказ гарда и парковку вместо вердикта.
+fn code_reviewer_def_pins_short_depth_approve_route() {
+    // #1933/#2163: у строки с укороченной глубиной тест-контур закрыт —
+    // чистый approve уходит в Review. Без клаузы ревьювер пробует Testing,
+    // получает отказ гарда и парковку вместо вердикта.
     let reviewer = agent_doc("code-quality-reviewer");
     assert_clauses(
         &reviewer,
         "code-quality-reviewer",
-        &["a `fact_track` row — `Review`: its test contour is closed, the guard refuses `Testing`"],
+        &["a `lite`/`fast` row — `Review`: its test contour is closed, the guard refuses `Testing`"],
     );
+}
+
+/// #2163: маршрут dev после Low-only у укороченной глубины — отдельный
+/// пин (до #2163 строка дева не была запинена, снос клаузы молчал).
+#[test]
+fn developer_def_pins_low_only_short_depth_route() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &["`lite`/`fast` rows — back to **Result review** with the fix mark"],
+    );
+}
+
+/// uwuwu#2317: клауза строки каталога у дева для docs-only финиша —
+/// правки каталогов перечисляются в отчёте по слагам.
+#[test]
+fn developer_def_pins_catalog_row_clause_2317() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &["A docs-only finish that creates, renames or deletes wiki docs updates the domain-catalog row in the same pass (uwuwu#2317) — `docs_write` does not maintain catalogs; the catalog edits are listed by slug in the report"],
+    );
+}
+
+/// #2163: граница владения глубиной в ревью аналитики — аналитик ставит
+/// глубину при создании, живую строку меняет слово владельца. Пин держит
+/// клаузу целиком (перенос строки свёрнут, прецедент #1828): правка любой
+/// смысловой части краснит тест.
+#[test]
+fn analyst_reviewer_def_pins_depth_ownership() {
+    let reviewer = agent_doc("analyst-reviewer").replace("\n  ", " ");
+    assert_clauses(
+        &reviewer,
+        "analyst-reviewer",
+        &[
+            "The analyst sets `depth` when creating a row; changing the depth of a live row is the owner's `task_edit`",
+            "`fast` is for a row without a tester and without Design",
+        ],
+    );
+}
+
+/// #2163 (UC-2): матрица «тип → глубина» у аналитика — второй предмет
+/// задачи, а не украшение дефа. Пин держит каждую строку (тип, глубина,
+/// причина) и покрытие: тип канона без строки матрицы или чужая строка —
+/// красный. Правка одной клетки (docs → `full`) краснит пин.
+#[test]
+fn analyst_def_pins_depth_matrix_rows() {
+    // Ожидание — значения из утверждённой матрицы; состав типов — из
+    // канона (`TASK_TYPES`), чтобы строка и тип не разъезжались.
+    let expected: &[(&str, &str, &str)] = &[
+        (
+            "bug",
+            "`full`",
+            "the red test and the test contour are the fix",
+        ),
+        (
+            "feature",
+            "`full`",
+            "the plan and the tests are part of the work",
+        ),
+        (
+            "refactoring",
+            "`full`",
+            "tests prove the behavior did not change",
+        ),
+        (
+            "infrastructure",
+            "`full`",
+            "the price of an error on the live contour",
+        ),
+        (
+            "spike",
+            "`lite`",
+            "the plan of hypotheses matters, there is nothing to test",
+        ),
+        ("qa", "`lite`", "the test author is not a separate tester"),
+        ("docs", "`fast`", "no plan and no test contour"),
+        ("other", "`fast`", "the pipe is rare and short"),
+    ];
+    let analyst = agent_doc("analyst");
+    let rows = depth_matrix_rows(&analyst);
+    assert!(
+        !rows.is_empty(),
+        "analyst: таблица «Type | Depth | Why» не найдена в дефе"
+    );
+    for (kind, depth, why) in expected {
+        assert!(
+            rows.iter()
+                .any(|(t, d, w)| t == kind && d == depth && w == why),
+            "analyst: строка матрицы «{kind} | {depth} | {why}» потеряна или изменена"
+        );
+    }
+    let mut matrix_types: Vec<&str> = rows.iter().map(|(t, _, _)| t.as_str()).collect();
+    matrix_types.sort_unstable();
+    let mut canon_types: Vec<&str> = crate::naming::TASK_TYPES
+        .iter()
+        .map(|t| crate::naming::task_type_name(*t))
+        .collect();
+    canon_types.sort_unstable();
+    assert_eq!(
+        matrix_types, canon_types,
+        "analyst: матрица покрывает ровно канон типов — без чужих и без пропусков"
+    );
+    assert_clauses(
+        &analyst,
+        "analyst",
+        &[
+            "The matrix is a recommendation for triage, not a ban: a deviation is legal, fix the reason in the body",
+        ],
+    );
+}
+
+/// Строки таблицы «Type | Depth | Why» дефа аналитика: (тип, глубина,
+/// причина). Разделитель шапки и чужие таблицы не попадают.
+fn depth_matrix_rows(doc: &str) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in doc.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("| Type | Depth | Why |") {
+            inside = true;
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        if !trimmed.starts_with('|') {
+            break;
+        }
+        let cells: Vec<&str> = trimmed
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect();
+        if cells.len() != 3 {
+            continue;
+        }
+        if cells
+            .iter()
+            .all(|c| c.chars().all(|ch| ch == '-' || ch == ':'))
+        {
+            continue; // разделитель шапки
+        }
+        out.push((
+            cells[0].to_string(),
+            cells[1].to_string(),
+            cells[2].to_string(),
+        ));
+    }
+    out
 }
 
 #[test]
@@ -205,5 +399,54 @@ fn tester_def_pins_reentry_delta_mode() {
         &tester,
         "tester",
         &["**Delta mode (a re-entry after the bug loop)**"],
+    );
+}
+
+/// #2219 (NFT-1): слово владельца из чата сессии доезжает до задачи
+/// дословным комментарием в том же ходе — клауза дословно в стадийных
+/// дефах; снос строки из любого дефа краснит пин до мержа.
+#[test]
+fn chat_owner_word_clause_is_pinned_in_stage_defs() {
+    for agent in ["developer", "code-quality-reviewer", "tester"] {
+        let doc = agent_doc(agent);
+        assert_clauses(
+            &doc,
+            agent,
+            &["The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment."],
+        );
+    }
+}
+
+/// #2287: вход директом на живой строке, «свои PR» и стоп на пустой
+/// дельте перед мержем — канон живёт в дефе разработчика.
+#[test]
+fn developer_def_pins_direct_entry_and_delta_stop_clauses() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &[
+            "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft with full depth",
+            "other rows' PRs under the shared account — ask the owner with a «PR → строка → статус» list",
+            "zeros in `gh pr view --json additions,deletions,changedFiles` or an empty `git diff --cached origin/master`",
+            "дельта снята — закрыть PR или восстановить?",
+            "`git checkout origin/master -- .` in a conflict merge is forbidden",
+        ],
+    );
+}
+
+#[test]
+fn tester_def_pins_coverage_pin_red_proof() {
+    // #2283: пин покрытия без красного доказательства пином не является —
+    // тестер обобщал мутации проверенных групп на все. Мутации канон-доков
+    // гоняются в detached ворктри, иначе правка уходит в живые инструкции сессии.
+    let tester = agent_doc("tester");
+    assert_clauses(
+        &tester,
+        "tester",
+        &[
+            "A coverage pin goes to push only after it was seen red",
+            "Mutate canon docs in a detached worktree, not the live one",
+        ],
     );
 }

@@ -10,13 +10,15 @@ use uwuwu_usecase::docs_delete::{
 };
 use uwuwu_usecase::{
     cron_journal, fm_guard, jst_stamp, sanitize_slug, slug_guard, BlobPlace, BlobUseCase, Clock,
-    DocsView, PersonView, PostCheck, SectionWrite, TaskView, TaskWriteUseCase, TaskWriter,
-    UsecaseError,
+    DocsGrepUseCase, DocsView, GrepRequest, PersonView, PostCheck, SectionWrite, TaskView,
+    TaskWriteUseCase, TaskWriter, UsecaseError,
 };
 
 pub struct ToolHub {
     pub tasks: Arc<TaskView>,
     pub docs: Arc<DocsView>,
+    /// Точный литеральный поиск по содержимому вики (#2053, NFT-1).
+    pub grep: Arc<DocsGrepUseCase>,
     pub person: Arc<PersonView>,
     pub writer: Arc<TaskWriteUseCase>,
     /// Батч-снос строк доски (#1158): guard-вердикты + write-ahead undo.
@@ -30,6 +32,8 @@ pub struct ToolHub {
     pub crons: Arc<uwuwu_usecase::CronUseCase>,
     /// Blob-канал (#1292): вложения к задачам/докам через приватный S3.
     pub blobs: Arc<BlobUseCase>,
+    /// Хранилище секретов (#1892): redb на volume, бакет на проект.
+    pub secrets: Arc<uwuwu_usecase::SecretsUseCase>,
     /// Реестр целей проекта (#1216): milestones hub, префикс [проект] в тайтле.
     pub goals: Arc<uwuwu_usecase::GoalsView>,
     /// Вопросы агентов роли задачи (#2007): адресация «строка × роль».
@@ -38,7 +42,7 @@ pub struct ToolHub {
 
 /// Дефолтный проект для инструментов без явного project — `[api] default_project` config.toml.
 pub fn default_project() -> String {
-    uwuwu_usecase::runtime_cfg::api::default_project()
+    uwuwu_usecase::runtime_values::default_project()
 }
 
 /// Мутационные тулы: имена — семантический факт «тул мутирует носитель»
@@ -59,8 +63,11 @@ const MUTATION_TOOLS: &[&str] = &[
     "task_body",
     "task_body_section",
     "blob_put",
+    "secret_put",
+    "secret_delete",
     "docs_write",
     "docs_append",
+    "docs_edit",
     "docs_delete",
 ];
 
@@ -99,6 +106,7 @@ const READ_TOOLS: &[&str] = &[
     "task_get",
     "docs_ls",
     "docs_read",
+    "docs_grep",
     "person_show",
     "goal_list",
     "projects",
@@ -106,6 +114,8 @@ const READ_TOOLS: &[&str] = &[
     "search",
     "session_export",
     "blob_get",
+    "secret_get",
+    "secret_list",
 ];
 
 /// Legacy-ключи: читаются хендлерами, в схему не рекламируются —
@@ -113,6 +123,23 @@ const READ_TOOLS: &[&str] = &[
 /// пин descriptors_expose_automerge). Единственное исключение из
 /// дескриптор-вывода, перечислено явно: (тул, ключ).
 const LEGACY_KEYS: &[(&str, &str)] = &[("task_create", "autodone")];
+
+/// Выведенные ключи мутаций (#2163): не «неизвестны», а заменены — отказ
+/// обязан назвать замену, иначе живая сессия, заспавненная до деплоя,
+/// получает общий «unknown argument» без рецепта (прецедент #1619).
+/// (тул, ключ, рецепт замены).
+const RETIRED_KEYS: &[(&str, &str, &str)] = &[
+    (
+        "task_create",
+        "fact_track",
+        "depth: \"fast\" (no Design, no tester) or depth: \"lite\"/\"full\"",
+    ),
+    (
+        "task_edit",
+        "fact_track",
+        "depth: \"fast\" (no Design, no tester) or depth: \"lite\"/\"full\"",
+    ),
+];
 
 /// Разрешённые ключи мутационного тула: legal — что принимает хендлер
 /// (inputSchema дескриптора + LEGACY_KEYS), advertised — что отказ
@@ -164,6 +191,14 @@ fn refuse_unknown_args(name: &str, args: &Value) -> Result<(), String> {
             if DISPATCHER_KEYS.contains(&key.as_str()) || legal.iter().any(|a| a == key) {
                 continue;
             }
+            if let Some((_, _, recipe)) = RETIRED_KEYS
+                .iter()
+                .find(|(tool, key_name, _)| *tool == name && *key_name == key.as_str())
+            {
+                return Err(format!(
+                    "argument «{key}» is retired for {name} (#2163): use {recipe} — the write is REFUSED, the carrier is untouched"
+                ));
+            }
             unknown.push(key.as_str());
         }
     }
@@ -205,9 +240,16 @@ pub fn tool_descriptors() -> Value {
              line and before the comments marker. A number addresses an \
              issue only in the hub repo: a board row from another repo with \
              the same number makes the call REFUSED as ambiguous, with or \
-             without an explicit project",
+             without an explicit project. With history: true an extra \
+             «--- body history ---» block is appended after the comments tail \
+             (slicing of the body is unchanged): shown X of Y header plus \
+             per-edit UTC time, editor login and a line-by-line diff between \
+             successive body images",
             object(json!({ "number": integer("task number (row-id)"),
-                         "project": string("project; default uwuwu") }))
+                         "project": string("project; default uwuwu"),
+                         "history": json!({"type":"boolean","description":"true — append the body-edit history block (#2270); default false"}),
+                         "after": string("RFC3339 editedAt boundary, exclusive (strictly later edits); only with history: true; empty — whole history"),
+                         "limit": json!({"type":"integer","description":"max shown edits, newest window; default 20, range 1..=50 (outside — refused)"}) }))
         ),
         tool(
             "docs_ls",
@@ -221,6 +263,29 @@ pub fn tool_descriptors() -> Value {
             "docs_read",
             "Returns a string: doc markdown by slug (without docs/ and .md)",
             object(json!({ "slug": string("slug: Projects/uwuwu/README, Experience/...") }))
+        ),
+        tool(
+            "docs_grep",
+            "Returns a string: tab-separated lines with a summary header; not an object. \
+             Exact literal substring search across all wiki docs (case-sensitive, no regex): \
+             the header carries the 40-hex snapshot fingerprint, exact match count, line count, shown, \
+             truncated, docs_seen and optional ws_normalized; each following line is \
+             slug<TAB>line<TAB>column<TAB>fragment. Column is a Unicode-scalar offset, not bytes; \
+             line numbers start at 1; the fragment window is 160 scalars on each side of the \
+             needle. The needle must be a single line: a newline or carriage return is refused. \
+             Counts are exact even when output is capped at top hits (default 50, max 200); with \
+             truncated: yes, shown is the first top hits in slug order, not a \
+             sample. \
+             docs_seen is the number of docs named by path: 0 means the prefix matched no doc \
+             (check for a typo), while matches: 0 with docs_seen > 0 is an honest absence. \
+             Tabs/newlines in slugs and fragments become <WS> and add ws_normalized to the \
+             header. An empty archive or a broken/capped read is a loud refusal, never a false \
+             empty result. One snapshot of the wiki store is read per call",
+            object(json!({
+                "pattern": string("literal substring (case-sensitive; regex is not supported)"),
+                "path": string("optional slug prefix, e.g. Projects/uwuwu; empty — whole wiki"),
+                "top": json!({"type":"integer","description":"max shown occurrences; default 50, max 200"})
+            }))
         ),
         tool(
             "person_show",
@@ -244,8 +309,9 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_create",
-            "Returns a string: receipt «task #N created …». The number is \
-             inside the text: extract N after # and verify the row with task_get. \
+            "Returns a JSON object: {number, status, project, url, kind, text} \
+             — number is the row id field, no regex over text; text carries \
+             the human receipt «task #N created …» and task_get verifies the row. \
              Create a task on the project board (Analys by default; draft — a Draft \
              row outside the pipeline until the owner promotes it; title unique; \
              direct — straight to In Progress; an owner order «here and now»/«сделай \
@@ -263,8 +329,8 @@ pub fn tool_descriptors() -> Value {
                 "complexity": string("regular|high|low; default regular; shifts the model tier by 0/+1/-1"),
                 "automerge": json!({"type":"boolean","description":"automerge: merge the PR on entering Review, the row stays in Review; default true (direct — false)"}),
                 "direct": json!({"type":"boolean","description":"direct task (#1357): row goes straight to In Progress, the agent finalizes to Review itself bypassing factory stages. Set true when the owner's order is «here and now»/«сделай сейчас» — execution outside the full pipeline; unsure whether the order is direct → ask the owner BEFORE create: with the default false a direct order silently lands in Analys and runs the full pipeline. Only on the owner's direct order — verbatim quote of the order in the body; default false"}),
-                "fact_track": json!({"type":"boolean","description":"fact_track task (#1631): shortened pipe without Design and Testing — only In Progress → Result review → Review. On create: true starts a flagged row (mutually exclusive with direct and draft); default false. On an existing row: set true/false with task_edit to switch the pipe without recreating it — the number, body and thread stay"}),
-                "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys/Todo/In Progress with owner_answer on task_edit. Closing/deleting a draft keeps the existing contours (task_close or the Draft → Deleted edge) — no owner-word gate. Mutually exclusive with direct and fact_track; default false"})
+                "depth": string("full|lite|fast (Полный|Упрощённый|Быстрый): pipeline depth (#2163). full — Design + dev + testing; lite — Design + dev, no testing; fast — dev only (In Progress → Result review → Review, no Design). Empty — the Depth cell is left untouched (reads as full). A non-full depth is mutually exclusive with direct and draft"),
+                "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys/Todo/In Progress with owner_answer on task_edit. Closing/deleting a draft keeps the existing contours (task_close or the Draft → Deleted edge) — no owner-word gate. Mutually exclusive with direct and a non-full depth; default false"})
             }))
         ),
         tool(
@@ -272,7 +338,7 @@ pub fn tool_descriptors() -> Value {
             "Returns a string: receipt with the task number and the status \
              confirmed on the carrier (or just «updated» for cell-only edits); \
              no field list — verify cells with task_get. Edit task cells: \
-             status/branch/PR/priority/title/type/complexity/automerge/fact_track/direct",
+             status/branch/PR/priority/title/type/complexity/automerge/depth/direct",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -284,8 +350,8 @@ pub fn tool_descriptors() -> Value {
                 "title": string("new title"),
                 "type": string(&(type_enum_list() + "; empty — leave untouched")),
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
-                "fact_track": json!({"type":"boolean","description":"fact_track on/off on an existing row (#1989): turn the shortened pipe on/off in one edit, no recreation, number/body/thread stay. Refused on a Draft row, on a row with Direct on (classes are mutually exclusive) and while the row sits in Testing/Testing review. In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
-                "direct": json!({"type":"boolean","description":"direct on/off on an existing row: switch the direct pipe without recreating the row — number/body/thread stay. Refused on a Draft row and on a row with FactTrack on (classes are mutually exclusive). In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
+                "depth": string("full|lite|fast: pipeline depth on an existing row (#2163, replaces fact_track): switch full/lite/fast in one edit, no recreation, number/body/thread stay. Refused: a non-full value on a Draft row, on a row with Direct on, and inside Testing/Testing review; fast on a row in Design/Plan review (move it in one call with status: \"In Progress\"). In a combined depth+status edit both the pair and the transition are checked against the NEW values (patch value wins over the carrier)"),
+                "direct": json!({"type":"boolean","description":"direct on/off on an existing row: switch the direct pipe without recreating the row — number/body/thread stay. Refused on a Draft row and on a row whose depth is not full (classes are mutually exclusive). In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
                 "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body/thread first. Ignored with a note when no owner word is needed"),
                 "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; approve resets the round streak, request_changes and verdict-less transitions count into the round cap")
             }))
@@ -301,7 +367,8 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_comment",
-            "Returns a string: receipt with the task number and byte count; \
+            "Returns a string: receipt with the task number, byte count, \
+             comment_id (database_id for reply_to) and the comment URL; \
              not the posted comment object. Comment on a task \
              (question/report to the owner; wakes agents). Short text — \
              inline via text. Large text (a report of tens of KB) — via text_blob: upload the \
@@ -320,7 +387,7 @@ pub fn tool_descriptors() -> Value {
                 "text_blob": string("blob key holding the comment text as UTF-8 bytes \
                                      (uploaded via blob_put; the server reads it — no manual \
                                      escaping)"),
-                "reply_to": string("quote anchor for thread reply (optional)")
+                "reply_to": string("quote anchor for thread reply (optional): a numeric database_id from a comment receipt or task_get card resolves server-side to that comment's quote; a non-numeric value is quoted literally; an unknown numeric id is refused")
             }))
         ),
         tool(
@@ -433,7 +500,7 @@ pub fn tool_descriptors() -> Value {
             "docs_append",
             "Returns a string: receipt with the slug, the resulting line \
              count and the fm branch; not the doc. Append a line to the end of an \
-             EXISTING wiki doc (experience articles, doc appendices; ff-only commit). \
+             EXISTING wiki doc (experience articles, doc appendices; versioned append). \
              The fm `lastmod` is refreshed at append when the header is readable; \
              without fm the header is not invented, and an unreadable fm block is \
              reported without blocking the line. Never creates a file: a missing doc \
@@ -442,7 +509,7 @@ pub fn tool_descriptors() -> Value {
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "line": string("the whole line (markdown)"),
-                "message": string("commit message; default append")
+                "message": string("revision message; default append")
             }))
         ),
         tool(
@@ -460,29 +527,46 @@ pub fn tool_descriptors() -> Value {
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "content": string("full markdown"),
-                "message": string("commit message; default write")
+                "message": string("revision message; default write")
+            }))
+        ),
+        tool(
+            "docs_edit",
+            "Returns a string: receipt with slug, replacement count, bytes and lines \
+             before→after and doc_hash before→after; not the doc. Point edit of an \
+             EXISTING wiki doc by literal fragment: the server reads the snapshot \
+             itself and writes through the checked path — a snapshot race is a loud \
+             refusal without a write. `old` not found — refused with the current \
+             doc_hash; more than one occurrence without replace_all — refused with \
+             the count and line numbers; old == new — refused as no-op. Empty `new` \
+             deletes the fragment deliberately. Slug is sanitized like docs_read; \
+             a missing doc is refused with suffix candidates",
+            object(json!({
+                "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
+                "old": string("literal fragment to replace (non-empty; a part of the doc, not the whole doc contract)"),
+                "new": string("replacement fragment; required argument, empty string deletes the fragment deliberately"),
+                "replace_all": json!({"type":"boolean","description":"true — replace every occurrence; default false (a multiple anchor without it is refused with line numbers)"}),
+                "message": string("revision message; default edit")
             }))
         ),
         tool(
             "docs_delete",
             "Returns a string: receipt with the branch, backup key and post-check; \
              not the doc. Delete a wiki doc by full slug. A verbatim backup is stored \
-             in the private blob bucket BEFORE the ff-only delete; the receipt names the \
+             in the private blob bucket BEFORE the versioned delete; the receipt names the \
              branch (deleted, absent, refused), the backup key and the post-check. \
              Refuses slugs outside the wiki roots; a longer suffix twin is reported as \
-             information, not a refusal. When the tree read fails, the delete is refused \
+             information, not a refusal. When the live read fails, the delete is refused \
              before mutation: the error names the degradation; the snapshot is checked \
-             against the commit tree",
+             against the current version",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
-                "message": string("commit message; default delete")
+                "message": string("revision message; default delete")
             }))
         ),
         tool(
             "cron_list",
-            "Returns a string: text inventory lines. Cron inventory (masters \
-             /cron/<name>/README.md: schedule + machine accounting — last fire, \
-             fail counter)",
+            "Returns a string: Cron inventory (masters under [pipeline] cron_dir: schedule + machine accounting — last fire, fail counter)",
             object(json!({
                 "project": string("filter by project (master fm project); without it — all crons")
             }))
@@ -499,11 +583,13 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "session_export",
-            "Returns a string: the export text; the executor already unwrapped \
-             the {data} envelope — do not look for a .data field. Export an opencode \
-             session (content for the dreamer/audit)",
+            "Returns a JSON object: {info, messages} — no data envelope, do not \
+             look for a .data field. Export an opencode \
+             session (content for the dreamer/audit); current secret values \
+             are replaced with <redacted> before delivery (#1892)",
             object(json!({
-                "session": string("session id (ses_…)")
+                "session": string("session id (ses_…)"),
+                "compact": json!({"type":"boolean","description":"true — compact projection (#2270): reasoning parts dropped, tool outputs and long tool-argument strings truncated at 2000 chars with a [truncated: showing 2000 of <N> chars] marker; info, roles, user/assistant texts and tool names preserved. Default false — the full dump verbatim"})
             }))
         ),
         tool(
@@ -539,7 +625,8 @@ pub fn tool_descriptors() -> Value {
             "Returns a string: section receipt with body_hash and byte count; \
              not the new section — verify with task_get. Sectional edit of the task \
              body: a section delta instead of the full body \
-             (large bodies — this path only); freshness — base_hash; radical shrink (a third \
+             (large bodies — this path only; large section content via content_blob \
+             — a blob_put key, same channel as task_body's body_blob); freshness — base_hash; radical shrink (a third \
              of the carrier or a big section cut) refuses — deliberate shrink repeats with \
              confirm: true; a card copied into the content is refused — wrap \
              quotes in a code fence",
@@ -568,6 +655,12 @@ pub fn tool_descriptors() -> Value {
                                   level or above; a card inside the content is refused (wrap \
                                   quotes in a code fence); ABSENT parameter is a loud refusal \
                                   (write, not read); empty string — clear the section deliberately"),
+                "content_blob": string("blob key holding the new section content as UTF-8 \
+                                       bytes (uploaded via blob_put; the server reads it — no \
+                                       manual escaping). Exactly one of content/content_blob; \
+                                       an empty or whitespace-only blob object is refused and \
+                                       never clears the section (only an explicit content: \"\" \
+                                       clears deliberately)"),
                 "base_hash": string("body_hash of the body at read time (fm block of \
                                     task_get or a prior receipt); required"),
                 "confirm": json!({"type":"boolean","description":"true — deliberately \
@@ -603,6 +696,53 @@ pub fn tool_descriptors() -> Value {
              hub repo into the bucket (#1365)",
             object(json!({ "key": string("key from blob_put (blobs/…) or \
                              a legacy key of a migrated attachment (assets/<path>)") }))
+        ),
+        tool(
+            "secret_put",
+            "Returns a string: receipt with the secret reference \
+             (secret:<project>:<key>) for the wiki doc; the receipt says \
+             whether the key was created or overwritten and never contains \
+             the value. Store a secret value in the project's bucket \
+             (redb, #1892): project is required and has no default — an \
+             omitted project is refused, never silently routed to a \
+             default bucket. Key: 1-128 chars, no / : space ` | #",
+            object(json!({
+                "project": string("project name (required, no default)"),
+                "key": string("secret key (1-128 chars, no / : space ` | #)"),
+                "value": string("secret value; non-empty, otherwise no length limit")
+            }))
+        ),
+        tool(
+            "secret_get",
+            "Returns a string: the secret value — to the caller only; \
+             nothing else is returned. Resolution of a wiki reference \
+             secret:<project>:<key>: read the project and key out of the \
+             reference and call with exactly those. project is required \
+             and has no default. A missing key is refused with the \
+             reference in the error text",
+            object(json!({
+                "project": string("project name (required, no default)"),
+                "key": string("secret key")
+            }))
+        ),
+        tool(
+            "secret_delete",
+            "Returns a string: receipt saying whether the key existed and \
+             was deleted, or was already absent. project is required and \
+             has no default",
+            object(json!({
+                "project": string("project name (required, no default)"),
+                "key": string("secret key")
+            }))
+        ),
+        tool(
+            "secret_list",
+            "Returns a string: newline-joined secret keys of the project \
+             bucket, without values; an empty bucket answers so explicitly. \
+             project is required and has no default",
+            object(json!({
+                "project": string("project name (required, no default)")
+            }))
         ),
     ])
 }
@@ -647,10 +787,12 @@ impl ToolHub {
             "task_get" => self.task_get(&project, args).await,
             "docs_ls" => self.docs_ls(args).await,
             "docs_read" => self.docs_read(args).await,
+            "docs_grep" => self.docs_grep(args).await,
             "person_show" => self.person_show().await,
             "goal_list" => self.goal_list(&project).await,
             "docs_append" => self.docs_append(args).await,
             "docs_write" => self.docs_write(args).await,
+            "docs_edit" => self.docs_edit(args).await,
             "docs_delete" => self.docs_delete(&project, args).await,
             "cron_list" => self.cron_list(args).await,
             "search" => self.search(args).await,
@@ -669,6 +811,10 @@ impl ToolHub {
             "task_body_section" => self.task_body_section(&project, args).await,
             "blob_put" => self.blob_put(&project, args).await,
             "blob_get" => self.blob_get(args).await,
+            "secret_put" => self.secret_put(args).await,
+            "secret_get" => self.secret_get(args).await,
+            "secret_delete" => self.secret_delete(args).await,
+            "secret_list" => self.secret_list(args).await,
             other => Err(format!("unknown tool: {other}")),
         }
     }
@@ -701,10 +847,11 @@ impl ToolHub {
 
     async fn task_get(&self, project: &str, args: &Value) -> Result<Value, String> {
         let number = need_number(args)?;
+        let (history, after_ms, limit) = parse_history_args(args)?;
         let card = self.tasks.card(project, number).await.map_err(view_err)?;
         let view = card.issue;
         let mut out = format!(
-            "#{} {} — {}\n\n--- fm ---\nbranch: {}\npr: {}\nautomerge: {}\ndirect: {}\nfact_track: {}\ncomplexity: {}\ntype: {}\nbody_hash: {}\nbody_bytes: {}\n\n",
+            "#{} {} — {}\n\n--- fm ---\nbranch: {}\npr: {}\nautomerge: {}\ndirect: {}\ndepth: {}\ncomplexity: {}\ntype: {}\nbody_hash: {}\nbody_bytes: {}\n\n",
             view.task.number(),
             view.task.title(),
             uwuwu_usecase::status_name(view.task.status()),
@@ -712,7 +859,7 @@ impl ToolHub {
             view.task.pr().map(|u| u.as_str()).unwrap_or("—"),
             view.task.automerge(),
             view.task.direct(),
-            view.task.fact_track(),
+            uwuwu_usecase::depth_name(view.task.depth()),
             uwuwu_usecase::complexity_name(view.task.complexity()),
             // канонное имя (словарь MCP-поверхности); None — «—» как
             // branch/pr (native-null хвост, дефолт Task; #1271)
@@ -734,12 +881,26 @@ impl ToolHub {
                 card.comments_fetched
             ));
             for c in &view.comments {
-                out.push_str(&format!(
-                    "---\n{}\n{}\n",
-                    iso_utc_stamp(c.created_ms),
-                    c.body
-                ));
+                // database_id рядом с датой (#2270): reply_to по номеру
+                // цитирует этот комментарий без обхода хаба.
+                let stamp = match c.database_id {
+                    Some(id) => format!("{}  comment_id: {id}", iso_utc_stamp(c.created_ms)),
+                    None => iso_utc_stamp(c.created_ms),
+                };
+                out.push_str(&format!("---\n{stamp}\n{}\n", c.body));
             }
+        }
+        // Дельта тела (#2270): блок истории — после карточки целиком
+        // (тела и ленты), нарезка тела между body_bytes и маркером
+        // комментариев не ломается.
+        if history {
+            let block = self
+                .tasks
+                .body_history(number, after_ms, limit)
+                .await
+                .map_err(view_err)?;
+            out.push_str("\n\n--- body history ---\n");
+            out.push_str(&block);
         }
         ok_text(out)
     }
@@ -760,6 +921,27 @@ impl ToolHub {
             .await
             .map_err(view_err)?;
         ok_text(md)
+    }
+
+    async fn docs_grep(&self, args: &Value) -> Result<Value, String> {
+        // Здесь только разбор типов аргументов; инварианты (пустая,
+        // многострочная и слишком длинная игла, top) держит юзкейс — его
+        // сообщения и уходят наружу через `e.to_string()`.
+        let pattern = arg_str(args, "pattern");
+        let top = match args.get("top") {
+            None => Some(uwuwu_usecase::docs_grep::DEFAULT_TOP as i64),
+            Some(v) => v.as_i64(),
+        };
+        let report = self
+            .grep
+            .run(&GrepRequest {
+                pattern,
+                prefix: arg_str(args, "path"),
+                top,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        ok_text(uwuwu_usecase::docs_grep::format_report(&report))
     }
 
     async fn person_show(&self) -> Result<Value, String> {
@@ -910,6 +1092,117 @@ impl ToolHub {
         ok_text(fact)
     }
 
+    /// Точечная правка дока по якорю (#2270, п. 4): сервер читает снимок
+    /// сам и пишет через checked-путь с токеном того же чтения — агентского
+    /// base нет. Исходы: нет якоря / множественный якорь / no-op — отказ
+    /// без записи (NFT-1: неприменившаяся замена не отчитывается успехом).
+    async fn docs_edit(&self, args: &Value) -> Result<Value, String> {
+        let (slug, old, new, replace_all, snapshot, message) = self.prepare_docs_edit(args).await?;
+        let content = &snapshot.content;
+        let hits: Vec<usize> = content.match_indices(&old).map(|(at, _)| at).collect();
+        let hash_before = crate::db::doc_hash(content);
+        if hits.is_empty() {
+            return Err(format!(
+                "refused: anchor-not-found — «{slug}» has no occurrence of the fragment; \
+                 current doc_hash: {hash_before}; nothing was written"
+            ));
+        }
+        if hits.len() > 1 && !replace_all {
+            let lines: Vec<String> = hits
+                .iter()
+                .map(|at| (1 + content[..*at].matches('\n').count()).to_string())
+                .collect();
+            return Err(format!(
+                "refused: anchor-multi — «{slug}» has {} occurrences of the fragment \
+                 (lines {}); pass replace_all: true to replace every occurrence, or \
+                 widen the fragment; nothing was written",
+                hits.len(),
+                lines.join(", ")
+            ));
+        }
+        let next = if replace_all {
+            content.replace(&old, &new)
+        } else {
+            content.replacen(&old, &new, 1)
+        };
+        let expected_sha = (!snapshot.blob_sha.is_empty()).then_some(snapshot.blob_sha.as_str());
+        self.wiki
+            .write_doc_checked(&slug, &next, &message, expected_sha)
+            .await
+            .map_err(|e| write_refusal_error(&e))?;
+        let hash_after = crate::db::doc_hash(&next);
+        ok_text(format!(
+            "edited «{slug}» — replacements: {}; bytes {}→{}; lines {}→{}; \
+             doc_hash {}→{}",
+            hits.len(),
+            content.len(),
+            next.len(),
+            doc_lines(content),
+            doc_lines(&next),
+            hash_before,
+            hash_after
+        ))
+    }
+
+    /// Валидация и снимок docs_edit: гарды, no-op, отсутствующий док.
+    /// (slug, old, new, replace_all, snapshot, message)
+    async fn prepare_docs_edit(
+        &self,
+        args: &Value,
+    ) -> Result<
+        (
+            String,
+            String,
+            String,
+            bool,
+            uwuwu_usecase::DocSnapshot,
+            String,
+        ),
+        String,
+    > {
+        let slug = sanitize_slug(&arg_str(args, "slug"));
+        let slug = (!slug.is_empty())
+            .then_some(slug)
+            .ok_or_else(empty_slug_error)?;
+        cron_journal::refuse(&slug)?;
+        let old = arg_str(args, "old");
+        let old = (!old.is_empty()).then_some(old).ok_or_else(|| {
+            "old is required and must be non-empty (the literal fragment to replace)".to_string()
+        })?;
+        // new: обязательный аргумент; пустая строка — осознанное удаление.
+        let new = args
+            .get("new")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                "new is required (pass an explicit empty string to delete the fragment)".to_string()
+            })?;
+        if old == new {
+            return Err(format!(
+                "refused: no-op — old and new are identical for «{slug}»; nothing was written"
+            ));
+        }
+        let replace_all = match args.get("replace_all") {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Null) | None => false,
+            Some(other) => {
+                return Err(format!(
+                    "replace_all: expecting boolean, got {other} — the flag is never interpreted silently"
+                ));
+            }
+        };
+        let snapshot = match self.wiki.read_doc_snapshot(&slug).await {
+            Ok(Some(doc)) => doc,
+            Ok(None) => {
+                let candidates = suffix_candidates_best_effort(self.wiki.as_ref(), &slug).await;
+                return Err(edit_missing_error(&slug, &candidates));
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        let message = message_or(args, format!("edit: {slug}"));
+        Ok((slug, old, new, replace_all, snapshot, message))
+    }
+
     /// #1658: удаление дока — слаг-гард → живое чтение → бэкап → снос.
     async fn docs_delete(&self, project: &str, args: &Value) -> Result<Value, String> {
         require_args(args, &["slug"])?;
@@ -943,7 +1236,11 @@ impl ToolHub {
             twins: verdict.twins.clone(),
         };
         match usecase.delete(request).await {
-            Ok(receipt) => ok_text(delete_receipt_text(&receipt, degraded)),
+            Ok(receipt) => ok_text(delete_receipt_text(
+                &receipt,
+                degraded,
+                self.blobs.presign_ttl_secs(),
+            )),
             Err(UsecaseError::DocAbsent(_)) => Err(delete_absent_error(&slug, &verdict.twins)),
             Err(e) => {
                 let mut text = delete_refusal_error(&e);
@@ -1017,12 +1314,31 @@ impl ToolHub {
         if !session.starts_with("ses_") {
             return Err("session must be ses_…".into());
         }
+        let compact = match args.get("compact") {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Null) | None => false,
+            Some(other) => {
+                return Err(format!(
+                    "compact: expecting boolean, got {other} — the mode is never interpreted silently"
+                ));
+            }
+        };
         let export = self
             .sessions
             .export_session_any(&session)
             .await
             .map_err(|e| e.to_string())?;
-        ok_text(export)
+        // Контур неутечки (#1892 §5): экспорт сессий уходит дримеру —
+        // текущие значения стора редактируются до отдачи.
+        let snapshot = self.secrets.values_snapshot().await;
+        let export = uwuwu_usecase::redact_values(&export, &snapshot);
+        // Компакт-проекция (#2270) — только API-слой, после редакции:
+        // портовый экспорт для кронов остаётся полным дословно.
+        ok_text(if compact {
+            compact_export(&export)
+        } else {
+            export
+        })
     }
 
     async fn task_create(&self, project: &str, args: &Value) -> Result<Value, String> {
@@ -1031,16 +1347,14 @@ impl ToolHub {
             .get("direct")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        // fact_track-класс (#1631): укороченный пайп; на create —
-        // начальное состояние, позже флаг правится task_edit (#1989);
-        // с direct/draft взаимоисключающ — отказ ниже, в юзкейсе
-        let fact_track = args
-            .get("fact_track")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        // Глубина пайпа (#2163): заменила булев fact_track. На create —
+        // начальное состояние (None — ячейка не пишется, читается как
+        // Полный), позже правится task_edit; с direct/draft не-Полная
+        // несовместима — отказ ниже, в юзкейсе.
+        let depth = parse_depth_arg(args)?;
         // draft-класс (#1922): агентский черновик вне пайплайна; подъём —
         // только по слову владельца (owner_answer на task_edit). Взаимоисключён
-        // с direct/fact_track — отказ ниже, в юзкейсе.
+        // с direct/не-Полной глубиной — отказ ниже, в юзкейсе.
         let draft = args.get("draft").and_then(|v| v.as_bool()).unwrap_or(false);
         // direct-строке дефолт off (план #1357, развилка 5): мерж только по
         // явному мандату владельца (automerge: true в create-вызове), не по
@@ -1066,23 +1380,49 @@ impl ToolHub {
             complexity: parse_complexity_arg(args)?.unwrap_or_default(),
             automerge,
             direct,
-            fact_track,
+            depth,
             draft,
         };
-        let n = self
+        let receipt = self
             .writer
             .create(project, spec)
             .await
             .map_err(|e| e.to_string())?;
-        ok_text(if draft {
+        let n = receipt.number;
+        let depth_note = match depth {
+            Some(d) if d != uwuwu_domain::Depth::Full => {
+                format!(", depth {}", uwuwu_usecase::depth_name(d))
+            }
+            _ => String::new(),
+        };
+        // Машинная квитанция (#2270, форма A): number/status/project/url/kind
+        // полями, прежняя человекочитаемая строка — text. Тот же приём,
+        // что у task_list: JSON текстом внутри text-блока.
+        let text = if draft {
             format!("draft task #{n} created (Draft) on the {project} board — outside the pipeline until the owner promotes it")
         } else if direct {
             format!("direct task #{n} created (In Progress) on the {project} board")
-        } else if fact_track {
-            format!("fact_track task #{n} created (Analys) on the {project} board")
         } else {
-            format!("task #{n} created (Analys) on the {project} board")
-        })
+            format!("task #{n} created (Analys) on the {project} board{depth_note}")
+        };
+        let kind = if draft {
+            "draft".to_string()
+        } else if direct {
+            "direct".to_string()
+        } else {
+            uwuwu_usecase::depth_name(depth.unwrap_or_default()).to_string()
+        };
+        ok_text(
+            json!({
+                "number": n,
+                "status": uwuwu_usecase::status_name(receipt.status),
+                "project": project,
+                "url": receipt.url.unwrap_or_default(),
+                "kind": kind,
+                "text": text,
+            })
+            .to_string(),
+        )
     }
 
     async fn task_edit(&self, project: &str, args: &Value) -> Result<Value, String> {
@@ -1096,11 +1436,12 @@ impl ToolHub {
         if owner_answer.is_some() && status.is_none() {
             return Err("owner_answer requires a status transition (Needs attention → source stage or Draft → pipeline stage)".into());
         }
-        // fact_track на существующей строке (#1989): класс меняется правкой,
-        // без пересоздания (строгость разбора — в parse_class_flag_arg).
-        let fact_track = parse_class_flag_arg(args, "fact_track")?;
+        // глубина на существующей строке (#2163, было fact_track #1989):
+        // значение меняется правкой, без пересоздания (строгость разбора —
+        // в parse_depth_arg).
+        let depth = parse_depth_arg(args)?;
         // direct на существующей строке: тот же контракт-strict разбор,
-        // что и у fact_track — класс конвейера не переключается по опечатке.
+        // что и у глубины — класс конвейера не переключается по опечатке.
         let direct = parse_class_flag_arg(args, "direct")?;
         // Парность вердикта (#1837): вердикт описывает переход — легален
         // только в одном вызове со status, иначе громкий отказ (прецедент
@@ -1143,7 +1484,7 @@ impl ToolHub {
             complexity: parse_complexity_arg(args)?,
             title: str_arg(args, "title"),
             automerge: args.get("automerge").and_then(|v| v.as_bool()),
-            fact_track,
+            depth,
             direct,
             owner_answer,
             verdict,
@@ -1184,11 +1525,22 @@ impl ToolHub {
             .ok_or_else(|| text_source_error("text", "text_blob"))?;
         let reply = str_arg(args, "reply_to");
         let size = text.len();
-        self.writer
+        let posted = self
+            .writer
             .comment(number, &text, reply.as_deref())
             .await
             .map_err(|e| e.to_string())?;
-        ok_text(format!("comment posted to #{number} ({size} bytes)"))
+        // Квитанция несёт database_id для reply_to и html_url (#2270);
+        // node_id — верификация доставки внутри юзкейса, в текст не идёт.
+        let mut receipt = format!("comment posted to #{number} ({size} bytes)");
+        match posted.database_id {
+            Some(id) => receipt.push_str(&format!("; comment_id: {id}")),
+            None => receipt.push_str("; comment_id: unavailable"),
+        }
+        if !posted.html_url.is_empty() {
+            receipt.push_str(&format!("; url: {}", posted.html_url));
+        }
+        ok_text(receipt)
     }
 
     async fn task_ask(&self, project: &str, args: &Value) -> Result<Value, String> {
@@ -1326,7 +1678,10 @@ impl ToolHub {
     async fn task_body_section(&self, project: &str, args: &Value) -> Result<Value, String> {
         let number = need_number(args)?;
         let section = arg_str(args, "section");
-        let content = args.get("content").and_then(|v| v.as_str());
+        // Канал блоба (#2270, п. 7): ровно один источник, как у task_body.
+        // Пустой inline очищает секцию осознанно; пустой/пробельный или
+        // не-UTF-8 блоб отказывается в read_text до записи.
+        let content = resolve_text(&self.blobs, args, "content", "content_blob").await?;
         let base_hash = arg_str(args, "base_hash");
         // confirm (#1409): осознанное проведение радикального сжатия мимо
         // гарда; без него гард отвечает отказом с длинами было/стало
@@ -1347,7 +1702,7 @@ impl ToolHub {
                 number,
                 SectionWrite {
                     section: &section,
-                    content,
+                    content: content.as_deref(),
                     base_hash: &base_hash,
                     confirm,
                 },
@@ -1382,8 +1737,12 @@ impl ToolHub {
             .await
             .map_err(|e| e.to_string())?;
         ok_text(format!(
-            "key: {}\nURL (TTL 7 days): {}\n{}; {} bytes",
-            receipt.key, receipt.url, receipt.content_type, receipt.size
+            "key: {}\nURL (TTL {} s): {}\n{}; {} bytes",
+            receipt.key,
+            self.blobs.presign_ttl_secs(),
+            receipt.url,
+            receipt.content_type,
+            receipt.size
         ))
     }
 
@@ -1391,10 +1750,15 @@ impl ToolHub {
         let receipt = self.blobs.reserve(target).map_err(|e| e.to_string())?;
         ok_text(format!(
             "key: {}\nPUT URL (TTL {} s; send Content-Type: {}): {}\n\
-             URL (TTL 7 days): {}\n\
+             URL (TTL {} s): {}\n\
              upload the bytes with curl from the shell; verify the GET URL before \
              writing the link, and reuse the key from this receipt",
-            receipt.key, receipt.put_ttl_secs, receipt.content_type, receipt.put_url, receipt.url
+            receipt.key,
+            receipt.put_ttl_secs,
+            receipt.content_type,
+            receipt.put_url,
+            self.blobs.presign_ttl_secs(),
+            receipt.url
         ))
     }
 
@@ -1409,9 +1773,98 @@ impl ToolHub {
         )?;
         let url = self.blobs.fresh_url(&key).map_err(|e| e.to_string())?;
         ok_text(format!(
-            "URL (TTL 7 days): {url}\n(object existence is not checked — \
-             the signature is local; replace the URL in the carrier with text tools)"
+            "URL (TTL {} s): {url}\n(object existence is not checked — \
+             the signature is local; replace the URL in the carrier with text tools)",
+            self.blobs.presign_ttl_secs()
         ))
+    }
+
+    /// Секретный тул: project из аргумента обязателен, дефолт диспетчера
+    /// ([api] default_project) не применяется — иначе запись молча уходит
+    /// в бакет uwuwu (#1892 §1). Возвращает (project, key).
+    fn secret_target(&self, args: &Value) -> Result<(String, uwuwu_domain::SecretKey), String> {
+        let project = arg_str(args, "project").trim().to_string();
+        if project.is_empty() {
+            return Err("secret: project is required (no default)".into());
+        }
+        let raw_key = arg_str(args, "key");
+        let key = uwuwu_usecase::SecretsUseCase::parse_key(&raw_key).map_err(|e| e.to_string())?;
+        Ok((project, key))
+    }
+
+    async fn secret_put(&self, args: &Value) -> Result<Value, String> {
+        let (project, key) = self.secret_target(args)?;
+        let raw_value = args
+            .get("value")
+            .and_then(|v| v.as_str())
+            .ok_or("secret_put: value is required (string)")?;
+        if raw_value.is_empty() {
+            return Err("secret_put: value is required (non-empty)".into());
+        }
+        let value = uwuwu_domain::SecretValue::new(raw_value.to_string());
+        let overwritten = self
+            .secrets
+            .put(&project, &key, &value)
+            .await
+            .map_err(|e| e.to_string())?;
+        let reference = uwuwu_domain::secret_ref(&project, &key);
+        if overwritten {
+            ok_text(format!("secret overwritten: {reference}"))
+        } else {
+            ok_text(format!("secret created: {reference}"))
+        }
+    }
+
+    async fn secret_get(&self, args: &Value) -> Result<Value, String> {
+        let (project, key) = self.secret_target(args)?;
+        let found = self
+            .secrets
+            .get(&project, &key)
+            .await
+            .map_err(|e| e.to_string())?;
+        match found {
+            Some(value) => ok_text(value.as_str().to_string()),
+            None => Err(format!(
+                "ключ не найден: {}",
+                uwuwu_domain::secret_ref(&project, &key)
+            )),
+        }
+    }
+
+    async fn secret_delete(&self, args: &Value) -> Result<Value, String> {
+        let (project, key) = self.secret_target(args)?;
+        let removed = self
+            .secrets
+            .delete(&project, &key)
+            .await
+            .map_err(|e| e.to_string())?;
+        let reference = uwuwu_domain::secret_ref(&project, &key);
+        if removed {
+            ok_text(format!("secret deleted: {reference}"))
+        } else {
+            ok_text(format!("secret was absent: {reference}"))
+        }
+    }
+
+    async fn secret_list(&self, args: &Value) -> Result<Value, String> {
+        let project = arg_str(args, "project").trim().to_string();
+        if project.is_empty() {
+            return Err("secret: project is required (no default)".into());
+        }
+        let keys = self
+            .secrets
+            .list_keys(&project)
+            .await
+            .map_err(|e| e.to_string())?;
+        if keys.is_empty() {
+            return ok_text(format!("no secrets in project {project}"));
+        }
+        ok_text(
+            keys.iter()
+                .map(|k| k.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
     }
 }
 
@@ -1453,14 +1906,40 @@ fn type_enum_list() -> String {
 }
 
 /// Разбор аргумента `type` (create/edit, #1271): пусто — None, мусор —
-/// громкий отказ с канонным перечнем до мутаций доски.
+/// громкий отказ с канонным перечнем до мутаций доски. Слитый тип
+/// `legacy` (#2163) получает рецепт замены, а не общий «unknown».
 fn parse_type_arg(raw: &str) -> Result<Option<uwuwu_domain::TaskType>, String> {
     if raw.is_empty() {
         return Ok(None);
     }
-    uwuwu_usecase::parse_task_type(raw)
+    uwuwu_usecase::parse_task_type(raw).map(Some).ok_or_else(|| {
+        if raw.trim().eq_ignore_ascii_case("legacy") {
+            "type «legacy» is retired (#2163) — merged into refactoring: send type: \"refactoring\" (sunset/removal of legacy code is a refactoring)".to_string()
+        } else {
+            format!("unknown type «{raw}»: {}", type_enum_list())
+        }
+    })
+}
+
+/// Разбор аргумента `depth` (create/edit, #2163): отсутствие/null — None
+/// (ячейка не трогается), не-строка и неканоническая строка — громкий
+/// отказ до мутаций доски. Русские формы принимает тот же strict-парсер.
+fn parse_depth_arg(args: &Value) -> Result<Option<uwuwu_domain::Depth>, String> {
+    let raw = match args.get("depth") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(raw)) => raw,
+        Some(other) => {
+            return Err(format!(
+                "depth: expecting string (full|lite|fast), got {other} — no silent default"
+            ))
+        }
+    };
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    uwuwu_usecase::parse_depth_strict(raw)
         .map(Some)
-        .ok_or_else(|| format!("unknown type «{raw}»: {}", type_enum_list()))
+        .map_err(|error| format!("depth: {error}"))
 }
 
 /// Разбор аргумента `complexity` (create/edit, #1689): отсутствие/null —
@@ -1483,7 +1962,7 @@ fn parse_complexity_arg(args: &Value) -> Result<Option<String>, String> {
         .map_err(|error| format!("complexity: {error}"))
 }
 
-/// Разбор флага класса на task_edit (fact_track #1989, direct): отсутствие/null —
+/// Разбор флага класса на task_edit (direct #1357): отсутствие/null —
 /// None, boolean — новое состояние класса, мусор — громкий отказ до
 /// мутаций (класс конвейера не переключается по опечатке).
 fn parse_class_flag_arg(args: &Value, key: &str) -> Result<Option<bool>, String> {
@@ -1565,6 +2044,27 @@ async fn suffix_candidates_best_effort(
     }
 }
 
+/// Число строк дока для квитанции (#2270): пустой док — 0 строк.
+fn doc_lines(content: &str) -> usize {
+    if content.is_empty() {
+        0
+    } else {
+        content.lines().count()
+    }
+}
+
+/// Отказ docs_edit по отсутствующему доку: по образцу docs_append
+/// (имя ветки + кандидаты суффикса), создание — только docs_write.
+fn edit_missing_error(slug: &str, candidates: &[String]) -> String {
+    let mut out = format!(
+        "refused: edit-nonexistent — doc «{slug}» does not exist; create it via docs_write"
+    );
+    if !candidates.is_empty() {
+        out.push_str(&format!("; suffix candidates: {}", candidates.join(", ")));
+    }
+    out
+}
+
 /// Отказ append-nonexistent (#1613, развилка Б): имя ветки + строка-
 /// лекарство (детерминированный мост: создание — только docs_write)
 /// + кандидаты суффикса, если нашлись.
@@ -1582,7 +2082,7 @@ fn append_missing_error(slug: &str, candidates: &[String]) -> String {
 /// таргета — файл в корне вики, корень держит только папки; для
 /// много-сегментного — вне канонического набора) + кандидаты суффикса.
 fn root_prefix_error(slug: &str, candidates: &[String]) -> String {
-    let roots = slug_guard::ROOT_FOLDERS.join(", ");
+    let roots = slug_guard::root_folders().join(", ");
     let fact = if slug.contains('/') {
         format!("refused: root-prefix — «{slug}» is outside the wiki root ({roots})")
     } else {
@@ -1613,17 +2113,21 @@ fn suffix_collision_error(slug: &str, candidates: &[String]) -> String {
 }
 
 /// Квитанция удаления (#1658): ветка, бэкап, пост-проверка, тёзки.
-fn delete_receipt_text(receipt: &DeleteReceipt, degraded: Option<&'static str>) -> String {
+fn delete_receipt_text(
+    receipt: &DeleteReceipt,
+    degraded: Option<&'static str>,
+    ttl_secs: u64,
+) -> String {
     let mut out = format!(
-        "deleted: «{}» (path {}, blob sha {}, commit {})",
+        "deleted: «{}» (path {}, version {}, revision {})",
         receipt.slug, receipt.path, receipt.old_blob_sha, receipt.commit_sha
     );
     out.push_str(&format!(
-        "\nbackup: {} (presigned GET: {}, TTL 7 days)",
-        receipt.backup_key, receipt.backup_url
+        "\nbackup: {} (presigned GET: {}, TTL {} s)",
+        receipt.backup_key, receipt.backup_url, ttl_secs
     ));
     let check = match &receipt.post_check {
-        PostCheck::ConfirmedAbsent => format!("absent in tree at {}", receipt.commit_sha),
+        PostCheck::ConfirmedAbsent => format!("absent at revision {}", receipt.commit_sha),
         PostCheck::Disagreement(reason) => {
             format!("⚠ disagreement — {reason}; verify before retry")
         }
@@ -1784,6 +2288,124 @@ fn render_section_report(section: &str, report: &uwuwu_usecase::SectionEditRepor
         out.push_str("; shrink passed with confirm: true");
     }
     out
+}
+
+/// Разбор history-аргументов task_get (#2270): history выключена по
+/// умолчанию; after — RFC3339-метка editedAt, граница исключительная;
+/// limit 1..=50 (дефолт 20). Валидация только при history: true.
+fn parse_history_args(args: &Value) -> Result<(bool, u64, usize), String> {
+    let history = match args.get("history") {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Null) | None => false,
+        Some(other) => {
+            return Err(format!(
+                "history: expecting boolean, got {other} — the mode is never interpreted silently"
+            ));
+        }
+    };
+    if !history {
+        return Ok((false, 0, 20));
+    }
+    let after_raw = arg_str(args, "after");
+    let after_ms = if after_raw.is_empty() {
+        0
+    } else {
+        chrono::DateTime::parse_from_rfc3339(&after_raw)
+            .map(|t| t.timestamp_millis().max(0) as u64)
+            .map_err(|e| {
+                format!("after: expected an RFC3339 editedAt timestamp, got «{after_raw}»: {e}")
+            })?
+    };
+    let limit = match args.get("limit") {
+        None | Some(Value::Null) => 20,
+        Some(v) => {
+            let raw = v
+                .as_i64()
+                .ok_or_else(|| format!("limit: expecting integer 1..=50, got {v}"))?;
+            if !(1..=50).contains(&raw) {
+                return Err(format!(
+                    "limit: {raw} is outside 1..=50 — the cap bounds the GraphQL quota per call"
+                ));
+            }
+            raw as usize
+        }
+    };
+    Ok((true, after_ms, limit))
+}
+
+/// Компакт-проекция экспорта (#2270, п. 3): reasoning выбрасывается,
+/// выводы инструментов и длинные строковые аргументы урезаются с
+/// пометкой; info, роли, тексты пользователя/ассистента и имена
+/// инструментов сохраняются. Не-JSON экспорт отдаётся как есть —
+/// проекции нечего разбирать, молчаливой потери нет.
+const COMPACT_LIMIT_CHARS: usize = 2000;
+
+fn compact_export(export: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<Value>(export) else {
+        return export.to_string();
+    };
+    if value.get("messages").is_some() {
+        if let Some(messages) = value.get_mut("messages") {
+            *messages = compact_value(messages, false);
+        }
+    }
+    value.to_string()
+}
+
+/// Рекурсивная проекция одного значения. `in_args` — внутри аргументов
+/// инструмента: длинные строки урезаются там и в выводах (`output`).
+fn compact_value(value: &Value, in_args: bool) -> Value {
+    match value {
+        Value::Object(map) => {
+            if map.get("type").and_then(|t| t.as_str()) == Some("reasoning") {
+                return Value::Null;
+            }
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (key, val) in map {
+                if key == "reasoningEncryptedContent" {
+                    continue;
+                }
+                let next_in_args =
+                    in_args || matches!(key.as_str(), "input" | "args" | "arguments");
+                let projected = if key == "output" {
+                    compact_tool_output(val)
+                } else {
+                    compact_value(val, next_in_args)
+                };
+                out.insert(key.clone(), projected);
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .filter(|item| item.get("type").and_then(|t| t.as_str()) != Some("reasoning"))
+                .map(|item| compact_value(item, in_args))
+                .collect(),
+        ),
+        Value::String(s) if in_args => Value::String(truncate_chars(s, COMPACT_LIMIT_CHARS)),
+        other => other.clone(),
+    }
+}
+
+/// Вывод инструмента: строка длиннее лимита урезается с пометкой;
+/// прочее содержимое (объекты/массивы) проходит общую проекцию.
+fn compact_tool_output(value: &Value) -> Value {
+    match value {
+        Value::String(s) => Value::String(truncate_chars(s, COMPACT_LIMIT_CHARS)),
+        other => compact_value(other, false),
+    }
+}
+
+/// Первые `limit` знаков + хвостовая пометка с полным размером;
+/// короткая строка возвращается дословно.
+fn truncate_chars(s: &str, limit: usize) -> String {
+    let total = s.chars().count();
+    if total <= limit {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(limit).collect();
+    format!("{head}[truncated: showing {limit} of {total} chars]")
 }
 
 /// Маркер деградированной квитанции (#1331): контрольное чтение носителя
@@ -2069,6 +2691,7 @@ mod tests {
             "blob_get",
             "docs_ls",
             "docs_read",
+            "docs_grep",
             "docs_write",
             "docs_append",
             "docs_delete",
@@ -2081,7 +2704,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 27, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 33, "контракт поверхности: {names:?}");
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -2156,12 +2779,16 @@ mod tests {
             &json!({ "number": 1, "text": "т", "project": "uwuwu" })
         )
         .is_ok());
-        // fact_track правится на существующей строке (#1989): ключ в схеме
+        // depth правится на существующей строке (#2163): ключ в схеме
         // task_edit — гард #1572 его больше не режет
         assert!(
-            refuse_unknown_args("task_edit", &json!({ "number": 1, "fact_track": true })).is_ok(),
-            "fact_track — легальный ключ task_edit"
+            refuse_unknown_args("task_edit", &json!({ "number": 1, "depth": "fast" })).is_ok(),
+            "depth — легальный ключ task_edit"
         );
+        // выведенный fact_track получает рецепт замены, а не общий unknown
+        let retired = refuse_unknown_args("task_edit", &json!({ "number": 1, "fact_track": true }))
+            .expect_err("fact_track выведен");
+        assert!(retired.contains("depth: \"fast\""), "{retired}");
         assert!(
             refuse_unknown_args("task_edit", &json!({ "number": 1, "direct": true })).is_ok(),
             "direct — легальный ключ task_edit на существующей строке"
@@ -2183,7 +2810,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 27, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 33, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);

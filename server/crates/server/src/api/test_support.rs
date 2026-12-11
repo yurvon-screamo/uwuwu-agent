@@ -17,6 +17,88 @@ use uwuwu_usecase::{
     TaskWriteUseCase, TickStateStore, UsecaseResult, WikiRepo,
 };
 
+/// [blob] presign_ttl_secs живого носителя (uwuwu#1798).
+pub(crate) const PRESIGN_TTL_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// Фикстур лимитов blob — значения `[blob]` живого носителя (uwuwu#1798).
+pub(crate) fn blob_limits() -> uwuwu_usecase::BlobLimits {
+    uwuwu_usecase::BlobLimits {
+        max_bytes: 20 * 1024 * 1024,
+        presign_ttl_secs: PRESIGN_TTL_SECS,
+        presign_put_ttl_secs: 5 * 60,
+    }
+}
+
+/// Памятный носитель секретов (#1892): фикстура проводных тестов
+/// `secret_*` — те же проекты, что у стенда плана (два конвейерных + бакет).
+#[derive(Default)]
+pub(crate) struct MemSecretStore {
+    data: Mutex<HashMap<(String, String), String>>,
+}
+
+#[async_trait]
+impl uwuwu_usecase::SecretStore for MemSecretStore {
+    async fn put(
+        &self,
+        project: &str,
+        key: &uwuwu_domain::SecretKey,
+        value: &uwuwu_domain::SecretValue,
+    ) -> UsecaseResult<bool> {
+        let mut map = self.data.lock().expect("mem secret lock");
+        let id = (project.to_string(), key.as_str().to_string());
+        let existed = map.contains_key(&id);
+        map.insert(id, value.as_str().to_string());
+        Ok(existed)
+    }
+    async fn get(
+        &self,
+        project: &str,
+        key: &uwuwu_domain::SecretKey,
+    ) -> UsecaseResult<Option<uwuwu_domain::SecretValue>> {
+        let map = self.data.lock().expect("mem secret lock");
+        Ok(map
+            .get(&(project.to_string(), key.as_str().to_string()))
+            .map(|v| uwuwu_domain::SecretValue::new(v.clone())))
+    }
+    async fn delete(&self, project: &str, key: &uwuwu_domain::SecretKey) -> UsecaseResult<bool> {
+        let mut map = self.data.lock().expect("mem secret lock");
+        Ok(map
+            .remove(&(project.to_string(), key.as_str().to_string()))
+            .is_some())
+    }
+    async fn list_keys(&self, project: &str) -> UsecaseResult<Vec<uwuwu_domain::SecretKey>> {
+        let map = self.data.lock().expect("mem secret lock");
+        let mut keys: Vec<uwuwu_domain::SecretKey> = map
+            .keys()
+            .filter(|(p, _)| p == project)
+            .filter_map(|(_, k)| uwuwu_domain::SecretKey::parse(k))
+            .collect();
+        keys.sort();
+        Ok(keys)
+    }
+    async fn values_snapshot(&self) -> UsecaseResult<Vec<uwuwu_domain::SecretValue>> {
+        let map = self.data.lock().expect("mem secret lock");
+        Ok(map
+            .values()
+            .map(|v| uwuwu_domain::SecretValue::new(v.clone()))
+            .collect())
+    }
+}
+
+/// Фикстура юзкейса секретов для проводных тестов (#1892).
+pub(crate) fn secrets_usecase() -> Arc<uwuwu_usecase::SecretsUseCase> {
+    Arc::new(uwuwu_usecase::SecretsUseCase::ready(
+        Arc::new(MemSecretStore::default()),
+        vec!["uwuwu".to_string(), "origa".to_string(), "ckii".to_string()],
+    ))
+}
+
+/// Фикстур карт моделей (uwuwu#2312): делегирует единственной точке
+/// крейта usecase — локальной копии живой раскладки здесь больше нет.
+pub(crate) fn models_fixture() -> uwuwu_usecase::SpawnModels {
+    uwuwu_usecase::spawn_models::models_fixture()
+}
+
 use crate::clock::SystemClock;
 use crate::mockhub::MemoryHub;
 
@@ -28,9 +110,10 @@ pub(crate) struct StubWiki;
 /// Blob-канал в пробах диспетчера: memory-стор (#1292) — полный путь
 /// place→presign без S3, как прод-контур, но без сети.
 pub(crate) fn blob_usecase() -> Arc<uwuwu_usecase::BlobUseCase> {
-    Arc::new(uwuwu_usecase::BlobUseCase::ready(Arc::new(
-        crate::s3::MemoryBlobStore::default(),
-    )))
+    Arc::new(uwuwu_usecase::BlobUseCase::ready(
+        Arc::new(crate::s3::MemoryBlobStore::default()),
+        blob_limits(),
+    ))
 }
 
 /// Общий JSON-RPC `tools/call` через MCP-роутер (#1256, ревью тестов #1537):
@@ -220,6 +303,7 @@ fn blob_response(status: StatusCode, ctype: Option<String>, body: Vec<u8>) -> Re
 pub(crate) fn blob_usecase_missing(names: &[&str]) -> Arc<uwuwu_usecase::BlobUseCase> {
     Arc::new(uwuwu_usecase::BlobUseCase::missing(
         names.iter().map(|name| (*name).to_string()).collect(),
+        blob_limits(),
     ))
 }
 
@@ -295,6 +379,7 @@ pub(crate) fn tool_hub_on_boards(
             "https://github.com/acme/hub/milestones".into(),
         )),
         docs: Arc::new(uwuwu_usecase::DocsView::new(wiki.clone())),
+        grep: Arc::new(uwuwu_usecase::DocsGrepUseCase { wiki: wiki.clone() }),
         person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
         writer: writer.clone(),
         questions: Arc::new(uwuwu_usecase::QuestionsUseCase {
@@ -321,13 +406,14 @@ pub(crate) fn tool_hub_on_boards(
         sessions: sessions_router,
         search: Arc::new(uwuwu_usecase::SearchUseCase { semantic: None }),
         blobs,
+        secrets: secrets_usecase(),
         crons: Arc::new(uwuwu_usecase::CronUseCase::new(
             wiki,
             Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
                 StubSessions,
             ))),
             Arc::new(SystemClock),
-            Arc::new(uwuwu_usecase::SpawnModels::canonical()),
+            Arc::new(models_fixture()),
             Default::default(),
             7,
             crons_state,
@@ -387,8 +473,14 @@ pub(crate) fn fm_hash(task_get: &str) -> String {
         .to_string()
 }
 
-/// Номер задачи из квитанции «task #N …» (первое слово после префикса).
+/// Номер задачи из квитанции create (#2270): JSON-объект — поле
+/// `number`; legacy-строка «task #N …» — первое слово после префикса.
 pub(crate) fn receipt_number(receipt: &str) -> u64 {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(receipt) {
+        if let Some(n) = v["number"].as_u64() {
+            return n;
+        }
+    }
     receipt
         .trim_start_matches("task #")
         .split(' ')
@@ -570,6 +662,46 @@ impl AgentSessionGateway for StubSessions {
     }
 }
 
+/// Гейтвей с заданным текстом экспорта (#1892): проба редакции
+/// `session_export` — текст с значением обязан выйти замазанным.
+pub(crate) struct ExportStubSessions {
+    pub text: String,
+}
+
+#[async_trait]
+impl AgentSessionGateway for ExportStubSessions {
+    async fn create_session(&self, _: &SessionSpec) -> UsecaseResult<String> {
+        Ok("ses_stub".into())
+    }
+    async fn prompt(&self, _: &str, _: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn run_command(&self, _: &str, _: &str, _: &str, _: u64) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn liveness(&self, _: &str) -> Liveness {
+        Liveness::Unknown
+    }
+    async fn delete_session(&self, _: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn last_activity_ms(&self, _: &str) -> UsecaseResult<Option<u64>> {
+        Ok(None)
+    }
+    async fn list_sessions(&self) -> UsecaseResult<Vec<SessionInfo>> {
+        Ok(vec![])
+    }
+    async fn export_session(&self, _: &str) -> UsecaseResult<String> {
+        Ok(self.text.clone())
+    }
+    async fn last_assistant_reply(
+        &self,
+        _: &str,
+    ) -> UsecaseResult<Option<uwuwu_usecase::AssistantReply>> {
+        Ok(None)
+    }
+}
+
 /// No-op TickStateStore: писателю нужен факт вызова mark_own_comment,
 /// состояние в пробах не проверяется.
 pub(crate) struct StubState;
@@ -591,11 +723,7 @@ impl TickStateStore for StubState {
         None
     }
     fn link_dreamer_session(&self, _: &str, _: &str) {}
-    fn prune_dreamer(&self, _: &std::collections::HashSet<String>) {}
-    fn dreamer_day_spawns(&self, _: &str) -> u32 {
-        0
-    }
-    fn mark_dreamer_spawn(&self, _: &str) {}
+    fn prune_dreamer(&self, _: &std::collections::HashSet<String>, _now_ms: u64) {}
     fn last_spawn_ms(&self, _: &str, _: u64, _: Slot) -> Option<u64> {
         None
     }
@@ -610,6 +738,10 @@ impl TickStateStore for StubState {
         None
     }
     fn set_dev_boundary(&self, _: &str, _: u64, _: Option<(u32, bool)>) {}
+    fn dev_resume(&self, _: &str, _: u64) -> Option<u32> {
+        None
+    }
+    fn set_dev_resume(&self, _: &str, _: u64, _: Option<u32>) {}
     fn last_analys_ms(&self, _: &str, _: u64) -> Option<u64> {
         None
     }

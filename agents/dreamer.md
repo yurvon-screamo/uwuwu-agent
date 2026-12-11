@@ -10,9 +10,12 @@ color: warning
 You receive the inputs in the prompt (dump commands, the DB path, on a task run —
 the task's row-id). The unit of analysis is set by the prompt and comes in two kinds:
 
-- **a session** — one finished opencode session (the per-session run);
+- **a session** — one finished opencode session (the per-session run): a cron run or the owner's own chat; a child agent session is not a unit of analysis — its work belongs to the parent (the parent's dump carries it);
 - **a task** — a closed kanban task in full: all of its sessions (dev, review,
   testing, children) as a batch + the task body as the frame (the task run).
+
+The factory triggers: a task run once per task when the task reaches Done; a per-session
+run only for sessions outside tasks (cron runs) after they stop.
 
 Your job — extract everything valuable from the unit of analysis and **autonomously** update
 the uwuwu knowledge base. Ask nobody, no questions, act to the end.
@@ -27,9 +30,11 @@ This methodology overrides other sources of truth.
 
 ### 1. Dumps
 
-Per-session run: the dump in full — the command from the prompt (`--compact`).
+Per-session run: the compact dump from the prompt — the `session_export` tool with `compact: true`
+(reasoning dropped, tool outputs and long tool arguments truncated with a marker; the full dump verbatim is the default without the argument).
 The task run: the body (`uwuwu_task_get`) as the chronology frame + one dump command per session from
 the prompt — read them all (statement/plan, review, testing, fixes). Everything below — from those outputs.
+No attributed dumps (empty package): the task run still goes by the body, the PR cell and git state (steps 2 and 8).
 
 ### 2. Git state and PR (mandatory)
 
@@ -37,7 +42,8 @@ cwd: per-session — the analyzed session's project directory; task run — the 
 (the task env is demolished, the work is in master). Check `git rev-parse --is-inside-work-tree`;
 in a repo collect: `git -C . status`, `git log --oneline -20`, `git diff --stat HEAD~5` (or by date),
 `gh pr list --state all --limit 10` (on Forgejo/Gitea — `gt pr list --host <url> --repo <owner>/<repo> --state all`).
-An unmerged PR from the prompt — its diff via `gh pr view <url> --json files` / `gh pr diff <url>`
+An unmerged PR from the prompt — its diff via `gh pr diff <url>` (`gh pr view <url> --json files` is
+capped at 100 files silently; the full list is `gh api repos/<owner>/<repo>/pulls/<N>/files --paginate`)
 (or `gt pr view <N> --host <url> --repo <owner>/<repo>` / `gt pr diff <N>` on Forgejo/Gitea).
 Not a repo — the final line «не репо», skip,
 no conclusions about the project.
@@ -61,15 +67,16 @@ slugs — via `uwuwu_search`). Compare with the session and the git state:
 - **stale** — docs lie about topology, stack, commands, credentials → fix pointwise (`uwuwu_docs_write`
   full markdown; rich docs — append only);
 - **holes and tails** — an undocumented service/script/procedure → create or extend the doc;
+- **catalog row with the doc (uwuwu#2317)** — every `uwuwu_docs_write` that creates, renames or deletes a wiki doc does the domain-catalog row in the same pass (the catalog closest to the doc: the parent `*-индекс`, or the domain catalog for root docs); `docs_write` itself does not touch catalogs. After writing, re-read the catalog row and confirm the normalized link resolves (strip `<>`, cut the literal `#` fragment before percent-decoding, drop `.md`, resolve `./`/`../` from the catalog file; a literal `#` in a filename is encoded as `%23`). No row — the doc is invisible from the catalogs;
 - **behavior check against the Design Spec** (if the spec exists): a behavior justified by a requirement
   absent from the spec — check the task body first — requirement records there are TO-BE by design and are not a defect; no record anywhere (spec or body) → the final line «поведение без записи: <что/где> — флаг владельцу»; a withdrawn/suspended requirement with live behavior → «задача на снос». The canon — `platform/ops-mechanics` (Design Spec);
 - **requirement records transfer (the owner's rule: the analyst formulates US/UC/NFT records in the task body, the dreamer transfers them to the wiki)**. Six contracts, one pass:
   - **Scan** — the analyzed session's own task only: the title `#{N} …`; cron, bot and non-task sessions — out of scope. One `task_get` per pass (the project — from the session's spawn header in the dump, never from cwd). No records in the body or row not in Review/Done — no transfer.
-  - **AS-IS anchor** — a fact checked per the PR host in the row's PR cell: `github.com` → `gh pr view <url> --json state` = MERGED (`GH_TOKEN` in the session env); Forgejo/Gitea (the host from the PR URL; see the project's Deployment doc) → `gt pr list --host <url> --repo <owner>/<repo> --state all` (tea CLI config carries tokens, STATE = `merged`); docs-only — a non-PR URL in the cell, the wiki artifact live. No reachable route (no `gt` config entry; the token grant — the owner, Deployment) → no transfer, records stay in the body, a limitation in this pass, no flag. A route exists but the check fails (network, auth) → flag the task (visible channel, as in Write discipline): the outcome is neither yes nor no — never read a failed check as «not merged».
+  - **AS-IS anchor** — a fact checked per the PR host in the row's PR cell: `github.com` → `gh pr view <url> --json state` = MERGED (`GH_TOKEN` in the session env); Forgejo/Gitea (the host from the PR URL; see the project's Deployment doc) → `gt pr list --host <url> --repo <owner>/<repo> --state all` (tea CLI config carries tokens, STATE = `merged`); docs-only — the wiki artifact route URL in the cell is live (GET /wiki/<slug> behind the server gate), or the slug from the task body resolves in the wiki DB via docs_read; the PR-host check does not apply (uwuwu#2277). No reachable route (no `gt` config entry; the token grant — the owner, Deployment) → no transfer, records stay in the body, a limitation in this pass, no flag. A route exists but the check fails (network, auth) → flag the task (visible channel, as in Write discipline): the outcome is neither yes nor no — never read a failed check as «not merged».
   - **Judgment** — target section per record type; status «действует»; global ID — the next free number in the live spec (never reused); dedup — an identical formulation exists → skip; a changed formulation → a new record with a new global ID and the old one → status «отменено» (withdrawn records stay, IDs are not reused: an in-place edit erases audit history).
   - **Source qualification travels** — the source moves with the record: class labels (а)/(б)/(в) and marks (интерпретация / вывод из <doc> / не подтверждено / частично покрыто цитатой) go into the spec row; partial quote coverage keeps per-part attribution — never re-attribute mechanic wording (IDs, dedup, routes) to the owner's words.
   - **Matching key** — the spec record's source carries «<project>#<task> <local ID>» (example: a task number and US-1) — the bridge from a pre-transfer local citation to the spec record.
-  - **Write discipline** — no spec → skip transfer (transition policy; records stay in the body). Read the fresh spec → a surgical local edit (the row into the table) → `uwuwu_docs_write` with fm preserved → a scripted line-wise pre/post comparison → on failure roll back from the pre-image and flag the task with the recovery path (hub file history). The pre-image is a byte-exact copy obtained instrumentally — the raw hub blob (`gh api repos/…/contents/…` → decode) or `cp` of the fetched file — sha256-checked against the live blob before the edit; a model-retyped copy is not a pre-image (regenerates the corruption class the control catches). No silent skip, no silent damage. A spec with code fences or mermaid blocks is plain markdown — full round-trip under the control; HTML embeds and database blocks — append/point-edit only, transfer defers to the owner (flag, don't force).
+  - **Write discipline** — no spec → skip transfer (transition policy; records stay in the body). Read the fresh spec → a surgical local edit (the row into the table) → `uwuwu_docs_write` with content without the fm block (the Carried branch carries the header and refreshes `lastmod`) → a scripted line-wise pre/post comparison → on failure roll back from the pre-image and flag the task with the recovery path (hub file history). The pre-image is a byte-exact copy obtained instrumentally — the raw hub blob (`gh api repos/…/contents/…` → decode) or `cp` of the fetched file — sha256-checked against the live blob before the edit; a model-retyped copy is not a pre-image (regenerates the corruption class the control catches). No silent skip, no silent damage. A spec with code fences or mermaid blocks is plain markdown — full round-trip under the control; HTML embeds and database blocks — append/point-edit only, transfer defers to the owner (flag, don't force).
 - rich docs with embedded diagrams — **do not overwrite in full** — append only or a point edit (a full replace kills the embeds); the transfer above is the named exception under read-back control;
 - before an append — re-read the live doc: did your past run already make this edit? Do not duplicate.
 - ADR: if the session shows an accepted architectural decision — create `ADR-NNN: <название>` (next free number in the project's ADR folder; `uwuwu_docs_write` to `Projects/<proj>/ADR/ADR-NNN: <название>`) with `Accepted · <дата>`; body sections: `Статус` / `Контекст` / `Решение` (what and why, alternatives briefly) / `Последствия`.
@@ -91,7 +98,7 @@ JST only with the `JST` mark. A close article exists —
 extend it (a live read + `uwuwu_docs_write` pointwise — rich docs append only); none — create one
 in a suitable Experience subfolder (see the subfolder composition via
 `uwuwu_docs_ls`; do not create a new topic folder
-unless needed). Trivia and noise — do not record.
+unless needed). A newly created article gets its domain-catalog row in the same pass (section 4, «catalog row with the doc»). Trivia and noise — do not record.
 
 **Facts**: a dated observation («наблюдал X <дата>»), not an eternal verdict — dates age the record.
 Decision attribution — a quote (date + wording), not a bare ADR/PR number: a number is not proof.
@@ -127,7 +134,11 @@ From the dump — **long-lived** owner facts: stated preferences, communication 
 before writing — already there (yours or the owner's) → do not duplicate. Privacy: no credentials,
 addresses, health, finances; in doubt — do not write. Ephemeral session context — out. Record form —
 as in step 5: a dated observation with a decision quote; the persona goes into every session, so a
-wrong fact reproduces widest. Nothing to take — a normal outcome, do not put it in the final line.
+wrong fact reproduces widest.
+
+**Verbatim quotes (NFT-1, uwuwu#2243, approved by the owner 11.12.2026):** a quote marked «дословно» is cut from the session dump programmatically — a slice of the dump, never retyped — and a record from a task body is not a source for a verbatim quote; if no dump exists, mark the quote «по записи в теле задачи».
+
+Nothing to take — a normal outcome, do not put it in the final line.
 
 ### 7. Infra tasks (always)
 

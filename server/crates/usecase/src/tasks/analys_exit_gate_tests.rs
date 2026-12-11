@@ -72,7 +72,7 @@ impl TaskBoardRepo for GateBoard {
         p: Option<&str>,
         a: Option<bool>,
         _d: Option<bool>,
-        _f: Option<bool>,
+        _f: Option<&str>,
         _c: Option<&str>,
     ) -> UsecaseResult<()> {
         *self.cells.lock().expect("gate board cells") = (p.map(str::to_string), a);
@@ -99,8 +99,8 @@ impl TaskBoardRepo for GateBoard {
         Ok(())
     }
 
-    async fn post_comment(&self, _: u64, _: &str) -> UsecaseResult<String> {
-        Ok(String::new())
+    async fn post_comment(&self, _: u64, _: &str) -> UsecaseResult<crate::ports::PostedComment> {
+        Ok(crate::ports::PostedComment::default())
     }
 
     async fn close_issue(&self, _: u64) -> UsecaseResult<()> {

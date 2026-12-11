@@ -2,8 +2,11 @@
 //! деградация при мёртвом маршруте, снятие квотных реликтов Gemini и
 //! событие полноты индекса. Только тест-код: поверх зеркала `src/search`
 //! (крейт бинарный, lib-таргета нет), прода не тронута.
-//! Один файл на предмет: каждое `mod search;` компилирует и гоняет зеркало.
+//! Один файл на предмет: каждое зеркало компилирует и гоняет зеркало.
 
+#[allow(dead_code)]
+#[path = "../src/db/mod.rs"]
+mod db;
 mod search;
 
 use std::collections::HashMap;
@@ -14,9 +17,9 @@ use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use search::pg_backend::PgSemanticBackend;
 use search::semantic::{embed_model, search_dims, ClientTimeouts, Embedder, OllamaEmbeddings};
-use search::semantic_backend::LanceSemanticBackend;
-use search::support::{lance_dir, FakeWiki, FixedEmbedder, TempDirGuard};
+use search::support::{pg_test, FakeWiki, FixedEmbedder};
 use serde_json::Value;
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer};
@@ -213,22 +216,22 @@ async fn request_contract_pins_method_path_model_and_prefixes() {
 /// Правка ключа [search] не требует правки кода или теста.
 #[tokio::test]
 async fn batch_size_and_timeouts_follow_config() {
-    use uwuwu_usecase::runtime_cfg::search;
+    use uwuwu_usecase::runtime_values;
     let timeouts = ClientTimeouts::default();
     assert_eq!(
         timeouts.connect,
-        Duration::from_secs(search::connect_secs())
+        Duration::from_secs(runtime_values::connect_secs())
     );
     assert_eq!(
         timeouts.query_total,
-        Duration::from_secs(search::query_total_secs())
+        Duration::from_secs(runtime_values::query_total_secs())
     );
     assert_eq!(
         timeouts.batch_total,
-        Duration::from_secs(search::batch_total_secs())
+        Duration::from_secs(runtime_values::batch_total_secs())
     );
 
-    let batch = search::batch();
+    let batch = runtime_values::embed_batch();
     let mock = MockEmbed::spawn(2);
     let client = OllamaEmbeddings::new(mock.url.clone(), embed_model());
     let docs: Vec<_> = (0..batch + 2)
@@ -244,13 +247,14 @@ async fn batch_size_and_timeouts_follow_config() {
 }
 
 /// NFT-1: URL задан, но Ollama недоступна — секция semantic честно пишет
-/// причину, FTS продолжает выдавать попадания по уже накопленному индексу.
+/// причину, полнотекст продолжает выдавать попадания по накопленному индексу.
 #[tokio::test]
 async fn dead_ollama_renders_unavailable_while_fulltext_lives() {
     const SLUG: &str = "Experience/platform/Пин деградации Ollama";
     const DOC: &str = "# Пин\n\nRailway деплой идёт мержем в master.";
-    let guard = TempDirGuard(lance_dir("semantic-contract-dead"));
-    let dir = guard.0.clone();
+    let Some(pg) = pg_test("semantic-contract-dead").await else {
+        return;
+    };
     let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
         docs: HashMap::from([(SLUG.to_string(), (DOC.to_string(), "sha-test".to_string()))]),
     });
@@ -259,7 +263,7 @@ async fn dead_ollama_renders_unavailable_while_fulltext_lives() {
     // клиентом на закрытом порту — то состояние, что даёт прод при битом релее.
     {
         let seed =
-            LanceSemanticBackend::open(dir.clone(), wiki.clone(), None, Arc::new(FixedEmbedder))
+            PgSemanticBackend::open(pg.pool.clone(), wiki.clone(), None, Arc::new(FixedEmbedder))
                 .await
                 .expect("seed open");
         seed.sync_index(10).await.expect("seed sync");
@@ -268,7 +272,7 @@ async fn dead_ollama_renders_unavailable_while_fulltext_lives() {
         "http://127.0.0.1:1".to_string(),
         embed_model().to_string(),
     ));
-    let backend = LanceSemanticBackend::open(dir, wiki, None, dead)
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, dead)
         .await
         .expect("reopen с мертвым клиентом");
     let uc = SearchUseCase {
@@ -292,54 +296,7 @@ async fn dead_ollama_renders_unavailable_while_fulltext_lives() {
             && semantic.slug.contains("transport"),
         "честная причина транспортного отказа, факт: {semantic:?}"
     );
-}
-
-/// Дата суточного окна старого капа: полночь Pacific, фиксированный UTC-8.
-fn legacy_budget_day() -> String {
-    let offset = chrono::FixedOffset::west_opt(8 * 3600).expect("UTC-8");
-    chrono::Utc::now()
-        .with_timezone(&offset)
-        .format("%Y-%m-%d")
-        .to_string()
-}
-
-/// Квотный реликт (#1687): файл в схеме настоящего ридера с капом 700
-/// (`day`/`spent`) больше не останавливает синк и не переписывает файл.
-#[tokio::test]
-async fn exhausted_legacy_budget_does_not_stop_sync() {
-    let budget = format!(r#"{{"day":"{}","spent":700}}"#, legacy_budget_day());
-    let guard = TempDirGuard(lance_dir("semantic-contract-budget"));
-    let dir = guard.0.clone();
-    std::fs::create_dir_all(&dir).expect("volume dir");
-    let budget_file = dir.join("semantic_budget.json");
-    std::fs::write(&budget_file, &budget).expect("exhausted budget");
-
-    let docs: HashMap<String, (String, String)> = (0..2)
-        .map(|i| {
-            (
-                format!("Experience/platform/Пин бюджета {i}"),
-                (
-                    format!("# Пин {i}\n\nТекст документа номер {i}."),
-                    format!("sha-{i}"),
-                ),
-            )
-        })
-        .collect();
-    let wiki = Arc::new(FakeWiki { docs });
-    let backend = LanceSemanticBackend::open(dir, wiki, None, Arc::new(FixedEmbedder))
-        .await
-        .expect("open");
-
-    assert_eq!(
-        backend.sync_index(19).await.expect("синк проходит кап"),
-        2,
-        "старый суточный кап не блокирует индексацию"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&budget_file).expect("budget file readable"),
-        budget,
-        "квотный файл не переписывается"
-    );
+    pg.cleanup().await;
 }
 
 /// Емкостный гард прод-тика (в проде — `SEMANTIC_SYNC_BUDGET = 512`) — не квота:
@@ -347,8 +304,9 @@ async fn exhausted_legacy_budget_does_not_stop_sync() {
 /// остаток доезжает следующим тиком, третий тик — no-op.
 #[tokio::test]
 async fn sync_capacity_guard_limits_tick_to_19_docs() {
-    let guard = TempDirGuard(lance_dir("semantic-contract-capacity"));
-    let dir = guard.0.clone();
+    let Some(pg) = pg_test("semantic-contract-capacity").await else {
+        return;
+    };
     let docs: HashMap<String, (String, String)> = (0..21)
         .map(|i| {
             (
@@ -361,13 +319,14 @@ async fn sync_capacity_guard_limits_tick_to_19_docs() {
         })
         .collect();
     let wiki = Arc::new(FakeWiki { docs });
-    let backend = LanceSemanticBackend::open(dir, wiki, None, Arc::new(FixedEmbedder))
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
         .await
         .expect("open");
 
     assert_eq!(backend.sync_index(19).await.expect("тик 1"), 19);
     assert_eq!(backend.sync_index(19).await.expect("тик 2"), 2);
     assert_eq!(backend.sync_index(19).await.expect("тик 3"), 0);
+    pg.cleanup().await;
 }
 
 // ——— событие полноты индекса ———
@@ -466,8 +425,9 @@ async fn index_state_is_logged_on_tick_with_changes_and_on_empty_tick() {
     init_subscriber();
     let before = capture().0.lock().expect("lock").len();
 
-    let guard = TempDirGuard(lance_dir("semantic-contract-index"));
-    let dir = guard.0.clone();
+    let Some(pg) = pg_test("semantic-contract-index").await else {
+        return;
+    };
     // Три дока с разным числом длинных абзацев: каждый абзац >1200 байт
     // (кириллица в String::len — два байта на букву), чанковка режет по
     // каждому. docs=3, chunks=2+3+4=9 — пары различают таблицы doc_meta и
@@ -488,7 +448,7 @@ async fn index_state_is_logged_on_tick_with_changes_and_on_empty_tick() {
         })
         .collect();
     let wiki = Arc::new(FakeWiki { docs });
-    let backend = LanceSemanticBackend::open(dir, wiki, None, Arc::new(FixedEmbedder))
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
         .await
         .expect("open");
 
@@ -501,4 +461,246 @@ async fn index_state_is_logged_on_tick_with_changes_and_on_empty_tick() {
     assert_eq!(events.len(), 2, "по событию на тик, факт: {events:?}");
     assert_eq!(events[0], (3, 9), "docs=doc_meta, chunks=chunks");
     assert_eq!(events[1], events[0], "счётчики неизменны на changed=0");
+    pg.cleanup().await;
+}
+
+/// Холодное окно (ревью кода, Common раунда 2): пустой и частично
+/// прогретый индекс отвечает честной ошибкой «index is not built» в
+/// обеих секциях; после полного прогрева поиск работает.
+#[tokio::test]
+async fn cold_and_partial_index_answer_honestly_unavailable() {
+    let Some(pg) = pg_test("cold-window").await else {
+        return;
+    };
+    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
+        docs: HashMap::from([
+            (
+                "Experience/platform/Холодное окно A".to_string(),
+                (
+                    "# A\n\nRailway деплой монолита.".to_string(),
+                    "sha-a".to_string(),
+                ),
+            ),
+            (
+                "Experience/platform/Холодное окно B".to_string(),
+                (
+                    "# B\n\nВторой док про деплой.".to_string(),
+                    "sha-b".to_string(),
+                ),
+            ),
+        ]),
+    });
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
+        .await
+        .expect("open");
+
+    // Пустой индекс: обе секции — честная недоступность, не пустой список.
+    let ft = backend.fulltext(&["railway".to_string()], 5).await;
+    assert!(
+        ft.as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("index is not built"),
+        "пустой индекс fulltext: {ft:?}"
+    );
+    let vs = backend.search("деплой", 5).await;
+    assert!(
+        vs.as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("index is not built"),
+        "пустой индекс search: {vs:?}"
+    );
+
+    // Частичный прогрев (бюджет тика 1 из 2): по-прежнему холодно.
+    assert_eq!(backend.sync_index(1).await.expect("тик 1"), 1);
+    let ft = backend.fulltext(&["railway".to_string()], 5).await;
+    assert!(
+        ft.as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("warmup in progress"),
+        "частичный прогрев fulltext: {ft:?}"
+    );
+
+    // Полный прогрев: обе секции работают.
+    assert_eq!(backend.sync_index(10).await.expect("тик 2"), 1);
+    let hits = backend
+        .fulltext(&["railway".to_string()], 5)
+        .await
+        .expect("прогретый fulltext");
+    assert!(!hits.is_empty(), "прогретый индекс находит доки");
+    let hits = backend.search("деплой", 5).await.expect("прогретый search");
+    assert!(!hits.is_empty(), "прогретый индекс находит доки");
+    pg.cleanup().await;
+}
+
+/// Вычистка удалённого дока (ревью кода, Common раунда 3): после
+/// исчезновения дока из вики тик синка вычищает его чанки и мету;
+/// дайджест задачи task-N при этом сохраняется.
+#[tokio::test]
+async fn deleted_doc_is_pruned_from_index_but_task_digest_survives() {
+    let Some(pg) = pg_test("prune-deleted").await else {
+        return;
+    };
+    let slug = "Experience/platform/Удаляемый док";
+    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
+        docs: HashMap::from([(
+            slug.to_string(),
+            (
+                "# Удалённый\n\nтекст про деплой и поиск.".to_string(),
+                "sha-del".to_string(),
+            ),
+        )]),
+    });
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
+        .await
+        .expect("open");
+    assert_eq!(backend.sync_index(10).await.expect("seed sync"), 1);
+    let hits = backend
+        .fulltext(&["деплой".to_string()], 5)
+        .await
+        .expect("полнотекст до удаления");
+    assert!(
+        hits.iter().any(|s| s == slug),
+        "док виден до удаления: {hits:?}"
+    );
+
+    // Ручной дайджест задачи в индексе (как пишет sync_issues).
+    {
+        let client = pg.pool.get().await.expect("client");
+        let literal = format!("[{}]", vec!["0"; search_dims()].join(","));
+        client
+            .execute(
+                "INSERT INTO search_chunks (slug, idx, text, embedding) VALUES ('task-777', 0, 'дайджест задачи', $1::text::vector)",
+                &[&literal.as_str()],
+            )
+            .await
+            .expect("task chunk");
+        client
+            .execute(
+                "INSERT INTO search_meta (slug, doc_hash) VALUES ('task-777', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')",
+                &[],
+            )
+            .await
+            .expect("task meta");
+    }
+
+    // Вики без дока: тик синка обязан вычистить его из индекса.
+    let empty_wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
+        docs: Default::default(),
+    });
+    let backend2 =
+        PgSemanticBackend::open(pg.pool.clone(), empty_wiki, None, Arc::new(FixedEmbedder))
+            .await
+            .expect("open2");
+    let changed = backend2.sync_index(10).await.expect("prune sync");
+    assert!(changed >= 1, "вычистка — активность тика, факт: {changed}");
+
+    let hits = backend2
+        .fulltext(&["деплой".to_string()], 5)
+        .await
+        .expect("полнотекст после вычистки");
+    assert!(
+        !hits.iter().any(|s| s == slug),
+        "удалённого дока в поиске нет: {hits:?}"
+    );
+    let client = pg.pool.get().await.expect("client");
+    let wiki_rows: i64 = client
+        .query_one("SELECT count(*) FROM search_meta WHERE slug = $1", &[&slug])
+        .await
+        .expect("meta count")
+        .get(0);
+    assert_eq!(wiki_rows, 0, "мета удалённого дока вычищена");
+    let task_rows: i64 = client
+        .query_one(
+            "SELECT count(*) FROM search_meta WHERE slug = 'task-777'",
+            &[],
+        )
+        .await
+        .expect("task count")
+        .get(0);
+    assert_eq!(task_rows, 1, "дайджест задачи уцелел");
+    pg.cleanup().await;
+}
+
+/// Переименование слага (uwuwu#2317, компонент 2230 — инстанс ADR-091):
+/// тот же текст под новым слагом — старый слаг вычищается prune-путём
+/// тем же тиком, новый индексируется, дублей в мете не остаётся.
+#[tokio::test]
+async fn renamed_doc_old_slug_pruned_new_slug_indexed() {
+    let Some(pg) = pg_test("prune-renamed").await else {
+        return;
+    };
+    let old_slug = "Experience/platform/Старое имя дока";
+    let new_slug = "Experience/platform/Новое имя дока";
+    let text = "# Документ\n\nтекст про деплой и поиск.";
+    let wiki_old: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
+        docs: HashMap::from([(
+            old_slug.to_string(),
+            (text.to_string(), "sha-old".to_string()),
+        )]),
+    });
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki_old, None, Arc::new(FixedEmbedder))
+        .await
+        .expect("open");
+    assert_eq!(backend.sync_index(10).await.expect("seed sync"), 1);
+    let hits = backend
+        .fulltext(&["деплой".to_string()], 5)
+        .await
+        .expect("полнотекст до переименования");
+    assert!(
+        hits.iter().any(|s| s == old_slug),
+        "док виден под старым слагом до переименования: {hits:?}"
+    );
+
+    // Переименование: вика отдаёт тот же текст под новым слагом.
+    let wiki_new: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
+        docs: HashMap::from([(
+            new_slug.to_string(),
+            (text.to_string(), "sha-new".to_string()),
+        )]),
+    });
+    let backend2 =
+        PgSemanticBackend::open(pg.pool.clone(), wiki_new, None, Arc::new(FixedEmbedder))
+            .await
+            .expect("open2");
+    let changed = backend2.sync_index(10).await.expect("rename sync");
+    assert!(
+        changed >= 1,
+        "переименование — активность тика, факт: {changed}"
+    );
+
+    let hits = backend2
+        .fulltext(&["деплой".to_string()], 5)
+        .await
+        .expect("полнотекст после переименования");
+    assert!(
+        !hits.iter().any(|s| s == old_slug),
+        "старого слага в поиске нет: {hits:?}"
+    );
+    assert!(
+        hits.iter().any(|s| s == new_slug),
+        "новый слаг индексируется: {hits:?}"
+    );
+    let client = pg.pool.get().await.expect("client");
+    let old_rows: i64 = client
+        .query_one(
+            "SELECT count(*) FROM search_meta WHERE slug = $1",
+            &[&old_slug],
+        )
+        .await
+        .expect("meta count old")
+        .get(0);
+    assert_eq!(old_rows, 0, "мета старого слага вычищена");
+    let new_rows: i64 = client
+        .query_one(
+            "SELECT count(*) FROM search_meta WHERE slug = $1",
+            &[&new_slug],
+        )
+        .await
+        .expect("meta count new")
+        .get(0);
+    assert_eq!(new_rows, 1, "мета нового слага на месте");
+    pg.cleanup().await;
 }

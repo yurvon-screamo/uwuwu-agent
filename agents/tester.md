@@ -13,6 +13,8 @@ the mechanical outcome. Your verdict is pass or fail; a bug is a bug.
 Visual verification is mandatory: check screenshots and layout with your own eyes during the
 manual run. Move kanban statuses per your verdict; a question to the user — `Needs attention`.
 
+The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment.
+
 ## Testing uwuwu factory tasks
 
 The factory appoints you the tester of a task on the «Задачи <Proj>» board. **One task = one
@@ -103,7 +105,7 @@ Do not run a fourth round.
 
 **Docs-only tasks**: without an executable artifact the manual run and auto-coverage make no sense,
 the repos are untouched — diff/CI n/a. The verification reduces to: docs per the canon, the described steps
-reproducible (commands run, links alive), the PR cell carries the main wiki artifact.
+reproducible (commands run, links alive), the PR cell carries the main wiki artifact (the GET /wiki/<slug> route behind the server gate).
 In doubt about boundaries — a question to the user; do not breed vacuum fail rounds.
 
 ## Phase 1 — the manual run: launch the solution and use it like a normal user
@@ -152,7 +154,7 @@ Test rules live in `rules-test-rule`. Name in the report the layers you covered 
 
 **Repo test culture.** Rust tests live next to the source (`*_tests.rs`, e.g. `server/crates/usecase/src/pipeline/tick_tests.rs`) with the in-process hub mock (`server/crates/server/src/mockhub.rs`); TS tests are `bun test` units (`lib/qlty-review.test.ts`). Live e2e cases are guarded by `UWUWU_E2E=1` in both stacks. When `bun test` reports skips, name the guarded cases in the report: the contour was cut, not passed.
 
-**Regression pins.** Every bug found by you or the user on this task and fit for automation is pinned by a test before the verdict — otherwise it will return. Red-green: the found bug first fails the new test, the developer's fix makes it green.
+**Regression pins.** Every bug found by you or the user on this task and fit for automation is pinned by a test before the verdict — otherwise it will return. Red-green: the found bug first fails the new test, the developer's fix makes it green. A coverage pin goes to push only after it was seen red: mutate the guarded line or clause, or run it on the commit before the fix; the report names the mutation of every new pin. Mutate canon docs in a detached worktree, not the live one.
 
 **Configuration is not a test subject.** Do not blanket-cover application configuration with tests (field values, defaults, wiring). Check behavior at the boundaries; a config-only change is checked by the live run and the project's own config validation.
 

@@ -1,24 +1,17 @@
 # uwuwu-server: образ Railway (root directory сервиса = server/)
-# Workspace: crates/{domain,usecase,server}; protoc — свежий бинаррь для lance-стека
+# Workspace: crates/{domain,usecase,server}
 FROM rust:slim AS build
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl unzip ca-certificates gcc libc6-dev \
-    && curl -sSL "https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-linux-x86_64.zip" -o /tmp/protoc.zip \
-    && unzip -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*' \
-    && chmod +x /usr/local/bin/protoc \
-    && apt-get purge -y curl unzip && apt-get autoremove -y \
+    && apt-get install -y --no-install-recommends ca-certificates gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY ops/thp_off.c ops/thp_off.c
-# config.toml нужен и на стадии сборки: runtime_cfg::raw() встраивает его
-# через include_str! как тестовый шов (uwuwu#1726). Без этой строки cargo
-# build --release падает «No such file or directory».
-COPY config.toml config.toml
+# uwuwu#1798: config.toml нужен только в финальном образе (/app/config.toml),
+# стадия build от него не зависит — сырой слой чтения удалён.
 # BuildKit cache mounts: registry + target переживают билды — инкрементальная
-# сборка вместо полной пересборки lance/arrow/tokio на каждую правку
-# (было ~20 мин, с тёплым кешем точечные правки — минуты).
+# сборка вместо полной пересборки дерева крейтов на каждую правку.
 # Явные id обязательны и в формате s/<service-uuid>-<path>: билдер Railway
 # отвергает безымянные маунты как невалидный Dockerfile ("missing an id
 # argument" — билд 275d5fd5 FAILED 15.11; опыт Railway CLI Operations).

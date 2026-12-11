@@ -3,6 +3,19 @@
 //! деф-файлы агентов моделей не несут. Тик-спавны покрыты в
 //! pipeline/tick_tests.rs.
 
+use crate::spawn_models::models_fixture;
+
+/// Явные алиасы фикстура (uwuwu#1798) — не второй источник из конфига.
+fn aliases() -> std::collections::HashMap<String, String> {
+    [
+        ("flash", "test/flash-model#high"),
+        ("common", "test/common-model#high"),
+        ("smart", "test/smart-model#max"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect()
+}
 use crate::crons::CronUseCase;
 use crate::error::UsecaseResult;
 use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
@@ -20,7 +33,7 @@ use uwuwu_domain::{Agent, Complexity, PeakWindow, Slot, SpawnModel, Status, Task
 
 /// Канон-карта владельца (единственный механизм моделей — #1154).
 fn models() -> Arc<SpawnModels> {
-    Arc::new(SpawnModels::canonical())
+    Arc::new(models_fixture())
 }
 
 /// Единственный резолв модели этапа (#1923 ревью раунд 2 Low-1):
@@ -136,11 +149,7 @@ impl TickStateStore for NoopState {
         None
     }
     fn link_dreamer_session(&self, _s: &str, _d: &str) {}
-    fn prune_dreamer(&self, _live: &std::collections::HashSet<String>) {}
-    fn dreamer_day_spawns(&self, _d: &str) -> u32 {
-        0
-    }
-    fn mark_dreamer_spawn(&self, _d: &str) {}
+    fn prune_dreamer(&self, _live: &std::collections::HashSet<String>, _now_ms: u64) {}
     fn last_spawn_ms(&self, _b: &str, _n: u64, _s: Slot) -> Option<u64> {
         None
     }
@@ -169,6 +178,10 @@ impl TickStateStore for NoopState {
         None
     }
     fn set_dev_boundary(&self, _b: &str, _n: u64, _: Option<(u32, bool)>) {}
+    fn dev_resume(&self, _b: &str, _n: u64) -> Option<u32> {
+        None
+    }
+    fn set_dev_resume(&self, _b: &str, _n: u64, _: Option<u32>) {}
     /// Аналитика: кулдауны волн/ревью и цикл-гварды (#1135).
     fn last_analys_ms(&self, _b: &str, _n: u64) -> Option<u64> {
         None
@@ -259,7 +272,7 @@ impl TaskBoardRepo for RowsBoard {
         _priority: Option<&str>,
         _automerge: Option<bool>,
         _direct: Option<bool>,
-        _fact_track: Option<bool>,
+        _depth: Option<&str>,
         _complexity: Option<&str>,
     ) -> UsecaseResult<()> {
         Ok(())
@@ -278,8 +291,15 @@ impl TaskBoardRepo for RowsBoard {
     async fn clear_session(&self, _b: &str, _n: u64, _s: Slot) -> UsecaseResult<()> {
         Ok(())
     }
-    async fn post_comment(&self, _n: u64, _body: &str) -> UsecaseResult<String> {
-        Ok("posted-1".into())
+    async fn post_comment(
+        &self,
+        _n: u64,
+        _body: &str,
+    ) -> UsecaseResult<crate::ports::PostedComment> {
+        Ok(crate::ports::PostedComment {
+            node_id: "posted-1".into(),
+            ..Default::default()
+        })
     }
     async fn close_issue(&self, _n: u64) -> UsecaseResult<()> {
         Ok(())
@@ -406,7 +426,7 @@ async fn analyst_review_spawn_carries_model_from_server_map() {
 
     // Assert
     assert!(spawned >= 1, "ревью-спавн состоялся");
-    let aliases = crate::runtime_cfg::executor::aliases();
+    let aliases = aliases();
     assert_model(
         sessions.spec_of(),
         "ревью-спавн аналитики",
@@ -448,7 +468,7 @@ async fn analyst_spawn_carries_model_from_server_map() {
 
     // Assert
     assert!(spawned >= 1, "аналитик-спавн состоялся");
-    let aliases = crate::runtime_cfg::executor::aliases();
+    let aliases = aliases();
     assert_model(sessions.spec_of(), "аналитик-спавн", &aliases["common"]);
 }
 
@@ -457,6 +477,7 @@ async fn dreamer_spawn_carries_model_from_server_map() {
     // Arrange: уснувшая dev-сессия с финалом и реальной работой
     let sessions = CaptureSessions::new(vec![SessionInfo {
         id: "ses_dev1".into(),
+        parent_id: None,
         title: String::new(),
         agent: "developer".into(),
         directory: String::new(),
@@ -473,6 +494,7 @@ async fn dreamer_spawn_carries_model_from_server_map() {
         checkout: "/tmp".into(),
         cup: 7,
         peak: PeakWindow::default(),
+        tasks: None,
     };
 
     // Act
@@ -480,7 +502,7 @@ async fn dreamer_spawn_carries_model_from_server_map() {
 
     // Assert
     assert_eq!(spawned, 1, "дример-спавн состоялся");
-    let aliases = crate::runtime_cfg::executor::aliases();
+    let aliases = aliases();
     assert_model(sessions.spec_of(), "дример-спавн", &aliases["smart"]);
 }
 
@@ -515,15 +537,29 @@ async fn cron_run_carries_model_from_server_map() {
     // Assert
     assert_eq!(fired.len(), 1, "крон-файр состоялся");
     // мастер без fm agent — Default-слот → default-модель карты
-    let aliases = crate::runtime_cfg::executor::aliases();
+    let aliases = aliases();
     assert_model(sessions.spec_of(), "крон-спавн", &aliases["common"]);
 }
 
 #[test]
 fn peak_gate_applies_only_to_glm_provider_1680() {
-    let models = SpawnModels::canonical();
-    // GLM-провайдер: peak держит их этапы (#1919: flash/common ушли на opencode-go,
-    // под peak остался только smart — ревьюверы и дример).
+    // Синтетика фикстура: smart не GLM — пик никого не держит.
+    // Тест пина держит сам предикат peak_applies, поэтому карту собирает
+    // с GLM на smart явно.
+    let mut glm_aliases = aliases();
+    glm_aliases.insert(
+        "smart".to_string(),
+        "zai-coding-plan/glm-test#high".to_string(),
+    );
+    let assignments: std::collections::HashMap<String, String> =
+        crate::spawn_models::test_assignments()
+            .into_iter()
+            .map(|(key, alias)| (key, alias.as_str().to_string()))
+            .collect();
+    let models = SpawnModels::from_config(&glm_aliases, &assignments, "zai-coding-plan")
+        .expect("явная GLM-карта валидна");
+    // GLM-провайдер: peak держит их этапы (в этой карте под peak только
+    // smart — ревьюверы и дример).
     for agent in [
         Agent::PlanReviewer,
         Agent::CodeQualityReviewer,
@@ -531,11 +567,11 @@ fn peak_gate_applies_only_to_glm_provider_1680() {
         Agent::Dreamer,
     ] {
         assert!(
-            crate::spawn_models::peak_applies(&models.for_agent(agent)),
+            crate::spawn_models::peak_applies(&models.for_agent(agent), "zai-coding-plan"),
             "GLM-этап должен попадать под peak: {agent:?}"
         );
     }
-    // flash и common — opencode-go: без отложек.
+    // flash и common — синтетика фикстура (test): без отложек.
     for agent in [
         Agent::Developer,
         Agent::Tester,
@@ -543,10 +579,13 @@ fn peak_gate_applies_only_to_glm_provider_1680() {
         Agent::AnalystReviewer,
     ] {
         assert!(
-            !crate::spawn_models::peak_applies(&models.for_agent(agent)),
+            !crate::spawn_models::peak_applies(&models.for_agent(agent), "zai-coding-plan"),
             "не-GLM этап не должен попадать под peak: {agent:?}"
         );
     }
     // default — common (#1833): тоже не-GLM.
-    assert!(!crate::spawn_models::peak_applies(&models.for_default()));
+    assert!(!crate::spawn_models::peak_applies(
+        &models.for_default(),
+        "zai-coding-plan"
+    ));
 }

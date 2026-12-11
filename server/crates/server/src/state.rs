@@ -15,7 +15,10 @@ use uwuwu_usecase::CronRunTrack;
 use uwuwu_usecase::CronStateStore;
 use uwuwu_usecase::DreamerMark;
 use uwuwu_usecase::QuestionRecord;
+use uwuwu_usecase::TaskDream;
+use uwuwu_usecase::TaskDreamerStore;
 use uwuwu_usecase::TickStateStore;
+use uwuwu_usecase::TASK_DREAM_RETENTION_MS;
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -45,8 +48,13 @@ struct RowState {
     /// открытая доставка, снимается на любом другом переходе строки.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dev_boundary: Option<(u32, bool)>,
-    /// Пара классов объяснена владельцу (#1933): комментарий-причина
-    /// `Direct`+`FactTrack` доставлен — на этом эпизоде второй не пишется.
+    /// Возврат дева из паузы (#2271 срез D): счётчик отказов доставки
+    /// промпта реализации без компакции; presence — открытая доставка.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dev_resume: Option<u32>,
+    /// Пара классов объяснена владельцу (#1933/#2163): комментарий-причина
+    /// `Direct` + укороченная глубина доставлен — на этом эпизоде второй
+    /// не пишется.
     /// Снимается на любом тике, где строка вне активной стадии (в том
     /// числе после парковки): возврат строки с той же парой — новый эпизод.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -113,6 +121,10 @@ struct StateFile {
     /// «исходная → дример-сессия» — инвариант 1:1 ADR-005 (#1306).
     #[serde(default)]
     dreamer_links: BTreeMap<String, String>,
+    /// Задачный ран дримера (#1956): seed-миграция и метки Done-циклов
+    /// строк «{board}#{number}» → {pos, dreamer}.
+    #[serde(default)]
+    dreamer_tasks: TaskDreams,
     /// Legacy вечных маркеров (эпоха до #1306): читается со старого ключа,
     /// мигрирует при загрузке в `UpTo(now)`, в новом файле не пишется.
     #[serde(
@@ -141,9 +153,10 @@ struct StateFile {
     /// «board:number» → (статус цикла, кругов) — цикл-гвард аналитики (#1135).
     #[serde(default)]
     analys_loops: BTreeMap<String, (String, u32)>,
-    /// Дневной счётчик дримера: (дата JST, спавнов).
-    #[serde(default)]
-    dreamer_day: Option<(String, u32)>,
+    /// Seed посессионного пути дримера выполнен (#2302/#2320): старые
+    /// state-файлы читаются с false и сеются на первом полном тике.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    dreamer_sessions_seeded: bool,
     /// «slug бота» → сессия + offset (раннер ботов, #1150).
     #[serde(default)]
     bots: BTreeMap<String, BotRow>,
@@ -367,39 +380,38 @@ impl JsonStateStore {
         let _writer = self.save_lock.lock().expect("save lock");
         {
             let mut guard = self.state.lock().expect("state lock");
-            if guard.spawns.len() > 5000 {
+            if guard.spawns.len() > uwuwu_usecase::runtime_values::state_cap() {
                 let keys: Vec<String> = guard.spawns.keys().cloned().collect();
-                let cut = guard.spawns.len() - 5000;
+                let cut = guard.spawns.len() - uwuwu_usecase::runtime_values::state_cap();
                 for k in keys.into_iter().take(cut) {
                     guard.spawns.remove(&k);
                 }
             }
-            if guard.spawn_loops.len() > 5000 {
+            if guard.spawn_loops.len() > uwuwu_usecase::runtime_values::state_cap() {
                 let keys: Vec<String> = guard.spawn_loops.keys().cloned().collect();
-                let cut = guard.spawn_loops.len() - 5000;
+                let cut = guard.spawn_loops.len() - uwuwu_usecase::runtime_values::state_cap();
                 for k in keys.into_iter().take(cut) {
                     guard.spawn_loops.remove(&k);
                 }
             }
-            if guard.review_rounds.len() > 5000 {
+            if guard.review_rounds.len() > uwuwu_usecase::runtime_values::state_cap() {
                 let keys: Vec<String> = guard.review_rounds.keys().cloned().collect();
-                let cut = guard.review_rounds.len() - 5000;
+                let cut = guard.review_rounds.len() - uwuwu_usecase::runtime_values::state_cap();
                 for k in keys.into_iter().take(cut) {
                     guard.review_rounds.remove(&k);
                 }
             }
-            if guard.review_verdicts.len() > 5000 {
+            if guard.review_verdicts.len() > uwuwu_usecase::runtime_values::state_cap() {
                 let keys: Vec<String> = guard.review_verdicts.keys().cloned().collect();
-                let cut = guard.review_verdicts.len() - 5000;
+                let cut = guard.review_verdicts.len() - uwuwu_usecase::runtime_values::state_cap();
                 for k in keys.into_iter().take(cut) {
                     guard.review_verdicts.remove(&k);
                 }
             }
-            // Возрастной GC реестров постов и курсоров: неделя — горизонт
-            // журнала комментов задачи.
+            // Возрастной GC реестров постов и курсоров: горизонт — [api] post_retention_days.
             let week_ago = self.clock.now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
             guard.seen.retain(|_, entry| entry.at_ms >= week_ago);
-            if guard.seen.len() > 5000 {
+            if guard.seen.len() > uwuwu_usecase::runtime_values::state_cap() {
                 // Вытесняем самые старые записи, а не первые по ключу:
                 // иначе живая строка теряет курсор по алфавиту ключа.
                 let mut oldest: Vec<(String, u64)> = guard
@@ -408,18 +420,25 @@ impl JsonStateStore {
                     .map(|(key, entry)| (key.clone(), entry.at_ms))
                     .collect();
                 oldest.sort_by_key(|(_, at)| *at);
-                for (key, _) in oldest.into_iter().take(guard.seen.len() - 5000) {
+                for (key, _) in oldest
+                    .into_iter()
+                    .take(guard.seen.len() - uwuwu_usecase::runtime_values::state_cap())
+                {
                     guard.seen.remove(&key);
                 }
             }
             // legacy-ключи триажа (эпоха до #1135) — вечный мёртвый груз
             guard.spawns.retain(|k, _| !k.ends_with(":triage"));
-            // Реестр серверных постов (#1204): кап — страховка от
-            // аномального роста после возрастного GC.
+            // Реестр серверных постов (#1204): записи старше [api] post_retention_days мертвы
+            // (журнал комментов задачи держит последнюю сотню) — возрастной
+            // GC; кап — страховка от аномального роста.
+            let week_ago = self.clock.now_ms().saturating_sub(
+                uwuwu_usecase::runtime_values::post_retention_days() * 24 * 60 * 60 * 1000,
+            );
             guard.own_comments.retain(|_, posted| *posted >= week_ago);
-            if guard.own_comments.len() > 5000 {
+            if guard.own_comments.len() > uwuwu_usecase::runtime_values::state_cap() {
                 let keys: Vec<String> = guard.own_comments.keys().cloned().collect();
-                let cut = guard.own_comments.len() - 5000;
+                let cut = guard.own_comments.len() - uwuwu_usecase::runtime_values::state_cap();
                 for k in keys.into_iter().take(cut) {
                     guard.own_comments.remove(&k);
                 }
@@ -677,34 +696,35 @@ impl TickStateStore for JsonStateStore {
             .insert(source.to_string(), dreamer.to_string());
     }
 
-    fn prune_dreamer(&self, live: &std::collections::HashSet<String>) {
+    fn prune_dreamer(&self, live: &std::collections::HashSet<String>, now_ms: u64) {
         let mut guard = self.state.lock().expect("state lock");
-        guard.dreamer.retain(|id, _| live.contains(id));
+        guard.dreamer.retain(|id, mark| {
+            live.contains(id)
+                || match mark {
+                    // Предмет вечного скипа умер — удерживать нечего (#2320).
+                    DreamerMark::Forever => false,
+                    DreamerMark::UpTo(pos) => now_ms.saturating_sub(*pos) < TASK_DREAM_RETENTION_MS,
+                }
+        });
+        // Линк сносится вместе с меткой источника.
+        let kept_marks: std::collections::HashSet<String> = guard.dreamer.keys().cloned().collect();
         guard
             .dreamer_links
-            .retain(|source, _| live.contains(source));
+            .retain(|source, _| live.contains(source) || kept_marks.contains(source));
     }
 
-    fn dreamer_day_spawns(&self, day_key: &str) -> u32 {
+    fn dreamer_sessions_seeded(&self) -> bool {
         self.state
             .lock()
             .expect("state lock")
-            .dreamer_day
-            .as_ref()
-            .filter(|(d, _)| d == day_key)
-            .map(|(_, n)| *n)
-            .unwrap_or(0)
+            .dreamer_sessions_seeded
     }
 
-    fn mark_dreamer_spawn(&self, day_key: &str) {
-        let mut guard = self.state.lock().expect("state lock");
-        let n = guard
-            .dreamer_day
-            .as_ref()
-            .filter(|(d, _)| d == day_key)
-            .map(|(_, n)| *n)
-            .unwrap_or(0);
-        guard.dreamer_day = Some((day_key.to_string(), n + 1));
+    fn mark_dreamer_sessions_seeded(&self) {
+        self.state
+            .lock()
+            .expect("state lock")
+            .dreamer_sessions_seeded = true;
     }
 
     fn last_spawn_ms(&self, board: &str, number: u64, slot: Slot) -> Option<u64> {
@@ -776,6 +796,25 @@ impl TickStateStore for JsonStateStore {
             .entry(Self::key(board, number))
             .or_default()
             .dev_boundary = value;
+    }
+
+    fn dev_resume(&self, board: &str, number: u64) -> Option<u32> {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .get(&Self::key(board, number))
+            .and_then(|r| r.dev_resume)
+    }
+
+    fn set_dev_resume(&self, board: &str, number: u64, value: Option<u32>) {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .entry(Self::key(board, number))
+            .or_default()
+            .dev_resume = value;
     }
 
     fn last_analys_ms(&self, board: &str, number: u64) -> Option<u64> {
@@ -1149,7 +1188,7 @@ impl TickStateStore for JsonStateStore {
     }
 
     fn prune_questions(&self, live: &std::collections::HashSet<String>) {
-        let ttl = uwuwu_usecase::runtime_cfg::pipeline::questions_ttl_ms();
+        let ttl = uwuwu_usecase::runtime_values::questions_ttl_ms();
         let horizon = self
             .clock
             .now_ms()
@@ -1262,6 +1301,69 @@ impl TickStateStore for JsonStateStore {
 
     fn save(&self) -> UsecaseResult<()> {
         self.save_now()
+    }
+}
+
+/// Метка Done-цикла строки для задачного рана дримера (#1956).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct TaskDreamRow {
+    /// Позиция закрытия, покрытая раном (closed_at или время метки).
+    #[serde(default)]
+    pos: u64,
+    /// Носитель рана (ADR-005 1:1): wakeup вместо второго спавна.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dreamer: Option<String>,
+}
+
+/// Секция задачного дримера: seed-миграция + метки строк.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct TaskDreams {
+    /// Seed первого запуска: старые Done-строки помечены без спавна.
+    #[serde(default)]
+    seeded: bool,
+    #[serde(default)]
+    rows: BTreeMap<String, TaskDreamRow>,
+}
+
+impl TaskDreamerStore for JsonStateStore {
+    fn seeded(&self) -> bool {
+        self.state.lock().expect("state lock").dreamer_tasks.seeded
+    }
+
+    fn mark_seeded(&self) {
+        self.state.lock().expect("state lock").dreamer_tasks.seeded = true;
+    }
+
+    fn task_dream(&self, row: &str) -> Option<TaskDream> {
+        self.state
+            .lock()
+            .expect("state lock")
+            .dreamer_tasks
+            .rows
+            .get(row)
+            .map(|r| TaskDream {
+                pos: r.pos,
+                dreamer: r.dreamer.clone(),
+            })
+    }
+
+    fn mark_task_dream(&self, row: &str, pos: u64) {
+        let mut guard = self.state.lock().expect("state lock");
+        let entry = guard.dreamer_tasks.rows.entry(row.to_string()).or_default();
+        entry.pos = pos;
+    }
+
+    fn link_task_dreamer(&self, row: &str, dreamer: &str) {
+        let mut guard = self.state.lock().expect("state lock");
+        let entry = guard.dreamer_tasks.rows.entry(row.to_string()).or_default();
+        entry.dreamer = Some(dreamer.to_string());
+    }
+
+    fn prune_task_dreams(&self, live_rows: &std::collections::HashSet<String>, now_ms: u64) {
+        let mut guard = self.state.lock().expect("state lock");
+        guard.dreamer_tasks.rows.retain(|row, mark| {
+            live_rows.contains(row) || now_ms.saturating_sub(mark.pos) < TASK_DREAM_RETENTION_MS
+        });
     }
 }
 
@@ -1603,7 +1705,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("uwuwu-state-own-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");
-        let week_ms = 7 * 24 * 60 * 60 * 1000;
+        let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
         {
             let s = store_at(path.clone(), 10 * week_ms);
             s.mark_own_comment("MAC_own1", 10 * week_ms - 1000);
@@ -1629,7 +1731,7 @@ mod tests {
             r#"{"rows":{},"dreamer_done":[],"spawns":{},"spawn_loops":{},"bots":{}}"#,
         )
         .unwrap();
-        let week_ms = 7 * 24 * 60 * 60 * 1000;
+        let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
         let s = store_at(path.clone(), 10 * week_ms);
         assert!(!s.own_comment("anything"), "легаси-файл — реестр пуст");
         s.mark_own_comment("MAC_new", 10 * week_ms - 500);
@@ -1654,6 +1756,7 @@ mod tests {
             s.mark_dreamer("ses_a", DreamerMark::UpTo(100_500));
             s.mark_dreamer("ses_bot", DreamerMark::Forever);
             s.link_dreamer_session("ses_a", "ses_dream_a");
+            s.mark_dreamer_sessions_seeded();
             TickStateStore::save(&s).unwrap();
         }
         let s = store(path.clone());
@@ -1666,6 +1769,118 @@ mod tests {
         assert_eq!(
             s.dreamer_session("ses_a").as_deref(),
             Some("ses_dream_a"),
+            "линк носителя переживает рестарт"
+        );
+        assert!(s.dreamer_sessions_seeded(), "seed-флаг переживает рестарт");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn pre_seed_state_file_with_legacy_day_field_loads() {
+        // #2320 контракт 2: state-файл формата до среза 2 (поле
+        // dreamer_day снятого капа, ключа dreamer_sessions_seeded нет)
+        // читается без миграции: метки целы, seed-флаг — false (тик
+        // посеет на первом полном скане). Мутант deny_unknown_fields
+        // на StateFile роняет файл в corrupt-fallback — метка теряется.
+        let dir =
+            std::env::temp_dir().join(format!("uwuwu-state-dream-legacy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        {
+            let s = store(path.clone());
+            s.mark_dreamer("ses_a", DreamerMark::UpTo(100_500));
+            s.mark_dreamer_sessions_seeded();
+            TickStateStore::save(&s).unwrap();
+        }
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let obj = json.as_object_mut().expect("state — объект");
+        obj.insert("dreamer_day".into(), serde_json::json!(["2026-12-10", 3]));
+        obj.remove("dreamer_sessions_seeded");
+        std::fs::write(&path, json.to_string()).unwrap();
+        let s = store(path.clone());
+        assert_eq!(
+            s.dreamer_mark("ses_a"),
+            Some(DreamerMark::UpTo(100_500)),
+            "метка дореформенного файла переживает чтение"
+        );
+        assert!(
+            !s.dreamer_sessions_seeded(),
+            "отсутствующий ключ читается как несеянный"
+        );
+        drop(s);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn prune_dreamer_retains_fresh_dead_and_drops_stale_and_forever() {
+        // #2320: удержание 30 суток по позиции метки; Forever вне
+        // живого скана сносится сразу; линк следует за меткой источника.
+        use std::collections::HashSet;
+        let dir =
+            std::env::temp_dir().join(format!("uwuwu-state-dream-prune-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        let s = store(path);
+        let day_ms = 24 * 60 * 60_000u64;
+        let now = 40 * day_ms;
+        s.mark_dreamer("ses_live", DreamerMark::UpTo(now - 1000));
+        s.mark_dreamer("ses_fresh", DreamerMark::UpTo(now - day_ms));
+        s.mark_dreamer(
+            "ses_stale",
+            DreamerMark::UpTo(now - TASK_DREAM_RETENTION_MS - 1000),
+        );
+        s.mark_dreamer("ses_bot", DreamerMark::Forever);
+        s.link_dreamer_session("ses_fresh", "ses_d_fresh");
+        s.link_dreamer_session("ses_stale", "ses_d_stale");
+        s.prune_dreamer(&HashSet::from(["ses_live".to_string()]), now);
+        assert!(s.dreamer_mark("ses_live").is_some(), "живая метка на месте");
+        assert!(
+            s.dreamer_mark("ses_fresh").is_some(),
+            "свежая мёртвая удержана"
+        );
+        assert_eq!(
+            s.dreamer_session("ses_fresh").as_deref(),
+            Some("ses_d_fresh"),
+            "линк удержанной метки на месте"
+        );
+        assert!(
+            s.dreamer_mark("ses_stale").is_none(),
+            "старая метка снесена"
+        );
+        assert!(
+            s.dreamer_session("ses_stale").is_none(),
+            "линк снесён вместе с меткой"
+        );
+        assert!(
+            s.dreamer_mark("ses_bot").is_none(),
+            "Forever вне скана снесён"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn task_dream_marks_persist_across_restart() {
+        // #1956: метки Done-циклов и линк задачного носителя переживают
+        // рестарт — повторного рана на тот же цикл нет, wakeup достижим.
+        let dir =
+            std::env::temp_dir().join(format!("uwuwu-state-task-dream-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        {
+            let s = store(path.clone());
+            s.mark_task_dream("B#77", 100_500);
+            s.link_task_dreamer("B#77", "ses_dream_77");
+            s.mark_seeded();
+            TickStateStore::save(&s).unwrap();
+        }
+        let s = store(path.clone());
+        assert!(s.seeded(), "seed-миграция переживает рестарт");
+        let mark = s.task_dream("B#77").expect("метка строки");
+        assert_eq!(mark.pos, 100_500, "позиция Done-цикла переживает рестарт");
+        assert_eq!(
+            mark.dreamer.as_deref(),
+            Some("ses_dream_77"),
             "линк носителя переживает рестарт"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -1684,7 +1899,7 @@ mod tests {
             r#"{"rows":{},"dreamer_done":["ses_old1","ses_old2"],"spawns":{}}"#,
         )
         .unwrap();
-        let week_ms = 7 * 24 * 60 * 60 * 1000;
+        let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
         let s = store_at(path.clone(), 10 * week_ms);
         assert_eq!(
             s.dreamer_mark("ses_old1"),
@@ -1775,7 +1990,7 @@ mod tests {
                 "bots":{"Projects/uwuwu/Боты/Помощник":{"session":"ses_bot_alive","offset":5}}}"#,
         )
         .unwrap();
-        let week_ms = 7 * 24 * 60 * 60 * 1000;
+        let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
         let s = store_at(path.clone(), 10 * week_ms);
         assert_eq!(
             s.dreamer_mark("ses_bot_alive"),
@@ -1797,7 +2012,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("uwuwu-state-gc-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");
-        let week_ms = 7 * 24 * 60 * 60 * 1000;
+        let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
         let s = store_at(path.clone(), 10 * week_ms);
         s.mark_own_comment("MAC_fresh", 10 * week_ms - 1000);
         s.mark_own_comment("MAC_stale", week_ms - 1000);
@@ -1908,7 +2123,7 @@ mod tests {
 
     #[test]
     fn review_rounds_gc_caps_the_map() {
-        // #1311: GC-кап 5000 в save_now — карта счётчиков не растёт вечно
+        // #1311: GC-кап [pipeline] state_cap в save_now — карта счётчиков не растёт вечно
         // (сиблинг-семантика spawn_loops/own_comments); срез — старейший
         // ключ (BTreeMap-порядок)
         let dir = std::env::temp_dir().join(format!("uwuwu-state-rr-gc-{}", std::process::id()));
@@ -1965,7 +2180,7 @@ mod tests {
 
     #[test]
     fn review_verdicts_gc_caps_the_map() {
-        // #1837: тот же GC-кап 5000, что у карты счётчиков
+        // #1837: тот же GC-кап [pipeline] state_cap, что у карты счётчиков
         let dir = std::env::temp_dir().join(format!("uwuwu-state-rv-gc-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");

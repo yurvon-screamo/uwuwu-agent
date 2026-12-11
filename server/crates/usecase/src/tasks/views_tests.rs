@@ -2,10 +2,10 @@
 //! (#1214). Пины на слаг — переезд носителя закреплён: неверный слаг
 //! персоны ломает person_show для всех агентских сессий.
 
-use super::views::{disambiguate, DocsView, PersonView};
+use super::views::{diff_lines, disambiguate, render_body_history, DocsView, PersonView};
 use crate::error::UsecaseResult;
 use crate::error::ViewError;
-use crate::ports::{RowRef, WikiRepo};
+use crate::ports::{BodyEdit, BodyEdits, RowRef, WikiRepo};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::Status;
 
@@ -307,4 +307,57 @@ async fn docs_ls_stem_neighbor_not_leaked_into_listing() {
             "X/a".to_string(),
         ]
     );
+}
+
+/// #2270: построчный diff соседних после-образов (юнит-пин чистой функции).
+#[test]
+fn diff_lines_marks_context_removed_added() {
+    let out = diff_lines("a\nb\nc\n", "a\nx\nc\n");
+    assert_eq!(
+        out,
+        vec![
+            " a".to_string(),
+            "-b".to_string(),
+            "+x".to_string(),
+            " c".to_string()
+        ]
+    );
+}
+
+/// #2270: окно рендера — предшественник как база, earliest только без него.
+#[test]
+fn render_history_window_predecessor_and_earliest() {
+    let e = |ms: u64, body: &str| BodyEdit {
+        edited_ms: ms,
+        editor: "ed".into(),
+        after_body: body.into(),
+    };
+    let t0 = 1_750_000_000_000u64;
+    let windowed = BodyEdits {
+        total: 3,
+        edits: vec![e(t0 + 2000, "v3\n"), e(t0 + 1000, "v2\n")],
+        predecessor: Some(e(t0, "v1\n")),
+    };
+    let out = render_body_history(&windowed);
+    assert!(
+        out.contains("history: shown 2 of 3 edits; truncated: yes"),
+        "{out}"
+    );
+    assert!(!out.contains("earliest recorded"), "{out}");
+    assert!(out.contains("-v1") && out.contains("+v2"), "{out}");
+    assert!(out.contains("-v2") && out.contains("+v3"), "{out}");
+    let full = BodyEdits {
+        total: 1,
+        edits: vec![e(t0, "v1\n")],
+        predecessor: None,
+    };
+    let out = render_body_history(&full);
+    assert!(
+        out.contains("history: shown 1 of 1 edits; truncated: no"),
+        "{out}"
+    );
+    assert!(out.contains("(earliest recorded)"), "{out}");
+    assert!(out.contains("+v1"), "{out}");
+    let empty = render_body_history(&BodyEdits::default());
+    assert_eq!(empty, "history: shown 0 of 0 edits; truncated: no\n");
 }

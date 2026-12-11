@@ -3,7 +3,7 @@
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::ports::{
     AgentSessionGateway, Clock, CommentRef, DreamerMark, Liveness, PrGateway, PrProbe, PrState,
-    QuotaProbe, SessionSpec, TaskBoardRepo, TickStateStore,
+    QuotaProbe, SessionSpec, TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore,
 };
 use async_trait::async_trait;
 use std::collections::BTreeMap;
@@ -122,7 +122,7 @@ impl TaskBoardRepo for FakeBoard {
         _p: Option<&str>,
         _a: Option<bool>,
         _d: Option<bool>,
-        _f: Option<bool>,
+        _f: Option<&str>,
         _c: Option<&str>,
     ) -> UsecaseResult<()> {
         Ok(())
@@ -192,14 +192,19 @@ impl TaskBoardRepo for FakeBoard {
                 // без неё apply_fields сбрасывал бы сдвиг на каждом тике
                 f.set_complexity(t.complexity());
 
-                // fact_track (#1933): тот же канонический путь, что у direct —
-                // фейк без переноса сбрасывал бы флаг пары на каждом тике
-                f.set_fact_track(t.fact_track());
+                // глубина (#2163, было fact_track #1933): тот же канонический
+                // путь, что у direct — фейк без переноса сбрасывал бы
+                // значение пары на каждом тике
+                f.set_depth(t.depth());
+
+                // приоритет (#2225): без переноса answer-лега читает Empty
+                // вместо живого High — high-bypass в пике не срабатывал
+                f.set_priority(t.priority());
                 f
             })
             .unwrap_or_default())
     }
-    async fn post_comment(&self, n: u64, body: &str) -> UsecaseResult<String> {
+    async fn post_comment(&self, n: u64, body: &str) -> UsecaseResult<crate::ports::PostedComment> {
         if self.comment_fails.load(Ordering::Relaxed) {
             return Err(UsecaseError::Session(
                 "post_comment недоступен (мок)".into(),
@@ -208,7 +213,10 @@ impl TaskBoardRepo for FakeBoard {
         let mut log = self.log.lock().unwrap();
         let id = format!("posted-{}", log.len() + 1);
         log.push(format!("comment#{n}={body}"));
-        Ok(id)
+        Ok(crate::ports::PostedComment {
+            node_id: id,
+            ..Default::default()
+        })
     }
     async fn close_issue(&self, n: u64) -> UsecaseResult<()> {
         self.log.lock().unwrap().push(format!("close#{n}"));
@@ -735,6 +743,7 @@ impl AgentSessionGateway for FakeSessions {
             .filter(|id| !dead.contains(*id))
             .map(|id| crate::ports::SessionInfo {
                 id: id.clone(),
+                parent_id: None,
                 title: String::new(),
                 agent: String::new(),
                 directory: String::new(),
@@ -749,6 +758,7 @@ impl AgentSessionGateway for FakeSessions {
             out.push(crate::ports::SessionInfo {
                 busy: busy.contains(&id),
                 id,
+                parent_id: None,
                 title: String::new(),
                 agent: s.agent.clone(),
                 directory: s.directory.clone(),
@@ -826,8 +836,15 @@ pub(super) struct MemStateInner {
     /// Связки «исходная → дример-сессия» (wakeup-сценарии, #1306).
     pub(super) dreamer_links: BTreeMap<String, String>,
 
-    /// Дневной счётчик дримера: (дата JST, спавнов).
-    pub(super) dreamer_day: Option<(String, u32)>,
+    /// Seed посессионного пути (#2320): по умолчанию не сеянный —
+    /// хелперы dreamer_uc/task_uc ставят флаг явно.
+    pub(super) dreamer_sessions_seeded: bool,
+    /// Счётчик save() стора — пин durability меток дримера (#2320).
+    pub(super) saves: u64,
+
+    /// Задачный дример (#1956): seed-миграция и метки Done-циклов строк.
+    pub(super) dreamer_task_seeded: bool,
+    pub(super) dreamer_tasks: BTreeMap<String, TaskDream>,
 
     /// (number, slot) → (status, repeats)
     pub(super) loops: Vec<(u64, Slot, Status, u32)>,
@@ -869,6 +886,9 @@ pub(super) struct MemStateInner {
     /// компакция дева на границе: (number, attempts, admitted)
     pub(super) dev_boundary: Vec<(u64, u32, bool)>,
 
+    /// возврат дева из паузы (#2271 срез D): (number, attempts)
+    pub(super) dev_resume: Vec<(u64, u32)>,
+
     /// реестр серверных постов (own-тест self-эха #1204)
     pub(super) own: BTreeMap<String, u64>,
 
@@ -893,6 +913,14 @@ impl MemState {
     /// Пустое состояние: no-op-реестры для тестов вне тика (write/т.п.).
     pub(crate) fn empty() -> Self {
         Self(Mutex::default())
+    }
+    /// Число save() стора — пин «save сразу после метки» (#2320).
+    pub(super) fn save_count(&self) -> u64 {
+        self.0.lock().unwrap().saves
+    }
+    /// Снять seed-флаг посессионного пути (seed-тесты строят несеянный state).
+    pub(super) fn clear_sessions_seeded(&self) {
+        self.0.lock().unwrap().dreamer_sessions_seeded = false;
     }
     /// Последняя парная запись курсора — для сцен, проверяющих сдвиг seen.
     /// Боевой стор хранит тот же факт в `StateFile.seen`.
@@ -969,30 +997,28 @@ impl TickStateStore for MemState {
             .dreamer_links
             .insert(s.into(), d.into());
     }
-    fn prune_dreamer(&self, live: &std::collections::HashSet<String>) {
+    fn prune_dreamer(&self, live: &std::collections::HashSet<String>, now_ms: u64) {
         let mut g = self.0.lock().unwrap();
-        g.dreamer_marks.retain(|id, _| live.contains(id));
-        g.dreamer_links.retain(|source, _| live.contains(source));
+        g.dreamer_marks.retain(|id, mark| {
+            live.contains(id)
+                || match mark {
+                    DreamerMark::Forever => false,
+                    DreamerMark::UpTo(pos) => {
+                        now_ms.saturating_sub(*pos)
+                            < crate::pipeline::dreamer::TASK_DREAM_RETENTION_MS
+                    }
+                }
+        });
+        let kept_marks: std::collections::HashSet<String> =
+            g.dreamer_marks.keys().cloned().collect();
+        g.dreamer_links
+            .retain(|source, _| live.contains(source) || kept_marks.contains(source));
     }
-    fn dreamer_day_spawns(&self, day: &str) -> u32 {
-        self.0
-            .lock()
-            .unwrap()
-            .dreamer_day
-            .as_ref()
-            .filter(|(d, _)| d == day)
-            .map(|(_, n)| *n)
-            .unwrap_or(0)
+    fn dreamer_sessions_seeded(&self) -> bool {
+        self.0.lock().unwrap().dreamer_sessions_seeded
     }
-    fn mark_dreamer_spawn(&self, day: &str) {
-        let mut g = self.0.lock().unwrap();
-        let n = g
-            .dreamer_day
-            .as_ref()
-            .filter(|(d, _)| d == day)
-            .map(|(_, n)| *n)
-            .unwrap_or(0);
-        g.dreamer_day = Some((day.into(), n + 1));
+    fn mark_dreamer_sessions_seeded(&self) {
+        self.0.lock().unwrap().dreamer_sessions_seeded = true;
     }
     fn last_spawn_ms(&self, _b: &str, n: u64, s: Slot) -> Option<u64> {
         self.0
@@ -1040,6 +1066,22 @@ impl TickStateStore for MemState {
         g.dev_boundary.retain(|(number, _, _)| *number != n);
         if let Some((attempts, admitted)) = value {
             g.dev_boundary.push((n, attempts, admitted));
+        }
+    }
+    fn dev_resume(&self, _b: &str, n: u64) -> Option<u32> {
+        self.0
+            .lock()
+            .unwrap()
+            .dev_resume
+            .iter()
+            .find(|(number, _)| *number == n)
+            .map(|(_, attempts)| *attempts)
+    }
+    fn set_dev_resume(&self, _b: &str, n: u64, value: Option<u32>) {
+        let mut g = self.0.lock().unwrap();
+        g.dev_resume.retain(|(number, _)| *number != n);
+        if let Some(attempts) = value {
+            g.dev_resume.push((n, attempts));
         }
     }
     fn last_analys_ms(&self, b: &str, n: u64) -> Option<u64> {
@@ -1477,7 +1519,45 @@ impl TickStateStore for MemState {
         g.master.len() != before
     }
     fn save(&self) -> UsecaseResult<()> {
+        self.0.lock().unwrap().saves += 1;
         Ok(())
+    }
+}
+
+impl TaskDreamerStore for MemState {
+    fn seeded(&self) -> bool {
+        self.0.lock().unwrap().dreamer_task_seeded
+    }
+    fn mark_seeded(&self) {
+        self.0.lock().unwrap().dreamer_task_seeded = true;
+    }
+    fn task_dream(&self, row: &str) -> Option<TaskDream> {
+        self.0.lock().unwrap().dreamer_tasks.get(row).cloned()
+    }
+    fn mark_task_dream(&self, row: &str, pos: u64) {
+        self.0
+            .lock()
+            .unwrap()
+            .dreamer_tasks
+            .entry(row.into())
+            .or_default()
+            .pos = pos;
+    }
+    fn link_task_dreamer(&self, row: &str, dreamer: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .dreamer_tasks
+            .entry(row.into())
+            .or_default()
+            .dreamer = Some(dreamer.into());
+    }
+    fn prune_task_dreams(&self, live_rows: &std::collections::HashSet<String>, now_ms: u64) {
+        self.0.lock().unwrap().dreamer_tasks.retain(|row, mark| {
+            live_rows.contains(row)
+                || now_ms.saturating_sub(mark.pos)
+                    < crate::pipeline::dreamer::TASK_DREAM_RETENTION_MS
+        });
     }
 }
 
@@ -1487,6 +1567,9 @@ impl TickStateStore for MemState {
 pub(super) struct FakeQuota {
     pub(super) state: std::sync::Mutex<FakeQuotaState>,
     pub(super) calls: std::sync::atomic::AtomicUsize,
+    /// Провайдер привязки пробы (#2271 срез F): пусто — проба не привязана
+    /// (старые сцены), непусто — гейт сверяет с моделью этапа.
+    pub(super) provider: &'static str,
 }
 
 #[derive(Clone, Copy)]
@@ -1501,12 +1584,24 @@ impl FakeQuota {
         Self {
             state: std::sync::Mutex::new(state),
             calls: std::sync::atomic::AtomicUsize::new(0),
+            provider: "",
+        }
+    }
+
+    pub(super) fn with_provider(state: FakeQuotaState, provider: &'static str) -> Self {
+        Self {
+            provider,
+            ..Self::new(state)
         }
     }
 }
 
 #[async_trait::async_trait]
 impl QuotaProbe for FakeQuota {
+    fn provider(&self) -> &str {
+        self.provider
+    }
+
     async fn probe(&self) -> UsecaseResult<crate::ports::QuotaSnapshot> {
         self.calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

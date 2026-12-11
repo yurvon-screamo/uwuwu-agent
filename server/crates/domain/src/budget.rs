@@ -22,10 +22,10 @@ pub enum BudgetVerdict {
 }
 
 impl SpawnBudget {
-    pub fn new(cap: usize) -> Self {
+    pub fn new(cap: usize, window_ms: u64) -> Self {
         Self {
             cap,
-            window_ms: 3_600_000,
+            window_ms,
             stamps: Vec::new(),
         }
     }
@@ -78,9 +78,11 @@ impl SpawnBudget {
 mod tests {
     use super::*;
 
+    const WINDOW_MS: u64 = 3_600_000;
+
     #[test]
     fn cap_exhausts_and_frees() {
-        let mut b = SpawnBudget::new(2);
+        let mut b = SpawnBudget::new(2, WINDOW_MS);
         assert!(matches!(b.register(1000), BudgetVerdict::Allowed));
         assert!(matches!(b.register(2000), BudgetVerdict::Allowed));
         assert_eq!(
@@ -95,7 +97,7 @@ mod tests {
 
     #[test]
     fn zero_is_kill_switch() {
-        let mut b = SpawnBudget::new(0);
+        let mut b = SpawnBudget::new(0, WINDOW_MS);
         assert!(b.is_kill_switch());
         assert_eq!(b.register(1), BudgetVerdict::Exhausted { cap: 0, used: 0 });
     }

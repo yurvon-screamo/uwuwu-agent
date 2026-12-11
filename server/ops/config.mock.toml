@@ -58,8 +58,13 @@ chunk_chars = 1200
 digest_chars = 4000
 recent_issues_cap = 400
 query_overfetch_factor = 3
-retention_secs = 180
 sync_backoff_ms = 3600000
+[db]
+pool_size = 4
+connect_timeout_secs = 5
+statement_timeout_ms = 5000
+lock_timeout_secs = 30
+
 [pipeline]
 peak_provider = "zai-coding-plan"
 sweep_batch_cap = 50
@@ -77,6 +82,7 @@ stall_ping_every_ms = 7200000
 stall_max_pings = 2
 stall_soft_silence_ms = 900000
 stall_soft_every_ms = 1800000
+stall_job_horizon_ms = 3600000
 probe_degrade_min_rows = 5
 session_lost_escalate_after = 3
 limit_signal_threshold = 1
@@ -85,7 +91,7 @@ analyst_wave_cooldown_ms = 900000
 analyst_cycle_limit = 3
 analyst_review_cooldown_ms = 900000
 dreamer_idle_ms = 1800000
-dreamer_day_cap = 24
+dreamer_max_age_ms = 604800000
 cron_dir = "cron"
 cron_run_silence_ms = 21600000
 cron_late_fire_window_ms = 86400000
@@ -110,7 +116,6 @@ questions_ttl_ms = 21600000
 spawn_budget_window_ms = 3600000
 memory_snapshot_period_ms = 1800000
 sidecar_timeout_ms = 120000
-semantic_sync_timeout_ms = 0
 task_env_gc_script = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh"
 [api]
 default_project = "uwuwu"
@@ -135,9 +140,12 @@ status_ttl_secs = 240
 snap_cache_ttl_secs = 240
 status_cache_ttl_secs = 60
 gql_backoff_secs = 300
-wiki_cache_ttl_secs = 300
 gql_budget_low = 300
 rest_per_page = 100
+docs_grep_timeout_secs = 30
+docs_grep_deadline_secs = 30
+docs_grep_docs_cap = 4000
+docs_grep_text_cap_bytes = 33554432
 [blob]
 max_bytes = 20971520
 presign_ttl_secs = 604800
@@ -162,3 +170,8 @@ session_max_pages = 100
 gate_http_timeout_secs = 20
 poll_limit = 5
 list_limit = 10
+
+# Хранилище секретов (#1892): redb-файл рядом со state.json; кэш 16 МиБ
+# (16777216) — канон; без секции secret_* тулы отказывают громко.
+[secrets]
+cache_size_bytes = 16777216

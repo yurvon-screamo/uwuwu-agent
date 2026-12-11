@@ -4,18 +4,20 @@
 //! мгновенно — темп ожидания инфра-забота адаптера.
 
 use super::env_gc::{
-    env_gc_batch_cap, env_gc_bootstrap_title, sweep_envs, EnvGcCtx, EnvGcGone, EnvGcOutcome,
-    EnvGcPolicy, TASK_ENV_GC_SCRIPT,
+    env_gc_bootstrap_title, sweep_envs, EnvGcCtx, EnvGcGone, EnvGcOutcome, EnvGcPolicy,
 };
+const TASK_ENV_GC_SCRIPT: &str = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh";
+const ENV_GC_BATCH_CAP: usize = 20;
+const ENV_GC_DEADLINE_MS: u64 = 900_000;
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::ports::{
     AgentSessionGateway, AssistantReply, CommentRef, IssueView, Liveness, SessionInfo, SessionSpec,
-    TaskBoardRepo,
+    TaskBoardRepo, TaskDream, TaskDreamerStore,
 };
 use crate::router::SessionRouter;
-use crate::spawn_models::SpawnModels;
+use crate::spawn_models::models_fixture;
 use async_trait::async_trait;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{BranchName, Slot, Status, Task, TaskFields};
 
@@ -172,6 +174,7 @@ impl AgentSessionGateway for FakeGcSessions {
 fn session(id: &str, directory: &str, outcome: &str, updated_ms: u64) -> SessionInfo {
     SessionInfo {
         id: id.into(),
+        parent_id: None,
         title: String::new(),
         agent: String::new(),
         directory: directory.into(),
@@ -186,6 +189,7 @@ fn session(id: &str, directory: &str, outcome: &str, updated_ms: u64) -> Session
 fn titled_session(id: &str, title: &str, busy: bool) -> SessionInfo {
     SessionInfo {
         id: id.into(),
+        parent_id: None,
         title: title.into(),
         agent: String::new(),
         directory: String::new(),
@@ -362,7 +366,7 @@ impl TaskBoardRepo for FakeBoard {
         _priority: Option<&str>,
         _automerge: Option<bool>,
         _direct: Option<bool>,
-        _fact_track: Option<bool>,
+        _depth: Option<&str>,
         _complexity: Option<&str>,
     ) -> UsecaseResult<()> {
         todo!("не используется проходом env-gc")
@@ -370,7 +374,11 @@ impl TaskBoardRepo for FakeBoard {
     async fn clear_session(&self, _board: &str, _number: u64, _slot: Slot) -> UsecaseResult<()> {
         todo!("не используется проходом env-gc")
     }
-    async fn post_comment(&self, _number: u64, _body: &str) -> UsecaseResult<String> {
+    async fn post_comment(
+        &self,
+        _number: u64,
+        _body: &str,
+    ) -> UsecaseResult<crate::ports::PostedComment> {
         todo!("не используется проходом env-gc")
     }
     async fn close_issue(&self, _number: u64) -> UsecaseResult<()> {
@@ -433,6 +441,10 @@ fn policy(now: u64, observe: bool) -> EnvGcPolicy {
         now_ms: now,
         age_hours: 1,
         observe,
+        batch_cap: ENV_GC_BATCH_CAP,
+        deadline_ms: ENV_GC_DEADLINE_MS,
+        delete_attempts: 3,
+        script: TASK_ENV_GC_SCRIPT.to_string(),
     }
 }
 
@@ -446,6 +458,16 @@ struct Pass<'a> {
 }
 
 async fn run_pass_on_board(board_name: &str, pass: &Pass<'_>) -> EnvGcOutcome {
+    run_pass_on_board_with(board_name, pass, &Dreamed).await
+}
+
+/// Проход с явными метками задачного дримера (сценарий «очистка после
+/// дримера»); обычные сценарии идут через `run_pass_on_board` с `Dreamed`.
+async fn run_pass_on_board_with(
+    board_name: &str,
+    pass: &Pass<'_>,
+    dreams: &dyn TaskDreamerStore,
+) -> EnvGcOutcome {
     let router = SessionRouter::uniform(pass.gw.clone());
     let sessions = router.project("p");
     let ctx = EnvGcCtx {
@@ -454,8 +476,9 @@ async fn run_pass_on_board(board_name: &str, pass: &Pass<'_>) -> EnvGcOutcome {
         env_root: ENV_ROOT,
         tasks: pass.tasks,
         sessions,
-        models: &SpawnModels::canonical(),
+        models: &models_fixture(),
         board: pass.board.as_ref(),
+        task_dreams: dreams,
         gone: pass.gone,
     };
     sweep_envs(&ctx, policy(pass.now, pass.observe))
@@ -507,7 +530,7 @@ async fn mature_done_row_dispatches_sweep_and_is_swept() {
     );
     assert_eq!(
         *gw.last_budget_ms.lock().unwrap(),
-        crate::runtime_cfg::pipeline::env_gc_deadline_ms(),
+        ENV_GC_DEADLINE_MS,
         "юзкейс носит бюджет прохода в команде"
     );
     assert_eq!(out.swept, 1);
@@ -622,7 +645,7 @@ async fn batch_cap_bounds_dispatch_per_pass_in_one_command() {
         .collect();
     let out = run(&tasks, &gw, &FakeBoard::all_done(), NOW, false).await;
     assert_eq!(out.candidates, 25);
-    assert_eq!(out.dispatched, env_gc_batch_cap());
+    assert_eq!(out.dispatched, ENV_GC_BATCH_CAP);
     let commands = gw.commands.lock().unwrap();
     assert_eq!(commands.len(), 1, "один shell на проход");
     let rows: Vec<&str> = commands[0]
@@ -630,14 +653,14 @@ async fn batch_cap_bounds_dispatch_per_pass_in_one_command() {
         .skip_while(|t| *t != "sweep")
         .skip(1)
         .collect();
-    assert_eq!(rows.len(), env_gc_batch_cap());
+    assert_eq!(rows.len(), ENV_GC_BATCH_CAP);
 }
 
 #[tokio::test]
 async fn absent_rows_do_not_starve_next_batch() {
     // cap+1 кандидатов: первые `cap` исчезли (ABSENT), последний жив.
     // Второй проход обязан дойти до последнего, а не снова слать первые.
-    let cap = env_gc_batch_cap();
+    let cap = ENV_GC_BATCH_CAP;
     let last = cap as u64 + 1;
     let gw = fake(Vec::new());
     verdict_default(&gw, "ABSENT");
@@ -657,7 +680,7 @@ async fn absent_rows_do_not_starve_next_batch() {
         gone: &gone,
     };
     let first = run_pass(&pass).await;
-    assert_eq!(first.absent, env_gc_batch_cap());
+    assert_eq!(first.absent, ENV_GC_BATCH_CAP);
     assert_eq!(first.gone, 0);
     verdict_on(&gw, &last.to_string(), "SWEPT");
     let second = run_pass(&pass).await;
@@ -1082,7 +1105,7 @@ fn sweep_shell_command_carries_literal_sweep_prefix() {
     // литерал sweep + строки батча; путь не зависит от доски.
     let cmd = sweep_command(&[1431, 1432]);
     assert!(
-        cmd.starts_with(super::env_gc::TASK_ENV_GC_SCRIPT),
+        cmd.starts_with(TASK_ENV_GC_SCRIPT),
         "команда начинается с пути скрипта сноса"
     );
     assert!(
@@ -1265,4 +1288,127 @@ async fn gone_mark_is_scoped_to_row_number() {
         ["78"],
         "второй батч — только непомеченная строка"
     );
+}
+
+// ---- очистка только после дримера (слово владельца 10.12.2026, #2284) ----
+
+/// Все Done-циклы уже отдримлены: обычные сценарии env-gc не про дримера.
+struct Dreamed;
+
+impl TaskDreamerStore for Dreamed {
+    fn seeded(&self) -> bool {
+        true
+    }
+    fn mark_seeded(&self) {}
+    fn task_dream(&self, _row: &str) -> Option<TaskDream> {
+        Some(TaskDream {
+            pos: u64::MAX,
+            dreamer: None,
+        })
+    }
+    fn mark_task_dream(&self, _row: &str, _pos: u64) {}
+    fn link_task_dreamer(&self, _row: &str, _dreamer: &str) {}
+    fn prune_task_dreams(&self, _live_rows: &HashSet<String>, _now_ms: u64) {}
+}
+
+/// Метки задачного дримера по строкам: сценарий удержания сноса.
+#[derive(Default)]
+struct DreamMarks(Mutex<BTreeMap<String, TaskDream>>);
+
+impl DreamMarks {
+    fn with(row: &str, pos: u64) -> Self {
+        let mut rows = BTreeMap::new();
+        rows.insert(row.to_string(), TaskDream { pos, dreamer: None });
+        Self(Mutex::new(rows))
+    }
+}
+
+impl TaskDreamerStore for DreamMarks {
+    fn seeded(&self) -> bool {
+        true
+    }
+    fn mark_seeded(&self) {}
+    fn task_dream(&self, row: &str) -> Option<TaskDream> {
+        self.0.lock().unwrap().get(row).cloned()
+    }
+    fn mark_task_dream(&self, row: &str, pos: u64) {
+        self.0
+            .lock()
+            .unwrap()
+            .entry(row.to_string())
+            .or_default()
+            .pos = pos;
+    }
+    fn link_task_dreamer(&self, row: &str, dreamer: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .entry(row.to_string())
+            .or_default()
+            .dreamer = Some(dreamer.to_string());
+    }
+    fn prune_task_dreams(&self, _live_rows: &HashSet<String>, _now_ms: u64) {}
+}
+
+async fn run_with_dreams(
+    tasks: &[Task],
+    gw: &Arc<FakeGcSessions>,
+    board: &Arc<FakeBoard>,
+    now: u64,
+    dreams: &dyn TaskDreamerStore,
+) -> EnvGcOutcome {
+    let gone = EnvGcGone::default();
+    run_pass_on_board_with(
+        "Задачи uwuwu",
+        &Pass {
+            tasks,
+            gw,
+            board,
+            now,
+            observe: false,
+            gone: &gone,
+        },
+        dreams,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn pending_task_dream_holds_the_row_until_the_dreamer_runs() {
+    // Слово владельца 10.12: очистка только после дримера. Метки нет или
+    // позиция ниже закрытия (переоткрытие) — env и сессии строки остаются
+    // материалом задачного рана; пик-окно и CUP могут держать ран часами.
+    for dreams in [
+        DreamMarks::default(),
+        DreamMarks::with("Задачи uwuwu#1431", NOW - THREE_DAYS - 1000),
+    ] {
+        let gw = fake(vec![session(
+            "ses_done",
+            "/env/1431",
+            "succeeded",
+            NOW - 3_600_000,
+        )]);
+        verdict_default(&gw, "SWEPT");
+        let tasks = [done_closed(1431, THREE_DAYS, NOW)];
+        let out = run_with_dreams(&tasks, &gw, &FakeBoard::all_done(), NOW, &dreams).await;
+        assert_eq!(out.held_dream, 1, "снос удержан незавершённым раном");
+        assert_eq!(out.dispatched, 0);
+        assert!(gw.commands.lock().unwrap().is_empty(), "команды сноса нет");
+        assert!(
+            gw.deleted.lock().unwrap().is_empty(),
+            "сессии не гасятся до рана"
+        );
+    }
+}
+
+#[tokio::test]
+async fn dreamed_row_is_swept_after_the_run() {
+    // Метка покрывает закрытие: снос идёт как раньше.
+    let gw = fake(Vec::new());
+    verdict_default(&gw, "SWEPT");
+    let dreams = DreamMarks::with("Задачи uwuwu#1431", NOW - THREE_DAYS);
+    let tasks = [done_closed(1431, THREE_DAYS, NOW)];
+    let out = run_with_dreams(&tasks, &gw, &FakeBoard::all_done(), NOW, &dreams).await;
+    assert_eq!(out.held_dream, 0);
+    assert_eq!(out.swept, 1);
 }

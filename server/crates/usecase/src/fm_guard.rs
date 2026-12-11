@@ -70,11 +70,15 @@ pub enum AppendFm {
 /// квитанция называет пропуск.
 pub fn stamp_lastmod(md: &str, now: &str) -> (String, AppendFm) {
     let Some((fm, body)) = split(md) else {
-        // CRLF-шапка и шапка с неразбираемым блоком — «fm есть, но мы её
-        // не поняли»; тематический разрыв в начале — fm нет. Обе ветки
-        // записывают строку, но квитанция называется честно (#2154, Low-фикс).
-        let header_shaped = md.starts_with("---\r\n")
-            || (md.starts_with("---\n") && closing_delimiter(&md[4..]).is_some());
+        // CRLF-ветка (#2270, п. 10): нормализация пробной копии в LF —
+        // только для классификации; сырой блок и тело в оригинале.
+        if let Some(out) = stamp_lastmod_crlf(md, now) {
+            return out;
+        }
+        // Шапка с неразбираемым блоком — «fm есть, но мы её не поняли»;
+        // тематический разрыв в начале — fm нет. Обе ветки записывают
+        // строку, но квитанция называется честно (#2154, Low-фикс).
+        let header_shaped = md.starts_with("---\n") && closing_delimiter(&md[4..]).is_some();
         return (
             md.to_string(),
             if header_shaped {
@@ -90,6 +94,55 @@ pub fn stamp_lastmod(md: &str, now: &str) -> (String, AppendFm) {
     out.push_str("\n---");
     out.push_str(body);
     (out, AppendFm::Refreshed)
+}
+
+/// CRLF-шапка (#2270): таблица исходов — валидная (делимитер есть, пара
+/// ключ-значение есть) пересобирается с LF и свежим lastmod, тело после
+/// закрывающего делимитера сохраняется байт-в-байт; делимитер без пар —
+/// Unreadable без изменений; делимитера нет (тематический разрыв) —
+/// NoHeader без изменений. None — документ не начинается с `---` CRLF-строкой.
+fn stamp_lastmod_crlf(md: &str, now: &str) -> Option<(String, AppendFm)> {
+    // Границы строк в оригинале: открывающий «---», затем закрывающий.
+    let mut lines: Vec<(usize, &str)> = Vec::new(); // (start, line без терминатора)
+    let mut at = 0;
+    for piece in md.split_inclusive('\n') {
+        let bare = piece
+            .strip_suffix('\n')
+            .unwrap_or(piece)
+            .strip_suffix('\r')
+            .unwrap_or_else(|| piece.strip_suffix('\n').unwrap_or(piece));
+        lines.push((at, bare));
+        at += piece.len();
+    }
+    if lines.first().map(|(_, l)| *l) != Some("---") {
+        return None;
+    }
+    if !md.starts_with("---\r\n") && !md.starts_with("---\n") {
+        return None;
+    }
+    let open_end = lines[0].0 + 3;
+    let after_open = md[open_end..]
+        .strip_prefix("\r\n")
+        .or_else(|| md[open_end..].strip_prefix('\n'))?;
+    let fm_start = open_end + (md[open_end..].len() - after_open.len());
+    let closing = lines.iter().skip(1).find(|(_, l)| *l == "---")?;
+    let (close_start, _) = *closing;
+    let fm_raw = &md[fm_start..close_start];
+    let mut fm_norm = fm_raw.replace("\r\n", "\n");
+    if let Some(stripped) = fm_norm.strip_suffix('\n') {
+        fm_norm = stripped.to_string();
+    }
+    if !has_key_value(&fm_norm) {
+        return Some((md.to_string(), AppendFm::Unreadable));
+    }
+    // Тело — байт-в-байт после закрывающего «---» (включая его перенос).
+    let body = &md[close_start + 3..];
+    let mut out = String::with_capacity(md.len() + 32);
+    out.push_str("---\n");
+    out.push_str(&replace_lastmod_raw(&fm_norm, now));
+    out.push_str("\n---");
+    out.push_str(body);
+    Some((out, AppendFm::Refreshed))
 }
 
 /// Замена `lastmod` в сыром fm-блоке без пересборки через `lines()`:
@@ -355,14 +408,28 @@ mod tests {
         );
     }
 
-    /// Low-фикс ревью: CRLF-шапка не разбирается портом, но квитанция
-    /// называет её наличие, а не «шапки нет».
+    /// #2270 (п. 10): валидная CRLF-шапка — Refreshed: блок пересобирается
+    /// с LF и свежим lastmod, тело после закрывающего делимитера цел.
     #[test]
-    fn stamp_lastmod_names_crlf_header_as_unreadable() {
+    fn stamp_lastmod_refreshes_crlf_header_and_preserves_body() {
         let md = "---\r\ntitle: X\r\nlastmod: L\r\n---\r\nbody\r\n";
         let (out, verdict) = stamp_lastmod(md, "N");
+        assert_eq!(verdict, AppendFm::Refreshed);
+        assert_eq!(out, "---\ntitle: X\nlastmod: N\n---\r\nbody\r\n");
+    }
+
+    /// #2270 (таблица fm): CRLF-шапка с делимитером, но без пар — Unreadable;
+    /// CRLF-разрыв без делимитера — NoHeader. Документ неизменён в обоих.
+    #[test]
+    fn stamp_lastmod_crlf_table_keyless_and_thematic() {
+        let keyless = "---\r\nпросто текст\r\n---\r\nbody\r\n";
+        let (out, verdict) = stamp_lastmod(keyless, "N");
         assert_eq!(verdict, AppendFm::Unreadable);
-        assert_eq!(out, md);
+        assert_eq!(out, keyless);
+        let breach = "---\r\n\r\n# Заголовок\r\n";
+        let (out, verdict) = stamp_lastmod(breach, "N");
+        assert_eq!(verdict, AppendFm::NoHeader);
+        assert_eq!(out, breach);
     }
 
     /// Тематический разрыв в начале документа — это не fm, квитанция

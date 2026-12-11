@@ -30,9 +30,16 @@ pub fn quota_probe_from_cfg(cfg: &QuotaCfg) -> UsecaseResult<Arc<dyn QuotaProbe>
                 cfg.api_key_env
             ))
         })?;
+    if cfg.provider.trim().is_empty() {
+        return Err(UsecaseError::State(
+            "секция [quota] без provider: гейт не знает, к какому провайдеру \
+             применять лимитную паузу (#2271 срез F) — стартовый отказ"
+                .into(),
+        ));
+    }
     let url = format!("{}{}", cfg.base_url.trim_end_matches('/'), cfg.path);
     Ok(Arc::new(CachedQuotaProbe::new(Arc::new(
-        ZaiQuotaProbe::new(url, api_key),
+        ZaiQuotaProbe::new(url, api_key).with_provider(cfg.provider.clone()),
     ))))
 }
 
@@ -46,6 +53,9 @@ pub struct ZaiQuotaProbe {
     url: String,
     api_key: String,
     call_timeout: Duration,
+    /// Провайдер подписки из `[quota].provider` (#2271 срез F): гейт
+    /// ядра сверяет его с моделью этапа строки.
+    provider: String,
 }
 
 impl ZaiQuotaProbe {
@@ -66,12 +76,23 @@ impl ZaiQuotaProbe {
             url,
             api_key,
             call_timeout,
+            provider: String::new(),
         }
+    }
+
+    /// Привязка к провайдеру подписки из конфига (#2271 срез F).
+    pub fn with_provider(mut self, provider: String) -> Self {
+        self.provider = provider;
+        self
     }
 }
 
 #[async_trait::async_trait]
 impl QuotaProbe for ZaiQuotaProbe {
+    fn provider(&self) -> &str {
+        &self.provider
+    }
+
     async fn probe(&self) -> UsecaseResult<QuotaSnapshot> {
         let resp = self
             .http
@@ -149,6 +170,10 @@ impl CachedQuotaProbe {
 
 #[async_trait::async_trait]
 impl QuotaProbe for CachedQuotaProbe {
+    fn provider(&self) -> &str {
+        self.inner.provider()
+    }
+
     async fn probe(&self) -> UsecaseResult<QuotaSnapshot> {
         let fresh = {
             let cell = self.cell.lock().unwrap();

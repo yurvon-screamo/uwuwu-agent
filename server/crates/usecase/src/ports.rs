@@ -126,10 +126,10 @@ pub trait TaskBoardRepo: Send + Sync {
     /// записанные значения сразу — write-through кешированного снапшота
     /// при живой строке, инвалидация при отсутствующей (окно create).
     /// None — ячейку не трогаем. Ветка/PR/Тип живут мимо снапшота —
-    /// идут через IssueFieldStore напрямую. direct (#1357) и fact_track
-    /// (#1631) — как automerge: состояние на носителе явно, write-through
-    /// тот же; direct — create-only, а fact_track правится и на edit
-    /// (#1989): не тронутые ячейки приходят как None.
+    /// идут через IssueFieldStore напрямую. direct (#1357) и глубина
+    /// пайпа (#2163, ранее fact_track #1631) — как automerge: состояние
+    /// на носителе явно, write-through тот же; direct и глубина правятся
+    /// на edit (create-only снят #654): не тронутые ячейки приходят как None.
     // Семь параметров (без self) — принятый техдолг #1662: рефактор в value-объект
     // выходит за рамки введения сложности (#1689) и делается отдельно.
     #[allow(clippy::too_many_arguments)]
@@ -140,17 +140,19 @@ pub trait TaskBoardRepo: Send + Sync {
         priority: Option<&str>,
         automerge: Option<bool>,
         direct: Option<bool>,
-        fact_track: Option<bool>,
+        depth: Option<&str>,
         complexity: Option<&str>,
     ) -> UsecaseResult<()>;
 
     /// Очистить сессию слота строки (переход в раунд свежих глаз:
     /// ревью/тест-сессии не переживают смену стадии — канон сессий).
     async fn clear_session(&self, board: &str, number: u64, slot: Slot) -> UsecaseResult<()>;
-    /// Опубликовать коммент; возвращает node_id созданного коммента
-    /// (пустая строка — id недоступен: маркировка реестра невозможна,
-    /// self-эхо-фильтр деградирует честно — fail-open).
-    async fn post_comment(&self, number: u64, body: &str) -> UsecaseResult<String>;
+    /// Опубликовать коммент; возвращает три идентичности созданного
+    /// коммента (#2270): node_id — верификация доставки и маркировка
+    /// (пустой — id недоступен: маркировка невозможна, self-эхо-фильтр
+    /// деградирует честно — fail-open); database_id — числовой id для
+    /// reply_to; html_url — URL коммента.
+    async fn post_comment(&self, number: u64, body: &str) -> UsecaseResult<PostedComment>;
     /// Закрыть issue (Done по канону = closed).
     async fn close_issue(&self, number: u64) -> UsecaseResult<()>;
     /// Хвост комментов задачи (для wakeup: новые против последнего).
@@ -178,6 +180,24 @@ pub trait TaskBoardRepo: Send + Sync {
         body: &str,
         kind_name: Option<&str>,
     ) -> UsecaseResult<u64>;
+    /// html_url issue по номеру — поле квитанции create (#2270).
+    /// Дефолт None (адаптеры без носителя не выдумывают URL);
+    /// GitHub-хаб отвечает каноническим URL своего репозитория.
+    async fn issue_html_url(&self, _number: u64) -> Option<String> {
+        None
+    }
+    /// История правок тела (#2270): total — размер множества строго
+    /// после `after_ms`; edits — окно новейших правок в порядке выдачи
+    /// носителя (новейшие первыми); predecessor — база диффа окна.
+    /// Дефолт — пустая история (моки); живой носитель переопределяет.
+    async fn body_edits(
+        &self,
+        _number: u64,
+        _after_ms: u64,
+        _limit: usize,
+    ) -> UsecaseResult<BodyEdits> {
+        Ok(BodyEdits::default())
+    }
     /// Запись нативного типа issue (PATCH issue {"type": имя}; #1271):
     /// неизвестное имя — HTTP 422 от GitHub (громко через gherr),
     /// тихий дроп без push-доступа ловится сверкой эха ответа.
@@ -315,6 +335,18 @@ pub trait WikiRepo: Send + Sync {
             blob_sha: String::new(),
         }))
     }
+    /// Снимок одного коммита для точного поиска (#2053, NFT-1): sha из
+    /// префикса архива и все доки `docs/**/*.md` (слаги без docs/.md).
+    /// Адаптер не знает о префиксе: отбор по сегментам делает юзкейс,
+    /// поэтому префикс без совпадений остаётся честным нулём, а пустой
+    /// снимок — громким отказом. Дефолт громкий: адаптер без снимка не
+    /// должен выдавать «ничего не найдено».
+    async fn read_docs(&self) -> UsecaseResult<(String, Vec<crate::docs_grep::BulkDoc>)> {
+        Err(UsecaseError::Board(
+            "wiki: read_docs is not implemented".into(),
+        ))
+    }
+
     /// Пути .md под префиксом (напр. «Projects/uwuwu»), без docs/.
     async fn list_docs(&self, prefix: &str) -> UsecaseResult<Vec<String>>;
     /// Слаги + git blob-sha всех доков (одно дерево): инкрементальный
@@ -371,11 +403,47 @@ pub trait WikiRepo: Send + Sync {
 }
 
 /// Коммент задачи в терминах wakeup: идентичность + время создания.
+/// `id` — node_id (верификация доставки); `database_id` — числовой id
+/// носителя для reply_to (#2270), None у адаптеров без живого POST.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentRef {
     pub id: String,
+    pub database_id: Option<u64>,
     pub created_ms: u64,
     pub body: String,
+}
+
+/// Результат публикации коммента (#2270): все три идентичности из
+/// ответа POST носителя одним возвратом порта.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PostedComment {
+    pub node_id: String,
+    pub database_id: Option<u64>,
+    pub html_url: String,
+}
+
+/// Одна правка тела в истории (#2270): после-образ тела целиком —
+/// дифф между соседними правками считает юзкейс.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyEdit {
+    /// Метка editedAt в мс (UTC) — граница `after` исключительная.
+    pub edited_ms: u64,
+    /// Логин редактора.
+    pub editor: String,
+    /// Полный после-образ тела после этой правки.
+    pub after_body: String,
+}
+
+/// Окно истории тела (#2270): total — множество строго после after;
+/// edits — показанное окно новейших правок в порядке выдачи носителя
+/// (новейшие первыми); predecessor — правка непосредственно старше
+/// старейшей показанной в полной истории (база её диффа), когда она
+/// существует; None — старейшая показанная есть старейшая в истории.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BodyEdits {
+    pub total: usize,
+    pub edits: Vec<BodyEdit>,
+    pub predecessor: Option<BodyEdit>,
 }
 
 /// Ссылка на сессию опенкода исполнителя.
@@ -566,6 +634,10 @@ pub struct SessionInfo {
     pub directory: String,
     /// ms эпохи последнего обновления.
     pub updated_ms: u64,
+    /// Родительская сессия: у дочерних агентов крона/чата она есть. Дочки
+    /// не самостоятельные источники опыта — их работа входит в родителя
+    /// (слово владельца 10.12, #2284); у корневых сессий None.
+    pub parent_id: Option<String>,
     /// «succeeded»|«failed»|… финал ПОСЛЕДНЕГО завершённого хода (при новом
     /// ходе не очищается — живость не выражает, для этого `busy`).
     pub outcome: String,
@@ -592,6 +664,15 @@ pub enum PrState {
     Open {
         mergeable: bool,
         ci_green: bool,
+        /// Свежесть базы: CI-ран считался на merge-рефе с базой на момент его
+        /// создания; если базовая ветка с тех пор ушла, зелёный чек не
+        /// покрывает сочетание «голова + текущая база» и мерж недопустим
+        /// (#2189).
+        /// Вендорную пробу ставят адаптеры: GitHub сравнивает снимок базы с
+        /// текущим концом ветки; Gitea — true по конвенции ADR-112 без
+        /// доказательства свежести (остаток #2189: без
+        /// block_on_outdated_branch класс жив и на этом плече).
+        base_fresh: bool,
     },
     Merged,
     Closed,
@@ -691,6 +772,13 @@ pub struct QuotaSnapshot {
 /// старая механика сталл-детекта живёт — проба улучшение, не зависимость.
 #[async_trait]
 pub trait QuotaProbe: Send + Sync {
+    /// Провайдер подписки пробы (#2271 срез F): гейт применяет паузу
+    /// только к строкам, чья модель этапа этого провайдера. Пусто —
+    /// проба не привязана к провайдеру (фейки старых сцен).
+    fn provider(&self) -> &str {
+        ""
+    }
+
     async fn probe(&self) -> UsecaseResult<QuotaSnapshot>;
 }
 
@@ -772,11 +860,16 @@ pub trait TickStateStore: Send + Sync {
     fn dreamer_session(&self, source: &str) -> Option<String>;
     fn link_dreamer_session(&self, source: &str, dreamer: &str);
     /// Гигиена: метки и линки сессий, которых нет в живом union-скане,
-    /// сносятся (рост state ограничен живыми сессиями, #1306).
-    fn prune_dreamer(&self, live: &std::collections::HashSet<String>);
-    /// Дример: спавнов за сутки (day_key = дата JST) — дневной кап.
-    fn dreamer_day_spawns(&self, day_key: &str) -> u32;
-    fn mark_dreamer_spawn(&self, day_key: &str);
+    /// сносятся по удержанию 30 суток (рост state ограничен, #1306, #2320):
+    /// свежая мёртвая метка удерживается, Forever вне скана сносится сразу.
+    fn prune_dreamer(&self, live: &std::collections::HashSet<String>, now_ms: u64);
+    /// Seed посессионного пути выполнен: существующие сессии помечены
+    /// без спавна (иначе деплой штормит ретро-бэклог, #2302/#2320).
+    /// Дефолт false — фейки без контура дримера живут прежней семантикой.
+    fn dreamer_sessions_seeded(&self) -> bool {
+        false
+    }
+    fn mark_dreamer_sessions_seeded(&self) {}
     /// Анти-шторм: ms последнего спавна слота строки (cooldown).
     fn last_spawn_ms(&self, board: &str, number: u64, slot: Slot) -> Option<u64>;
     fn mark_spawn(&self, board: &str, number: u64, slot: Slot, at_ms: u64);
@@ -818,6 +911,11 @@ pub trait TickStateStore: Send + Sync {
     /// другом статусном переходе и не переживает чужую стадию.
     fn dev_boundary(&self, board: &str, number: u64) -> Option<(u32, bool)>;
     fn set_dev_boundary(&self, board: &str, number: u64, value: Option<(u32, bool)>);
+    /// Возврат дева из паузы Needs attention → In Progress (#2271 срез D):
+    /// presence записи = открытая доставка промпта реализации без
+    /// компакции; значение — счётчик отказов шагов (предел — как у границы).
+    fn dev_resume(&self, board: &str, number: u64) -> Option<u32>;
+    fn set_dev_resume(&self, board: &str, number: u64, value: Option<u32>);
     /// Аналитика (#1135, замена триажа): кулдауны волн/ревью и цикл-гвард.
     fn last_analys_ms(&self, board: &str, number: u64) -> Option<u64>;
     fn mark_analys_spawn(&self, board: &str, number: u64, at_ms: u64);
@@ -1011,4 +1109,41 @@ pub trait TickStateStore: Send + Sync {
         live_projects: &std::collections::HashSet<String>,
     ) -> bool;
     fn save(&self) -> UsecaseResult<()>;
+}
+
+/// Метка задачного рана дримера (#1956, заказ владельца 10.12.2026):
+/// один Done-цикл строки = один ран. `pos` — позиция закрытия, покрытая
+/// раном (closed_at цикла; носитель дату не сообщил — время метки);
+/// повторное закрытие с большей позицией (переоткрыли и закрыли снова) —
+/// новый ран. `dreamer` — носитель рана: инвариант 1:1 (ADR-005) даёт
+/// wakeup вместо второго спавна на том же цикле.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskDream {
+    pub pos: u64,
+    pub dreamer: Option<String>,
+}
+
+/// Персистентное состояние задачного рана дримера (#1956): метки Done-
+/// циклов по строкам досок и seed-миграция первого запуска.
+///
+/// Seed обязателен: без него первый тик новой версии увидел бы все уже
+/// закрытые строки доски разом и устроил шторм ретро-ранов (каждая
+/// метка — дорогой дример-ход по пакету сессий). Seed помечает такие
+/// строки пройденными без спавна; ставится только при полном зрении
+/// всех досок.
+pub trait TaskDreamerStore: Send + Sync {
+    /// Seed-миграция выполнена (старые Done-строки помечены без рана).
+    fn seeded(&self) -> bool;
+    fn mark_seeded(&self);
+    /// Метка рана строки «{board}#{number}»: None — строка ещё не дримилась.
+    fn task_dream(&self, row: &str) -> Option<TaskDream>;
+    /// Продвинуть позицию метки (факт доставленного рана). Существующий
+    /// линк носителя сохраняется.
+    fn mark_task_dream(&self, row: &str, pos: u64);
+    /// Связать строку с носителем рана (пишется ДО промпта: окно
+    /// «create ok / prompt упал» не плодит сирот на следующем тике).
+    fn link_task_dreamer(&self, row: &str, dreamer: &str);
+    /// Гигиена: метки строк вне живого списка досок старше горизонта
+    /// сносятся (рост state ограничен живыми строками и окном).
+    fn prune_task_dreams(&self, live_rows: &std::collections::HashSet<String>, now_ms: u64);
 }

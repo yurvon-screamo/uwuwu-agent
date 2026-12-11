@@ -12,7 +12,6 @@ use uwuwu_domain::{
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::ports::{Clock, Liveness, TaskBoardRepo, TickStateStore};
 use crate::router::SessionRouter;
-use crate::runtime_cfg;
 use crate::tasks::write::TaskWriteUseCase;
 
 /// Состояние вопроса в state: serde-зеркало доменного `QuestionState`
@@ -261,7 +260,7 @@ impl QuestionsUseCase {
     /// `task_ask`: вопрос роли конкретной задачи. Отказы громкие, без
     /// поста в карточку; квитанция называет адресата и остаток раунда.
     pub async fn ask(&self, req: AskRequest<'_>) -> UsecaseResult<String> {
-        if !runtime_cfg::pipeline::questions_enabled() {
+        if !crate::runtime_values::questions_enabled() {
             return Err(UsecaseError::Board(
                 "questions between agents are disabled on this server \
                  ([pipeline] questions_enabled = false) — ask the owner via Needs attention"
@@ -326,7 +325,7 @@ impl QuestionsUseCase {
         }
         // Раунд капа = статус строки: смена статуса сбрасывает счёт пары.
         let round = status.map(crate::naming::status_name).unwrap_or("Empty");
-        let cap = runtime_cfg::pipeline::questions_round_cap();
+        let cap = crate::runtime_values::questions_round_cap();
         // Дешёвый предпровер: исчерпанный кап отвергаем до поста в карточку.
         // Атомарный вход — `take_question_cap` ниже, перед публикацией.
         let used = self
@@ -410,7 +409,7 @@ impl QuestionsUseCase {
             .comment_verified_stateful(number, &body, None)
             .await;
         let (comment_id, stale) = match posted {
-            Ok(v) => v,
+            Ok((posted, stale)) => (posted.node_id, stale),
             Err(e) => {
                 // Вопрос не опубликован — счёт капа возвращается.
                 if bumped {
@@ -549,7 +548,7 @@ impl QuestionsUseCase {
             .writer
             .comment_verified_stateful(number, &body, Some(&anchor))
             .await?;
-        let (comment_id, stale) = posted;
+        let (comment_id, stale) = (posted.0.node_id, posted.1);
         if stale {
             tracing::warn!(
                 event = "question.post_unconfirmed",
