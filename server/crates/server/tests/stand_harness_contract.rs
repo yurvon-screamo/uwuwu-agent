@@ -233,14 +233,44 @@ const QUOTA_SRC: &str = include_str!("quota_limit_pause_stand_e2e.rs");
 const ENV_GC_SRC: &str = include_str!("env_gc_stand_e2e.rs");
 const ALIAS_SRC: &str = include_str!("model_alias_stand_e2e.rs");
 
+/// Инвентарь пина — производный (#2273, срез 4): перечисление каталога
+/// `tests/` по суффиксу `*_stand_e2e.rs`, а не список `include_str!`
+/// руками. Новый стенд покрыт автоматически; прежний список на четыре
+/// файла пропускал копию харнеса в analyst мимо пина.
+///
+/// Запрещены шаблоны локальных копий и ручной уборки каталога. Пин
+/// закрывает сегодняшние шаблоны; обход переименованным алиасом
+/// импорта (`temp_dir as td`) не ловится — принятый остаток.
 #[test]
 fn stands_consume_shared_harness_without_local_copies() {
-    for (name, src) in [
-        ("cron", CRON_SRC),
-        ("quota", QUOTA_SRC),
-        ("env-gc", ENV_GC_SRC),
-        ("alias", ALIAS_SRC),
-    ] {
+    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut inventory: Vec<PathBuf> = fs::read_dir(&tests_dir)
+        .unwrap_or_else(|e| panic!("каталог тестов {} не читается: {e}", tests_dir.display()))
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().ends_with("_stand_e2e.rs"))
+        })
+        .collect();
+    inventory.sort();
+    assert!(
+        !inventory.is_empty(),
+        "производный инвентарь стендов пуст — фильтр суффикса сломан"
+    );
+    assert!(
+        inventory
+            .iter()
+            .any(|path| path.ends_with("analyst_review_wave_stand_e2e.rs")),
+        "инвентарь обязан включать analyst_review_wave (регрессия копии харнеса мимо пина)"
+    );
+    for path in &inventory {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let src = fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("{name}: исходник не читается: {e}"));
         assert!(src.contains("mod common;"), "{name}: нет mod common");
         assert!(
             src.contains("use common::stand"),
@@ -256,10 +286,12 @@ fn stands_consume_shared_harness_without_local_copies() {
             "fn spawn_stand",
             "struct Stand",
             "impl Drop for Stand",
+            "remove_dir",
+            "temp_dir",
         ] {
             assert!(
                 !src.contains(dup),
-                "{name}: локальная копия `{dup}` — дедуп сломан, харнес обязан жить в common/stand.rs"
+                "{name}: локальная копия или ручная уборка `{dup}` — дедуп сломан, харнес и каталог обязаны жить в common/stand.rs"
             );
         }
     }
