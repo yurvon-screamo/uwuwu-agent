@@ -44,6 +44,12 @@ uuid = { workspace = true }
 [dev-dependencies]
 # только тесты/пробы (прод-код futures больше не зовёт после сноса Lance, uwuwu#2216)
 futures = "0.3.34"
+# Пин канона размеров файла/функции (uwuwu#2333): счётчик функций по span'ам syn;
+# span-locations нужен для номеров строк. Обе крейты уже в дереве транзитивно.
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+serde = { workspace = true }
+toml = { workspace = true }
 uwuwu-usecase = { path = "../usecase", features = ["test-support"] }
 http-body-util = { workspace = true }
 tower = { workspace = true }
