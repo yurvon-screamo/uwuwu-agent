@@ -25,6 +25,7 @@ mod expectations;
 mod guards;
 mod header;
 mod section;
+mod shrink;
 mod tail;
 mod title;
 mod types;
@@ -32,10 +33,11 @@ mod verify;
 
 pub(crate) use body::render_create_body;
 pub(crate) use expectations::EditExpectations;
-#[cfg(test)]
-pub(crate) use guards::{radical_shrink, section_guard_floor};
-pub(crate) use guards::{shrink_guard, verifiable_current, GuardView, ShrinkMeasures};
+pub(crate) use guards::{verifiable_current, GuardView};
 pub(crate) use header::strip_task_get_header;
+#[cfg(test)]
+pub(crate) use shrink::{radical_shrink, section_guard_floor};
+pub(crate) use shrink::{shrink_guard, ShrinkMeasures};
 pub(crate) use tail::{comments_tail_starts_at, strip_comments_tail};
 pub use types::{
     BodyWriteReceipt, CreateReceipt, EditReceipt, NewTask, SectionAction, SectionEditReport,

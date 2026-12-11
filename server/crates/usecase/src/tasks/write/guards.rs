@@ -35,64 +35,30 @@ pub(crate) fn verifiable_current(
     }
 }
 
-/// Меры гарда сжатия: объёмы было/стало по телу и по секции + флаг
-/// осознанного преодоления (#1409/#1572).
-pub(crate) struct ShrinkMeasures {
-    pub(super) body_was: usize,
-    pub(super) body_now: usize,
-    pub(super) section_was: usize,
-    pub(super) section_now: usize,
-    pub(super) confirm: bool,
+/// Триггер свежего чтения носителя в ветке Cached канон-гарда (#2325,
+/// вариант А): ответ владельца передан (непуст после trim) ИЛИ цель
+/// owner-word-способна — возврат из Needs attention в стадию-источник
+/// (`can_resume_after_answer`) или подъём драфта в Todo. Чистый предикат
+/// вынесен из `guard_canon`, чтобы не наращивать ветвления в самой
+/// нагруженной функции файла (qlty function-complexity, ревью #2325).
+pub(super) fn owner_word_fresh_trigger(to: Status, owner_answer: Option<&str>) -> bool {
+    let answered = owner_answer.is_some_and(|answer| !answer.trim().is_empty());
+    answered || uwuwu_domain::Status::can_resume_after_answer(to) || to == Status::Todo
 }
 
-/// Гард радикального сжатия (#1409-класс, #1572 срез 3): Err — громкий
-/// отказ с длинами было→стало и рецептом; Ok(true) — осознанное
-/// сокращение проведено (confirm); Ok(false) — гард молчит (дельта в
-/// норме, либо плечи не сработали: секция ниже пола, append). Причина
-/// отказа называет фактическое плечо (ревью #1572 Low): правило тела и
-/// правило 1 KiB-секции — разные правила, текст не путает.
-pub(crate) fn shrink_guard(section: &str, number: u64, m: ShrinkMeasures) -> UsecaseResult<bool> {
-    let body_shrunk = radical_shrink(m.body_was, m.body_now);
-    let section_shrunk =
-        m.section_was >= section_guard_floor() && radical_shrink(m.section_was, m.section_now);
-    if !body_shrunk && !section_shrunk {
-        return Ok(false);
+/// Событие отставания кеш-вида гарда (#1615/#2325): только при реальном
+/// расхождении свежего носителя и кеша — совпавший owner-word переход
+/// платит рид молча, иначе сигнал класса #1612 утонет в шуме.
+pub(super) fn warn_guard_stale_cache(number: u64, cached: Status, fresh: Status) {
+    if fresh != cached {
+        tracing::warn!(
+            event = "board.guard_stale_cache",
+            number,
+            cached = %naming::status_name(cached),
+            fresh = %naming::status_name(fresh),
+            "Кеш-вид гарда отстал от носителя — переход проведён по свежему чтению (#1615/#2325)"
+        );
     }
-    if m.confirm {
-        return Ok(true);
-    }
-    let reason = match (body_shrunk, section_shrunk) {
-        (true, true) => {
-            "the body lost a third of its size and a 1 KiB+ section was cut by \
-                         70%+"
-        }
-        (true, false) => "the body lost a third of its size",
-        (false, true) => "a 1 KiB+ section was cut by 70%+",
-        (false, false) => unreachable!("заход в отказ без сработавшего плеча"),
-    };
-    Err(UsecaseError::Board(format!(
-        "section edit «{section}» of #{number} refused: radical shrink ({reason}) — \
-         body {} → {} bytes, section {} → {} bytes; check the content, deliberate shrink — \
-         repeat with confirm: true",
-        m.body_was, m.body_now, m.section_was, m.section_now
-    )))
-}
-
-/// Порог радикального сжатия (#1409, развилка А): новое < 70% старого —
-/// разовая секционная дельта не должна срезать треть носителя (инстанс
-/// #1277: −40%); целочисленная арифметика вместо плавающей.
-pub(crate) fn radical_shrink(old: usize, new: usize) -> bool {
-    new * 10 < old * 7
-}
-
-/// Пол секции для секционного плеча гарда сжатия (#1572 срез 3): секции
-/// меньше пола полностью редактируемы без confirm — короткая секция не
-/// несёт потерь data-loss-класса, чистое соотношение стреляло бы по
-/// каждой правке однострочника. Тело-плечо без пола: срез трети носителя
-/// подозрителен при любом размере (одна константа #1409).
-/// Значение — `[api] section_guard_floor` (uwuwu#1726).
-pub(crate) fn section_guard_floor() -> usize {
-    crate::runtime_values::section_guard_floor()
 }
 
 impl TaskWriteUseCase {
@@ -106,7 +72,8 @@ impl TaskWriteUseCase {
     /// отказ по читаемости честен (Low дельта-раунда #1615: прежний
     /// «row #N is not on board» винил носитель за кеш-миссу). Кеш-вид,
     /// отличный от цели, возвращается как Cached — свежую сверку на
-    /// отказной ветке делает guard_canon. Громкие отказы None/Empty —
+    /// отказной ветке и на owner-word триггере (#2325) делает guard_canon.
+    /// Громкие отказы None/Empty —
     /// только при подтверждённом fresh (verifiable_current,
     /// контракт #1235/#1236).
     pub(super) async fn guard_current(
@@ -183,5 +150,30 @@ impl TaskWriteUseCase {
              fill them in (task_edit priority / automerge) and retry the transition",
             empty.join(", ")
         )))
+    }
+}
+
+/// Вердикт канона по верифицированному current: Some(answer_used) —
+/// переход легален (answer_used — ответ владельца понадобился для
+/// ребра), None — запрещён.
+pub(super) fn canon_verdict(
+    current: Status,
+    to: Status,
+    direct: bool,
+    depth: Depth,
+    owner_answer: Option<&str>,
+) -> Option<bool> {
+    if uwuwu_domain::Status::can_transition_with(current, to, direct, depth) {
+        Some(false)
+    } else if uwuwu_domain::Status::can_transition_with_answer(
+        current,
+        to,
+        direct,
+        depth,
+        owner_answer,
+    ) {
+        Some(true)
+    } else {
+        None
     }
 }
