@@ -81,10 +81,7 @@ async fn quota_of_other_provider_never_pauses_the_row() {
 #[tokio::test]
 async fn quota_of_stage_provider_pauses_the_row() {
     // Провайдер этапа — провайдер синтетического фикстура моделей (static).
-    let quota = Arc::new(FakeQuota::with_provider(
-        FakeQuotaState::Exhausted,
-        "test",
-    ));
+    let quota = Arc::new(FakeQuota::with_provider(FakeQuotaState::Exhausted, "test"));
     let (_board, _state, u) = quota_stall_fixture(Some(quota.clone()));
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.limit_paused, 1, "своя квота паузит строку");

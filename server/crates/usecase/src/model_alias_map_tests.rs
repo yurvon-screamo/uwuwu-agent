@@ -146,10 +146,7 @@ fn custom_assignment_moves_agent_and_its_runtime_alias() {
         SpawnModel::parse(FLASH_RAW).unwrap()
     );
     assert_eq!(models.alias_for_agent(Agent::Tester), ModelAlias::Flash);
-    assert_eq!(
-        models.for_default(),
-        SpawnModel::parse(SMART_RAW).unwrap()
-    );
+    assert_eq!(models.for_default(), SpawnModel::parse(SMART_RAW).unwrap());
     assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Smart));
 }
 
