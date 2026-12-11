@@ -15,7 +15,7 @@
 "server/crates/server/src/api/secrets_tests.rs" = 344
 "server/crates/server/src/api/test_support.rs" = 810
 "server/crates/server/src/api/tools.rs" = 3009
-"server/crates/server/src/api/tools_pins_tests.rs" = 4039
+"server/crates/server/src/api/tools_pins_tests.rs" = 4262
 "server/crates/server/src/api/tools_tests.rs" = 5963
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
 "server/crates/server/src/bots/runner.rs" = 364
@@ -50,8 +50,9 @@
 "server/crates/server/src/wiki/bootstrap.rs" = 285
 "server/crates/server/src/wiki/postgres_wiki.rs" = 301
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 374
+"server/crates/server/tests/comments_window_stand_e2e.rs" = 246
 "server/crates/server/tests/common/mod.rs" = 223
-"server/crates/server/tests/common/stand.rs" = 383
+"server/crates/server/tests/common/stand.rs" = 434
 "server/crates/server/tests/compaction_stall_stand_e2e.rs" = 236
 "server/crates/server/tests/complexity_stand_e2e.rs" = 375
 "server/crates/server/tests/config_memory_observe_contract.rs" = 480
