@@ -38,7 +38,7 @@ pub(crate) async fn task_card(
     let Some(r) = row else {
         return err(StatusCode::NOT_FOUND, &format!("task #{n}"));
     };
-    let comments = client
+    let comments = match client
         .query(
             "SELECT id, actor_kind, actor_ref, body, reply_to, \
              (extract(epoch from created_at)*1000)::bigint AS created_ms \
@@ -46,15 +46,21 @@ pub(crate) async fn task_card(
             &[&n],
         )
         .await
-        .unwrap_or_default();
-    let sessions = client
+    {
+        Ok(c) => c,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    };
+    let sessions = match client
         .query(
             "SELECT slot, session_id, (extract(epoch from claimed_at)*1000)::bigint AS claimed_ms \
              FROM task_sessions WHERE number = $1 AND cleared_at IS NULL ORDER BY slot, id",
             &[&n],
         )
         .await
-        .unwrap_or_default();
+    {
+        Ok(s) => s,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    };
     ok(json!({
         "number": r.get::<_, i64>("number"),
         "project": r.get::<_, String>("project"),

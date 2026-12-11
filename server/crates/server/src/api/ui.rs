@@ -1,8 +1,8 @@
 //! REST API интерфейса задач (#1531 С6): доски, карточка, цели,
-//! расписание, ремонтный набор владельца. Гейт — общий с вики-артефактом
-//! (кука oc_gate или OAuth-токен после #2318; статичный bearer не принимается).
-//! Записи идут юзкейсами писателя задач; ремонтные операции (override
-//! статуса, soft-delete/restore, abort) — прямые SQL-операции адаптера.
+//! расписание, ремонтный набор владельца. Гейт — `gate_ok` из http.rs:
+//! кука oc_gate опенкода или bearer сервера (bearer снимается слиянием
+//! #2318 — тогда останется только кука/OAuth, порядок зафиксирован в плане).
+//! Записи идут юзкейсами писателя задач и методами адаптера с журналом.
 
 use super::http::{gate_ok, AppState};
 use crate::board::PostgresBoard;
@@ -144,6 +144,9 @@ async fn board_view(
                         "number": r.get::<_, i64>("number"),
                         "title": r.get::<_, String>("title"),
                         "status": r.get::<_, String>("status"),
+                        "stage_slot": uwuwu_usecase::parse_status(&r.get::<_, String>("status"))
+                            .stage_slot()
+                            .map(uwuwu_usecase::slot_key),
                         "kind": r.get::<_, Option<String>>("kind"),
                         "priority": r.get::<_, String>("priority"),
                         "complexity": r.get::<_, String>("complexity"),
@@ -207,15 +210,4 @@ pub(crate) async fn project_of(ui: &UiState, number: i64) -> Option<String> {
         .await
         .ok()??;
     Some(row.get("project"))
-}
-
-/// Простая SQL-мутация ремонтного набора. Все подстановки — серверные
-/// литералы (имена статусов канона, числовые id), не пользовательский текст.
-pub(crate) async fn sql_exec(ui: &UiState, sql: &str) -> Result<(), String> {
-    let client = ui.pg.pool().get().await.map_err(|e| e.to_string())?;
-    client
-        .execute(sql, &[])
-        .await
-        .map(|_| ())
-        .map_err(|e| e.to_string())
 }

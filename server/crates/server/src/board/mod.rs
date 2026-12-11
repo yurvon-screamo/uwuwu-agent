@@ -3,9 +3,17 @@
 //! Порты прежние; семантика — как у MemoryHub, носитель — SQL.
 
 pub mod fields;
+pub mod fields_clean;
+pub mod fields_goals;
+pub mod fields_status;
+pub mod fields_store;
 pub mod import;
 pub mod import_task;
 pub mod repo;
+pub mod repo_read;
+pub mod repo_repair;
+pub mod repo_write;
+pub mod repo_write2;
 
 use crate::db;
 use deadpool_postgres::Pool;
@@ -47,16 +55,18 @@ impl PostgresBoard {
     }
 
     /// Журнал событий: строка в той же транзакции мутации.
-    pub async fn event_assoc(
+    pub async fn event_assoc_as(
         tx: &deadpool_postgres::Transaction<'_>,
         number: Option<i64>,
+        actor_kind: &str,
+        actor_ref: Option<&str>,
         op: &str,
         payload: &str,
     ) -> UsecaseResult<()> {
         tx.execute(
-            "INSERT INTO task_events (number, actor_kind, op, payload) \
-             VALUES ($1, 'agent', $2, $3::text::jsonb)",
-            &[&number, &op, &payload],
+            "INSERT INTO task_events (number, actor_kind, actor_ref, op, payload) \
+             VALUES ($1, $2, $3, $4, $5::text::jsonb)",
+            &[&number, &actor_kind, &actor_ref, &op, &payload],
         )
         .await
         .map_err(db::map_err)?;
@@ -79,7 +89,96 @@ pub async fn event(
     op: &str,
     payload: &str,
 ) -> UsecaseResult<()> {
-    PostgresBoard::event_assoc(tx, number, op, payload).await
+    event_as(tx, number, "agent", None, op, payload).await
+}
+
+/// Журнал событий с явным актором (ремонтный набор и REST-владелец).
+pub async fn event_as(
+    tx: &deadpool_postgres::Transaction<'_>,
+    number: Option<i64>,
+    actor_kind: &str,
+    actor_ref: Option<&str>,
+    op: &str,
+    payload: &str,
+) -> UsecaseResult<()> {
+    PostgresBoard::event_assoc_as(tx, number, actor_kind, actor_ref, op, payload).await
+}
+
+/// Исход ремонтной операции адаптера: обработчик маппит в HTTP-статусы.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repair {
+    Done,
+    NotFound,
+    AlreadyDeleted,
+    NotDeleted,
+    WrongStatus,
+}
+
+/// Батч-чтение полей доски одним запросом сессий (анти-N+1, Common-8 ревью):
+/// все текущие сессии одним SELECT вместо fields_of на строку.
+pub async fn fields_of_many(
+    client: &deadpool_postgres::Client,
+    rows: &[(u64, tokio_postgres::Row)],
+) -> UsecaseResult<Vec<TaskFields>> {
+    use std::collections::HashMap as StdHashMap;
+    let mut by_number: StdHashMap<u64, BTreeMap<Slot, SessionRef>> = StdHashMap::new();
+    if !rows.is_empty() {
+        let numbers: Vec<i64> = rows.iter().map(|(n, _)| *n as i64).collect();
+        let srows = client
+            .query(
+                "SELECT number, slot, session_id FROM task_sessions                  WHERE number = ANY($1) AND cleared_at IS NULL",
+                &[&numbers],
+            )
+            .await
+            .map_err(db::map_err)?;
+        for r in &srows {
+            let n = r.get::<_, i64>("number") as u64;
+            let slot_raw: String = r.get("slot");
+            let sid: String = r.get("session_id");
+            if let (Some(slot), Some(session)) = (slot_of_key(&slot_raw), SessionRef::parse(&sid)) {
+                by_number.entry(n).or_default().insert(slot, session);
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(rows.len());
+    for (number, row) in rows {
+        let branch: Option<String> = row.try_get("branch").unwrap_or(None);
+        let pr_url: Option<String> = row.try_get("pr_url").unwrap_or(None);
+        let vcs = match (branch, pr_url) {
+            (Some(b), Some(p)) => match (BranchName::parse(&b), PrUrl::parse(&p)) {
+                (Some(branch), Some(url)) => Vcs::PullRequest { branch, url },
+                (Some(branch), None) => Vcs::Branch(branch),
+                _ => Vcs::Local,
+            },
+            (Some(b), None) => match BranchName::parse(&b) {
+                Some(branch) => Vcs::Branch(branch),
+                None => Vcs::Local,
+            },
+            (None, Some(p)) => match PrUrl::parse(&p) {
+                Some(url) => Vcs::Artifact { url },
+                None => Vcs::Local,
+            },
+            (None, None) => Vcs::Local,
+        };
+        let mut assignments = by_number.remove(number).unwrap_or_default();
+        if let Some(s) = assignments.get(&Slot::Dev).cloned() {
+            assignments.insert(Slot::Design, s);
+        }
+        let priority_raw: String = row.get("priority");
+        let direct: bool = row.get("direct");
+        let mut fields = TaskFields::new(
+            assignments,
+            vcs,
+            uwuwu_usecase::parse_priority(&priority_raw),
+            direct,
+        );
+        let complexity_raw: String = row.get("complexity");
+        fields.set_complexity(uwuwu_usecase::parse_complexity(&complexity_raw));
+        let depth_raw: String = row.get("depth");
+        fields.set_depth(uwuwu_usecase::parse_depth(&depth_raw));
+        out.push(fields);
+    }
+    Ok(out)
 }
 
 /// Строка tasks в доменный Task (без полей сессий/ветки — их ставит fields_of).

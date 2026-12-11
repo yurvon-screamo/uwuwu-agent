@@ -1,15 +1,42 @@
-//! REST-обработчики интерфейса задач (#1531 С6), часть: мутации карточки.
+//! REST-обработчики интерфейса задач (#1531 С6): правки карточки и
+//! комментарии владельца. Валидация значений — строго на границе:
+//! неизвестный статус/depth/kind отклоняется, а не молча теряется.
 
 use super::http::AppState;
+use super::ui::{err, gate, ok, project_of, ui};
+use crate::board::Repair;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
+use uwuwu_domain::Status;
 use uwuwu_usecase::{TaskPatch, TaskWriter};
 
-use super::ui::{err, gate, ok, project_of, sql_exec, ui};
+/// Строгий разбор статуса по каноническим и легаси-именам носителя.
+fn parse_status_strict(raw: &str) -> Option<Status> {
+    const ALL: [Status; 15] = [
+        Status::Draft,
+        Status::Analys,
+        Status::ReviewAnalys,
+        Status::Todo,
+        Status::Design,
+        Status::ReviewPlan,
+        Status::InProgress,
+        Status::ReviewResult,
+        Status::Testing,
+        Status::ReviewTesting,
+        Status::UserReview,
+        Status::Done,
+        Status::NeedsAttention,
+        Status::Wait,
+        Status::Deleted,
+    ];
+    ALL.into_iter()
+        .find(|s| uwuwu_usecase::status_names(*s).contains(&raw.trim()))
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct PatchTaskBody {
     status: Option<String>,
@@ -40,37 +67,57 @@ pub(crate) async fn patch_task(
         Some(p) => p,
         None => return err(StatusCode::NOT_FOUND, &format!("task #{n}")),
     };
-    if b.override_status == Some(true) {
-        if let Some(raw) = &b.status {
-            let status = uwuwu_usecase::parse_status(raw);
-            let name = uwuwu_usecase::status_name(status);
-            if let Err(e) = sql_exec(
-                &ui,
-                &format!(
-                    "UPDATE tasks SET status = '{name}', updated_at = now() WHERE number = {n}"
-                ),
-            )
-            .await
-            {
-                return err(StatusCode::INTERNAL_SERVER_ERROR, &e);
+    // Строгая валидация до любых мутаций (Common-1 ревью).
+    let status = match b.status.as_deref() {
+        Some(raw) => match parse_status_strict(raw) {
+            Some(s) => Some(s),
+            None => {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    &format!("неизвестный статус «{raw}»"),
+                )
             }
-            return ok(json!({ "number": n, "status": name }));
-        }
+        },
+        None => None,
+    };
+    let depth = match b.depth.as_deref() {
+        Some(raw) => match uwuwu_usecase::parse_depth_strict(raw) {
+            Ok(d) => Some(d),
+            Err(e) => return err(StatusCode::BAD_REQUEST, &e),
+        },
+        None => None,
+    };
+    let kind = match b.kind.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => match uwuwu_usecase::parse_task_type(raw) {
+            Some(k) => Some(k),
+            None => return err(StatusCode::BAD_REQUEST, &format!("неизвестный тип «{raw}»")),
+        },
+        _ => None,
+    };
+    if b.override_status == Some(true) {
+        let Some(status) = status else {
+            return err(StatusCode::BAD_REQUEST, "override_status без status");
+        };
+        return match ui.pg.override_status(n as u64, status, "owner").await {
+            Ok(Repair::Done) => {
+                ok(json!({ "number": n, "status": uwuwu_usecase::status_name(status) }))
+            }
+            Ok(Repair::NotFound) => err(StatusCode::NOT_FOUND, &format!("task #{n}")),
+            Ok(_) => err(StatusCode::BAD_REQUEST, "override не применён"),
+            Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+        };
     }
     let patch = TaskPatch {
-        status: b.status.as_deref().map(uwuwu_usecase::parse_status),
+        status,
         branch: b.branch,
         pr: b.pr,
         priority: b.priority,
         complexity: b.complexity,
         title: b.title,
         automerge: b.automerge,
-        depth: b
-            .depth
-            .as_deref()
-            .and_then(|d| uwuwu_usecase::parse_depth_strict(d).ok()),
+        depth,
         direct: None,
-        kind: b.kind.as_deref().and_then(uwuwu_usecase::parse_task_type),
+        kind,
         owner_answer: None,
         verdict: None,
     };
@@ -98,22 +145,24 @@ pub(crate) async fn post_comment(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
+    let reply_to = match b.reply_to.as_deref() {
+        Some(raw) => match raw.trim().parse::<i64>() {
+            Ok(v) => Some(v),
+            Err(_) => {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    &format!("reply_to «{raw}» не является id комментария"),
+                )
+            }
+        },
+        None => None,
+    };
     match ui
-        .writer
-        .comment(n as u64, &b.text, b.reply_to.as_deref())
+        .pg
+        .post_comment_as(n as u64, &b.text, "owner", reply_to)
         .await
     {
-        Ok(posted) => {
-            // REST-пост — владелец: адаптер пишет 'agent', актор правим по id
-            if let Some(id) = posted.database_id {
-                let _ = sql_exec(
-                    &ui,
-                    &format!("UPDATE task_comments SET actor_kind = 'owner' WHERE id = {id}"),
-                )
-                .await;
-            }
-            ok(json!({ "id": posted.database_id, "node_id": posted.node_id }))
-        }
+        Ok(posted) => ok(json!({ "id": posted.database_id, "node_id": posted.node_id })),
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }

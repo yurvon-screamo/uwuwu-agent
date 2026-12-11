@@ -73,6 +73,11 @@ impl GoalsView {
         }
         let goals = self.repo.open_goals(project).await?;
         if goals.is_empty() {
+            if self.carrier_url.is_empty() {
+                return Ok(
+                    "no goals set for the project (maintained by the owner in the UI)".to_string(),
+                );
+            }
             return Ok(format!(
                 "no goals set for the project (the carrier: hub-repo milestones; \
                  maintained by the owner in the UI: {})",

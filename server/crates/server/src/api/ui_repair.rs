@@ -1,9 +1,11 @@
 //! REST-обработчики интерфейса задач (#1531 С6): ремонтный набор карточки.
+//! Все мутации идут методами адаптера (транзакция + журнал событий с актором
+//! owner/system), без прямых SQL в обработчиках.
 
 use super::http::AppState;
-use super::ui::{err, gate, ok, project_of, sql_exec, ui};
-use axum::extract::Path;
-use axum::extract::State;
+use super::ui::{err, gate, ok, project_of, ui};
+use crate::board::{family_slot, Repair};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde::Deserialize;
@@ -15,6 +17,39 @@ use uwuwu_usecase::{TaskBoardRepo, TaskWriter};
 #[derive(Debug, Deserialize)]
 pub(crate) struct ReasonBody {
     reason: Option<String>,
+}
+
+fn repair_response(n: i64, r: Repair, ok_status: &str) -> axum::response::Response {
+    match r {
+        Repair::Done => ok(json!({ "number": n, "status": ok_status })),
+        Repair::NotFound => err(StatusCode::NOT_FOUND, &format!("task #{n}")),
+        Repair::AlreadyDeleted => err(StatusCode::BAD_REQUEST, &format!("task #{n} уже удалена")),
+        Repair::NotDeleted => err(StatusCode::BAD_REQUEST, &format!("task #{n} не удалена")),
+        Repair::WrongStatus => err(
+            StatusCode::BAD_REQUEST,
+            &format!("task #{n} не в Done/Deleted — возвращать нечего"),
+        ),
+    }
+}
+
+async fn reason_comment(
+    ui_state: &super::ui::UiState,
+    n: i64,
+    reason: Option<&str>,
+) -> Result<(), Box<axum::response::Response>> {
+    if let Some(text) = reason.filter(|r| !r.trim().is_empty()) {
+        if let Err(e) = ui_state
+            .pg
+            .post_comment_as(n as u64, text, "system", None)
+            .await
+        {
+            return Err(Box::new(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &e.to_string(),
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) async fn close_task(
@@ -29,8 +64,8 @@ pub(crate) async fn close_task(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    if let Some(reason) = b.reason.as_deref().filter(|r| !r.trim().is_empty()) {
-        let _ = ui.writer.comment(n as u64, reason, None).await;
+    if let Err(resp) = reason_comment(&ui, n, b.reason.as_deref()).await {
+        return *resp;
     }
     match ui.writer.close(n as u64, false).await {
         Ok(()) => ok(json!({ "number": n, "status": "Done" })),
@@ -50,18 +85,18 @@ pub(crate) async fn reopen_task(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    if let Err(e) = sql_exec(
-        &ui,
-        &format!("UPDATE tasks SET status = 'In Progress', closed_at = NULL, prev_status = NULL, updated_at = now() WHERE number = {n}"),
-    )
-    .await
-    {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, &e);
+    match ui.pg.reopen_row(n as u64, "owner").await {
+        Ok(r) => {
+            let resp = repair_response(n, r, "In Progress");
+            if r == Repair::Done {
+                if let Err(resp) = reason_comment(&ui, n, b.reason.as_deref()).await {
+                    return *resp;
+                }
+            }
+            resp
+        }
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
-    if let Some(reason) = b.reason.as_deref().filter(|r| !r.trim().is_empty()) {
-        let _ = ui.writer.comment(n as u64, reason, None).await;
-    }
-    ok(json!({ "number": n, "status": "In Progress" }))
 }
 
 pub(crate) async fn delete_task(
@@ -75,14 +110,9 @@ pub(crate) async fn delete_task(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    match sql_exec(
-        &ui,
-        &format!("UPDATE tasks SET prev_status = status, status = 'Deleted', updated_at = now() WHERE number = {n}"),
-    )
-    .await
-    {
-        Ok(()) => ok(json!({ "number": n, "status": "Deleted" })),
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    match ui.pg.soft_delete(n as u64, "owner").await {
+        Ok(r) => repair_response(n, r, "Deleted"),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
 
@@ -97,14 +127,9 @@ pub(crate) async fn restore_task(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    match sql_exec(
-        &ui,
-        &format!("UPDATE tasks SET status = COALESCE(prev_status, 'Todo'), prev_status = NULL, updated_at = now() WHERE number = {n}"),
-    )
-    .await
-    {
-        Ok(()) => ok(json!({ "number": n, "restored": true })),
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    match ui.pg.restore_row_repair(n as u64, "owner").await {
+        Ok(r) => repair_response(n, r, "restored"),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
 
@@ -168,10 +193,12 @@ pub(crate) async fn abort_task(
             ),
         );
     };
+    // семейный слот хранится под ключом dev (Design|Dev делят ячейку)
+    let key = uwuwu_usecase::slot_key(family_slot(slot));
     let session_row = client
         .query_opt(
             "SELECT session_id FROM task_sessions WHERE number = $1 AND slot = $2 AND cleared_at IS NULL ORDER BY id DESC LIMIT 1",
-            &[&n, &uwuwu_usecase::slot_key(slot)],
+            &[&n, &key],
         )
         .await;
     let session_id = match session_row {

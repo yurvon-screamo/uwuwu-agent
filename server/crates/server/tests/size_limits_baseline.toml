@@ -17,10 +17,13 @@
 "server/crates/server/src/api/tools.rs" = 3009
 "server/crates/server/src/api/tools_pins_tests.rs" = 4262
 "server/crates/server/src/api/tools_tests.rs" = 5963
-"server/crates/server/src/api/ui.rs" = 221
+"server/crates/server/src/api/ui.rs" = 213
+"server/crates/server/src/api/ui_crons.rs" = 204
+"server/crates/server/src/api/ui_repair.rs" = 222
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
-"server/crates/server/src/board/fields.rs" = 523
-"server/crates/server/src/board/repo.rs" = 634
+"server/crates/server/src/board/mod.rs" = 295
+"server/crates/server/src/board/repo_write.rs" = 210
+"server/crates/server/src/board/repo_write2.rs" = 218
 "server/crates/server/src/bots/runner.rs" = 364
 "server/crates/server/src/bots/runner_tests.rs" = 3491
 "server/crates/server/src/bots/supervisor.rs" = 640
@@ -160,10 +163,22 @@ ordinal = 1
 lines = 540
 
 [[functions]]
-file = "server/crates/server/src/board/fields.rs"
-name = "store"
+file = "server/crates/server/src/board/fields_store.rs"
+name = "store_impl"
 ordinal = 1
-lines = 139
+lines = 143
+
+[[functions]]
+file = "server/crates/server/src/board/import.rs"
+name = "import_hub"
+ordinal = 1
+lines = 112
+
+[[functions]]
+file = "server/crates/server/src/board/import_task.rs"
+name = "import_task"
+ordinal = 1
+lines = 118
 
 [[functions]]
 file = "server/crates/server/src/bots/supervisor.rs"

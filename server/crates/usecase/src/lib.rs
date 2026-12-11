@@ -46,7 +46,9 @@ pub use bots::{
     build_prompt, chunk_reply, classify_message, parse_bot_doc_with_aliases, plan_action,
     BotStateStore, TelegramGateway, TgMessage, TgUpdate,
 };
-pub use crons::{cron_name, jst_stamp, parse_schedule_text, CronUseCase, FireOutcome};
+pub use crons::{
+    cron_name, jst_stamp, parse_master, parse_schedule_text, CronUseCase, FireOutcome,
+};
 pub use docs_delete::{
     DeleteGuard, DeleteReceipt, DeleteRefusal, DeleteRequest, DocsDeleteUseCase,
 };

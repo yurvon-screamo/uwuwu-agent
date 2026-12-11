@@ -55,6 +55,7 @@ pub async fn import_task(
     project: &str,
     board: &str,
     task: &Task,
+    delta: bool,
     report_tasks: &mut usize,
     report_comments: &mut usize,
     report_sessions: &mut usize,
@@ -112,16 +113,36 @@ pub async fn import_task(
             if slot == uwuwu_domain::Slot::Design {
                 continue;
             }
-            tx.execute(
-                "INSERT INTO task_sessions (number, slot, session_id) \
-                 SELECT $1,$2,$3 WHERE NOT EXISTS \
-                 (SELECT 1 FROM task_sessions WHERE number=$1 AND slot=$2 AND session_id=$3 AND cleared_at IS NULL)",
-                &[&(number as i64), &key, &s.as_str().to_string()],
-            )
-            .await
-            .map_err(db::map_err)?;
-            *report_sessions += 1;
+            let affected = tx
+                .execute(
+                    "INSERT INTO task_sessions (number, slot, session_id) \
+                     SELECT $1,$2,$3 WHERE NOT EXISTS \
+                     (SELECT 1 FROM task_sessions WHERE number=$1 AND slot=$2 AND session_id=$3 AND cleared_at IS NULL)",
+                    &[&(number as i64), &key, &s.as_str().to_string()],
+                )
+                .await
+                .map_err(db::map_err)?;
+            *report_sessions += affected as usize;
         }
+    }
+    if delta {
+        // Дельта: сессии, снятые в хабе после снапшота, гасим в копии.
+        let keys: Vec<String> = uwuwu_domain::Slot::ALL
+            .into_iter()
+            .filter(|slot| *slot != uwuwu_domain::Slot::Design)
+            .filter_map(|slot| {
+                fields
+                    .session(slot)
+                    .map(|s| format!("{}={}", uwuwu_usecase::slot_key(slot), s.as_str()))
+            })
+            .collect();
+        tx.execute(
+            "UPDATE task_sessions SET cleared_at = now() WHERE number = $1 AND cleared_at IS NULL \
+             AND NOT ((slot || '=' || session_id) = ANY($2))",
+            &[&(number as i64), &keys],
+        )
+        .await
+        .map_err(db::map_err)?;
     }
     for c in &view.comments {
         let node = if c.id.is_empty() {
@@ -129,15 +150,16 @@ pub async fn import_task(
         } else {
             c.id.clone()
         };
-        tx.execute(
-            "INSERT INTO task_comments (node_id, number, actor_kind, body, created_at) \
-             VALUES ($1,$2,'unknown',$3, to_timestamp($4::double precision/1000.0)) \
-             ON CONFLICT (node_id) DO NOTHING",
-            &[&node, &(number as i64), &c.body, &(c.created_ms as i64)],
-        )
-        .await
-        .map_err(db::map_err)?;
-        (*report_comments) += 1;
+        let affected = tx
+            .execute(
+                "INSERT INTO task_comments (node_id, number, actor_kind, body, created_at) \
+                 VALUES ($1,$2,'unknown',$3, to_timestamp($4::double precision/1000.0)) \
+                 ON CONFLICT (node_id) DO NOTHING",
+                &[&node, &(number as i64), &c.body, &(c.created_ms as i64)],
+            )
+            .await
+            .map_err(db::map_err)?;
+        *report_comments += affected as usize;
     }
     super::event(&tx, Some(number as i64), "import", "{}").await?;
     tx.commit().await.map_err(db::map_err)?;

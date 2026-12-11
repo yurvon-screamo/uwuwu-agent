@@ -32,6 +32,7 @@ pub async fn import_hub(
     delta: bool,
     source: &dyn TaskBoardRepo,
 ) -> UsecaseResult<ImportReport> {
+    db::migrations::migrate(database_url).await?;
     let pool = db::open_pool(database_url)?;
     let client = pool.get().await.map_err(db::map_err)?;
     let existing: i64 = client
@@ -60,6 +61,7 @@ pub async fn import_hub(
                 project,
                 board,
                 task,
+                delta,
                 &mut report.tasks,
                 &mut report.comments,
                 &mut report.sessions,
@@ -74,7 +76,7 @@ pub async fn import_hub(
             Some(v) => v,
             None => continue,
         };
-        client
+        let affected = client
             .execute(
                 "INSERT INTO goals (id, project, title, body, status) VALUES ($1,$2,$3,$4,$5) \
                  ON CONFLICT (id) DO UPDATE SET project=EXCLUDED.project, title=EXCLUDED.title, \
@@ -89,7 +91,7 @@ pub async fn import_hub(
             )
             .await
             .map_err(db::map_err)?;
-        report.goals += 1;
+        report.goals += affected as usize;
     }
     client
         .execute(
@@ -98,5 +100,39 @@ pub async fn import_hub(
         )
         .await
         .map_err(db::map_err)?;
+    client
+        .execute(
+            "SELECT setval('goals_id_seq', COALESCE((SELECT max(id) FROM goals), 0) + 1, false)",
+            &[],
+        )
+        .await
+        .map_err(db::map_err)?;
+    // Сверка счётчиков с БД (Common-3 ревью): в снапшот-режиме БД была пуста,
+    // итоги обязаны совпасть точно; в дельте — не меньше отчётных.
+    let db_tasks: i64 = client
+        .query_one("SELECT count(*) FROM tasks", &[])
+        .await
+        .map_err(db::map_err)?
+        .get(0);
+    let db_comments: i64 = client
+        .query_one("SELECT count(*) FROM task_comments", &[])
+        .await
+        .map_err(db::map_err)?
+        .get(0);
+    let db_goals: i64 = client
+        .query_one("SELECT count(*) FROM goals", &[])
+        .await
+        .map_err(db::map_err)?
+        .get(0);
+    let mismatch = !delta
+        && (db_tasks as usize != report.tasks
+            || db_comments as usize != report.comments
+            || db_goals as usize != report.goals);
+    if mismatch {
+        return Err(uwuwu_usecase::UsecaseError::State(format!(
+            "import reconcile mismatch: db tasks={db_tasks} comments={db_comments} goals={db_goals} vs report tasks={} comments={} goals={}",
+            report.tasks, report.comments, report.goals
+        )));
+    }
     Ok(report)
 }

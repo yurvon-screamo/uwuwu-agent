@@ -18,6 +18,8 @@ port = 8090
 
 [hub]
 repo = "yurvon-screamo/uwuwu-hub"
+# драйвер носителя задач: "github" (дефолт) | "postgres" (своя БД #1531, нужен DATABASE_URL) | "memory" (стенд)
+driver = "github"
 # токен: env GH_TOKEN
 # Gitea-инстансы PR-гейта: env GITEA_TOKENS («host=token,host=token», #1269);
 # нет/пусто — Gitea-PR ждут владельца в Review (Foreign), деплой не ломается

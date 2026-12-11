@@ -3,7 +3,7 @@
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Sender;
 
 #[derive(Clone)]
 pub struct Api {
@@ -25,6 +25,7 @@ pub struct TaskRow {
     pub number: i64,
     pub title: String,
     pub status: String,
+    pub stage_slot: Option<String>,
     pub kind: Option<String>,
     pub priority: String,
     pub complexity: String,
@@ -81,6 +82,8 @@ pub struct CronRow {
     pub title: String,
     pub schedule: String,
     pub project: String,
+    pub agent: Option<String>,
+    pub last_fire_ms: Option<i64>,
     pub body: String,
 }
 
@@ -138,25 +141,23 @@ impl Api {
     pub fn spawn_projects(&self, tx: Sender<Msg>) {
         let api = self.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(Msg::Projects(api.fetch_projects()));
+            let _ = tx.send(match api.fetch_projects() {
+                Ok(list) => Msg::Projects(list),
+                Err(e) => Msg::Done(Err(e)),
+            });
         });
     }
 
-    fn fetch_projects(&self) -> Vec<String> {
-        match self.get_json("/api/projects") {
-            Ok(v) => v["projects"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|p| p["name"].as_str().map(|s| s.to_string()))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            Err(e) => {
-                eprintln!("projects: {e}");
-                Vec::new()
-            }
-        }
+    fn fetch_projects(&self) -> Result<Vec<String>, String> {
+        let v = self.get_json("/api/projects")?;
+        Ok(v["projects"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p["name"].as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     pub fn spawn_board(&self, tx: Sender<Msg>, project: String) {

@@ -7,6 +7,7 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
+use uwuwu_domain::AgentSlot;
 
 use super::ui::{err, gate, ok, ui};
 pub(crate) async fn list_crons(
@@ -21,14 +22,23 @@ pub(crate) async fn list_crons(
     };
     match ui.crons.masters(None).await {
         Ok(masters) => ok(json!({
-            "crons": masters.iter().map(|m| json!({
-                "name": uwuwu_usecase::cron_name(&m.slug),
-                "slug": m.slug,
-                "title": m.title,
-                "schedule": uwuwu_usecase::schedule_label(&m.schedule),
-                "project": m.project,
-                "body": m.body,
-            })).collect::<Vec<_>>()
+            "crons": masters.iter().map(|m| {
+                let agent = match &m.agent {
+                    AgentSlot::Default => "default".to_string(),
+                    AgentSlot::Role(a) => uwuwu_usecase::agent_name(*a).to_string(),
+                };
+                let row = ui.crons.state.cron_row(uwuwu_usecase::cron_name(&m.slug));
+                json!({
+                    "name": uwuwu_usecase::cron_name(&m.slug),
+                    "slug": m.slug,
+                    "title": m.title,
+                    "schedule": uwuwu_usecase::schedule_label(&m.schedule),
+                    "project": m.project,
+                    "agent": agent,
+                    "last_fire_ms": row.last_fire_ms,
+                    "body": m.body,
+                })
+            }).collect::<Vec<_>>()
         })),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
@@ -42,6 +52,10 @@ pub(crate) struct CronBody {
     project: String,
     agent: Option<String>,
     body: Option<String>,
+}
+
+fn fm_field_ok(v: &str) -> bool {
+    !v.contains('\n') && !v.contains('\r')
 }
 
 fn cron_doc(b: &CronBody, name: &str) -> String {
@@ -69,10 +83,32 @@ pub(crate) async fn create_cron(
     if uwuwu_usecase::parse_schedule_text(&b.schedule).is_none() {
         return err(StatusCode::BAD_REQUEST, "невалидное расписание");
     }
+    if !fm_field_ok(&b.name) || b.name.trim_matches('/').contains('/') {
+        return err(StatusCode::BAD_REQUEST, "имя крона невалидно");
+    }
+    if !fm_field_ok(&b.schedule) || !fm_field_ok(&b.project) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "поля не должны содержать переводов строк",
+        );
+    }
     let slug = format!("cron/{}/README", b.name.trim_matches('/'));
+    match ui.wiki.read_doc(&slug).await {
+        Ok(Some(_)) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                &format!("крон «{}» уже существует", b.name),
+            )
+        }
+        Ok(None) => {}
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
     let doc = cron_doc(&b, &b.name);
     match ui.wiki.write_doc(&slug, &doc, "cron create from UI").await {
-        Ok(()) => ok(json!({ "name": b.name, "slug": slug })),
+        Ok(()) => match verify_cron_roundtrip(&ui, &slug, &b).await {
+            Ok(()) => ok(json!({ "name": b.name, "slug": slug })),
+            Err(resp) => *resp,
+        },
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
@@ -92,11 +128,52 @@ pub(crate) async fn edit_cron(
     if uwuwu_usecase::parse_schedule_text(&b.schedule).is_none() {
         return err(StatusCode::BAD_REQUEST, "невалидное расписание");
     }
+    if !fm_field_ok(&b.schedule) || !fm_field_ok(&b.project) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "поля не должны содержать переводов строк",
+        );
+    }
     let slug = format!("cron/{name}/README");
     let doc = cron_doc(&b, &name);
     match ui.wiki.write_doc(&slug, &doc, "cron edit from UI").await {
-        Ok(()) => ok(json!({ "name": name, "slug": slug })),
+        Ok(()) => match verify_cron_roundtrip(&ui, &slug, &b).await {
+            Ok(()) => ok(json!({ "name": name, "slug": slug })),
+            Err(resp) => *resp,
+        },
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// Round-trip проверка записи мастера тем же парсером, что читает демон.
+async fn verify_cron_roundtrip(
+    ui: &super::ui::UiState,
+    slug: &str,
+    b: &CronBody,
+) -> Result<(), Box<axum::response::Response>> {
+    let md = match ui.wiki.read_doc(slug).await {
+        Ok(Some(md)) => md,
+        Ok(None) => {
+            return Err(Box::new(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "cron roundtrip: мастер не читается после записи",
+            )))
+        }
+        Err(e) => {
+            return Err(Box::new(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &e.to_string(),
+            )))
+        }
+    };
+    let parsed = uwuwu_usecase::parse_master(slug, &md);
+    let expected = uwuwu_usecase::parse_schedule_text(&b.schedule);
+    match (parsed, expected) {
+        (Some(m), Some(exp)) if m.schedule == exp && m.project == b.project => Ok(()),
+        _ => Err(Box::new(err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "cron roundtrip: записанный мастер не парсится обратно с теми же полями",
+        ))),
     }
 }
 
