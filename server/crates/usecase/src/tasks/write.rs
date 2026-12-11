@@ -227,6 +227,32 @@ fn verifiable_current(board: &str, number: u64, status: Option<Status>) -> Useca
     }
 }
 
+/// Триггер свежего чтения носителя в ветке Cached канон-гарда (#2325,
+/// вариант А): ответ владельца передан (непуст после trim) ИЛИ цель
+/// owner-word-способна — возврат из Needs attention в стадию-источник
+/// (`can_resume_after_answer`) или подъём драфта в Todo. Чистый предикат
+/// вынесен из `guard_canon`, чтобы не наращивать ветвления в самой
+/// нагруженной функции файла (qlty function-complexity, ревью #2325).
+fn owner_word_fresh_trigger(to: Status, owner_answer: Option<&str>) -> bool {
+    let answered = owner_answer.is_some_and(|answer| !answer.trim().is_empty());
+    answered || uwuwu_domain::Status::can_resume_after_answer(to) || to == Status::Todo
+}
+
+/// Событие отставания кеш-вида гарда (#1615/#2325): только при реальном
+/// расхождении свежего носителя и кеша — совпавший owner-word переход
+/// платит рид молча, иначе сигнал класса #1612 утонет в шуме.
+fn warn_guard_stale_cache(number: u64, cached: Status, fresh: Status) {
+    if fresh != cached {
+        tracing::warn!(
+            event = "board.guard_stale_cache",
+            number,
+            cached = %naming::status_name(cached),
+            fresh = %naming::status_name(fresh),
+            "Кеш-вид гарда отстал от носителя — переход проведён по свежему чтению (#1615/#2325)"
+        );
+    }
+}
+
 /// Точечная правка ячеек: None — не трогаем.
 #[derive(Debug, Clone, Default)]
 pub struct TaskPatch {
@@ -1622,7 +1648,8 @@ impl TaskWriteUseCase {
     /// отказ по читаемости честен (Low дельта-раунда #1615: прежний
     /// «row #N is not on board» винил носитель за кеш-миссу). Кеш-вид,
     /// отличный от цели, возвращается как Cached — свежую сверку на
-    /// отказной ветке делает guard_canon. Громкие отказы None/Empty —
+    /// отказной ветке и на owner-word триггере (#2325) делает guard_canon.
+    /// Громкие отказы None/Empty —
     /// только при подтверждённом fresh (verifiable_current,
     /// контракт #1235/#1236).
     async fn guard_current(
@@ -1652,9 +1679,13 @@ impl TaskWriteUseCase {
     }
 
     /// Гард канона перехода edit(): попытка по кеш-виду (wt-щит #1346,
-    /// fast path — fresh-рид не тратится на легальные переходы);
-    /// грядущий отказ сверяется со свежим носителем (#1615): кеш-вид за
-    /// пределами wt-окна мог отстать от носителя — REST items-индекс
+    /// fast path — fresh-рид не тратится на легальные переходы вне
+    /// owner-word триггера); грядущий отказ сверяется со свежим носителем
+    /// (#1615), а переданный ответ или owner-word-способная цель — всегда
+    /// судятся по свежему носителю (#2325 вариант А): легальный по кешу
+    /// переход может прятать носитель Needs attention/Draft, чьё ребро без
+    /// ответа запрещено. Кеш-вид за пределами wt-окна мог отстать от
+    /// носителя — REST items-индекс
     /// пере-фетчится внутри wt-окна и при read-лаге листа минутного
     /// масштаба несёт до-записный статус ещё минуты (инстанс #1612:
     /// честный носитель «Review Analys», кеш показывал «Analys»,
@@ -1662,8 +1693,8 @@ impl TaskWriteUseCase {
     /// «вне канона», вердикт ревьювера висел в воздухе). Отказ
     /// конвейерной стадии дорог (ложная эскалация живой строки).
     /// Квотная дисциплина ADR-113/#1437: точечный GraphQL-рид только
-    /// на редких ветках — отказная, идемпотентная, нечитаемый кеш-вид
-    /// (один рид на вызов, без повторов).
+    /// на редких ветках — отказная, идемпотентная, нечитаемый кеш-вид,
+    /// owner-word триггер #2325 (один рид на вызов, без повторов).
     async fn guard_canon(
         &self,
         board: &str,
@@ -1711,21 +1742,31 @@ impl TaskWriteUseCase {
                 }))
             }
             GuardView::Cached(cached) => {
-                let (carrier_direct, carrier_depth) =
-                    self.carrier_classes(number, cached, status).await;
-                let direct = patch_direct.unwrap_or(carrier_direct);
-                let depth = patch_depth.unwrap_or(carrier_depth);
-                if uwuwu_domain::Status::can_transition_with(cached, status, direct, depth) {
-                    return Ok((cached, false));
-                }
-                if uwuwu_domain::Status::can_transition_with_answer(
-                    cached,
-                    status,
-                    direct,
-                    depth,
-                    owner_answer,
-                ) {
-                    return Ok((cached, true));
+                // #2325 вариант А: ответ передан или цель owner-word-способна
+                // (возврат из Needs attention в стадию-источник, подъём драфта
+                // в Todo) — кеш-вердикт недостоверен: легальный по кешу
+                // переход может прятать носитель Needs attention/Draft, чьё
+                // ребро без ответа запрещено, а вердикт с ответом ошибочно
+                // метится ignored. Такие переходы судятся по свежему носителю
+                // блоком ниже; быстрый путь без свежего рида сохраняется для
+                // прочих целей без ответа и для отказной сверки по кешу.
+                if !owner_word_fresh_trigger(status, owner_answer) {
+                    let (carrier_direct, carrier_depth) =
+                        self.carrier_classes(number, cached, status).await;
+                    let direct = patch_direct.unwrap_or(carrier_direct);
+                    let depth = patch_depth.unwrap_or(carrier_depth);
+                    if uwuwu_domain::Status::can_transition_with(cached, status, direct, depth) {
+                        return Ok((cached, false));
+                    }
+                    if uwuwu_domain::Status::can_transition_with_answer(
+                        cached,
+                        status,
+                        direct,
+                        depth,
+                        owner_answer,
+                    ) {
+                        return Ok((cached, true));
+                    }
                 }
                 let fresh = verifiable_current(
                     board,
@@ -1761,13 +1802,7 @@ impl TaskWriteUseCase {
                         depth,
                     }));
                 }
-                tracing::warn!(
-                    event = "board.guard_stale_cache",
-                    number,
-                    cached = %naming::status_name(cached),
-                    fresh = %naming::status_name(fresh),
-                    "Кеш-вид гарда отстал от носителя — переход проведён по свежему чтению (#1615)"
-                );
+                warn_guard_stale_cache(number, cached, fresh);
                 Ok((fresh, answer_used))
             }
         }
