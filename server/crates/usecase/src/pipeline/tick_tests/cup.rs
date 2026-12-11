@@ -1164,6 +1164,7 @@ async fn preempt_serves_spawn_newcomer_while_wakeup_continuation_holds() {
             vec![CommentRef {
                 id: "c502".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "владелец: продолжай".into(),
             }],
         )]

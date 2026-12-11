@@ -120,8 +120,8 @@ impl TaskBoardRepo for StaleBoard {
         Ok(())
     }
 
-    async fn post_comment(&self, _: u64, _: &str) -> UsecaseResult<String> {
-        Ok(String::new())
+    async fn post_comment(&self, _: u64, _: &str) -> UsecaseResult<crate::ports::PostedComment> {
+        Ok(crate::ports::PostedComment::default())
     }
 
     async fn close_issue(&self, _: u64) -> UsecaseResult<()> {
@@ -1374,6 +1374,31 @@ fn in_progress_board() -> Arc<StaleBoard> {
         fresh_reads: Mutex::new(0),
         fresh_err: false,
     })
+}
+
+/// #2270 (п. 9, недостающий пин): комбинированный патч direct + не-полная
+/// глубина одной правкой на чистой полной строке отказывает до записи
+/// (guard_class_pair в мастере после PR 657).
+#[tokio::test]
+async fn combined_direct_and_short_depth_patch_refused_on_clean_row() {
+    let board = in_progress_board();
+    let err = writer_with(board.clone(), Arc::new(EmptyFields))
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                direct: Some(true),
+                depth: Some(uwuwu_domain::Depth::Lite),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("direct + lite одной правкой — отказ");
+    assert!(
+        format!("{err}").contains("mutually exclusive"),
+        "отказ называет пару: {err}"
+    );
+    assert!(board.writes().is_empty(), "до гарда мутаций нет");
 }
 
 #[tokio::test]

@@ -473,8 +473,14 @@ pub(crate) fn fm_hash(task_get: &str) -> String {
         .to_string()
 }
 
-/// Номер задачи из квитанции «task #N …» (первое слово после префикса).
+/// Номер задачи из квитанции create (#2270): JSON-объект — поле
+/// `number`; legacy-строка «task #N …» — первое слово после префикса.
 pub(crate) fn receipt_number(receipt: &str) -> u64 {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(receipt) {
+        if let Some(n) = v["number"].as_u64() {
+            return n;
+        }
+    }
     receipt
         .trim_start_matches("task #")
         .split(' ')

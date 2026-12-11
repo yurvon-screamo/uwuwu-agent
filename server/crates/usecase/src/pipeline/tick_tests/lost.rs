@@ -792,6 +792,7 @@ async fn low_complexity_lost_resurrection_passes_peak() {
             vec![CommentRef {
                 id: "c1".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "доставка потеряна".into(),
             }],
             state,

@@ -409,7 +409,7 @@ impl QuestionsUseCase {
             .comment_verified_stateful(number, &body, None)
             .await;
         let (comment_id, stale) = match posted {
-            Ok(v) => v,
+            Ok((posted, stale)) => (posted.node_id, stale),
             Err(e) => {
                 // Вопрос не опубликован — счёт капа возвращается.
                 if bumped {
@@ -548,7 +548,7 @@ impl QuestionsUseCase {
             .writer
             .comment_verified_stateful(number, &body, Some(&anchor))
             .await?;
-        let (comment_id, stale) = posted;
+        let (comment_id, stale) = (posted.0.node_id, posted.1);
         if stale {
             tracing::warn!(
                 event = "question.post_unconfirmed",

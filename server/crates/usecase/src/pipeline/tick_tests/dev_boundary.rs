@@ -87,11 +87,13 @@ async fn boundary_compacts_and_delivers_verdict_to_same_session() {
         CommentRef {
             id: "old".into(),
             created_ms: 1000,
+            database_id: None,
             body: "старое".into(),
         },
         CommentRef {
             id: "verdict".into(),
             created_ms: 3000,
+            database_id: None,
             body: "approve: план ок".into(),
         },
     ];
@@ -200,6 +202,7 @@ async fn admitted_retry_delivers_verdict_without_second_compact() {
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
+        database_id: None,
         body: "approve: план ок".into(),
     }];
     let mut sessions = FakeSessions::new();
@@ -237,6 +240,7 @@ async fn admission_give_up_posts_without_duplicating_verdict() {
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
+        database_id: None,
         body: "approve: план ок".into(),
     }];
     let mut sessions = FakeSessions::new();
@@ -416,6 +420,7 @@ async fn post_failure_keeps_record_at_limit_and_retries_only_post() {
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
+        database_id: None,
         body: "approve: план ок".into(),
     }];
     let (mut usecase, board, sessions) = boundary_usecase(
@@ -580,6 +585,7 @@ async fn approve_after_pause_marks_boundary_without_adjacent_phase() {
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
+        database_id: None,
         body: "approve: план ок".into(),
     }];
     let (usecase, _, sessions) = boundary_usecase(vec![task], comments, sessions, state.clone());
@@ -620,6 +626,7 @@ async fn plan_reviewer_activity_at_verdict_time_marks_boundary() {
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
+        database_id: None,
         body: "approve: план ок".into(),
     }];
     let (usecase, _, sessions) = boundary_usecase(vec![task], comments, sessions, state);
@@ -658,6 +665,7 @@ async fn assert_no_boundary_compaction(number: u64, prev: Status, with_verdict: 
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
+        database_id: None,
         body: "approve: план ок".into(),
     }];
     let (usecase, _, sessions) = boundary_usecase(vec![task], comments, sessions, state);
@@ -706,11 +714,13 @@ async fn needs_attention_return_delivers_prompt_without_compaction() {
         CommentRef {
             id: "old".into(),
             created_ms: 1000,
+            database_id: None,
             body: "старое".into(),
         },
         CommentRef {
             id: "owner".into(),
             created_ms: 3000,
+            database_id: None,
             body: "ответ владельца: делай дальше".into(),
         },
     ];
@@ -918,11 +928,13 @@ async fn resume_give_up_at_limit_posts_fallback_and_clears_record() {
         CommentRef {
             id: "old".into(),
             created_ms: 1000,
+            database_id: None,
             body: "старое".into(),
         },
         CommentRef {
             id: "owner".into(),
             created_ms: 3000,
+            database_id: None,
             body: "ответ владельца: делай дальше".into(),
         },
     ];
@@ -1099,6 +1111,7 @@ async fn result_review_approve_after_pause_does_not_compact_dev() {
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
+        database_id: None,
         body: "approve: код ок".into(),
     }];
     let (usecase, _, sessions) = boundary_usecase(vec![task], comments, sessions, state);
@@ -1242,6 +1255,7 @@ async fn unreadable_reviewer_probe_does_not_compact_dev() {
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
+        database_id: None,
         body: "approve: код ок".into(),
     }];
     let (usecase, _, sessions) = boundary_usecase(vec![task], comments, sessions, state);
@@ -1295,6 +1309,7 @@ async fn stale_plan_reviewer_does_not_compact_dev() {
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
+        database_id: None,
         body: "approve: план ок".into(),
     }];
     let (usecase, _, sessions) = boundary_usecase(vec![task], comments, sessions, state);
@@ -1322,6 +1337,7 @@ async fn tail_read_failure_keeps_record_at_limit_and_posts_next_tick() {
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
+        database_id: None,
         body: "approve: план ок".into(),
     }];
     let (mut usecase, board, sessions) = boundary_usecase(
@@ -1371,6 +1387,7 @@ async fn admitted_give_up_post_carries_verdict_and_plan_reference() {
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
+        database_id: None,
         body: "approve: план ок".into(),
     }];
     let mut sessions = FakeSessions::new();
@@ -1455,6 +1472,7 @@ async fn agent_pin_failure_keeps_record_and_sends_no_prompt() {
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
+        database_id: None,
         body: "approve: план ок".into(),
     }];
     let (usecase, _, sessions) = boundary_usecase(
@@ -1497,6 +1515,7 @@ async fn running_compaction_blocks_second_admission() {
     let comments = vec![CommentRef {
         id: "verdict".into(),
         created_ms: 3000,
+        database_id: None,
         body: "approve: план ок".into(),
     }];
     let (usecase, _, sessions) = boundary_usecase(
@@ -1563,11 +1582,13 @@ async fn boundary_prompt_advances_seen_cursor() {
         CommentRef {
             id: "old".into(),
             created_ms: 1000,
+            database_id: None,
             body: "старое".into(),
         },
         CommentRef {
             id: "verdict".into(),
             created_ms: 3000,
+            database_id: None,
             body: "approve: план ок".into(),
         },
     ];
@@ -1605,16 +1626,19 @@ async fn boundary_prompt_carries_whole_tail_after_dev_seen() {
         CommentRef {
             id: "old".into(),
             created_ms: 1000,
+            database_id: None,
             body: "старое".into(),
         },
         CommentRef {
             id: "first".into(),
             created_ms: 2000,
+            database_id: None,
             body: "первый коммент после seen".into(),
         },
         CommentRef {
             id: "second".into(),
             created_ms: 3000,
+            database_id: None,
             body: "второй коммент после seen".into(),
         },
     ];
