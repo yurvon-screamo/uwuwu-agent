@@ -17,9 +17,9 @@ fn strings(pairs: &[(&str, &str)]) -> HashMap<String, String> {
 /// Именованный фикстур алиасов — явные raw-модели, не встроенный конфиг.
 fn fixture_alias_raws() -> HashMap<String, String> {
     strings(&[
-        ("flash", "opencode-go/hy4-flash#high"),
-        ("common", "opencode-go/deepseek-v4.1-flash#high"),
-        ("smart", "zai-coding-plan/glm-5.4#high"),
+        ("flash", "opencode-go/muse-ember-1.1-free#high"),
+        ("common", "opencode-go/muse-ember-1.1-free#high"),
+        ("smart", "opencode-go/muse-ember-1.1-free#max"),
     ])
 }
 
@@ -51,22 +51,23 @@ fn from_parts(
 #[test]
 fn complexity_shift_moves_alias_before_raw_model_selection() {
     let models = from_parts(None, None).expect("фикстур валиден");
-    let flash = SpawnModel::parse("opencode-go/hy4-flash#high").unwrap();
-    let common = SpawnModel::parse("opencode-go/deepseek-v4.1-flash#high").unwrap();
+    let flash = SpawnModel::parse("opencode-go/muse-ember-1.1-free#high").unwrap();
+    let common = SpawnModel::parse("opencode-go/muse-ember-1.1-free#high").unwrap();
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::Regular),
         flash
     );
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::High),
-        common
+        common,
+        "alias реально двинулся вверх (raw-строка та же)"
     );
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::Low),
         flash,
         "низкая на нижней границе — flash остаётся flash"
     );
-    let smart = SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap();
+    let smart = SpawnModel::parse("opencode-go/muse-ember-1.1-free#max").unwrap();
     assert_eq!(
         models.for_agent_shifted(Agent::PlanReviewer, Complexity::Low),
         common,
@@ -76,6 +77,12 @@ fn complexity_shift_moves_alias_before_raw_model_selection() {
         models.for_agent_shifted(Agent::PlanReviewer, Complexity::High),
         smart,
         "высокая на верхней границе — smart остаётся smart"
+    );
+    // Под flash и common — одна модель: alias-shift виден только по ключу,
+    // а не по raw-строке, поэтому и проверяем ключ отдельно.
+    assert_eq!(
+        models.alias_for_key_shifted("developer", Complexity::High),
+        ModelAlias::Common
     );
 }
 
@@ -91,7 +98,7 @@ fn alias_level_stays_available_at_runtime() {
     assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Common));
     assert_eq!(
         models.model_for_alias(ModelAlias::Common),
-        &SpawnModel::parse("opencode-go/deepseek-v4.1-flash#high").unwrap()
+        &SpawnModel::parse("opencode-go/muse-ember-1.1-free#high").unwrap()
     );
 }
 
@@ -130,12 +137,12 @@ fn custom_assignment_moves_agent_and_its_runtime_alias() {
     let models = from_parts(Some(&aliases), Some(&assignments)).expect("карта валидна");
     assert_eq!(
         models.for_agent(Agent::Tester),
-        SpawnModel::parse("opencode-go/hy4-flash#high").unwrap()
+        SpawnModel::parse("opencode-go/muse-ember-1.1-free#high").unwrap()
     );
     assert_eq!(models.alias_for_agent(Agent::Tester), ModelAlias::Flash);
     assert_eq!(
         models.for_default(),
-        SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap()
+        SpawnModel::parse("opencode-go/muse-ember-1.1-free#max").unwrap()
     );
     assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Smart));
 }
@@ -266,12 +273,18 @@ fn peak_filter_follows_shifted_model_including_synthetic_map() {
             .enabled
     );
 
-    // Синтетическая карта: tester→common даёт присутствие под peak GLM.
+    // Синтетическая карта: tester→smart даёт присутствие под peak GLM
+    // (smart теперь muse#max, поэтому карта синтетическая — GLM задан явно).
+    let aliases = strings(&[
+        ("flash", "opencode-go/muse-ember-1.1-free#high"),
+        ("common", "opencode-go/muse-ember-1.1-free#high"),
+        ("smart", "zai-coding-plan/glm-5.4#high"),
+    ]);
     let assignments = fixture_assignment_raws();
     let mut shifted_assignments = assignments.clone();
-    shifted_assignments.insert("tester".into(), "common".into());
-    let synthetic =
-        from_parts(None, Some(&shifted_assignments)).expect("синтетическая карта валидна");
+    shifted_assignments.insert("tester".into(), "smart".into());
+    let synthetic = from_parts(Some(&aliases), Some(&shifted_assignments))
+        .expect("синтетическая карта валидна");
     let tester = synthetic.for_agent_shifted(Agent::Tester, Complexity::High);
     assert_eq!(
         tester,

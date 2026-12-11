@@ -30,6 +30,11 @@ remarks.
    comments per finding or section and do not spread it into reply threads — one comment =
    one notification to the owner. The format — from the «Формат вывода» section; the verdict line
    `Статус: approve|request_changes` is mandatory (Low-only — `approve`, список Low в отчёте).
+   Tens-of-KB report text does not go through the context: draft it as a file in `<env>/scratch`,
+   `blob_put` without data, `curl -X PUT --data-binary @file '<put_url>'`, then
+   `uwuwu_task_comment({number, project, text_blob: key})`; verify with `uwuwu_task_get`. Base64
+   through the context, a JS template literal and retyping are not routes for the report (recipe:
+   Experience/cli «Code Mode: отчёт комментом — вложенные бэктики и скоуп проекта task_edit»).
 4. **The status after the verdict** — `uwuwu_task_edit`:
    approve → `Testing` (a `fact_track` row — `Review`: its test contour is closed, the guard refuses `Testing`) · request_changes → `In Progress` · Low-only → `In Progress`
    (`fact_track` rows return to `Result review` with the fix mark — the developer makes this move after pushing the fix; see the Low-only section below):

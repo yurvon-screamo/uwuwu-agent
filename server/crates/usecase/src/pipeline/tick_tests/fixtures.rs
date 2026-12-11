@@ -187,6 +187,28 @@ pub(super) fn explicit_models() -> Arc<crate::spawn_models::SpawnModels> {
     )
 }
 
+/// Явная пик-карта (#2284: smart больше не GLM): smart живёт у провайдера
+/// пика, flash/common — как в живой раскладке. Пик-сценарии правят именно
+/// поведение окна, поэтому карту собирают сами, а не берут живую.
+pub(super) fn explicit_peak_models() -> Arc<crate::spawn_models::SpawnModels> {
+    let raws: HashMap<String, String> = [
+        ("flash", &flash_raw()),
+        ("common", &common_raw()),
+        ("smart", &peak_raw()),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value.to_string()))
+    .collect();
+    let assignments = crate::spawn_models::test_assignments()
+        .into_iter()
+        .map(|(key, alias)| (key, alias.as_str().to_string()))
+        .collect();
+    Arc::new(
+        crate::spawn_models::SpawnModels::from_config(&raws, &assignments, PEAK_PROVIDER)
+            .expect("явная пик-карта валидна"),
+    )
+}
+
 /// Юзкейс в пик-окне с настраиваемыми комментами (будильник-сценарии).
 pub(super) fn peak_usecase(
     rows: Vec<Task>,
@@ -340,9 +362,9 @@ pub(super) fn plan_review_task(n: u64, session: &str) -> Task {
 /// uwuwu#1798: именованный фикстур моделей — явные значения, не второй
 /// источник из встроенного конфига.
 pub(super) const PEAK_PROVIDER: &str = "zai-coding-plan";
-const FLASH_RAW: &str = "opencode-go/hy4-flash#high";
-const SMART_RAW: &str = "zai-coding-plan/glm-5.4#high";
-const COMMON_RAW: &str = "opencode-go/deepseek-v4.1-flash#high";
+const FLASH_RAW: &str = "opencode-go/muse-ember-1.1-free#high";
+const SMART_RAW: &str = "opencode-go/muse-ember-1.1-free#max";
+const COMMON_RAW: &str = "opencode-go/muse-ember-1.1-free#high";
 
 pub(super) fn flash_raw() -> String {
     FLASH_RAW.to_string()

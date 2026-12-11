@@ -12,12 +12,12 @@ const ENV_GC_DEADLINE_MS: u64 = 900_000;
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::ports::{
     AgentSessionGateway, AssistantReply, CommentRef, IssueView, Liveness, SessionInfo, SessionSpec,
-    TaskBoardRepo,
+    TaskBoardRepo, TaskDream, TaskDreamerStore,
 };
 use crate::router::SessionRouter;
 use crate::spawn_models::models_fixture;
 use async_trait::async_trait;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{BranchName, Slot, Status, Task, TaskFields};
 
@@ -174,6 +174,7 @@ impl AgentSessionGateway for FakeGcSessions {
 fn session(id: &str, directory: &str, outcome: &str, updated_ms: u64) -> SessionInfo {
     SessionInfo {
         id: id.into(),
+        parent_id: None,
         title: String::new(),
         agent: String::new(),
         directory: directory.into(),
@@ -188,6 +189,7 @@ fn session(id: &str, directory: &str, outcome: &str, updated_ms: u64) -> Session
 fn titled_session(id: &str, title: &str, busy: bool) -> SessionInfo {
     SessionInfo {
         id: id.into(),
+        parent_id: None,
         title: title.into(),
         agent: String::new(),
         directory: String::new(),
@@ -452,6 +454,16 @@ struct Pass<'a> {
 }
 
 async fn run_pass_on_board(board_name: &str, pass: &Pass<'_>) -> EnvGcOutcome {
+    run_pass_on_board_with(board_name, pass, &Dreamed).await
+}
+
+/// Проход с явными метками задачного дримера (сценарий «очистка после
+/// дримера»); обычные сценарии идут через `run_pass_on_board` с `Dreamed`.
+async fn run_pass_on_board_with(
+    board_name: &str,
+    pass: &Pass<'_>,
+    dreams: &dyn TaskDreamerStore,
+) -> EnvGcOutcome {
     let router = SessionRouter::uniform(pass.gw.clone());
     let sessions = router.project("p");
     let ctx = EnvGcCtx {
@@ -462,6 +474,7 @@ async fn run_pass_on_board(board_name: &str, pass: &Pass<'_>) -> EnvGcOutcome {
         sessions,
         models: &models_fixture(),
         board: pass.board.as_ref(),
+        task_dreams: dreams,
         gone: pass.gone,
     };
     sweep_envs(&ctx, policy(pass.now, pass.observe))
@@ -1271,4 +1284,127 @@ async fn gone_mark_is_scoped_to_row_number() {
         ["78"],
         "второй батч — только непомеченная строка"
     );
+}
+
+// ---- очистка только после дримера (слово владельца 10.12.2026, #2284) ----
+
+/// Все Done-циклы уже отдримлены: обычные сценарии env-gc не про дримера.
+struct Dreamed;
+
+impl TaskDreamerStore for Dreamed {
+    fn seeded(&self) -> bool {
+        true
+    }
+    fn mark_seeded(&self) {}
+    fn task_dream(&self, _row: &str) -> Option<TaskDream> {
+        Some(TaskDream {
+            pos: u64::MAX,
+            dreamer: None,
+        })
+    }
+    fn mark_task_dream(&self, _row: &str, _pos: u64) {}
+    fn link_task_dreamer(&self, _row: &str, _dreamer: &str) {}
+    fn prune_task_dreams(&self, _live_rows: &HashSet<String>, _now_ms: u64) {}
+}
+
+/// Метки задачного дримера по строкам: сценарий удержания сноса.
+#[derive(Default)]
+struct DreamMarks(Mutex<BTreeMap<String, TaskDream>>);
+
+impl DreamMarks {
+    fn with(row: &str, pos: u64) -> Self {
+        let mut rows = BTreeMap::new();
+        rows.insert(row.to_string(), TaskDream { pos, dreamer: None });
+        Self(Mutex::new(rows))
+    }
+}
+
+impl TaskDreamerStore for DreamMarks {
+    fn seeded(&self) -> bool {
+        true
+    }
+    fn mark_seeded(&self) {}
+    fn task_dream(&self, row: &str) -> Option<TaskDream> {
+        self.0.lock().unwrap().get(row).cloned()
+    }
+    fn mark_task_dream(&self, row: &str, pos: u64) {
+        self.0
+            .lock()
+            .unwrap()
+            .entry(row.to_string())
+            .or_default()
+            .pos = pos;
+    }
+    fn link_task_dreamer(&self, row: &str, dreamer: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .entry(row.to_string())
+            .or_default()
+            .dreamer = Some(dreamer.to_string());
+    }
+    fn prune_task_dreams(&self, _live_rows: &HashSet<String>, _now_ms: u64) {}
+}
+
+async fn run_with_dreams(
+    tasks: &[Task],
+    gw: &Arc<FakeGcSessions>,
+    board: &Arc<FakeBoard>,
+    now: u64,
+    dreams: &dyn TaskDreamerStore,
+) -> EnvGcOutcome {
+    let gone = EnvGcGone::default();
+    run_pass_on_board_with(
+        "Задачи uwuwu",
+        &Pass {
+            tasks,
+            gw,
+            board,
+            now,
+            observe: false,
+            gone: &gone,
+        },
+        dreams,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn pending_task_dream_holds_the_row_until_the_dreamer_runs() {
+    // Слово владельца 10.12: очистка только после дримера. Метки нет или
+    // позиция ниже закрытия (переоткрытие) — env и сессии строки остаются
+    // материалом задачного рана; пик-окно и CUP могут держать ран часами.
+    for dreams in [
+        DreamMarks::default(),
+        DreamMarks::with("Задачи uwuwu#1431", NOW - THREE_DAYS - 1000),
+    ] {
+        let gw = fake(vec![session(
+            "ses_done",
+            "/env/1431",
+            "succeeded",
+            NOW - 3_600_000,
+        )]);
+        verdict_default(&gw, "SWEPT");
+        let tasks = [done_closed(1431, THREE_DAYS, NOW)];
+        let out = run_with_dreams(&tasks, &gw, &FakeBoard::all_done(), NOW, &dreams).await;
+        assert_eq!(out.held_dream, 1, "снос удержан незавершённым раном");
+        assert_eq!(out.dispatched, 0);
+        assert!(gw.commands.lock().unwrap().is_empty(), "команды сноса нет");
+        assert!(
+            gw.deleted.lock().unwrap().is_empty(),
+            "сессии не гасятся до рана"
+        );
+    }
+}
+
+#[tokio::test]
+async fn dreamed_row_is_swept_after_the_run() {
+    // Метка покрывает закрытие: снос идёт как раньше.
+    let gw = fake(Vec::new());
+    verdict_default(&gw, "SWEPT");
+    let dreams = DreamMarks::with("Задачи uwuwu#1431", NOW - THREE_DAYS);
+    let tasks = [done_closed(1431, THREE_DAYS, NOW)];
+    let out = run_with_dreams(&tasks, &gw, &FakeBoard::all_done(), NOW, &dreams).await;
+    assert_eq!(out.held_dream, 0);
+    assert_eq!(out.swept, 1);
 }

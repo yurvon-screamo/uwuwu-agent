@@ -8,9 +8,9 @@ use crate::spawn_models::models_fixture;
 /// Явные алиасы фикстура (uwuwu#1798) — не второй источник из конфига.
 fn aliases() -> std::collections::HashMap<String, String> {
     [
-        ("flash", "opencode-go/hy4-flash#high"),
-        ("common", "opencode-go/deepseek-v4.1-flash#high"),
-        ("smart", "zai-coding-plan/glm-5.4#high"),
+        ("flash", "opencode-go/muse-ember-1.1-free#high"),
+        ("common", "opencode-go/muse-ember-1.1-free#high"),
+        ("smart", "opencode-go/muse-ember-1.1-free#max"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -470,6 +470,7 @@ async fn dreamer_spawn_carries_model_from_server_map() {
     // Arrange: уснувшая dev-сессия с финалом и реальной работой
     let sessions = CaptureSessions::new(vec![SessionInfo {
         id: "ses_dev1".into(),
+        parent_id: None,
         title: String::new(),
         agent: "developer".into(),
         directory: String::new(),
@@ -486,6 +487,7 @@ async fn dreamer_spawn_carries_model_from_server_map() {
         checkout: "/tmp".into(),
         cup: 7,
         peak: PeakWindow::default(),
+        tasks: None,
     };
 
     // Act
@@ -534,7 +536,21 @@ async fn cron_run_carries_model_from_server_map() {
 
 #[test]
 fn peak_gate_applies_only_to_glm_provider_1680() {
-    let models = models_fixture();
+    // Живая раскладка (#2284): smart больше не GLM — пик никого не держит.
+    // Тест пина держит сам предикат peak_applies, поэтому карту собирает
+    // с GLM на smart явно.
+    let mut glm_aliases = aliases();
+    glm_aliases.insert(
+        "smart".to_string(),
+        "zai-coding-plan/glm-5.4#high".to_string(),
+    );
+    let assignments: std::collections::HashMap<String, String> =
+        crate::spawn_models::test_assignments()
+            .into_iter()
+            .map(|(key, alias)| (key, alias.as_str().to_string()))
+            .collect();
+    let models = SpawnModels::from_config(&glm_aliases, &assignments, "zai-coding-plan")
+        .expect("явная GLM-карта валидна");
     // GLM-провайдер: peak держит их этапы (#1919: flash/common ушли на opencode-go,
     // под peak остался только smart — ревьюверы и дример).
     for agent in [

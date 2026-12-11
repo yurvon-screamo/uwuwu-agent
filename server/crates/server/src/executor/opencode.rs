@@ -128,6 +128,10 @@ fn parse_session_page(
                             .unwrap_or_default()
                             .to_string(),
                         updated_ms: s["time"]["updated"].as_u64().unwrap_or_default(),
+                        parent_id: s["parentID"]
+                            .as_str()
+                            .or_else(|| s["parent_id"].as_str())
+                            .map(str::to_string),
                         outcome: s["outcome"].as_str().unwrap_or_default().to_string(),
                         total_tokens: s["tokens"]["input"].as_u64().unwrap_or_default()
                             + s["tokens"]["output"].as_u64().unwrap_or_default(),

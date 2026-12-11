@@ -59,6 +59,7 @@ fn dreamer(cup: usize) -> DreamerUseCase {
         checkout: "/tmp/checkout".into(),
         cup,
         peak: PeakWindow::default(),
+        tasks: None,
     }
 }
 

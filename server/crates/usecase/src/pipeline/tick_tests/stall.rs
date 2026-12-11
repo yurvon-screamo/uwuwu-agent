@@ -485,6 +485,7 @@ async fn soft_ping_held_when_cup_full_then_delivered_on_free_slot() {
     // кап полон: чужая busy-сессия занимает единственный слот
     sess.extra.lock().unwrap().push(crate::ports::SessionInfo {
         id: "ses_cap_filler".into(),
+        parent_id: None,
         title: String::new(),
         agent: String::new(),
         directory: String::new(),

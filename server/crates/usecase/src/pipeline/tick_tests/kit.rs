@@ -3,7 +3,7 @@
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::ports::{
     AgentSessionGateway, Clock, CommentRef, DreamerMark, Liveness, PrGateway, PrProbe, PrState,
-    QuotaProbe, SessionSpec, TaskBoardRepo, TickStateStore,
+    QuotaProbe, SessionSpec, TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore,
 };
 use async_trait::async_trait;
 use std::collections::BTreeMap;
@@ -735,6 +735,7 @@ impl AgentSessionGateway for FakeSessions {
             .filter(|id| !dead.contains(*id))
             .map(|id| crate::ports::SessionInfo {
                 id: id.clone(),
+                parent_id: None,
                 title: String::new(),
                 agent: String::new(),
                 directory: String::new(),
@@ -749,6 +750,7 @@ impl AgentSessionGateway for FakeSessions {
             out.push(crate::ports::SessionInfo {
                 busy: busy.contains(&id),
                 id,
+                parent_id: None,
                 title: String::new(),
                 agent: s.agent.clone(),
                 directory: s.directory.clone(),
@@ -825,6 +827,10 @@ pub(super) struct MemStateInner {
 
     /// Связки «исходная → дример-сессия» (wakeup-сценарии, #1306).
     pub(super) dreamer_links: BTreeMap<String, String>,
+
+    /// Задачный дример (#1956): seed-миграция и метки Done-циклов строк.
+    pub(super) dreamer_task_seeded: bool,
+    pub(super) dreamer_tasks: BTreeMap<String, TaskDream>,
 
     /// Дневной счётчик дримера: (дата JST, спавнов).
     pub(super) dreamer_day: Option<(String, u32)>,
@@ -1478,6 +1484,43 @@ impl TickStateStore for MemState {
     }
     fn save(&self) -> UsecaseResult<()> {
         Ok(())
+    }
+}
+
+impl TaskDreamerStore for MemState {
+    fn seeded(&self) -> bool {
+        self.0.lock().unwrap().dreamer_task_seeded
+    }
+    fn mark_seeded(&self) {
+        self.0.lock().unwrap().dreamer_task_seeded = true;
+    }
+    fn task_dream(&self, row: &str) -> Option<TaskDream> {
+        self.0.lock().unwrap().dreamer_tasks.get(row).cloned()
+    }
+    fn mark_task_dream(&self, row: &str, pos: u64) {
+        self.0
+            .lock()
+            .unwrap()
+            .dreamer_tasks
+            .entry(row.into())
+            .or_default()
+            .pos = pos;
+    }
+    fn link_task_dreamer(&self, row: &str, dreamer: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .dreamer_tasks
+            .entry(row.into())
+            .or_default()
+            .dreamer = Some(dreamer.into());
+    }
+    fn prune_task_dreams(&self, live_rows: &std::collections::HashSet<String>, now_ms: u64) {
+        self.0.lock().unwrap().dreamer_tasks.retain(|row, mark| {
+            live_rows.contains(row)
+                || now_ms.saturating_sub(mark.pos)
+                    < crate::pipeline::dreamer::TASK_DREAM_RETENTION_MS
+        });
     }
 }
 

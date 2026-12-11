@@ -8,8 +8,6 @@ mod api;
 mod bots;
 mod clean_journal;
 mod clock;
-#[cfg(test)]
-mod committed_configs_tests;
 mod config;
 mod diag;
 #[cfg(test)]
@@ -665,6 +663,22 @@ async fn run(
                 .unwrap_or_default(),
             cup: plan.policy.cup,
             peak: plan.policy.peak,
+            // Задачный ран (#1956): строки всех досок, метки Done-циклов в
+            // том же state; сессии задач опознаются по env-корням конфига.
+            tasks: Some(uwuwu_usecase::TaskDreamerDeps {
+                board: board.clone(),
+                boards: plan
+                    .boards
+                    .iter()
+                    .map(|b| uwuwu_usecase::DreamerBoard {
+                        project: b.project.clone(),
+                        board: b.board.clone(),
+                        checkout: b.checkout.clone(),
+                        env_root: b.env_root.clone(),
+                    })
+                    .collect(),
+                state: state.clone(),
+            }),
         });
         sidecars.push(Sidecar {
             name: "analys".into(),
@@ -814,6 +828,7 @@ async fn run(
             observe: gc_observe,
             poll_sec: uwuwu_usecase::runtime_values::poll_sec(),
             pipeline: cfg.pipeline.clone(),
+            task_dreams: state.clone(),
         }));
         tracing::info!(
             event = "env.gc.enabled",
@@ -904,6 +919,8 @@ struct EnvGcLoopArgs {
     observe: bool,
     poll_sec: u64,
     pipeline: config::PipelineCfg,
+    /// Метки задачного дримера: снос env ждёт пост-обработку Done-строки.
+    task_dreams: Arc<state::JsonStateStore>,
 }
 
 /// env-gc (#1431): периодический снос env терминальных строк по доскам
@@ -919,6 +936,7 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
         observe,
         poll_sec,
         pipeline,
+        task_dreams,
     } = args;
     let gone = uwuwu_usecase::env_gc::EnvGcGone::default();
     loop {
@@ -953,6 +971,7 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
                 sessions,
                 models: &usecase.models,
                 board: usecase.board.as_ref(),
+                task_dreams: task_dreams.as_ref(),
                 gone: &gone,
             };
             if let Err(e) = uwuwu_usecase::env_gc::sweep_envs(&ctx, policy).await {

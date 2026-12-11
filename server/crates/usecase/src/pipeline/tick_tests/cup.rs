@@ -314,6 +314,7 @@ async fn cup_counts_second_turn_sessions() {
         .unwrap()
         .push(crate::ports::SessionInfo {
             id: "ses_2nd_150".into(),
+            parent_id: None,
             title: String::new(),
             agent: "developer".into(),
             updated_ms: 0,
@@ -344,6 +345,7 @@ async fn cup_busy_counts_non_pipeline_sessions() {
         .unwrap()
         .push(crate::ports::SessionInfo {
             id: "ses_bot".into(),
+            parent_id: None,
             title: String::new(),
             agent: String::new(),
             updated_ms: 0,

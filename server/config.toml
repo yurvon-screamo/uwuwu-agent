@@ -32,12 +32,15 @@ url = "https://opencode.uwuwu.net"
 
 # Алиасы моделей (#1684): raw-модель указывается один раз на алиасе.
 # Уровни flash < common < smart; канон и оба файла конфига синхронны.
-# Раскладка 04.12 (слово владельца): flash и common — opencode-go,
-# под peak GLM не попадают (#1680); smart — GLM.
+# Раскладка: все три алиаса — opencode-go muse-ember-1.1-free (#2284,
+# решение владельца 11.12): flash/common — #high, smart — #max.
+# Ключи расходятся только вариантом и как точки отображения в UI.
+# GLM из раскладки убран целиком: пик-окно провайдера zai-coding-plan
+# никого больше не держит (#1680 оставлен как мёртвая настройка).
 [executor.model_aliases]
-flash = "opencode-go/hy4-flash#high"
-common = "opencode-go/deepseek-v4.1-flash#high"
-smart = "zai-coding-plan/glm-5.4#high"
+flash = "opencode-go/muse-ember-1.1-free#high"
+common = "opencode-go/muse-ember-1.1-free#high"
+smart = "opencode-go/muse-ember-1.1-free#max"
 
 # Агент/default → алиас. Raw-моделей здесь нет (#1684).
 [executor.models]
@@ -49,7 +52,9 @@ tester = "flash"
 test-reviewer = "smart"
 analyst = "common"
 analyst-reviewer = "common"
-dreamer = "smart"
+# Временно (решение владельца 10.12, #2284): дример выгребает накопленную
+# очередь корневых сессий; считаем на flash, вернуть smart после разгрузки.
+dreamer = "flash"
 
 [policy]
 cup = 10

@@ -35,6 +35,7 @@ mod lost;
 mod pass_analyst;
 mod pass_compact;
 mod pass_dreamer;
+mod pass_dreamer_task;
 mod pass_reviewer;
 mod peak;
 mod questions;

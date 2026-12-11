@@ -206,12 +206,14 @@ fn dreamer_usecase(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>)
         checkout: "/tmp/checkout".into(),
         cup: 7,
         peak: PeakWindow::default(),
+        tasks: None,
     }
 }
 
 fn live_dreamer_session(id: &str) -> SessionInfo {
     SessionInfo {
         id: id.into(),
+        parent_id: None,
         title: String::new(),
         agent: String::new(),
         directory: String::new(),

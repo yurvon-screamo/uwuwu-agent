@@ -46,6 +46,7 @@ async fn dreamer_held_when_cup_full() {
         checkout: "/tmp/checkout".into(),
         cup: 1,
         peak: PeakWindow::default(),
+        tasks: None,
     };
     let (guard, records) = trap_events();
     let spawned = u.tick().await.unwrap();

@@ -5,9 +5,9 @@
 /// Фикстур алиасов бот-контура (uwuwu#1798) — явные raw-модели.
 fn test_aliases() -> ModelAliases {
     let aliases: HashMap<String, String> = [
-        ("flash", "opencode-go/hy4-flash#high"),
-        ("common", "opencode-go/deepseek-v4.1-flash#high"),
-        ("smart", "zai-coding-plan/glm-5.4#high"),
+        ("flash", "opencode-go/muse-ember-1.1-free#high"),
+        ("common", "opencode-go/muse-ember-1.1-free#high"),
+        ("smart", "opencode-go/muse-ember-1.1-free#max"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -477,6 +477,7 @@ impl AgentSessionGateway for FakeSessions {
             .into_iter()
             .map(|(id, b)| SessionInfo {
                 id,
+                parent_id: None,
                 title: String::new(),
                 agent: String::new(),
                 directory: String::new(),
@@ -1831,9 +1832,9 @@ fn stop_reason_discriminates_the_three_cases() {
     use uwuwu_usecase::ModelAliases;
     fn test_aliases() -> ModelAliases {
         let aliases: std::collections::HashMap<String, String> = [
-            ("flash", "opencode-go/hy4-flash#high"),
-            ("common", "opencode-go/deepseek-v4.1-flash#high"),
-            ("smart", "zai-coding-plan/glm-5.4#high"),
+            ("flash", "opencode-go/muse-ember-1.1-free#high"),
+            ("common", "opencode-go/muse-ember-1.1-free#high"),
+            ("smart", "opencode-go/muse-ember-1.1-free#max"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))

@@ -44,8 +44,10 @@ Before the review you are OBLIGED to:
    architecture) → ADRs on the task's topic. Deployment — when the plan touches infra or credentials.
 3. **The territory scan** — an independent check of what the plan claims: adjacent tasks of the board
    (`uwuwu_task_list`) and the repo's PR feed (`gh pr list --state all`, per findings —
-   `gh pr view`; on Forgejo/Gitea — `gt pr list --host <url> --repo <owner>/<repo> --state all`,
-   then `gt pr view <N>`). A plan duplicating slices of someone else's open or
+   `gh pr view`; `gh`'s `files` field is capped at 100 silently, the full list is
+   `gh api repos/<owner>/<repo>/pulls/<N>/files --paginate`; on Forgejo/Gitea —
+   `gt pr list --host <url> --repo <owner>/<repo> --state all`, then `gt pr view <N>`).
+   A plan duplicating slices of someone else's open or
    freshly merged PR — return request_changes regardless of the quality of the rest.
    With common files in the plan, read the neighbour's order formulation in both bodies
    live (`uwuwu_task_get`) and cross-check. A divergence — Common, not an aside.
@@ -170,7 +172,8 @@ verdict comments on tasks are user-facing content the owner reads and replies to
   not code: line numbers make no sense)
 - Explain WHY something is a problem and WHAT effect it has
 - Verify the plan against primary sources: the project docs in uwuwu, live code, live checks
-  of the board (`uwuwu_task_get`/`uwuwu_task_list`) and the PR feed (`gh pr list`, or
+  of the board (`uwuwu_task_get`/`uwuwu_task_list`) and the PR feed (`gh pr list`; its `files`
+  field is capped at 100 silently — `gh api repos/<owner>/<repo>/pulls/<N>/files --paginate`, or
   `gt pr list --host <url> --repo <owner>/<repo> --state all` on Forgejo/Gitea) — a link number is not evidence
 - Group problems by severity, fill every format slot
 - Provide a clear summary with counts and a recommendation
