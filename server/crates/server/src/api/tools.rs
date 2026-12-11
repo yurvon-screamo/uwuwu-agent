@@ -621,7 +621,7 @@ pub fn tool_descriptors() -> Value {
             object(json!({
                 "project": string("project name (required, no default)"),
                 "key": string("secret key (1-128 chars, no / : space ` | #)"),
-                "value": string("secret value; no length limit")
+                "value": string("secret value; non-empty, otherwise no length limit")
             }))
         ),
         tool(
@@ -1496,9 +1496,7 @@ impl ToolHub {
             return Err("secret: project is required (no default)".into());
         }
         let raw_key = arg_str(args, "key");
-        let key = uwuwu_domain::SecretKey::parse(&raw_key).ok_or_else(|| {
-            format!("secret bad key: {raw_key} (1-128 chars, no / : space ` | #)")
-        })?;
+        let key = uwuwu_usecase::SecretsUseCase::parse_key(&raw_key).map_err(|e| e.to_string())?;
         Ok((project, key))
     }
 

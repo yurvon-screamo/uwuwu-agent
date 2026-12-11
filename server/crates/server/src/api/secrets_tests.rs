@@ -2,7 +2,9 @@
 //! обязательность project, изоляция бакетов, отсутствие значения
 //! в квитанциях и текстах ошибок.
 
-use super::test_support::{blob_usecase, secrets_usecase, tool_hub, StubCronState, StubWiki};
+use super::test_support::{
+    blob_usecase, secrets_usecase, tool_hub, ExportStubSessions, StubCronState, StubWiki,
+};
 use super::tools::ToolHub;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -169,6 +171,48 @@ async fn secret_buckets_are_isolated_including_bucket_only_project() {
     .unwrap();
     assert_eq!(a, "значение-uwuwu");
     assert_eq!(b, "значение-ckii");
+}
+
+/// Контур неутечки #1892 (§5): хендлер session_export реально применяет
+/// редакцию — значение из кражи-экспорта замазано, остальной текст цел.
+#[tokio::test]
+async fn session_export_redacts_current_secret_values_on_wire_path() {
+    let base = hub();
+    let export_text = format!("лог агента: токен = {TRAP} и обычный текст");
+    let tools = Arc::new(ToolHub {
+        tasks: base.tasks.clone(),
+        docs: base.docs.clone(),
+        person: base.person.clone(),
+        writer: base.writer.clone(),
+        clean: base.clean.clone(),
+        status: base.status.clone(),
+        wiki: base.wiki.clone(),
+        sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+            ExportStubSessions { text: export_text },
+        ))),
+        search: base.search.clone(),
+        crons: base.crons.clone(),
+        blobs: base.blobs.clone(),
+        secrets: base.secrets.clone(),
+        goals: base.goals.clone(),
+        questions: base.questions.clone(),
+    });
+    call(
+        &tools,
+        "secret_put",
+        json!({ "project": "origa", "key": "api_token", "value": TRAP }),
+    )
+    .await
+    .expect("значение в сторе");
+    let exported = call(&tools, "session_export", json!({ "session": "ses_stub" }))
+        .await
+        .expect("экспорт проходит");
+    assert!(!exported.contains(TRAP), "значение замазано: {exported}");
+    assert!(
+        exported.contains("<redacted>"),
+        "метка редакции: {exported}"
+    );
+    assert!(exported.contains("обычный текст"), "текст цел: {exported}");
 }
 
 #[tokio::test]

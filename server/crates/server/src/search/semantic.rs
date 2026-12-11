@@ -261,6 +261,25 @@ mod tests {
         assert!(chunks.iter().all(|c| c.len() <= 1400));
     }
 
+    /// Контур неутечки #1892 (§5 плана): после миграции индекс видит
+    /// только ссылку `secret:<project>:<key>` — чанки обязаны сохранить
+    /// её целиком (значение в доке отсутствует по построению миграции).
+    #[test]
+    fn chunking_keeps_secret_reference_intact() {
+        let md = "Доступ к стенду: `secret:foilcap:ssh_password` — резолв \
+                  через secret_get.\n\nВторой абзац без секретов.";
+        let chunks = chunk_text(md);
+        let joined = chunks.join("\n\n");
+        assert!(
+            joined.contains("secret:foilcap:ssh_password"),
+            "ссылка цела в чанках: {joined:?}"
+        );
+        assert!(
+            !joined.contains("<redacted>"),
+            "редакции в индексе нет: {joined:?}"
+        );
+    }
+
     /// One-shot mock /api/embed: statusLine с выбранным Content-Length и
     /// тело (может быть короче объявленного — кейс «тело встало»).
     fn one_shot(status_line: &'static str, body: String, declared: usize) -> String {

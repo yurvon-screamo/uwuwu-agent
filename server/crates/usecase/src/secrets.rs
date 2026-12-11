@@ -115,30 +115,85 @@ impl SecretsUseCase {
         self.store()?.list_keys(project.trim()).await
     }
 
+    /// Парсер ключа через нативную ошибку юзкейса: единственный
+    /// конструктор `SecretBadKey` (текст — сырой ключ, не значение).
+    pub fn parse_key(raw: &str) -> UsecaseResult<SecretKey> {
+        SecretKey::parse(raw).ok_or_else(|| {
+            UsecaseError::SecretBadKey(format!("{} (1-128 chars, no / : space ` | #)", raw.trim()))
+        })
+    }
+
     /// Набор значений для редакции: пустой при отсутствии носителя —
-    /// редакция деградирует в пропуск текста, а не в отказ экспорта.
+    /// редакция деградирует в пропуск текста, а не в отказ экспорта,
+    /// но деградация обязана быть громкой (warn-event, #1892 review):
+    /// тихий пропуск при нездоровом сторе отключал бы контур молча.
     pub async fn values_snapshot(&self) -> Vec<SecretValue> {
-        let Ok(store) = self.store() else {
-            return Vec::new();
+        let store = match self.store() {
+            Ok(store) => store,
+            Err(e) => {
+                tracing::warn!(
+                    event = "secrets.snapshot_degraded",
+                    error = %e,
+                    "снапшот значений пуст: редакция session_export пропущена"
+                );
+                return Vec::new();
+            }
         };
-        store.values_snapshot().await.unwrap_or_default()
+        match store.values_snapshot().await {
+            Ok(values) => values,
+            Err(e) => {
+                tracing::warn!(
+                    event = "secrets.snapshot_degraded",
+                    error = %e,
+                    "снапшот значений пуст: редакция session_export пропущена"
+                );
+                Vec::new()
+            }
+        }
     }
 }
 
-/// Редакция текста по набору значений: каждое непустое значение заменяется
-/// `<redacted>`; сначала длинные — чтобы короткое значение не срезало
-/// внутри длинного. Значения длиной меньше 1 не редактируются (пустая
-/// строка замазала бы всё).
+/// Редакция текста по набору значений одним проходом: каждое непустое
+/// значение заменяется `<redacted>`; на одной позиции выигрывает самое
+/// длинное совпадение (короткое не срезает внутри длинного). Пустые
+/// значения пропускаются — пустая строка замазала бы всё. Один проход
+/// вместо `replace` по каждому значению: стоимость не растёт как
+/// число секретов × размер текста (#1892 review).
 pub fn redact_values(text: &str, values: &[SecretValue]) -> String {
-    let mut needles: Vec<&str> = values
+    let needles: Vec<&str> = values
         .iter()
         .map(|v| v.as_str())
         .filter(|s| !s.is_empty())
         .collect();
-    needles.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    let mut out = text.to_string();
-    for needle in needles {
-        out = out.replace(needle, "<redacted>");
+    if needles.is_empty() || text.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut pos = 0;
+    while pos < text.len() {
+        // Ближайшее совпадение от pos; при равенстве позиций — самое длинное.
+        let mut best: Option<(usize, &str)> = None;
+        for needle in &needles {
+            if let Some(rel) = text[pos..].find(needle) {
+                let at = pos + rel;
+                let wins = match best {
+                    None => true,
+                    Some((best_at, best_needle)) => {
+                        at < best_at || (at == best_at && needle.len() > best_needle.len())
+                    }
+                };
+                if wins {
+                    best = Some((at, needle));
+                }
+            }
+        }
+        let Some((at, needle)) = best else {
+            out.push_str(&text[pos..]);
+            break;
+        };
+        out.push_str(&text[pos..at]);
+        out.push_str("<redacted>");
+        pos = at + needle.len();
     }
     out
 }
@@ -253,5 +308,8 @@ mod tests {
         let out = redact_values("a короткое-длинное-значение b короткое c", &values);
         assert_eq!(out, "a <redacted> b <redacted> c");
         assert_eq!(redact_values("текст", &[]), "текст");
+        // Смежные значения одним проходом подряд.
+        let pair = vec![SecretValue::new("ab".into()), SecretValue::new("cd".into())];
+        assert_eq!(redact_values("xab-cd-y", &pair), "x<redacted>-<redacted>-y");
     }
 }

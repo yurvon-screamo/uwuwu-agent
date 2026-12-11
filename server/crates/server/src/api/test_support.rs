@@ -678,6 +678,46 @@ impl AgentSessionGateway for StubSessions {
     }
 }
 
+/// Гейтвей с заданным текстом экспорта (#1892): проба редакции
+/// `session_export` — текст с значением обязан выйти замазанным.
+pub(crate) struct ExportStubSessions {
+    pub text: String,
+}
+
+#[async_trait]
+impl AgentSessionGateway for ExportStubSessions {
+    async fn create_session(&self, _: &SessionSpec) -> UsecaseResult<String> {
+        Ok("ses_stub".into())
+    }
+    async fn prompt(&self, _: &str, _: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn run_command(&self, _: &str, _: &str, _: &str, _: u64) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn liveness(&self, _: &str) -> Liveness {
+        Liveness::Unknown
+    }
+    async fn delete_session(&self, _: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn last_activity_ms(&self, _: &str) -> UsecaseResult<Option<u64>> {
+        Ok(None)
+    }
+    async fn list_sessions(&self) -> UsecaseResult<Vec<SessionInfo>> {
+        Ok(vec![])
+    }
+    async fn export_session(&self, _: &str) -> UsecaseResult<String> {
+        Ok(self.text.clone())
+    }
+    async fn last_assistant_reply(
+        &self,
+        _: &str,
+    ) -> UsecaseResult<Option<uwuwu_usecase::AssistantReply>> {
+        Ok(None)
+    }
+}
+
 /// No-op TickStateStore: писателю нужен факт вызова mark_own_comment,
 /// состояние в пробах не проверяется.
 pub(crate) struct StubState;

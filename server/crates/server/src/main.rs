@@ -272,6 +272,19 @@ fn build_secrets_usecase(
         return Arc::new(uwuwu_usecase::SecretsUseCase::missing(projects));
     };
     let path = cfg.state_path(config_path).with_file_name("secrets.redb");
+    // Родительский каталог может отсутствовать на свежем вложенном
+    // UWUWU_STATE_PATH (создаст его только первый сейв state): создать
+    // заранее, иначе стор уйдёт в Broken до следующего рестарта (#1892 review).
+    if let Some(parent) = path.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            tracing::warn!(
+                event = "secrets.store_broken",
+                path = %parent.display(),
+                reason = %e,
+                "каталог хранилища секретов не создан: тулы будут отказывать"
+            );
+        }
+    }
     match secrets::RedbSecretStore::open(&path, section.cache_size_bytes, projects.clone()) {
         Ok(store) => {
             tracing::info!(
