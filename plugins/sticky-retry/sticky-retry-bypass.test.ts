@@ -167,24 +167,31 @@ describe("opencode-go bypass", () => {
         for (let i = 0; i < 100 && !lines.includes("event-subscribe ended"); i += 1) {
           await Bun.sleep(20)
         }
+        expect(lines).toContain("event-subscribe ended")
       } finally {
         await cleanup?.()
       }
     })
   })
 
-  test("isolateLogs восстанавливает прежний sink при исключении и снимает свой без прежнего (#2267-пин)", async () => {
+  test("isolateLogs восстанавливает прежние sink и bypass-трекер при исключении и снимает свои без прежних (#2267-пин)", async () => {
     const LOG_SINK = Symbol.for("sticky-retry.log-sink")
+    const BYPASS_GUARD = Symbol.for("sticky-retry.bypass")
     const globals = globalThis as { [key: symbol]: unknown }
     const sentinel = (_line: string): void => {}
+    const sentinelBypass = { probe: "2267" }
     globals[LOG_SINK] = sentinel
+    globals[BYPASS_GUARD] = sentinelBypass
     try {
       await expect(isolateLogs(async () => { throw new Error("probe-2267") })).rejects.toThrow("probe-2267")
       expect(globals[LOG_SINK]).toBe(sentinel)
+      expect(globals[BYPASS_GUARD]).toBe(sentinelBypass)
     } finally {
       delete globals[LOG_SINK]
+      delete globals[BYPASS_GUARD]
     }
     await isolateLogs(async () => {})
     expect(LOG_SINK in globals).toBe(false)
+    expect(BYPASS_GUARD in globals).toBe(false)
   })
 })
