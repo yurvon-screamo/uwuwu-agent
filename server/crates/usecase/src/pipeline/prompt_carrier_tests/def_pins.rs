@@ -63,6 +63,18 @@ fn analyst_def_pins_belonging_check_step() {
     );
 }
 
+/// uwuwu#2317: клауза строки каталога у аналитика — док и его строка
+/// доменного каталога одной записью; `docs_write` каталоги не ведёт.
+#[test]
+fn analyst_def_pins_catalog_row_clause_2317() {
+    let analyst = agent_doc("analyst");
+    assert_clauses(
+        &analyst,
+        "analyst",
+        &["a new, renamed or deleted doc gets its domain-catalog row in the same pass (uwuwu#2317); `docs_write` does not maintain catalogs"],
+    );
+}
+
 #[test]
 fn analyst_reviewer_def_pins_clauses_migrated_from_rust_prompts() {
     let reviewer = agent_doc("analyst-reviewer");
@@ -104,6 +116,34 @@ fn dreamer_def_pins_clauses_migrated_from_rust_prompts() {
             "none — create one",
             "Nothing to take — a normal",
         ],
+    );
+}
+
+/// uwuwu#2317: клауза строки каталога у дримера (разделы 4 и 5) —
+/// запись дока и строка каталога одним проходом, резолв после записи.
+#[test]
+fn dreamer_def_pins_catalog_row_clause_2317() {
+    let dreamer = agent_doc("dreamer");
+    assert_clauses(
+        &dreamer,
+        "dreamer",
+        &[
+            "**catalog row with the doc (uwuwu#2317)** — every `uwuwu_docs_write` that creates, renames or deletes a wiki doc does the domain-catalog row in the same pass",
+            "A newly created article gets its domain-catalog row in the same pass (section 4, «catalog row with the doc»)",
+        ],
+    );
+}
+
+/// uwuwu#2317 (tester): нормализационная половина клаузы у дримера —
+/// перечитать строку каталога и подтвердить резолв после записи; без неё
+/// пин выше держит заголовок буллета, но не процедуру проверки ссылки.
+#[test]
+fn dreamer_def_pins_catalog_row_normalization_clause_2317() {
+    let dreamer = agent_doc("dreamer");
+    assert_clauses(
+        &dreamer,
+        "dreamer",
+        &["After writing, re-read the catalog row and confirm the normalized link resolves (strip `<>`, cut the literal `#` fragment before percent-decoding, drop `.md`, resolve `./`/`../` from the catalog file; a literal `#` in a filename is encoded as `%23`)"],
     );
 }
 
@@ -209,6 +249,18 @@ fn developer_def_pins_low_only_short_depth_route() {
         &developer,
         "developer",
         &["`lite`/`fast` rows — back to **Result review** with the fix mark"],
+    );
+}
+
+/// uwuwu#2317: клауза строки каталога у дева для docs-only финиша —
+/// правки каталогов перечисляются в отчёте по слагам.
+#[test]
+fn developer_def_pins_catalog_row_clause_2317() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &["A docs-only finish that creates, renames or deletes wiki docs updates the domain-catalog row in the same pass (uwuwu#2317) — `docs_write` does not maintain catalogs; the catalog edits are listed by slug in the report"],
     );
 }
 

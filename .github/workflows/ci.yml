@@ -11,19 +11,17 @@
 # Агрегатор «CI» держит required-контекст branch protection (гейт
 # матчит имя посимвольно) и принимает success|skipped, краснея от
 # failure|cancelled.
-# Autodeploy (#1211): контракт deploy-джобы — в её блоке ниже.
+# Деплой uwuwu-server — Railway GitHub-интеграция (#1211), не этот
+# workflow: deploy-джоба снесена 11.12.2026 (#2314) — с возвратом
+# авто-триггеров она давала бы двойной деплой, а её формула мертва
+# с 17.11 (её секрет не заведён).
 name: CI
 
-# ВРЕМЕННО ОТКЛЮЧЕН (17.11, биллинг Actions исчерпан — PR-ивенты не создают
-# ранов, #1238/#1239): авто-триггеры сняты, запуск только вручную
-# (workflow_dispatch). Вернуть on: pull_request + push при восстановлении
-# биллинга — но СНАЧАЛА снести deploy-джобу (см. её блок): активным носителем
-# автодеплоя uwuwu-server является Railway GitHub-интеграция (source.repo,
-# root server/, watch server/**, #1211) — возврат триггеров без сноса джобы
-# даст двойной деплой на каждый сервер-мерж, а сама джоба упадёт на
-# отсутствующий RAILWAY_TOKEN (секрет не заведён). Локальная верификация
-# обязательна: cargo fmt/clippy/test + qlty.
 on:
+  pull_request:
+  push:
+    branches:
+      - master
   workflow_dispatch:
 
 permissions:
@@ -39,17 +37,12 @@ jobs:
       plugins: ${{ steps.areas.outputs.plugins }}
       stand: ${{ steps.areas.outputs.stand }}
       scripts: ${{ steps.areas.outputs.scripts }}
-      server_deploy: ${{ steps.areas.outputs.server_deploy }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Diff → области
         id: areas
-        env:
-          # SHA мастер-коммита ДО пуша (для deploy-диффа); пустой/нулевой
-          # SHA (форс-пуш) — гард ниже падает на HEAD^.
-          PUSH_BASE: ${{ github.event.before }}
         run: |
           run_all=0
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
@@ -72,6 +65,10 @@ jobs:
             while IFS= read -r f; do
               case "$f" in
                 server/crates/*|server/Cargo.toml|server/Cargo.lock) rust=true ;;
+                # Пины prompt_carrier читают эти доки — без rust-области
+                # на docs-PR они в CI не бегают (#2314, хвост #1359).
+                AGENTS.md|agents/*|TASK-TEMPLATE.md|opencode.json) rust=true ;;
+                skills/rules-qlty/SKILL.md) rust=true; scripts=true ;;
                 plugins/*|lib/*) plugins=true ;;
                 server/ops/stand/*) stand=true ;;
                 scripts/*|skills/*) scripts=true ;;
@@ -82,23 +79,6 @@ jobs:
             echo "stand=$stand" >> "$GITHUB_OUTPUT"
             echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
           fi
-          # server_deploy (#1211): только на push-ране мастера, дифф пуша
-          # (PUSH_BASE..HEAD — устойчив к merge-commit/squash/rebase и
-          # мульти-коммитным пушам; форс-пуш — фоллбек HEAD^) по входам
-          # образа server/Dockerfile. На PR всегда false — деплой не на PR.
-          server_deploy=false
-          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            base="$PUSH_BASE"
-            if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base" 2>/dev/null; then
-              base="HEAD^"
-            fi
-            while IFS= read -r f; do
-              case "$f" in
-                server/crates/*|server/Cargo.toml|server/Cargo.lock|server/Dockerfile|server/config.toml|server/config.example.toml) server_deploy=true ;;
-              esac
-            done <<< "$(git diff --name-only "$base..HEAD")"
-          fi
-          echo "server_deploy=$server_deploy" >> "$GITHUB_OUTPUT"
 
   fmt:
     name: rust fmt
@@ -235,32 +215,6 @@ jobs:
       # строка, скоуп --upstream-прогона не отменяет.
       - name: qlty check
         run: $HOME/.qlty/bin/qlty check --no-fix --no-progress --upstream origin/master
-
-  # Autodeploy uwuwu-server (#1211): только на push-ране мастера и только
-  # при изменении входов образа (server_deploy из changes). Гейт — полный
-  # Rust-контур (fmt + rust); упавший need скипает джобу каскадом needs.
-  # В needs агрегатора «CI» не входит — required-контекст мержей не трогает:
-  # красный деплой ловится красным мастер-раном + email (ADR-097).
-  deploy:
-    name: deploy (Railway)
-    needs: [changes, fmt, rust]
-    if: github.event_name == 'push' && needs.changes.outputs.server_deploy == 'true'
-    runs-on: ubuntu-latest
-    # холодный билд Railway ~17-20 мин (#1162) + запас
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      # Пин версии = пин локального CLI владельца (Railway CLI Operations)
-      - name: Install Railway CLI
-        run: npm install -g @railway/cli@5.74.0
-      # Без .railway.json в репо — явные -p/-e/-s обязательны (Railway CLI
-      # Operations: «вне linked-каталога всегда передавай -p, -e, -s»).
-      # Без -d: джоба ждёт результат билда — красная джоба = честный
-      # упавший деплой, а не зелёная с синхронным аплоадом.
-      - name: railway up --ci (server)
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-        run: cd server && railway up --ci --project uwuwu --environment production --service uwuwu-server
 
   # Агрегатор: держит required-контекст «CI» (branch protection матчит
   # имя) — краснеет от любого упавшего входа, пропускает скипнутые

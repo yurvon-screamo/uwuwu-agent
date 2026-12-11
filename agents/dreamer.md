@@ -67,6 +67,7 @@ slugs — via `uwuwu_search`). Compare with the session and the git state:
 - **stale** — docs lie about topology, stack, commands, credentials → fix pointwise (`uwuwu_docs_write`
   full markdown; rich docs — append only);
 - **holes and tails** — an undocumented service/script/procedure → create or extend the doc;
+- **catalog row with the doc (uwuwu#2317)** — every `uwuwu_docs_write` that creates, renames or deletes a wiki doc does the domain-catalog row in the same pass (the catalog closest to the doc: the parent `*-индекс`, or the domain catalog for root docs); `docs_write` itself does not touch catalogs. After writing, re-read the catalog row and confirm the normalized link resolves (strip `<>`, cut the literal `#` fragment before percent-decoding, drop `.md`, resolve `./`/`../` from the catalog file; a literal `#` in a filename is encoded as `%23`). No row — the doc is invisible from the catalogs;
 - **behavior check against the Design Spec** (if the spec exists): a behavior justified by a requirement
   absent from the spec — check the task body first — requirement records there are TO-BE by design and are not a defect; no record anywhere (spec or body) → the final line «поведение без записи: <что/где> — флаг владельцу»; a withdrawn/suspended requirement with live behavior → «задача на снос». The canon — `platform/ops-mechanics` (Design Spec);
 - **requirement records transfer (the owner's rule: the analyst formulates US/UC/NFT records in the task body, the dreamer transfers them to the wiki)**. Six contracts, one pass:
@@ -97,7 +98,7 @@ JST only with the `JST` mark. A close article exists —
 extend it (a live read + `uwuwu_docs_write` pointwise — rich docs append only); none — create one
 in a suitable Experience subfolder (see the subfolder composition via
 `uwuwu_docs_ls`; do not create a new topic folder
-unless needed). Trivia and noise — do not record.
+unless needed). A newly created article gets its domain-catalog row in the same pass (section 4, «catalog row with the doc»). Trivia and noise — do not record.
 
 **Facts**: a dated observation («наблюдал X <дата>»), not an eternal verdict — dates age the record.
 Decision attribution — a quote (date + wording), not a bare ADR/PR number: a number is not proof.
