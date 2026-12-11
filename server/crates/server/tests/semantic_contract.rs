@@ -666,7 +666,10 @@ async fn renamed_doc_old_slug_pruned_new_slug_indexed() {
             .await
             .expect("open2");
     let changed = backend2.sync_index(10).await.expect("rename sync");
-    assert!(changed >= 1, "переименование — активность тика, факт: {changed}");
+    assert!(
+        changed >= 1,
+        "переименование — активность тика, факт: {changed}"
+    );
 
     let hits = backend2
         .fulltext(&["деплой".to_string()], 5)
@@ -682,13 +685,19 @@ async fn renamed_doc_old_slug_pruned_new_slug_indexed() {
     );
     let client = pg.pool.get().await.expect("client");
     let old_rows: i64 = client
-        .query_one("SELECT count(*) FROM search_meta WHERE slug = $1", &[&old_slug])
+        .query_one(
+            "SELECT count(*) FROM search_meta WHERE slug = $1",
+            &[&old_slug],
+        )
         .await
         .expect("meta count old")
         .get(0);
     assert_eq!(old_rows, 0, "мета старого слага вычищена");
     let new_rows: i64 = client
-        .query_one("SELECT count(*) FROM search_meta WHERE slug = $1", &[&new_slug])
+        .query_one(
+            "SELECT count(*) FROM search_meta WHERE slug = $1",
+            &[&new_slug],
+        )
         .await
         .expect("meta count new")
         .get(0);
