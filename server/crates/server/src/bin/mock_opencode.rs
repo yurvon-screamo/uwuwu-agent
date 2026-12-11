@@ -63,6 +63,9 @@ struct MockSession {
     id: String,
     agent: String,
     title: String,
+    /// Родитель сессии из тела создания (#2291/#2320): живой исполнитель
+    /// отдаёт дочерним ключ parentID строкой, корневым — без ключа.
+    parent_id: Option<String>,
     /// Директория сессии (location из create) — гард спавна (#1163).
     directory: String,
     /// Модель сессии `provider/id` из create-тела — каталог /model (#1221).
@@ -787,6 +790,7 @@ async fn create_session(
             .to_string(),
         model,
         model_variant: body["model"]["variant"].as_str().map(str::to_string),
+        parent_id: body["parentID"].as_str().map(str::to_string),
         updated_ms,
         outcome: String::new(),
         tokens_in: 0,
@@ -896,6 +900,11 @@ fn session_json(s: &MockSession) -> Value {
     });
     if !s.agent.is_empty() {
         v["agent"] = json!(s.agent);
+    }
+    // Живая форма (#2291): parentID только у дочерних, строкой; у
+    // корневых ключа нет вовсе (не null).
+    if let Some(parent) = &s.parent_id {
+        v["parentID"] = json!(parent);
     }
     // Session.Info.model живой формы (#1923): источник текущей модели
     // для идемпотентного switch_model (совпадающая модель — без POST).
@@ -1755,6 +1764,7 @@ mod tests {
             directory: "/tmp/checkout".into(),
             model: String::new(),
             model_variant: None,
+            parent_id: None,
             updated_ms: 0,
             outcome: String::new(),
             tokens_in: 0,
