@@ -9,7 +9,7 @@ pub mod repo;
 use crate::db;
 use deadpool_postgres::Pool;
 use std::collections::BTreeMap;
-use uwuwu_domain::{BranchName, PrUrl, SessionRef, Slot, Status, Task, TaskFields, Vcs};
+use uwuwu_domain::{BranchName, PrUrl, SessionRef, Slot, Task, TaskFields, Vcs};
 use uwuwu_usecase::{slot_key, UsecaseError, UsecaseResult};
 
 pub struct PostgresBoard {
@@ -43,10 +43,6 @@ impl PostgresBoard {
                     .find(|(p, _)| p == board)
                     .map(|(p, _)| p.clone())
             })
-    }
-
-    async fn client(&self) -> UsecaseResult<deadpool_postgres::Object> {
-        self.pool.get().await.map_err(db::map_err)
     }
 
     /// Журнал событий: строка в той же транзакции мутации.
