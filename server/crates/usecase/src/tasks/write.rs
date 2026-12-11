@@ -624,15 +624,7 @@ impl TaskWriter for TaskWriteUseCase {
         if let Some(status) = patch.status {
             let answer = patch.owner_answer.as_deref();
             let (current, answer_used) = self
-                .guard_canon(
-                    &board,
-                    number,
-                    status,
-                    answer,
-                    patch.verdict,
-                    patch.depth,
-                    patch.direct,
-                )
+                .guard_canon(&board, number, status, answer, &patch)
                 .await?;
             owner_answer_ignored = answer.is_some() && !answer_used;
             verdict_without_transition = patch.verdict.is_some() && current == status;
@@ -1597,18 +1589,15 @@ impl TaskWriteUseCase {
     /// Квотная дисциплина ADR-113/#1437: точечный GraphQL-рид только
     /// на редких ветках — отказная, идемпотентная, нечитаемый кеш-вид
     /// (один рид на вызов, без повторов).
-    // вердиктный гейт #2279: контекст перехода одним проходом
-    #[allow(clippy::too_many_arguments)]
     async fn guard_canon(
         &self,
         board: &str,
         number: u64,
         status: Status,
         owner_answer: Option<&str>,
-        verdict: Option<ReviewVerdict>,
-        patch_depth: Option<Depth>,
-        patch_direct: Option<bool>,
+        patch: &TaskPatch,
     ) -> UsecaseResult<(Status, bool)> {
+        let verdict = patch.verdict;
         // bool — ответ владельца реально понадобился для ребра; квитанция
         // обязана отличать его от ключа, переданного по привычке (#1619).
         // Эффективный класс (#1989): патч, иначе носитель — как в
@@ -1621,8 +1610,8 @@ impl TaskWriteUseCase {
             GuardView::Fresh(current) => {
                 let (carrier_direct, carrier_depth) =
                     self.carrier_classes(number, current, status).await;
-                let direct = patch_direct.unwrap_or(carrier_direct);
-                let depth = patch_depth.unwrap_or(carrier_depth);
+                let direct = patch.direct.unwrap_or(carrier_direct);
+                let depth = patch.depth.unwrap_or(carrier_depth);
                 if uwuwu_domain::Status::can_transition_with(current, status, direct, depth) {
                     if let Some(err) =
                         Self::short_review_verdict_refusal(current, status, depth, verdict)
@@ -1654,8 +1643,8 @@ impl TaskWriteUseCase {
             GuardView::Cached(cached) => {
                 let (carrier_direct, carrier_depth) =
                     self.carrier_classes(number, cached, status).await;
-                let direct = patch_direct.unwrap_or(carrier_direct);
-                let depth = patch_depth.unwrap_or(carrier_depth);
+                let direct = patch.direct.unwrap_or(carrier_direct);
+                let depth = patch.depth.unwrap_or(carrier_depth);
                 if uwuwu_domain::Status::can_transition_with(cached, status, direct, depth) {
                     if let Some(err) =
                         Self::short_review_verdict_refusal(cached, status, depth, verdict)
@@ -1680,8 +1669,8 @@ impl TaskWriteUseCase {
                 )?;
                 let (carrier_direct, carrier_depth) =
                     self.carrier_classes(number, fresh, status).await;
-                let direct = patch_direct.unwrap_or(carrier_direct);
-                let depth = patch_depth.unwrap_or(carrier_depth);
+                let direct = patch.direct.unwrap_or(carrier_direct);
+                let depth = patch.depth.unwrap_or(carrier_depth);
                 let answer_used =
                     !uwuwu_domain::Status::can_transition_with(fresh, status, direct, depth)
                         && uwuwu_domain::Status::can_transition_with_answer(
