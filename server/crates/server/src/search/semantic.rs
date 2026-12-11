@@ -266,18 +266,19 @@ mod tests {
     /// её целиком (значение в доке отсутствует по построению миграции).
     #[test]
     fn chunking_keeps_secret_reference_intact() {
-        let md = "Доступ к стенду: `secret:foilcap:ssh_password` — резолв \
-                  через secret_get.\n\nВторой абзац без секретов.";
-        let chunks = chunk_text(md);
+        // Документ длиннее лимита чанка, ссылка — в позднем абзаце:
+        // проба упражняет разрезание, а не одночанковый случай (review Low).
+        let mut md = "абзац текста без секретов\n\n".repeat(400);
+        md.push_str("Поздний доступ: `secret:foilcap:ssh_password` — резолв через secret_get.");
+        let chunks = chunk_text(&md);
+        assert!(chunks.len() > 1, "документ разрезан на несколько чанков");
+        let whole = chunks
+            .iter()
+            .filter(|c| c.contains("secret:foilcap:ssh_password"))
+            .count();
+        assert_eq!(whole, 1, "ссылка целиком ровно в одном чанке");
         let joined = chunks.join("\n\n");
-        assert!(
-            joined.contains("secret:foilcap:ssh_password"),
-            "ссылка цела в чанках: {joined:?}"
-        );
-        assert!(
-            !joined.contains("<redacted>"),
-            "редакции в индексе нет: {joined:?}"
-        );
+        assert!(!joined.contains("<redacted>"), "редакции в индексе нет");
     }
 
     /// One-shot mock /api/embed: statusLine с выбранным Content-Length и

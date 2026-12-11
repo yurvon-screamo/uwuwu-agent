@@ -153,48 +153,56 @@ impl SecretsUseCase {
     }
 }
 
-/// Редакция текста по набору значений одним проходом: каждое непустое
-/// значение заменяется `<redacted>`; на одной позиции выигрывает самое
-/// длинное совпадение (короткое не срезает внутри длинного). Пустые
-/// значения пропускаются — пустая строка замазала бы всё. Один проход
-/// вместо `replace` по каждому значению: стоимость не растёт как
-/// число секретов × размер текста (#1892 review).
+/// Индекс значений по первому байту, каждое ведро — по убыванию длины:
+/// на позиции сначала пробуется самый длинный кандидат (#1892 review).
+fn needle_index(values: &[SecretValue]) -> std::collections::HashMap<u8, Vec<&str>> {
+    let mut index: std::collections::HashMap<u8, Vec<&str>> = std::collections::HashMap::new();
+    for value in values {
+        let needle = value.as_str();
+        // Пустые пропускаются: пустая строка замазала бы весь текст.
+        if needle.is_empty() {
+            continue;
+        }
+        index.entry(needle.as_bytes()[0]).or_default().push(needle);
+    }
+    for bucket in index.values_mut() {
+        bucket.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    }
+    index
+}
+
+/// Редакция одним проходом по тексту: индекс по первому байту значения,
+/// совпадение — самое длинное в ведре позиции; отсутствующие значения
+/// не сканируют суффикс — кандидат проверяется только при совпадении
+/// первого байта. Стоимость — размер текста плюс совпадения, а не
+/// «число значений × размер текста» (замер ревью, раунд 2: прежняя
+/// реализация `find` по всем значениям была в десятки раз дороже).
 pub fn redact_values(text: &str, values: &[SecretValue]) -> String {
-    let needles: Vec<&str> = values
-        .iter()
-        .map(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .collect();
-    if needles.is_empty() || text.is_empty() {
+    let index = needle_index(values);
+    if index.is_empty() || text.is_empty() {
         return text.to_string();
     }
+    let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
-    let mut pos = 0;
-    while pos < text.len() {
-        // Ближайшее совпадение от pos; при равенстве позиций — самое длинное.
-        let mut best: Option<(usize, &str)> = None;
-        for needle in &needles {
-            if let Some(rel) = text[pos..].find(needle) {
-                let at = pos + rel;
-                let wins = match best {
-                    None => true,
-                    Some((best_at, best_needle)) => {
-                        at < best_at || (at == best_at && needle.len() > best_needle.len())
-                    }
-                };
-                if wins {
-                    best = Some((at, needle));
-                }
+    let mut mark = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        let hit = index.get(&bytes[at]).and_then(|bucket| {
+            bucket
+                .iter()
+                .find(|n| bytes[at..].starts_with(n.as_bytes()))
+        });
+        match hit {
+            Some(needle) => {
+                out.push_str(&text[mark..at]);
+                out.push_str("<redacted>");
+                at += needle.len();
+                mark = at;
             }
+            None => at += 1,
         }
-        let Some((at, needle)) = best else {
-            out.push_str(&text[pos..]);
-            break;
-        };
-        out.push_str(&text[pos..at]);
-        out.push_str("<redacted>");
-        pos = at + needle.len();
     }
+    out.push_str(&text[mark..]);
     out
 }
 
