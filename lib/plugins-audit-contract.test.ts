@@ -2,7 +2,7 @@
 // (uwuwu#1610, #1856): адвизории в транзитивном дереве устранены корневыми
 // overrides в plugins/package.json + пересобранным bun.lock.
 // Статическая часть читает файлы локально, сети нет (как
-// ci-deploy-contract.test.ts); живой `bun audit` — под гвардом UWUWU_E2E=1
+// ci-contract.test.ts); живой `bun audit` — под гвардом UWUWU_E2E=1
 // (культура репо: qlty-review.test.ts, screen-review.test.ts).
 //
 // Пинится поведение, а не точные версии: ни одна резолюция перечисленных
