@@ -7,10 +7,13 @@
 // Контракт:
 //   node scripts/uwu-text-scan.mjs [--strict] [file]
 //   - вход: файл или stdin (без аргумента); без зависимостей, нужен только node.
-//   - исключения по умолчанию: кодовые спаны, фенсы, строки таблиц (вся строка
-//     таблицы, не только примеры — широта осознанная, принята пакетом санкции
-//     владельца по #2316; --strict исключения снимает и ловит глитч в прозе
-//     обычной таблицы).
+//   - исключения по умолчанию: кодовые спаны (одно- и многострочные), фенсы
+//     на тройных бэктиках и тильдах, строки таблиц с ведущей вертикальной
+//     чертой (вся строка таблицы, не только примеры — широта осознанная,
+//     принята пакетом санкции владельца по #2316; --strict исключения снимает
+//     и ловит глитч в прозе обычной таблицы). Строка таблицы без ведущей
+//     черты исключением не является — принятый остаток, запиннен фикстурой
+//     теста (uwuwu#2316 ревью-раунд 1).
 //   - находка: "<path>:<строка>:<колонка> U+XXXX" (колонка — по кодпоинтам,
 //     пары стыка — обоими кодпоинтами); для стыка латиницы и кириллицы — пара.
 //   - коды возврата: 0 — чисто; 1 — находки; 2 — ошибка входа/аргументов.
@@ -76,24 +79,38 @@ if (file === null) {
   }
 }
 
-// Маскирование исключений: символы заменяются пробелами (длина и переносы
-// строк сохраняются, координаты находок не едут).
+// Маскирование исключений: каждый кодпоинт заменяется пробелом (число
+// кодпоинтов и переносы строк сохраняются, колонки находок не едут — в том
+// числе после астральных символов внутри маскируемого куска).
+function maskSpanLine(line, state) {
+  let masked = "";
+  for (const ch of line) {
+    if (ch === "`") {
+      state.inSpan = !state.inSpan;
+      masked += " ";
+    } else {
+      masked += state.inSpan ? " " : ch;
+    }
+  }
+  return masked;
+}
+
 function mask(src) {
-  const lines = src.split("\n");
+  const blank = (s) => " ".repeat([...s].length);
+  const state = { inSpan: false };
   let inFence = false;
   const out = [];
-  for (const line of lines) {
+  for (const line of src.split("\n")) {
     const trimmed = line.trimStart();
-    if (trimmed.startsWith("```")) {
+    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
       inFence = !inFence;
-      out.push(" ".repeat(line.length));
-      continue;
+      state.inSpan = false;
+      out.push(blank(line));
+    } else if (inFence || trimmed.startsWith("|")) {
+      out.push(blank(line));
+    } else {
+      out.push(maskSpanLine(line, state));
     }
-    if (inFence || trimmed.startsWith("|")) {
-      out.push(" ".repeat(line.length));
-      continue;
-    }
-    out.push(line.replace(/`[^`]*`/g, (m) => " ".repeat(m.length)));
   }
   return out.join("\n");
 }

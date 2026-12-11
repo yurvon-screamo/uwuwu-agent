@@ -10,6 +10,13 @@
 #   5. Японские ключи фикстур в спанах → 0 (инстанс uwuwu#1998).
 #   6. Отсутствующий файл и неизвестный аргумент → exit 2.
 #   7. Живые носители AGENTS.md, README.md, agents/developer.md → 0 находок.
+#   8. Границы маски (ревью-раунд 1): многострочный спан и тильдовый фенс
+#      маскируются; строка таблицы без ведущей черты исключением не является
+#      (принятый остаток контракта); колонка после астрального символа в
+#      спане считается по кодпоинтам.
+#   Счётчик итога гейтит каждый кейс: stdin-кейсы идут через run_stdin
+#   напрямую (не пайплайном в фигурных скобках — иначе счётчики ok/bad
+#   инкрементятся в подшелле и теряются, ревью-раунд 1 Common).
 #
 # Запуск: bash scripts/uwu-text-scan.test.sh   (node — системный, сети не требует)
 set -uo pipefail
@@ -25,11 +32,12 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 SANDBOX="$(mktemp -d)"
 trap 'rm -rf "$SANDBOX"' EXIT
 
-# run_stdin <метка> <ожидаемый exit> <ожидаемая подстрока или «»> — текст из stdin
+# run_stdin <текст> <ожидаемый exit> <ожидаемая подстрока или «»> <метка>
+# Текст — аргументом, вызов — в текущем шелле: счётчики не теряются в подшелле.
 run_stdin() {
-  local want_rc="$1" want_sub="$2" label="$3"
+  local text="$1" want_rc="$2" want_sub="$3" label="$4"
   local out rc
-  out=$(node "$SCRIPT_UNDER_TEST" 2>&1); rc=$?
+  out=$(printf '%s\n' "$text" | node "$SCRIPT_UNDER_TEST" 2>&1); rc=$?
   if [ "$rc" -ne "$want_rc" ]; then
     bad "$label → ожидался exit $want_rc, получен $rc: $out"
     return
@@ -58,9 +66,7 @@ run_file() {
 }
 
 # 1. чистый текст: stdin и файл
-printf 'Чистый русский текст, латиница ABC и цифры 123.\n' \
-  | { out=$(node "$SCRIPT_UNDER_TEST" 2>&1); rc=$?; \
-      if [ "$rc" -eq 0 ] && [ -z "$out" ]; then ok "чистый stdin → exit 0 без вывода"; else bad "чистый stdin → rc=$rc out=$out"; fi; }
+run_stdin 'Чистый русский текст, латиница ABC и цифры 123.' 0 "" "чистый stdin → exit 0 без вывода"
 printf 'Чистый русский текст, латиница ABC и цифры 123.\n' > "$SANDBOX/clean.txt"
 run_file "$SANDBOX/clean.txt" 0 "" "чистый файл → exit 0"
 
@@ -79,8 +85,7 @@ printf 'текст � конец\n' > "$SANDBOX/repl.txt"
 run_file "$SANDBOX/repl.txt" 1 ":1:7 U+FFFD replacement-char" "U+FFFD вне спанов → находка на 1:7, exit 1"
 
 # stdin даёт те же классы (без двойной эмиссии текста — инстанс origa#2100)
-printf 'текст カナ\n' | { out=$(node "$SCRIPT_UNDER_TEST" 2>&1); rc=$?; \
-  if [ "$rc" -eq 1 ] && grep -qF "<stdin>:1:7 U+30AB" <<<"$out"; then ok "кана через stdin → 1:7, exit 1"; else bad "кана через stdin → rc=$rc out=$out"; fi; }
+run_stdin 'текст カナ' 1 "<stdin>:1:7 U+30AB" "кана через stdin → 1:7, exit 1"
 
 # 3. исключения по умолчанию: спаны, фенсы, строки таблиц
 printf '`カナ，� тест` чисто\n' > "$SANDBOX/span.txt"
@@ -94,6 +99,21 @@ run_file "$SANDBOX/table.txt" 0 "" "токены в строке таблицы 
 
 printf '`日本語キー` в спане\n' > "$SANDBOX/jpkey.txt"
 run_file "$SANDBOX/jpkey.txt" 0 "" "японские ключи фикстур в спане → exit 0 (uwuwu#1998)"
+
+# 3b. границы маски (ревью-раунд 1, Low): многострочный спан, тильдовый фенс,
+# строка таблицы без ведущей черты — принятый остаток контракта, колонка
+# после астрального символа в спане — по кодпоинтам.
+printf '`строка один\nカナ，�\nстрока` чисто\n' > "$SANDBOX/multispan.txt"
+run_file "$SANDBOX/multispan.txt" 0 "" "токены в многострочном спане → exit 0"
+
+printf '~~~\nカナ，�\n~~~\nчисто\n' > "$SANDBOX/tildefence.txt"
+run_file "$SANDBOX/tildefence.txt" 0 "" "токены в тильдовом фенсе → exit 0"
+
+printf 'カナ | таблица без ведущей черты |\n' > "$SANDBOX/table-nolead.txt"
+run_file "$SANDBOX/table-nolead.txt" 1 "U+30AB" "строка таблицы без ведущей черты → находка (принятый остаток)"
+
+printf '`😀` カナ\n' > "$SANDBOX/astral.txt"
+run_file "$SANDBOX/astral.txt" 1 ":1:5 U+30AB" "колонка после астрального символа в спане → 1:5 по кодпоинтам"
 
 # 4. --strict снимает исключения
 run_file "$SANDBOX/span.txt" 1 "U+30AB" "--strict на спане → находки, exit 1" --strict
