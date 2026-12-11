@@ -210,6 +210,26 @@ async fn comments_window_over_the_wire() {
         "граница ленты в заголовке: {card}"
     );
 
+    // Границы приёма comments_limit двусторонни (замечание тест-ревью):
+    // ровно 1 показывает один комментарий, ровно 50 на ленте из 120 — пятьдесят.
+    let (is_error, card) =
+        get_window(&http, stand.port, number, json!({ "comments_limit": 1 })).await;
+    assert!(!is_error, "limit ровно 1 принят: {card}");
+    assert!(
+        card.contains("--- comments (latest 1 of 120) ---"),
+        "заголовок limit=1: {card}"
+    );
+    assert_eq!(markers_in(&card), vec![119]);
+    let (is_error, card) =
+        get_window(&http, stand.port, number, json!({ "comments_limit": 50 })).await;
+    assert!(!is_error, "limit ровно 50 принят: {card}");
+    assert!(
+        card.contains("--- comments (latest 50 of 120) ---"),
+        "заголовок limit=50: {card}"
+    );
+    assert_eq!(markers_in(&card), (70..120).collect::<Vec<_>>());
+    assert_eq!(card.matches("comment_id:").count(), 50, "{card}");
+
     // Точная граница капа: конец окна 500 — ещё можно; 501 — отказ.
     let (is_error, text) = get_window(
         &http,

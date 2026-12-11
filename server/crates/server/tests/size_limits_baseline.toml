@@ -50,7 +50,7 @@
 "server/crates/server/src/wiki/bootstrap.rs" = 285
 "server/crates/server/src/wiki/postgres_wiki.rs" = 301
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 374
-"server/crates/server/tests/comments_window_stand_e2e.rs" = 246
+"server/crates/server/tests/comments_window_stand_e2e.rs" = 266
 "server/crates/server/tests/common/mod.rs" = 223
 "server/crates/server/tests/common/stand.rs" = 434
 "server/crates/server/tests/compaction_stall_stand_e2e.rs" = 236
