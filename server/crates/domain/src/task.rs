@@ -410,6 +410,12 @@ impl TaskFields {
         self.priority
     }
 
+    /// Запись приоритета с носителя (как `set_complexity`: сигнатура `new`
+    /// не растёт, редкое поле ставится отдельно; фейк обогащения #2225).
+    pub fn set_priority(&mut self, priority: Priority) {
+        self.priority = priority;
+    }
+
     /// Сложность с носителя (сдвиг уровня модели, #1689).
     pub fn complexity(&self) -> Complexity {
         self.complexity

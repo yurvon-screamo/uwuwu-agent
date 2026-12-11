@@ -3,6 +3,7 @@
 // соединение до upstream-WS и передавать сообщения в обе стороны.
 import { describe, expect, test } from "bun:test"
 import { createProxyHandler, startWebSocketTunnel, wsTunnelHeaders } from "./index.ts"
+import { isolateLogs } from "./test-logs.ts"
 
 const startUpstreamWs = () => {
   const received: string[] = []
@@ -61,19 +62,28 @@ describe("WebSocket через форвардер", () => {
     const upstream = startUpstreamWs()
     const proxy = startProxy()
     try {
-      const target = `${upstream.origin}/openai/v1`
-      const url = `${proxy.origin.replace("http:", "ws:")}/s/${encodeURIComponent(target)}/openai/v1/responses`
-      const ws = new WebSocket(url, { headers: { "x-probe-token": "secret-probe" } })
-      const first = await new Promise<string>((resolve, reject) => {
-        ws.onmessage = (event) => resolve(String(event.data))
-        ws.onerror = () => reject(new Error("websocket error"))
+      await isolateLogs(async (lines) => {
+        const target = `${upstream.origin}/openai/v1`
+        const url = `${proxy.origin.replace("http:", "ws:")}/s/${encodeURIComponent(target)}/openai/v1/responses`
+        const ws = new WebSocket(url, { headers: { "x-probe-token": "secret-probe" } })
+        const first = await new Promise<string>((resolve, reject) => {
+          ws.onmessage = (event) => resolve(String(event.data))
+          ws.onerror = () => reject(new Error("websocket error"))
+        })
+        expect(first).toBe("hello-from-upstream")
+        ws.send("ping-from-client")
+        await Bun.sleep(100)
+        expect(upstream.received).toContain("ping-from-client")
+        expect(upstream.authSeen()).toBe("secret-probe")
+        ws.close()
+        // Детерминированный дренаж (#2223 Low): строка закрытия туннеля
+        // обязана лечь в коллектор до restore sink в isolateLogs — тогда
+        // изоляция держится на сигнале закрытия, а не на таймере хелпера.
+        for (let i = 0; i < 100 && !lines.some((line) => line.includes("ws-tunnel upstream closed")); i += 1) {
+          await Bun.sleep(20)
+        }
+        expect(lines.some((line) => line.includes("ws-tunnel upstream closed"))).toBe(true)
       })
-      expect(first).toBe("hello-from-upstream")
-      ws.send("ping-from-client")
-      await Bun.sleep(100)
-      expect(upstream.received).toContain("ping-from-client")
-      expect(upstream.authSeen()).toBe("secret-probe")
-      ws.close()
     } finally {
       proxy.stop()
       upstream.stop()

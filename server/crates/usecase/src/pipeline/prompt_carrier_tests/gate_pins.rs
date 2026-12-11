@@ -2,16 +2,7 @@
 //! канона (AGENTS.md). Удаление или переформулировка любой клаузы
 //! должна сделать пин красным.
 
-use super::{agent_doc, assert_clauses};
-
-/// Док в корне репо (AGENTS.md читается оттуда, не из `agents/`).
-fn repo_file(rel: &str) -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .join(rel);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("repo doc {} unreadable: {e}", path.display()))
-}
+use super::{agent_doc, assert_clauses, repo_file};
 
 /// #1734: каждый гейт обязан спрашивать про архитектуру UI — клауза живёт
 /// в методичке агента, которую спавн-карьера отдаёт по указателю выше.
@@ -218,4 +209,77 @@ fn definition_names(segment: &str) -> Vec<String> {
         })
         .filter(|name| !name.is_empty())
         .collect()
+}
+
+/// #1959 пп. 2 и 4: мутационные пробы — в копии дерева со своим target,
+/// никогда в ворктри (общий target перетирает бинарь ворктри).
+#[test]
+fn probe_in_copy_clauses_are_present_1959() {
+    let cases: &[(&str, &[&str])] = &[
+        (
+            "code-quality-reviewer",
+            &[
+                "Probes in a copy of the tree, never in the worktree",
+                "a target shared with the worktree is forbidden",
+            ],
+        ),
+        (
+            "test-reviewer",
+            &["with its own target", "CARGO_TARGET_DIR=<probe>/target"],
+        ),
+    ];
+    for (agent, clauses) in cases {
+        let doc = agent_doc(agent);
+        assert_clauses(&doc, agent, clauses);
+    }
+}
+
+/// #2220 п. 3: репо без `.qlty/` — `qlty_review` не зовётся, строка отчёта
+/// — `qlty: n/a …` (скилл — носитель в корне репо, не в `agents/`).
+#[test]
+fn qlty_not_initialised_clauses_are_present_2220() {
+    let doc = agent_doc("code-quality-reviewer");
+    assert_clauses(
+        &doc,
+        "code-quality-reviewer",
+        &["If the repository has no `.qlty/` (qlty not initialised here) — do not call `qlty_review`"],
+    );
+    let skill = repo_file("skills/rules-qlty/SKILL.md");
+    assert_clauses(
+        &skill,
+        "skills/rules-qlty/SKILL.md",
+        &["qlty: n/a — repo not initialised; lint:"],
+    );
+}
+
+/// #2180: эвристика естественного языка — открытый класс; док фиксирует
+/// фактическое поведение и принятые исключения, не универсальное обещание.
+#[test]
+fn natural_language_heuristic_clauses_are_present_2180() {
+    let doc = agent_doc("developer");
+    assert_clauses(
+        &doc,
+        "developer",
+        &[
+            "A natural-language heuristic is an open class",
+            "never a universal promise",
+            "there is no third class fix",
+        ],
+    );
+}
+
+/// #2178: шаблон `/fast` в `opencode.json` — сначала person/search, креды
+/// только из access-дока вики, дока нет — спросить владельца.
+#[test]
+fn fast_command_clauses_are_present_2178() {
+    let config = repo_file("opencode.json");
+    assert_clauses(
+        &config,
+        "opencode.json",
+        &[
+            "uwuwu_person_show and uwuwu_search",
+            "come only from the project's access doc in the wiki",
+            "If the wiki has no access doc, ask the owner",
+        ],
+    );
 }
