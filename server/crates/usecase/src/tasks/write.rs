@@ -1597,6 +1597,8 @@ impl TaskWriteUseCase {
     /// Квотная дисциплина ADR-113/#1437: точечный GraphQL-рид только
     /// на редких ветках — отказная, идемпотентная, нечитаемый кеш-вид
     /// (один рид на вызов, без повторов).
+    // вердиктный гейт #2279: контекст перехода одним проходом
+    #[allow(clippy::too_many_arguments)]
     async fn guard_canon(
         &self,
         board: &str,
@@ -1705,8 +1707,7 @@ impl TaskWriteUseCase {
                         depth,
                     }));
                 }
-                if let Some(err) =
-                    Self::short_review_verdict_refusal(fresh, status, depth, verdict)
+                if let Some(err) = Self::short_review_verdict_refusal(fresh, status, depth, verdict)
                 {
                     return Err(err);
                 }
