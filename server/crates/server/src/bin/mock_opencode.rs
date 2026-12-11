@@ -89,7 +89,7 @@ use prompt::prompt;
 use routes::{build_router, RouteCtx};
 use sessions::{create_session, switch_agent, switch_model};
 use state::{cfg, now_ms, session_is_lost, MockSession, Store};
-use tail::{export, message_tail, turn_tail};
+use tail::{export, message_tail};
 
 type Resp = (StatusCode, Json<Value>);
 
@@ -160,7 +160,6 @@ async fn main() {
         verdicts_left,
         prompt_404_after = store.prompt_404_after,
         "mock-opencode up");
-    let _ = turn_tail;
     axum::serve(listener, app).await.expect("mock serve");
 }
 

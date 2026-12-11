@@ -104,6 +104,22 @@ pub(crate) fn wave_numbers(prompt: &str) -> Vec<u64> {
         .collect()
 }
 
+/// Контекст MCP-вызовов мока (буквенные параметры вместо сигнатуры).
+pub(crate) struct McpCtx {
+    pub(crate) base: String,
+    pub(crate) token: String,
+    pub(crate) project: String,
+}
+
+impl McpCtx {
+    pub(crate) fn project_of(&self, mut args: Value) -> Value {
+        if !self.project.is_empty() {
+            args["project"] = Value::String(self.project.clone());
+        }
+        args
+    }
+}
+
 /// MCP-вызов uwuwu-server (tools/call). Ошибки — в лог, не роняют мок.
 pub(crate) async fn mcp_call(base: &str, token: &str, tool: &str, args: Value) -> String {
     let client = reqwest::Client::new();

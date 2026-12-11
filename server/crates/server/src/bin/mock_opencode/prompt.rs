@@ -1,4 +1,5 @@
 use super::agent_act::work_like_agent;
+use super::logic::McpCtx;
 use super::*;
 
 pub(super) async fn prompt(
@@ -25,10 +26,15 @@ pub(super) async fn prompt(
     }
     prompt_dispatch(
         store,
-        mode,
-        step_ms,
-        mcp_url,
-        mcp_token,
+        PromptCall {
+            mode,
+            step_ms,
+            mcp: McpCtx {
+                base: mcp_url,
+                token: mcp_token,
+                project: String::new(),
+            },
+        },
         id.clone(),
         text,
         session,
@@ -93,18 +99,23 @@ fn prompt_touch(store: &Arc<Store>, id: &str, text: &str, mode: &str) -> Option<
     None
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct PromptCall {
+    pub(super) mode: String,
+    pub(super) step_ms: u64,
+    pub(super) mcp: McpCtx,
+}
+
 async fn prompt_dispatch(
     store: Arc<Store>,
-    mode: String,
-    step_ms: u64,
-    mcp_url: String,
-    mcp_token: String,
+    call: PromptCall,
     id: String,
     text: String,
     session: MockSession,
 ) {
+    let PromptCall { mode, step_ms, mcp } = call;
     let mode = mode.as_str();
+    let mcp_url = &mcp.base;
+    let mcp_token = &mcp.token;
     match mode {
         // шторм: мгновенное прерывание, ноль токенов (пустышка)
         "storm" => {

@@ -1,5 +1,5 @@
 use super::logic::{
-    action_for_status, mcp_call, scripted_verdict, stage_action_of_prompt, task_number_of,
+    action_for_status, mcp_call, scripted_verdict, stage_action_of_prompt, task_number_of, McpCtx,
 };
 use super::*;
 
@@ -13,21 +13,19 @@ pub(super) fn agent_succeed(store: &Store, id: &str) {
     }
 }
 
+pub(super) struct AgentVerdict {
+    pub(super) stage: &'static str,
+    pub(super) status: &'static str,
+    pub(super) verdict: &'static str,
+    pub(super) silent_hold: bool,
+}
+
 pub(super) async fn agent_question(
     store: &Store,
     session: &MockSession,
     prompt_text: &str,
-    mcp_url: &str,
-    mcp_token: &str,
-    mcp_project: &str,
+    mcp: &McpCtx,
 ) -> bool {
-    let project_of = |args: Value| {
-        let mut args = args;
-        if !mcp_project.is_empty() {
-            args["project"] = Value::String(mcp_project.to_string());
-        }
-        args
-    };
     if let Some(rest) = prompt_text.strip_prefix(uwuwu_usecase::QUESTION_PROMPT_MARKER) {
         let qid = format!(
             "q-{}",
@@ -44,10 +42,10 @@ pub(super) async fn agent_question(
             tracing::info!(event = "mock.question_answer", qid = %qid, number,
                 "мок отвечает на вопрос роли");
             mcp_call(
-                mcp_url,
-                mcp_token,
+                &mcp.base,
+                &mcp.token,
                 "task_answer",
-                project_of(json!({
+                mcp.project_of(json!({
                     "number": number,
                     "qid": qid,
                     "text": "[мок] ответ роли по существу",
@@ -67,17 +65,8 @@ pub(super) async fn agent_stage(
     store: &Store,
     session: &MockSession,
     prompt_text: &str,
-    mcp_url: &str,
-    mcp_token: &str,
-    mcp_project: &str,
-) -> (&'static str, &'static str, &'static str, bool) {
-    let project_of = |args: Value| {
-        let mut args = args;
-        if !mcp_project.is_empty() {
-            args["project"] = Value::String(mcp_project.to_string());
-        }
-        args
-    };
+    mcp: &McpCtx,
+) -> AgentVerdict {
     let (stage, mut status, mut verdict) =
         stage_action_of_prompt(prompt_text).unwrap_or(("other", "", "сводка (мок)"));
     // test:hold — тихий ход (#1607): пост в ленту не пишется, статус не
@@ -88,10 +77,10 @@ pub(super) async fn agent_stage(
     if stage == "other" && prompt_text.starts_with("Wakeup") {
         if let Some(number) = task_number_of(&session.title) {
             let reply = mcp_call(
-                mcp_url,
-                mcp_token,
+                &mcp.base,
+                &mcp.token,
                 "task_get",
-                project_of(json!({ "number": number })),
+                mcp.project_of(json!({ "number": number })),
             )
             .await;
             if let Some(line) = reply.lines().next() {
@@ -162,5 +151,10 @@ pub(super) async fn agent_stage(
             silent_hold = true;
         }
     }
-    (stage, status, verdict, silent_hold)
+    AgentVerdict {
+        stage,
+        status,
+        verdict,
+        silent_hold,
+    }
 }
