@@ -18,30 +18,12 @@
 //! Длительность ~2 мин: волны едут по тикам сервера (poll_sec 10).
 
 mod common;
+use common::stand::{
+    e2e_enabled, log_tail, mcp_call, spawn_stand_tweaked, stand_dir, Stand, StandOptions,
+};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::path::Path;
 use std::time::{Duration, Instant};
-
-fn e2e_enabled() -> bool {
-    std::env::var("UWUWU_E2E").ok().as_deref() == Some("1")
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0))
-        .expect("bind :0")
-        .local_addr()
-        .expect("local_addr")
-        .port()
-}
-
-fn bin_exe(name: &str) -> PathBuf {
-    std::env::var(format!("CARGO_BIN_EXE_{name}"))
-        .unwrap_or_else(|_| {
-            panic!("CARGO_BIN_EXE_{name} не задан — собери бинари (cargo build --bins)")
-        })
-        .into()
-}
 
 const EV_SPAWNED: &str = "analys_review.spawned";
 const EV_REUSED: &str = "analys_review.reused";
@@ -50,142 +32,14 @@ const PROJECT: &str = "stand";
 const BOARD: &str = "stand";
 const MODEL: &str = "zai-coding-plan/glm-5.4#high";
 
-struct Stand {
-    dir: PathBuf,
-    mock: Child,
-    server: Child,
-    port: u16,
-    mock_port: u16,
-    token: String,
-}
-
-impl Drop for Stand {
-    fn drop(&mut self) {
-        let _ = self.server.kill();
-        let _ = self.mock.kill();
-        let _ = self.server.wait();
-        let _ = self.mock.wait();
-    }
-}
-
-async fn spawn_stand(dir: &Path, seed: &str) -> Stand {
-    let server_port = free_port();
-    let mock_port = free_port();
-    let config = format!(
-        "mode = \"live\"\npoll_sec = 10\nport = {server_port}\n\n\
-         {models}\
-         {runtime}\
-         [oauth]\nissuer = \"http://127.0.0.1:{server_port}\"\nresource = \"http://127.0.0.1:{server_port}/mcp\"\npassword_env = \"UWUWU_OAUTH_LOGIN_PASSWORD\"\n\
-         [hub]\nrepo = \"e2e/hub\"\ndriver = \"memory\"\n\n\
-         [executor]\nname = \"mock\"\nurl = \"http://127.0.0.1:{mock_port}\"\n\n\
-         [policy]\ncup = 7\n\n[policy.peak]\nenabled = false\nstart_min = 0\nend_min = 0\n\n\
-         [compact]\nidle_min = 0\nmin_context_pct = 0.0\ncooldown_min = 1\n\n\
-         [[project]]\nname = \"{PROJECT}\"\nboard = \"{BOARD}\"\nrepo = \"e2e/stand\"\n\
-         checkout = \"{dir}/checkout\"\nenv_root = \"{dir}\"\n",
-        models = common::DEFAULT_MODELS,
-        runtime = common::RUNTIME_CFG,
-        dir = dir.display()
-    );
-    std::fs::write(dir.join("config.toml"), config).expect("config");
-    std::fs::create_dir_all(dir.join("checkout")).expect("checkout");
-
-    let server_log = std::fs::File::create(dir.join("server.log")).expect("server log");
-    let server = Command::new(bin_exe("uwuwu-server"))
-        .env("UWUWU_SERVER_CONFIG", dir.join("config.toml"))
-        .env("UWUWU_SERVER_STATE", dir.join("state.json"))
-        .env("UWUWU_OAUTH_LOGIN_PASSWORD", "e2e")
-        .env("UWUWU_OPENCODE_PASSWORD", "e2e")
-        .env("GH_TOKEN", "e2e-dummy-token")
-        .env("UWUWU_MOCK_SEED", seed)
-        .env("RUST_LOG", "info")
-        .stdout(Stdio::from(
-            server_log.try_clone().expect("server log clone"),
-        ))
-        .stderr(Stdio::from(server_log))
-        .spawn()
-        .expect("spawn uwuwu-server");
-    let http = reqwest::Client::new();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    assert!(
-        healthy(&http, server_port, deadline).await,
-        "сервер стенда не поднялся\n{}",
-        log_tail(&dir.join("server.log"))
-    );
-    let token = common::stand::oauth_access_token(server_port, "e2e")
-        .await
-        .expect("OAuth-флоу харнеса");
-    let mock_log = std::fs::File::create(dir.join("mock.log")).expect("mock log");
-    let mock = Command::new(bin_exe("mock_opencode"))
-        .env("MOCK_MODE", "agent")
-        .env("MOCK_PORT", mock_port.to_string())
-        .env("MOCK_MCP_URL", format!("http://127.0.0.1:{server_port}"))
-        .env("MOCK_MCP_TOKEN", &token)
-        .env("MOCK_MCP_PROJECT", PROJECT)
-        .env("MOCK_STEP_MS", "300")
-        .stdout(Stdio::from(mock_log.try_clone().expect("mock log clone")))
-        .stderr(Stdio::from(mock_log))
-        .spawn()
-        .expect("spawn mock_opencode");
-    Stand {
-        dir: dir.to_path_buf(),
-        mock,
-        server,
-        port: server_port,
-        mock_port,
-        token,
-    }
-}
-
-async fn healthy(http: &reqwest::Client, port: u16, deadline: Instant) -> bool {
-    while Instant::now() < deadline {
-        if let Ok(resp) = http
-            .get(format!("http://127.0.0.1:{port}/health"))
-            .timeout(Duration::from_secs(2))
-            .send()
-            .await
-        {
-            if resp.status().is_success() {
-                return true;
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    false
-}
-
-async fn mcp_call(
-    http: &reqwest::Client,
-    port: u16,
-    token: &str,
-    tool: &str,
-    args: Value,
-) -> String {
-    let resp = http
-        .post(format!("http://127.0.0.1:{port}/mcp"))
-        .header("Authorization", format!("Bearer {token}"))
-        .json(&json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": { "name": tool, "arguments": args }
-        }))
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await
-        .expect("MCP POST");
-    let body: Value = resp.json().await.expect("MCP JSON");
-    body["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn log_tail(path: &Path) -> String {
-    let binding = std::fs::read_to_string(path).unwrap_or_default();
-    let lines: Vec<&str> = binding.lines().collect();
-    let start = lines.len().saturating_sub(30);
-    lines[start..].join("\n")
-}
+/// Env мока волны (режим agent): общий харнес ставит plain/500 и
+/// MOCK_MCP_TOKEN выданным токеном сам — тест токен не трогает (#2273).
+const MOCK_ENV: &[(&str, &str)] = &[
+    ("MOCK_MODE", "agent"),
+    ("MOCK_STEP_MS", "300"),
+    ("MOCK_MCP_URL", "http://127.0.0.1:{port}"),
+    ("MOCK_MCP_PROJECT", PROJECT),
+];
 
 fn last_event(log: &Path, event: &str) -> Option<Value> {
     std::fs::read_to_string(log)
@@ -296,10 +150,37 @@ async fn review_wave_rides_master_session_then_respawns_after_loss() {
         println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("analys-review-stand-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("tempdir");
-    let stand = spawn_stand(&dir, &format!("{BOARD}:901:Review Analys")).await;
+    let dir = stand_dir("analys-review-stand");
+    let seed = format!("{BOARD}:901:Review Analys");
+    // Отличия локального харнеса от общего — точечной правкой конфига:
+    // cup волны и секция [compact] (срез 2, #2273). Секцию [oauth] и
+    // MOCK_MCP_TOKEN общий спавн ставит сам.
+    let stand = spawn_stand_tweaked(
+        &dir,
+        StandOptions {
+            config_extra: "",
+            server_env: &[("UWUWU_MOCK_SEED", seed.as_str())],
+            pre_state: None,
+            capture_sessions: false,
+            mock_env: MOCK_ENV,
+        },
+        &|config: &mut String| {
+            assert!(
+                config.contains("cup = 2"),
+                "шаблон общего харнеса без cup = 2 — замыкание analyst промахнётся молча"
+            );
+            assert!(
+                config.contains("[[project]]"),
+                "шаблон общего харнеса без [[project]] — секция [compact] встанет не туда"
+            );
+            *config = config.replace("cup = 2", "cup = 7");
+            *config = config.replace(
+                "[[project]]",
+                "[compact]\nidle_min = 0\nmin_context_pct = 0.0\ncooldown_min = 1\n\n[[project]]",
+            );
+        },
+    )
+    .await;
     let http = reqwest::Client::new();
     let server_log = stand.dir.join("server.log");
 
@@ -384,5 +265,4 @@ async fn review_wave_rides_master_session_then_respawns_after_loss() {
     wait_status(&http, &stand, third, "Todo", 60).await;
 
     drop(stand);
-    let _ = std::fs::remove_dir_all(&dir);
 }
