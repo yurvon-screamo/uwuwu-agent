@@ -1712,14 +1712,17 @@ impl TaskBoardRepo for GitHubHub {
                     break;
                 }
             }
-            if crossed || !has_next {
-                break;
-            }
-            if scanned > SCAN_CAP {
+            // Кап скана — до break по исчерпанию: длинная история без
+            // границы отказывает и на последней странице, не только
+            // между страницами (Low ревью #2270).
+            if scan_cap_exceeded(scanned, crossed, SCAN_CAP) {
                 return Err(UsecaseError::Board(format!(
                     "body history #{number}: scan exceeded {SCAN_CAP} edits without reaching \
                      the after boundary — refusing to truncate silently; pass a later after"
                 )));
+            }
+            if crossed || !has_next {
+                break;
             }
             cursor = end_cursor;
             if cursor.is_none() {
@@ -1739,6 +1742,12 @@ impl TaskBoardRepo for GitHubHub {
             predecessor,
         })
     }
+}
+
+/// Кап скана истории: превышен, когда граница не достигнута, — включая
+/// исчерпание истории (последняя страница без пересечения границы).
+fn scan_cap_exceeded(scanned: usize, crossed: bool, cap: usize) -> bool {
+    !crossed && scanned > cap
 }
 
 const BODY_EDITS_QUERY: &str =
@@ -1829,6 +1838,22 @@ mod body_edits_page_tests {
     fn missing_issue_is_loud() {
         let data = json!({ "repository": { "issue": null } });
         assert!(parse_body_edits_page(&data, 2270).is_err());
+    }
+
+    /// Low ревью #2270: кап достижим и при исчерпании истории без
+    /// пересечения границы; достигнутая граница кап снимает.
+    #[test]
+    fn scan_cap_fires_on_exhaustion_completion_too() {
+        use super::scan_cap_exceeded;
+        assert!(
+            scan_cap_exceeded(501, false, 500),
+            "исчерпание длиннее капа — отказ"
+        );
+        assert!(!scan_cap_exceeded(500, false, 500), "ровно кап — ещё скан");
+        assert!(
+            !scan_cap_exceeded(600, true, 500),
+            "граница достигнута — капа нет"
+        );
     }
 }
 

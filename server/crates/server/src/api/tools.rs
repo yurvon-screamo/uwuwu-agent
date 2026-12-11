@@ -2044,10 +2044,7 @@ async fn suffix_candidates_best_effort(
     }
 }
 
-/// Отказ append-nonexistent (#1613, развилка Б): имя ветки + строка-
-/// лекарство (детерминированный мост: создание — только docs_write)
-/// + кандидаты суффикса, если нашлись.
-// Число строк дока для квитанции (#2270): пустой док — 0 строк.
+/// Число строк дока для квитанции (#2270): пустой док — 0 строк.
 fn doc_lines(content: &str) -> usize {
     if content.is_empty() {
         0
@@ -2068,6 +2065,9 @@ fn edit_missing_error(slug: &str, candidates: &[String]) -> String {
     out
 }
 
+/// Отказ append-nonexistent (#1613, развилка Б): имя ветки + строка-
+/// лекарство (детерминированный мост: создание — только docs_write)
+/// + кандидаты суффикса, если нашлись.
 fn append_missing_error(slug: &str, candidates: &[String]) -> String {
     let mut out = format!(
         "refused: append-nonexistent — doc «{slug}» does not exist; create it via docs_write"
@@ -2290,9 +2290,6 @@ fn render_section_report(section: &str, report: &uwuwu_usecase::SectionEditRepor
     out
 }
 
-/// Маркер деградированной квитанции (#1331): контрольное чтение носителя
-/// не состоялось — hash/размер от отправленного, ретрай мутации запрещён.
-/// Единая точка текста для task_body и секционного отчёта.
 /// Разбор history-аргументов task_get (#2270): history выключена по
 /// умолчанию; after — RFC3339-метка editedAt, граница исключительная;
 /// limit 1..=50 (дефолт 20). Валидация только при history: true.
@@ -2411,6 +2408,9 @@ fn truncate_chars(s: &str, limit: usize) -> String {
     format!("{head}[truncated: showing {limit} of {total} chars]")
 }
 
+/// Маркер деградированной квитанции (#1331): контрольное чтение носителя
+/// не состоялось — hash/размер от отправленного, ретрай мутации запрещён.
+/// Единая точка текста для task_body и секционного отчёта.
 fn delivery_unverified_marker() -> &'static str {
     "; ⚠ delivery not confirmed by a control read (carrier not read) — \
      retrying the mutation is forbidden, verify via task_get"

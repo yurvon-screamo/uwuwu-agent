@@ -408,17 +408,6 @@ mod tests {
         );
     }
 
-    /// #2270 (п. 10): CRLF-шапка разбирается нормализацией пробной копии —
-    /// Refreshed с LF-блоком; тело байт-в-байт. (Прежде — Unreadable:
-    /// ложная квитанция исходного бага #2226.)
-    #[test]
-    fn stamp_lastmod_names_crlf_header_as_unreadable() {
-        let md = "---\r\ntitle: X\r\nlastmod: L\r\n---\r\nbody\r\n";
-        let (out, verdict) = stamp_lastmod(md, "N");
-        assert_eq!(verdict, AppendFm::Refreshed);
-        assert_eq!(out, "---\ntitle: X\nlastmod: N\n---\r\nbody\r\n");
-    }
-
     /// #2270 (п. 10): валидная CRLF-шапка — Refreshed: блок пересобирается
     /// с LF и свежим lastmod, тело после закрывающего делимитера цел.
     #[test]

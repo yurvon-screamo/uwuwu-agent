@@ -91,9 +91,8 @@ fn fm_card_keys_follow(lines: &[&str], marker: usize) -> bool {
 
 /// Отказ с местом находки и рецептом (ADR-065: отказ учит контракт):
 /// вычистить вставленный фрагмент, повторить запись; легитимную цитату
-/// обернуть в код-фенс.
-/// Отказ с готовой меткой носителя: «body of #N» у записи существующей
-/// строки, «new task body» у create (#2270).
+/// обернуть в код-фенс. Метка носителя готова у вызывающего: «body of #N»
+/// у записи существующей строки, «new task body» у create (#2270).
 pub(crate) fn refusal_labeled(label: &str, place: &str) -> UsecaseError {
     UsecaseError::Board(format!(
         "{label}: write refused — a pasted task_get card (fm header / comments tail) \
