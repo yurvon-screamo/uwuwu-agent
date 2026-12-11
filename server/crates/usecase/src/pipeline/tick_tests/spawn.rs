@@ -711,9 +711,11 @@ async fn dreamer_title_carries_marker() {
         }
     }
     let sessions = Arc::new(FakeSessions::with_finished("dev", "готово"));
+    let dreamer_state = Arc::new(MemState(Mutex::default()));
+    dreamer_state.mark_dreamer_sessions_seeded();
     let u = crate::pipeline::dreamer::DreamerUseCase {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        state: Arc::new(MemState(Mutex::default())),
+        state: dreamer_state,
         clock: Arc::new(FarClock(AtomicU64::new(2_000_000))), // > idle-порога 30 мин
         models: Arc::new(crate::spawn_models::models_fixture()),
         checkout: "/tmp/checkout".into(),

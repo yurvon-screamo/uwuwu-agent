@@ -33,6 +33,7 @@ This methodology overrides other sources of truth.
 Per-session run: the dump in full — the command from the prompt (`--compact`).
 The task run: the body (`uwuwu_task_get`) as the chronology frame + one dump command per session from
 the prompt — read them all (statement/plan, review, testing, fixes). Everything below — from those outputs.
+No attributed dumps (empty package): the task run still goes by the body, the PR cell and git state (steps 2 and 8).
 
 ### 2. Git state and PR (mandatory)
 
