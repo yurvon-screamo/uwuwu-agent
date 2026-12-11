@@ -1416,6 +1416,86 @@ async fn fast_path_survives_on_needs_attention_target() {
     .await;
 }
 
+#[tokio::test]
+async fn owner_word_trigger_covers_every_resume_target_and_todo() {
+    // #2325 пин тестера (полнота триггера): каждая цель множества
+    // `can_resume_after_answer` плюс подъём в Todo платит ровно один
+    // свежий рид на расходящемся кеше без ответа, даже когда кеш-вид
+    // пускает ребро. Носитель Needs attention: без ответа открыты
+    // только базовые рёбра в Analys/InProgress, прочие — отказ до
+    // мутации. Мутант «триггер только по Design» красит таблицу
+    // счётчиком ридов (0 вместо 1) и записью по кешу.
+    let cases: [(Status, Status, bool); 10] = [
+        (Status::Todo, Status::Analys, true),
+        (Status::Analys, Status::ReviewAnalys, false),
+        (Status::Todo, Status::Design, false),
+        (Status::Design, Status::ReviewPlan, false),
+        (Status::Todo, Status::InProgress, true),
+        (Status::InProgress, Status::ReviewResult, false),
+        (Status::InProgress, Status::Testing, false),
+        (Status::Testing, Status::ReviewTesting, false),
+        (Status::Testing, Status::UserReview, false),
+        (Status::ReviewAnalys, Status::Todo, false),
+    ];
+    for (cached, target, accepted) in cases {
+        let board = board(cached, Status::NeedsAttention, Some(cached), false);
+        let result = edit_status_answer(&board, target, None).await;
+        assert_eq!(
+            board.fresh_reads(),
+            1,
+            "цель {target:?}: ровно один свежий рид на owner-word триггере"
+        );
+        if accepted {
+            result
+                .unwrap_or_else(|err| panic!("цель {target:?}: ребро по носителю легально: {err}"));
+            assert_eq!(board.writes(), vec![(11, target)], "цель {target:?}");
+        } else {
+            assert!(result.is_err(), "цель {target:?}: отказ по носителю");
+            assert!(
+                board.writes().is_empty(),
+                "цель {target:?}: мутации не должно быть"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn whitespace_answer_does_not_trigger_fresh_read_on_plain_target() {
+    // #2325 пин тестера (trim-семантика триггера): пробельный ответ —
+    // не ответ: на цели вне owner-word множества быстрый путь кеша
+    // решает без свежего рида, как при None. Кеш пускает
+    // In Progress → Needs attention, носитель Done — прежний быстрый
+    // путь #1615 пишет по кешу, ключ честно помечен ignored. Мутант
+    // «триггер по любому Some без trim» уходит в свежее чтение и
+    // отказывает по носителю Done — пин краснеет.
+    let board = board(
+        Status::InProgress,
+        Status::Done,
+        Some(Status::InProgress),
+        false,
+    );
+    let receipt = edit_status_answer(&board, Status::NeedsAttention, Some("   "))
+        .await
+        .expect("пробельный ответ триггер не взводит — быстрый путь по кешу");
+    assert!(
+        receipt.owner_answer_ignored,
+        "пробельный ответ ребром не использован"
+    );
+    assert_eq!(board.writes(), vec![(11, Status::NeedsAttention)]);
+    assert_eq!(board.fresh_reads(), 0);
+}
+
+#[tokio::test]
+async fn fast_path_survives_on_wait_and_deleted_targets() {
+    // #2325 пин тестера (выжившие быстрого пути): тело задачи обещает
+    // ноль ридов не только для Needs attention, но и для Wait/Deleted
+    // без ответа на сошедшемся кеш-виде. Мутант «расширить триггер
+    // на Wait/Deleted» красит счётчик (1 вместо 0).
+    assert_cache_edge_fresh_reads(Arc::new(FilledFields), Status::InProgress, Status::Wait, 0)
+        .await;
+    assert_cache_edge_fresh_reads(Arc::new(FilledFields), Status::Todo, Status::Deleted, 0).await;
+}
+
 /// Фикстура вердикт-тестов (#1837): строка в Result review, state с
 /// журналом вердикта — write-path пишет и стирает отложенный вердикт.
 fn verdict_fixture() -> (
