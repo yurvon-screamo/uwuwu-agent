@@ -203,16 +203,19 @@ fn definitions_segment(canon: &str) -> &str {
     &line[start..end + 1]
 }
 
-/// Имена определений из сегмента: в каждом куске после «; » имя стоит
-/// перед « — ». Кусок без « — » или с длинной фразой перед ним
-/// («no reproduction → ask)») именем не считается.
+/// Имена определений из сегмента: имя — всё до первого « — » в куске
+/// после «; ». Кусок без « — » пропускается (например, продолжение
+/// определения `bug`: «no reproduction → ask)»); фильтр по строчным
+/// буквам не нужен и вреден — он молча пропускал бы чужое определение
+/// с именем вне строчных букв (`DevOps`, `data-eng`).
 fn definition_names(segment: &str) -> Vec<String> {
     segment
         .split("; ")
-        .filter_map(|chunk| chunk.split(" — ").next())
-        .filter(|word| {
-            !word.is_empty() && word.len() < 20 && word.chars().all(|c| c.is_ascii_lowercase())
+        .filter_map(|chunk| {
+            chunk
+                .split_once(" — ")
+                .map(|(name, _)| name.trim().to_string())
         })
-        .map(str::to_string)
+        .filter(|name| !name.is_empty())
         .collect()
 }
