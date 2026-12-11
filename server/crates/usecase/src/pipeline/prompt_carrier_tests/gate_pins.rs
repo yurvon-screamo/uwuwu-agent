@@ -324,7 +324,14 @@ fn opencode_json_uwuwu_server_is_oauth_mode_2318() {
         Some(&serde_json::Value::Bool(false)),
         "oauth: false отключает OAuth-флоу клиента: {srv}"
     );
-    let auth_header = srv.get("headers").and_then(|h| h.get("Authorization"));
+    // Поиск ключа без учёта регистра: HTTP-заголовок регистронезависим,
+    // строчный `authorization` пина обязан ловить так же, как канон.
+    let auth_header = srv.get("headers").and_then(|h| {
+        h.as_object().and_then(|m| {
+            m.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("Authorization"))
+        })
+    });
     assert!(
         auth_header.is_none(),
         "статичный Authorization в tracked-конфиге мёртв после #2318: {srv}"
