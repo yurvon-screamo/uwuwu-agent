@@ -774,16 +774,6 @@ impl DreamerCarrier {
     }
 }
 
-/// Ключ суток JST (YYYY-MM-DD): после снятия дневного капа нужен только
-/// тестам, которые наполняют legacy-счётчик в state и проверяют, что он
-/// больше не блокирует пост-обработку.
-#[cfg(test)]
-pub(crate) fn jst_day_key(ms: u64) -> String {
-    let secs = ms / 1000 + 9 * 3600;
-    let (y, mo, da) = uwuwu_domain::civil_from_days((secs / 86400) as i64);
-    format!("{y:04}-{mo:02}-{da:02}")
-}
-
 fn dreamer_prompt(target: &str) -> String {
     format!(
         "Post-processing of a finished session {target}.\n\

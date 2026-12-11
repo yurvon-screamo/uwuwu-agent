@@ -153,9 +153,6 @@ struct StateFile {
     /// «board:number» → (статус цикла, кругов) — цикл-гвард аналитики (#1135).
     #[serde(default)]
     analys_loops: BTreeMap<String, (String, u32)>,
-    /// Дневной счётчик дримера: (дата JST, спавнов).
-    #[serde(default)]
-    dreamer_day: Option<(String, u32)>,
     /// «slug бота» → сессия + offset (раннер ботов, #1150).
     #[serde(default)]
     bots: BTreeMap<String, BotRow>,
@@ -701,28 +698,6 @@ impl TickStateStore for JsonStateStore {
         guard
             .dreamer_links
             .retain(|source, _| live.contains(source));
-    }
-
-    fn dreamer_day_spawns(&self, day_key: &str) -> u32 {
-        self.state
-            .lock()
-            .expect("state lock")
-            .dreamer_day
-            .as_ref()
-            .filter(|(d, _)| d == day_key)
-            .map(|(_, n)| *n)
-            .unwrap_or(0)
-    }
-
-    fn mark_dreamer_spawn(&self, day_key: &str) {
-        let mut guard = self.state.lock().expect("state lock");
-        let n = guard
-            .dreamer_day
-            .as_ref()
-            .filter(|(d, _)| d == day_key)
-            .map(|(_, n)| *n)
-            .unwrap_or(0);
-        guard.dreamer_day = Some((day_key.to_string(), n + 1));
     }
 
     fn last_spawn_ms(&self, board: &str, number: u64, slot: Slot) -> Option<u64> {

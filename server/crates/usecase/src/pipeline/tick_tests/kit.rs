@@ -837,9 +837,6 @@ pub(super) struct MemStateInner {
     pub(super) dreamer_task_seeded: bool,
     pub(super) dreamer_tasks: BTreeMap<String, TaskDream>,
 
-    /// Дневной счётчик дримера: (дата JST, спавнов).
-    pub(super) dreamer_day: Option<(String, u32)>,
-
     /// (number, slot) → (status, repeats)
     pub(super) loops: Vec<(u64, Slot, Status, u32)>,
 
@@ -987,26 +984,6 @@ impl TickStateStore for MemState {
         let mut g = self.0.lock().unwrap();
         g.dreamer_marks.retain(|id, _| live.contains(id));
         g.dreamer_links.retain(|source, _| live.contains(source));
-    }
-    fn dreamer_day_spawns(&self, day: &str) -> u32 {
-        self.0
-            .lock()
-            .unwrap()
-            .dreamer_day
-            .as_ref()
-            .filter(|(d, _)| d == day)
-            .map(|(_, n)| *n)
-            .unwrap_or(0)
-    }
-    fn mark_dreamer_spawn(&self, day: &str) {
-        let mut g = self.0.lock().unwrap();
-        let n = g
-            .dreamer_day
-            .as_ref()
-            .filter(|(d, _)| d == day)
-            .map(|(_, n)| *n)
-            .unwrap_or(0);
-        g.dreamer_day = Some((day.into(), n + 1));
     }
     fn last_spawn_ms(&self, _b: &str, n: u64, s: Slot) -> Option<u64> {
         self.0

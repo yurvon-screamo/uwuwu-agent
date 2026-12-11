@@ -806,9 +806,6 @@ pub trait TickStateStore: Send + Sync {
     /// Гигиена: метки и линки сессий, которых нет в живом union-скане,
     /// сносятся (рост state ограничен живыми сессиями, #1306).
     fn prune_dreamer(&self, live: &std::collections::HashSet<String>);
-    /// Дример: спавнов за сутки (day_key = дата JST) — дневной кап.
-    fn dreamer_day_spawns(&self, day_key: &str) -> u32;
-    fn mark_dreamer_spawn(&self, day_key: &str);
     /// Анти-шторм: ms последнего спавна слота строки (cooldown).
     fn last_spawn_ms(&self, board: &str, number: u64, slot: Slot) -> Option<u64>;
     fn mark_spawn(&self, board: &str, number: u64, slot: Slot, at_ms: u64);

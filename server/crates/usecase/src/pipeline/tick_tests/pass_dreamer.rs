@@ -180,18 +180,13 @@ async fn dreamer_first_run_links_created_session() {
 }
 
 #[tokio::test]
-async fn dreamer_day_cap_never_blocks_spawns() {
-    // NFT-1: дневной кап снят — 25-й и 40-й прогон за сутки идут как первый.
-    use crate::pipeline::degraded_list_support::has_exact_field;
-
-    let day = crate::pipeline::dreamer::jst_day_key(DREAM_NOW);
+async fn dreamer_spawns_past_old_daily_threshold() {
+    // NFT-1: дневной кап снят — прогоны за сутки идут как первый,
+    // повторные проверки на пределах прежнего порога 24 и 39.
     for prior in [24, 39] {
         let state = Arc::new(MemState(Mutex::default()));
         state.mark_dreamer("ses_target", DreamerMark::UpTo(DREAM_NOW - 40 * 60_000));
         state.link_dreamer_session("ses_target", "ses_dream");
-        for _ in 0..prior {
-            state.mark_dreamer_spawn(&day);
-        }
         let sessions = Arc::new(FakeSessions::new());
         sessions.extra.lock().unwrap().push(revived_target());
         sessions.extra.lock().unwrap().push(fake_session(
@@ -202,9 +197,7 @@ async fn dreamer_day_cap_never_blocks_spawns() {
             false,
         ));
         let u = dreamer_uc(state, sessions.clone(), 7);
-        let (guard, records) = trap_events();
         let spawned = u.tick().await.unwrap();
-        drop(guard);
         assert_eq!(
             spawned,
             1,
@@ -212,11 +205,6 @@ async fn dreamer_day_cap_never_blocks_spawns() {
             prior + 1
         );
         assert_eq!(sessions.prompts.lock().unwrap().len(), 1);
-        let records = records.lock().unwrap();
-        assert!(
-            !has_exact_field(&records, "event", "dreamer.day_cap"),
-            "событие day_cap ушло из кода: {records:?}"
-        );
     }
 }
 
@@ -273,17 +261,12 @@ async fn dreamer_busy_target_is_not_spawned_twice() {
 
 #[tokio::test]
 async fn dreamer_first_spawn_is_not_blocked_by_legacy_cap_or_live_audit() {
-    // NFT-1 + NFT-2 на пути ПЕРВОГО прогона (линка ещё нет): старый
-    // legacy-счётчик суток (39 > снятого капа 24) и живой дример
-    // крон-аудита не мешают спавну носителя. Именно этот срез стоял
-    // очередью в #2204 — зелёный wakeup-тест его не покрывает.
+    // NFT-1 + NFT-2 на пути ПЕРВОГО прогона (линка ещё нет): живой
+    // дример крон-аудита не мешает спавну носителя (прежний порог
+    // 24 за сутки снят — см. dreamer_spawns_past_old_daily_threshold).
     use crate::pipeline::degraded_list_support::has_exact_field;
 
-    let day = crate::pipeline::dreamer::jst_day_key(DREAM_NOW);
     let state = Arc::new(MemState(Mutex::default()));
-    for _ in 0..39 {
-        state.mark_dreamer_spawn(&day);
-    }
     let sessions = Arc::new(FakeSessions::new());
     sessions.extra.lock().unwrap().push(fake_session(
         "ses_audit",
@@ -321,27 +304,18 @@ async fn dreamer_first_spawn_is_not_blocked_by_legacy_cap_or_live_audit() {
         "спавн виден в логе: {records:?}"
     );
     assert!(
-        !has_exact_field(&records, "event", "dreamer.day_cap"),
-        "событие снятого капа не звучит: {records:?}"
-    );
-    assert!(
         !has_exact_field(&records, "event", "dreamer.alive_skip"),
         "событие снятого alive-гарда не звучит: {records:?}"
     );
 }
 
 #[tokio::test]
-async fn dreamer_queue_drains_past_old_day_cap_while_audit_dreamer_is_live() {
+async fn dreamer_queue_drains_past_old_threshold_while_audit_dreamer_is_live() {
     // Пользовательский сценарий #2204: пачка уснувших сессий длиннее
-    // старого капа 24 получает пост-обработку в те же сутки, пока в
-    // списке живёт дример крон-аудита. Legacy-счётчик предзаполнен до
-    // 39 — старый кап исчерпан, но больше не держит тик. Пик не держит
-    // (часы тика вне окна), CUP просторный — других барьеров нет.
-    let day = crate::pipeline::dreamer::jst_day_key(DREAM_NOW);
+    // прежнего порога 24 получает пост-обработку в те же сутки, пока в
+    // списке живёт дример крон-аудита. Пик не держит (часы тика вне
+    // окна), CUP просторный — других барьеров нет.
     let state = Arc::new(MemState(Mutex::default()));
-    for _ in 0..39 {
-        state.mark_dreamer_spawn(&day);
-    }
     let sessions = Arc::new(FakeSessions::new());
     {
         let mut x = sessions.extra.lock().unwrap();
