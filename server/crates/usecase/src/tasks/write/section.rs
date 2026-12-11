@@ -1,5 +1,12 @@
 use super::*;
 
+struct SectionRead<'a> {
+    section: &'a str,
+    content: &'a str,
+    confirm: bool,
+    current: crate::ports::IssueView,
+}
+
 struct SectionPrepared {
     next: String,
     edit: md_section::SectionEdit,
@@ -47,6 +54,16 @@ impl TaskWriteUseCase {
         number: u64,
         write: SectionWrite<'_>,
     ) -> UsecaseResult<SectionPrepared> {
+        let read = self.section_read(project, number, write).await?;
+        self.section_build(number, read)
+    }
+
+    async fn section_read<'a>(
+        &self,
+        project: &str,
+        number: u64,
+        write: SectionWrite<'a>,
+    ) -> UsecaseResult<SectionRead<'a>> {
         let SectionWrite {
             section,
             content,
@@ -96,6 +113,21 @@ impl TaskWriteUseCase {
                  content: \"\""
             )));
         };
+        Ok(SectionRead {
+            section,
+            content,
+            confirm,
+            current,
+        })
+    }
+
+    fn section_build(&self, number: u64, read: SectionRead<'_>) -> UsecaseResult<SectionPrepared> {
+        let SectionRead {
+            section,
+            content,
+            confirm,
+            current,
+        } = read;
         // Ведущая копия заголовка в content — штатный срез из task_get:
         // снимается до записи, счётчик идёт в квитанцию отдельно от дублей
         // старого тела (фасттрек #2157). Чужой ведущий заголовок — отказ
