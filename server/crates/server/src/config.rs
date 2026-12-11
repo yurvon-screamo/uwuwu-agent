@@ -332,7 +332,6 @@ pub struct Config {
     pub api: ApiCfg,
     pub github: GithubCfg,
     pub blob: BlobCfg,
-    pub bots: BotsCfg,
     /// Хранилище секретов (#1892): секции нет — `secret_*` тулы отвечают
     /// громким отказом, сервер работает; тихого фолбэка на env/доки нет.
     #[serde(default)]
@@ -492,21 +491,6 @@ fn default_asset_name_max_bytes() -> usize {
     120
 }
 
-/// Боты и опенкод-клиент.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BotsCfg {
-    pub tg_poll_sec: u64,
-    pub retry_pause_ms: u64,
-    pub guard_backoff_base_ms: u64,
-    pub guard_backoff_cap_ms: u64,
-    pub guard_healthy_ms: u64,
-    pub reply_cap_ms: u64,
-    pub reply_poll_ms: u64,
-    pub chunk_reply_chars: usize,
-    pub bot_debounce_ms: u64,
-}
-
 fn default_poll() -> u64 {
     180
 }
@@ -614,18 +598,10 @@ impl Config {
             session_page_limit: self.executor.session_page_limit,
             session_max_pages: self.executor.session_max_pages,
             gate_http_timeout_secs: self.executor.gate_http_timeout_secs,
-            tg_poll_sec: self.bots.tg_poll_sec,
-            retry_pause_ms: self.bots.retry_pause_ms,
             tg_http_timeout_secs: self
                 .notify
                 .as_ref()
                 .map_or(DEFAULT_TG_HTTP_TIMEOUT_SECS, |n| n.tg_http_timeout_secs),
-            guard_backoff_base_ms: self.bots.guard_backoff_base_ms,
-            guard_backoff_cap_ms: self.bots.guard_backoff_cap_ms,
-            guard_healthy_ms: self.bots.guard_healthy_ms,
-            reply_cap_ms: self.bots.reply_cap_ms,
-            reply_poll_ms: self.bots.reply_poll_ms,
-            bot_debounce_ms: self.bots.bot_debounce_ms,
             semantic_sync_budget: self.search.semantic_sync_budget,
             embed_model: self.search.embed_model.clone(),
             embed_dims: self.search.embed_dims,
@@ -693,7 +669,6 @@ impl Config {
             docs_grep_docs_cap: self.github.docs_grep_docs_cap,
             docs_grep_text_cap_bytes: self.github.docs_grep_text_cap_bytes,
             asset_name_max_bytes: self.blob.asset_name_max_bytes,
-            chunk_reply_chars: self.bots.chunk_reply_chars,
             user_msg_poll_ms: self.executor.user_msg_poll_ms,
             stale_update_ms: self.executor.stale_update_ms,
             poll_limit: self.executor.poll_limit,
@@ -715,7 +690,6 @@ impl Config {
         self.validate_db()?;
         self.validate_api()?;
         self.validate_github()?;
-        self.validate_bots()?;
         self.validate_blob()?;
         self.validate_notify()?;
         Ok(())
@@ -1028,29 +1002,6 @@ impl Config {
             return Err(ConfigError::Validation(
                 "[github] status_ttl_secs < items_ttl_secs: инвариант #1346".into(),
             ));
-        }
-        Ok(())
-    }
-
-    /// Старт-проверки секции [bots] (uwuwu#1798).
-    fn validate_bots(&self) -> Result<(), ConfigError> {
-        let bots = &self.bots;
-        for (name, ok) in [
-            ("tg_poll_sec", bots.tg_poll_sec > 0),
-            ("retry_pause_ms", bots.retry_pause_ms > 0),
-            ("guard_backoff_base_ms", bots.guard_backoff_base_ms > 0),
-            ("guard_backoff_cap_ms", bots.guard_backoff_cap_ms > 0),
-            ("guard_healthy_ms", bots.guard_healthy_ms > 0),
-            ("reply_cap_ms", bots.reply_cap_ms > 0),
-            ("reply_poll_ms", bots.reply_poll_ms > 0),
-            ("bot_debounce_ms", bots.bot_debounce_ms > 0),
-            ("chunk_reply_chars", bots.chunk_reply_chars > 0),
-        ] {
-            if !ok {
-                return Err(ConfigError::Validation(format!(
-                    "[bots] {name} должен быть > 0"
-                )));
-            }
         }
         Ok(())
     }
@@ -1516,7 +1467,7 @@ pub(crate) mod tests {
                 }
             }
         }
-        for section in ["search", "pipeline", "api", "github", "blob", "bots", "db"] {
+        for section in ["search", "pipeline", "api", "github", "blob", "db"] {
             if !table.contains_key(section) {
                 if let Some(v) = base.get(section) {
                     table.insert(section.to_string(), v.clone());
@@ -2132,7 +2083,7 @@ env_root = "/tmp/env"
     #[test]
     fn extra_keys_in_sections_and_model_maps_are_named_on_load() {
         let base = committed_config();
-        for section in ["search", "pipeline", "api", "github", "blob", "bots"] {
+        for section in ["search", "pipeline", "api", "github", "blob"] {
             let mut table: toml::Value = toml::from_str(&base).expect("toml валиден");
             table[section]
                 .as_table_mut()
@@ -2191,10 +2142,8 @@ env_root = "/tmp/env"
             ("analyst_wave_cooldown_ms", "pipeline"),
             ("asset_name_max_bytes", "blob"),
             ("batch_total_secs", "search"),
-            ("bot_debounce_ms", "bots"),
             ("card_comments", "api"),
             ("chunk_chars", "search"),
-            ("chunk_reply_chars", "bots"),
             ("clean_batch_cap", "pipeline"),
             ("clean_journal_cap", "pipeline"),
             ("connect_secs", "search"),
@@ -2215,9 +2164,6 @@ env_root = "/tmp/env"
             ("goal_gist_glyphs", "api"),
             ("gql_backoff_secs", "github"),
             ("gql_budget_low", "github"),
-            ("guard_backoff_base_ms", "bots"),
-            ("guard_backoff_cap_ms", "bots"),
-            ("guard_healthy_ms", "bots"),
             ("http_timeout_secs", "github"),
             ("incident_cooldown_ms", "pipeline"),
             ("incident_threshold", "pipeline"),
@@ -2237,10 +2183,7 @@ env_root = "/tmp/env"
             ("query_overfetch_factor", "search"),
             ("query_total_secs", "search"),
             ("recent_issues_cap", "search"),
-            ("reply_cap_ms", "bots"),
-            ("reply_poll_ms", "bots"),
             ("rest_per_page", "github"),
-            ("retry_pause_ms", "bots"),
             ("review_round_cap", "pipeline"),
             ("section_guard_floor", "api"),
             ("semantic_sync_budget", "search"),
@@ -2264,7 +2207,6 @@ env_root = "/tmp/env"
             ("status_ttl_secs", "github"),
             ("sync_backoff_ms", "search"),
             ("task_env_command_budget_ms", "pipeline"),
-            ("tg_poll_sec", "bots"),
             ("title_max_chars", "api"),
             ("transport_retry_attempts", "github"),
             ("transport_retry_pause_ms", "github"),
@@ -2365,7 +2307,7 @@ env_root = "/tmp/env"
     #[test]
     fn required_sections_missing_from_carrier_are_named_on_load() {
         let base = committed_config();
-        for section in ["search", "pipeline", "api", "github", "blob", "bots"] {
+        for section in ["search", "pipeline", "api", "github", "blob"] {
             let edited = without_section(&base, section);
             assert_ne!(edited, base, "[{section}] не найден в носителе");
             let err =
@@ -2385,7 +2327,7 @@ env_root = "/tmp/env"
             ("api", "title_max_chars"),
             ("github", "page_size"),
             ("blob", "max_bytes"),
-            ("bots", "tg_poll_sec"),
+            ("github", "rest_per_page"),
         ] {
             let edited = without_assignment(&base, section, key);
             assert_ne!(edited, base, "[{section}] {key} не найден в носителе");

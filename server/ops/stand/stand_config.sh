@@ -5,7 +5,7 @@
 # Стенды объявлены «без GitHub/LLM»: конфиг стенда собирается из среза
 # живого прод-конфига (единый источник значений) + локальных оверрайдов
 # стенда. Срез — allow-list: секции, обязательные по validate_runtime
-# (config.rs: search, pipeline, api, github, blob, bots), плюс носитель
+# (config.rs: search, pipeline, api, github, blob), плюс носитель
 # карты моделей ([executor.model_aliases] + [executor.models]). Секции
 # активации в срез не едут: [quota] (#1822) требует свой env — без него
 # стенд отказывает старт громко, с экспортированным ключом — ходит на
@@ -41,7 +41,7 @@ stand_append_runtime_sections() { # $1 — файл конфига стенда
   # старт сервера. Дописывается только недостающее, по-секционно. Форма
   # `if ! grep` — не `grep || …`: под set -e зовущего несработавший grep
   # на последней итерации уронил бы вызов со статусом 1.
-  for sec in executor.model_aliases executor.models search pipeline api github blob bots; do
+  for sec in executor.model_aliases executor.models search pipeline api github blob; do
     if ! grep -q "^\[$sec\]" "$1"; then
       stand_slice_section "$src" "$sec" >> "$1"
     fi

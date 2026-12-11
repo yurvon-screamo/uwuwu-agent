@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use uwuwu_domain::{Slot, Status};
 use uwuwu_usecase as naming;
-use uwuwu_usecase::BotStateStore;
 use uwuwu_usecase::Clock;
 use uwuwu_usecase::CronRow;
 use uwuwu_usecase::CronRunTrack;
@@ -70,27 +69,6 @@ struct SeenEntry {
     id: String,
     /// Момент записи курсора — основа возрастного GC реестра.
     at_ms: u64,
-}
-
-/// Состояние бота (секция `bots`): вечная сессия + offset апдейтов ТГ.
-/// Сессия переживает stop/re-arm; пересоздание — clear session, offset
-/// остаётся (поллинг продолжается с непрочитанного).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct BotRow {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    session: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    offset: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    manual_hash: Option<u64>,
-    /// Hash уроков, доставленных префиксом (agent-режим #1424): None —
-    /// не доставлены/сброс (компакт/recreate); персиста переживает рестарт.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    lessons_hash: Option<u64>,
-    /// Метка последней адмиссии нативного компакта (ms; None — не было):
-    /// коулдаун автокомпакта переживает рестарт сервера (#1221, ADR-082).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    compact_ms: Option<u64>,
 }
 
 /// Мастер-привязка роли проекта (#1634, форма роль x проект общая
@@ -156,9 +134,6 @@ struct StateFile {
     /// Дневной счётчик дримера: (дата JST, спавнов).
     #[serde(default)]
     dreamer_day: Option<(String, u32)>,
-    /// «slug бота» → сессия + offset (раннер ботов, #1150).
-    #[serde(default)]
-    bots: BTreeMap<String, BotRow>,
     /// «имя крона» → машинный учёт ранов (#1480, снос журнала):
     /// last_fire — источник is_due, run — детект тишины UC-02,
     /// deferred_since — детект пропуска файра, fails — счётчик отказов
@@ -249,40 +224,10 @@ impl From<CronRowState> for CronRow {
     }
 }
 
-/// Переезд носителя ботов (#1214): ключи старой раскладки
-/// `Projects/<proj>/Боты/<имя>` → `bot/<имя>`. Существующий новый
-/// ключ приоритетен — свежие записи не перетираются; коллизия двух
-/// легаси-ключей с одинаковым именем бота — громкий warn (тихий дроп
-/// строки состояния прячет потерю сессии/offset).
-fn migrate_bot_keys(bots: &mut BTreeMap<String, BotRow>) {
-    let legacy: Vec<String> = bots
-        .keys()
-        .filter(|k| {
-            let segs: Vec<&str> = k.split('/').collect();
-            segs.len() == 4 && segs[0] == "Projects" && segs[2] == "Боты"
-        })
-        .cloned()
-        .collect();
-    for key in legacy {
-        let Some(row) = bots.remove(&key) else {
-            continue;
-        };
-        let name = key.rsplit('/').next().unwrap_or_default();
-        let new = format!("bot/{name}");
-        if bots.contains_key(&new) {
-            tracing::warn!(event = "state.bot_key_collision", from = %key, to = %new,
-                "Коллизия легаси-ключей ботов — запись старого ключа отброшена (новый приоритетен)");
-            continue;
-        }
-        bots.insert(new, row);
-    }
-}
-
 pub struct JsonStateStore {
     path: PathBuf,
     state: std::sync::Mutex<StateFile>,
-    /// Сериализация записи файла: конкурентные save (тик-сайдкары ×
-    /// per-bot раннеры) писали общий tmp с truncate — интерливинг двух
+    /// Сериализация записи файла: конкурентные save сайдкаров писали общий tmp с truncate — интерливинг двух
     /// записей портил state.json, следующий старт брал тихий сброс
     /// (класс масс-догона кронов, #1517).
     save_lock: std::sync::Mutex<()>,
@@ -329,33 +274,14 @@ impl JsonStateStore {
                 }
             },
         };
-        // Миграция ключей ботов при переезде носителя (#1214): старая
-        // раскладка `Projects/<proj>/Боты/<имя>` → `bot/<имя>`. Сессия
-        // и offset переживают переезд; существующий новый ключ
-        // приоритетен (не перетираем свежие записи).
-        migrate_bot_keys(&mut state.bots);
-        // Миграция legacy вечных маркеров (#1306) с разбором когорт:
-        // в старом векторе лежали и рабочие сессии, и бот-сессии (старый
-        // раннер маркировал их как вечный скип). Бот-когорта (id из
-        // реестра `bots[*].session`) сохраняет Forever — иначе живой бот
-        // после деплоя становится перманентным кандидатом дримера
-        // (сообщение → idle → дрим → снова, ревью #1306). Рабочие
-        // сессии — UpTo(момент загрузки): revival'ы после деплоя
+        // Миграция legacy вечных маркеров (#1306): все когорты — включая
+        // бывшие бот-сессии (механика ботов снесена #2318, реестра больше
+        // нет) — помечаются UpTo(момент загрузки): revival'ы после деплоя
         // дообрабатываются, старые сессии молчат (шторм исключён).
         if !state.legacy_dreamer_done.is_empty() {
             let boot = clock.now_ms();
-            let bot_sessions: std::collections::HashSet<&String> = state
-                .bots
-                .values()
-                .filter_map(|bot| bot.session.as_ref())
-                .collect();
             for id in state.legacy_dreamer_done.drain(..) {
-                let mark = if bot_sessions.contains(&id) {
-                    DreamerMark::Forever
-                } else {
-                    DreamerMark::UpTo(boot)
-                };
-                state.dreamer.entry(id).or_insert(mark);
+                state.dreamer.entry(id).or_insert(DreamerMark::UpTo(boot));
             }
         }
         Self {
@@ -1365,115 +1291,6 @@ impl TaskDreamerStore for JsonStateStore {
     }
 }
 
-impl BotStateStore for JsonStateStore {
-    fn bot_session(&self, slug: &str) -> Option<String> {
-        self.state
-            .lock()
-            .expect("state lock")
-            .bots
-            .get(slug)
-            .and_then(|b| b.session.clone())
-    }
-
-    fn set_bot_session(&self, slug: &str, session: Option<&str>) {
-        let mut guard = self.state.lock().expect("state lock");
-        match session {
-            // старая сессия в opencode.db живёт — забывается только ссылка
-            Some(s) => guard.bots.entry(slug.to_string()).or_default().session = Some(s.into()),
-            None => {
-                if let Some(row) = guard.bots.get_mut(slug) {
-                    row.session = None;
-                }
-            }
-        }
-    }
-
-    fn bot_offset(&self, slug: &str) -> Option<u64> {
-        self.state
-            .lock()
-            .expect("state lock")
-            .bots
-            .get(slug)
-            .and_then(|b| b.offset)
-    }
-
-    fn bot_manual_hash(&self, slug: &str) -> Option<u64> {
-        self.state
-            .lock()
-            .expect("state lock")
-            .bots
-            .get(slug)
-            .and_then(|b| b.manual_hash)
-    }
-
-    fn set_bot_manual_hash(&self, slug: &str, hash: Option<u64>) {
-        let mut guard = self.state.lock().expect("state lock");
-        match guard.bots.get_mut(slug) {
-            Some(row) => row.manual_hash = hash,
-            // пустой строке нечего забывать — Some завёл бы сироту
-            None if hash.is_some() => {
-                guard.bots.entry(slug.to_string()).or_default().manual_hash = hash;
-            }
-            None => {}
-        }
-    }
-
-    fn bot_lessons_hash(&self, slug: &str) -> Option<u64> {
-        self.state
-            .lock()
-            .expect("state lock")
-            .bots
-            .get(slug)
-            .and_then(|b| b.lessons_hash)
-    }
-
-    fn set_bot_lessons_hash(&self, slug: &str, hash: Option<u64>) {
-        let mut guard = self.state.lock().expect("state lock");
-        match guard.bots.get_mut(slug) {
-            Some(row) => row.lessons_hash = hash,
-            // пустой строке нечего забывать — Some завёл бы сироту
-            None if hash.is_some() => {
-                guard.bots.entry(slug.to_string()).or_default().lessons_hash = hash;
-            }
-            None => {}
-        }
-    }
-
-    fn bot_compact_ms(&self, slug: &str) -> u64 {
-        self.state
-            .lock()
-            .expect("state lock")
-            .bots
-            .get(slug)
-            .and_then(|b| b.compact_ms)
-            .unwrap_or(0)
-    }
-
-    fn set_bot_compact_ms(&self, slug: &str, ms: u64) {
-        self.state
-            .lock()
-            .expect("state lock")
-            .bots
-            .entry(slug.to_string())
-            .or_default()
-            .compact_ms = Some(ms);
-    }
-
-    fn set_bot_offset(&self, slug: &str, offset: u64) {
-        self.state
-            .lock()
-            .expect("state lock")
-            .bots
-            .entry(slug.to_string())
-            .or_default()
-            .offset = Some(offset);
-    }
-
-    fn save(&self) -> UsecaseResult<()> {
-        self.save_now()
-    }
-}
-
 impl CronStateStore for JsonStateStore {
     fn cron_row(&self, name: &str) -> CronRow {
         self.state
@@ -1534,9 +1351,6 @@ mod tests {
         {
             let s = store(path.clone());
             s.set_last_comment_id_for("Задачи uwuwu", 7, Slot::Dev, "ses_dev", "c1");
-            // бот: сессия + offset переживают рестарт (секция bots)
-            s.set_bot_session("bot/x", Some("ses_abc"));
-            s.set_bot_offset("bot/x", 42);
             // крон: машинный учёт рана переживает рестарт (секция crons, #1480)
             CronStateStore::set_cron_row(
                 &s,
@@ -1560,12 +1374,6 @@ mod tests {
                 .as_deref(),
             Some("c1")
         );
-        assert_eq!(
-            s.bot_session("bot/x").as_deref(),
-            Some("ses_abc"),
-            "рестарт восстанавливает сессию бота"
-        );
-        assert_eq!(s.bot_offset("bot/x"), Some(42));
         let row = s.cron_row("qa-night");
         assert_eq!(
             row.last_fire_ms,
@@ -1726,7 +1534,7 @@ mod tests {
         let path = dir.join("state.json");
         std::fs::write(
             &path,
-            r#"{"rows":{},"dreamer_done":[],"spawns":{},"spawn_loops":{},"bots":{}}"#,
+            r#"{"rows":{},"dreamer_done":[],"spawns":{},"spawn_loops":{}}"#,
         )
         .unwrap();
         let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
@@ -1833,64 +1641,45 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// #2318 S3: старый state.json с секцией `bots` (носитель снесённой
+    /// механики) обязан читаться: неизвестное поле игнорируется, живые
+    /// секции (rows/spawns) целы, при сохранении секция не возвращается.
     #[test]
-    fn bot_keys_migrated_to_flat_layout_on_load() {
-        // #1214: переезд носителя ботов — ключи state `Projects/*/Боты/X`
-        // → `bot/X` при загрузке: сессия и offset переживают переезд;
-        // существующий новый ключ приоритетен (свежее не перетирается).
-        let dir = std::env::temp_dir().join(format!("uwuwu-state-bot-mig-{}", std::process::id()));
+    fn state_with_legacy_bots_section_still_loads() {
+        let dir =
+            std::env::temp_dir().join(format!("uwuwu-state-legacy-bots-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");
         std::fs::write(
             &path,
-            r#"{"rows":{},"spawns":{},
-                "bots":{"Projects/uwuwu/Боты/Помощник":{"session":"ses_old","offset":7},
-                        "bot/Помощник":{"session":"ses_new"}}}"#,
+            r#"{"rows":{"Задачи uwuwu:7":{"stage":"dev"}},"spawns":{"Задачи uwuwu:7:dev":123},
+                "bots":{"bot/Помощник":{"session":"ses_old","offset":7}}}"#,
         )
         .unwrap();
         let s = store_at(path.clone(), 0);
         {
             let guard = s.state.lock().expect("state lock");
-            let bots = &guard.bots;
             assert!(
-                !bots.contains_key("Projects/uwuwu/Боты/Помощник"),
-                "старый ключ вынесен: {bots:?}"
+                guard.rows.contains_key("Задачи uwuwu:7"),
+                "живая секция rows уцелела: {:?}",
+                guard.rows.keys().collect::<Vec<_>>()
             );
-            let migrated = bots.get("bot/Помощник").expect("новый ключ на месте");
-            assert_eq!(migrated.session.as_deref(), Some("ses_new"));
-            assert!(migrated.offset.is_none(), "новый ключ приоритетен");
+            assert_eq!(guard.spawns.get("Задачи uwuwu:7:dev"), Some(&123));
         }
-        // чистая миграция: старый ключ без соседа переносится целиком
-        let other = dir.join("state2.json");
-        std::fs::write(
-            &other,
-            r#"{"rows":{},"spawns":{},
-                "bots":{"Projects/fixture-project/Боты/Маркетинг":{"session":"ses_m","offset":3}}}"#,
-        )
-        .unwrap();
-        let s2 = store_at(other, 0);
-        {
-            let guard = s2.state.lock().expect("state lock");
-            let row = guard.bots.get("bot/Маркетинг").expect("ключ перенесён");
-            assert_eq!(row.session.as_deref(), Some("ses_m"));
-            assert_eq!(row.offset, Some(3));
-            assert!(
-                !guard
-                    .bots
-                    .contains_key("Projects/fixture-project/Боты/Маркетинг"),
-                "старый ключ вынесен"
-            );
-        }
+        TickStateStore::save(&s).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !raw.contains("\"bots\""),
+            "секция bots в новый файл не пишется: {raw}"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn legacy_migration_keeps_forever_skip_for_bot_sessions() {
-        // #1306 (ревью, high): в legacy-векторе лежали и бот-сессии
-        // (старый раннер маркировал их как вечный скип). Когорта ботов —
-        // по реестру `bots[*].session` — сохраняет Forever: иначе живой
-        // бот после деплоя становится перманентным кандидатом дримера
-        // (каждое сообщение поднимает updated_ms выше позиции).
+    fn legacy_migration_marks_all_cohorts_up_to_boot() {
+        // #1306 + #2318: в legacy-векторе лежали и бот-сессии; механика
+        // ботов снесена, реестра нет — обе когорты получают UpTo(boot)
+        // одинаково (бывший Forever-скип ботов умер вместе с ботами).
         let dir =
             std::env::temp_dir().join(format!("uwuwu-state-dream-lgb-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1906,8 +1695,8 @@ mod tests {
         let s = store_at(path.clone(), 10 * week_ms);
         assert_eq!(
             s.dreamer_mark("ses_bot_alive"),
-            Some(DreamerMark::Forever),
-            "легаси-бот — вечный скип, не кандидат даже при активности"
+            Some(DreamerMark::UpTo(10 * week_ms)),
+            "бывшая бот-сессия — та же UpTo-позиция, реестра ботов нет"
         );
         assert_eq!(
             s.dreamer_mark("ses_work"),
@@ -1932,20 +1721,6 @@ mod tests {
         assert!(s.own_comment("MAC_fresh"), "свежая марка жива");
         assert!(!s.own_comment("MAC_stale"), "недельная марка срезана");
         std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn bot_session_clear_keeps_offset_row() {
-        let s = store(PathBuf::from("/nonexistent/uwuwu/x.json"));
-        s.set_bot_session("slug", Some("ses_1"));
-        s.set_bot_offset("slug", 9);
-        s.set_bot_session("slug", None);
-        assert_eq!(s.bot_session("slug"), None, "сессия забыта");
-        assert_eq!(
-            s.bot_offset("slug"),
-            Some(9),
-            "offset переживает пересоздание"
-        );
     }
 
     #[test]
@@ -2002,8 +1777,6 @@ mod tests {
     fn missing_file_is_fresh_state() {
         let s = store(PathBuf::from("/nonexistent/uwuwu/x.json"));
         assert!(s.last_comment_id_for("b", 1, Slot::Dev, "ses_x").is_none());
-        assert!(s.bot_session("slug").is_none());
-        assert!(s.bot_offset("slug").is_none());
     }
 
     #[test]
@@ -2111,52 +1884,6 @@ mod tests {
             TickStateStore::review_verdict(&s, "B", 1),
             None,
             "старейший ключ срезан капом"
-        );
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn bot_lessons_hash_round_trip_and_orphan_reset() {
-        // #1424 (тестер): lessons-hash (agent-режим) переживает рестарт;
-        // Some(0) — «носитель опустел, уроки отозваны» — не схлопывается
-        // в None (иначе следующий ход ложно доставит уроки снова);
-        // сброс None на несуществующей строке не заводит сироту-строку.
-        let dir = std::env::temp_dir().join(format!("uwuwu-state-lessons-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("state.json");
-        {
-            let s = store(path.clone());
-            assert_eq!(
-                s.bot_lessons_hash("bot/a"),
-                None,
-                "старый state без поля — уроков нет"
-            );
-            s.set_bot_lessons_hash("bot/a", Some(0)); // отзыв: hash пустого носителя
-            s.set_bot_lessons_hash("bot/b", Some(77));
-            TickStateStore::save(&s).unwrap();
-        }
-        let s = store(path.clone());
-        assert_eq!(
-            s.bot_lessons_hash("bot/a"),
-            Some(0),
-            "Some(0) переживает рестарт и не читается как None"
-        );
-        assert_eq!(s.bot_lessons_hash("bot/b"), Some(77));
-        s.set_bot_lessons_hash("bot/ghost", None);
-        TickStateStore::save(&s).unwrap();
-        let raw = std::fs::read_to_string(&path).unwrap();
-        let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        let bots = json.get("bots").expect("секция bots");
-        assert!(
-            bots.get("bot/ghost").is_none(),
-            "сброс None на несуществующей строке не заводит сироту: {bots}"
-        );
-        assert!(
-            bots.get("bot/a")
-                .expect("строка a жива")
-                .get("lessons_hash")
-                .is_some(),
-            "lessons_hash сериализуется в state.json"
         );
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -2343,7 +2070,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("uwuwu-state-mlegacy-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");
-        std::fs::write(&path, r#"{"rows":{},"bots":{}}"#).unwrap();
+        std::fs::write(&path, r#"{"rows":{}}"#).unwrap();
         let s = store(path.clone());
         assert_eq!(
             s.master_binding("analyst-reviewer", "uwuwu"),

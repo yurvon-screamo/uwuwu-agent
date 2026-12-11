@@ -350,7 +350,7 @@ async fn docs_write_refuses_unknown_root_without_file() {
         "ветка не названа в отказе: {err}"
     );
     assert!(
-        err.contains("Experience, Projects, bot, cron, person"),
+        err.contains("Experience, Projects, cron, person"),
         "канонический набор корня не назван: {err}"
     );
     let read = call(&tools, "docs_read", json!({ "slug": "cli/уникальная" })).await;
@@ -1209,8 +1209,8 @@ async fn docs_write_creates_canonical_header_with_quoted_title_on_colon() {
 #[tokio::test]
 async fn docs_write_keeps_fm_from_payload_verbatim() {
     let tools = hub();
-    let slug = "bot/Помощник/README";
-    let payload = "---\ntitle: uwuwu-помощник\nenabled: true\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_HELPER\nowner: operator\n---\n\nметодичка\n";
+    let slug = "Projects/uwuwu/Fixture-verbatim";
+    let payload = "---\ntitle: фикстура\ncustom: true\n---\n\nтело\n";
     let answer = call(
         &tools,
         "docs_write",

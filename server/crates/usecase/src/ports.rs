@@ -674,7 +674,7 @@ pub struct CronRow {
 }
 
 /// Персистентное состояние кронов — третий делегат JsonStateStore
-/// (рядом с TickStateStore/BotStateStore); md-мастер остаётся чистой
+/// (рядом с TickStateStore); md-мастер остаётся чистой
 /// декларацией, runtime-факты — в state (канон ADR-103).
 pub trait CronStateStore: Send + Sync {
     fn cron_row(&self, name: &str) -> CronRow;

@@ -33,7 +33,7 @@ set -uo pipefail
 
 STAND_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SERVER_DIR="$STAND_DIR/../.."
-SCRIPTS=(e2e.sh e2e_bots.sh e2e_crons.sh e2e_peak.sh e2e_cup.sh)
+SCRIPTS=(e2e.sh e2e_crons.sh e2e_peak.sh e2e_cup.sh)
 
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); echo "ok: $1"; }
@@ -208,7 +208,7 @@ if source "$STAND_DIR/stand_config.sh" && stand_append_runtime_sections "$PROBE_
   # обязательной — красит, лишняя (утечка секции активации или мусора) —
   # красит тоже; списки missing/leaked не нужны.
   got="$(grep -oE '^\[[^]]+\]' "$PROBE_CFG" | sed 's/^\[\(.*\)\]$/\1/' | sort)"
-  want="$(printf '%s\n' executor.model_aliases executor.models search pipeline api github blob bots | sort)"
+  want="$(printf '%s\n' executor.model_aliases executor.models search pipeline api github blob | sort)"
   if [ "$got" = "$want" ]; then
     ok "срез стенда: множество секций == allow-list validate_runtime, активации нет"
   else

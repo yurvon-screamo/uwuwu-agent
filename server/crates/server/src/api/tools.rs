@@ -509,7 +509,7 @@ pub fn tool_descriptors() -> Value {
              carried over with fresh lastmod, canonical one created when absent, fm in \
              the payload kept verbatim. Slug is sanitized like docs_read. New docs are \
              refused (nothing written) when outside the wiki root (root-prefix: \
-             Experience, Projects, bot, cron, person), under a live file that is not a \
+             Experience, Projects, cron, person), under a live file that is not a \
              folder (parent-collision), or colliding with a live doc by path suffix \
              (suffix-collision) — each refusal names the branch and candidates. When \
              the tree read fails, collision checks are skipped; the receipt names the \

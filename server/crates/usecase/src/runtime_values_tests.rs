@@ -2,24 +2,13 @@
 //! Смена значения ключа меняет результат потребителя без правки кода —
 //! оверрайд поток-локальный, гард снимает его при выходе из теста.
 
+use crate::gist_of;
 use crate::runtime_values::{override_for_test, RuntimeValues};
-use crate::{chunk_reply, gist_of};
 
 fn shifted(mut f: impl FnMut(&mut RuntimeValues)) -> impl Drop {
     let mut values = crate::runtime_values::test_values();
     f(&mut values);
     override_for_test(values)
-}
-
-#[test]
-fn chunk_reply_follows_overridden_limit() {
-    let text = "a".repeat(60);
-    let base = chunk_reply(&text);
-    assert_eq!(base.len(), 1);
-    let _guard = shifted(|v| v.chunk_reply_chars = 10);
-    let cut = chunk_reply(&text);
-    assert!(cut.len() > 1, "уменьшение лимита дробит reply");
-    assert!(cut.iter().all(|c| c.chars().count() <= 10));
 }
 
 #[test]
@@ -35,12 +24,12 @@ fn gist_follows_overridden_glyph_cap() {
 
 #[test]
 fn override_is_thread_local_and_guard_restores_it() {
-    let before = crate::runtime_values::chunk_reply_chars();
+    let before = crate::runtime_values::poll_limit();
     {
-        let _guard = shifted(|v| v.chunk_reply_chars = before + 7);
-        assert_eq!(crate::runtime_values::chunk_reply_chars(), before + 7);
+        let _guard = shifted(|v| v.poll_limit = before + 7);
+        assert_eq!(crate::runtime_values::poll_limit(), before + 7);
     }
-    assert_eq!(crate::runtime_values::chunk_reply_chars(), before);
+    assert_eq!(crate::runtime_values::poll_limit(), before);
 }
 
 // Оверрайд каждого поля меняет значение аксессора — доказательство
@@ -108,15 +97,7 @@ fn every_snapshot_field_follows_override() {
     check_field!(session_page_limit);
     check_field!(session_max_pages);
     check_field!(gate_http_timeout_secs);
-    check_field!(tg_poll_sec);
-    check_field!(retry_pause_ms);
     check_field!(tg_http_timeout_secs);
-    check_field!(guard_backoff_base_ms);
-    check_field!(guard_backoff_cap_ms);
-    check_field!(guard_healthy_ms);
-    check_field!(reply_cap_ms);
-    check_field!(reply_poll_ms);
-    check_field!(bot_debounce_ms);
     check_field!(semantic_sync_budget);
     check_field!(embed_model);
     check_field!(embed_dims);
@@ -184,7 +165,6 @@ fn every_snapshot_field_follows_override() {
     check_field!(docs_grep_docs_cap);
     check_field!(docs_grep_text_cap_bytes);
     check_field!(asset_name_max_bytes);
-    check_field!(chunk_reply_chars);
     check_field!(user_msg_poll_ms);
     check_field!(stale_update_ms);
     check_field!(poll_limit);
@@ -208,10 +188,9 @@ fn cron_name_follows_overridden_dir() {
 #[test]
 fn asset_name_follows_overridden_byte_cap() {
     let raw = Some("очень-длинное-имя-файла-для-теста.png");
-    let kind = crate::bots::MediaKind::Photo;
-    let base = crate::bots::normalize_asset_name(raw, kind, "stamp");
+    let base = crate::blobs::normalize_asset_name(raw, "stamp");
     let _guard = shifted(|v| v.asset_name_max_bytes = 12);
-    let cut = crate::bots::normalize_asset_name(raw, kind, "stamp");
+    let cut = crate::blobs::normalize_asset_name(raw, "stamp");
     assert!(cut.len() < base.len(), "уменьшение лимита урезает имя");
 }
 

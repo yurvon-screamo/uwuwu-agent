@@ -131,16 +131,6 @@ presign_ttl_secs = 604800
 presign_put_ttl_secs = 300
 put_sign_ttl_secs = 60
 asset_name_max_bytes = 120
-[bots]
-tg_poll_sec = 25
-retry_pause_ms = 10000
-guard_backoff_base_ms = 30000
-guard_backoff_cap_ms = 1800000
-guard_healthy_ms = 600000
-reply_cap_ms = 3600000
-reply_poll_ms = 2000
-chunk_reply_chars = 4000
-bot_debounce_ms = 60000
 "#;
 
 use std::process::{Command, Stdio};

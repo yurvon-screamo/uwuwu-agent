@@ -5,7 +5,6 @@
 //! Зависимости: server → usecase → domain, только внутрь.
 
 mod api;
-mod bots;
 mod clean_journal;
 mod clock;
 mod config;
@@ -151,13 +150,7 @@ fn build_sessions(
     cfg: &Config,
     secrets: &config::Secrets,
     clock: Arc<dyn uwuwu_usecase::Clock>,
-) -> Result<
-    (
-        Arc<dyn uwuwu_usecase::AgentSessionGateway>,
-        Arc<uwuwu_usecase::SessionRouter>,
-    ),
-    String,
-> {
+) -> Result<Arc<uwuwu_usecase::SessionRouter>, String> {
     let raw_default: Arc<dyn uwuwu_usecase::AgentSessionGateway> =
         Arc::new(executor::OpencodeClient::new(
             cfg.executor.url.clone(),
@@ -232,7 +225,7 @@ fn build_sessions(
         named,
         by_project,
     ));
-    Ok((raw_default, router))
+    Ok(router)
 }
 
 /// Blob-канал (#1292): приватный бакет Tigris через env UWUWU_S3_*.
@@ -373,9 +366,9 @@ async fn run(
             )
         }
     };
-    // Исполнители и роутер «проект → executor» (#1203); боты — raw-дефолт
+    // Исполнители и роутер «проект → executor» (#1203)
     let clock = Arc::new(clock::SystemClock);
-    let (raw_default, sessions) = build_sessions(&cfg, &secrets, clock.clone())?;
+    let sessions = build_sessions(&cfg, &secrets, clock.clone())?;
     // PR-гейт: диспетчер по хосту PR-URL — GitHub + Gitea (#1269)
     let prs = Arc::new(prgate::RoutedPrGateway::new(
         github::GhPrGateway::new(secrets.gh_token.clone()),
@@ -482,20 +475,6 @@ async fn run(
         Some(mem) => mem.clone(),
         None => Arc::new(wiki::PostgresWiki::new(
             wiki_pool.clone().expect("pool собран вне memory-режима"),
-        )),
-    };
-    // Ассеты ботов (#1171): прод — коммит в hub-репо (ff-only), e2e/
-    // memory — приёмник стенда (полный media-флоу без GitHub).
-    let asset_store: Arc<dyn uwuwu_usecase::bots::BotAssetStore> = match &memory_hub {
-        Some(_) => Arc::new(bots::MemoryAssetStore::default()),
-        None => Arc::new(bots::GitAssetStore::new(
-            Arc::new(bots::GitWriter::new(
-                cfg.hub.repo.clone(),
-                "main".to_string(),
-                secrets.gh_token.clone(),
-            )),
-            cfg.hub.repo.clone(),
-            "main".to_string(),
         )),
     };
     // Семантика: PostgreSQL/pgvector + локальная Ollama через релей (#1687, #2216).
@@ -814,46 +793,6 @@ async fn run(
             }),
         });
     }
-    {
-        // боты (#1150): тик супервизора быстрый (wiki-скан) — обычный
-        // сайдкар; long-poll живёт в per-bot задачах. Сессии ботов —
-        // через raw-гейтвей дефолтного исполнителя (вне спавн-бюджета/CUP;
-        // маршрутизация ботов по executor — вне скоупа #1203)
-        let bot_sessions: Arc<dyn uwuwu_usecase::AgentSessionGateway> = raw_default.clone();
-        let mut bot_supervisor = bots::BotSupervisor::new(bots::supervisor::BotSupervisorDeps {
-            wiki: wiki.clone(),
-            sessions: bot_sessions,
-            state: state.clone(),
-            assets: asset_store.clone(),
-            tick_state: state.clone() as Arc<dyn uwuwu_usecase::TickStateStore>,
-            clock: clock.clone(),
-            make_tg: Arc::new(|token| {
-                Arc::new(tg::TelegramClient::new(token.to_string()))
-                    as Arc<dyn uwuwu_usecase::bots::TelegramGateway>
-            }),
-            model_aliases: spawn_models.aliases().clone(),
-        });
-        // Политика построена выше (общая для ботов и аналитики, #1607).
-        bot_supervisor.compact = compact_policy;
-        // Алиасы fm ботов — та же карта [executor.model_aliases], что и у
-        // агентов (#1767); raw-модель задана один раз.
-        bot_supervisor.model_aliases = spawn_models.aliases().clone();
-        let bot_supervisor = Arc::new(bot_supervisor);
-        sidecars.push(Sidecar {
-            name: "bots".into(),
-            timeout: Some(sidecar_timeout()),
-            tick: Box::new(move || {
-                let s = bot_supervisor.clone();
-                Box::pin(async move {
-                    if is_observe {
-                        return Ok(());
-                    }
-                    s.tick().await
-                })
-            }),
-        });
-    }
-
     {
         // клин холодного ящика (#1293): терминальные строки старше
         // sweep_days суток уходят в архив Projects v2 — снапшот несёт
