@@ -401,6 +401,179 @@ mod unit {
         );
     }
 
+    fn entry(file: &str, name: &str, ordinal: usize, lines: usize) -> FnEntry {
+        FnEntry {
+            file: file.into(),
+            name: name.into(),
+            ordinal,
+            lines,
+        }
+    }
+
+    #[test]
+    fn gate_errors_new_over_limit_named() {
+        // Arrange: пустой снимок, новый файл и новая функция сверх канона.
+        let base = Baseline::default();
+        let files: BTreeMap<String, usize> = [
+            ("server/crates/x/src/new.rs".to_string(), 201),
+            ("server/crates/x/src/ok.rs".to_string(), 200),
+        ]
+        .into_iter()
+        .collect();
+        let fns: BTreeMap<(String, String, usize), usize> = [
+            (
+                ("server/crates/x/src/new.rs".to_string(), "f".to_string(), 1),
+                101,
+            ),
+            (
+                ("server/crates/x/src/ok.rs".to_string(), "g".to_string(), 1),
+                100,
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let over = vec![entry("server/crates/x/src/new.rs", "f", 1, 101)];
+
+        // Act
+        let errors = gate_errors(&base, &files, &fns, &over);
+
+        // Assert: обе перегрузки именованы, граничные 200/100 молчат.
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(
+            errors[0].contains("new.rs") && errors[0].contains("201"),
+            "{errors:?}"
+        );
+        assert!(
+            errors[1].contains("f #1") && errors[1].contains("101"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn gate_errors_exact_baseline_green_growth_stale() {
+        // Arrange: снимок совпадает с фактом точно.
+        let base = Baseline {
+            files: [("server/crates/x/src/a.rs".to_string(), 300)]
+                .into_iter()
+                .collect(),
+            functions: vec![entry("server/crates/x/src/a.rs", "long", 1, 150)],
+        };
+        let files: BTreeMap<String, usize> = [("server/crates/x/src/a.rs".to_string(), 300)]
+            .into_iter()
+            .collect();
+        let fns: BTreeMap<(String, String, usize), usize> = [(
+            (
+                "server/crates/x/src/a.rs".to_string(),
+                "long".to_string(),
+                1,
+            ),
+            150,
+        )]
+        .into_iter()
+        .collect();
+        let over = vec![entry("server/crates/x/src/a.rs", "long", 1, 150)];
+
+        // Act + Assert: точное равенство — зелёный гейт.
+        assert!(gate_errors(&base, &files, &fns, &over).is_empty());
+
+        // Рост файла сверх снимка и рост baseline-функции — красные по отдельности.
+        let grown_files: BTreeMap<String, usize> = files.keys().map(|p| (p.clone(), 301)).collect();
+        assert_eq!(gate_errors(&base, &grown_files, &fns, &over).len(), 1);
+        let grown_fns: BTreeMap<(String, String, usize), usize> =
+            fns.keys().map(|k| (k.clone(), 151)).collect();
+        let grown_over = vec![entry("server/crates/x/src/a.rs", "long", 1, 151)];
+        let errors = gate_errors(&base, &files, &grown_fns, &grown_over);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].contains("снимок 150") && errors[0].contains("факт 151"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn gate_errors_shrunk_baseline_is_stale() {
+        // Arrange: baseline-функция усохла под канон, но запись снимка ещё есть.
+        let base = Baseline {
+            files: BTreeMap::new(),
+            functions: vec![entry("server/crates/x/src/a.rs", "long", 1, 150)],
+        };
+        let files: BTreeMap<String, usize> = [("server/crates/x/src/a.rs".to_string(), 120)]
+            .into_iter()
+            .collect();
+        let fns: BTreeMap<(String, String, usize), usize> = [(
+            (
+                "server/crates/x/src/a.rs".to_string(),
+                "long".to_string(),
+                1,
+            ),
+            90,
+        )]
+        .into_iter()
+        .collect();
+
+        // Act
+        let errors = gate_errors(&base, &files, &fns, &[]);
+
+        // Assert: ratchet требует bless и на усыхание, а не только на рост.
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("устаревший снимок"), "{errors:?}");
+    }
+
+    #[test]
+    fn gate_errors_baseline_entries_without_fact() {
+        // Arrange: снимок ссылается на исчезнувшие файл и функции.
+        let base = Baseline {
+            files: [("server/crates/x/src/gone.rs".to_string(), 300)]
+                .into_iter()
+                .collect(),
+            functions: vec![
+                entry("server/crates/x/src/gone.rs", "long", 1, 150),
+                entry("server/crates/x/src/a.rs", "vanished", 1, 120),
+            ],
+        };
+        let files: BTreeMap<String, usize> = [("server/crates/x/src/a.rs".to_string(), 50)]
+            .into_iter()
+            .collect();
+        let fns: BTreeMap<(String, String, usize), usize> = BTreeMap::new();
+
+        // Act
+        let errors = gate_errors(&base, &files, &fns, &[]);
+
+        // Assert: один устаревший файл и две устаревшие функции именованы.
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("gone.rs") && e.contains("без файла")));
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("vanished") && e.contains("без функции")));
+    }
+
+    #[test]
+    fn cfg_impl_block_exclusion() {
+        let src = "struct S;\n#[cfg(test)]\nimpl S { fn a(&self) {} }\n#[cfg(not(test))]\nimpl S { fn b(&self) {} }\n";
+        let names: Vec<String> = measure_source(src).into_iter().map(|m| m.name).collect();
+        assert_eq!(names, ["b"]);
+    }
+
+    #[test]
+    fn cfg_polarity_extra_forms() {
+        let src = "#[cfg(not(not(test)))]\nfn double_neg() {}\n#[cfg(not(all(test, unix)))]\nfn not_all() {}\n#[cfg(any(not(test), feature = \"x\"))]\nfn any_not() {}\n";
+        let names: Vec<String> = measure_source(src).into_iter().map(|m| m.name).collect();
+        assert_eq!(names, ["not_all", "any_not"]);
+    }
+
+    #[test]
+    fn ordinal_skips_excluded_same_name() {
+        let src = "fn dup() {}\n#[cfg(test)]\nfn dup() {}\nfn dup() {}\n";
+        let ms = measure_source(src);
+        let ord: Vec<usize> = assign_ordinals("f.rs", &ms)
+            .iter()
+            .map(|e| e.ordinal)
+            .collect();
+        assert_eq!(ord, [1, 2]);
+    }
+
     #[test]
     fn classifier_forms() {
         let cases: &[(&str, bool)] = &[
@@ -417,6 +590,8 @@ mod unit {
             ("s/crates/x/src/rename_journal_test_support.rs", true),
             ("s/crates/x/src/pipeline/degraded_list_support.rs", true),
             ("s/crates/x/src/github/hub_snapshot_stand.rs", true),
+            ("s/crates/x/src/foo_test/mod.rs", true),
+            ("s/crates/x/src/test/mod.rs", false),
             ("s/crates/x/src/api/oauth/support.rs", false),
             ("s/crates/x/src/api/tools.rs", false),
             ("s/crates/x/src/api/latest_news.rs", false),
