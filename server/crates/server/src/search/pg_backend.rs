@@ -178,6 +178,40 @@ impl PgSemanticBackend {
         Ok(DocSyncOutcome::Reindexed)
     }
 
+    /// Вычистка удалённых доков: слаги search_meta, которых больше нет
+    /// в вики, удаляются из индекса (чанки и мета). Дайджесты задач
+    /// (task-<номер>) щадятся: их слагов в вики нет по построению.
+    async fn prune_deleted(
+        &self,
+        wiki_slugs: &std::collections::HashSet<String>,
+    ) -> UsecaseResult<usize> {
+        let known = self.known_hashes().await?;
+        let stale: Vec<String> = known
+            .keys()
+            .filter(|slug| !wiki_slugs.contains(*slug) && !is_task_digest_slug(slug))
+            .cloned()
+            .collect();
+        if stale.is_empty() {
+            return Ok(0);
+        }
+        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let tx = client.transaction().await.map_err(db::map_err)?;
+        db::set_local_timeouts(&tx).await?;
+        tx.execute("DELETE FROM search_chunks WHERE slug = ANY($1)", &[&stale])
+            .await
+            .map_err(db::map_err)?;
+        tx.execute("DELETE FROM search_meta WHERE slug = ANY($1)", &[&stale])
+            .await
+            .map_err(db::map_err)?;
+        tx.commit().await.map_err(db::map_err)?;
+        tracing::info!(
+            event = "semantic.prune",
+            docs = stale.len(),
+            "deleted docs pruned from search index"
+        );
+        Ok(stale.len())
+    }
+
     async fn sync_issues(
         &self,
         budget: usize,
@@ -230,12 +264,21 @@ impl PgSemanticBackend {
     /// ложь холодного окна (план §11 п. 7). Состав берётся из WikiRepo
     /// бэкенда (в проде — PostgresWiki на том же пуле).
     async fn uncovered_docs(&self) -> UsecaseResult<i64> {
-        let known = self.known_hashes().await?;
         let shas = self.wiki.doc_shas().await?;
-        Ok(shas
-            .iter()
-            .filter(|(slug, _)| !known.contains_key(slug))
-            .count() as i64)
+        if shas.is_empty() {
+            return Ok(0);
+        }
+        let slugs: Vec<String> = shas.into_iter().map(|(slug, _)| slug).collect();
+        let client = self.pool.get().await.map_err(db::map_err)?;
+        let row = client
+            .query_one(
+                "SELECT count(*) FROM unnest($1::text[]) AS s(slug) \
+                 WHERE NOT EXISTS (SELECT 1 FROM search_meta m WHERE m.slug = s.slug)",
+                &[&slugs],
+            )
+            .await
+            .map_err(db::map_err)?;
+        Ok(row.get(0))
     }
 
     async fn ensure_warm(&self) -> UsecaseResult<()> {
@@ -247,6 +290,12 @@ impl PgSemanticBackend {
         }
         Ok(())
     }
+}
+
+/// Слаг дайджеста задачи в индексе: task-<номер> (sync_issue_digest).
+fn is_task_digest_slug(slug: &str) -> bool {
+    slug.strip_prefix("task-")
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[async_trait]
@@ -346,6 +395,10 @@ impl SemanticBackend for PgSemanticBackend {
                 DocSyncOutcome::Unchanged => {}
             }
         }
+        let wiki_slugs: std::collections::HashSet<String> =
+            shas.iter().map(|(slug, _)| slug.clone()).collect();
+        let pruned = self.prune_deleted(&wiki_slugs).await?;
+        let changed = changed + pruned;
         let changed = self.sync_issues(budget, changed, &known).await?;
         let (docs, chunks) = self.index_state().await;
         tracing::info!(

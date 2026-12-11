@@ -534,3 +534,92 @@ async fn cold_and_partial_index_answer_honestly_unavailable() {
     assert!(!hits.is_empty(), "прогретый индекс находит доки");
     pg.cleanup().await;
 }
+
+/// Вычистка удалённого дока (ревью кода, Common раунда 3): после
+/// исчезновения дока из вики тик синка вычищает его чанки и мету;
+/// дайджест задачи task-N при этом сохраняется.
+#[tokio::test]
+async fn deleted_doc_is_pruned_from_index_but_task_digest_survives() {
+    let Some(pg) = pg_test("prune-deleted").await else {
+        return;
+    };
+    let slug = "Experience/platform/Удаляемый док";
+    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
+        docs: HashMap::from([(
+            slug.to_string(),
+            ("# Удалённый\n\nтекст про деплой и поиск.".to_string(), "sha-del".to_string()),
+        )]),
+    });
+    let backend = PgSemanticBackend::open(
+        pg.pool.clone(),
+        wiki,
+        None,
+        Arc::new(FixedEmbedder),
+    )
+    .await
+    .expect("open");
+    assert_eq!(backend.sync_index(10).await.expect("seed sync"), 1);
+    let hits = backend
+        .fulltext(&["деплой".to_string()], 5)
+        .await
+        .expect("полнотекст до удаления");
+    assert!(hits.iter().any(|s| s == slug), "док виден до удаления: {hits:?}");
+
+    // Ручной дайджест задачи в индексе (как пишет sync_issues).
+    {
+        let client = pg.pool.get().await.expect("client");
+        let literal = format!("[{}]", vec!["0"; search_dims()].join(","));
+        client
+            .execute(
+                "INSERT INTO search_chunks (slug, idx, text, embedding) VALUES ('task-777', 0, 'дайджест задачи', $1::text::vector)",
+                &[&literal.as_str()],
+            )
+            .await
+            .expect("task chunk");
+        client
+            .execute(
+                "INSERT INTO search_meta (slug, doc_hash) VALUES ('task-777', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')",
+                &[],
+            )
+            .await
+            .expect("task meta");
+    }
+
+    // Вики без дока: тик синка обязан вычистить его из индекса.
+    let empty_wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
+        docs: Default::default(),
+    });
+    let backend2 = PgSemanticBackend::open(
+        pg.pool.clone(),
+        empty_wiki,
+        None,
+        Arc::new(FixedEmbedder),
+    )
+    .await
+    .expect("open2");
+    let changed = backend2.sync_index(10).await.expect("prune sync");
+    assert!(changed >= 1, "вычистка — активность тика, факт: {changed}");
+
+    let hits = backend2
+        .fulltext(&["деплой".to_string()], 5)
+        .await
+        .expect("полнотекст после вычистки");
+    assert!(
+        !hits.iter().any(|s| s == slug),
+        "удалённого дока в поиске нет: {hits:?}"
+    );
+    let client = pg.pool.get().await.expect("client");
+    let wiki_rows: i64 = client
+        .query_one("SELECT count(*) FROM search_meta WHERE slug = $1", &[&slug])
+        .await
+        .expect("meta count")
+        .get(0);
+    assert_eq!(wiki_rows, 0, "мета удалённого дока вычищена");
+    let task_rows: i64 = client
+        .query_one("SELECT count(*) FROM search_meta WHERE slug = 'task-777'", &[])
+        .await
+        .expect("task count")
+        .get(0);
+    assert_eq!(task_rows, 1, "дайджест задачи уцелел");
+    pg.cleanup().await;
+}
