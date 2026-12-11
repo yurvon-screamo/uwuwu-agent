@@ -5,7 +5,8 @@
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
 use crate::ports::{
-    Clock, CommentRef, IssueFieldStore, StatusDelivery, TaskBoardRepo, TickStateStore,
+    Clock, CommentRef, IssueFieldStore, PostedComment, StatusDelivery, TaskBoardRepo,
+    TickStateStore,
 };
 use crate::tasks::embedded_card;
 use crate::tasks::md_section;
@@ -111,11 +112,21 @@ pub struct SectionEditReport {
     pub verified: bool,
 }
 
+/// Квитанция создания (#2270): номер, итоговая стадия и URL issue —
+/// машинный объект тула, агент не достаёт номер регексом по тексту.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateReceipt {
+    pub number: u64,
+    pub status: Status,
+    /// html_url issue хаба; None — адаптер URL не сообщает.
+    pub url: Option<String>,
+}
+
 #[async_trait]
 pub trait TaskWriter: Send + Sync {
     /// Создание: Analys (create-дефолт #1135), лейбл proj:<project>,
     /// fm-скелет; дубль тайтла — ошибка.
-    async fn create(&self, project: &str, spec: NewTask) -> UsecaseResult<u64>;
+    async fn create(&self, project: &str, spec: NewTask) -> UsecaseResult<CreateReceipt>;
     /// Правка: статус/ветка/PR/приоритет/тайтл/тип (статус — поле доски,
     /// ветка/PR/приоритет — нативные поля issue, тип — нативный issue
     /// Type #1271, тайтл — rename). Статусная запись возвращает честную
@@ -128,8 +139,14 @@ pub trait TaskWriter: Send + Sync {
     ) -> UsecaseResult<EditReceipt>;
     /// Заявка сессии в слот (dev — по умолчанию).
     async fn claim(&self, number: u64, session: &str, slot: Option<Slot>) -> UsecaseResult<()>;
-    /// Коммент (reply — цитатный якорь).
-    async fn comment(&self, number: u64, text: &str, reply_to: Option<&str>) -> UsecaseResult<()>;
+    /// Коммент (reply — цитатный якорь); квитанция несёт три
+    /// идентичности поста (#2270).
+    async fn comment(
+        &self,
+        number: u64,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> UsecaseResult<PostedComment>;
     /// Закрытие: Status=Done + issue closed (reason: completed|not_planned).
     /// Доска строки резолвится по всему конфигу (мультиборд, #1135).
     async fn close(&self, number: u64, not_planned: bool) -> UsecaseResult<()>;
@@ -308,26 +325,27 @@ impl TaskWriteUseCase {
         number: u64,
         text: &str,
         reply_to: Option<&str>,
-    ) -> UsecaseResult<String> {
-        let (id, stale) = self
+    ) -> UsecaseResult<PostedComment> {
+        let (posted, stale) = self
             .comment_verified_stateful(number, text, reply_to)
             .await?;
         if stale {
             return Err(stale_comment_error(number));
         }
-        Ok(id)
+        Ok(posted)
     }
 
     /// Как `comment_verified`, но исход `Stale` не отказ: id поста известен,
     /// и вызывающий (вопросы #2007) обязан его сохранить — иначе коммент
     /// лежит в карточке неадресованным и будит держателя, а запись теряется.
-    /// Возвращает (id, stale): stale = носитель пост не подтвердил.
+    /// Возвращает (PostedComment, stale): stale = носитель пост не подтвердил.
+    /// Сверка доставки — прежняя, по node_id (верификация не меняется #2270).
     pub async fn comment_verified_stateful(
         &self,
         number: u64,
         text: &str,
         reply_to: Option<&str>,
-    ) -> UsecaseResult<(String, bool)> {
+    ) -> UsecaseResult<(PostedComment, bool)> {
         if text.trim().is_empty() {
             return Err(UsecaseError::Board("the comment is empty".into()));
         }
@@ -335,11 +353,43 @@ impl TaskWriteUseCase {
         // через blob_put). Гард стоит в общей точке comment-путей: comment,
         // comment_verified и comment_verified_stateful (#2007) — до поста.
         crate::attachment_guard::guard(text)?;
-        let body = match reply_to {
+        // reply_to по database_id (#2270): числовой якорь резолвится в
+        // цитату комментария ленты; незнакомый номер — громкий отказ,
+        // а не цитата самого номера. Нечисловой якорь — литеральная
+        // цитата как прежде (внутренние якоря вопросов нечисловы).
+        let resolved_anchor = match reply_to {
+            Some(raw) if raw.trim().parse::<u64>().is_ok() => {
+                let wanted: u64 = raw.trim().parse().expect("parsed above");
+                let feed = self.board.latest_comments(number).await?;
+                let found = feed
+                    .iter()
+                    .find(|c| c.database_id == Some(wanted))
+                    .ok_or_else(|| {
+                        UsecaseError::Board(format!(
+                            "comment #{number}: reply_to {wanted} — no comment with that \
+                             database_id in the visible feed; re-read task_get and pass a \
+                             shown comment_id (or a literal quote anchor)"
+                        ))
+                    })?;
+                let first_line = found
+                    .body
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .unwrap_or_default()
+                    .chars()
+                    .take(200)
+                    .collect::<String>();
+                Some(first_line)
+            }
+            other => other.map(str::to_string),
+        };
+        let body = match &resolved_anchor {
             Some(anchor) => format!("> {anchor}\n\n{text}"),
             None => text.to_string(),
         };
-        let id = self.board.post_comment(number, &body).await?;
+        let posted = self.board.post_comment(number, &body).await?;
+        let id = posted.node_id.clone();
         // Пустой id — нестандартный ответ носителя: маркировка и
         // контрольное чтение невозможны, fail-open (возможна разовая
         // эхо-будка) — поведение маркировки сохранено (#1204).
@@ -350,7 +400,7 @@ impl TaskWriteUseCase {
                 number,
                 "node_id пуст — верификация доставки невозможна (fail-open)"
             );
-            return Ok((id, false));
+            return Ok((posted, false));
         }
         // Контрольное чтение ленты: коммент присутствует = факт доставки.
         let repo = self.board.clone();
@@ -367,7 +417,7 @@ impl TaskWriteUseCase {
         {
             Delivery::Verified(_) => {
                 self.state.mark_own_comment(&id, self.clock.now_ms());
-                Ok((id, false))
+                Ok((posted, false))
             }
             Delivery::Stale => {
                 tracing::error!(
@@ -376,7 +426,7 @@ impl TaskWriteUseCase {
                     number,
                     "Пост коммента не подтвердился чтением ленты носителя"
                 );
-                Ok((id, true))
+                Ok((posted, true))
             }
             Delivery::Blind => {
                 tracing::warn!(
@@ -386,7 +436,7 @@ impl TaskWriteUseCase {
                     "Чтение ленты носителя не удалось — мутация принята, маркировка сохранена"
                 );
                 self.state.mark_own_comment(&id, self.clock.now_ms());
-                Ok((id, false))
+                Ok((posted, false))
             }
         }
     }
@@ -462,13 +512,16 @@ impl TaskWriteUseCase {
 
 #[async_trait]
 impl TaskWriter for TaskWriteUseCase {
-    async fn create(&self, project: &str, spec: NewTask) -> UsecaseResult<u64> {
+    async fn create(&self, project: &str, spec: NewTask) -> UsecaseResult<CreateReceipt> {
         if spec.title.trim().is_empty() {
             return Err(UsecaseError::Board("title is empty".into()));
         }
         // #2114: заявленное вложение без URL — отказ до чтения доски и
         // create_issue (строки нет, рецепт в тексте отказа).
         crate::attachment_guard::guard(&spec.body_md)?;
+        // #2270 (п. 6): рендер тела — до любой сети; карточка в середине
+        // тела отказывает здесь, а не уходит в create_issue.
+        let rendered_body = render_create_body(&spec)?;
         let board = self.board_of(project);
         if board.is_empty() {
             return Err(UsecaseError::Board(format!(
@@ -528,7 +581,7 @@ impl TaskWriter for TaskWriteUseCase {
                 &board,
                 project,
                 spec.title.trim(),
-                &render_create_body(&spec),
+                &rendered_body,
                 Some(naming::task_type_native_name(
                     spec.kind.unwrap_or(uwuwu_domain::TaskType::Feature),
                 )),
@@ -580,14 +633,22 @@ impl TaskWriter for TaskWriteUseCase {
         // оба статуса ставятся после add_to_board-дефолта Analys, как и
         // в оригинальном direct-пути. Аналитик-гейт не ветвится: это не
         // edit-переход из Analys; окно Analys — запросы одного usecase-вызова.
-        if spec.draft {
+        let status = if spec.draft {
             self.board.set_status(&board, number, Status::Draft).await?;
+            Status::Draft
         } else if spec.direct {
             self.board
                 .set_status(&board, number, Status::InProgress)
                 .await?;
-        }
-        Ok(number)
+            Status::InProgress
+        } else {
+            Status::Analys
+        };
+        Ok(CreateReceipt {
+            number,
+            status,
+            url: self.board.issue_html_url(number).await,
+        })
     }
 
     async fn edit(
@@ -766,10 +827,13 @@ impl TaskWriter for TaskWriteUseCase {
         self.board.set_session("", number, resolved, session).await
     }
 
-    async fn comment(&self, number: u64, text: &str, reply_to: Option<&str>) -> UsecaseResult<()> {
-        self.comment_verified(number, text, reply_to)
-            .await
-            .map(|_| ())
+    async fn comment(
+        &self,
+        number: u64,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> UsecaseResult<PostedComment> {
+        self.comment_verified(number, text, reply_to).await
     }
 
     async fn close(&self, number: u64, not_planned: bool) -> UsecaseResult<()> {
@@ -1267,6 +1331,17 @@ fn section_starts_at(lines: &[(usize, &str)], index: usize, fence: bool) -> bool
 
 /// Штамп коммента рендера: `YYYY-MM-DDTHH:MM:SSZ` (UTC).
 fn is_comment_stamp(line: &str) -> bool {
+    // Рендер карточки (#2270) дописывает «  comment_id: <N>» после метки —
+    // штамп остаётся префиксом строки, суффикс детектору ленты не мешает.
+    let line = line
+        .split_once("  comment_id: ")
+        .map_or(line, |(stamp, id)| {
+            if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
+                stamp
+            } else {
+                line
+            }
+        });
     let bytes = line.as_bytes();
     if bytes.len() != 20 {
         return false;
@@ -1977,7 +2052,7 @@ impl TaskWriteUseCase {
 /// Инвариант держит граница: fm-шапку (агенты копируют старый канон)
 /// вырезаем из любого входа — тело не несёт fm независимо от дисциплины
 /// вызывающего (инцидент #1151: дример завёл задачу с fm в теле).
-fn render_create_body(spec: &NewTask) -> String {
+fn render_create_body(spec: &NewTask) -> UsecaseResult<String> {
     let safe_title: String = spec
         .title
         .chars()
@@ -1986,17 +2061,18 @@ fn render_create_body(spec: &NewTask) -> String {
     let content = if spec.body_md.is_empty() {
         safe_title
     } else {
-        // fm и дисплей-шапка task_get — на границе (инвариант сервера,
-        // #1151; fm-стек инцидента #1331)
-        strip_comments_tail(crate::fm_lite::strip(strip_task_get_header(&spec.body_md)))
+        // Тот же детектор, что в set_body (#2270, п. 6): fm-шапка и
+        // дисплей-шапка task_get срезаются на границе (#1151, #1331),
+        // композит карточки в середине — отказ ДО create_issue.
+        embedded_card::clean_labeled(&spec.body_md, "new task body")?
     };
     // тело уже в канон-форме (агенты шлют «## Постановка…») — не дублируем
     // H2 (инцидент #1149: скелет prepend'ался к готовому телу)
-    if content.trim_start().starts_with('#') {
+    Ok(if content.trim_start().starts_with('#') {
         format!("{content}\n")
     } else {
         format!("## Постановка\n\n{content}\n")
-    }
+    })
 }
 
 #[cfg(test)]
@@ -2230,21 +2306,28 @@ mod tests {
         ) -> UsecaseResult<()> {
             Ok(())
         }
-        async fn post_comment(&self, n: u64, body: &str) -> UsecaseResult<String> {
+        async fn post_comment(&self, n: u64, body: &str) -> UsecaseResult<PostedComment> {
             // фантом возвращает стандартный id без записи носителя:
             // нестандартный (пустой) ответ — отдельная fail-open ветка
             if self.phantom {
-                return Ok("phantom-comment".into());
+                return Ok(PostedComment {
+                    node_id: "phantom-comment".into(),
+                    ..Default::default()
+                });
             }
             let mut c = self.carrier.lock().expect("fake carrier");
             let id = format!("fakec-{}", c.comments.len() + 1);
             c.comments.push(CommentRef {
                 id: id.clone(),
                 created_ms: 0,
+                database_id: None,
                 body: body.to_string(),
             });
             let _ = n;
-            Ok(id)
+            Ok(PostedComment {
+                node_id: id,
+                ..Default::default()
+            })
         }
         async fn close_issue(&self, _n: u64) -> UsecaseResult<()> {
             Ok(())
@@ -2438,7 +2521,7 @@ mod tests {
             .create("uwuwu", spec("тело против упавшего поиска"))
             .await
             .expect("сбой поиска не валит create");
-        assert_eq!(number, 1, "issue создан — гард fail-open");
+        assert_eq!(number.number, 1, "issue создан — гард fail-open");
     }
 
     /// Холодный ящик (#1293, дельта-раунды 2–3): rename в тайтл закрытой
@@ -2996,22 +3079,26 @@ mod tests {
         // инцидент #1149: агент шлёт тело в канон-форме — скелет не дублируется
         let canon = "## Постановка\n\nТекст.";
         assert_eq!(
-            render_create_body(&spec(canon)),
+            render_create_body(&spec(canon)).expect("рендер"),
             "## Постановка\n\nТекст.\n"
         );
         assert_eq!(
             render_create_body(&spec(canon))
+                .expect("рендер")
                 .matches("## Постановка")
                 .count(),
             1
         );
         // голый текст — скелет добавляется
         assert_eq!(
-            render_create_body(&spec("просто текст")),
+            render_create_body(&spec("просто текст")).expect("рендер"),
             "## Постановка\n\nпросто текст\n"
         );
         // пустое тело — тайтл как постановка
-        assert_eq!(render_create_body(&spec("")), "## Постановка\n\nt\n");
+        assert_eq!(
+            render_create_body(&spec("")).expect("рендер"),
+            "## Постановка\n\nt\n"
+        );
     }
 
     #[test]
@@ -3019,7 +3106,7 @@ mod tests {
         // инцидент #1151: дример скопировал fm-шапку старого канона —
         // граница вырезает fm независимо от дисциплины агента
         let with_fm = "---\nstatus: Draft\npriority: medium\n---\n## Постановка\n\nТекст.";
-        let out = render_create_body(&spec(with_fm));
+        let out = render_create_body(&spec(with_fm)).expect("рендер");
         assert!(!out.contains("status:"), "fm вырезан: {out}");
         assert_eq!(out.matches("## Постановка").count(), 1);
     }
@@ -3029,7 +3116,7 @@ mod tests {
         // #1632: task_create идёт через тот же гард — копия карточки
         // task_get (тайтл-строка + fm) в body_md срезается на границе
         let card_copy = "#1526 t — In Progress\n\n--- fm ---\nbranch: b\npr: —\nautomerge: true\ndirect: false\nfact_track: false\ntype: bug\nbody_hash: h\n\n## Постановка\n\nТекст.";
-        let out = render_create_body(&spec(card_copy));
+        let out = render_create_body(&spec(card_copy)).expect("рендер");
         assert!(!out.contains("--- fm ---"), "шапка вырезана: {out}");
         assert!(!out.contains("#1526"), "тайтл-строка вырезана: {out}");
         assert_eq!(out, "## Постановка\n\nТекст.\n");
@@ -3038,7 +3125,7 @@ mod tests {
     #[test]
     fn create_body_strips_task_get_header_without_trailing_newline() {
         let header = "--- fm ---\nbranch: x\npr: y\nautomerge: true\ndirect: false\nfact_track: false\ntype: feature\nbody_hash: h\nbody_bytes: 66";
-        let out = render_create_body(&spec(header));
+        let out = render_create_body(&spec(header)).expect("рендер");
         assert!(
             !out.contains("body_bytes"),
             "остаток шапки не становится телом: {out}"
@@ -3050,7 +3137,7 @@ mod tests {
     #[test]
     fn create_body_strips_crlf_card_header() {
         let card = "#1526 t — In Progress\r\n\r\n--- fm ---\r\nbranch: b\r\npr: —\r\nautomerge: true\r\ndirect: false\r\nfact_track: false\r\ntype: bug\r\nbody_hash: h\r\n\r\n## Постановка\r\nТекст.";
-        let out = render_create_body(&spec(card));
+        let out = render_create_body(&spec(card)).expect("рендер");
         assert_eq!(out, "## Постановка\r\nТекст.\n", "тело без шапки: {out}");
     }
 
@@ -4485,6 +4572,26 @@ mod tests {
         let text = err.to_string();
         assert!(text.contains("blob_put"), "рецепт в отказе: {text}");
         assert!(text.contains("GET"), "GET-сверка в отказе: {text}");
+        assert!(
+            board.cells.lock().expect("fake board").is_empty(),
+            "строки нет — create_issue не вызывался"
+        );
+    }
+
+    /// #2270 (п. 6): композит карточки task_get в середине тела создания —
+    /// отказ до create_issue (тот же детектор, что в set_body), строки нет.
+    #[tokio::test]
+    async fn create_refuses_pasted_card_in_body() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let body = "## Постановка\n\nтело\n\n--- fm ---\nbranch: x\npr: y\n\
+                    body_hash: abc\n\nпродолжение\n";
+        let err = u
+            .create("uwuwu", spec(body))
+            .await
+            .expect_err("вставленная карточка в create — отказ до записи");
+        let text = err.to_string();
+        assert!(text.contains("new task body"), "метка носителя: {text}");
+        assert!(text.contains("code fence"), "рецепт в отказе: {text}");
         assert!(
             board.cells.lock().expect("fake board").is_empty(),
             "строки нет — create_issue не вызывался"

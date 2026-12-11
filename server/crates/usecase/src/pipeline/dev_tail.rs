@@ -25,7 +25,9 @@ pub(super) async fn raw_tail(
 ) -> UsecaseResult<Tail> {
     let comments = board.latest_comments(number).await?;
     let seen = state.last_comment_id_for(&plan.board, number, Slot::Dev, session);
-    let tail = tail_after_seen(comments, seen.as_deref());
+    // Правило едино для dev-границы (#2281/#2320): метка слота Dev.
+    let spawned_at = state.last_spawn_ms(&plan.board, number, Slot::Dev);
+    let tail = tail_after_seen(comments, seen.as_deref(), spawned_at);
     let last_id = tail.last().map(|c| c.id.clone());
     Ok(Tail {
         // Адресованные комменты (#2007: вопрос/ответ роли) в промпт

@@ -69,6 +69,22 @@ fn message_array(resp: &Value) -> Option<&Vec<Value>> {
     resp.as_array().or_else(|| resp["data"].as_array())
 }
 
+/// Экспорт сессии: тело ответа может быть data-обёрнуто (строка или
+/// объект {info, messages}) или plain-текстом. Обёртка снимается в
+/// обеих ветках (#2270): форма {info, messages} — единственная.
+fn unwrap_export(resp: &Value) -> String {
+    if let Some(text) = resp["data"].as_str() {
+        return text.to_string();
+    }
+    if resp["data"].is_object() {
+        return resp["data"].to_string();
+    }
+    if let Some(text) = resp.as_str() {
+        return text.to_string();
+    }
+    resp.to_string()
+}
+
 /// Текст shell-сообщения живой формы (opencode 2.3.2, живая проба #1526):
 /// {"type":"shell","command","status","output":{"output",...}}.
 /// None — сообщение ещё в полёте (status running) или чужое.
@@ -688,14 +704,7 @@ impl AgentSessionGateway for OpencodeClient {
             )
             .await?;
         Self::check(status, &format!("export {session}"))?;
-        // экспорт может быть data-обёрнут или plain-текстом
-        if let Some(text) = resp["data"].as_str() {
-            return Ok(text.to_string());
-        }
-        if let Some(text) = resp.as_str() {
-            return Ok(text.to_string());
-        }
-        Ok(resp.to_string())
+        Ok(unwrap_export(&resp))
     }
 
     async fn last_activity_ms(&self, session: &str) -> UsecaseResult<Option<u64>> {
@@ -1234,6 +1243,22 @@ mod tests {
     }
 
     #[test]
+    fn unwrap_export_strips_data_envelope_in_both_shapes() {
+        // #2270: единственная форма экспорта — {info, messages} без data.
+        let object = serde_json::json!({
+            "data": { "info": { "id": "ses_1" }, "messages": [] }
+        });
+        let out = unwrap_export(&object);
+        let parsed: Value = serde_json::from_str(&out).expect("экспорт — JSON");
+        assert_eq!(parsed["info"]["id"], "ses_1");
+        assert!(parsed.get("data").is_none(), "обёртка снята: {out}");
+        let text = serde_json::json!({ "data": "plain text" });
+        assert_eq!(unwrap_export(&text), "plain text");
+        let bare = serde_json::json!({ "info": {}, "messages": [] });
+        assert_eq!(unwrap_export(&bare), bare.to_string());
+    }
+
+    #[test]
     fn shell_output_reads_live_carrier_shape() {
         // Живая форма shell-сообщения opencode 2.3.2 (throwaway-проба
         // #1526: POST shell → 204, в ленте type shell с output.output,
@@ -1612,6 +1637,29 @@ mod tests {
         let no_loc = serde_json::json!([serde_json::json!({ "id": "z" })]);
         let (page, _) = parse_session_page(&no_loc, 1);
         assert_eq!(page[0].directory, "");
+    }
+
+    #[test]
+    fn session_page_parent_axis_matches_live_form() {
+        // #2291/#2320: живая форма kisa 2.5.1 — parentID строкой только
+        // у дочерних; у корневых ключа нет. Мутант «парсер вернул None
+        // для дочерней» обязан краснеть здесь. Змеиный запасной ключ
+        // остаётся легаси-запасом.
+        let mut child = page_item("child", "/x");
+        child["parentID"] = serde_json::json!("ses_parent");
+        let mut snake = page_item("snake", "/x");
+        snake["parent_id"] = serde_json::json!("ses_parent2");
+        let root = page_item("root", "/x");
+        let resp = serde_json::json!({ "data": [child, snake, root] });
+        let (page, _) = parse_session_page(&resp, 10);
+        assert_eq!(page.len(), 3);
+        assert_eq!(
+            page[0].parent_id.as_deref(),
+            Some("ses_parent"),
+            "дочерняя: parentID-строка доходит до SessionInfo"
+        );
+        assert_eq!(page[1].parent_id.as_deref(), Some("ses_parent2"));
+        assert_eq!(page[2].parent_id, None, "корневая: ключа нет — None");
     }
 
     #[test]

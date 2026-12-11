@@ -346,6 +346,7 @@ pub struct PipelineCfg {
     pub analyst_cycle_limit: u32,
     pub analyst_review_cooldown_ms: u64,
     pub dreamer_idle_ms: u64,
+    pub dreamer_max_age_ms: u64,
     pub cron_dir: String,
     pub cron_run_silence_ms: u64,
     pub cron_late_fire_window_ms: u64,
@@ -600,6 +601,7 @@ impl Config {
             analyst_cycle_limit: self.pipeline.analyst_cycle_limit,
             analyst_review_cooldown_ms: self.pipeline.analyst_review_cooldown_ms,
             dreamer_idle_ms: self.pipeline.dreamer_idle_ms,
+            dreamer_max_age_ms: self.pipeline.dreamer_max_age_ms,
             cron_dir: self.pipeline.cron_dir.clone(),
             cron_run_silence_ms: self.pipeline.cron_run_silence_ms,
             cron_late_fire_window_ms: self.pipeline.cron_late_fire_window_ms,
@@ -759,6 +761,7 @@ impl Config {
                 p.analyst_review_cooldown_ms > 0,
             ),
             ("dreamer_idle_ms", p.dreamer_idle_ms > 0),
+            ("dreamer_max_age_ms", p.dreamer_max_age_ms > 0),
             ("cron_run_silence_ms", p.cron_run_silence_ms > 0),
             ("cron_late_fire_window_ms", p.cron_late_fire_window_ms > 0),
             ("questions_round_cap", p.questions_round_cap > 0),
@@ -2008,6 +2011,19 @@ env_root = "/tmp/env"
         );
     }
 
+    /// uwuwu#2312: бесконтактная проверка носителей — каждый коммитнутый
+    /// конфиг грузится и проходит обязательные секции. Без утверждений о
+    /// значениях: правка любого числа в TOML не ломает этот тест.
+    /// Список носителей и корень — единые, в committed_configs_tests.
+    #[test]
+    fn committed_configs_load_with_required_sections() {
+        let root = crate::committed_configs_tests::committed_configs_root();
+        for rel in crate::committed_configs_tests::COMMITTED_CONFIG_RELS {
+            let path = root.join(rel);
+            Config::load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        }
+    }
+
     /// Коммитнутый носитель — один источник для всех тестов загрузки.
     pub(crate) fn committed_config() -> String {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -2126,6 +2142,7 @@ env_root = "/tmp/env"
             ("cron_run_silence_ms", "pipeline"),
             ("digest_chars", "search"),
             ("dreamer_idle_ms", "pipeline"),
+            ("dreamer_max_age_ms", "pipeline"),
             ("embed_batch", "search"),
             ("embed_dims", "search"),
             ("executor_unavailable_cooldown_ms", "pipeline"),

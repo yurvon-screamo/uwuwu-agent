@@ -93,33 +93,10 @@ pub(crate) fn secrets_usecase() -> Arc<uwuwu_usecase::SecretsUseCase> {
     ))
 }
 
-/// Именованный фикстур карт моделей (uwuwu#1798): явные карты, не второй
-/// источник из встроенного конфига и не канон-фолбэк.
+/// Фикстур карт моделей (uwuwu#2312): делегирует единственной точке
+/// крейта usecase — локальной копии живой раскладки здесь больше нет.
 pub(crate) fn models_fixture() -> uwuwu_usecase::SpawnModels {
-    let aliases: HashMap<String, String> = [
-        ("flash", "opencode-go/muse-ember-1.1-free#high"),
-        ("common", "opencode-go/muse-ember-1.1-free#high"),
-        ("smart", "opencode-go/muse-ember-1.1-free#max"),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v.to_string()))
-    .collect();
-    let assignments: HashMap<String, String> = [
-        ("default", "common"),
-        ("developer", "flash"),
-        ("plan-reviewer", "smart"),
-        ("code-quality-reviewer", "smart"),
-        ("tester", "flash"),
-        ("test-reviewer", "smart"),
-        ("analyst", "common"),
-        ("analyst-reviewer", "common"),
-        ("dreamer", "smart"),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v.to_string()))
-    .collect();
-    uwuwu_usecase::SpawnModels::from_config(&aliases, &assignments, "zai-coding-plan")
-        .expect("fixture карт моделей валиден")
+    uwuwu_usecase::spawn_models::models_fixture()
 }
 
 use crate::clock::SystemClock;
@@ -496,8 +473,14 @@ pub(crate) fn fm_hash(task_get: &str) -> String {
         .to_string()
 }
 
-/// Номер задачи из квитанции «task #N …» (первое слово после префикса).
+/// Номер задачи из квитанции create (#2270): JSON-объект — поле
+/// `number`; legacy-строка «task #N …» — первое слово после префикса.
 pub(crate) fn receipt_number(receipt: &str) -> u64 {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(receipt) {
+        if let Some(n) = v["number"].as_u64() {
+            return n;
+        }
+    }
     receipt
         .trim_start_matches("task #")
         .split(' ')
@@ -740,11 +723,7 @@ impl TickStateStore for StubState {
         None
     }
     fn link_dreamer_session(&self, _: &str, _: &str) {}
-    fn prune_dreamer(&self, _: &std::collections::HashSet<String>) {}
-    fn dreamer_day_spawns(&self, _: &str) -> u32 {
-        0
-    }
-    fn mark_dreamer_spawn(&self, _: &str) {}
+    fn prune_dreamer(&self, _: &std::collections::HashSet<String>, _now_ms: u64) {}
     fn last_spawn_ms(&self, _: &str, _: u64, _: Slot) -> Option<u64> {
         None
     }

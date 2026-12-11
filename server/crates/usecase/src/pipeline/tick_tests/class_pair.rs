@@ -216,6 +216,7 @@ fn owner_comment() -> Vec<CommentRef> {
     vec![CommentRef {
         id: "c-pair".into(),
         created_ms: 3000,
+        database_id: None,
         body: "владелец: продолжай".into(),
     }]
 }

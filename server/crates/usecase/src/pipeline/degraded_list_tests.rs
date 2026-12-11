@@ -142,6 +142,56 @@ async fn dreamer_spawns_on_live_union_defers_prune_and_logs_degradation() {
     assert!(healthy.dreamer_mark("ses_dead").is_none());
 }
 
+#[tokio::test]
+async fn dreamer_seed_defers_on_partial_scan_and_runs_on_full_scan() {
+    // #2302/#2320: неполный скан seed откладывает — иначе сессии
+    // офлайн-исполнителя, невидимые в этот тик, заштормили бы позже.
+    // Пин на мутанте «seed без гарда полного скана»: флаг и метка
+    // посторонней сессии обязаны отсутствовать после частичного тика.
+    let mut bystander = dreamer_target();
+    bystander.id = "ses_bystander".into();
+    bystander.agent = "dreamer".into();
+    let bystander_updated = bystander.updated_ms;
+    let live = RecordingGw::new(false, vec![dreamer_target(), bystander]);
+    let state = empty_tick_state();
+    assert!(!state.dreamer_sessions_seeded(), "старт несеянный");
+    let spawned = dreamer(
+        router(live.clone(), RecordingGw::new(true, Vec::new())),
+        state.clone(),
+    )
+    .tick()
+    .await
+    .unwrap();
+    assert_eq!(spawned, 1, "цель дримится через живого исполнителя");
+    assert!(
+        !state.dreamer_sessions_seeded(),
+        "seed отложен частичным сканом"
+    );
+    assert_eq!(
+        state.dreamer_mark("ses_bystander"),
+        None,
+        "посторонняя сессия не посеяна неполным сканом"
+    );
+    // Полное зрение: seed догоняет в этом же тике обычным путём.
+    let spawned = dreamer(
+        router(live, RecordingGw::new(false, Vec::new())),
+        state.clone(),
+    )
+    .tick()
+    .await
+    .unwrap();
+    assert_eq!(spawned, 0, "повторного спавна по посеянной цели нет");
+    assert!(
+        state.dreamer_sessions_seeded(),
+        "seed выполнен полным сканом"
+    );
+    assert_eq!(
+        state.dreamer_mark("ses_bystander"),
+        Some(DreamerMark::UpTo(bystander_updated)),
+        "посторонняя сессия посеяна позицией активности"
+    );
+}
+
 /// Пинит точность сопоставления имени события: префиксный вариант
 /// (`...list_degraded_v2`) и подстрока в чужом поле не удовлетворяют ассерт —
 /// сдвиг имени события теперь ловится каждым ролевым пином.

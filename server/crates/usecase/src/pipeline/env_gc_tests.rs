@@ -374,7 +374,11 @@ impl TaskBoardRepo for FakeBoard {
     async fn clear_session(&self, _board: &str, _number: u64, _slot: Slot) -> UsecaseResult<()> {
         todo!("не используется проходом env-gc")
     }
-    async fn post_comment(&self, _number: u64, _body: &str) -> UsecaseResult<String> {
+    async fn post_comment(
+        &self,
+        _number: u64,
+        _body: &str,
+    ) -> UsecaseResult<crate::ports::PostedComment> {
         todo!("не используется проходом env-gc")
     }
     async fn close_issue(&self, _number: u64) -> UsecaseResult<()> {
