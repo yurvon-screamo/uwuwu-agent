@@ -4,8 +4,8 @@ import { describe, expect, test } from "bun:test"
 import plugin, {
   createBypassTracker,
   isBypassedProvider,
-  type BypassTracker,
 } from "./index.ts"
+import { isolateLogs } from "./test-logs.ts"
 
 type HookEvent = {
   sessionID: string
@@ -19,29 +19,6 @@ type HookEvent = {
 }
 
 type SetupCtx = Parameters<typeof plugin.setup>[0]
-const LOG_SINK = Symbol.for("sticky-retry.log-sink")
-const BYPASS_GUARD = Symbol.for("sticky-retry.bypass")
-
-/** Живой журнал — внешняя зависимость: тесты перехватывают запись через
- *  те же symbol-синглтоны, что использует плагин, и восстанавливают их. */
-const isolateLogs = async <T>(
-  run: (lines: string[], bypass: BypassTracker) => Promise<T>,
-): Promise<T> => {
-  const globals = globalThis as { [key: symbol]: unknown }
-  const previousLog = globals[LOG_SINK]
-  const previousBypass = globals[BYPASS_GUARD]
-  const lines: string[] = []
-  globals[LOG_SINK] = (line: string) => { lines.push(line) }
-  globals[BYPASS_GUARD] = createBypassTracker()
-  try {
-    return await run(lines, globals[BYPASS_GUARD] as BypassTracker)
-  } finally {
-    if (previousLog === undefined) delete globals[LOG_SINK]
-    else globals[LOG_SINK] = previousLog
-    if (previousBypass === undefined) delete globals[BYPASS_GUARD]
-    else globals[BYPASS_GUARD] = previousBypass
-  }
-}
 
 const makeCtx = (
   hooks: Map<string, (event: HookEvent) => void>,
@@ -68,17 +45,21 @@ describe("opencode-go bypass", () => {
   })
 
   test("сессия opencode-go помечается и снимается при смене модели", () => {
-    const tracker = createBypassTracker()
+    const lines: string[] = []
+    const tracker = createBypassTracker((line) => lines.push(line))
     tracker.note("ses_one", "opencode-go")
     expect(tracker.has("ses_one")).toBe(true)
     tracker.note("ses_one", "zai-coding-plan")
     expect(tracker.has("ses_one")).toBe(false)
+    expect(lines).toEqual(["bypass opencode-go session=ses_one"])
   })
 
   test("другие сессии не помечаются", () => {
-    const tracker = createBypassTracker()
+    const lines: string[] = []
+    const tracker = createBypassTracker((line) => lines.push(line))
     tracker.note("ses_two", "zai-coding-plan")
     expect(tracker.has("ses_two")).toBe(false)
+    expect(lines).toEqual([])
   })
 
   test("первый заход в обход пишется один раз на сессию, а не на каждый event", () => {
@@ -180,9 +161,37 @@ describe("opencode-go bypass", () => {
         // Проверяющий сигнал: поток действительно дошел до обработчика.
         expect(lines).toContain("auto-continue skip session=ses_control non-transient type=auth")
         expect(lines.filter((line) => line.includes("ses_hot_bypass"))).toEqual(before)
+        await cleanup?.()
+        // Детерминированный дренаж (#2223 Low): завершение подписки после
+        // аборта обязано лечь в коллектор до restore sink в isolateLogs.
+        for (let i = 0; i < 100 && !lines.includes("event-subscribe ended"); i += 1) {
+          await Bun.sleep(20)
+        }
+        expect(lines).toContain("event-subscribe ended")
       } finally {
         await cleanup?.()
       }
     })
+  })
+
+  test("isolateLogs восстанавливает прежние sink и bypass-трекер при исключении и снимает свои без прежних (#2267-пин)", async () => {
+    const LOG_SINK = Symbol.for("sticky-retry.log-sink")
+    const BYPASS_GUARD = Symbol.for("sticky-retry.bypass")
+    const globals = globalThis as { [key: symbol]: unknown }
+    const sentinel = (_line: string): void => {}
+    const sentinelBypass = { probe: "2267" }
+    globals[LOG_SINK] = sentinel
+    globals[BYPASS_GUARD] = sentinelBypass
+    try {
+      await expect(isolateLogs(async () => { throw new Error("probe-2267") })).rejects.toThrow("probe-2267")
+      expect(globals[LOG_SINK]).toBe(sentinel)
+      expect(globals[BYPASS_GUARD]).toBe(sentinelBypass)
+    } finally {
+      delete globals[LOG_SINK]
+      delete globals[BYPASS_GUARD]
+    }
+    await isolateLogs(async () => {})
+    expect(LOG_SINK in globals).toBe(false)
+    expect(BYPASS_GUARD in globals).toBe(false)
   })
 })

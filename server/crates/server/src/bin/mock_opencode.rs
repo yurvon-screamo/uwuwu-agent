@@ -1585,10 +1585,10 @@ async fn message_tail(store: Arc<Store>, id: String) -> Resp {
             // Активность хвоста — свежайшее сообщение: ответ ассистента
             // после компакции должен стоять перед compaction-записью,
             // иначе активность сессии застывает на времени компакции.
-            let reply_after_compaction = s
-                .reply
-                .as_ref()
-                .is_some_and(|(created, _)| s.compacted_ms.is_none_or(|c| *created > c));
+            let reply_after_compaction = s.compaction_ms.is_none()
+                && s.reply
+                    .as_ref()
+                    .is_some_and(|(created, _)| s.compacted_ms.is_none_or(|c| *created > c));
             if reply_after_compaction {
                 tail.insert(0, msg);
             } else {
@@ -1745,5 +1745,116 @@ mod tests {
                 "мок шлёт невалидный статус-ключ «{s}» — гард режет правку"
             );
         }
+    }
+
+    fn mock_session(id: &str) -> MockSession {
+        MockSession {
+            id: id.into(),
+            agent: "developer".into(),
+            title: format!("#{id} задача"),
+            directory: "/tmp/checkout".into(),
+            model: String::new(),
+            model_variant: None,
+            updated_ms: 0,
+            outcome: String::new(),
+            tokens_in: 0,
+            tokens_out: 0,
+            busy: false,
+            busy_ms: 0,
+            idle_ms: 0,
+            dead: false,
+            reply: None,
+            turn_ms: None,
+            shell_messages: Vec::new(),
+            compaction_ms: None,
+            compacted_ms: None,
+        }
+    }
+
+    /// Порядок хвоста (#2232): пока компакция бежит, свежий ответ спавна
+    /// не обгоняет running-маркер — гейт читает голову хвоста и обязан
+    /// видеть маркер, иначе сигнал stall.compaction_running теряется.
+    #[tokio::test]
+    async fn running_compaction_marker_stays_at_tail_head_despite_reply() {
+        let store = Arc::new(Store::default());
+        let mut s = mock_session("ses_running");
+        s.compaction_ms = Some(100);
+        s.reply = Some((200, "spawn reply".into()));
+        store
+            .sessions
+            .lock()
+            .expect("store")
+            .insert(s.id.clone(), s);
+        let (status, Json(body)) = message_tail(store, "ses_running".into()).await;
+        assert_eq!(status, StatusCode::OK);
+        let data = body["data"].as_array().expect("хвост — массив");
+        assert_eq!(data[0]["type"], "compaction", "голова — маркер: {data:?}");
+        assert_eq!(data[0]["status"], "running");
+    }
+
+    /// Обратная сторона (#1993): ответ после ЗАВЕРШЁННОЙ компакции
+    /// уводит активность вперёд — голова assistant, следом completed.
+    #[tokio::test]
+    async fn reply_after_completed_compaction_leads_the_tail() {
+        let store = Arc::new(Store::default());
+        let mut s = mock_session("ses_done");
+        s.compacted_ms = Some(100);
+        s.reply = Some((200, "spawn reply".into()));
+        store
+            .sessions
+            .lock()
+            .expect("store")
+            .insert(s.id.clone(), s);
+        let (status, Json(body)) = message_tail(store, "ses_done".into()).await;
+        assert_eq!(status, StatusCode::OK);
+        let data = body["data"].as_array().expect("хвост — массив");
+        assert_eq!(data[0]["type"], "assistant", "голова — ответ: {data:?}");
+        assert_eq!(data[1]["type"], "compaction");
+        assert_eq!(data[1]["status"], "completed");
+    }
+
+    /// Граница строгого `>` (#2267, тест): ответ ровно в миллисекунду
+    /// завершённой компакции не «после» неё — completed остаётся головой.
+    #[tokio::test]
+    async fn reply_at_compaction_instant_does_not_lead_the_tail() {
+        let store = Arc::new(Store::default());
+        let mut s = mock_session("ses_edge");
+        s.compacted_ms = Some(100);
+        s.reply = Some((100, "spawn reply".into()));
+        store
+            .sessions
+            .lock()
+            .expect("store")
+            .insert(s.id.clone(), s);
+        let (status, Json(body)) = message_tail(store, "ses_edge".into()).await;
+        assert_eq!(status, StatusCode::OK);
+        let data = body["data"].as_array().expect("хвост — массив");
+        assert_eq!(
+            data[0]["type"], "compaction",
+            "голова — completed: {data:?}"
+        );
+        assert_eq!(data[0]["status"], "completed");
+    }
+
+    /// running поверх completed (#2267, тест): гард running-маркера
+    /// доминирует — свежий ответ не обгоняет ни одну compaction-запись.
+    #[tokio::test]
+    async fn running_marker_dominates_completed_and_reply() {
+        let store = Arc::new(Store::default());
+        let mut s = mock_session("ses_both");
+        s.compaction_ms = Some(300);
+        s.compacted_ms = Some(100);
+        s.reply = Some((400, "spawn reply".into()));
+        store
+            .sessions
+            .lock()
+            .expect("store")
+            .insert(s.id.clone(), s);
+        let (status, Json(body)) = message_tail(store, "ses_both".into()).await;
+        assert_eq!(status, StatusCode::OK);
+        let data = body["data"].as_array().expect("хвост — массив");
+        assert_eq!(data[0]["type"], "compaction", "голова — маркер: {data:?}");
+        assert_eq!(data[0]["status"], "running");
+        assert_eq!(data[1]["status"], "completed");
     }
 }
