@@ -847,44 +847,7 @@ impl ToolHub {
 
     async fn task_get(&self, project: &str, args: &Value) -> Result<Value, String> {
         let number = need_number(args)?;
-        // Дельта тела (#2270): history выключена по умолчанию; after —
-        // RFC3339-метка editedAt, граница исключительная; limit 1..=50.
-        let history = match args.get("history") {
-            Some(Value::Bool(b)) => *b,
-            Some(Value::Null) | None => false,
-            Some(other) => {
-                return Err(format!(
-                    "history: expecting boolean, got {other} — the mode is never interpreted silently"
-                ));
-            }
-        };
-        let mut after_ms = 0u64;
-        let mut limit = 20usize;
-        if history {
-            let after_raw = arg_str(args, "after");
-            if !after_raw.is_empty() {
-                after_ms = chrono::DateTime::parse_from_rfc3339(&after_raw)
-                    .map(|t| t.timestamp_millis().max(0) as u64)
-                    .map_err(|e| {
-                        format!(
-                            "after: expected an RFC3339 editedAt timestamp, got «{after_raw}»: {e}"
-                        )
-                    })?;
-            }
-            if let Some(v) = args.get("limit") {
-                if !v.is_null() {
-                    let raw = v
-                        .as_i64()
-                        .ok_or_else(|| format!("limit: expecting integer 1..=50, got {v}"))?;
-                    if !(1..=50).contains(&raw) {
-                        return Err(format!(
-                            "limit: {raw} is outside 1..=50 — the cap bounds the GraphQL quota per call"
-                        ));
-                    }
-                    limit = raw as usize;
-                }
-            }
-        }
+        let (history, after_ms, limit) = parse_history_args(args)?;
         let card = self.tasks.card(project, number).await.map_err(view_err)?;
         let view = card.issue;
         let mut out = format!(
@@ -1129,54 +1092,12 @@ impl ToolHub {
         ok_text(fact)
     }
 
-    /// #1658: удаление дока — слаг-гард → живое чтение → бэкап → снос.
     /// Точечная правка дока по якорю (#2270, п. 4): сервер читает снимок
     /// сам и пишет через checked-путь с токеном того же чтения — агентского
     /// base нет. Исходы: нет якоря / множественный якорь / no-op — отказ
     /// без записи (NFT-1: неприменившаяся замена не отчитывается успехом).
     async fn docs_edit(&self, args: &Value) -> Result<Value, String> {
-        let slug = sanitize_slug(&arg_str(args, "slug"));
-        if slug.is_empty() {
-            return Err(empty_slug_error());
-        }
-        cron_journal::refuse(&slug)?;
-        let old = arg_str(args, "old");
-        if old.is_empty() {
-            return Err(
-                "old is required and must be non-empty (the literal fragment to replace)".into(),
-            );
-        }
-        // new: обязательный аргумент; пустая строка — осознанное удаление.
-        let new = match args.get("new") {
-            Some(Value::String(s)) => s.clone(),
-            _ => {
-                return Err(
-                    "new is required (pass an explicit empty string to delete the fragment)".into(),
-                )
-            }
-        };
-        if old == new {
-            return Err(format!(
-                "refused: no-op — old and new are identical for «{slug}»; nothing was written"
-            ));
-        }
-        let replace_all = match args.get("replace_all") {
-            Some(Value::Bool(b)) => *b,
-            Some(Value::Null) | None => false,
-            Some(other) => {
-                return Err(format!(
-                    "replace_all: expecting boolean, got {other} — the flag is never interpreted silently"
-                ));
-            }
-        };
-        let snapshot = match self.wiki.read_doc_snapshot(&slug).await {
-            Ok(Some(doc)) => doc,
-            Ok(None) => {
-                let candidates = suffix_candidates_best_effort(self.wiki.as_ref(), &slug).await;
-                return Err(edit_missing_error(&slug, &candidates));
-            }
-            Err(e) => return Err(e.to_string()),
-        };
+        let (slug, old, new, replace_all, snapshot, message) = self.prepare_docs_edit(args).await?;
         let content = &snapshot.content;
         let hits: Vec<usize> = content.match_indices(&old).map(|(at, _)| at).collect();
         let hash_before = crate::db::doc_hash(content);
@@ -1204,7 +1125,6 @@ impl ToolHub {
         } else {
             content.replacen(&old, &new, 1)
         };
-        let message = message_or(args, format!("edit: {slug}"));
         let expected_sha = (!snapshot.blob_sha.is_empty()).then_some(snapshot.blob_sha.as_str());
         self.wiki
             .write_doc_checked(&slug, &next, &message, expected_sha)
@@ -1224,6 +1144,66 @@ impl ToolHub {
         ))
     }
 
+    /// Валидация и снимок docs_edit: гарды, no-op, отсутствующий док.
+    /// (slug, old, new, replace_all, snapshot, message)
+    async fn prepare_docs_edit(
+        &self,
+        args: &Value,
+    ) -> Result<
+        (
+            String,
+            String,
+            String,
+            bool,
+            uwuwu_usecase::DocSnapshot,
+            String,
+        ),
+        String,
+    > {
+        let slug = sanitize_slug(&arg_str(args, "slug"));
+        let slug = (!slug.is_empty())
+            .then_some(slug)
+            .ok_or_else(empty_slug_error)?;
+        cron_journal::refuse(&slug)?;
+        let old = arg_str(args, "old");
+        let old = (!old.is_empty()).then_some(old).ok_or_else(|| {
+            "old is required and must be non-empty (the literal fragment to replace)".to_string()
+        })?;
+        // new: обязательный аргумент; пустая строка — осознанное удаление.
+        let new = args
+            .get("new")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                "new is required (pass an explicit empty string to delete the fragment)".to_string()
+            })?;
+        if old == new {
+            return Err(format!(
+                "refused: no-op — old and new are identical for «{slug}»; nothing was written"
+            ));
+        }
+        let replace_all = match args.get("replace_all") {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Null) | None => false,
+            Some(other) => {
+                return Err(format!(
+                    "replace_all: expecting boolean, got {other} — the flag is never interpreted silently"
+                ));
+            }
+        };
+        let snapshot = match self.wiki.read_doc_snapshot(&slug).await {
+            Ok(Some(doc)) => doc,
+            Ok(None) => {
+                let candidates = suffix_candidates_best_effort(self.wiki.as_ref(), &slug).await;
+                return Err(edit_missing_error(&slug, &candidates));
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        let message = message_or(args, format!("edit: {slug}"));
+        Ok((slug, old, new, replace_all, snapshot, message))
+    }
+
+    /// #1658: удаление дока — слаг-гард → живое чтение → бэкап → снос.
     async fn docs_delete(&self, project: &str, args: &Value) -> Result<Value, String> {
         require_args(args, &["slug"])?;
         let slug = sanitize_slug(&arg_str(args, "slug"));
@@ -2313,6 +2293,49 @@ fn render_section_report(section: &str, report: &uwuwu_usecase::SectionEditRepor
 /// Маркер деградированной квитанции (#1331): контрольное чтение носителя
 /// не состоялось — hash/размер от отправленного, ретрай мутации запрещён.
 /// Единая точка текста для task_body и секционного отчёта.
+/// Разбор history-аргументов task_get (#2270): history выключена по
+/// умолчанию; after — RFC3339-метка editedAt, граница исключительная;
+/// limit 1..=50 (дефолт 20). Валидация только при history: true.
+fn parse_history_args(args: &Value) -> Result<(bool, u64, usize), String> {
+    let history = match args.get("history") {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Null) | None => false,
+        Some(other) => {
+            return Err(format!(
+                "history: expecting boolean, got {other} — the mode is never interpreted silently"
+            ));
+        }
+    };
+    if !history {
+        return Ok((false, 0, 20));
+    }
+    let after_raw = arg_str(args, "after");
+    let after_ms = if after_raw.is_empty() {
+        0
+    } else {
+        chrono::DateTime::parse_from_rfc3339(&after_raw)
+            .map(|t| t.timestamp_millis().max(0) as u64)
+            .map_err(|e| {
+                format!("after: expected an RFC3339 editedAt timestamp, got «{after_raw}»: {e}")
+            })?
+    };
+    let limit = match args.get("limit") {
+        None | Some(Value::Null) => 20,
+        Some(v) => {
+            let raw = v
+                .as_i64()
+                .ok_or_else(|| format!("limit: expecting integer 1..=50, got {v}"))?;
+            if !(1..=50).contains(&raw) {
+                return Err(format!(
+                    "limit: {raw} is outside 1..=50 — the cap bounds the GraphQL quota per call"
+                ));
+            }
+            raw as usize
+        }
+    };
+    Ok((true, after_ms, limit))
+}
+
 /// Компакт-проекция экспорта (#2270, п. 3): reasoning выбрасывается,
 /// выводы инструментов и длинные строковые аргументы урезаются с
 /// пометкой; info, роли, тексты пользователя/ассистента и имена
