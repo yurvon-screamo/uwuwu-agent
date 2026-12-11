@@ -20,12 +20,15 @@ pub struct AppState {
     pub wiki_db: Option<Pool>,
     /// Кука гейта опенкода целиком (oc_gate=<hash>); accepts alongside bearer.
     pub gate_cookie: Option<Arc<String>>,
+    /// REST UI (#1531); None — memory-стенд.
+    pub ui: Option<Arc<super::ui::UiState>>,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/wiki/{*slug}", get(wiki_artifact))
+        .merge(super::ui::router(state.clone()))
         .with_state(state)
 }
 
@@ -59,7 +62,7 @@ async fn health(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl 
 
 /// Гейт артефакта вики (#2277): bearer сервера или кука oc_gate опенкода.
 /// Без гейта — 401 и тело дока не отдаётся.
-fn gate_ok(state: &AppState, headers: &HeaderMap) -> bool {
+pub(crate) fn gate_ok(state: &AppState, headers: &HeaderMap) -> bool {
     let auth = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -335,6 +338,7 @@ mod tests {
             tick: Arc::new(std::sync::RwLock::new(TickOutcome::default())),
             wiki_db: None,
             gate_cookie: None,
+            ui: None,
         });
         router(state)
     }
@@ -388,6 +392,7 @@ mod tests {
             tick: Arc::new(std::sync::RwLock::new(tick)),
             wiki_db: None,
             gate_cookie: None,
+            ui: None,
         });
         let res = router(state)
             .oneshot(

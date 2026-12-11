@@ -19,7 +19,8 @@ async fn tables_and_version(pool: &deadpool_postgres::Pool) -> (i64, i32) {
         .query_one(
             "SELECT count(*) FROM information_schema.tables \
              WHERE table_schema = 'public' AND table_name IN \
-             ('wiki_docs','wiki_doc_revisions','db_meta','search_chunks','search_meta')",
+             ('wiki_docs','wiki_doc_revisions','db_meta','search_chunks','search_meta',
+              'tasks','task_comments','task_body_revisions','task_sessions','task_events','goals')",
             &[],
         )
         .await
@@ -39,8 +40,8 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
         return;
     };
     let (tables, version) = tables_and_version(&pg.pool).await;
-    assert_eq!(tables, 5, "V1/V2 применились на пустой БД");
-    assert_eq!(version, 2, "версия схемы V2");
+    assert_eq!(tables, 11, "V1/V2/V3 применились на пустой БД");
+    assert_eq!(version, 3, "версия схемы V3");
 
     db::migrations::migrate(&pg.url)
         .await
@@ -132,7 +133,7 @@ async fn parallel_migrations_converge() {
             .await
             .ok();
         client
-            .execute("DROP TABLE search_chunks, search_meta, wiki_doc_revisions, wiki_docs, db_meta CASCADE", &[])
+            .execute("DROP TABLE search_chunks, search_meta, wiki_doc_revisions, wiki_docs, db_meta, task_comments, task_body_revisions, task_sessions, task_events, goals, tasks CASCADE", &[])
             .await
             .expect("reset schema");
     }
@@ -143,7 +144,7 @@ async fn parallel_migrations_converge() {
     a.expect("первый прогон");
     b.expect("второй прогон под тем же lock");
     let (tables, version) = tables_and_version(&pg.pool).await;
-    assert_eq!(tables, 5);
-    assert_eq!(version, 2);
+    assert_eq!(tables, 11);
+    assert_eq!(version, 3);
     pg.cleanup().await;
 }

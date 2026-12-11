@@ -5,6 +5,7 @@
 //! Зависимости: server → usecase → domain, только внутрь.
 
 mod api;
+mod board;
 mod bots;
 mod clean_journal;
 mod clock;
@@ -344,6 +345,40 @@ async fn run(
     plan: Arc<uwuwu_usecase::TickPlan>,
     config_path: PathBuf,
 ) -> Result<(), String> {
+    // Одноразовый импорт хаба (#1531 С8): UWUWU_IMPORT_HUB=1 — импорт и выход.
+    if std::env::var("UWUWU_IMPORT_HUB").is_ok_and(|v| v == "1") {
+        let delta = std::env::var("UWUWU_IMPORT_DELTA").is_ok_and(|v| v == "1");
+        let boards: Vec<(String, String)> = plan
+            .boards
+            .iter()
+            .map(|b| (b.project.clone(), b.board.clone()))
+            .collect();
+        let source_hub = github::GitHubHub::new(cfg.hub.repo.clone(), secrets.gh_token.clone());
+        let report = board::import::import_hub(
+            &secrets.database_url,
+            &cfg.hub.repo,
+            &secrets.gh_token,
+            &boards,
+            delta,
+            &source_hub,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        tracing::info!(
+            event = "hub.import.done",
+            tasks = report.tasks,
+            comments = report.comments,
+            sessions = report.sessions,
+            goals = report.goals,
+            delta,
+            "Импорт хаба в PostgreSQL завершён"
+        );
+        println!(
+            "import done: tasks={} comments={} sessions={} goals={} delta={}",
+            report.tasks, report.comments, report.sessions, report.goals, delta
+        );
+        return Ok(());
+    }
     // Композиция: реализации портов → оркестратор
     // Хаб: github (прод) | memory (E2E-стенд без GitHub/rate-limit);
     // memory-стенд держит и вики (seed UWUWU_MOCK_DOCS) — полный e2e без сети
@@ -354,6 +389,19 @@ async fn run(
         None
     };
     let mut github_hub: Option<Arc<github::GitHubHub>> = None;
+    let use_pg_hub = cfg.hub.driver == "postgres";
+    // Пул PostgreSQL для драйверов postgres/github собирается до доски:
+    // postgres-доска (#1531) и вики делят один инстанс и пул.
+    let pg_pool: Option<deadpool_postgres::Pool> = if memory_hub.is_some() {
+        None
+    } else {
+        let pool = db::open_pool(&secrets.database_url).map_err(|e| e.to_string())?;
+        db::migrations::migrate(&secrets.database_url)
+            .await
+            .map_err(|e| e.to_string())?;
+        Some(pool)
+    };
+    let mut pg_hub: Option<Arc<board::PostgresBoard>> = None;
     let (board, field_store): (
         Arc<dyn uwuwu_usecase::TaskBoardRepo>,
         Arc<dyn uwuwu_usecase::IssueFieldStore>,
@@ -363,6 +411,21 @@ async fn run(
             (
                 mem.clone() as Arc<dyn uwuwu_usecase::TaskBoardRepo>,
                 mem.clone() as Arc<dyn uwuwu_usecase::IssueFieldStore>,
+            )
+        }
+        None if use_pg_hub => {
+            let pool = pg_pool.clone().expect("pg pool собран вне memory-режима");
+            let boards_cfg: Vec<(String, String)> = plan
+                .boards
+                .iter()
+                .map(|b| (b.project.clone(), b.board.clone()))
+                .collect();
+            let pg = Arc::new(board::PostgresBoard::new(pool, boards_cfg));
+            pg_hub = Some(pg.clone());
+            tracing::info!(event = "hub.postgres", "Хаб: postgres (#1531)");
+            (
+                pg.clone() as Arc<dyn uwuwu_usecase::TaskBoardRepo>,
+                pg as Arc<dyn uwuwu_usecase::IssueFieldStore>,
             )
         }
         None => {
@@ -449,14 +512,24 @@ async fn run(
     // тайтле; memory-стенд отвечает «не заведены» (GoalsRepo мок-реализация).
     let goals_repo: Arc<dyn uwuwu_usecase::GoalsRepo> = match &memory_hub {
         Some(mem) => mem.clone(),
-        None => github_hub
-            .clone()
-            .expect("github hub построен вне memory-режима"),
+        None => {
+            if let Some(pg) = &pg_hub {
+                pg.clone()
+            } else {
+                github_hub
+                    .clone()
+                    .expect("github hub построен вне memory-режима")
+            }
+        }
     };
     let goals_view = Arc::new(uwuwu_usecase::GoalsView::new(
         goals_repo,
         boards_cfg.iter().map(|(p, _)| p.clone()).collect(),
-        format!("https://github.com/{}/milestones", cfg.hub.repo),
+        if pg_hub.is_some() {
+            String::new()
+        } else {
+            format!("https://github.com/{}/milestones", cfg.hub.repo)
+        },
     ));
     // PostgreSQL вики и поиска (uwuwu#2216): пул и миграции до адаптеров,
     // одноразовый импорт на буте по метке db_meta (флаг env только до
@@ -464,10 +537,7 @@ async fn run(
     let wiki_pool: Option<deadpool_postgres::Pool> = match memory_hub {
         Some(_) => None,
         None => {
-            let pool = db::open_pool(&secrets.database_url).map_err(|e| e.to_string())?;
-            db::migrations::migrate(&secrets.database_url)
-                .await
-                .map_err(|e| e.to_string())?;
+            let pool = pg_pool.clone().expect("pg pool собран выше");
             let bootstrap_flag = std::env::var("UWUWU_WIKI_BOOTSTRAP")
                 .map(|v| v == "1")
                 .unwrap_or(false);
@@ -516,7 +586,12 @@ async fn run(
             // github-хаб индексирует и задачи (юзер-стори «по вики/задачам»)
             let issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>> = github_hub
                 .clone()
-                .map(|gh| gh as Arc<dyn uwuwu_usecase::IssueIndexSource>);
+                .map(|gh| gh as Arc<dyn uwuwu_usecase::IssueIndexSource>)
+                .or_else(|| {
+                    pg_hub
+                        .clone()
+                        .map(|pg| pg as Arc<dyn uwuwu_usecase::IssueIndexSource>)
+                });
             let pool = wiki_pool
                 .clone()
                 .ok_or_else(|| "semantic: PostgreSQL-пул недоступен в memory-режиме".to_string())?;
@@ -555,6 +630,21 @@ async fn run(
         writer: task_writer.clone(),
     });
 
+    let writer_for_ui = task_writer.clone();
+    let crons_usecase = Arc::new(uwuwu_usecase::CronUseCase::new(
+        wiki.clone(),
+        sessions.clone(),
+        clock.clone(),
+        spawn_models.clone(),
+        plan.boards
+            .iter()
+            .map(|b| (b.project.clone(), b.checkout.clone()))
+            .collect(),
+        plan.policy.cup,
+        state.clone(),
+        // MCP-инстанс учёт читает, сбоев не сигналит
+        None,
+    ));
     let tool_hub = Arc::new(api::ToolHub {
         blobs: blobs_usecase,
         secrets: secrets_usecase,
@@ -569,8 +659,14 @@ async fn run(
             // driver-независимо: gh-хаб и memory-хаб несут CleanBoardRepo
             clean: match &memory_hub {
                 Some(mem) => mem.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
-                None => github_hub.clone().expect("gh-хаб собран при driver=github")
-                    as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
+                None => {
+                    if let Some(pg) = &pg_hub {
+                        pg.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>
+                    } else {
+                        github_hub.clone().expect("gh-хаб собран при driver=github")
+                            as Arc<dyn uwuwu_usecase::CleanBoardRepo>
+                    }
+                }
             },
             journals: clean_journals,
             boards: boards_cfg.clone(),
@@ -580,8 +676,14 @@ async fn run(
             // rename статуса канбана (#1447): driver-независимо, как clean
             repo: match &memory_hub {
                 Some(mem) => mem.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
-                None => github_hub.clone().expect("gh-хаб собран при driver=github")
-                    as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
+                None => {
+                    if let Some(pg) = &pg_hub {
+                        pg.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>
+                    } else {
+                        github_hub.clone().expect("gh-хаб собран при driver=github")
+                            as Arc<dyn uwuwu_usecase::BoardStatusRepo>
+                    }
+                }
             },
             journal: rename_preimages,
             boards: boards_cfg.clone(),
@@ -590,28 +692,26 @@ async fn run(
         wiki: wiki.clone(),
         sessions: sessions.clone(),
         search: search_usecase.clone(),
-        crons: Arc::new(uwuwu_usecase::CronUseCase::new(
-            wiki.clone(),
-            sessions.clone(),
-            clock.clone(),
-            spawn_models.clone(),
-            plan.boards
-                .iter()
-                .map(|b| (b.project.clone(), b.checkout.clone()))
-                .collect(),
-            plan.policy.cup,
-            state.clone(),
-            // MCP-инстанс учёт читает, сбоев не сигналит
-            None,
-        )),
+        crons: crons_usecase.clone(),
     });
 
+    let ui_state: Option<Arc<api::ui::UiState>> = pg_hub.as_ref().map(|pg| {
+        Arc::new(api::ui::UiState {
+            pg: pg.clone(),
+            writer: writer_for_ui.clone(),
+            sessions: sessions.clone(),
+            wiki: wiki.clone(),
+            crons: crons_usecase.clone(),
+            boards: boards_cfg.clone(),
+        })
+    });
     let http_state = Arc::new(api::AppState {
         bearer: Arc::new(secrets.bearer.clone()),
         mode: mode_label,
         tick: shared.clone(),
         wiki_db: wiki_pool.clone(),
         gate_cookie: secrets.opencode_gate_cookie.clone().map(Arc::new),
+        ui: ui_state,
     });
     // OAuth 2.1 для MCP-клиентов (#1814): секция [oauth] отсутствует —
     // None, поведение сети как раньше. Секция без env не доезжает сюда:

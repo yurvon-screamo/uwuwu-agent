@@ -5,6 +5,7 @@ mod mcp;
 pub(crate) mod oauth;
 mod text_input;
 mod tools;
+pub mod ui;
 
 #[cfg(test)]
 pub(crate) mod test_support;
