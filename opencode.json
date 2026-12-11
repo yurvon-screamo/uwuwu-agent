@@ -82,76 +82,71 @@
   "permissions": [
     {
       "action": "*",
-      "effect": "deny",
+      "effect": "allow",
       "resource": "*"
     },
     {
       "action": "read",
+      "effect": "ask",
+      "resource": "*.env"
+    },
+    {
+      "action": "read",
+      "effect": "ask",
+      "resource": "*.env.*"
+    },
+    {
+      "action": "read",
       "effect": "allow",
+      "resource": "*.env.example"
+    },
+    {
+      "action": "question",
+      "effect": "deny",
       "resource": "*"
     },
     {
-      "action": "glob",
-      "effect": "allow",
-      "resource": "*"
-    },
-    {
-      "action": "grep",
-      "effect": "allow",
-      "resource": "*"
-    },
-    {
-      "action": "edit",
-      "effect": "allow",
-      "resource": "*"
-    },
-    {
-      "action": "shell",
-      "effect": "allow",
-      "resource": "*"
-    },
-    {
-      "action": "execute",
-      "effect": "allow",
-      "resource": "*"
-    },
-    {
-      "action": "skill",
-      "effect": "allow",
-      "resource": "*"
-    },
-    {
-      "action": "webfetch",
-      "effect": "allow",
-      "resource": "*"
-    },
-    {
-      "action": "websearch",
-      "effect": "allow",
-      "resource": "*"
-    },
-    {
-      "action": "external_directory",
-      "effect": "allow",
-      "resource": "*"
-    },
-    {
-      "action": "uwuwu_*",
-      "effect": "allow",
-      "resource": "*"
-    },
-    {
-      "action": "qlty_*",
-      "effect": "allow",
-      "resource": "*"
-    },
-    {
-      "action": "screen_*",
-      "effect": "allow",
+      "action": "subagent",
+      "effect": "deny",
       "resource": "*"
     },
     {
       "action": "todowrite",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "generate_image",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "generate_video",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "classify",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "automation_*",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "opencode_*",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "browser",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "browser_*",
       "effect": "deny",
       "resource": "*"
     }
