@@ -1,0 +1,380 @@
+use super::*;
+use crate::github::prgate_checks::{analysis_failed, classify_required_checks, graphql_contexts};
+
+#[test]
+fn pick_branch_pr_prefers_open_over_closed() {
+    // #1519, ревью Common: state=all — открытый PR предпочтительнее
+    // закрытых/смерженных предшественников той же ветки
+    assert_eq!(pick_branch_pr(&[(7, false), (9, true)]), Some(9));
+    assert_eq!(pick_branch_pr(&[(9, true), (7, false)]), Some(9));
+    // открытых нет — первый из списка (свежайший смерженный/закрытый)
+    assert_eq!(pick_branch_pr(&[(7, false)]), Some(7));
+    assert_eq!(pick_branch_pr(&[]), None);
+}
+
+#[test]
+fn parses_pr_urls() {
+    assert_eq!(
+        parse_pr_url("https://github.com/yurvon-screamo/uwuwu-agent/pull/293"),
+        Some(("yurvon-screamo".into(), "uwuwu-agent".into(), 293))
+    );
+    assert_eq!(parse_pr_url("https://github.com/a/b/pull/x"), None);
+    assert_eq!(parse_pr_url("мусор"), None);
+}
+
+#[test]
+fn no_required_checks_is_green() {
+    // CI выключен/репо без правил — GitHub не ждёт чеков при мерже
+    assert_eq!(classify_required_checks(&[]), Some(true));
+}
+
+#[test]
+fn required_success_skipped_neutral_is_green() {
+    let contexts = vec![
+        json!({ "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS" }),
+        json!({ "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "SKIPPED" }),
+        json!({ "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "NEUTRAL" }),
+    ];
+    assert_eq!(classify_required_checks(&contexts), Some(true));
+}
+
+#[test]
+fn required_failure_is_red() {
+    let contexts = vec![
+        json!({ "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS" }),
+        json!({ "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "FAILURE" }),
+    ];
+    assert_eq!(classify_required_checks(&contexts), Some(false));
+}
+
+#[test]
+fn required_unfinished_is_pending() {
+    // queued/in_progress — вердикт следующего прогона, не зелёный
+    let contexts = vec![
+        json!({ "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS" }),
+        json!({ "__typename": "CheckRun", "isRequired": true, "status": "IN_PROGRESS" }),
+    ];
+    assert_eq!(classify_required_checks(&contexts), None);
+    let queued = vec![json!({
+        "__typename": "CheckRun",
+        "isRequired": true,
+        "status": "QUEUED",
+        "conclusion": null
+    })];
+    assert_eq!(classify_required_checks(&queued), None);
+}
+
+#[test]
+fn unrequired_red_and_pending_checks_do_not_block_merge() {
+    // CodeQL (и любой другой не-required чек) не должен ни краснить,
+    // ни откладывать вердикт — иначе лёгкий пуш ждёт его ран (origa#2052)
+    let contexts = vec![
+        json!({ "__typename": "CheckRun", "name": "CI Gate", "isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS" }),
+        json!({ "__typename": "CheckRun", "name": "CodeQL", "isRequired": false, "status": "COMPLETED", "conclusion": "FAILURE" }),
+        json!({ "__typename": "CheckRun", "name": "Docker Build", "isRequired": false, "status": "IN_PROGRESS" }),
+    ];
+    assert_eq!(classify_required_checks(&contexts), Some(true));
+}
+
+#[test]
+fn required_status_context_classified_by_state() {
+    let green = vec![json!({
+        "__typename": "StatusContext",
+        "context": "qlty check",
+        "isRequired": true,
+        "state": "SUCCESS"
+    })];
+    assert_eq!(classify_required_checks(&green), Some(true));
+    let red = vec![json!({
+        "__typename": "StatusContext",
+        "context": "legacy gate",
+        "isRequired": true,
+        "state": "ERROR"
+    })];
+    assert_eq!(classify_required_checks(&red), Some(false));
+    let pending = vec![json!({
+        "__typename": "StatusContext",
+        "context": "legacy gate",
+        "isRequired": true,
+        "state": "PENDING"
+    })];
+    assert_eq!(classify_required_checks(&pending), None);
+}
+
+#[test]
+fn unknown_required_node_is_pending() {
+    // будущий тип чека не должен молча считаться зелёным
+    let contexts = vec![json!({ "__typename": "FutureCheck", "isRequired": true })];
+    assert_eq!(classify_required_checks(&contexts), None);
+}
+
+#[test]
+fn base_fresh_when_test_merge_parent_is_current_tip() {
+    // merge_commit_sha — test-мерж: его первый родитель — база на момент
+    // сборки merge-рефа; совпадает с концом ветки — сочетание проверено
+    let pr = json!({ "merge_commit_sha": "test-merge", "base": { "sha": "old-base" } });
+    assert!(classify_base_fresh(&pr, Some("base-now"), Some("base-now")));
+}
+
+#[test]
+fn base_stale_when_test_merge_parent_lags_current_tip() {
+    // #2189: инцидент origa#1067 — master ушёл после рана, текстового
+    // конфликта нет; первый родитель позади конца ветки — не мержим
+    let pr = json!({ "merge_commit_sha": "test-merge", "base": { "sha": "old-base" } });
+    assert!(!classify_base_fresh(
+        &pr,
+        Some("base-at-run"),
+        Some("base-now")
+    ));
+}
+
+#[test]
+fn base_fallback_is_snapshot_not_freshness_proof() {
+    // Ревью #2189: при merge_commit_sha=null base.sha — снимок на момент
+    // последнего расчёта мержабельности, не живой конец ветки. Пиним
+    // поведение честно: расхождение — false (fail-closed), совпадение
+    // допускается как консервативный фолбэк, а не доказательство свежести
+    let pr = json!({ "merge_commit_sha": null, "base": { "sha": "base-now" } });
+    assert!(classify_base_fresh(&pr, None, Some("base-now")));
+    let stale = json!({ "merge_commit_sha": null, "base": { "sha": "base-at-open" } });
+    assert!(!classify_base_fresh(&stale, None, Some("base-now")));
+}
+
+#[test]
+fn base_fresh_fail_closed_on_missing_data() {
+    // Недочитанный родитель/конец ветки — свежесть не доказана; при
+    // наличии test-мержа не подменяем его устаревшим base.sha
+    let pr = json!({ "merge_commit_sha": "test-merge", "base": { "sha": "base-now" } });
+    assert!(!classify_base_fresh(&pr, None, Some("base-now")));
+    assert!(!classify_base_fresh(&pr, Some("base-now"), None));
+    let empty = json!({});
+    assert!(!classify_base_fresh(&empty, None, Some("base-now")));
+}
+
+#[test]
+fn rejects_non_pull_urls() {
+    // #1155: артефакт/чужие сущности не пробуются как PR
+    assert_eq!(
+        parse_pr_url("https://github.com/a/b/issues/52"),
+        None,
+        "issue-URL — не PR"
+    );
+    assert_eq!(
+        parse_pr_url("https://github.com/a/b/blob/main/docs/x.md"),
+        None,
+        "вики-артефакт"
+    );
+    assert_eq!(
+        parse_pr_url("https://github.com/a/b/blob/123/x"),
+        None,
+        "число в пути без pull больше не парсится"
+    );
+    assert_eq!(
+        parse_pr_url("https://git.saas.example/a/b/pulls/9"),
+        None,
+        "чужой вендор"
+    );
+    assert_eq!(
+        parse_pr_url("https://github.com/a/b/pull/293/files"),
+        None,
+        "хвост за номером — не canonical"
+    );
+}
+
+#[test]
+fn reads_graphql_node_id_from_rest_pull_body() {
+    // Живой ответ GET /pulls/{n}: `id` — число базы, `node_id` — строка
+    let pr = json!({
+        "id": 5724744167_u64,
+        "node_id": "PR_kwDOP7B5Xc8AAAABVTip5w"
+    });
+    assert_eq!(
+        pr_node_id(&pr).expect("node_id из REST"),
+        "PR_kwDOP7B5Xc8AAAABVTip5w"
+    );
+    assert!(pr_node_id(&json!({ "id": 5724744167_u64 })).is_err());
+}
+
+#[test]
+fn merge_state_allows_only_github_mergeable_states() {
+    assert!(merge_state_allows("clean"));
+    assert!(merge_state_allows("unstable"));
+    for state in ["blocked", "behind", "dirty", "unknown", ""] {
+        assert!(!merge_state_allows(state), "state={state}");
+    }
+}
+
+#[test]
+fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
+    // Таблица состояний: конфликт — открытый PR (bounce потребителя),
+    // красный required — красный, blocked/unknown — ожидание;
+    // терминальные blocked (упавший анализ, behind) — bounce-красный
+    // и bounce «обнови ветку» соответственно, не молчаливое ожидание.
+    let open = |mergeable, ci_green| PrState::Open {
+        mergeable,
+        ci_green,
+        base_fresh: true,
+    };
+    let stale = PrState::Open {
+        mergeable: true,
+        ci_green: true,
+        base_fresh: false,
+    };
+    // (mergeable, state, verdict, base_fresh, analysis_failed, expected)
+    let cases = [
+        (false, "dirty", Some(true), true, false, open(false, true)),
+        (false, "dirty", None, true, false, open(false, false)),
+        (false, "dirty", Some(false), true, false, open(false, false)),
+        (true, "clean", Some(true), true, false, open(true, true)),
+        (true, "clean", Some(true), false, false, stale),
+        // анализ упал, но GitHub мерж разрешает (доски без гейта) — зелёный
+        (true, "clean", Some(true), true, true, open(true, true)),
+        (true, "unstable", Some(true), true, false, open(true, true)),
+        (true, "clean", Some(false), true, false, open(true, false)),
+        (true, "blocked", Some(true), true, false, PrState::Pending),
+        // терминальный провал анализа при удерживающем PR — красный
+        (true, "blocked", Some(true), true, true, open(true, false)),
+        (true, "blocked", None, true, false, PrState::Pending),
+        // required ещё в работе: провал анализа вердикт не опережает
+        (true, "blocked", None, true, true, PrState::Pending),
+        (true, "blocked", Some(false), true, false, open(true, false)),
+        // strict-база ушла: потребитель скажет «обнови ветку»
+        (true, "behind", Some(true), true, false, stale),
+        (true, "unknown", Some(true), true, false, PrState::Pending),
+    ];
+    for (mergeable, state, verdict, base_fresh, failed, expected) in cases {
+        assert_eq!(
+            compose_pr_state(mergeable, state, verdict, base_fresh, failed),
+            expected,
+            "mergeable={mergeable} state={state} verdict={verdict:?} base_fresh={base_fresh} failed={failed}"
+        );
+    }
+}
+
+#[test]
+fn analysis_failed_only_on_terminal_analysis_conclusions() {
+    let failed = vec![json!({
+        "__typename": "CheckRun", "name": "Analyze (rust)",
+        "status": "COMPLETED", "conclusion": "FAILURE"
+    })];
+    assert!(analysis_failed(&failed));
+    // незавершённый анализ — ещё ожидание, не провал
+    let running = vec![json!({
+        "__typename": "CheckRun", "name": "CodeQL", "status": "IN_PROGRESS"
+    })];
+    assert!(!analysis_failed(&running));
+    // перезапуск с успехом отменяет прошлый провал того же имени
+    let retried = vec![
+        json!({ "__typename": "CheckRun", "name": "CodeQL", "status": "COMPLETED", "conclusion": "FAILURE" }),
+        json!({ "__typename": "CheckRun", "name": "CodeQL", "status": "COMPLETED", "conclusion": "SUCCESS" }),
+    ];
+    assert!(!analysis_failed(&retried));
+    // провал не-анализа гейт не триггерит
+    let other = vec![json!({
+        "__typename": "CheckRun", "name": "Docker Build (ui)",
+        "status": "COMPLETED", "conclusion": "FAILURE"
+    })];
+    assert!(!analysis_failed(&other));
+}
+
+#[test]
+fn graphql_contexts_rejects_missing_data_and_incomplete_pages() {
+    assert!(graphql_contexts(&Value::Null).is_err());
+    assert!(graphql_contexts(&json!({ "errors": [{ "message": "boom" }] })).is_err());
+    assert!(graphql_contexts(&json!({ "data": {} })).is_err());
+    let no_rollup = json!({ "data": { "repository": { "pullRequest": {
+        "statusCheckRollup": null
+    } } } });
+    assert_eq!(
+        graphql_contexts(&no_rollup).expect("read"),
+        Some(Vec::new())
+    );
+    let incomplete = json!({
+        "data": { "repository": { "pullRequest": { "statusCheckRollup": {
+            "contexts": { "pageInfo": { "hasNextPage": true }, "nodes": [] }
+        } } } }
+    });
+    assert_eq!(graphql_contexts(&incomplete).expect("read"), None);
+    let complete = json!({
+        "data": { "repository": { "pullRequest": { "statusCheckRollup": {
+            "contexts": { "pageInfo": { "hasNextPage": false }, "nodes": [
+                { "__typename": "CheckRun", "isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS" }
+            ] }
+        } } } }
+    });
+    assert_eq!(
+        graphql_contexts(&complete).expect("read").map(|n| n.len()),
+        Some(1)
+    );
+}
+
+#[tokio::test]
+#[ignore = "живой read-only прогон: GH_TOKEN + api.github.com; REST pulls → GraphQL required"]
+async fn live_probe_reads_open_pr_through_the_adapter() {
+    let token = std::env::var("GH_TOKEN").expect("GH_TOKEN для живого прогона");
+    let gateway = GhPrGateway::new(token);
+    let probe_url = |name: &str| {
+        std::env::var(name)
+            .unwrap_or_else(|_| panic!("{name}=https://github.com/<owner>/<repo>/pull/<N>"))
+    };
+    let green = probe_url("UWUWU_PR_GREEN");
+    let probe = gateway
+        .probe("yurvon-screamo/origa", Some(&green), None)
+        .await
+        .expect("probe на открытом PR");
+    // base_fresh не пиним: он зависит от движения master после рана PR,
+    // точную таблицу даёт compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked
+    assert!(
+        matches!(
+            probe.state,
+            PrState::Open {
+                mergeable: true,
+                ci_green: true,
+                ..
+            }
+        ),
+        "URL: {green} → {:?}",
+        probe.state
+    );
+
+    // gate ещё не отрепорчен: GitHub держит PR (blocked), зелёного быть не должно
+    let pending_url = probe_url("UWUWU_PR_PENDING");
+    let pending = gateway
+        .probe("yurvon-screamo/origa", Some(&pending_url), None)
+        .await
+        .expect("probe с ожидающим gate");
+    assert_eq!(pending.state, PrState::Pending, "URL: {pending_url}");
+
+    // красный required-чек остаётся красным (bounce по CI)
+    let red_url = probe_url("UWUWU_PR_RED");
+    let red = gateway
+        .probe("yurvon-screamo/origa", Some(&red_url), None)
+        .await
+        .expect("probe с красным gate");
+    assert_eq!(
+        red.state,
+        PrState::Open {
+            mergeable: true,
+            ci_green: false,
+            base_fresh: true,
+        },
+        "URL: {red_url}"
+    );
+    // конфликт — открытый PR с mergeable: false, bounce делает потребитель
+    let conflict = probe_url("UWUWU_PR_CONFLICT");
+    let probe = gateway
+        .probe("yurvon-screamo/origa", Some(&conflict), None)
+        .await
+        .expect("probe конфликтного PR");
+    assert!(
+        matches!(
+            probe.state,
+            PrState::Open {
+                mergeable: false,
+                ..
+            }
+        ),
+        "конфликт не должен становиться Pending: {conflict} → {:?}",
+        probe.state
+    );
+}
