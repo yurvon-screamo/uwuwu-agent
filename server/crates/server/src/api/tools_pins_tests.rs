@@ -256,6 +256,159 @@ async fn docs_append_empty_block_precedes_missing_and_cron_refusals() {
     );
 }
 
+/// #2332 (тестировщик): блок с завершающим переносом на тул-слое стоит
+/// дословно — после него завершающая пустая строка, квитанция считает
+/// строки результата как есть (нормализация хвоста запрещена планом).
+#[tokio::test]
+async fn docs_append_block_with_trailing_newline_is_verbatim_at_tool_layer() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Блок с хвостом (#2332)";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, "# Журнал\n", "seed")
+        .await
+        .expect("seed verbatim");
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "строка B\nстрока C\n" }),
+    )
+    .await
+    .expect("append block");
+    assert!(
+        answer.contains("lines in the doc: 4"),
+        "квитанция без числа строк результата: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, "# Журнал\nстрока B\nстрока C\n\n");
+}
+
+/// #2332 (тестировщик): CRLF внутри блока и на его хвосте не
+/// нормализуются на тул-слое; хвост — CRLF плюс добавленный LF.
+#[tokio::test]
+async fn docs_append_crlf_block_is_verbatim_at_tool_layer() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Блок CRLF (#2332)";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, "# Журнал\n", "seed")
+        .await
+        .expect("seed verbatim");
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "строка B\r\nстрока C\r\n" }),
+    )
+    .await
+    .expect("append block");
+    assert!(
+        answer.contains("lines in the doc: 4"),
+        "квитанция без числа строк результата: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, "# Журнал\nстрока B\r\nстрока C\r\n\n");
+}
+
+/// #2332 (тестировщик): многострочный блок без ведущего заголовка
+/// остаётся смежным с предыдущей строкой дока (пункт списка не
+/// разрывается пустой строкой), внутренние строки дословны.
+#[tokio::test]
+async fn docs_append_multiline_block_without_heading_stays_adjacent() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Блок смежно (#2332)";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, "# Журнал\n\n- пункт\n", "seed")
+        .await
+        .expect("seed verbatim");
+    call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "абзац\n- второй" }),
+    )
+    .await
+    .expect("append block");
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, "# Журнал\n\n- пункт\nабзац\n- второй\n");
+}
+
+/// #2332 (тестировщик): отсутствующий ключ line, нестроковый line
+/// (число, null) и отсутствующий slug получают прежний combined
+/// отказ присутствия — не append-empty и не молчаливую запись;
+/// док при этом неизменен.
+#[tokio::test]
+async fn docs_append_missing_or_nonstring_line_keys_are_refused_without_writing() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Кривые аргументы (#2332)";
+    let seeded = "# Журнал\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+    for args in [
+        json!({ "slug": slug }),
+        json!({ "slug": slug, "line": 123 }),
+        json!({ "slug": slug, "line": null }),
+        json!({ "line": "строка" }),
+    ] {
+        let err = call(&tools, "docs_append", args)
+            .await
+            .expect_err("отказ кривого аргумента");
+        assert_eq!(err, "slug and line are required");
+    }
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, seeded, "док изменён отказом кривого аргумента");
+}
+
+/// #2332 (тестировщик): блок, начинающийся с пробельной строки, но
+/// несущий содержимое, гард не режет: ведущие пробелы и пустая
+/// строка внутри блока стоят дословно.
+#[tokio::test]
+async fn docs_append_block_with_leading_whitespace_line_and_content_is_verbatim() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Блок с отступом (#2332)";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, "# Журнал\n", "seed")
+        .await
+        .expect("seed verbatim");
+    call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "  \nреальный текст" }),
+    )
+    .await
+    .expect("append block");
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, "# Журнал\n  \nреальный текст\n");
+}
+
 /// #2154 — третья ветка записи дока: `docs_append` освежает `lastmod`
 /// моментом записи, остальные ключи fm и тело — байт в байт.
 #[tokio::test]
