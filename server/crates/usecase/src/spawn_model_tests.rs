@@ -182,6 +182,10 @@ impl TickStateStore for NoopState {
         None
     }
     fn set_dev_boundary(&self, _b: &str, _n: u64, _: Option<(u32, bool)>) {}
+    fn dev_resume(&self, _b: &str, _n: u64) -> Option<u32> {
+        None
+    }
+    fn set_dev_resume(&self, _b: &str, _n: u64, _: Option<u32>) {}
     /// Аналитика: кулдауны волн/ревью и цикл-гварды (#1135).
     fn last_analys_ms(&self, _b: &str, _n: u64) -> Option<u64> {
         None

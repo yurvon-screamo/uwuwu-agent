@@ -838,6 +838,11 @@ pub trait TickStateStore: Send + Sync {
     /// другом статусном переходе и не переживает чужую стадию.
     fn dev_boundary(&self, board: &str, number: u64) -> Option<(u32, bool)>;
     fn set_dev_boundary(&self, board: &str, number: u64, value: Option<(u32, bool)>);
+    /// Возврат дева из паузы Needs attention → In Progress (#2271 срез D):
+    /// presence записи = открытая доставка промпта реализации без
+    /// компакции; значение — счётчик отказов шагов (предел — как у границы).
+    fn dev_resume(&self, board: &str, number: u64) -> Option<u32>;
+    fn set_dev_resume(&self, board: &str, number: u64, value: Option<u32>);
     /// Аналитика (#1135, замена триажа): кулдауны волн/ревью и цикл-гвард.
     fn last_analys_ms(&self, board: &str, number: u64) -> Option<u64>;
     fn mark_analys_spawn(&self, board: &str, number: u64, at_ms: u64);

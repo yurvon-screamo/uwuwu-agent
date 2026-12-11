@@ -875,6 +875,9 @@ pub(super) struct MemStateInner {
     /// компакция дева на границе: (number, attempts, admitted)
     pub(super) dev_boundary: Vec<(u64, u32, bool)>,
 
+    /// возврат дева из паузы (#2271 срез D): (number, attempts)
+    pub(super) dev_resume: Vec<(u64, u32)>,
+
     /// реестр серверных постов (own-тест self-эха #1204)
     pub(super) own: BTreeMap<String, u64>,
 
@@ -1046,6 +1049,22 @@ impl TickStateStore for MemState {
         g.dev_boundary.retain(|(number, _, _)| *number != n);
         if let Some((attempts, admitted)) = value {
             g.dev_boundary.push((n, attempts, admitted));
+        }
+    }
+    fn dev_resume(&self, _b: &str, n: u64) -> Option<u32> {
+        self.0
+            .lock()
+            .unwrap()
+            .dev_resume
+            .iter()
+            .find(|(number, _)| *number == n)
+            .map(|(_, attempts)| *attempts)
+    }
+    fn set_dev_resume(&self, _b: &str, n: u64, value: Option<u32>) {
+        let mut g = self.0.lock().unwrap();
+        g.dev_resume.retain(|(number, _)| *number != n);
+        if let Some(attempts) = value {
+            g.dev_resume.push((n, attempts));
         }
     }
     fn last_analys_ms(&self, b: &str, n: u64) -> Option<u64> {

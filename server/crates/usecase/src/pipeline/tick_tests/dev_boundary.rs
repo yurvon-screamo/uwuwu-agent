@@ -689,6 +689,177 @@ async fn needs_attention_return_without_verdict_does_not_compact_dev() {
     .await;
 }
 
+/// Срез D (#2271): возврат Needs attention → In Progress доставляет
+/// промпт реализации со свежим хвостом (ответ владельца) в ту же
+/// сессию дева — и никакой компакции.
+#[tokio::test]
+async fn needs_attention_return_delivers_prompt_without_compaction() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((89, Status::NeedsAttention));
+    state.set_last_comment_id_for("B", 89, Slot::Dev, "ses_dev", "old");
+    let comments = vec![
+        CommentRef {
+            id: "old".into(),
+            created_ms: 1000,
+            body: "старое".into(),
+        },
+        CommentRef {
+            id: "owner".into(),
+            created_ms: 3000,
+            body: "ответ владельца: делай дальше".into(),
+        },
+    ];
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(89, "ses_dev")],
+        comments,
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert!(
+        sessions.compacted.lock().unwrap().is_empty(),
+        "возврат из паузы не компактит сессию дева"
+    );
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1, "один промпт доставки: {prompts:?}");
+    assert!(
+        prompts[0].contains("Implementation phase"),
+        "промпт реализации, не wakeup-шаблон: {prompts:?}"
+    );
+    assert!(
+        prompts[0].contains("ответ владельца: делай дальше"),
+        "текст ответа владельца в хвосте: {prompts:?}"
+    );
+    assert!(
+        !wakeup_body(&prompts[0], 89),
+        "доставка идёт граничным путём, не обычным wakeup: {prompts:?}"
+    );
+    assert_eq!(
+        state.dev_resume("B", 89),
+        None,
+        "запись dev_resume снята доставкой"
+    );
+}
+
+/// Срез D: без свежего коммента возврат всё равно доставляет промпт
+/// реализации — правило не требует вердикта и не требует хвоста.
+#[tokio::test]
+async fn needs_attention_return_without_fresh_comment_delivers_prompt() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((90, Status::NeedsAttention));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(90, "ses_dev")],
+        vec![],
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(
+        prompts.len(),
+        1,
+        "промпт доставлен и без хвоста: {prompts:?}"
+    );
+    assert!(prompts[0].contains("Implementation phase"), "{prompts:?}");
+    assert!(sessions.compacted.lock().unwrap().is_empty());
+    assert_eq!(state.dev_resume("B", 90), None);
+}
+
+/// Срез D: CUP-held удерживает запись; следующий тик со свободным
+/// капом доставляет (prev уже In Progress — запись не пересоздаётся).
+#[tokio::test]
+async fn needs_attention_return_cup_held_retains_resume_record() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((91, Status::NeedsAttention));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(91, "ses_dev")],
+        vec![],
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 0)).await.unwrap();
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "CUP полон — доставка отложена"
+    );
+    assert_eq!(
+        state.dev_resume("B", 91),
+        Some(0),
+        "CUP-held сохраняет запись dev_resume"
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1, "следующий тик доставляет: {prompts:?}");
+    assert!(prompts[0].contains("Implementation phase"), "{prompts:?}");
+    assert_eq!(state.dev_resume("B", 91), None, "доставка сняла запись");
+}
+
+/// Срез D: мёртвая сессия дева — штатный путь потери (респавн со
+/// spawn-промптом), запись dev_resume не переживает респавн.
+#[tokio::test]
+async fn needs_attention_return_dead_dev_session_loses_resume_record() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((92, Status::NeedsAttention));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    sessions
+        .dead_sessions
+        .lock()
+        .unwrap()
+        .push("ses_dev".into());
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(92, "ses_dev")],
+        vec![],
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(
+        state.dev_resume("B", 92),
+        None,
+        "респавн снял запись dev_resume"
+    );
+    assert!(
+        !sessions.spawned.lock().unwrap().is_empty(),
+        "новая сессия заспавнена штатным путём"
+    );
+    assert!(sessions.compacted.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn approve_from_test_review_round_does_not_compact() {
     assert_no_boundary_compaction(

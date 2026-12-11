@@ -653,6 +653,10 @@ impl TickStateStore for StubState {
         None
     }
     fn set_dev_boundary(&self, _: &str, _: u64, _: Option<(u32, bool)>) {}
+    fn dev_resume(&self, _: &str, _: u64) -> Option<u32> {
+        None
+    }
+    fn set_dev_resume(&self, _: &str, _: u64, _: Option<u32>) {}
     fn last_analys_ms(&self, _: &str, _: u64) -> Option<u64> {
         None
     }

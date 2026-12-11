@@ -147,6 +147,9 @@ impl TickUseCase {
         // прошлой сессии не должна компактить только что созданную.
         self.state
             .set_dev_boundary(&board.board, task.number(), None);
+        // Возврат из паузы (#2271 срез D): респавн со spawn-промптом
+        // снимает и запись dev_resume — двойной доставки нет.
+        self.state.set_dev_resume(&board.board, task.number(), None);
         let alias = self.models.alias_for_stage(slot, complexity).as_str();
         tracing::info!(event = "spawn.done", number = task.number(), slot = ?slot,
             session = %work, env = %env_repo,
@@ -358,6 +361,22 @@ impl TickUseCase {
                 if slot == Slot::Dev {
                     if let Some(act) = self
                         .deliver_dev_boundary(
+                            board,
+                            task,
+                            session,
+                            CupGate {
+                                policy,
+                                active_now: global_active,
+                            },
+                        )
+                        .await?
+                    {
+                        return Ok(act);
+                    }
+                    // Возврат из паузы (#2271 срез D): тот же прецедент,
+                    // без компакции — после границы плана, до комментов.
+                    if let Some(act) = self
+                        .deliver_dev_resume(
                             board,
                             task,
                             session,
