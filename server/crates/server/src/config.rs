@@ -2008,6 +2008,19 @@ env_root = "/tmp/env"
         );
     }
 
+    /// uwuwu#2312: бесконтактная проверка носителей — каждый коммитнутый
+    /// конфиг грузится и проходит обязательные секции. Без утверждений о
+    /// значениях: правка любого числа в TOML не ломает этот тест.
+    /// Список носителей и корень — единые, в committed_configs_tests.
+    #[test]
+    fn committed_configs_load_with_required_sections() {
+        let root = crate::committed_configs_tests::committed_configs_root();
+        for rel in crate::committed_configs_tests::COMMITTED_CONFIG_RELS {
+            let path = root.join(rel);
+            Config::load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        }
+    }
+
     /// Коммитнутый носитель — один источник для всех тестов загрузки.
     pub(crate) fn committed_config() -> String {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
