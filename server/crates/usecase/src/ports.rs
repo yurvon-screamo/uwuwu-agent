@@ -704,6 +704,13 @@ pub struct QuotaSnapshot {
 /// старая механика сталл-детекта живёт — проба улучшение, не зависимость.
 #[async_trait]
 pub trait QuotaProbe: Send + Sync {
+    /// Провайдер подписки пробы (#2271 срез F): гейт применяет паузу
+    /// только к строкам, чья модель этапа этого провайдера. Пусто —
+    /// проба не привязана к провайдеру (фейки старых сцен).
+    fn provider(&self) -> &str {
+        ""
+    }
+
     async fn probe(&self) -> UsecaseResult<QuotaSnapshot>;
 }
 

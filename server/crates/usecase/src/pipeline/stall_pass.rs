@@ -146,7 +146,7 @@ impl TickUseCase {
         }
         // Лимитный гейт (#1477): до пингов — см. quota_gate.
         if let Some(quota) = &self.quota {
-            if let Some(act) = self.quota_gate(quota, task, out).await {
+            if let Some(act) = self.quota_gate(quota, slot, task, out).await {
                 return Ok(act);
             }
         }

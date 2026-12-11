@@ -29,6 +29,44 @@ async fn limit_exhaustion_holds_row_without_pings_escalation_or_counters() {
     );
 }
 
+/// Срез F (#2271, инцидент #2244): квота zai исчерпана, а модель этапа
+/// строки — opencode-go (фикстура моделей). Гейт чужого провайдера не
+/// ставит паузу и пробу даже не вызывает.
+#[tokio::test]
+async fn quota_of_other_provider_never_pauses_the_row() {
+    let quota = Arc::new(FakeQuota::with_provider(
+        FakeQuotaState::Exhausted,
+        "zai-coding-plan",
+    ));
+    let (_board, _state, u) = quota_stall_fixture(Some(quota.clone()));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.limit_paused, 0,
+        "чужая квота не паузит строку на opencode-go"
+    );
+    assert_eq!(
+        quota.calls.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "проба чужого провайдера не вызывается вовсе (#2244: 34 тика)"
+    );
+}
+
+/// Срез F: квота провайдера модели этапа — пауза как раньше.
+#[tokio::test]
+async fn quota_of_stage_provider_pauses_the_row() {
+    let quota = Arc::new(FakeQuota::with_provider(
+        FakeQuotaState::Exhausted,
+        "opencode-go",
+    ));
+    let (_board, _state, u) = quota_stall_fixture(Some(quota.clone()));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.limit_paused, 1, "своя квота паузит строку");
+    assert!(
+        quota.calls.load(std::sync::atomic::Ordering::Relaxed) >= 1,
+        "проба своей квоты вызывается"
+    );
+}
+
 /// Окно живо (проба ok) — старая механика без изменений: раунд
 /// исчерпан, эскалация как раньше.
 #[tokio::test]

@@ -94,6 +94,11 @@ pub struct QuotaCfg {
     pub path: String,
     /// Имя env-переменной с ключом провайдера (секрет — env, не конфиг).
     pub api_key_env: String,
+    /// Провайдер подписки в форме `provider` из `provider/id` модели
+    /// (#2271 срез F): гейт ставит лимитную паузу только строкам этапа
+    /// этого провайдера. Обязателен при включённой секции — без него
+    /// гейт молча паузил чужие модели (#2244, 34 тика).
+    pub provider: String,
 }
 
 fn default_quota_path() -> String {
@@ -951,6 +956,13 @@ impl Config {
             if q.base_url.trim().is_empty() {
                 return Err(ConfigError::Validation("[quota] base_url пуст".into()));
             }
+            if q.provider.trim().is_empty() {
+                return Err(ConfigError::Validation(
+                    "[quota] provider пуст (#2271 срез F): гейт не знает, \
+                     к какому провайдеру применять лимитную паузу"
+                        .into(),
+                ));
+            }
         }
         self.validate_oauth()?;
         // env-gc (#1431): снос обязан успевать до архивации строки в
@@ -1761,6 +1773,11 @@ env_root = "/tmp/env"
             q.base_url, "https://api.z.ai",
             "база провайдера кодинг-плана — z.ai (иначе Err пробы деградирует тихо)"
         );
+        assert_eq!(
+            q.provider, "zai-coding-plan",
+            "#2271 срез F: провайдер гейта обязателен в живом конфиге — \
+             без него лимитная пауза применялась к чужим моделям (#2244)"
+        );
     }
 
     /// Живой прод-конфиг (server/config.toml коммитится в репо) — контракт
@@ -1849,14 +1866,14 @@ env_root = "/tmp/env"
     #[test]
     fn quota_validate_rejects_empty_base_url() {
         let good = format!(
-            "{}\n[quota]\nbase_url = \"https://api.z.ai\"\npath = \"/api/monitor/usage/quota/limit\"\napi_key_env = \"UWUWU_ZAI_API_KEY\"\n",
+            "{}\n[quota]\nbase_url = \"https://api.z.ai\"\npath = \"/api/monitor/usage/quota/limit\"\napi_key_env = \"UWUWU_ZAI_API_KEY\"\nprovider = \"zai-coding-plan\"\n",
             example()
         );
         let cfg = parse_test_config(&good).expect("toml парсится");
         cfg.validate().expect("непустой base_url валиден");
 
         let bad = format!(
-            "{}\n[quota]\nbase_url = \"\"\npath = \"/api/monitor/usage/quota/limit\"\napi_key_env = \"UWUWU_ZAI_API_KEY\"\n",
+            "{}\n[quota]\nbase_url = \"\"\npath = \"/api/monitor/usage/quota/limit\"\napi_key_env = \"UWUWU_ZAI_API_KEY\"\nprovider = \"zai-coding-plan\"\n",
             example()
         );
         let cfg = parse_test_config(&bad).expect("toml парсится");

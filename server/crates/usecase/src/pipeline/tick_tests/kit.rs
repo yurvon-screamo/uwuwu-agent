@@ -1530,6 +1530,9 @@ impl TaskDreamerStore for MemState {
 pub(super) struct FakeQuota {
     pub(super) state: std::sync::Mutex<FakeQuotaState>,
     pub(super) calls: std::sync::atomic::AtomicUsize,
+    /// Провайдер привязки пробы (#2271 срез F): пусто — проба не привязана
+    /// (старые сцены), непусто — гейт сверяет с моделью этапа.
+    pub(super) provider: &'static str,
 }
 
 #[derive(Clone, Copy)]
@@ -1544,12 +1547,24 @@ impl FakeQuota {
         Self {
             state: std::sync::Mutex::new(state),
             calls: std::sync::atomic::AtomicUsize::new(0),
+            provider: "",
+        }
+    }
+
+    pub(super) fn with_provider(state: FakeQuotaState, provider: &'static str) -> Self {
+        Self {
+            provider,
+            ..Self::new(state)
         }
     }
 }
 
 #[async_trait::async_trait]
 impl QuotaProbe for FakeQuota {
+    fn provider(&self) -> &str {
+        self.provider
+    }
+
     async fn probe(&self) -> UsecaseResult<crate::ports::QuotaSnapshot> {
         self.calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

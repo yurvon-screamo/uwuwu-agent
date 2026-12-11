@@ -198,7 +198,8 @@ async fn slow_endpoint_times_out_as_err() {
 fn cfg_section_parses_with_default_path() {
     let cfg: QuotaCfg = serde_json::from_value(serde_json::json!({
         "base_url": "https://api.z.ai",
-        "api_key_env": "UWUWU_ZAI_API_KEY"
+        "api_key_env": "UWUWU_ZAI_API_KEY",
+        "provider": "zai-coding-plan"
     }))
     .unwrap();
     assert_eq!(cfg.base_url, "https://api.z.ai");
@@ -215,6 +216,7 @@ async fn missing_key_env_is_loud_startup_err() {
         base_url: "https://api.z.ai".into(),
         path: "/api/monitor/usage/quota/limit".into(),
         api_key_env: "UWUWU_QUOTA_TEST_MISSING_KEY".into(),
+        provider: "zai-coding-plan".into(),
     };
     let err = match crate::quota::quota_probe_from_cfg(&cfg) {
         Err(e) => e,
@@ -253,6 +255,7 @@ async fn empty_key_env_is_loud_startup_err() {
         base_url: "https://api.z.ai".into(),
         path: "/api/monitor/usage/quota/limit".into(),
         api_key_env: "UWUWU_QUOTA_TEST_EMPTY_KEY".into(),
+        provider: "zai-coding-plan".into(),
     };
     std::env::set_var("UWUWU_QUOTA_TEST_EMPTY_KEY", "   ");
     let err = match crate::quota::quota_probe_from_cfg(&cfg) {

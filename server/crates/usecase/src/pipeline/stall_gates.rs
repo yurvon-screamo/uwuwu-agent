@@ -4,7 +4,7 @@
 use super::tick::{BoardPlan, TickOutcome, TickUseCase};
 use crate::ports::QuotaProbe;
 use std::sync::Arc;
-use uwuwu_domain::Task;
+use uwuwu_domain::{Slot, Task};
 
 // Сталл-детект: stage-сессия жива, но ход завершён (тишина) и статус
 // не переведён — строка висит до внешнего толчка (паттерн 16.11).
@@ -97,9 +97,30 @@ impl TickUseCase {
     pub(crate) async fn quota_gate(
         &self,
         quota: &Arc<dyn QuotaProbe>,
+        slot: Slot,
         task: &Task,
         out: &mut TickOutcome,
     ) -> Option<StallAct> {
+        // Срез F (#2271, #2244): гейт применяется только к провайдеру
+        // модели этапа строки. Чужой провайдер пробу даже не вызывает —
+        // инцидент: 34 тика stall.limit_paused строки на opencode-go по
+        // исчерпанной zai-квоте. Пустой провайдер пробы (не привязана) —
+        // прежняя механика.
+        let bound = quota.provider();
+        if !bound.is_empty() {
+            let spawn = self.stage_model(slot, task);
+            let stage_provider = spawn.model.provider();
+            if bound != stage_provider {
+                tracing::debug!(
+                    event = "stall.quota_other_provider",
+                    number = task.number(),
+                    quota_provider = %bound,
+                    stage_provider = %stage_provider,
+                    "Лимитный гейт пропущен: квота другого провайдера"
+                );
+                return None;
+            }
+        }
         match quota.probe().await {
             Ok(snapshot) if snapshot.exhausted => {
                 // пауза — норма контура (#1477): info, как stall.soft_pinged,
