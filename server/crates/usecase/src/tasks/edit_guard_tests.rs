@@ -1382,6 +1382,31 @@ fn in_progress_board() -> Arc<StaleBoard> {
     })
 }
 
+/// #2270 (п. 9, недостающий пин): комбинированный патч direct + не-полная
+/// глубина одной правкой на чистой полной строке отказывает до записи
+/// (guard_class_pair в мастере после PR 657).
+#[tokio::test]
+async fn combined_direct_and_short_depth_patch_refused_on_clean_row() {
+    let board = in_progress_board();
+    let err = writer_with(board.clone(), Arc::new(EmptyFields))
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                direct: Some(true),
+                depth: Some(uwuwu_domain::Depth::Lite),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("direct + lite одной правкой — отказ");
+    assert!(
+        format!("{err}").contains("mutually exclusive"),
+        "отказ называет пару: {err}"
+    );
+    assert!(board.writes().is_empty(), "до гарда мутаций нет");
+}
+
 #[tokio::test]
 async fn direct_flag_edit_refused_on_fact_track_row() {
     let board = in_progress_board();

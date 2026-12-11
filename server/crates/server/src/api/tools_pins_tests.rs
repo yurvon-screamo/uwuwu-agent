@@ -801,8 +801,8 @@ async fn docs_write_refuses_removed_cron_journal() {
     );
 }
 
-/// Low-фикс ревью: CRLF-шапка не разбирается портом, но квитанция не
-/// называет «fm нет» — она честно говорит о нечитаемом блоке.
+/// #2270 (п. 10): валидная CRLF-шапка — Refreshed: квитанция называет
+/// обновление lastmod, блок пересобран с LF, тело — байт-в-байт.
 #[tokio::test]
 async fn docs_append_crlf_header_receipt_names_unreadable_fm() {
     let wiki = Arc::new(CountingWiki::new());
@@ -825,13 +825,24 @@ async fn docs_append_crlf_header_receipt_names_unreadable_fm() {
     .await
     .expect("append");
     assert!(
-        answer.contains("fm block unreadable") && answer.contains("lastmod not refreshed"),
+        answer.contains("lastmod refreshed"),
         "CRLF-шапка названа неверно: {answer}"
+    );
+    assert!(
+        !answer.contains("not refreshed"),
+        "ложного «не освежена» нет: {answer}"
     );
     let stored = call(&tools, "docs_read", json!({ "slug": slug }))
         .await
         .expect("read");
-    assert_eq!(stored, format!("{seeded}вторая запись\n"));
+    assert!(
+        stored.starts_with("---\ntitle: Журнал\nlastmod: "),
+        "блок пересобран с LF: {stored}"
+    );
+    assert!(
+        stored.contains("---\r\nпервая запись\r\nвторая запись\n"),
+        "тело сохранено байт-в-байт и строка дописана: {stored}"
+    );
 }
 
 /// Low-фикс ревью: тематический разрыв в начале документа — не fm,
