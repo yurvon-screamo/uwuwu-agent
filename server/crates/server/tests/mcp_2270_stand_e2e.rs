@@ -82,6 +82,73 @@ fn receipt_hashes(receipt: &str) -> (String, String) {
     )
 }
 
+/// Заголовки записей блока истории: у каждой записи штамп формата
+/// YYYY-MM-DDTHH:MM:SSZ и редактор; штампы строго возрастают по окну,
+/// пометка earliest — только у первой записи полного окна.
+fn assert_history_headers(card: &str, expected: usize, earliest_first: bool) {
+    let block = card
+        .split("--- body history ---")
+        .nth(1)
+        .unwrap_or_else(|| panic!("блок истории в карточке: {card}"));
+    let lines: Vec<&str> = block.lines().collect();
+    let mut headers: Vec<&str> = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if *line == "---" {
+            headers.push(
+                lines
+                    .get(index + 1)
+                    .unwrap_or_else(|| panic!("запись истории без заголовка: {card}")),
+            );
+        }
+    }
+    assert_eq!(
+        headers.len(),
+        expected,
+        "число записей истории в окне: {card}"
+    );
+    let mut prev_stamp = String::new();
+    for (index, header) in headers.iter().enumerate() {
+        let mut tokens = header.split_whitespace();
+        let stamp = tokens.next().expect("штамп записи истории");
+        let editor = tokens.next().expect("редактор записи истории");
+        let bytes = stamp.as_bytes();
+        let separators_ok = stamp.len() == 20
+            && [
+                (4, b'-'),
+                (7, b'-'),
+                (10, b'T'),
+                (13, b':'),
+                (16, b':'),
+                (19, b'Z'),
+            ]
+            .iter()
+            .all(|(at, want)| bytes.get(*at) == Some(want));
+        let digits_ok = stamp
+            .chars()
+            .enumerate()
+            .all(|(at, c)| matches!(at, 4 | 7 | 10 | 13 | 16 | 19) || c.is_ascii_digit());
+        let well_formed = separators_ok && digits_ok;
+        assert!(well_formed, "штамп записи — ISO UTC: {header}");
+        assert_eq!(editor, "mock", "редактор каждой записи истории: {header}");
+        assert!(
+            prev_stamp.as_str() < stamp,
+            "штампы по возрастанию: {header}"
+        );
+        prev_stamp = stamp.to_string();
+        if index == 0 && earliest_first {
+            assert!(
+                header.ends_with("(earliest recorded)"),
+                "первая запись полного окна — earliest recorded: {header}"
+            );
+        } else {
+            assert!(
+                !header.contains("(earliest recorded)"),
+                "earliest recorded только у старейшей правки истории: {header}"
+            );
+        }
+    }
+}
+
 fn parse_comment_id(receipt: &str) -> u64 {
     let tail = receipt
         .split("comment_id: ")
@@ -497,10 +564,7 @@ async fn mcp_2270_paths_over_the_wire() {
         card.contains("history: shown 3 of 3 edits; truncated: no"),
         "точный заголовок полного окна: {card}"
     );
-    assert!(
-        card.contains("mock (earliest recorded)"),
-        "старейшая правка — earliest recorded с редактором: {card}"
-    );
+    assert_history_headers(&card, 3, true);
     let pos = |needle: &str| {
         card.find(needle)
             .unwrap_or_else(|| panic!("{needle} в истории: {card}"))
@@ -536,10 +600,7 @@ async fn mcp_2270_paths_over_the_wire() {
             && win.contains("+третья версия"),
         "предшественник окна — база диффа: {win}"
     );
-    assert!(
-        !win.contains("(earliest recorded)"),
-        "earliest только у старейшей правки истории: {win}"
-    );
+    assert_history_headers(&win, 2, false);
     let wpos = |needle: &str| {
         win.find(needle)
             .unwrap_or_else(|| panic!("{needle} в окне: {win}"))
@@ -692,8 +753,8 @@ async fn mcp_2270_paths_over_the_wire() {
         "anchor-multi с числом вхождений: {text}"
     );
     assert!(
-        text.contains("lines"),
-        "anchor-multi называет строки: {text}"
+        text.contains("lines 17, 19"),
+        "anchor-multi называет точные номера строк детерминированного сида: {text}"
     );
     let (err, doc) = call(&http, stand.port, "docs_read", json!({ "slug": slug })).await;
     assert!(
