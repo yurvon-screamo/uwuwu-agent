@@ -7,13 +7,14 @@
 // Контракт:
 //   node scripts/uwu-text-scan.mjs [--strict] [file]
 //   - вход: файл или stdin (без аргумента); без зависимостей, нужен только node.
-//   - исключения по умолчанию: кодовые спаны (одно- и многострочные), фенсы
-//     на тройных бэктиках и тильдах, строки таблиц с ведущей вертикальной
-//     чертой (вся строка таблицы, не только примеры — широта осознанная,
-//     принята пакетом санкции владельца по #2316; --strict исключения снимает
-//     и ловит глитч в прозе обычной таблицы). Строка таблицы без ведущей
-//     черты исключением не является — принятый остаток, запиннен фикстурой
-//     теста (uwuwu#2316 ревью-раунд 1).
+//   - исключения по умолчанию: парные кодовые спаны (одно- и многострочные;
+//     цепочка бэктиков закрывается цепочкой той же длины, незакрытая цепочка —
+//     обычный текст), фенсы на тройных бэктиках и тильдах (закрывает только
+//     маркер того же типа), строки таблиц с ведущей вертикальной чертой (вся
+//     строка таблицы, не только примеры — широта осознанная, принята пакетом
+//     санкции владельца по #2316; --strict исключения снимает и ловит глитч в
+//     прозе обычной таблицы). Строка таблицы без ведущей черты исключением не
+//     является — принятый остаток, запиннен фикстурой теста (uwuwu#2316).
 //   - находка: "<path>:<строка>:<колонка> U+XXXX" (колонка — по кодпоинтам,
 //     пары стыка — обоими кодпоинтами); для стыка латиницы и кириллицы — пара.
 //   - коды возврата: 0 — чисто; 1 — находки; 2 — ошибка входа/аргументов.
@@ -82,37 +83,38 @@ if (file === null) {
 // Маскирование исключений: каждый кодпоинт заменяется пробелом (число
 // кодпоинтов и переносы строк сохраняются, колонки находок не едут — в том
 // числе после астральных символов внутри маскируемого куска).
-function maskSpanLine(line, state) {
-  let masked = "";
-  for (const ch of line) {
-    if (ch === "`") {
-      state.inSpan = !state.inSpan;
-      masked += " ";
-    } else {
-      masked += state.inSpan ? " " : ch;
-    }
-  }
-  return masked;
+// Парные спаны: регэксп с обратным референсом требует закрывающую цепочку
+// той же длины; незакрытая цепочка бэктиков не матчится и остаётся обычным
+// текстом (баг тогла по одному бэктику — ревью-раунд 2, Common). Переносы
+// строк внутри спана сохраняются, иначе едут номера строк находок за ним;
+// замена — по одному пробелу на кодпоинт.
+function maskSpans(src) {
+  return src.replace(/(`+)[\s\S]*?\1/g, (m) =>
+    [...m].map((ch) => (ch === "\n" ? "\n" : " ")).join(""),
+  );
 }
 
 function mask(src) {
   const blank = (s) => " ".repeat([...s].length);
-  const state = { inSpan: false };
-  let inFence = false;
+  let fenceChar = null;
+  let fenceLen = 0;
   const out = [];
   for (const line of src.split("\n")) {
-    const trimmed = line.trimStart();
-    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-      inFence = !inFence;
-      state.inSpan = false;
+    const marker = line.trimStart().match(/^(`{3,}|~{3,})/);
+    if (fenceChar === null && marker) {
+      fenceChar = marker[1][0];
+      fenceLen = marker[1].length;
       out.push(blank(line));
-    } else if (inFence || trimmed.startsWith("|")) {
+    } else if (fenceChar !== null && marker && marker[1][0] === fenceChar && marker[1].length >= fenceLen) {
+      fenceChar = null;
+      out.push(blank(line));
+    } else if (fenceChar !== null || line.trimStart().startsWith("|")) {
       out.push(blank(line));
     } else {
-      out.push(maskSpanLine(line, state));
+      out.push(line);
     }
   }
-  return out.join("\n");
+  return maskSpans(out.join("\n"));
 }
 
 const scanned = strict ? text : mask(text);
