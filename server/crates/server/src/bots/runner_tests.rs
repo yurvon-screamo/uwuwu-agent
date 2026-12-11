@@ -22,9 +22,9 @@ use std::time::Duration;
 use tokio::time::sleep;
 use uwuwu_domain::{BotModel, ModelRef, Slot, SpawnModel, Status};
 use uwuwu_usecase::bots::{
-    BotAssetStore, BotStateStore, CompactPolicy, MediaKind, TelegramGateway, TgMedia, TgMessage,
-    TgUpdate,
+    BotAssetStore, BotStateStore, MediaKind, TelegramGateway, TgMedia, TgMessage, TgUpdate,
 };
+use uwuwu_usecase::compact::CompactPolicy;
 use uwuwu_usecase::{
     AgentSessionGateway, AssistantReply, Clock, DreamerMark, Liveness, ModelAliases, SessionInfo,
     SessionSpec, TickStateStore, UsecaseError, UsecaseResult, WikiRepo,

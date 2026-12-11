@@ -1,51 +1,21 @@
-//! Нормализация имён ассетов бота — чистый контракт `BotAssetStore`
+//! Нормализация имён ассетов бота — контракт `BotAssetStore`
 //! (#1171): из сырого file_name юзера строится безопасный одно-компонент
-//! имени файла: путевые сепараторы и управляющие символы нейтрализуются,
-//! вырожденные имена (`.`/`..`/пустое) → фолбэк по типу, длина ограничена
-//! (компонент >255 байт валит git-пути и checkout'ы).
+//! имени файла. Чистка — общая с blob-каналом (`blobs::clean_asset_name`,
+//! #2318 S1); здесь остаётся только бот-фолбэк по типу медиа.
 
 use super::ports::MediaKind;
+use crate::blobs::clean_asset_name;
 
-// Потолок имени — [bots] asset_name_max_bytes: запас до 255-байтового
-// лимита файловых систем с прицелом на префикс `docs/bot/<бот>/<stamp>-`.
-
-/// Нормализованное имя файла ассета: One component, safe bytes, non-empty.
+/// Нормализованное имя файла ассета: один компонент, безопасные байты,
+/// непустое; вырожденное имя → фолбэк по типу медиа.
 pub fn normalize_asset_name(raw: Option<&str>, kind: MediaKind, stamp: &str) -> String {
-    let cleaned: Option<String> = raw
-        .map(|n| {
-            n.chars()
-                .map(|c| {
-                    if c == '/' || c == '\\' || c.is_control() {
-                        '_'
-                    } else {
-                        c
-                    }
-                })
-                .collect::<String>()
-                .trim()
-                .to_string()
-        })
-        .filter(|n| !n.is_empty() && n != "." && n != "..")
-        .map(|n| truncate_utf8(&n, crate::runtime_values::asset_name_max_bytes()));
-    match cleaned {
+    match clean_asset_name(raw) {
         Some(n) => n,
         None => match kind {
             MediaKind::Photo => format!("photo-{stamp}.jpg"),
             MediaKind::Document | MediaKind::Other => format!("file-{stamp}.bin"),
         },
     }
-}
-
-/// Обрезка по границе UTF-8 символа (не байтом в середину кодпоинта).
-fn truncate_utf8(s: &str, max_bytes: usize) -> String {
-    if s.len() <= max_bytes {
-        return s.to_string();
-    }
-    let mut end = max_bytes;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    s[..end].to_string()
 }
 
 #[cfg(test)]

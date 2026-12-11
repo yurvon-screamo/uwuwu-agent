@@ -644,7 +644,7 @@ async fn run(
         .map(|(token, chat)| {
             (
                 Arc::new(tg::TelegramClient::new(token))
-                    as Arc<dyn uwuwu_usecase::bots::TelegramGateway>,
+                    as Arc<dyn uwuwu_usecase::tg::TelegramGateway>,
                 chat,
             )
         });
@@ -704,10 +704,10 @@ async fn run(
     // минутных полей секции. Одна политика — два потребителя: проход
     // ботов и проход мастер-сессий аналитики (доля 40% — санкция
     // владельца 26.11 в #1676: flash ~192k, 5.4 ~312k).
-    let compact_policy: Option<uwuwu_usecase::bots::CompactPolicy> =
+    let compact_policy: Option<uwuwu_usecase::compact::CompactPolicy> =
         cfg.compact
             .clone()
-            .map(|c| uwuwu_usecase::bots::CompactPolicy {
+            .map(|c| uwuwu_usecase::compact::CompactPolicy {
                 idle_ms: c.idle_min * 60_000,
                 min_context_pct: c.min_context_pct,
                 cooldown_ms: c.cooldown_min * 60_000,
@@ -746,7 +746,7 @@ async fn run(
             compact: cfg
                 .compact
                 .clone()
-                .map(|c| uwuwu_usecase::bots::CompactPolicy {
+                .map(|c| uwuwu_usecase::compact::CompactPolicy {
                     idle_ms: c.idle_min * 60_000,
                     min_context_pct: c.min_context_pct,
                     cooldown_ms: c.cooldown_min * 60_000,
@@ -1212,7 +1212,7 @@ struct TickLoopArgs {
     board: Arc<dyn TaskBoardRepo>,
     sidecars: Arc<Vec<Sidecar>>,
     /// ТГ-сигнализация инцидентов сталл-детекта (#1281); None — off.
-    notify: Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    notify: Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     clock: Arc<dyn uwuwu_usecase::Clock>,
 }
 
@@ -1220,7 +1220,7 @@ struct TickLoopArgs {
 /// при превышении порога и истёкшем cooldown — один ТГ-сигнал владельцу
 /// (канон «строка сбоя + ТГ» UC-02). [notify] не настроен — громкий лог.
 async fn incident_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     loudness: &mut IncidentLoudness,
     now_ms: u64,
 ) {
@@ -1259,7 +1259,7 @@ async fn incident_signal(
 /// контура; владельцу нужен факт начала окна — один ТГ на окно
 /// (порог и кулдаун из [pipeline]). [notify] не настроен — громкий лог.
 async fn limit_pause_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     loudness: &mut IncidentLoudness,
     now_ms: u64,
     rows_paused: usize,
@@ -1297,7 +1297,7 @@ async fn limit_pause_signal(
 /// скользящее окно — один ТГ-сигнал владельцу per-executor через тот же
 /// инцидент-контур #1281. [notify] не настроен — громкий лог.
 async fn executor_unavailable_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     incidents: &mut ExecutorLoudness,
     executor: &str,
     now_ms: u64,
@@ -1340,7 +1340,7 @@ async fn executor_unavailable_signal(
 /// дошёл до `action.failed`. Один сигнал на эпизод; `[notify]` не настроен —
 /// честная строка `loss.unnotified`, не «доставлено».
 async fn transport_loss_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     loudness: &mut IncidentLoudness,
     now_ms: u64,
     losses: usize,
@@ -1416,7 +1416,7 @@ async fn post_transport_loss_comments(
 /// сигнал ёмкости: очереди кандидатов гасят волной. [notify] не настроен
 /// — громкий лог.
 async fn preempt_pressure_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::bots::TelegramGateway>, i64)>,
+    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     loudness: &mut IncidentLoudness,
     now_ms: u64,
 ) {

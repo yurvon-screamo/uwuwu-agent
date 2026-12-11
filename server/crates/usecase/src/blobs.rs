@@ -3,8 +3,6 @@
 //! (`BlobStore`); юзкейс держит инварианты лимита, санитайза имени и
 //! дедуп-ключа; домен — структуру ключа (`BlobKey`).
 
-use crate::bots::normalize_asset_name;
-use crate::bots::MediaKind;
 use crate::error::{UsecaseError, UsecaseResult};
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -194,11 +192,53 @@ impl BlobUseCase {
     }
 }
 
+/// Чистка сырого имени файла в безопасный одно-компонентный вид:
+/// сепараторы/control → '_', trim; вырожденное имя (пустое/`.`/`..`) —
+/// None (фолбэк придумывает потребитель). Длина ограничена
+/// `asset_name_max_bytes` из `[blob]` — запас до 255-байтового лимита
+/// файловых систем с прицелом на префикс ключа. Контракт #1171,
+/// переехал из бот-модуля в blob-канал (#2318 S1).
+pub(crate) fn clean_asset_name(raw: Option<&str>) -> Option<String> {
+    raw.map(|n| {
+        n.chars()
+            .map(|c| {
+                if c == '/' || c == '\\' || c.is_control() {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect::<String>()
+            .trim()
+            .to_string()
+    })
+    .filter(|n| !n.is_empty() && n != "." && n != "..")
+    .map(|n| truncate_utf8(&n, crate::runtime_values::asset_name_max_bytes()))
+}
+
+/// Нормализация имени для ключа blob'а: чистое имя или фолбэк
+/// `file-<stamp>.bin`.
+pub(crate) fn normalize_asset_name(raw: Option<&str>, stamp: &str) -> String {
+    clean_asset_name(raw).unwrap_or_else(|| format!("file-{stamp}.bin"))
+}
+
+/// Обрезка по границе UTF-8 символа (не байтом в середину кодпоинта).
+fn truncate_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
 /// Единый канон ключа для обоих режимов: `<project>/<task|misc>/<id>-<name>`.
 /// Реюз санитайза #1171: сепараторы/control → '_', вырожденное имя →
 /// фолбэк `file-<id>.bin`. `<id>` — sha8 байтов или UUID загрузки.
 fn build_key(target: &BlobPlace, id: &str) -> UsecaseResult<(BlobKey, String)> {
-    let name = normalize_asset_name(Some(&target.filename), MediaKind::Document, id);
+    let name = normalize_asset_name(Some(&target.filename), id);
     let task_segment = target
         .task
         .map_or_else(|| "misc".to_string(), |n| n.to_string());

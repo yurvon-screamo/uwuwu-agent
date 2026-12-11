@@ -42,7 +42,7 @@ pub struct CronUseCase {
     pub state: Arc<dyn CronStateStore>,
     /// ТГ-сигнализация сбоев («исключения демона — лог + ТГ», UC-02):
     /// None — громкий лог. MCP-инстанс не сигналит.
-    pub notify: Option<(Arc<dyn crate::bots::TelegramGateway>, i64)>,
+    pub notify: Option<(Arc<dyn crate::tg::TelegramGateway>, i64)>,
     /// Анти-повтор сигналов (сбои кронов долетают раз за cooldown).
     loudness: std::sync::Mutex<IncidentLoudness>,
 }
@@ -79,7 +79,7 @@ impl CronUseCase {
         projects: std::collections::HashMap<String, String>,
         cup: usize,
         state: Arc<dyn CronStateStore>,
-        notify: Option<(Arc<dyn crate::bots::TelegramGateway>, i64)>,
+        notify: Option<(Arc<dyn crate::tg::TelegramGateway>, i64)>,
     ) -> Self {
         Self {
             wiki,
@@ -1078,20 +1078,10 @@ mod tests {
     /// ТГ-фейк: собранные тексты сигналов.
     struct MemTg(Mutex<Vec<String>>);
     #[async_trait::async_trait]
-    impl crate::bots::TelegramGateway for MemTg {
+    impl crate::tg::TelegramGateway for MemTg {
         async fn send_message(&self, _chat: i64, text: &str) -> UsecaseResult<()> {
             self.0.lock().unwrap().push(text.to_string());
             Ok(())
-        }
-        async fn get_updates(
-            &self,
-            _offset: Option<u64>,
-            _timeout_sec: u64,
-        ) -> UsecaseResult<Vec<crate::bots::TgUpdate>> {
-            Ok(Vec::new())
-        }
-        async fn download_file(&self, _file_id: &str) -> UsecaseResult<Vec<u8>> {
-            Ok(Vec::new())
         }
     }
 
@@ -1642,7 +1632,7 @@ mod tests {
         let state = MemCronState::new();
         let mut u = cron_uc_clock(wiki, sessions, 7, clock.clone(), state.clone());
         let tg = Arc::new(MemTg(Mutex::default()));
-        u.notify = Some((tg.clone() as Arc<dyn crate::bots::TelegramGateway>, 42));
+        u.notify = Some((tg.clone() as Arc<dyn crate::tg::TelegramGateway>, 42));
         u.tick().await.unwrap(); // якорь первой встречи (#1517)
         clock.set(epoch_ms(20780, 1, 5, 0)); // +5 минут — оба due, спавны падают
         let fired = u.tick().await.unwrap();

@@ -8,9 +8,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{BotAction, BotSpec, ModelRef};
 use uwuwu_usecase::bots::{
-    compact_verdict, compose_manual, normalize_lessons, parse_bot_doc_with_aliases, plan_action,
-    BotAssetStore, BotStateStore, CompactFacts, CompactPolicy, TelegramGateway,
+    compose_manual, normalize_lessons, parse_bot_doc_with_aliases, plan_action, BotAssetStore,
+    BotStateStore, TelegramGateway,
 };
+use uwuwu_usecase::compact::{compact_verdict, CompactFacts, CompactPolicy};
 use uwuwu_usecase::{
     AgentSessionGateway, Clock, Liveness, ModelAliases, TickStateStore, UsecaseResult, WikiRepo,
 };

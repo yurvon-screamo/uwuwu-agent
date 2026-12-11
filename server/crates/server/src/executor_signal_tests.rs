@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use uwuwu_usecase::bots::{TelegramGateway, TgUpdate};
+use uwuwu_usecase::tg::TelegramGateway;
 use uwuwu_usecase::{
     ExecutorLoudness, IncidentLoudness, TaskBoardRepo, UsecaseError, UsecaseResult,
 };
@@ -73,14 +73,6 @@ impl FakeTg {
 
 #[async_trait::async_trait]
 impl TelegramGateway for FakeTg {
-    async fn get_updates(
-        &self,
-        _offset: Option<u64>,
-        _timeout_sec: u64,
-    ) -> UsecaseResult<Vec<TgUpdate>> {
-        Ok(vec![])
-    }
-
     async fn send_message(&self, chat_id: i64, text: &str) -> UsecaseResult<()> {
         if self.fail {
             return Err(UsecaseError::Telegram("sendMessage down".into()));
@@ -90,10 +82,6 @@ impl TelegramGateway for FakeTg {
             .expect("lock")
             .push((chat_id, text.to_string()));
         Ok(())
-    }
-
-    async fn download_file(&self, _file_id: &str) -> UsecaseResult<Vec<u8>> {
-        Ok(vec![])
     }
 }
 

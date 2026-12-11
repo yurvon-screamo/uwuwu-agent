@@ -6,14 +6,12 @@
 
 mod assets;
 mod buffer;
-mod compact;
 mod flow;
 mod ports;
 mod spec;
 
 pub use assets::normalize_asset_name;
 pub use buffer::{is_material, InputBuffer, PendingItem};
-pub use compact::{compact_verdict, CompactFacts, CompactPolicy, CompactVerdict};
 pub use flow::{
     build_lessons_prompt, build_lessons_revoked_prompt, build_prompt, chunk_reply,
     classify_message, compose_manual, normalize_lessons, plan_action,

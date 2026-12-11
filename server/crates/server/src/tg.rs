@@ -1,6 +1,7 @@
-//! Telegram Bot API транспорт (реализация TelegramGateway): два метода —
-//! getUpdates (long-poll) и sendMessage. Токен бота — в инстансе,
-//! сообщения в лог не пишутся (приватность, #1150).
+//! Telegram Bot API транспорт: sendMessage для сигнализации
+//! ([notify], узкий порт usecase::tg) и getUpdates/download для
+//! бот-контура. Токен бота — в инстансе, сообщения в лог не пишутся
+//! (приватность, #1150).
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -273,12 +274,22 @@ impl TelegramGateway for TelegramClient {
     }
 }
 
+/// Узкий порт сигнализации (usecase::tg, #2318): только отправка.
+#[async_trait]
+impl uwuwu_usecase::tg::TelegramGateway for TelegramClient {
+    async fn send_message(&self, chat_id: i64, text: &str) -> UsecaseResult<()> {
+        self.call("sendMessage", json!({ "chat_id": chat_id, "text": text }))
+            .await
+            .map(|_| ())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// Пин величины (класс #1831, ревью круг 1): проводка #1726 перенесла
-    /// таймаут в `bots.tg_http_timeout_secs` (было `from_secs(35)`),
+    /// таймаут в `notify.tg_http_timeout_secs` (было `from_secs(35)`),
     /// старт-проверка только `> 0`, пина величины нет вовсе. Коридор
     /// секунд: нижняя граница дублирует `validate_runtime`, верхняя —
     /// tick poll_sec живого конфига, строго ниже (висящий вызов
@@ -288,7 +299,7 @@ mod tests {
         let secs = uwuwu_usecase::runtime_values::tg_http_timeout_secs();
         assert!(
             (1..uwuwu_usecase::runtime_values::poll_sec()).contains(&secs),
-            "[bots] tg_http_timeout_secs = {secs} вне коридора секунд 1..poll_sec (#1831)"
+            "[notify] tg_http_timeout_secs = {secs} вне коридора секунд 1..poll_sec (#1831)"
         );
     }
 
