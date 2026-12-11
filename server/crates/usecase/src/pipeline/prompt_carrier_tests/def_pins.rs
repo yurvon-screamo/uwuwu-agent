@@ -134,6 +134,19 @@ fn dreamer_def_pins_catalog_row_clause_2317() {
     );
 }
 
+/// uwuwu#2317 (tester): нормализационная половина клаузы у дримера —
+/// перечитать строку каталога и подтвердить резолв после записи; без неё
+/// пин выше держит заголовок буллета, но не процедуру проверки ссылки.
+#[test]
+fn dreamer_def_pins_catalog_row_normalization_clause_2317() {
+    let dreamer = agent_doc("dreamer");
+    assert_clauses(
+        &dreamer,
+        "dreamer",
+        &["After writing, re-read the catalog row and confirm the normalized link resolves (strip `<>`, cut the literal `#` fragment before percent-decoding, drop `.md`, resolve `./`/`../` from the catalog file; a literal `#` in a filename is encoded as `%23`)"],
+    );
+}
+
 #[test]
 fn developer_def_maps_both_stage_markers_to_phases() {
     // Arrange
