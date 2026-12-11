@@ -16,6 +16,9 @@
 #      спане считается по кодпоинтам; незакрытая цепочка бэктиков — обычный
 #      текст (находка в следующей строке), спан на двойных бэктиках
 #      маскируется, фенс закрывает только маркер того же типа.
+#   9. Достройка тестера (uwuwu#2316): обратный стык латиница-кириллица,
+#      фенс с info-строкой, --strict через stdin, пустой вход, битый UTF-8
+#      (U+FFFD из декодирования), -h и лишний позиционный аргумент.
 #   Счётчик итога гейтит каждый кейс: stdin-кейсы идут через run_stdin
 #   напрямую (не пайплайном в фигурных скобках — иначе счётчики ok/bad
 #   инкрементятся в подшелле и теряются, ревью-раунд 1 Common).
@@ -147,6 +150,41 @@ node "$SCRIPT_UNDER_TEST" --no-such-flag >/dev/null 2>&1
 rc=$?; [ "$rc" -eq 2 ] && ok "неизвестный аргумент → exit 2" || bad "неизвестный аргумент → ожидался 2, получен $rc"
 node "$SCRIPT_UNDER_TEST" --help >/dev/null 2>&1
 rc=$?; [ "$rc" -eq 0 ] && ok "--help → exit 0" || bad "--help → ожидался 0, получен $rc"
+
+# 5b. достройка тестера (uwuwu#2316): ветки и комбинации, не покрытые выше.
+printf 'abcслово конец\n' > "$SANDBOX/junction-rev.txt"
+run_file "$SANDBOX/junction-rev.txt" 1 ":1:3 U+0063-U+0441 script-junction" "стык латиница-кириллица → пара на 1:3, exit 1"
+
+# shellcheck disable=SC2016 # одинарные кавычки намеренно: printf интерпретирует \n в формате
+printf '```bash\nカナ，�\n```\nчисто\n' > "$SANDBOX/fence-info.txt"
+run_file "$SANDBOX/fence-info.txt" 0 "" "фенс с info-строкой маскируется → exit 0"
+
+printf 'битый \xff\xff байт\n' > "$SANDBOX/badutf8.bin"
+run_file "$SANDBOX/badutf8.bin" 1 "U+FFFD replacement-char" "битый UTF-8 → U+FFFD-находка, exit 1"
+
+# shellcheck disable=SC2016 # одинарные кавычки намеренно: printf интерпретирует \n в формате
+out=$(printf '`カナ`\n' | node "$SCRIPT_UNDER_TEST" --strict 2>&1); rc=$?
+if [ "$rc" -eq 1 ] && grep -qF "<stdin>:1:2 U+30AB" <<<"$out"; then
+  ok "--strict через stdin → находка на 1:2, exit 1"
+else
+  bad "--strict через stdin → ожидался exit 1 и 1:2, получен $rc: $out"
+fi
+
+out=$(printf '' | node "$SCRIPT_UNDER_TEST" 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then
+  ok "пустой stdin → exit 0 без вывода"
+else
+  bad "пустой stdin → ожидался exit 0 без вывода, получен $rc: $out"
+fi
+
+node "$SCRIPT_UNDER_TEST" -h >/dev/null 2>&1
+rc=$?
+if [ "$rc" -eq 0 ]; then ok "-h → exit 0"; else bad "-h → ожидался 0, получен $rc"; fi
+
+printf 'чисто\n' > "$SANDBOX/two-a.txt"; printf 'чисто\n' > "$SANDBOX/two-b.txt"
+node "$SCRIPT_UNDER_TEST" "$SANDBOX/two-a.txt" "$SANDBOX/two-b.txt" >/dev/null 2>&1
+rc=$?
+if [ "$rc" -eq 2 ]; then ok "лишний позиционный аргумент → exit 2"; else bad "лишний позиционный аргумент → ожидался 2, получен $rc"; fi
 
 # 6. живые носители — чисто
 for carrier in AGENTS.md README.md agents/developer.md; do

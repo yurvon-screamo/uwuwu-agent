@@ -89,6 +89,7 @@ fn spawn_prompt_carries_data_marker_pointer_and_contract() {
     // запрет foreground sleep, запрет отцепления, рестарт serve, граница часа.
     assert!(prompt.contains("still running in the tool's background mode"));
     assert!(prompt.contains("Waiting is never foreground `sleep`"));
+    assert!(prompt.contains("a polling loop"));
     assert!(prompt.contains("`nohup ... &`): those forms have no completion notification"));
     assert!(prompt.contains("lives only while serve"));
     assert!(prompt.contains("longer than an hour is split into parts"));

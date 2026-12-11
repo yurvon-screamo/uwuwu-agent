@@ -425,6 +425,7 @@ async fn spawn_prompt_demands_finish_transaction() {
     for clause in [
         "still running in the tool's background mode",
         "Waiting is never foreground `sleep`",
+        "a polling loop",
         "`nohup ... &`): those forms have no completion notification",
         "lives only while serve",
         "longer than an hour is split into parts",

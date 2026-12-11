@@ -125,6 +125,7 @@ fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
             // оговорка рестарта serve, граница часа.
             "still running in the tool's background mode",
             "Waiting is never foreground `sleep`",
+            "a polling loop",
             "`nohup ... &`): those forms have no completion notification",
             "lives only while serve",
             "longer than an hour is split into parts",
