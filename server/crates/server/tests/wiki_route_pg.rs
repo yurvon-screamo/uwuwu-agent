@@ -209,6 +209,9 @@ async fn rev_on_unknown_slug_is_404() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert!(body.contains("unknown revision"), "причина названа: {body}");
+    assert!(
+        body.contains("unknown revision") && body.contains(REV1) && body.contains("НетТакого"),
+        "причина, значение rev и slug названы в отказе: {body}"
+    );
     pg.cleanup().await;
 }

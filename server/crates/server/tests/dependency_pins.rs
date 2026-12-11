@@ -220,23 +220,24 @@ fn repo_root() -> PathBuf {
 }
 
 /// Пин среза #2216 (секция «Проверка» тела задачи): protoc ушёл вместе
-/// с lance-деревом — ни в Dockerfile, ни в CI его больше нет.
+/// с lance-деревом — ни в Dockerfile, ни в CI его больше нет. Комментарии
+/// не считаются: слово в комментарии — не шаг установки protoc.
 #[test]
 fn protoc_absent_from_dockerfile_and_ci() {
-    let dockerfile = repo_root().join("server/Dockerfile");
-    let docker_text = std::fs::read_to_string(&dockerfile)
-        .unwrap_or_else(|e| panic!("не прочитан {}: {e}", dockerfile.display()));
-    assert!(
-        !docker_text.contains("protoc"),
-        "protoc вернулся в server/Dockerfile — LanceDB обязан оставаться вырезанным (uwuwu#2216)"
-    );
-    let ci = repo_root().join(".github/workflows/ci.yml");
-    let ci_text = std::fs::read_to_string(&ci)
-        .unwrap_or_else(|e| panic!("не прочитан {}: {e}", ci.display()));
-    assert!(
-        !ci_text.contains("protoc"),
-        "protoc вернулся в .github/workflows/ci.yml — шаги обязаны оставаться снятыми (uwuwu#2216)"
-    );
+    for rel in ["server/Dockerfile", ".github/workflows/ci.yml"] {
+        let path = repo_root().join(rel);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("не прочитан {}: {e}", path.display()));
+        let offending: Vec<&str> = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .filter(|line| line.contains("protoc"))
+            .collect();
+        assert!(
+            offending.is_empty(),
+            "protoc вернулся в {rel} (шаги вне комментариев): {offending:?} — LanceDB обязан оставаться вырезанным (uwuwu#2216)"
+        );
+    }
 }
 
 /// Рекурсивно собирает .rs-файлы каталога.
@@ -253,8 +254,12 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Пин среза #2216: ровно одна прод-реализация WikiRepo — PostgresWiki
-/// (тестовые заглушки в *_tests.rs и test_support.rs не считаются).
+/// Пин среза #2216: прод-реализаций WikiRepo ровно две известные —
+/// PostgresWiki (боевой носитель, postgres_wiki.rs) и MemoryHub
+/// (memory-стенд, mockhub.rs; записан квалифицированно —
+/// `impl uwuwu_usecase::WikiRepo for MemoryHub`). Сканируем «WikiRepo for»
+/// и имя типа за ним: квалифицированная форма не должна проскальзывать.
+/// Тестовые заглушки в *_tests.rs и test_support.rs не считаются.
 #[test]
 fn single_production_wiki_repo_impl() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -262,26 +267,33 @@ fn single_production_wiki_repo_impl() {
     collect_rs(&src, &mut files);
     let mut hits: Vec<String> = Vec::new();
     for path in &files {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         if name.ends_with("_tests.rs") || name == "test_support.rs" {
             continue;
         }
         let text = std::fs::read_to_string(path)
             .unwrap_or_else(|e| panic!("не прочитан {}: {e}", path.display()));
-        for needle in text.matches("impl WikiRepo for") {
-            let _ = needle;
-            hits.push(format!("{}", path.display()));
+        for (offset, _) in text.match_indices("WikiRepo for") {
+            let tail = text[offset + "WikiRepo for".len()..].trim_start();
+            let ty: String = tail
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            hits.push(format!("{name}:{ty}"));
         }
     }
+    hits.sort();
     assert_eq!(
-        hits.len(),
-        1,
-        "прод-реализаций WikiRepo должно быть ровно одна (PostgresWiki), найдены: {hits:?}"
-    );
-    assert!(
-        hits[0].ends_with("postgres_wiki.rs"),
-        "единственная прод-реализация WikiRepo обязана жить в postgres_wiki.rs, найдена: {}",
-        hits[0]
+        hits,
+        vec![
+            "mockhub.rs:MemoryHub".to_string(),
+            "postgres_wiki.rs:PostgresWiki".to_string()
+        ],
+        "прод-реализации WikiRepo обязаны быть ровно PostgresWiki и MemoryHub (в своих файлах), найдены: {hits:?}"
     );
 }
 
