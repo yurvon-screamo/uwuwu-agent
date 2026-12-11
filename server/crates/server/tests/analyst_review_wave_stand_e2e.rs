@@ -223,12 +223,12 @@ async fn wait_event(log: &Path, event: &str, secs: u64, what: &str) -> Value {
 
 async fn wait_status(
     http: &reqwest::Client,
-    port: u16,
-    token: &str,
+    stand: &Stand,
     number: u64,
     want: &str,
     secs: u64,
 ) -> String {
+    let (port, token) = (stand.port, stand.token.as_str());
     let deadline = Instant::now() + Duration::from_secs(secs);
     loop {
         let row = mcp_call(
@@ -266,13 +266,8 @@ fn created_number(receipt: &str) -> u64 {
         .unwrap_or_else(|| panic!("create не отдал номер: {receipt}"))
 }
 
-async fn seed_review_row(
-    http: &reqwest::Client,
-    port: u16,
-    token: &str,
-    title: &str,
-    probe: &str,
-) -> u64 {
+async fn seed_review_row(http: &reqwest::Client, stand: &Stand, title: &str, probe: &str) -> u64 {
+    let (port, token) = (stand.port, stand.token.as_str());
     let receipt = mcp_call(
         http,
         port,
@@ -315,7 +310,7 @@ async fn review_wave_rides_master_session_then_respawns_after_loss() {
         .as_str()
         .expect("session id")
         .to_string();
-    wait_status(&http, stand.port, &stand.token, 901, "Todo", 60).await;
+    wait_status(&http, &stand, 901, "Todo", 60).await;
     let bound = binding_of(&stand.dir);
     assert_eq!(
         bound["session"].as_str(),
@@ -333,14 +328,7 @@ async fn review_wave_rides_master_session_then_respawns_after_loss() {
     );
 
     // 2. Вторая волна: та же сессия reuse'ится, новых спавнов нет.
-    let second = seed_review_row(
-        &http,
-        stand.port,
-        &stand.token,
-        "вторая волна",
-        "probe-reuse",
-    )
-    .await;
+    let second = seed_review_row(&http, &stand, "вторая волна", "probe-reuse").await;
     let reused = wait_event(&server_log, EV_REUSED, 60, "reuse второй волны").await;
     assert_eq!(
         reused["fields"]["session"].as_str(),
@@ -352,7 +340,7 @@ async fn review_wave_rides_master_session_then_respawns_after_loss() {
         1,
         "новых спавнов нет — reuse, не пересоздание"
     );
-    wait_status(&http, stand.port, &stand.token, second, "Todo", 60).await;
+    wait_status(&http, &stand, second, "Todo", 60).await;
 
     // 3. Idle-компакт: нулевые пороги admit'ят нативный compact мастера.
     wait_event(&server_log, EV_COMPACTED, 90, "компакт мастера").await;
@@ -373,14 +361,7 @@ async fn review_wave_rides_master_session_then_respawns_after_loss() {
         .await
         .expect("DELETE session");
     assert!(del.status().is_success(), "мок удалил сессию");
-    let third = seed_review_row(
-        &http,
-        stand.port,
-        &stand.token,
-        "третья волна",
-        "probe-respawn",
-    )
-    .await;
+    let third = seed_review_row(&http, &stand, "третья волна", "probe-respawn").await;
     let deadline = Instant::now() + Duration::from_secs(60);
     let respawned = loop {
         if count_event(&server_log, EV_SPAWNED) >= 2 {
@@ -400,7 +381,7 @@ async fn review_wave_rides_master_session_then_respawns_after_loss() {
         Some(fresh),
         "привязка перезаписана новой сессией"
     );
-    wait_status(&http, stand.port, &stand.token, third, "Todo", 60).await;
+    wait_status(&http, &stand, third, "Todo", 60).await;
 
     drop(stand);
     let _ = std::fs::remove_dir_all(&dir);

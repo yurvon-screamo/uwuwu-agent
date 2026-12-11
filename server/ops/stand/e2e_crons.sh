@@ -27,6 +27,7 @@ ports="$(stand_pick_ports 2)"
 read -r PORT_SRV_D PORT_MOCK_D <<<"$ports"
 PORT_MOCK="${E2E_CRON_PORT_MOCK:-$PORT_MOCK_D}"; PORT_SRV="${E2E_CRON_PORT_SRV:-$PORT_SRV_D}"
 TOKEN_FILE="/tmp/uwuwu-stand-token-$PORT_SRV"  # OAuth-токен стенда (#2318): свежий после каждого старта сервера
+# shellcheck disable=SC1091
 source "$(dirname "$0")/stand_config.sh"
 STATE=ops/state.json
 
