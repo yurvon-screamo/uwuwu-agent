@@ -46,9 +46,9 @@
 "server/crates/server/src/wiki/bootstrap.rs" = 285
 "server/crates/server/src/wiki/postgres_wiki.rs" = 301
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 388
-"server/crates/server/tests/comments_window_stand_e2e.rs" = 266
+"server/crates/server/tests/comments_window_stand_e2e.rs" = 287
 "server/crates/server/tests/common/mod.rs" = 205
-"server/crates/server/tests/common/stand.rs" = 639
+"server/crates/server/tests/common/stand.rs" = 647
 "server/crates/server/tests/compaction_stall_stand_e2e.rs" = 236
 "server/crates/server/tests/complexity_stand_e2e.rs" = 375
 "server/crates/server/tests/config_memory_observe_contract.rs" = 494

@@ -387,10 +387,16 @@ impl Drop for DirGuard {
 
 /// Сырой JSON-RPC вызов по проводу стенда (#2331): нужен тестам,
 /// которым важно isError и tools/list, а не только текст ответа.
-pub async fn mcp_raw(http: &reqwest::Client, port: u16, method: &str, params: Value) -> Value {
+pub async fn mcp_raw(
+    http: &reqwest::Client,
+    port: u16,
+    token: &str,
+    method: &str,
+    params: Value,
+) -> Value {
     let resp = http
         .post(format!("http://127.0.0.1:{port}/mcp"))
-        .header("Authorization", format!("Bearer {BEARER}"))
+        .header("Authorization", format!("Bearer {token}"))
         .json(&json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -408,12 +414,14 @@ pub async fn mcp_raw(http: &reqwest::Client, port: u16, method: &str, params: Va
 pub async fn mcp_call_full(
     http: &reqwest::Client,
     port: u16,
+    token: &str,
     tool: &str,
     args: Value,
 ) -> (bool, String) {
     let body = mcp_raw(
         http,
         port,
+        token,
         "tools/call",
         json!({ "name": tool, "arguments": args }),
     )

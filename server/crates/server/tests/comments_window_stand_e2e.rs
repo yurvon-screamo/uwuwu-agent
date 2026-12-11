@@ -55,7 +55,7 @@ async fn comments_window_over_the_wire() {
     let server_log = stand.dir.join("server.log");
 
     // Дескриптор на проводе рекламирует оба аргумента окна.
-    let listed = mcp_raw(&http, stand.port, "tools/list", json!({})).await;
+    let listed = mcp_raw(&http, stand.port, &stand.token, "tools/list", json!({})).await;
     let get_desc = listed["result"]["tools"]
         .as_array()
         .expect("tools/list")
@@ -75,7 +75,7 @@ async fn comments_window_over_the_wire() {
     // Готовность каталога — без мутаций, затем один create.
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        let ready = mcp_raw(&http, stand.port, "tools/list", json!({})).await;
+        let ready = mcp_raw(&http, stand.port, &stand.token, "tools/list", json!({})).await;
         if ready["result"]["tools"]
             .as_array()
             .is_some_and(|t| !t.is_empty())
@@ -92,6 +92,7 @@ async fn comments_window_over_the_wire() {
     let (is_error, text) = mcp_call_full(
         &http,
         stand.port,
+        &stand.token,
         "task_create",
         json!({
             "project": "stand",
@@ -112,6 +113,7 @@ async fn comments_window_over_the_wire() {
         let (is_error, text) = mcp_call_full(
             &http,
             stand.port,
+            &stand.token,
             "task_comment",
             json!({
                 "project": "stand", "number": number,
@@ -125,6 +127,7 @@ async fn comments_window_over_the_wire() {
     async fn get_window(
         http: &reqwest::Client,
         port: u16,
+        token: &str,
         number: u64,
         args: Value,
     ) -> (bool, String) {
@@ -132,11 +135,11 @@ async fn comments_window_over_the_wire() {
         full.as_object_mut()
             .expect("object")
             .extend(args.as_object().expect("object").clone());
-        mcp_call_full(http, port, "task_get", full).await
+        mcp_call_full(http, port, token, "task_get", full).await
     }
 
     // Дефолт: прежняя карточка, свежие 10, честный total 120.
-    let (is_error, card) = get_window(&http, stand.port, number, json!({})).await;
+    let (is_error, card) = get_window(&http, stand.port, &stand.token, number, json!({})).await;
     assert!(!is_error, "дефолтная карточка: {card}");
     assert!(
         card.contains("--- comments (latest 10 of 120) ---"),
@@ -145,13 +148,14 @@ async fn comments_window_over_the_wire() {
     assert_eq!(markers_in(&card), (110..120).collect::<Vec<_>>());
     assert_eq!(card.matches("comment_id:").count(), 10, "{card}");
     // Повторный вызов — та же карточка (чтение идемпотентно).
-    let (is_error, again) = get_window(&http, stand.port, number, json!({})).await;
+    let (is_error, again) = get_window(&http, stand.port, &stand.token, number, json!({})).await;
     assert!(!is_error && again == card, "повтор дефолта идентичен");
 
     // Следующее окно: ровно следующие десять, без дублей с первым.
     let (is_error, card) = get_window(
         &http,
         stand.port,
+        &stand.token,
         number,
         json!({ "comments_offset": 10, "comments_limit": 10 }),
     )
@@ -167,6 +171,7 @@ async fn comments_window_over_the_wire() {
     let (is_error, card) = get_window(
         &http,
         stand.port,
+        &stand.token,
         number,
         json!({ "comments_offset": 105, "comments_limit": 5 }),
     )
@@ -182,6 +187,7 @@ async fn comments_window_over_the_wire() {
     let (is_error, card) = get_window(
         &http,
         stand.port,
+        &stand.token,
         number,
         json!({ "comments_offset": 115, "comments_limit": 5 }),
     )
@@ -200,6 +206,7 @@ async fn comments_window_over_the_wire() {
     let (is_error, card) = get_window(
         &http,
         stand.port,
+        &stand.token,
         number,
         json!({ "comments_offset": 120, "comments_limit": 5 }),
     )
@@ -212,16 +219,28 @@ async fn comments_window_over_the_wire() {
 
     // Границы приёма comments_limit двусторонни (замечание тест-ревью):
     // ровно 1 показывает один комментарий, ровно 50 на ленте из 120 — пятьдесят.
-    let (is_error, card) =
-        get_window(&http, stand.port, number, json!({ "comments_limit": 1 })).await;
+    let (is_error, card) = get_window(
+        &http,
+        stand.port,
+        &stand.token,
+        number,
+        json!({ "comments_limit": 1 }),
+    )
+    .await;
     assert!(!is_error, "limit ровно 1 принят: {card}");
     assert!(
         card.contains("--- comments (latest 1 of 120) ---"),
         "заголовок limit=1: {card}"
     );
     assert_eq!(markers_in(&card), vec![119]);
-    let (is_error, card) =
-        get_window(&http, stand.port, number, json!({ "comments_limit": 50 })).await;
+    let (is_error, card) = get_window(
+        &http,
+        stand.port,
+        &stand.token,
+        number,
+        json!({ "comments_limit": 50 }),
+    )
+    .await;
     assert!(!is_error, "limit ровно 50 принят: {card}");
     assert!(
         card.contains("--- comments (latest 50 of 120) ---"),
@@ -234,6 +253,7 @@ async fn comments_window_over_the_wire() {
     let (is_error, text) = get_window(
         &http,
         stand.port,
+        &stand.token,
         number,
         json!({ "comments_offset": 490, "comments_limit": 10 }),
     )
@@ -253,7 +273,8 @@ async fn comments_window_over_the_wire() {
         (json!({ "comments_offset": -1 }), ">= 0"),
         (json!({ "comments_limit": 2.5 }), "comments_limit"),
     ] {
-        let (is_error, text) = get_window(&http, stand.port, number, args.clone()).await;
+        let (is_error, text) =
+            get_window(&http, stand.port, &stand.token, number, args.clone()).await;
         assert!(is_error, "окно вне границ отказывает: {args} -> {text}");
         assert!(
             text.contains(needle),
