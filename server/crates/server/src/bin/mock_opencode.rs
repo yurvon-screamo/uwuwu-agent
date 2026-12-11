@@ -1603,12 +1603,36 @@ async fn message_tail(store: Arc<Store>, id: String) -> Resp {
 async fn export(store: Arc<Store>, id: String) -> Resp {
     let sessions = store.sessions.lock().expect("store");
     match sessions.get(&id) {
+        // Живая форма opencode 2.3 (#2270): объект {info, messages} под
+        // data-обёрткой; прежняя текстовая строка сохранена user-частью,
+        // чтобы подстроковые потребители транскрипта не сломались.
         Some(s) => (
             StatusCode::OK,
-            Json(json!({ "data": format!(
-                "# экспорт {}\n\nagent: {}\ntitle: {}\noutcome: {}\n",
-                s.id, s.agent, s.title, s.outcome
-            )})),
+            Json(json!({ "data": {
+                "info": { "id": s.id, "title": s.title },
+                "messages": [
+                    {
+                        "info": { "role": "user" },
+                        "parts": [{ "type": "text", "text": format!(
+                            "# экспорт {}\n\nagent: {}\ntitle: {}\noutcome: {}\n",
+                            s.id, s.agent, s.title, s.outcome
+                        ) }],
+                    },
+                    {
+                        "info": { "role": "assistant" },
+                        "parts": [
+                            { "type": "reasoning", "text": "скрытое-рассуждение-2270" },
+                            { "type": "text", "text": "ответ-2270",
+                              "reasoningEncryptedContent": "enc-2270" },
+                            { "type": "tool", "tool": "bash",
+                              "state": {
+                                  "input": { "command": "y".repeat(3000) },
+                                  "output": "x".repeat(2500),
+                              } },
+                        ],
+                    },
+                ],
+            } })),
         ),
         None => (StatusCode::NOT_FOUND, Json(json!({ "status": "404" }))),
     }

@@ -1,8 +1,10 @@
 //! Тестерский e2e (#2270): главные пути склейки на проводе живого
 //! стенда — объектная квитанция `task_create`, `comment_id` в квитанции
 //! комментария и `reply_to` по database_id, гарды (композит в создании,
-//! метка Attachment:), канал `content_blob` секции, границы истории
-//! тела, дескрипторы каталога и `docs_edit` по якорю.
+//! метка Attachment:), канал `content_blob` секции, границы и окно
+//! истории тела, дескрипторы каталога, `docs_edit` по якорю (вкл.
+//! множественный якорь и replace_all), успешные пути `session_export`
+//! в обоих режимах и CRLF-таблица fm на `docs_append`.
 //!
 //! Запуск: UWUWU_E2E=1 cargo test -p uwuwu-server --test mcp_2270_stand_e2e
 
@@ -46,6 +48,40 @@ async fn call(http: &reqwest::Client, port: u16, tool: &str, args: Value) -> (bo
     (is_error, text)
 }
 
+/// Пара «до→после» из квитанции docs_edit: метка, затем два числа.
+fn receipt_pair(receipt: &str, label: &str) -> (u64, u64) {
+    let tail = receipt
+        .split(&format!("{label} "))
+        .nth(1)
+        .unwrap_or_else(|| panic!("{label} в квитанции: {receipt}"));
+    let mut parts = tail.split('→');
+    let take = |s: &str| -> u64 {
+        let digits: String = s
+            .trim()
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        digits.parse().expect("число в квитанции")
+    };
+    (
+        take(parts.next().expect("первое число пары")),
+        take(parts.next().expect("второе число пары")),
+    )
+}
+
+/// Хеши до/после из квитанции docs_edit (40 hex каждый, разные).
+fn receipt_hashes(receipt: &str) -> (String, String) {
+    let tail = receipt
+        .split("doc_hash ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("doc_hash в квитанции: {receipt}"));
+    let mut parts = tail.split('→');
+    (
+        parts.next().expect("хеш до").trim().to_string(),
+        parts.next().expect("хеш после").trim().to_string(),
+    )
+}
+
 fn parse_comment_id(receipt: &str) -> u64 {
     let tail = receipt
         .split("comment_id: ")
@@ -53,6 +89,16 @@ fn parse_comment_id(receipt: &str) -> u64 {
         .expect("comment_id в квитанции");
     let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
     digits.parse().expect("comment_id — число")
+}
+
+/// Каталог стенда убирается и при панике теста (Drop-гард тестера):
+/// иначе упавший прогон оставляет временный каталог с процессами.
+struct DirGuard(std::path::PathBuf);
+
+impl Drop for DirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 #[tokio::test]
@@ -63,13 +109,27 @@ async fn mcp_2270_paths_over_the_wire() {
     }
     let dir = std::env::temp_dir().join(format!("mcp-2270-stand-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    let _dir_guard = DirGuard(dir.clone());
+    // CRLF-сиды вики стенда (#2226): memory-носитель кладёт документы
+    // дословно из UWUWU_MOCK_DOCS — единственный путь на проводе
+    // получить хранимый документ с CRLF-шапкой (docs_write её
+    // нормализует канонической веткой).
+    let crlf_seeds = json!({
+        "Experience/platform/CrlfValid2270":
+            "---\r\ntitle: CRLF\r\nlastmod: 2026-01-01T00:00:00+09:00\r\n---\r\n\r\nтело CRLF\r\n",
+        "Experience/platform/CrlfKeyless2270":
+            "---\r\nпросто текст\r\n---\r\n\r\nтело без ключей\r\n",
+        "Experience/platform/CrlfThematic2270":
+            "---\r\n\r\nтекст после разрыва\r\n",
+    })
+    .to_string();
     let stand = spawn_stand(
         &dir,
         StandOptions {
             mock_env: &[],
             config_extra: "",
             pre_state: None,
-            server_env: &[],
+            server_env: &[("UWUWU_MOCK_DOCS", &crlf_seeds)],
             capture_sessions: false,
         },
     )
@@ -126,42 +186,49 @@ async fn mcp_2270_paths_over_the_wire() {
         "history/after/limit у task_get в схеме: {get_props}"
     );
 
-    // --- Создание: объектная квитанция формы A, тело приземлилось.
-    let deadline = Instant::now() + Duration::from_secs(90);
-    let (number, receipt) = loop {
-        let (is_error, text) = call(
-            &http,
-            stand.port,
-            "task_create",
-            json!({
-                "project": "stand",
-                "title": "стенд квитанций 2270",
-                "body": "## Постановка\n\nпервая версия\n\n## План\n\nстарая секция\n"
-            }),
-        )
-        .await;
-        if !is_error {
-            if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                if let Some(n) = v["number"].as_u64() {
-                    break (n, v);
-                }
-            }
+    // --- Создание: готовность ждём по tools/list (без мутаций), затем
+    // один create — регрессия формы не маскируется дублем заголовка.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let ready = raw(&http, stand.port, "tools/list", json!({})).await;
+        if ready["result"]["tools"]
+            .as_array()
+            .is_some_and(|t| !t.is_empty())
+        {
+            break;
         }
         assert!(
             Instant::now() < deadline,
-            "стенд не поднялся: {text}\n{}",
+            "стенд не поднялся\n{}",
             log_tail(&server_log)
         );
         tokio::time::sleep(Duration::from_secs(1)).await;
-    };
+    }
+    let (is_error, text) = call(
+        &http,
+        stand.port,
+        "task_create",
+        json!({
+            "project": "stand",
+            "title": "стенд квитанций 2270",
+            "body": "## Постановка\n\nпервая версия\n\n## План\n\nстарая секция\n"
+        }),
+    )
+    .await;
+    assert!(!is_error, "create: {text}");
+    let receipt: Value = serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("квитанция create — JSON-объект ({e}): {text}"));
+    let number = receipt["number"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("number в квитанции create: {text}"));
     assert_eq!(receipt["status"], "Analys", "статус в квитанции: {receipt}");
     assert_eq!(receipt["project"], "stand", "проект в квитанции: {receipt}");
     assert_eq!(receipt["kind"], "full", "глубина в квитанции: {receipt}");
     assert!(
         receipt["url"]
             .as_str()
-            .is_some_and(|u| u.starts_with("http")),
-        "url issue в квитанции: {receipt}"
+            .is_some_and(|u| u.contains(&format!("/issues/{number}"))),
+        "url issue именно этой строки в квитанции: {receipt}"
     );
     assert!(
         receipt["text"]
@@ -180,12 +247,6 @@ async fn mcp_2270_paths_over_the_wire() {
         !err && card.contains("первая версия"),
         "тело приземлилось: {card}"
     );
-    let base_hash = card
-        .lines()
-        .find_map(|l| l.strip_prefix("body_hash: "))
-        .expect("body_hash в карточке")
-        .to_string();
-
     // Дубль заголовка — отказ, а не вторая строка.
     let (err, text) = call(
         &http,
@@ -195,6 +256,10 @@ async fn mcp_2270_paths_over_the_wire() {
     )
     .await;
     assert!(err, "дубль title отказывает: {text}");
+    assert!(
+        text.contains("duplicates forbidden"),
+        "отказ дубля называет ветку, а не чужую причину: {text}"
+    );
     assert!(
         !text.contains("\"number\""),
         "дубль не отдаёт number: {text}"
@@ -243,8 +308,8 @@ async fn mcp_2270_paths_over_the_wire() {
     );
     let comment_id = parse_comment_id(&receipt);
     assert!(
-        receipt.contains("url: http"),
-        "url комментария в квитанции: {receipt}"
+        receipt.contains(&format!("#issuecomment-{comment_id}")),
+        "url комментария именно этого id в квитанции: {receipt}"
     );
 
     let (err, text) = call(
@@ -311,6 +376,22 @@ async fn mcp_2270_paths_over_the_wire() {
     .await;
     assert!(!err, "Attachment: с URL проходит: {text}");
 
+    // base_hash секции берём свежим чтением: промежуточные вызовы выше
+    // тело не меняли, но опора на давний снимок хрупка по построению.
+    let (err, fresh) = call(
+        &http,
+        stand.port,
+        "task_get",
+        json!({ "project": "stand", "number": number }),
+    )
+    .await;
+    assert!(!err, "свежая карточка для base_hash: {fresh}");
+    let base_hash = fresh
+        .lines()
+        .find_map(|l| l.strip_prefix("body_hash: "))
+        .expect("body_hash в свежей карточке")
+        .to_string();
+
     // --- Секция: ровно один источник на проводе. Счастливый blob-путь
     // стенд не гоняет (S3 не сконфигурирован — blob_put честно отказывает
     // «blob is not configured»); его happy-path пинит процессный тест
@@ -336,7 +417,10 @@ async fn mcp_2270_paths_over_the_wire() {
         json!({ "project": "stand", "number": number, "section": "План", "base_hash": base_hash }),
     )
     .await;
-    assert!(err, "ни одного источника — отказ: {text}");
+    assert!(
+        err && text.contains("content") && text.contains("absent"),
+        "ни одного источника — отказ с веткой отсутствия content: {text}"
+    );
     let (err, text) = call(
         &http,
         stand.port,
@@ -388,7 +472,15 @@ async fn mcp_2270_paths_over_the_wire() {
         json!({ "project": "stand", "number": number, "body": "## Постановка\n\nвторая версия\n\n## План\n\nновая секция из блоба\n" }),
     )
     .await;
-    assert!(!err, "правка тела: {text}");
+    assert!(!err, "правка тела 2: {text}");
+    let (err, text) = call(
+        &http,
+        stand.port,
+        "task_body",
+        json!({ "project": "stand", "number": number, "body": "## Постановка\n\nтретья версия\n\n## План\n\nновая секция из блоба\n" }),
+    )
+    .await;
+    assert!(!err, "правка тела 3: {text}");
     let (err, card) = call(
         &http,
         stand.port,
@@ -401,10 +493,60 @@ async fn mcp_2270_paths_over_the_wire() {
         card.contains("--- body history ---"),
         "блок истории: {card}"
     );
-    assert!(card.contains("truncated: no"), "окно без усечения: {card}");
     assert!(
-        card.contains("-первая версия") && card.contains("+вторая версия"),
-        "diff на проводе: {card}"
+        card.contains("history: shown 3 of 3 edits; truncated: no"),
+        "точный заголовок полного окна: {card}"
+    );
+    assert!(
+        card.contains("mock (earliest recorded)"),
+        "старейшая правка — earliest recorded с редактором: {card}"
+    );
+    let pos = |needle: &str| {
+        card.find(needle)
+            .unwrap_or_else(|| panic!("{needle} в истории: {card}"))
+    };
+    assert!(
+        pos("-первая версия") < pos("+вторая версия")
+            && pos("+вторая версия") < pos("-вторая версия")
+            && pos("-вторая версия") < pos("+третья версия"),
+        "порядок по возрастанию на проводе: {card}"
+    );
+    assert!(
+        pos("(earliest recorded)") < pos("-первая версия"),
+        "earliest-запись первой: {card}"
+    );
+    // Окно limit=2: новейшие две, предшественник — база диффа старейшей
+    // показанной; earliest recorded нет (старейшая показана — не она).
+    let (err, win) = call(
+        &http,
+        stand.port,
+        "task_get",
+        json!({ "project": "stand", "number": number, "history": true, "limit": 2 }),
+    )
+    .await;
+    assert!(!err, "history limit=2: {win}");
+    assert!(
+        win.contains("history: shown 2 of 3 edits; truncated: yes"),
+        "заголовок окна limit=2: {win}"
+    );
+    assert!(
+        win.contains("-первая версия")
+            && win.contains("+вторая версия")
+            && win.contains("-вторая версия")
+            && win.contains("+третья версия"),
+        "предшественник окна — база диффа: {win}"
+    );
+    assert!(
+        !win.contains("(earliest recorded)"),
+        "earliest только у старейшей правки истории: {win}"
+    );
+    let wpos = |needle: &str| {
+        win.find(needle)
+            .unwrap_or_else(|| panic!("{needle} в окне: {win}"))
+    };
+    assert!(
+        wpos("-первая версия") < wpos("-вторая версия"),
+        "окно по возрастанию: {win}"
     );
     // Граница after в будущем — пустое окно, а не ошибка.
     let (err, card) = call(
@@ -416,16 +558,82 @@ async fn mcp_2270_paths_over_the_wire() {
     .await;
     assert!(!err, "after в будущем: {card}");
     assert!(
-        card.contains("shown 0 of 0"),
+        card.contains("history: shown 0 of 0 edits; truncated: no"),
         "пустое окно после after: {card}"
     );
 
-    // --- session_export: compact не с молчаливой интерпретацией.
+    // --- session_export: успешные пути обоих режимов на проводе.
+    // Сессию создаёт мок-исполнитель стенда; его экспорт отдаёт живую
+    // форму {info, messages} под data-обёрткой с reasoning-деталями.
+    let created_session = http
+        .post(format!("http://127.0.0.1:{}/api/session", stand.mock_port))
+        .header("Authorization", format!("Bearer {BEARER}"))
+        .json(&json!({ "agent": "tester", "title": "стенд экспорта 2270" }))
+        .send()
+        .await
+        .expect("создание сессии мока");
+    let created_session: Value = created_session.json().await.expect("сессия мока — JSON");
+    let session_id = created_session["data"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("id сессии мока: {created_session}"))
+        .to_string();
+    let (err, full) = call(
+        &http,
+        stand.port,
+        "session_export",
+        json!({ "session": session_id }),
+    )
+    .await;
+    assert!(!err, "полный экспорт: {full}");
+    let full_json: Value = serde_json::from_str(&full)
+        .unwrap_or_else(|e| panic!("полный экспорт — JSON ({e}): {full}"));
+    assert!(
+        full_json.get("data").is_none(),
+        "обёртка data снята на проводе: {full}"
+    );
+    assert_eq!(full_json["info"]["id"], session_id, "info на месте: {full}");
+    assert!(
+        full.contains("скрытое-рассуждение-2270") && full.contains("enc-2270"),
+        "полный режим отдаёт дамп целиком, reasoning на месте: {full}"
+    );
+    assert!(
+        full.contains(&"x".repeat(2500)) && full.contains(&"y".repeat(3000)),
+        "полный режим не урезает длинные строки: {full}"
+    );
+    let (err, compact) = call(
+        &http,
+        stand.port,
+        "session_export",
+        json!({ "session": session_id, "compact": true }),
+    )
+    .await;
+    assert!(!err, "компактный экспорт: {compact}");
+    let compact_json: Value = serde_json::from_str(&compact)
+        .unwrap_or_else(|e| panic!("компакт — JSON ({e}): {compact}"));
+    assert!(
+        compact_json.get("data").is_none(),
+        "обёртка data снята и в компакте: {compact}"
+    );
+    assert!(
+        !compact.contains("скрытое-рассуждение-2270")
+            && !compact.contains("reasoningEncryptedContent")
+            && !compact.contains("enc-2270"),
+        "compact выбрасывает reasoning: {compact}"
+    );
+    assert!(
+        compact.contains("[truncated: showing 2000 of 2500 chars]")
+            && compact.contains("[truncated: showing 2000 of 3000 chars]"),
+        "compact урезает вывод и аргумент с пометкой: {compact}"
+    );
+    assert!(
+        compact.contains("\"bash\"") && compact.contains("ответ-2270"),
+        "compact сохраняет имя инструмента и тексты: {compact}"
+    );
     let (err, text) = call(
         &http,
         stand.port,
         "session_export",
-        json!({ "session": "ses_missing_2270", "compact": "yes" }),
+        json!({ "session": session_id, "compact": "yes" }),
     )
     .await;
     assert!(
@@ -433,13 +641,14 @@ async fn mcp_2270_paths_over_the_wire() {
         "compact строкой — отказ: {text}"
     );
 
-    // --- docs_edit на проводе: фрагмент, нет якоря, no-op.
+    // --- docs_edit на проводе: фрагмент, нет якоря, no-op, множественный
+    // якорь и replace_all; квитанция — байты/строки/хеши до→после (UC-2).
     let slug = "Experience/platform/Правка2270стенд";
     let (err, text) = call(
         &http,
         stand.port,
         "docs_write",
-        json!({ "slug": slug, "content": "# Док\n\n## Раздел А\n\nстарый фрагмент\n\n## Раздел Б\n\nне трогать\n" }),
+        json!({ "slug": slug, "content": "# Док\n\n## Раздел А\n\nстарый фрагмент\n\n## Раздел Б\n\nне трогать\n\nповтор\n\nповтор\n" }),
     )
     .await;
     assert!(!err, "seed дока: {text}\n{}", dump("docs"));
@@ -454,6 +663,62 @@ async fn mcp_2270_paths_over_the_wire() {
     assert!(
         receipt.contains("replacements: 1"),
         "квитанция docs_edit: {receipt}"
+    );
+    let (bytes_before, bytes_after) = receipt_pair(&receipt, "bytes");
+    let (lines_before, lines_after) = receipt_pair(&receipt, "lines");
+    let (hash_before, hash_after) = receipt_hashes(&receipt);
+    assert!(
+        bytes_before > 0 && lines_before == lines_after && bytes_before != bytes_after,
+        "байты и строки до→после в квитанции: {receipt}"
+    );
+    assert!(
+        hash_before.len() == 40
+            && hash_after.len() == 40
+            && hash_before.chars().all(|c| c.is_ascii_hexdigit())
+            && hash_after.chars().all(|c| c.is_ascii_hexdigit())
+            && hash_before != hash_after,
+        "doc_hash до→после в квитанции: {receipt}"
+    );
+    // Множественный якорь без replace_all — отказ с числом и строками.
+    let (err, text) = call(
+        &http,
+        stand.port,
+        "docs_edit",
+        json!({ "slug": slug, "old": "повтор", "new": "x" }),
+    )
+    .await;
+    assert!(
+        err && text.contains("anchor-multi") && text.contains("2 occurrences"),
+        "anchor-multi с числом вхождений: {text}"
+    );
+    assert!(
+        text.contains("lines"),
+        "anchor-multi называет строки: {text}"
+    );
+    let (err, doc) = call(&http, stand.port, "docs_read", json!({ "slug": slug })).await;
+    assert!(
+        !err && doc.matches("повтор").count() == 2,
+        "anchor-multi отказал без записи: {doc}"
+    );
+    // replace_all проходит: две замены, поля квитанции на месте.
+    let (err, receipt) = call(
+        &http,
+        stand.port,
+        "docs_edit",
+        json!({ "slug": slug, "old": "повтор", "new": "x", "replace_all": true }),
+    )
+    .await;
+    assert!(!err, "replace_all: {receipt}");
+    assert!(
+        receipt.contains("replacements: 2"),
+        "квитанция replace_all: {receipt}"
+    );
+    let (b_before, b_after) = receipt_pair(&receipt, "bytes");
+    let (l_before, l_after) = receipt_pair(&receipt, "lines");
+    let (h_before, h_after) = receipt_hashes(&receipt);
+    assert!(
+        b_after < b_before && l_before == l_after && h_before != h_after,
+        "поля квитанции replace_all: {receipt}"
     );
     let (err, doc) = call(&http, stand.port, "docs_read", json!({ "slug": slug })).await;
     assert!(
@@ -479,6 +744,98 @@ async fn mcp_2270_paths_over_the_wire() {
     )
     .await;
     assert!(err && text.contains("no-op"), "no-op — отказ: {text}");
+
+    // --- fm CRLF на проводе (#2226): сиды вики стенда с CRLF-шапками.
+    // Валидная шапка — Refreshed: блок пересобран с LF, тело после
+    // закрывающего делимитера сохранено байт-в-байт.
+    let (err, receipt) = call(
+        &http,
+        stand.port,
+        "docs_append",
+        json!({ "slug": "Experience/platform/CrlfValid2270", "line": "новая строка CRLF" }),
+    )
+    .await;
+    assert!(!err, "append в CRLF-док: {receipt}");
+    assert!(
+        receipt.contains("lastmod refreshed") && !receipt.contains("unreadable"),
+        "валидная CRLF-шапка — Refreshed, не Unreadable: {receipt}"
+    );
+    let (err, doc) = call(
+        &http,
+        stand.port,
+        "docs_read",
+        json!({ "slug": "Experience/platform/CrlfValid2270" }),
+    )
+    .await;
+    assert!(!err, "чтение CRLF-дока: {doc}");
+    assert!(
+        doc.starts_with("---\ntitle: CRLF\n"),
+        "блок шапки пересобран с LF: {doc:?}"
+    );
+    assert!(
+        !doc.contains("lastmod: 2026-01-01"),
+        "lastmod освежён: {doc:?}"
+    );
+    assert!(
+        doc.contains("тело CRLF\r\n"),
+        "тело после делимитера байт-в-байт: {doc:?}"
+    );
+    assert!(
+        doc.ends_with("новая строка CRLF\n"),
+        "строка дописана в конец: {doc:?}"
+    );
+    // Бесключевая шапка с делимитером — Unreadable без изменений дока;
+    // append проходит, дата не тронута, квитанция называет пропуск.
+    let keyless_seed = "---\r\nпросто текст\r\n---\r\n\r\nтело без ключей\r\n";
+    let (err, receipt) = call(
+        &http,
+        stand.port,
+        "docs_append",
+        json!({ "slug": "Experience/platform/CrlfKeyless2270", "line": "строка без ключей" }),
+    )
+    .await;
+    assert!(!err, "append в бесключевой CRLF-док: {receipt}");
+    assert!(
+        receipt.contains("fm block unreadable"),
+        "бесключевая CRLF-шапка — Unreadable: {receipt}"
+    );
+    let (err, doc) = call(
+        &http,
+        stand.port,
+        "docs_read",
+        json!({ "slug": "Experience/platform/CrlfKeyless2270" }),
+    )
+    .await;
+    assert!(
+        !err && doc.starts_with(keyless_seed) && doc.ends_with("строка без ключей\n"),
+        "док неизменён до дописанной строки: {doc:?}"
+    );
+    // Тематический разрыв без закрывающего делимитера — NoHeader:
+    // fm не изобретён, документ до строки неизменён.
+    let thematic_seed = "---\r\n\r\nтекст после разрыва\r\n";
+    let (err, receipt) = call(
+        &http,
+        stand.port,
+        "docs_append",
+        json!({ "slug": "Experience/platform/CrlfThematic2270", "line": "строка после разрыва" }),
+    )
+    .await;
+    assert!(!err, "append после разрыва: {receipt}");
+    assert!(
+        receipt.contains("no fm header"),
+        "тематический разрыв — NoHeader: {receipt}"
+    );
+    let (err, doc) = call(
+        &http,
+        stand.port,
+        "docs_read",
+        json!({ "slug": "Experience/platform/CrlfThematic2270" }),
+    )
+    .await;
+    assert!(
+        !err && doc.starts_with(thematic_seed) && doc.ends_with("строка после разрыва\n"),
+        "док неизменён до дописанной строки: {doc:?}"
+    );
 
     drop(stand);
     let _ = std::fs::remove_dir_all(&dir);
