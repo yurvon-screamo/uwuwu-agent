@@ -125,6 +125,7 @@ impl Carrier {
             task,
             body: self.body.clone(),
             comments: self.comments.clone(),
+            comments_total: None,
         }
     }
 }

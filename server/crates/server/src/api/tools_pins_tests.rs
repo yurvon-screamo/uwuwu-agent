@@ -4037,3 +4037,226 @@ async fn docs_grep_accepts_256_scalar_pattern_in_both_alphabets() {
         );
     }
 }
+
+/// #2331 (тест-контур): листание ленты окнами по 7 разбивает её без
+/// дублей и пропусков; повтор первого окна после прочих даёт то же.
+#[tokio::test]
+async fn task_get_comments_windows_partition_feed_2331_tester() {
+    // Arrange
+    let tools = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "title": "пин разбиения ленты 2331", "body": "## Постановка\n\nx\n" }),
+    )
+    .await
+    .expect("create");
+    let number = serde_json::from_str::<Value>(&created).expect("квитанция")["number"]
+        .as_u64()
+        .expect("number");
+    for i in 0..23u32 {
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": format!("пин2331-{i:02}") }),
+        )
+        .await
+        .expect("comment");
+    }
+    let markers = |card: &str| -> Vec<u32> {
+        let mut found: Vec<(usize, u32)> = Vec::new();
+        for i in 0..23u32 {
+            if let Some(at) = card.find(&format!("пин2331-{i:02}")) {
+                found.push((at, i));
+            }
+        }
+        found.sort_by_key(|(at, _)| *at);
+        found.into_iter().map(|(_, i)| i).collect()
+    };
+
+    // Act + Assert: окна от свежего края, внутри — возрастание.
+    let mut seen: Vec<u32> = Vec::new();
+    let mut first_card = String::new();
+    for (offset, want) in [
+        (0usize, (16..23).collect::<Vec<u32>>()),
+        (7, (9..16).collect::<Vec<u32>>()),
+        (14, (2..9).collect::<Vec<u32>>()),
+        (21, vec![0, 1]),
+    ] {
+        let card = call(
+            &tools,
+            "task_get",
+            json!({ "number": number, "comments_offset": offset, "comments_limit": 7 }),
+        )
+        .await
+        .expect("окно");
+        if offset == 0 {
+            first_card = card.clone();
+        }
+        assert_eq!(markers(&card), want, "offset {offset}: {card}");
+        seen.extend(markers(&card));
+    }
+    seen.sort_unstable();
+    assert_eq!(seen, (0..23).collect::<Vec<u32>>(), "разбиение без дублей");
+    let again = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_offset": 0, "comments_limit": 7 }),
+    )
+    .await
+    .expect("повтор");
+    assert_eq!(again, first_card, "повтор первого окна идентичен");
+}
+
+/// #2331 (тест-контур): края окна — пустая лента без секции, точный
+/// конец 500 допустим, нецелые значения и строка — громкие отказы,
+/// null трактуется как отсутствие аргумента (прецедент history).
+#[tokio::test]
+async fn task_get_comments_window_edges_2331_tester() {
+    // Arrange
+    let tools = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "title": "пин краёв окна 2331", "body": "## Постановка\n\nx\n" }),
+    )
+    .await
+    .expect("create");
+    let number = serde_json::from_str::<Value>(&created).expect("квитанция")["number"]
+        .as_u64()
+        .expect("number");
+
+    // Пустая лента: сдвинутое окно — как прежде, без секции.
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_offset": 5, "comments_limit": 3 }),
+    )
+    .await
+    .expect("окно пустой ленты");
+    assert!(!card.contains("--- comments"), "секции нет: {card}");
+
+    for i in 0..3u32 {
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": format!("край2331-{i}") }),
+        )
+        .await
+        .expect("comment");
+    }
+    // Конец окна ровно 500 — допустим (пустое окно называет total).
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_offset": 490, "comments_limit": 10 }),
+    )
+    .await
+    .expect("конец окна 500");
+    assert!(
+        card.contains("--- comments (shown 0 of 3; offset 490) ---"),
+        "границы у капа: {card}"
+    );
+    // Нецелые и строковые значения — отказы с именем аргумента.
+    for args in [
+        json!({ "comments_limit": 2.5 }),
+        json!({ "comments_limit": "10" }),
+        json!({ "comments_offset": 1.5 }),
+    ] {
+        let mut full = json!({ "number": number });
+        full.as_object_mut()
+            .expect("object")
+            .extend(args.as_object().expect("object").clone());
+        let err = call(&tools, "task_get", full.clone())
+            .await
+            .expect_err("нецелое значение окна");
+        assert!(
+            err.contains("comments_"),
+            "отказ называет аргумент: {args} -> {err}"
+        );
+    }
+    // Null = аргумента нет: дефолтная карточка со всеми тремя.
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_offset": null, "comments_limit": null }),
+    )
+    .await
+    .expect("null-окно");
+    assert!(card.contains("край2331-2"), "новейший показан: {card}");
+    assert!(card.contains("of 3"), "честный total: {card}");
+    // Несуществующая строка с оконными аргументами — отказ, не пустота.
+    let err = call(
+        &tools,
+        "task_get",
+        json!({ "number": 987654321u64, "comments_offset": 1 }),
+    )
+    .await
+    .expect_err("нет задачи");
+    assert!(!err.is_empty(), "отказ непуст");
+}
+
+/// #2331 (контракт п. 7): окно комментариев независимо от окна
+/// истории — `limit` истории не режет ленту, окно ленты не трогает историю.
+#[tokio::test]
+async fn task_get_comments_window_independent_of_history_2331_tester() {
+    // Arrange: три версии тела и пять комментариев.
+    let tools = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "title": "пин окна и истории 2331", "body": "## Постановка\n\nпервая\n" }),
+    )
+    .await
+    .expect("create");
+    let number = serde_json::from_str::<Value>(&created).expect("квитанция")["number"]
+        .as_u64()
+        .expect("number");
+    for body in ["## Постановка\n\nвторая\n", "## Постановка\n\nтретья\n"]
+    {
+        call(
+            &tools,
+            "task_body",
+            json!({ "number": number, "body": body }),
+        )
+        .await
+        .expect("body");
+    }
+    for i in 0..5u32 {
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": format!("гист2331-{i}") }),
+        )
+        .await
+        .expect("comment");
+    }
+
+    // Act: история урезана до 1, окно ленты — старые два.
+    let card = call(
+        &tools,
+        "task_get",
+        json!({
+            "number": number, "history": true, "limit": 1,
+            "comments_offset": 3, "comments_limit": 2
+        }),
+    )
+    .await
+    .expect("get с обоими окнами");
+    assert!(
+        card.contains("history: shown 1 of 3 edits"),
+        "история урезана своим лимитом: {card}"
+    );
+    assert!(
+        card.contains("--- comments (shown 2 of 5; offset 3) ---"),
+        "окно ленты своим заголовком: {card}"
+    );
+    assert!(
+        card.contains("гист2331-0") && card.contains("гист2331-1"),
+        "старейшие окна показаны: {card}"
+    );
+    assert!(
+        !card.contains("гист2331-4"),
+        "новейшие пропущены окном ленты: {card}"
+    );
+}
