@@ -1812,4 +1812,49 @@ mod tests {
         assert_eq!(data[1]["type"], "compaction");
         assert_eq!(data[1]["status"], "completed");
     }
+
+    /// Граница строгого `>` (#2267, тест): ответ ровно в миллисекунду
+    /// завершённой компакции не «после» неё — completed остаётся головой.
+    #[tokio::test]
+    async fn reply_at_compaction_instant_does_not_lead_the_tail() {
+        let store = Arc::new(Store::default());
+        let mut s = mock_session("ses_edge");
+        s.compacted_ms = Some(100);
+        s.reply = Some((100, "spawn reply".into()));
+        store
+            .sessions
+            .lock()
+            .expect("store")
+            .insert(s.id.clone(), s);
+        let (status, Json(body)) = message_tail(store, "ses_edge".into()).await;
+        assert_eq!(status, StatusCode::OK);
+        let data = body["data"].as_array().expect("хвост — массив");
+        assert_eq!(
+            data[0]["type"], "compaction",
+            "голова — completed: {data:?}"
+        );
+        assert_eq!(data[0]["status"], "completed");
+    }
+
+    /// running поверх completed (#2267, тест): гард running-маркера
+    /// доминирует — свежий ответ не обгоняет ни одну compaction-запись.
+    #[tokio::test]
+    async fn running_marker_dominates_completed_and_reply() {
+        let store = Arc::new(Store::default());
+        let mut s = mock_session("ses_both");
+        s.compaction_ms = Some(300);
+        s.compacted_ms = Some(100);
+        s.reply = Some((400, "spawn reply".into()));
+        store
+            .sessions
+            .lock()
+            .expect("store")
+            .insert(s.id.clone(), s);
+        let (status, Json(body)) = message_tail(store, "ses_both".into()).await;
+        assert_eq!(status, StatusCode::OK);
+        let data = body["data"].as_array().expect("хвост — массив");
+        assert_eq!(data[0]["type"], "compaction", "голова — маркер: {data:?}");
+        assert_eq!(data[0]["status"], "running");
+        assert_eq!(data[1]["status"], "completed");
+    }
 }

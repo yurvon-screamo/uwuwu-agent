@@ -85,6 +85,20 @@ else
   ok "негатив: список вместо mapping отвергнут"
 fi
 
+printf -- '---\njust text\n---\n' > "$TMP/scalar.md"
+if fm_ok "$TMP/scalar.md"; then
+  bad "негатив: скаляр вместо mapping прошёл"
+else
+  ok "негатив: скаляр вместо mapping отвергнут"
+fi
+
+printf -- '---\n{}\n---\n' > "$TMP/emptydict.md"
+if fm_ok "$TMP/emptydict.md"; then
+  bad "негатив: пустой dict прошёл"
+else
+  ok "негатив: пустой dict отвергнут"
+fi
+
 printf -- 'текст перед шапкой\n---\nname: control\n---\n' > "$TMP/late.md"
 if fm_ok "$TMP/late.md"; then
   bad "негатив: шапка не с первой строки прошла"

@@ -172,4 +172,19 @@ describe("opencode-go bypass", () => {
       }
     })
   })
+
+  test("isolateLogs восстанавливает прежний sink при исключении и снимает свой без прежнего (#2267-пин)", async () => {
+    const LOG_SINK = Symbol.for("sticky-retry.log-sink")
+    const globals = globalThis as { [key: symbol]: unknown }
+    const sentinel = (_line: string): void => {}
+    globals[LOG_SINK] = sentinel
+    try {
+      await expect(isolateLogs(async () => { throw new Error("probe-2267") })).rejects.toThrow("probe-2267")
+      expect(globals[LOG_SINK]).toBe(sentinel)
+    } finally {
+      delete globals[LOG_SINK]
+    }
+    await isolateLogs(async () => {})
+    expect(LOG_SINK in globals).toBe(false)
+  })
 })
