@@ -145,6 +145,7 @@ impl DreamerUseCase {
             if !self.is_fresh_candidate(s, now)
                 || self.held_by_live_job(s).await
                 || self.held_by_unfinished_turn(s, now).await
+                || self.held_by_compaction(s, now).await
             {
                 continue;
             }
@@ -364,6 +365,7 @@ impl DreamerUseCase {
             if s.busy
                 || self.held_by_live_job(s).await
                 || self.held_by_unfinished_turn(s, now).await
+                || self.held_by_compaction(s, now).await
             {
                 return true;
             }
@@ -529,6 +531,35 @@ impl DreamerUseCase {
                     target = %s.id,
                     error = %e,
                     "Проба хода недоступна — сессия берётся (fail-open)"
+                );
+                false
+            }
+        }
+    }
+
+    /// Running-компакция сессии (#2271 срез B, #2234): compaction-сообщение
+    /// журнала — последнее над финальным ответом, поэтому проба хода его
+    /// не видит, а дример иначе спавнил поверх идущей компакции и та
+    /// терялась. Маркер моложе `TURN_STALE_MS` держит; старше — оборванный
+    /// ход, сессия берётся. Отказ пробы — fail-open с warn, как у соседних.
+    async fn held_by_compaction(&self, s: &SessionInfo, now: u64) -> bool {
+        match self.sessions.compaction_running_any(&s.id).await {
+            Ok(Some(started)) if now.saturating_sub(started) < TURN_STALE_MS => {
+                tracing::info!(
+                    event = "dreamer.compaction_running_skip",
+                    target = %s.id,
+                    age_min = now.saturating_sub(started) / 60_000,
+                    "Running-компакция — пост-обработка отложена"
+                );
+                true
+            }
+            Ok(_) => false,
+            Err(e) => {
+                tracing::warn!(
+                    event = "dreamer.compaction_probe_failed",
+                    target = %s.id,
+                    error = %e,
+                    "Проба компакции недоступна — сессия берётся (fail-open)"
                 );
                 false
             }

@@ -190,6 +190,25 @@ impl SessionRouter {
         )))
     }
 
+    /// Маркер running-компакции с веером по исполнителям (#2271, срез B):
+    /// семантика `background_busy_any` — первый Ok выигрывает, все отказы —
+    /// Err со списком причин. Прод-клиент читает голову хвоста журнала
+    /// (limit=1): компакция не головой — проба её не видит, как и у
+    /// сталл-гейта (#1857).
+    pub async fn compaction_running_any(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        let mut failures: Vec<String> = Vec::new();
+        for (name, gateway) in &self.all {
+            match gateway.compaction_running_ms(session).await {
+                Ok(started) => return Ok(started),
+                Err(e) => failures.push(format!("«{name}»: {e}")),
+            }
+        }
+        Err(UsecaseError::Session(format!(
+            "compaction_running {session} — executors: {}",
+            failures.join("; ")
+        )))
+    }
+
     /// Хвост assistant-сообщения с веером по исполнителям (#2150): первый
     /// Ok выигрывает, все отказы — Err со списком причин. Служит признаку
     /// «ход с тулой в полёте», который переживает тишину ленты.
