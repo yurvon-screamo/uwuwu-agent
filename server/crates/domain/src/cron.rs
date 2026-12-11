@@ -396,7 +396,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn days_from_civil_roundtrips() {
         for (y, m, d) in [(2026, 12, 11), (2024, 2, 29), (1970, 1, 1), (2000, 3, 1)] {
             let days = super::days_from_civil(y, m, d);
@@ -413,6 +412,7 @@ mod tests {
         assert_eq!((y, m, d), (2028, 2, 29));
     }
 
+    #[test]
     fn daily_due_next_day() {
         let s = Schedule::new(ScheduleKind::Daily(JstTime::new(6, 0).unwrap()));
         let last = ms(20771, 21, 0);
