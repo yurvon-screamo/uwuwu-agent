@@ -119,7 +119,6 @@ fn spawn_server(dir: &Path, config: &Path, stdout: &Path, stderr: &Path) -> Serv
             .env("UWUWU_SERVER_CONFIG", config)
             .env("UWUWU_SERVER_STATE", dir.join("state.json"))
             .env("GH_TOKEN", "test")
-            .env("UWUWU_SERVER_BEARER", "test")
             .env("UWUWU_OPENCODE_PASSWORD", "mockpass")
             .stdout(Stdio::from(
                 fs::File::create(stdout).expect("stdout-лог открыт"),

@@ -191,7 +191,6 @@ bot_debounce_ms = 60000
         .env_remove("PORT")
         .env("UWUWU_SERVER_CONFIG", &cfg)
         .env("GH_TOKEN", "test")
-        .env("UWUWU_SERVER_BEARER", "test")
         .env("UWUWU_OPENCODE_PASSWORD", "mockpass")
         .stdout(Stdio::from(
             std::fs::File::create(&log).expect("лог открыт"),
@@ -299,7 +298,6 @@ fn missing_required_section_fails_startup_with_section_name() {
         .env("UWUWU_SERVER_CONFIG", &cfg)
         .env("UWUWU_SERVER_STATE", dir.join("state.json"))
         .env("GH_TOKEN", "test")
-        .env("UWUWU_SERVER_BEARER", "test")
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr_file))
         .spawn()

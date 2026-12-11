@@ -10,9 +10,11 @@
 # активации в срез не едут: [quota] (#1822) требует свой env — без него
 # стенд отказывает старт громко, с экспортированным ключом — ходит на
 # настоящего api.z.ai (живая зависимость, результат зависит от квоты
-# подписки). Хвосты-кандидаты того же класса — [notify], [oauth] (NOTICED
-# плана #1822): allow-list держит их вне стендов автоматом. Пин утечки —
-# ops/stand/tests/stand_tests.sh (проба 5).
+# подписки). Хвост того же класса — [notify]: allow-list держит его вне
+# стендов автоматом. Пин утечки — ops/stand/tests/stand_tests.sh.
+# [oauth] стенду теперь нужна всегда (гейт /mcp только OAuth, #2318):
+# стенд дописывает СВОЮ loopback-секцию хелпером ниже — продовая из
+# среза не едет (issuer чужого порта).
 #
 # Использование:
 #   source "$(dirname "$0")/stand_config.sh"
@@ -44,4 +46,44 @@ stand_append_runtime_sections() { # $1 — файл конфига стенда
       stand_slice_section "$src" "$sec" >> "$1"
     fi
   done
+}
+
+# stand_append_oauth_section FILE PORT — дописать loopback-[oauth] стенда
+# (issuer/resource на фактический порт сервера) в конфиг стенда. Секция
+# уже есть — пропуск (гард двойной записи, как у среза выше).
+stand_append_oauth_section() { # $1 — файл конфига, $2 — порт сервера
+  if grep -q "^\[oauth\]" "$1"; then
+    return 0
+  fi
+  cat >> "$1" <<EOF
+
+[oauth]
+issuer = "http://127.0.0.1:$2"
+resource = "http://127.0.0.1:$2/mcp"
+password_env = "UWUWU_OAUTH_LOGIN_PASSWORD"
+EOF
+}
+
+# stand_fetch_oauth_token PORT PASSWORD TOKEN_FILE — дождаться /health
+# живого сервера стенда (liveness без секретов, #2318) и пройти
+# OAuth-флоу (oauth_token.py рядом), записав access-токен в TOKEN_FILE
+# (мок читает файл на каждый вызов). Таймаут/отказ флоу — громкий
+# return 1: под set -e стенд умирает здесь, а не на позднем 401.
+stand_fetch_oauth_token() { # $1 — порт, $2 — пароль, $3 — файл токена
+  local dir port tNow deadline
+  dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  port="$1"
+  deadline=$(( $(date +%s) + 30 ))
+  while :; do
+    if [ "$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health")" = "200" ]; then
+      break
+    fi
+    tNow="$(date +%s)"
+    if [ "$tNow" -ge "$deadline" ]; then
+      echo "stand_fetch_oauth_token: /health на порту $port не ответил за 30с" >&2
+      return 1
+    fi
+    sleep 1
+  done
+  python3 "$dir/oauth_token.py" "http://127.0.0.1:$port" "$2" > "$3"
 }

@@ -197,9 +197,7 @@ jobs:
         run: bash server/ops/stand/tests/stand_tests.sh
 
   scripts-shell:
-    # контракт uwu-mcp-call.sh (#1852): офлайн-ветки сьютом scripts/uwu-mcp-call.test.sh
-    # (check-режим, валидация входа, JSONC-ридер, полный call-флоу под заглушкой bunx).
-    # Плюс strict-YAML-гейт шапок skills/*/SKILL.md (#2152) — ловит «двоеточие
+    # strict-YAML-гейт шапок skills/*/SKILL.md (#2152) — ловит «двоеточие
     # + пробел» в plain scalar до строгого консьюмера; python3+PyYAML на раннере.
     # Карликовая джоба — только checkout+bash, node предустановлен на раннере.
     name: scripts shell tests
@@ -209,8 +207,6 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - name: uwu-mcp-call script tests
-        run: bash scripts/uwu-mcp-call.test.sh
       - name: skills frontmatter tests
         run: bash scripts/skills-frontmatter.test.sh
 

@@ -10,7 +10,6 @@ use uwuwu_usecase::{BoardPlan, Mode, TickPlan};
 pub const ENV_CONFIG: &str = "UWUWU_SERVER_CONFIG";
 pub const ENV_GH_TOKEN: &str = "GH_TOKEN";
 pub const ENV_OPENCODE_PASSWORD: &str = "UWUWU_OPENCODE_PASSWORD";
-pub const ENV_BEARER: &str = "UWUWU_SERVER_BEARER";
 pub const ENV_STATE_PATH: &str = "UWUWU_SERVER_STATE";
 pub const ENV_MODE: &str = "UWUWU_SERVER_MODE";
 pub const ENV_OPENCODE_GATE: &str = "UWUWU_OPENCODE_GATE";
@@ -530,7 +529,6 @@ pub struct Secrets {
     pub opencode_gate_cookie: Option<String>,
     /// Gitea-токены PR-гейта: host → token (#1269).
     pub gitea_tokens: HashMap<String, String>,
-    pub bearer: String,
     /// Пароль владельца для /oauth/login (#1814): Some — секция [oauth]
     /// есть и env задан; None — OAuth выключен, страница логина 404.
     pub oauth_login_password: Option<String>,
@@ -1294,9 +1292,6 @@ impl Config {
         let gh_token = non_empty_env(ENV_GH_TOKEN).ok_or_else(|| {
             ConfigError::Validation(format!("{ENV_GH_TOKEN} обязателен (доступ к hub)"))
         })?;
-        let bearer = non_empty_env(ENV_BEARER).ok_or_else(|| {
-            ConfigError::Validation(format!("{ENV_BEARER} обязателен (HTTP/MCP гейт)"))
-        })?;
         let opencode_password = non_empty_env(ENV_OPENCODE_PASSWORD);
         let opencode_gate_cookie = non_empty_env(ENV_OPENCODE_GATE);
         let gitea_tokens = match non_empty_env(ENV_GITEA_TOKENS) {
@@ -1335,7 +1330,6 @@ impl Config {
             opencode_password,
             opencode_gate_cookie,
             gitea_tokens,
-            bearer,
             oauth_login_password,
             database_url,
         })
@@ -1814,7 +1808,6 @@ env_root = "/tmp/env"
             }
         }
         let _gh = EnvGuard::set(ENV_GH_TOKEN, "test");
-        let _bearer = EnvGuard::set(ENV_BEARER, "test");
         let _absent = EnvGuard::remove(KEY);
         let raw = format!(
             "{}\n[oauth]\nissuer = \"https://auth.example\"\nresource = \"https://auth.example/mcp\"\npassword_env = \"{KEY}\"\n",
@@ -1824,7 +1817,6 @@ env_root = "/tmp/env"
         let res = cfg.secrets();
         // Гварды сняты в конце скоупа; результат проверяем после восстановления.
         drop(_gh);
-        drop(_bearer);
         drop(_absent);
         let err = res.expect_err("секция без env должна валить старт");
         assert!(

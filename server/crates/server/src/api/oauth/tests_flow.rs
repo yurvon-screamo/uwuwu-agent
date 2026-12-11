@@ -264,11 +264,7 @@ fn mcp_app(gate: Option<std::sync::Arc<super::OauthGate>>) -> axum::Router {
         blob_usecase(),
         std::sync::Arc::new(StubCronState::default()),
     );
-    let state = std::sync::Arc::new(crate::api::McpState {
-        bearer: std::sync::Arc::new("test-bearer".to_string()),
-        tools,
-        oauth: gate,
-    });
+    let state = std::sync::Arc::new(crate::api::McpState { tools, oauth: gate });
     crate::api::mcp_router(state)
 }
 
@@ -291,10 +287,10 @@ async fn login_pages_carry_no_store_headers() {
     }
 }
 
-/// Без секции [oauth] запрос без верного bearer — прежний 401
-/// без challenge, как до задачи (регрессионный тест гейта).
+/// Без секции [oauth] гейт выключен — fail-closed 401 на любой токен,
+/// включая бывший статичный bearer (#2318: тихого обхода нет).
 #[tokio::test]
-async fn oauth_disabled_still_requires_bearer() {
+async fn oauth_disabled_is_fail_closed() {
     let mcp = mcp_app(None);
     for token in ["", "Bearer wrong"] {
         let mut headers = vec![("content-type", "application/json".to_string())];
@@ -383,12 +379,13 @@ async fn anonymous_authorize_returns_after_login() {
     let page = String::from_utf8_lossy(&body);
     assert!(page.contains(&client_id), "согласие называет клиента");
 }
-/// Регрессия UC-2/NFT-1: статичный bearer проходит при включённом OAuth.
+/// Статичный bearer отклоняется и при включённом OAuth (#2318):
+/// единственный путь — OAuth-токен, статичный секрет не принимается.
 #[tokio::test]
-async fn static_bearer_still_works_with_oauth_on() {
+async fn static_bearer_is_rejected_with_oauth_on() {
     let (_router, gate, _, _dir) = stand().await;
     let mcp = mcp_app(Some(gate));
-    let (status, _, bytes) = post(
+    let (status, headers, _) = post(
         &mcp,
         "/mcp",
         vec![
@@ -398,12 +395,12 @@ async fn static_bearer_still_works_with_oauth_on() {
         axum::body::Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#),
     )
     .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "{}",
-        String::from_utf8_lossy(&bytes)
-    );
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "статичный bearer — 401");
+    let challenge = headers
+        .get("www-authenticate")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(challenge.contains("resource_metadata="), "{challenge}");
 }
 
 /// Чужой bearer при включённом OAuth — 401 с challenge.

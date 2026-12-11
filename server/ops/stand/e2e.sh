@@ -72,7 +72,6 @@ ports="$(stand_pick_ports 3)"
 read -r PORT_SRV_D PORT_MOCK_D MOCK2_PORT_D <<<"$ports"
 PORT_MOCK="${PORT_MOCK:-$PORT_MOCK_D}"; PORT_SRV="${PORT_SRV:-$PORT_SRV_D}"
 MOCK2_PORT="${MOCK2_PORT:-$MOCK2_PORT_D}"
-BEARER="${UWUWU_SERVER_BEARER:-stand-e2e-bearer}"
 # config.secrets() валидирует GH_TOKEN безусловно (non_empty_env), хотя
 # observe/live-стенд GitHub не зовёт (моки): без ручки скрипт молча
 # полагается на GH_TOKEN окружения хоста; тут — явная ручка (паттерн
@@ -83,6 +82,7 @@ SEED_N=2046
 # (параллельные прогоны и внешние чистки /tmp — изоляция в scratch канона)
 RUN_DIR="${UWUWU_STAND_RUN_DIR:-$(mktemp -d /tmp/uwuwu-stand-XXXXXX)}"
 mkdir -p "$RUN_DIR"
+TOKEN_FILE="$RUN_DIR/mcp-token"  # OAuth-токен стенда (#2318): свежий после каждого старта сервера
 LOG_MOCK="$RUN_DIR/mock.log"
 LOG_SRV_OBS="$RUN_DIR/server-observe.log"
 LOG_SRV_LIVE="$RUN_DIR/server-live.log"
@@ -96,6 +96,7 @@ STATE="$RUN_DIR/state.json"
 CONFIG="$RUN_DIR/config.memory.toml"
 sed "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|" \
   ops/config.memory.toml > "$CONFIG"
+stand_append_oauth_section "$CONFIG" "$PORT_SRV"
 MOCK_PID=""; SRV_PID=""; MOCK2_PID=""
 
 say()  { printf '\033[1;34m[e2e]\033[0m %s\n' "$*"; }
@@ -119,7 +120,7 @@ trap cleanup EXIT
 
 mcp() { # MCP-вызов на локальный сервер
   curl -s --max-time 10 -X POST "http://127.0.0.1:$PORT_SRV/mcp" \
-    -H "Authorization: Bearer $BEARER" -H 'Content-Type: application/json' \
+    -H "Authorization: Bearer $(cat "$TOKEN_FILE" 2>/dev/null)" -H 'Content-Type: application/json' \
     -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"
 }
 task_status() { # статус строки через task_get (по умолчанию — seed фазы)
@@ -146,17 +147,18 @@ rm -f "$STATE"
 
 say "фаза 1: observe не заряжает счётчики петель"
 MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 \
+  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=300 \
   MOCK_VERDICTS="result:request_changes+die" \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=observe \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:In Progress" RUST_LOG=info \
   "$BIN_SRV" >"$LOG_SRV_OBS" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 sleep 25   # 2+ тика (poll 10с)
 kill "$SRV_PID" 2>/dev/null || true; wait "$SRV_PID" 2>/dev/null || true; SRV_PID=""
 sleep 1
@@ -173,10 +175,11 @@ say "фаза 2: live-цикл с ре-энтри (result request_changes+die �
 rm -f "$STATE"
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:Design" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_LIVE" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 # сценарий вердиктов: первое ревью результата — на доработку (с мёртвой
 # dev-ячейкой), дальше approve
 SEEN_OK=0
@@ -255,16 +258,17 @@ stand_append_runtime_sections "$CONFIG_BOUND"
 LOG_MOCK_BOUND="$RUN_DIR/mock-boundary.log"
 LOG_SRV_BOUND="$RUN_DIR/server-boundary.log"
 MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 MOCK_VERDICTS="plan:approve" \
+  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=300 MOCK_VERDICTS="plan:approve" \
   "$BIN_MOCK" >"$LOG_MOCK_BOUND" 2>&1 &
 MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG_BOUND UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="2100:Design" RUST_LOG=info \
   "$BIN_SRV" >"$LOG_SRV_BOUND" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 SEEN=0
 while [ $SEEN -lt 40 ]; do
   SEEN=$((SEEN + 1))
@@ -307,7 +311,7 @@ sed -e "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|" \
     ops/config.memory-multi.toml > "$CONFIG_MULTI"
 # мок-1 (дефолтный executor): agent-режим — ведёт uwuwu-цикл до Review
 MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 MOCK_VERDICTS="result:approve" \
+  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=300 MOCK_VERDICTS="result:approve" \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 sleep 1
@@ -316,7 +320,7 @@ sleep 1
 # идёт по существующей семантике dead-respawn-петли (луп-гвард → Needs
 # attention), без тишины
 MOCK_MODE=dead MOCK_PORT=$MOCK2_PORT MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN="$BEARER" \
+  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" \
   "$BIN_MOCK" >"$LOG_MOCK2" 2>&1 &
 MOCK2_PID=$!
 sleep 1
@@ -327,10 +331,11 @@ CONFIG_MULTI="$RUN_DIR/config-memory-multi.toml"
 sed "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|; s|http://127.0.0.1:8098|http://127.0.0.1:$MOCK2_PORT|" \
   ops/config.memory-multi.toml > "$CONFIG_MULTI"
 UWUWU_SERVER_CONFIG=$CONFIG_MULTI UWUWU_SERVER_MODE=live PORT=$PORT_SRV \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_N:Design;Задачи game-project-mock:2047:Design" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_MULTI" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 sleep 25   # 2+ тика: оба проекта спавнятся каждый на своём исполнителе
 # диагностика маршрутизации — по журналам моков (list endpoint честно
 # фильтрует мёртвые: #1163, dead-сессии mock-2 в list не попадают;
@@ -451,10 +456,11 @@ CONFIG_P4="$RUN_DIR/config-memory-p4.toml"
 sed "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|; s|http://127.0.0.1:8090|http://127.0.0.1:$PORT_SRV|" \
   ops/config.memory.toml > "$CONFIG_P4"
 UWUWU_SERVER_CONFIG=$CONFIG_P4 PORT=$PORT_SRV UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:In Progress" RUST_LOG=info \
   "$BIN_SRV" >"$LOG_SRV_P4" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 sleep 25   # 2+ тика: спавн держится гардом
 SPAWNS=$(grep -oE '"event":"spawn.done","number":'$SEED_N "$LOG_SRV_P4" | wc -l || true)
 [ "$SPAWNS" -eq 0 ] || fail "спавн случился поверх живой сессии env (гард молчит): $SPAWNS"
@@ -487,16 +493,17 @@ rm -f "$STATE"
 # недоступен: validate_runtime держит poll_sec >= 10; тот же запас 6 с
 # достигается сдвигом акта на 16 с. Ассерт и пре-регистр не трогаем.
 MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=16000 \
+  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=16000 \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:Design" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_ECHO" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 # Цикл Design → … → Review на дефолтных approve с лагом актов: дев-сессия
 # продолжается в In Progress (семейная ячейка), собственные комменты
 # срезаются на wake-тиках (wakeup.self_echo_sliced), чужой вердикт
@@ -561,10 +568,11 @@ rm -f "$STATE"
 LOG_SRV_BLIND="$RUN_DIR/server-blind.log"
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:In Progress" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_BLIND" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 sleep 25   # 2+ тика на слепоте: спавн держится
 SPAWNS=$(grep -oE '"event":"spawn.done"' "$LOG_SRV_BLIND" | wc -l || true)
 [ "$SPAWNS" -eq 0 ] || fail "спавн случился при недоступном исполнителе (слепой спавн): $SPAWNS"
@@ -601,10 +609,11 @@ MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:In Progress" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_GATE" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 sleep 25   # 2+ тика в окне заглушки: спавн держится
 SPAWNS=$(grep -oE '"event":"spawn.done"' "$LOG_SRV_GATE" | wc -l || true)
 [ "$SPAWNS" -eq 0 ] || fail "спавн случился в окне заглушки (HTML прошёл как «успешно пусто»): $SPAWNS"
@@ -667,10 +676,11 @@ MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG_PREEMPT UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="2046:In Progress:High;2048:In Progress:High;2049:In Progress:High;2050:In Progress:High" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_PRE" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 # тики до HeldCup: жертва 2046 спавнится и busy (не отвечает), кандидат
 # 2048 held — high-жертва не гасится (can_preempt false) → cup.preempt.no_victim
 SEEN=0
@@ -799,10 +809,11 @@ sleep 1
 # 9a: observe — внутренний гейт клина: кандидаты в логе, строка на доске
 UWUWU_SERVER_CONFIG=$CONFIG_SWEEP UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=observe \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="Задачи uwuwu:2049:Done:low:14;Задачи uwuwu:2050:Done:low:1" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_SWEEP" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 SEEN=0
 while [ $SEEN -lt 10 ]; do
   SEEN=$((SEEN + 1))
@@ -820,10 +831,11 @@ wait "$SRV_PID" 2>/dev/null || true
 rm -f "$STATE"
 UWUWU_SERVER_CONFIG=$CONFIG_SWEEP UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="Задачи uwuwu:2049:Done:low:14;Задачи uwuwu:2050:Done:low:1" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_SWEEP" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 SEEN=0
 while [ $SEEN -lt 10 ]; do
   SEEN=$((SEEN + 1))
@@ -856,10 +868,11 @@ MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG_NOSWEEP UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="Задачи uwuwu:2051:Done:low:14" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_NOSWEEP" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 # 4 тика: sweep_days=0 обязан держать сайдкар выключенным структурно
 sleep 45
 grep -aq '"event":"sweep.' "$LOG_SRV_NOSWEEP" \
@@ -884,15 +897,16 @@ sleep 1
 rm -f "$STATE"
 LOG_SRV_DREAM="$RUN_DIR/server-dream.log"
 MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 \
+  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=300 \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_DREAM" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 # юзер: рабочая сессия отработала (финал, токены > 0)
 WORK_RESP=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session" \
   -H 'Content-Type: application/json' -d '{"title":"dream-work-1306"}')
@@ -995,9 +1009,9 @@ sleep 1
 say "фаза 10 ок: revival → wakeup той же сессии (1:1), без revival — тишина"
 
 say "фаза 11: phantom-записи носителя → громкий отказ MCP-мутации (#1331)"
-wait_srv() { # /health под bearer до готовности (≤20с)
+wait_srv() { # /health (liveness без секретов, #2318) до готовности (≤20с)
   for _ in $(seq 1 20); do
-    curl -s --max-time 2 -H "Authorization: Bearer $BEARER" \
+    curl -s --max-time 2 \
       "http://127.0.0.1:$PORT_SRV/health" | grep -q . && return 0
     sleep 1
   done
@@ -1009,10 +1023,11 @@ LOG_SRV_HONEST="$RUN_DIR/server-honest.log"
 # контрольное чтение юзкейса обязано превращать «успех» в громкий отказ
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=observe \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:Analys" UWUWU_MOCK_PHANTOM_WRITES=1 RUST_LOG=info \
   "$BIN_SRV" >"$LOG_SRV_PHANTOM" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 wait_srv || fail "фантом-сервер не поднялся (health тишина)"
 sleep 1
 CREATED=$(mcp task_create '{"title":"t: phantom probe","body":"## Постановка\n\nprobe-1331\n","priority":"low","automerge":true}')
@@ -1053,10 +1068,11 @@ say "phantom-ветка ок: body/comment/edit громко отказали, �
 # ветка честного носителя: тот же юзкейс без флага — успех без маркера
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=observe \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:Analys" RUST_LOG=info \
   "$BIN_SRV" >"$LOG_SRV_HONEST" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 wait_srv || fail "честный сервер не поднялся (health тишина)"
 sleep 1
 CREATED=$(mcp task_create '{"title":"t: honest probe","body":"## Постановка\n\nprobe-1331\n","priority":"low","automerge":true}')
@@ -1098,10 +1114,11 @@ MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:In Progress" RUST_LOG=info \
   "$BIN_SRV" >"$LOG_SRV_LOST" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 SEEN=0
 while [ $SEEN -lt 12 ]; do
   SEEN=$((SEEN + 1)); sleep 5
@@ -1159,10 +1176,11 @@ MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:In Progress" RUST_LOG=info \
   "$BIN_SRV" >"$LOG_SRV_LRES" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 SEEN=0
 while [ $SEEN -lt 12 ]; do
   SEEN=$((SEEN + 1)); sleep 5
@@ -1255,9 +1273,10 @@ MOCK_MODE=idle MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=100 \
 MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG="$CONFIG_EGC.obs" UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$EGC_SEED" RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_EGC" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 SEEN=0
 while [ $SEEN -lt 10 ]; do
   SEEN=$((SEEN + 1)); sleep 4
@@ -1284,9 +1303,10 @@ MOCK_PID=$!
 sleep 1
 T14B_START=$(date +%s)
 UWUWU_SERVER_CONFIG="$CONFIG_EGC" UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$EGC_SEED" RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_EGC" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 SEEN=0
 while [ $SEEN -lt 45 ]; do
   SEEN=$((SEEN + 1)); sleep 4
@@ -1408,17 +1428,18 @@ sleep 1
 rm -f "$STATE"
 LOG_SRV_1607="$RUN_DIR/server-1607.log"
 MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 \
+  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=300 \
   MOCK_VERDICTS="test:hold;dev:hold" \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="2060:Testing;2061:Analys;2062:Analys" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_1607" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 # ждём спавн тестера и волну аналитика (2 тика+)
 SEEN=0
 while [ $SEEN -lt 24 ]; do
@@ -1518,16 +1539,17 @@ sleep 1
 rm -f "$STATE"
 LOG_SRV_1619="$RUN_DIR/server-1619.log"
 MOCK_MODE=plain MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 \
+  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=300 \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="2063:Design" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_1619" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 sleep 5
 mcp task_get '{"number":2063}' | grep -q '"isError":false' \
   || fail "сид 2063 не прочитан (фаза 17)"
@@ -1593,16 +1615,17 @@ sleep 1
 rm -f "$STATE"
 LOG_SRV_1837="$RUN_DIR/server-1837.log"
 MOCK_MODE=plain MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 \
+  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=300 \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
-  UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="2064:Result review" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_1837" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 sleep 5
 mcp task_get '{"number":2064}' | grep -q '"isError":false' \
   || fail "сид 2064 не прочитан (фаза 18)"
@@ -1670,15 +1693,16 @@ enabled = true
 model = "gemini-2.5-flash"
 TOML
 MOCK_MODE=plain MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN="$BEARER" MOCK_STEP_MS=300 \
+  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=300 \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG_1884 UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=live UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="2065:Result review" GEMINI_API_KEY=stand-unused-judge-key \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_1884" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 wait_srv || fail "сервер 19-й фазы не поднялся (health тишина)"
 grep -q '"event":"http.listening"' "$LOG_SRV_1884" \
   || fail "сервер не стартовал с легаси-секцией [judge] (фаза 19)"

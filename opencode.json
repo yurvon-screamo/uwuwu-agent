@@ -3,9 +3,7 @@
     "servers": {
       "uwuwu": {
         "type": "remote",
-        "url": "https://uwuwu-server-production.up.railway.app/mcp",
-        "oauth": false,
-        "headers": { "Authorization": "Bearer {env:UWUWU_MCP_TOKEN}" }
+        "url": "https://uwuwu-server-production.up.railway.app/mcp"
       }
     }
   },

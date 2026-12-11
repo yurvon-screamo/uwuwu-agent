@@ -54,7 +54,7 @@ Written in Rust and split into three crates: `domain`, `usecase`, and `server`.
 * `plugins/` — opencode plugins
 * `commands/` — opencode slash commands
 * `lib/` — shared TypeScript code for plugins and tests
-* `scripts/` — standalone machine-side helpers (`uwu-mcp-call.sh`: canonical out-of-catalog call to the uwuwu MCP server)
+* `scripts/` — standalone machine-side helpers (offline test suite for skills frontmatter: `skills-frontmatter.test.sh`)
 * `opencodereview/` — automated code review rules
 * `AGENTS.md` — general instructions for agents
 * `opencode.json`, `cli.json` — opencode configuration

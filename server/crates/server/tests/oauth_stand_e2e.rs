@@ -1,8 +1,8 @@
 //! E2E главного сценария #1814 (гейт UWUWU_E2E=1): живой uwuwu-server
 //! (hub driver=memory, секция [oauth]) проходит полный OAuth-флоу
 //! MCP-клиента — discovery → DCR → authorize (логин владельца +
-//! согласие) → token (PKCE S256) → tools/list + tools/call — и держит
-//! статичный bearer рядом (сосуществование).
+//! согласие) → token (PKCE S256) → tools/list + tools/call — и доказывает,
+//! что статичный bearer отклоняется (снесён #2318).
 //!
 //! Ин-процесс контрактные тесты (api::oauth) роутер собирают руками —
 //! вайринг build_oauth → merge в живой бинарник этот тест и закрывает.
@@ -14,7 +14,7 @@
 mod common;
 
 use base64::Engine as _;
-use common::stand::{e2e_enabled, mcp_call, spawn_stand, StandOptions, BEARER};
+use common::stand::{e2e_enabled, mcp_call, spawn_stand, StandOptions};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
@@ -118,7 +118,7 @@ fn urlencoded(s: &str) -> String {
 }
 
 #[tokio::test]
-async fn oauth_client_connects_and_bearer_survives() {
+async fn oauth_client_connects_and_static_bearer_rejected() {
     if !e2e_enabled() {
         println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
         return;
@@ -385,7 +385,7 @@ async fn oauth_client_connects_and_bearer_survives() {
     );
 
     // OAuth-токен открывает /mcp: и list, и call (Gherkin: «может
-    // вызвать один из них»); статичный bearer жив рядом; чужой — нет.
+    // вызвать один из них»); статичный bearer и чужой — нет.
     let resp = http
         .post(format!("{base}/mcp"))
         .header("Authorization", format!("Bearer {access}"))
@@ -419,15 +419,15 @@ async fn oauth_client_connects_and_bearer_survives() {
     );
     let resp = http
         .post(format!("{base}/mcp"))
-        .header("Authorization", format!("Bearer {BEARER}"))
+        .header("Authorization", "Bearer stand-e2e-bearer")
         .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))
         .send()
         .await
         .expect("mcp static bearer");
     assert_eq!(
         resp.status(),
-        reqwest::StatusCode::OK,
-        "статичный bearer соседствует с OAuth"
+        reqwest::StatusCode::UNAUTHORIZED,
+        "статичный bearer отклоняется: только OAuth (#2318)"
     );
     let resp = http
         .post(format!("{base}/mcp"))

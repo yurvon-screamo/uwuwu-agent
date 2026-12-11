@@ -46,9 +46,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
-use uwuwu_usecase::{
-    Clock as _, ExecutorLoudness, IncidentLoudness, TaskBoardRepo, TickOutcome, TickUseCase,
-};
+use uwuwu_usecase::{Clock as _, ExecutorLoudness, IncidentLoudness, TaskBoardRepo, TickUseCase};
 
 /// Разрешение капа спавнов: переменная окружения перебивает снимок
 /// uwuwu#1798; нечисловое значение игнорируется (прежнее поведение).
@@ -427,7 +425,6 @@ async fn run(
         quota,
     });
 
-    let shared: Arc<std::sync::RwLock<TickOutcome>> = Arc::default();
     let mode_label: &'static str = match plan.mode {
         uwuwu_usecase::Mode::Observe => "observe",
         uwuwu_usecase::Mode::Live => "live",
@@ -605,15 +602,13 @@ async fn run(
     });
 
     let http_state = Arc::new(api::AppState {
-        bearer: Arc::new(secrets.bearer.clone()),
         mode: mode_label,
-        tick: shared.clone(),
         wiki_db: wiki_pool.clone(),
         gate_cookie: secrets.opencode_gate_cookie.clone().map(Arc::new),
     });
-    // OAuth 2.1 для MCP-клиентов (#1814): секция [oauth] отсутствует —
-    // None, поведение сети как раньше. Секция без env не доезжает сюда:
-    // secrets() громко отказал на старте.
+    // OAuth 2.1 для MCP-клиентов (#1814): единственный гейт /mcp
+    // (#2318). Секция [oauth] отсутствует — None: /mcp fail-closed 401.
+    // Секция без env не доезжает сюда: secrets() отказал на старте.
     let mut app = api::http_router(http_state);
     let mut mcp_oauth = None;
     if let (Some(oauth_cfg), Some(password)) = (&cfg.oauth, &secrets.oauth_login_password) {
@@ -628,7 +623,6 @@ async fn run(
         mcp_oauth = Some(gate);
     }
     let mcp_state = Arc::new(api::McpState {
-        bearer: Arc::new(secrets.bearer.clone()),
         tools: tool_hub,
         oauth: mcp_oauth,
     });
@@ -986,7 +980,6 @@ async fn run(
         poll_sec: uwuwu_usecase::runtime_values::poll_sec(),
         plan,
         usecase,
-        shared,
         board: board.clone(),
         sidecars: Arc::new(sidecars),
         notify,
@@ -1207,7 +1200,6 @@ struct TickLoopArgs {
     poll_sec: u64,
     plan: Arc<uwuwu_usecase::TickPlan>,
     usecase: Arc<TickUseCase>,
-    shared: Arc<std::sync::RwLock<TickOutcome>>,
     /// Коммент на строку при потере работы (#1980): один на эпизод.
     board: Arc<dyn TaskBoardRepo>,
     sidecars: Arc<Vec<Sidecar>>,
@@ -1456,7 +1448,6 @@ async fn tick_loop(args: TickLoopArgs) {
         poll_sec,
         plan,
         usecase,
-        shared,
         board,
         sidecars,
         notify,
@@ -1553,7 +1544,6 @@ async fn tick_loop(args: TickLoopArgs) {
                     )
                     .await;
                 }
-                *shared.write().expect("tick lock") = outcome;
             }
             Err(e) => {
                 // тик не роняет сервер: следующий проход через poll_sec

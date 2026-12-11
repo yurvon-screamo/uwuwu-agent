@@ -3124,10 +3124,10 @@ async fn mcp_tools_list_serves_canonical_task_types_only() {
     use tower::ServiceExt;
 
     let (tools, _memory) = hub();
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let state = Arc::new(super::McpState {
-        bearer: Arc::new("t-bearer".into()),
         tools: tools.clone(),
-        oauth: None,
+        oauth: Some(gate),
     });
     let app = super::mcp_router(state);
 
@@ -3135,7 +3135,7 @@ async fn mcp_tools_list_serves_canonical_task_types_only() {
         Request::builder()
             .method("POST")
             .uri("/mcp")
-            .header("authorization", "Bearer t-bearer")
+            .header("authorization", format!("Bearer {token}"))
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
             .unwrap()
@@ -3223,10 +3223,10 @@ async fn mcp_task_edit_schema_lists_canonical_statuses() {
     use tower::ServiceExt;
 
     let (tools, _memory) = hub();
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let state = Arc::new(super::McpState {
-        bearer: Arc::new("t-bearer".into()),
         tools: tools.clone(),
-        oauth: None,
+        oauth: Some(gate),
     });
     let app = super::mcp_router(state);
 
@@ -3235,7 +3235,7 @@ async fn mcp_task_edit_schema_lists_canonical_statuses() {
             Request::builder()
                 .method("POST")
                 .uri("/mcp")
-                .header("authorization", "Bearer t-bearer")
+                .header("authorization", format!("Bearer {token}"))
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}).to_string(),
@@ -4232,8 +4232,8 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
 
     /// Общий `tools/call` по проводу; эта приёмка ждёт успешный текст
     /// квитанции, а не голый JSON-RPC.
-    async fn wire_call(app: &axum::Router, name: &str, args: Value) -> String {
-        let (status, msg) = call_tool_wire(app, name, args, "wire-bearer").await;
+    async fn wire_call(app: &axum::Router, token: &str, name: &str, args: Value) -> String {
+        let (status, msg) = call_tool_wire(app, name, args, token).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(msg["result"]["isError"], json!(false), "{msg}");
         msg["result"]["content"][0]["text"]
@@ -4253,16 +4253,17 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
         )),
         Arc::new(StubCronState::default()),
     );
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let mcp = crate::api::mcp_router(Arc::new(McpState {
-        bearer: Arc::new("wire-bearer".to_string()),
         tools,
-        oauth: None,
+        oauth: Some(gate),
     }));
 
     // Шаг 1 агента: резервирование без байтов — квитанция несёт только
     // ключ и две ссылки (никакого payload в dehydrated-ответе).
     let receipt = wire_call(
         &mcp,
+        &token,
         "blob_put",
         json!({ "filename": "скрин 1537.png", "number": 1537 }),
     )
@@ -4358,7 +4359,7 @@ async fn blob_put_presign_mode_e2e_over_mcp_wire_with_local_http_store() {
         AGENT_BYTES,
         "пресайн GET из квитанции вернул залитые байты"
     );
-    let resign = wire_call(&mcp, "blob_get", json!({ "key": key })).await;
+    let resign = wire_call(&mcp, &token, "blob_get", json!({ "key": key })).await;
     let resign_url = resign
         .lines()
         .next()
@@ -4387,8 +4388,8 @@ async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
 
     const REPORT: &str = "## Итог\n\nкавычки \" ' ` и \\ / — кириллица 🎯\nхвост-1915\n";
 
-    async fn wire_call(app: &axum::Router, name: &str, args: Value) -> String {
-        let (status, msg) = call_tool_wire(app, name, args, "wire-bearer").await;
+    async fn wire_call(app: &axum::Router, token: &str, name: &str, args: Value) -> String {
+        let (status, msg) = call_tool_wire(app, name, args, token).await;
         assert_eq!(status, StatusCode::OK, "{msg}");
         assert_eq!(msg["result"]["isError"], json!(false), "{msg}");
         msg["result"]["content"][0]["text"]
@@ -4406,14 +4407,15 @@ async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
         )),
         Arc::new(StubCronState::default()),
     );
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let mcp = crate::api::mcp_router(Arc::new(McpState {
-        bearer: Arc::new("wire-bearer".to_string()),
         tools,
-        oauth: None,
+        oauth: Some(gate),
     }));
 
     let created = wire_call(
         &mcp,
+        &token,
         "task_create",
         json!({ "title": "t: wire blob comment", "body": "## П\n\nдо.\n" }),
     )
@@ -4422,6 +4424,7 @@ async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
 
     let reserved = wire_call(
         &mcp,
+        &token,
         "blob_put",
         json!({ "filename": "report.md", "number": number }),
     )
@@ -4458,6 +4461,7 @@ async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
 
     let posted = wire_call(
         &mcp,
+        &token,
         "task_comment",
         json!({ "number": number, "text_blob": key }),
     )
@@ -4466,7 +4470,7 @@ async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
         posted.contains(&format!("{} bytes", REPORT.len())),
         "{posted}"
     );
-    let card = wire_call(&mcp, "task_get", json!({ "number": number })).await;
+    let card = wire_call(&mcp, &token, "task_get", json!({ "number": number })).await;
     assert!(card.contains("хвост-1915"), "коммент на месте: {card}");
     assert!(
         card.contains("кавычки \" ' ` и \\ /"),
@@ -5225,17 +5229,17 @@ async fn blob_put_null_data_base64_reserves_over_wire_and_wrong_type_refuses() {
     use crate::api::McpState;
 
     let (tools, _memory) = hub();
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let mcp = crate::api::mcp_router(Arc::new(McpState {
-        bearer: Arc::new("wire-bearer".to_string()),
         tools,
-        oauth: None,
+        oauth: Some(gate),
     }));
 
     let (status, msg) = call_tool_wire(
         &mcp,
         "blob_put",
         json!({ "filename": "null.png", "number": 1537, "data_base64": null }),
-        "wire-bearer",
+        &token,
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::OK);
@@ -5257,7 +5261,7 @@ async fn blob_put_null_data_base64_reserves_over_wire_and_wrong_type_refuses() {
         &mcp,
         "blob_put",
         json!({ "filename": "a.png", "number": 1537, "data_base64": 42 }),
-        "wire-bearer",
+        &token,
     )
     .await;
     assert_eq!(wrong["result"]["isError"], json!(true), "{wrong}");
@@ -5534,10 +5538,10 @@ async fn mcp_tools_list_declares_return_form_of_every_tool() {
 
     // Arrange
     let (tools, _memory) = hub();
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let state = Arc::new(super::McpState {
-        bearer: Arc::new("t-bearer".into()),
         tools,
-        oauth: None,
+        oauth: Some(gate),
     });
     let app = super::mcp_router(state);
 
@@ -5547,7 +5551,7 @@ async fn mcp_tools_list_declares_return_form_of_every_tool() {
             Request::builder()
                 .method("POST")
                 .uri("/mcp")
-                .header("authorization", "Bearer t-bearer")
+                .header("authorization", format!("Bearer {token}"))
                 .header("content-type", "application/json")
                 .body(Body::from(
                     r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#,
