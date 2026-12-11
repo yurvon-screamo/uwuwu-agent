@@ -196,6 +196,7 @@ async fn session_export_redacts_current_secret_values_on_wire_path() {
         secrets: base.secrets.clone(),
         goals: base.goals.clone(),
         questions: base.questions.clone(),
+        grep: base.grep.clone(),
     });
     call(
         &tools,
