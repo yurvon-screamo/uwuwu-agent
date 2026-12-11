@@ -26,9 +26,12 @@ function readJsonc<T>(path: string): T {
 const pkg = readJsonc<Pkg>(join(PLUGINS, "package.json"))
 const lock = readJsonc<Lock>(join(PLUGINS, "bun.lock"))
 
-type Fix = { name: string; min: number[]; advisory: string; override: boolean }
+type Fix = { name: string; min: number[]; advisory: string; override: boolean; allowZero?: boolean }
 const FIXES: Fix[] = [
-  { name: "@opentelemetry/core", min: [2, 8, 0], advisory: "GHSA-8988-4f7v-96qf", override: true },
+  // allowZero: f3d4b09c убрал все копии @opentelemetry/* из резолюции bun.lock,
+  // override в package.json/lockfile остался — пакет отсутствует легитимно,
+  // свойство «нет уязвимой копии» для пустого множества истинно вакуумно.
+  { name: "@opentelemetry/core", min: [2, 8, 0], advisory: "GHSA-8988-4f7v-96qf", override: true, allowZero: true },
   { name: "glob", min: [14, 0, 2], advisory: "GHSA-3g3m-2fjr-6pw4", override: true },
   { name: "minimatch", min: [11, 0, 10], advisory: "GHSA-3924-r96c-gp9w", override: true },
   { name: "cross-spawn", min: [7, 1, 2], advisory: "GHSA-ghv9-86vm-4v8m", override: true },
@@ -69,12 +72,27 @@ describe("plugins/ — резолюции транзитивных зависи�
 
     test(`${fix.name}: все копии в lockfile патченые (${fix.advisory})`, () => {
       const versions = resolved(fix.name)
-      expect(versions.length).toBeGreaterThan(0)
+      // Пустое множество проходит вакуумно только у allowZero-пакета;
+      // для остальных отсутствие копии = битый парсер/лок — красный.
+      if (!fix.allowZero) expect(versions.length).toBeGreaterThan(0)
       for (const v of versions) {
         expect(atLeast(v, fix.min), `${fix.name}@${v} — уязвимая копия в резолюции (${fix.advisory})`).toBe(true)
       }
     })
   }
+})
+
+describe("allowZero — только у @opentelemetry/core (#2229)", () => {
+  test("пустое множество разрешено ровно одному пакету", () => {
+    const allowed = FIXES.filter((f) => f.allowZero).map((f) => f.name)
+    expect(allowed).toEqual(["@opentelemetry/core"])
+  })
+
+  test("уязвимая копия ниже минимума не проходит atLeast", () => {
+    const core = FIXES.find((f) => f.name === "@opentelemetry/core")!
+    expect(atLeast("2.7.0", core.min)).toBe(false)
+    expect(atLeast("2.8.0", core.min)).toBe(true)
+  })
 })
 
 const auditE2E = process.env.UWUWU_E2E === "1"
