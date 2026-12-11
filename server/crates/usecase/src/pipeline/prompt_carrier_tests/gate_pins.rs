@@ -268,6 +268,18 @@ fn natural_language_heuristic_clauses_are_present_2180() {
     );
 }
 
+/// #2219 (NFT-1): та же клауза слова владельца из чата — в дефе
+/// plan-reviewer (кросс-дефовый гейт, семейство этого файла).
+#[test]
+fn chat_owner_word_clause_is_pinned_in_plan_reviewer_def() {
+    let doc = agent_doc("plan-reviewer");
+    assert_clauses(
+        &doc,
+        "plan-reviewer",
+        &["The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment."],
+    );
+}
+
 /// #2178: шаблон `/fast` в `opencode.json` — сначала person/search, креды
 /// только из access-дока вики, дока нет — спросить владельца.
 #[test]

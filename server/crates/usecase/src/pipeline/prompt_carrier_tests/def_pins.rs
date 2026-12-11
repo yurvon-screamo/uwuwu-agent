@@ -350,6 +350,21 @@ fn tester_def_pins_reentry_delta_mode() {
     );
 }
 
+/// #2219 (NFT-1): слово владельца из чата сессии доезжает до задачи
+/// дословным комментарием в том же ходе — клауза дословно в стадийных
+/// дефах; снос строки из любого дефа краснит пин до мержа.
+#[test]
+fn chat_owner_word_clause_is_pinned_in_stage_defs() {
+    for agent in ["developer", "code-quality-reviewer", "tester"] {
+        let doc = agent_doc(agent);
+        assert_clauses(
+            &doc,
+            agent,
+            &["The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment."],
+        );
+    }
+}
+
 #[test]
 fn tester_def_pins_coverage_pin_red_proof() {
     // #2283: пин покрытия без красного доказательства пином не является —
