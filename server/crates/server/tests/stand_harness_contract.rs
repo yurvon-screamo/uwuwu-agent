@@ -13,7 +13,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, Stand};
+use common::stand::{e2e_enabled, log_tail, stand_dir, Stand};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -170,6 +170,62 @@ fn stand_drop_kills_and_reaps_both_children() {
         !process_alive(server_pid),
         "Drop обязан убить и убрать server pid {server_pid}"
     );
+}
+
+/// Stand на холостых `sleep`-детях вместо живых сервера/мока.
+fn dummy_stand(dir: PathBuf) -> Stand {
+    let spawn_sleep = || {
+        Command::new("sleep")
+            .arg("30")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn dummy child")
+    };
+    Stand {
+        dir,
+        mock: spawn_sleep(),
+        server: spawn_sleep(),
+        port: 0,
+        mock_port: 0,
+        token: String::new(),
+    }
+}
+
+/// Каталог стенда убирает Drop владельца (#2273), а
+/// `UWUWU_KEEP_STAND=1` его удерживает. Оба ассерта — в одном тесте
+/// последовательно: env процесса общий на бинарь, и соседний тест,
+/// ставящий единицу, воскресил бы каталог в этом.
+#[test]
+fn stand_dir_removed_on_drop_but_kept_by_env() {
+    let _env = EnvGuard::new("UWUWU_KEEP_STAND");
+    std::env::remove_var("UWUWU_KEEP_STAND");
+    let dir = stand_dir("stand-harness-contract-drop-env");
+    drop(dummy_stand(dir.clone()));
+    assert!(!dir.exists(), "Drop без env обязан убрать каталог");
+
+    std::env::set_var("UWUWU_KEEP_STAND", "1");
+    let dir = stand_dir("stand-harness-contract-keep-env");
+    drop(dummy_stand(dir.clone()));
+    assert!(dir.exists(), "UWUWU_KEEP_STAND=1 обязан удержать каталог");
+    // Удержанный каталог убирает сам тест — улика этого прогона не нужна.
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Ветка удержания при панике потока (#2273): env не читается, поэтому
+/// тест дружит с параллельным env-тестом выше.
+#[test]
+fn stand_dir_kept_when_thread_panics() {
+    let dir = stand_dir("stand-harness-contract-panic");
+    let dir_in_thread = dir.clone();
+    let joined = std::thread::spawn(move || {
+        let _stand = dummy_stand(dir_in_thread);
+        panic!("симуляция падения тела теста");
+    })
+    .join();
+    assert!(joined.is_err(), "поток обязан упасть");
+    assert!(dir.exists(), "паника тела обязана удержать каталог-улику");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 const CRON_SRC: &str = include_str!("cron_stand_e2e.rs");
