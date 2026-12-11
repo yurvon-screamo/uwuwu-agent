@@ -421,6 +421,20 @@ async fn spawn_prompt_demands_finish_transaction() {
         prompt.contains("SLEEPS after the reply"),
         "промпт объясняет сон сессии"
     );
+    // Элементы четвёртого пункта Turn contract (uwuwu#2316) — по фрагменту на каждый.
+    for clause in [
+        "still running in the tool's background mode",
+        "Waiting is never foreground `sleep`",
+        "a polling loop",
+        "`nohup ... &`): those forms have no completion notification",
+        "lives only while serve",
+        "longer than an hour is split into parts",
+    ] {
+        assert!(
+            prompt.contains(clause),
+            "промпт потерял элемент Turn contract: «{clause}»"
+        );
+    }
     assert!(
         prompt.contains("Plan review"),
         "финал хода назван для стадии"
