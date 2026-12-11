@@ -623,3 +623,75 @@ async fn deleted_doc_is_pruned_from_index_but_task_digest_survives() {
     assert_eq!(task_rows, 1, "дайджест задачи уцелел");
     pg.cleanup().await;
 }
+
+/// Переименование слага (uwuwu#2317, компонент 2230 — инстанс ADR-091):
+/// тот же текст под новым слагом — старый слаг вычищается prune-путём
+/// тем же тиком, новый индексируется, дублей в мете не остаётся.
+#[tokio::test]
+async fn renamed_doc_old_slug_pruned_new_slug_indexed() {
+    let Some(pg) = pg_test("prune-renamed").await else {
+        return;
+    };
+    let old_slug = "Experience/platform/Старое имя дока";
+    let new_slug = "Experience/platform/Новое имя дока";
+    let text = "# Документ\n\nтекст про деплой и поиск.";
+    let wiki_old: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
+        docs: HashMap::from([(
+            old_slug.to_string(),
+            (text.to_string(), "sha-old".to_string()),
+        )]),
+    });
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki_old, None, Arc::new(FixedEmbedder))
+        .await
+        .expect("open");
+    assert_eq!(backend.sync_index(10).await.expect("seed sync"), 1);
+    let hits = backend
+        .fulltext(&["деплой".to_string()], 5)
+        .await
+        .expect("полнотекст до переименования");
+    assert!(
+        hits.iter().any(|s| s == old_slug),
+        "док виден под старым слагом до переименования: {hits:?}"
+    );
+
+    // Переименование: вика отдаёт тот же текст под новым слагом.
+    let wiki_new: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
+        docs: HashMap::from([(
+            new_slug.to_string(),
+            (text.to_string(), "sha-new".to_string()),
+        )]),
+    });
+    let backend2 =
+        PgSemanticBackend::open(pg.pool.clone(), wiki_new, None, Arc::new(FixedEmbedder))
+            .await
+            .expect("open2");
+    let changed = backend2.sync_index(10).await.expect("rename sync");
+    assert!(changed >= 1, "переименование — активность тика, факт: {changed}");
+
+    let hits = backend2
+        .fulltext(&["деплой".to_string()], 5)
+        .await
+        .expect("полнотекст после переименования");
+    assert!(
+        !hits.iter().any(|s| s == old_slug),
+        "старого слага в поиске нет: {hits:?}"
+    );
+    assert!(
+        hits.iter().any(|s| s == new_slug),
+        "новый слаг индексируется: {hits:?}"
+    );
+    let client = pg.pool.get().await.expect("client");
+    let old_rows: i64 = client
+        .query_one("SELECT count(*) FROM search_meta WHERE slug = $1", &[&old_slug])
+        .await
+        .expect("meta count old")
+        .get(0);
+    assert_eq!(old_rows, 0, "мета старого слага вычищена");
+    let new_rows: i64 = client
+        .query_one("SELECT count(*) FROM search_meta WHERE slug = $1", &[&new_slug])
+        .await
+        .expect("meta count new")
+        .get(0);
+    assert_eq!(new_rows, 1, "мета нового слага на месте");
+    pg.cleanup().await;
+}
