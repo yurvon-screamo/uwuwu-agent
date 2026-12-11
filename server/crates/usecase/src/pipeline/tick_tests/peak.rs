@@ -1527,3 +1527,59 @@ async fn high_glm_reviewer_busy_turn_aborted_in_peak_2206() {
         .iter()
         .any(|line| line.starts_with("clear#")));
 }
+
+/// Срез G (#2271): одна busy-сессия ведёт две строки (общая сессия
+/// стадии) — пик гасит её один раз: второй abort той же сессии и
+/// двойное уменьшение active_now недопустимы. Эффект для капа пинится
+/// следствием: при капе 2 (shared + чужая busy) после одинарного
+/// вычета спавнится ровно один ожидающий High-кандидат; двойной вычет
+/// пропустил бы обоих.
+#[tokio::test]
+async fn shared_session_aborted_once_in_peak_2271() {
+    let other = row_with_session(3, "ses_other", Priority::High);
+    let mut waiter4 = task(4, Status::InProgress);
+    waiter4.set_priority(Priority::High);
+    let mut waiter5 = task(5, Status::InProgress);
+    waiter5.set_priority(Priority::High);
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![
+            row_with_session(1, "ses_shared", Priority::Low),
+            row_with_session(2, "ses_shared", Priority::Low),
+            other,
+            waiter4,
+            waiter5,
+        ],
+        Vec::new(),
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        glm_models(),
+    );
+    live_busy(&sessions, "ses_shared");
+    live_busy(&sessions, "ses_other");
+    let out = u.run(&peak_plan(Mode::Live, 2)).await.unwrap();
+
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_shared"],
+        "общая сессия гасится ровно один раз"
+    );
+    assert_eq!(out.peak_aborts, 1, "счётчик пика — один на сессию");
+    let prompts = sessions.prompts.lock().unwrap();
+    let spawned4 = prompts.iter().filter(|p| p.contains("Task #4")).count();
+    let spawned5 = prompts.iter().filter(|p| p.contains("Task #5")).count();
+    assert_eq!(
+        (spawned4, spawned5),
+        (1, 0),
+        "active_now уменьшен ровно на 1: спавн у одного ожидающего, второй держит кап: {prompts:?}"
+    );
+    assert!(
+        !sessions
+            .deleted
+            .lock()
+            .unwrap()
+            .contains(&"ses_shared".to_string()),
+        "пик жертву не удаляет: deleted={:?}",
+        sessions.deleted.lock().unwrap()
+    );
+}

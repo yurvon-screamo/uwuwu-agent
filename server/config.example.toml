@@ -75,6 +75,7 @@ peak = { enabled = true, start_min = 360, end_min = 600 }
 # base_url = "https://api.z.ai"
 # path = "/api/monitor/usage/quota/limit"
 # api_key_env = "UWUWU_ZAI_API_KEY"
+# provider = "zai-coding-plan"
 
 # OAuth 2.1 для MCP-клиентов (#1814): Grok/Gemini через DCR +
 # authorize/token с PKCE. Секция не задана — OAuth выключен, поведение

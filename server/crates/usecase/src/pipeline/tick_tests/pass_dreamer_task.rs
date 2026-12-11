@@ -397,3 +397,135 @@ async fn prune_drops_old_marks_of_rows_gone_from_the_board() {
         "метка живой строки на месте"
     );
 }
+
+// Срез B (#2271, #2234): running-компакция пакета помечена последним
+// сообщением журнала, поэтому held_by_unfinished_turn её не видит
+// (маркер компакции поверх финального ответа). Гард ставится в
+// task_held и в посессионный гард кандидата.
+
+#[tokio::test]
+async fn running_compaction_defers_the_task_run() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(env_session("ses_dev", 77));
+    *sessions.compaction_ms.lock().unwrap() = Some(DREAM_NOW - 5 * 60_000);
+    let (u, _) = task_uc(
+        state.clone(),
+        sessions.clone(),
+        vec![done_row(77, DREAM_NOW - 60_000)],
+    );
+
+    assert_eq!(
+        u.tick().await.unwrap(),
+        0,
+        "running-компакция моложе горизонта — ран отложен"
+    );
+    assert!(sessions.spawned.lock().unwrap().is_empty());
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+    assert_eq!(
+        state.task_dream(&format!("{BOARD}#77")),
+        None,
+        "отложенный ран не ставит метку"
+    );
+}
+
+#[tokio::test]
+async fn stale_compaction_marker_does_not_defer_the_task_run() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(env_session("ses_dev", 77));
+    // Маркер старше TURN_STALE_MS (6 ч): ход оборван, пакет берётся.
+    *sessions.compaction_ms.lock().unwrap() = Some(DREAM_NOW - 7 * 3_600_000);
+    let (u, _) = task_uc(
+        state,
+        sessions.clone(),
+        vec![done_row(77, DREAM_NOW - 60_000)],
+    );
+
+    assert_eq!(u.tick().await.unwrap(), 1, "просроченный маркер не держит");
+    assert_eq!(sessions.spawned.lock().unwrap().len(), 1);
+}
+
+/// Срез B граница горизонта (#2271): маркер ровно в возрасте
+/// TURN_STALE_MS (6 ч) — уже не «моложе горизонта», ран идёт.
+#[tokio::test]
+async fn compaction_marker_at_stale_horizon_does_not_defer_the_task_run() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(env_session("ses_dev", 77));
+    *sessions.compaction_ms.lock().unwrap() = Some(DREAM_NOW - 6 * 3_600_000);
+    let (u, _) = task_uc(
+        state,
+        sessions.clone(),
+        vec![done_row(77, DREAM_NOW - 60_000)],
+    );
+
+    assert_eq!(
+        u.tick().await.unwrap(),
+        1,
+        "маркер возраста горизонта не держит"
+    );
+    assert_eq!(sessions.spawned.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn compaction_probe_failure_is_fail_open_for_the_task_run() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(env_session("ses_dev", 77));
+    sessions.compaction_fails.store(true, Ordering::SeqCst);
+    let (u, _) = task_uc(
+        state,
+        sessions.clone(),
+        vec![done_row(77, DREAM_NOW - 60_000)],
+    );
+
+    assert_eq!(
+        u.tick().await.unwrap(),
+        1,
+        "отказ пробы компакции — fail-open, как у соседних проб"
+    );
+    assert_eq!(sessions.spawned.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn running_compaction_defers_the_per_session_run() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(cron_session("ses_cron"));
+    *sessions.compaction_ms.lock().unwrap() = Some(DREAM_NOW - 5 * 60_000);
+    let (u, _) = task_uc(state, sessions.clone(), vec![]);
+
+    assert_eq!(
+        u.tick().await.unwrap(),
+        0,
+        "посессионный путь: running-компакция откладывает прогон"
+    );
+    assert!(sessions.spawned.lock().unwrap().is_empty());
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+}

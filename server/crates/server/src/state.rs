@@ -48,6 +48,10 @@ struct RowState {
     /// открытая доставка, снимается на любом другом переходе строки.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dev_boundary: Option<(u32, bool)>,
+    /// Возврат дева из паузы (#2271 срез D): счётчик отказов доставки
+    /// промпта реализации без компакции; presence — открытая доставка.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dev_resume: Option<u32>,
     /// Пара классов объяснена владельцу (#1933/#2163): комментарий-причина
     /// `Direct` + укороченная глубина доставлен — на этом эпизоде второй
     /// не пишется.
@@ -790,6 +794,25 @@ impl TickStateStore for JsonStateStore {
             .entry(Self::key(board, number))
             .or_default()
             .dev_boundary = value;
+    }
+
+    fn dev_resume(&self, board: &str, number: u64) -> Option<u32> {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .get(&Self::key(board, number))
+            .and_then(|r| r.dev_resume)
+    }
+
+    fn set_dev_resume(&self, board: &str, number: u64, value: Option<u32>) {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .entry(Self::key(board, number))
+            .or_default()
+            .dev_resume = value;
     }
 
     fn last_analys_ms(&self, board: &str, number: u64) -> Option<u64> {

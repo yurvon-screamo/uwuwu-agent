@@ -632,27 +632,141 @@ async fn cup_preempt_picks_freshest_lowest() {
     );
 }
 
+fn nonrow_session(id: &str, title: &str, agent: &str) -> crate::ports::SessionInfo {
+    crate::ports::SessionInfo {
+        id: id.into(),
+        parent_id: None,
+        title: title.into(),
+        agent: agent.into(),
+        directory: "/tmp/checkout".into(),
+        updated_ms: 0,
+        outcome: "succeeded".into(),
+        total_tokens: 100,
+        busy: true,
+    }
+}
+
+/// Срез H (#2271, формулировка #2242): при полном капе и отсутствии
+/// строчных жертв преемпшен гасит busy дример-сессию (опознание: агент
+/// dreamer), ячейки не трогает. Две сцены по ревью — жертва конкретна.
 #[tokio::test]
-async fn cup_nonrow_sessions_never_aborted() {
-    // Структурный гард: не-строки (боты/кроны/ручные) вне множества
-    // жертв — преемпшен трогает только сессии строк досок
-    let v = row_with_session(1, "ses_v1", Priority::Low);
+async fn cup_preempts_busy_dreamer_session_2271() {
     let mut waiter = task(2, Status::InProgress);
     waiter.set_priority(Priority::High);
-    let (u, _, sessions, _) = usecase(vec![v, waiter], PrState::Missing);
-    live_busy(&sessions, "ses_v1");
-    live_busy(&sessions, "ses_bot_busy");
+    let (u, board, sessions, _) = usecase(vec![waiter], PrState::Missing);
+    sessions.extra.lock().unwrap().extend([
+        nonrow_session("ses_dreamer", "🌙 дример #9", "dreamer"),
+        nonrow_session("ses_bot", "bot runner", "general"),
+        nonrow_session("ses_chat", "Чат владельца", "developer"),
+    ]);
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
-    assert_eq!(out.preempts, 1);
-    let deleted = sessions.deleted.lock().unwrap();
-    let victims: Vec<_> = deleted
-        .iter()
-        .filter(|d| d.starts_with("ses_v"))
-        .cloned()
-        .collect();
-    assert_eq!(victims, ["ses_v1"], "жертва — строка доски");
-    assert!(sessions.aborted.lock().unwrap().as_slice() == ["ses_v1"]);
-    assert!(!deleted.contains(&"ses_bot_busy".to_string()));
+
+    assert_eq!(out.preempts, 1, "слот отдан гашением нестрочной жертвы");
+    assert_eq!(
+        sessions.deleted.lock().unwrap().as_slice(),
+        ["ses_dreamer"],
+        "жертва — дример-сессия, не бот и не ручной чат"
+    );
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_dreamer"],
+        "abort предшествует delete той же сессии"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("clear#")),
+        "нестрочной жертве ячейку не снимают — её нет"
+    );
+}
+
+/// Срез H: крон-сессия (тайтл «⏰ …») — жертва тем же путём.
+#[tokio::test]
+async fn cup_preempts_busy_cron_session_2271() {
+    let mut waiter = task(2, Status::InProgress);
+    waiter.set_priority(Priority::High);
+    let (u, board, sessions, _) = usecase(vec![waiter], PrState::Missing);
+    sessions.extra.lock().unwrap().extend([
+        nonrow_session("ses_cron", "⏰ крон · 10.12", ""),
+        nonrow_session("ses_bot", "bot runner", "general"),
+        nonrow_session("ses_chat", "Чат владельца", "developer"),
+    ]);
+    let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
+
+    assert_eq!(out.preempts, 1, "слот отдан гашением нестрочной жертвы");
+    assert_eq!(
+        sessions.deleted.lock().unwrap().as_slice(),
+        ["ses_cron"],
+        "жертва — крон-сессия, не бот и не ручной чат"
+    );
+    assert_eq!(sessions.aborted.lock().unwrap().as_slice(), ["ses_cron"]);
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("clear#")),
+        "нестрочной жертве ячейку не снимают — её нет"
+    );
+}
+
+/// Срез H граница пула: бот и ручная сессия владельца жертвами не
+/// становятся никогда — при их-only занятости преемпшена нет.
+#[tokio::test]
+async fn cup_never_preempts_bot_or_manual_sessions_2271() {
+    let mut waiter = task(2, Status::InProgress);
+    waiter.set_priority(Priority::High);
+    let (u, _, sessions, _) = usecase(vec![waiter], PrState::Missing);
+    sessions.extra.lock().unwrap().extend([
+        nonrow_session("ses_bot", "bot runner", "general"),
+        nonrow_session("ses_chat", "Чат владельца", "developer"),
+    ]);
+    let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
+
+    assert_eq!(out.preempts, 0, "бот/ручной чат вне пула жертв");
+    assert!(sessions.deleted.lock().unwrap().is_empty());
+    assert!(sessions.aborted.lock().unwrap().is_empty());
+}
+
+/// Срез H, ревью раунда 1 (#2271): строчная сессия не попадает в
+/// нестрочный пул по совпадению маркера (агент dreamer), даже когда
+/// её строка жертвенные фильтры не проходит (приоритет High). Иначе
+/// гашение ушло бы нестрочным путём — с удалением, но без снятия ячейки.
+#[tokio::test]
+async fn cup_row_session_matching_dreamer_pattern_is_never_nonrow_victim_2271() {
+    let holder = row_with_session(1, "ses_row_dreamer", Priority::High);
+    let mut waiter = task(2, Status::InProgress);
+    waiter.set_priority(Priority::High);
+    let (u, board, sessions, _) = usecase(vec![holder, waiter], PrState::Missing);
+    sessions.extra.lock().unwrap().extend([nonrow_session(
+        "ses_row_dreamer",
+        "🌙 дример #1",
+        "dreamer",
+    )]);
+    let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
+
+    assert_eq!(out.preempts, 0, "строчная сессия вне нестрочного пула");
+    assert_eq!(out.spawns_done, 0, "кап по-прежнему занят строчной сессией");
+    assert!(
+        sessions.deleted.lock().unwrap().is_empty(),
+        "строчная сессия не удалена: {:?}",
+        sessions.deleted.lock().unwrap()
+    );
+    assert!(sessions.aborted.lock().unwrap().is_empty());
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("clear#1")),
+        "ячейка строки 1 не тронута: {:?}",
+        board.log.lock().unwrap()
+    );
 }
 
 #[tokio::test]

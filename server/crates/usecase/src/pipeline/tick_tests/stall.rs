@@ -51,6 +51,13 @@ async fn soft_ping_prompt_routes_to_project_executor() {
         named_prompts.iter().any(|p| p.contains("owner_answer")),
         "#1619: мягкий пинг напоминает про ответ владельца: {named_prompts:?}"
     );
+    assert!(
+        named_prompts
+            .iter()
+            .any(|p| p.contains("implement the plan")),
+        "#2271 срез E: пинг дева в In Progress называет реализацию, \
+         а не только транзакционный контракт: {named_prompts:?}"
+    );
 
     // пин агента слота и на мягком пинге (#1300)
     let switched = named_gw.switched.lock().unwrap();
