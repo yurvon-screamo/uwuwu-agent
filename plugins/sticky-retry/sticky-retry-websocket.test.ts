@@ -62,7 +62,7 @@ describe("WebSocket через форвардер", () => {
     const upstream = startUpstreamWs()
     const proxy = startProxy()
     try {
-      await isolateLogs(async () => {
+      await isolateLogs(async (lines) => {
         const target = `${upstream.origin}/openai/v1`
         const url = `${proxy.origin.replace("http:", "ws:")}/s/${encodeURIComponent(target)}/openai/v1/responses`
         const ws = new WebSocket(url, { headers: { "x-probe-token": "secret-probe" } })
@@ -76,6 +76,13 @@ describe("WebSocket через форвардер", () => {
         expect(upstream.received).toContain("ping-from-client")
         expect(upstream.authSeen()).toBe("secret-probe")
         ws.close()
+        // Детерминированный дренаж (#2223 Low): строка закрытия туннеля
+        // обязана лечь в коллектор до restore sink в isolateLogs — тогда
+        // изоляция держится на сигнале закрытия, а не на таймере хелпера.
+        for (let i = 0; i < 100 && !lines.some((line) => line.includes("ws-tunnel upstream closed")); i += 1) {
+          await Bun.sleep(20)
+        }
+        expect(lines.some((line) => line.includes("ws-tunnel upstream closed"))).toBe(true)
       })
     } finally {
       proxy.stop()

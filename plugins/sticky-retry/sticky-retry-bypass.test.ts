@@ -161,6 +161,12 @@ describe("opencode-go bypass", () => {
         // Проверяющий сигнал: поток действительно дошел до обработчика.
         expect(lines).toContain("auto-continue skip session=ses_control non-transient type=auth")
         expect(lines.filter((line) => line.includes("ses_hot_bypass"))).toEqual(before)
+        await cleanup?.()
+        // Детерминированный дренаж (#2223 Low): завершение подписки после
+        // аборта обязано лечь в коллектор до restore sink в isolateLogs.
+        for (let i = 0; i < 100 && !lines.includes("event-subscribe ended"); i += 1) {
+          await Bun.sleep(20)
+        }
       } finally {
         await cleanup?.()
       }

@@ -17,8 +17,10 @@ export const isolateLogs = async <T>(
   globals[BYPASS_GUARD] = createBypassTracker()
   try {
     const result = await run(lines, globals[BYPASS_GUARD] as BypassTracker)
-    // Дренаж: хвостовые асинхронные логи (close/ended потоков, отпущенных
-    // внутри run) должны упасть в коллектор, а не в прод-лог после restore.
+    // Страховочный дренаж: основную гарантию дают тесты, дожидаясь внутри
+    // run фактической строки закрытия в коллекторе (ws-tunnel upstream
+    // closed, event-subscribe ended); этот сон только подхватывает хвост,
+    // не имевший наблюдаемого сигнала.
     await Bun.sleep(50)
     return result
   } finally {
