@@ -196,6 +196,10 @@ impl TaskBoardRepo for FakeBoard {
                 // путь, что у direct — фейк без переноса сбрасывал бы
                 // значение пары на каждом тике
                 f.set_depth(t.depth());
+
+                // приоритет (#2225): без переноса answer-лега читает Empty
+                // вместо живого High — high-bypass в пике не срабатывал
+                f.set_priority(t.priority());
                 f
             })
             .unwrap_or_default())
