@@ -1,7 +1,7 @@
 # Сгенерировано пином size_limits (uwuwu#2333), не править руками.
 # Bless: UWUWU_SIZE_LIMITS_BLESS=1 cargo test -p uwuwu-server --test size_limits
 [files]
-"server/crates/domain/src/cron.rs" = 468
+"server/crates/domain/src/cron.rs" = 556
 "server/crates/domain/src/guard.rs" = 285
 "server/crates/domain/src/pipeline.rs" = 917
 "server/crates/domain/src/question.rs" = 354
@@ -16,7 +16,7 @@
 "server/crates/server/src/api/test_support.rs" = 810
 "server/crates/server/src/api/tools.rs" = 2905
 "server/crates/server/src/api/tools_pins_tests.rs" = 3747
-"server/crates/server/src/api/tools_tests.rs" = 5734
+"server/crates/server/src/api/tools_tests.rs" = 5764
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
 "server/crates/server/src/bots/runner.rs" = 364
 "server/crates/server/src/bots/runner_tests.rs" = 3491
@@ -65,7 +65,7 @@
 "server/crates/server/tests/oauth_stand_e2e.rs" = 458
 "server/crates/server/tests/question_stand_e2e.rs" = 544
 "server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 362
-"server/crates/server/tests/semantic_contract.rs" = 625
+"server/crates/server/tests/semantic_contract.rs" = 706
 "server/crates/server/tests/semantic_live_probe.rs" = 379
 "server/crates/server/tests/size_limits.rs" = 371
 "server/crates/server/tests/stand_harness_contract.rs" = 248
@@ -84,7 +84,7 @@
 "server/crates/usecase/src/error.rs" = 215
 "server/crates/usecase/src/fm_guard.rs" = 455
 "server/crates/usecase/src/model_alias_map_tests.rs" = 304
-"server/crates/usecase/src/naming.rs" = 532
+"server/crates/usecase/src/naming.rs" = 541
 "server/crates/usecase/src/pipeline/actions.rs" = 1418
 "server/crates/usecase/src/pipeline/analyst.rs" = 423
 "server/crates/usecase/src/pipeline/analyst_review.rs" = 343
@@ -96,8 +96,8 @@
 "server/crates/usecase/src/pipeline/env_gc.rs" = 351
 "server/crates/usecase/src/pipeline/env_gc/row.rs" = 332
 "server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1414
-"server/crates/usecase/src/pipeline/prompt_carrier_tests/def_pins.rs" = 400
-"server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 313
+"server/crates/usecase/src/pipeline/prompt_carrier_tests/def_pins.rs" = 452
+"server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 325
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 275
 "server/crates/usecase/src/pipeline/questions.rs" = 639
 "server/crates/usecase/src/pipeline/spawn_carrier_tests.rs" = 299
