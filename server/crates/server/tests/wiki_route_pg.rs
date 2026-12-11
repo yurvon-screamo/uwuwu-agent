@@ -159,3 +159,56 @@ async fn diff_between_revisions_and_half_query_400() {
     assert!(body.contains("unknown slug"), "{body}");
     pg.cleanup().await;
 }
+
+/// Diff от ревизии-удаления: старая сторона пуста, ответ — чистые
+/// добавления; неизвестная ревизия в ?from= названа в отказе, а не
+/// молча принята за пустой текст.
+#[tokio::test]
+async fn diff_from_deleted_rev_is_additions_and_unknown_from_is_named() {
+    let Some((app, pg)) = seeded_app().await else {
+        return;
+    };
+    let (status, _, body) = get(
+        &app,
+        &format!("/wiki/{SLUG}?from={REV_DEL}&to={REV2}"),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("+# Route v2"), "{body}");
+    assert!(
+        !body.contains("-# Route"),
+        "от пустой стороны нечего удалять: {body}"
+    );
+
+    let unknown = "9999999999999999999999999999999999999999";
+    let (status, _, body) = get(
+        &app,
+        &format!("/wiki/{SLUG}?from={unknown}&to={REV2}"),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(
+        body.contains("unknown revision") && body.contains(unknown),
+        "неизвестная from-ревизия названа в отказе: {body}"
+    );
+    pg.cleanup().await;
+}
+
+/// ?rev= на несуществующем слаге — 404 с названной причиной, не тело дока.
+#[tokio::test]
+async fn rev_on_unknown_slug_is_404() {
+    let Some((app, pg)) = seeded_app().await else {
+        return;
+    };
+    let (status, _, body) = get(
+        &app,
+        &format!("/wiki/Projects/uwuwu/НетТакого?rev={REV1}"),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains("unknown revision"), "причина названа: {body}");
+    pg.cleanup().await;
+}
