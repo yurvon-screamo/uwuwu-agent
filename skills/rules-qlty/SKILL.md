@@ -20,6 +20,10 @@ N=0 means that qlty has no checkable targets. An empty diff, a pure-deletion del
 
 The diagnostic «No modified files for checks were found on your branch» is inconclusive. In qlty 0.668.0 it appears when the target set is empty. Its absence proves a real `--upstream` run. Its presence alone proves nothing. Only `--upstream` controls scope.
 
+## The dead clippy plugin
+
+A clippy invocation that dies with exit 101 in hundredths of a second on a Rust file is a broken plugin, not a clean lint — qlty still prints «Success» and «No issues», so the slice is silently empty. The root cause in this repo was qlty's bundled toolchain (rust 1.77.2 from the qlty cache) not parsing `Cargo.lock` v4 / `edition2024`; the plugin was removed from `.qlty/qlty.toml` (#2314). The primary lint for Rust is the native `cargo clippy` (CI rust job plus the local gate); qlty never covers clippy here.
+
 ## Delta vs baseline (the check line of the report)
 
 The Lint row of the engineer report is one of these forms — a bare «qlty clean» is forbidden (it masks baseline debt):
