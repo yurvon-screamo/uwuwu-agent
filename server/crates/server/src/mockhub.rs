@@ -5,7 +5,7 @@
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use uwuwu_domain::{PrUrl, Priority, Slot, Status, Task, TaskFields};
+use uwuwu_domain::{Depth, PrUrl, Priority, Slot, Status, Task, TaskFields};
 use uwuwu_usecase::{CommentRef, IssueView, RowRef};
 use uwuwu_usecase::{IssueFieldStore, TaskBoardRepo};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
@@ -51,10 +51,11 @@ struct SeedRow {
     status: Status,
     priority: Priority,
     days_closed: u64,
-    /// Классовые флаги строки (#1933): пару `Direct`+`FactTrack` MCP
-    /// создать не даёт (инвариант записи), стенду она нужна как вход.
+    /// Классовые значения строки (#1933, #2163): пару `Direct`+не-Полная
+    /// глубина MCP создать не даёт (инвариант записи), стенду она нужна
+    /// как вход (`classes=direct+ft` — легаси-алиас `ft` → глубина Fast).
     direct: bool,
-    fact_track: bool,
+    depth: Depth,
 }
 
 /// Парсинг UWUWU_MOCK_SEED: «;»-раздельные строки «board:number:status»
@@ -69,11 +70,21 @@ fn parse_seeds(raw: &str) -> Vec<SeedRow> {
     raw.split(';')
         .filter_map(|entry| {
             let mut parts: Vec<&str> = entry.split(':').collect();
-            let (mut direct, mut fact_track) = (false, false);
+            let (mut direct, mut depth) = (false, Depth::Full);
             if let Some(classes) = parts.last().and_then(|p| p.trim().strip_prefix("classes=")) {
                 let has = |name: &str| classes.split('+').any(|c| c.trim() == name);
                 direct = has("direct");
-                fact_track = has("fact_track") || has("ft");
+                // `ft`/`fact_track` — легаси-имя укороченного класса:
+                // на стенде ставим глубину Fast (мост #2163)
+                if has("fact_track") || has("ft") {
+                    depth = Depth::Fast;
+                }
+                if has("full") {
+                    depth = Depth::Full;
+                }
+                if has("lite") {
+                    depth = Depth::Lite;
+                }
                 parts.pop();
             }
             let (board, number, status, prio, days) = match parts.as_slice() {
@@ -99,7 +110,7 @@ fn parse_seeds(raw: &str) -> Vec<SeedRow> {
                 priority: uwuwu_usecase::parse_priority(prio),
                 days_closed: days,
                 direct,
-                fact_track,
+                depth,
             })
         })
         .collect()
@@ -184,7 +195,7 @@ impl MemoryHub {
             priority: Priority::Empty,
             days_closed: 0,
             direct: false,
-            fact_track: false,
+            depth: Depth::Full,
         }])
     }
 
@@ -200,7 +211,7 @@ impl MemoryHub {
                 priority: Priority::Empty,
                 days_closed: 0,
                 direct: false,
-                fact_track: false,
+                depth: Depth::Full,
             }],
             None => Vec::new(),
         })
@@ -352,13 +363,13 @@ impl MemoryHub {
                     .or_default()
                     .set_direct(true);
             }
-            if seed.fact_track {
-                task.set_fact_track(true);
+            if seed.depth.is_short() {
+                task.set_depth(seed.depth);
                 state
                     .fields
                     .entry(seed.number)
                     .or_default()
-                    .set_fact_track(true);
+                    .set_depth(seed.depth);
             }
             state.tasks.insert(seed.number, task);
             if let Some(board) = &seed.board {
@@ -572,7 +583,7 @@ impl TaskBoardRepo for MemoryHub {
         priority: Option<&str>,
         automerge: Option<bool>,
         direct: Option<bool>,
-        fact_track: Option<bool>,
+        depth: Option<&str>,
         complexity: Option<&str>,
     ) -> UsecaseResult<()> {
         self.with_state(|state| {
@@ -597,12 +608,13 @@ impl TaskBoardRepo for MemoryHub {
                 // чтении доски молча сбрасывал бы флаг в дефолтный false
                 state.fields.entry(number).or_default().set_direct(d);
             }
-            if let Some(f) = fact_track {
-                task.set_fact_track(f);
-                // carrier-истина и для флага (#1933): так же, как у direct —
-                // без записи в state.fields обогащение сбрасывало бы флаг
-                // на каждом чтении доски
-                state.fields.entry(number).or_default().set_fact_track(f);
+            if let Some(d) = depth {
+                let parsed = uwuwu_usecase::parse_depth(d);
+                task.set_depth(parsed);
+                // carrier-истина и для глубины (#2163): так же, как у
+                // direct — без записи в state.fields обогащение сбрасывало
+                // бы значение на каждом чтении доски
+                state.fields.entry(number).or_default().set_depth(parsed);
             }
             if let Some(c) = complexity {
                 let parsed = uwuwu_usecase::parse_complexity(c);
@@ -1141,11 +1153,13 @@ impl IssueFieldStore for MemoryHub {
                     uwuwu_usecase::F_DIRECT.into(),
                     if t.direct() { "on" } else { "off" }.into(),
                 );
-                // fact_track (#1631): поле строки, как direct на стенде
-                out.insert(
-                    uwuwu_usecase::F_FACT_TRACK.into(),
-                    if t.fact_track() { "on" } else { "off" }.into(),
-                );
+                // глубина (#2163): поле строки, как direct на стенде
+                if t.depth().is_short() {
+                    out.insert(
+                        uwuwu_usecase::F_DEPTH.into(),
+                        uwuwu_usecase::depth_name(t.depth()).into(),
+                    );
+                }
                 let name = match t.priority() {
                     uwuwu_domain::Priority::High => Some("high"),
                     uwuwu_domain::Priority::Medium => Some("medium"),
@@ -1206,6 +1220,15 @@ impl IssueFieldStore for MemoryHub {
                             task.set_direct(false);
                         }
                         f.set_direct(false);
+                    }
+                    ("Depth", Some(v)) => {
+                        // глубина (#2163): поле строки + carrier-запись
+                        // state.fields — симметрия set_board_cells
+                        let parsed = uwuwu_usecase::parse_depth(v);
+                        if let Some(task) = state.tasks.get_mut(&number) {
+                            task.set_depth(parsed);
+                        }
+                        f.set_depth(parsed);
                     }
                     ("Branch", Some(v)) => {
                         if let Some(b) = uwuwu_domain::BranchName::parse(v) {
@@ -1283,7 +1306,7 @@ mod tests {
             priority: Priority::Empty,
             days_closed: 0,
             direct: false,
-            fact_track: false,
+            depth: Depth::Full,
         }]);
         let url = uwuwu_domain::PrUrl::parse("https://github.com/a/c/pull/31").unwrap();
         // без ветки — инвариант open_pr: PR без ветки не существует
@@ -1314,7 +1337,7 @@ mod tests {
             priority: Priority::Empty,
             days_closed: 0,
             direct: false,
-            fact_track: false,
+            depth: Depth::Full,
         }]);
         // сид стенда ленивый (ensure_seed на чтениях) — прогрев до close
         assert!(
@@ -1376,7 +1399,7 @@ mod tests {
             priority: Priority::Empty,
             days_closed: 0,
             direct: false,
-            fact_track: false,
+            depth: Depth::Full,
         }]);
         let own = hub
             .row_status("Задачи uwuwu", 11)
@@ -1411,7 +1434,7 @@ mod tests {
             priority: Priority::Empty,
             days_closed: 0,
             direct: false,
-            fact_track: false,
+            depth: Depth::Full,
         }]);
         assert!(
             hub.row_exists("Задачи uwuwu", 11)
@@ -1571,22 +1594,28 @@ mod tests {
 
     #[test]
     fn parse_seeds_reads_class_flags_tail() {
-        // #1933: пару `Direct`+`FactTrack` инвариант записи не пропускает
+        // #1933/#2163: пару `Direct` + укороченная глубина инвариант записи не пропускает
         // (create и task_edit), стенду она нужна входом гарда — хвост
-        // сида. Оба написания флага (`ft` из доки, `fact_track`) — одно.
+        // сида. Оба написания класса (`ft` из доки, `fact_track`) — одно.
         let rows = parse_seeds(
             "stand:903:In Progress:high:0:classes=direct+ft;\
              stand:904:In Progress:high:0:classes=fact_track;\
-             stand:905:In Progress:high:0:classes=direct",
+             stand:905:In Progress:high:0:classes=direct\
+             ;stand:906:In Progress:high:0:classes=lite",
         );
         let flags = |n: u64| {
             rows.iter()
                 .find(|r| r.number == n)
-                .map(|r| (r.direct, r.fact_track))
+                .map(|r| (r.direct, r.depth))
         };
-        assert_eq!(flags(903), Some((true, true)), "пара: direct + ft");
-        assert_eq!(flags(904), Some((false, true)), "одиночный факт-трек");
-        assert_eq!(flags(905), Some((true, false)), "одиночный direct");
+        assert_eq!(flags(903), Some((true, Depth::Fast)), "пара: direct + ft");
+        assert_eq!(flags(904), Some((false, Depth::Fast)), "одиночный быстрый");
+        assert_eq!(flags(905), Some((true, Depth::Full)), "одиночный direct");
+        assert_eq!(
+            rows.iter().find(|r| r.number == 906).map(|r| r.depth),
+            Some(Depth::Lite),
+            "суффикс глубины lite читается сидом"
+        );
         // хвост классов не съедает приоритет и возраст закрытия
         let pair = rows.iter().find(|r| r.number == 903).unwrap();
         assert_eq!(pair.priority, Priority::High);
@@ -1607,63 +1636,59 @@ mod tests {
         let flags = |n: u64| {
             rows.iter()
                 .find(|t| t.number() == n)
-                .map(|t| (t.direct(), t.fact_track()))
+                .map(|t| (t.direct(), t.depth()))
         };
-        assert_eq!(flags(903), Some((true, true)), "пара видна снапшоту");
-        assert_eq!(flags(904), Some((false, true)), "одиночный флаг");
+        assert_eq!(flags(903), Some((true, Depth::Fast)), "пара видна снапшоту");
+        assert_eq!(flags(904), Some((false, Depth::Fast)), "одиночная глубина");
 
         let pair = hub.issue_fields(903).await.expect("обогащение");
         assert!(
-            pair.direct() && pair.fact_track(),
+            pair.direct() && pair.depth().is_short(),
             "пара видна REST-обогащению — гард тика её увидит"
         );
         let single = hub.issue_fields(904).await.expect("обогащение");
         assert!(
-            !single.direct() && single.fact_track(),
+            !single.direct() && single.depth().is_short(),
             "обогащение не дорисовывает соседний флаг"
         );
     }
 
-    /// #1933: срез A — флаг `fact_track` едет путём `direct`. Запись ячейки
+    /// #1933/#2163: глубина едет путём `direct`. Запись ячейки
     /// доски обязана попасть в оба носителя: иначе `apply_fields` сбросит
     /// флаг на первом же чтении (прецеденты direct #1616, complexity #1689).
     #[tokio::test]
-    async fn fact_track_cell_write_reaches_snapshot_and_enrichment() {
+    async fn depth_cell_write_reaches_snapshot_and_enrichment() {
         let hub = MemoryHub::with_seeds(parse_seeds("stand:905:In Progress:high:0"));
         hub.read_board("stand").await.expect("материализация сида");
-        hub.set_board_cells("stand", 905, None, None, None, Some(true), None)
+        hub.set_board_cells("stand", 905, None, None, None, Some("fast"), None)
             .await
-            .expect("запись fact_track");
+            .expect("запись глубины");
         let rows = hub.read_board("stand").await.expect("доска");
         let row = rows.iter().find(|t| t.number() == 905).expect("строка");
-        assert!(row.fact_track(), "флаг виден снапшоту после записи");
+        assert_eq!(row.depth(), Depth::Fast, "глубина видна снапшоту");
         assert!(!row.direct(), "соседний флаг не задет");
-        assert!(
-            hub.issue_fields(905)
-                .await
-                .expect("обогащение")
-                .fact_track(),
-            "флаг в REST-обогащении — apply_fields его не сбросит"
+        assert_eq!(
+            hub.issue_fields(905).await.expect("обогащение").depth(),
+            Depth::Fast,
+            "глубина в REST-обогащении — apply_fields её не сбросит"
         );
 
-        hub.set_board_cells("stand", 905, None, None, None, Some(false), None)
+        hub.set_board_cells("stand", 905, None, None, None, Some("full"), None)
             .await
-            .expect("снятие fact_track");
+            .expect("снятие глубины");
         let rows = hub.read_board("stand").await.expect("доска");
-        assert!(
-            !rows
-                .iter()
+        assert_eq!(
+            rows.iter()
                 .find(|t| t.number() == 905)
                 .expect("строка")
-                .fact_track(),
-            "снятый флаг не держится в снапшоте"
+                .depth(),
+            Depth::Full,
+            "снятая глубина не держится в снапшоте"
         );
-        assert!(
-            !hub.issue_fields(905)
-                .await
-                .expect("обогащение")
-                .fact_track(),
-            "снятый флаг не держится в обогащении"
+        assert_eq!(
+            hub.issue_fields(905).await.expect("обогащение").depth(),
+            Depth::Full,
+            "снятая глубина не держится в обогащении"
         );
     }
 

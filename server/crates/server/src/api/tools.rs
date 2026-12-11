@@ -123,6 +123,23 @@ const READ_TOOLS: &[&str] = &[
 /// дескриптор-вывода, перечислено явно: (тул, ключ).
 const LEGACY_KEYS: &[(&str, &str)] = &[("task_create", "autodone")];
 
+/// Выведенные ключи мутаций (#2163): не «неизвестны», а заменены — отказ
+/// обязан назвать замену, иначе живая сессия, заспавненная до деплоя,
+/// получает общий «unknown argument» без рецепта (прецедент #1619).
+/// (тул, ключ, рецепт замены).
+const RETIRED_KEYS: &[(&str, &str, &str)] = &[
+    (
+        "task_create",
+        "fact_track",
+        "depth: \"fast\" (no Design, no tester) or depth: \"lite\"/\"full\"",
+    ),
+    (
+        "task_edit",
+        "fact_track",
+        "depth: \"fast\" (no Design, no tester) or depth: \"lite\"/\"full\"",
+    ),
+];
+
 /// Разрешённые ключи мутационного тула: legal — что принимает хендлер
 /// (inputSchema дескриптора + LEGACY_KEYS), advertised — что отказ
 /// рекламирует в «the tool knows» (только схема: legacy-ключи и
@@ -172,6 +189,14 @@ fn refuse_unknown_args(name: &str, args: &Value) -> Result<(), String> {
         for key in map.keys() {
             if DISPATCHER_KEYS.contains(&key.as_str()) || legal.iter().any(|a| a == key) {
                 continue;
+            }
+            if let Some((_, _, recipe)) = RETIRED_KEYS
+                .iter()
+                .find(|(tool, key_name, _)| *tool == name && *key_name == key.as_str())
+            {
+                return Err(format!(
+                    "argument «{key}» is retired for {name} (#2163): use {recipe} — the write is REFUSED, the carrier is untouched"
+                ));
             }
             unknown.push(key.as_str());
         }
@@ -295,8 +320,8 @@ pub fn tool_descriptors() -> Value {
                 "complexity": string("regular|high|low; default regular; shifts the model tier by 0/+1/-1"),
                 "automerge": json!({"type":"boolean","description":"automerge: merge the PR on entering Review, the row stays in Review; default true (direct — false)"}),
                 "direct": json!({"type":"boolean","description":"direct task (#1357): row goes straight to In Progress, the agent finalizes to Review itself bypassing factory stages. Set true when the owner's order is «here and now»/«сделай сейчас» — execution outside the full pipeline; unsure whether the order is direct → ask the owner BEFORE create: with the default false a direct order silently lands in Analys and runs the full pipeline. Only on the owner's direct order — verbatim quote of the order in the body; default false"}),
-                "fact_track": json!({"type":"boolean","description":"fact_track task (#1631): shortened pipe without Design and Testing — only In Progress → Result review → Review. On create: true starts a flagged row (mutually exclusive with direct and draft); default false. On an existing row: set true/false with task_edit to switch the pipe without recreating it — the number, body and thread stay"}),
-                "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys/Todo/In Progress with owner_answer on task_edit. Closing/deleting a draft keeps the existing contours (task_close or the Draft → Deleted edge) — no owner-word gate. Mutually exclusive with direct and fact_track; default false"})
+                "depth": string("full|lite|fast (Полный|Упрощённый|Быстрый): pipeline depth (#2163). full — Design + dev + testing; lite — Design + dev, no testing; fast — dev only (In Progress → Result review → Review, no Design). Empty — the Depth cell is left untouched (reads as full). A non-full depth is mutually exclusive with direct and draft"),
+                "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys/Todo/In Progress with owner_answer on task_edit. Closing/deleting a draft keeps the existing contours (task_close or the Draft → Deleted edge) — no owner-word gate. Mutually exclusive with direct and a non-full depth; default false"})
             }))
         ),
         tool(
@@ -304,7 +329,7 @@ pub fn tool_descriptors() -> Value {
             "Returns a string: receipt with the task number and the status \
              confirmed on the carrier (or just «updated» for cell-only edits); \
              no field list — verify cells with task_get. Edit task cells: \
-             status/branch/PR/priority/title/type/complexity/automerge/fact_track/direct",
+             status/branch/PR/priority/title/type/complexity/automerge/depth/direct",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -316,8 +341,8 @@ pub fn tool_descriptors() -> Value {
                 "title": string("new title"),
                 "type": string(&(type_enum_list() + "; empty — leave untouched")),
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
-                "fact_track": json!({"type":"boolean","description":"fact_track on/off on an existing row (#1989): turn the shortened pipe on/off in one edit, no recreation, number/body/thread stay. Refused on a Draft row, on a row with Direct on (classes are mutually exclusive) and while the row sits in Testing/Testing review. In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
-                "direct": json!({"type":"boolean","description":"direct on/off on an existing row: switch the direct pipe without recreating the row — number/body/thread stay. Refused on a Draft row and on a row with FactTrack on (classes are mutually exclusive). In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
+                "depth": string("full|lite|fast: pipeline depth on an existing row (#2163, replaces fact_track): switch full/lite/fast in one edit, no recreation, number/body/thread stay. Refused: a non-full value on a Draft row, on a row with Direct on, and inside Testing/Testing review; fast on a row in Design/Plan review (move it in one call with status: \"In Progress\"). In a combined depth+status edit both the pair and the transition are checked against the NEW values (patch value wins over the carrier)"),
+                "direct": json!({"type":"boolean","description":"direct on/off on an existing row: switch the direct pipe without recreating the row — number/body/thread stay. Refused on a Draft row and on a row whose depth is not full (classes are mutually exclusive). In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
                 "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body/thread first. Ignored with a note when no owner word is needed"),
                 "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; approve resets the round streak, request_changes and verdict-less transitions count into the round cap")
             }))
@@ -787,7 +812,7 @@ impl ToolHub {
         let card = self.tasks.card(project, number).await.map_err(view_err)?;
         let view = card.issue;
         let mut out = format!(
-            "#{} {} — {}\n\n--- fm ---\nbranch: {}\npr: {}\nautomerge: {}\ndirect: {}\nfact_track: {}\ncomplexity: {}\ntype: {}\nbody_hash: {}\nbody_bytes: {}\n\n",
+            "#{} {} — {}\n\n--- fm ---\nbranch: {}\npr: {}\nautomerge: {}\ndirect: {}\ndepth: {}\ncomplexity: {}\ntype: {}\nbody_hash: {}\nbody_bytes: {}\n\n",
             view.task.number(),
             view.task.title(),
             uwuwu_usecase::status_name(view.task.status()),
@@ -795,7 +820,7 @@ impl ToolHub {
             view.task.pr().map(|u| u.as_str()).unwrap_or("—"),
             view.task.automerge(),
             view.task.direct(),
-            view.task.fact_track(),
+            uwuwu_usecase::depth_name(view.task.depth()),
             uwuwu_usecase::complexity_name(view.task.complexity()),
             // канонное имя (словарь MCP-поверхности); None — «—» как
             // branch/pr (native-null хвост, дефолт Task; #1271)
@@ -1142,16 +1167,14 @@ impl ToolHub {
             .get("direct")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        // fact_track-класс (#1631): укороченный пайп; на create —
-        // начальное состояние, позже флаг правится task_edit (#1989);
-        // с direct/draft взаимоисключающ — отказ ниже, в юзкейсе
-        let fact_track = args
-            .get("fact_track")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        // Глубина пайпа (#2163): заменила булев fact_track. На create —
+        // начальное состояние (None — ячейка не пишется, читается как
+        // Полный), позже правится task_edit; с direct/draft не-Полная
+        // несовместима — отказ ниже, в юзкейсе.
+        let depth = parse_depth_arg(args)?;
         // draft-класс (#1922): агентский черновик вне пайплайна; подъём —
         // только по слову владельца (owner_answer на task_edit). Взаимоисключён
-        // с direct/fact_track — отказ ниже, в юзкейсе.
+        // с direct/не-Полной глубиной — отказ ниже, в юзкейсе.
         let draft = args.get("draft").and_then(|v| v.as_bool()).unwrap_or(false);
         // direct-строке дефолт off (план #1357, развилка 5): мерж только по
         // явному мандату владельца (automerge: true в create-вызове), не по
@@ -1177,7 +1200,7 @@ impl ToolHub {
             complexity: parse_complexity_arg(args)?.unwrap_or_default(),
             automerge,
             direct,
-            fact_track,
+            depth,
             draft,
         };
         let n = self
@@ -1185,14 +1208,18 @@ impl ToolHub {
             .create(project, spec)
             .await
             .map_err(|e| e.to_string())?;
+        let depth_note = match depth {
+            Some(d) if d != uwuwu_domain::Depth::Full => {
+                format!(", depth {}", uwuwu_usecase::depth_name(d))
+            }
+            _ => String::new(),
+        };
         ok_text(if draft {
             format!("draft task #{n} created (Draft) on the {project} board — outside the pipeline until the owner promotes it")
         } else if direct {
             format!("direct task #{n} created (In Progress) on the {project} board")
-        } else if fact_track {
-            format!("fact_track task #{n} created (Analys) on the {project} board")
         } else {
-            format!("task #{n} created (Analys) on the {project} board")
+            format!("task #{n} created (Analys) on the {project} board{depth_note}")
         })
     }
 
@@ -1207,11 +1234,12 @@ impl ToolHub {
         if owner_answer.is_some() && status.is_none() {
             return Err("owner_answer requires a status transition (Needs attention → source stage or Draft → pipeline stage)".into());
         }
-        // fact_track на существующей строке (#1989): класс меняется правкой,
-        // без пересоздания (строгость разбора — в parse_class_flag_arg).
-        let fact_track = parse_class_flag_arg(args, "fact_track")?;
+        // глубина на существующей строке (#2163, было fact_track #1989):
+        // значение меняется правкой, без пересоздания (строгость разбора —
+        // в parse_depth_arg).
+        let depth = parse_depth_arg(args)?;
         // direct на существующей строке: тот же контракт-strict разбор,
-        // что и у fact_track — класс конвейера не переключается по опечатке.
+        // что и у глубины — класс конвейера не переключается по опечатке.
         let direct = parse_class_flag_arg(args, "direct")?;
         // Парность вердикта (#1837): вердикт описывает переход — легален
         // только в одном вызове со status, иначе громкий отказ (прецедент
@@ -1254,7 +1282,7 @@ impl ToolHub {
             complexity: parse_complexity_arg(args)?,
             title: str_arg(args, "title"),
             automerge: args.get("automerge").and_then(|v| v.as_bool()),
-            fact_track,
+            depth,
             direct,
             owner_answer,
             verdict,
@@ -1662,14 +1690,40 @@ fn type_enum_list() -> String {
 }
 
 /// Разбор аргумента `type` (create/edit, #1271): пусто — None, мусор —
-/// громкий отказ с канонным перечнем до мутаций доски.
+/// громкий отказ с канонным перечнем до мутаций доски. Слитый тип
+/// `legacy` (#2163) получает рецепт замены, а не общий «unknown».
 fn parse_type_arg(raw: &str) -> Result<Option<uwuwu_domain::TaskType>, String> {
     if raw.is_empty() {
         return Ok(None);
     }
-    uwuwu_usecase::parse_task_type(raw)
+    uwuwu_usecase::parse_task_type(raw).map(Some).ok_or_else(|| {
+        if raw.trim().eq_ignore_ascii_case("legacy") {
+            "type «legacy» is retired (#2163) — merged into refactoring: send type: \"refactoring\" (sunset/removal of legacy code is a refactoring)".to_string()
+        } else {
+            format!("unknown type «{raw}»: {}", type_enum_list())
+        }
+    })
+}
+
+/// Разбор аргумента `depth` (create/edit, #2163): отсутствие/null — None
+/// (ячейка не трогается), не-строка и неканоническая строка — громкий
+/// отказ до мутаций доски. Русские формы принимает тот же strict-парсер.
+fn parse_depth_arg(args: &Value) -> Result<Option<uwuwu_domain::Depth>, String> {
+    let raw = match args.get("depth") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(raw)) => raw,
+        Some(other) => {
+            return Err(format!(
+                "depth: expecting string (full|lite|fast), got {other} — no silent default"
+            ))
+        }
+    };
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    uwuwu_usecase::parse_depth_strict(raw)
         .map(Some)
-        .ok_or_else(|| format!("unknown type «{raw}»: {}", type_enum_list()))
+        .map_err(|error| format!("depth: {error}"))
 }
 
 /// Разбор аргумента `complexity` (create/edit, #1689): отсутствие/null —
@@ -1692,7 +1746,7 @@ fn parse_complexity_arg(args: &Value) -> Result<Option<String>, String> {
         .map_err(|error| format!("complexity: {error}"))
 }
 
-/// Разбор флага класса на task_edit (fact_track #1989, direct): отсутствие/null —
+/// Разбор флага класса на task_edit (direct #1357): отсутствие/null —
 /// None, boolean — новое состояние класса, мусор — громкий отказ до
 /// мутаций (класс конвейера не переключается по опечатке).
 fn parse_class_flag_arg(args: &Value, key: &str) -> Result<Option<bool>, String> {
@@ -2370,12 +2424,16 @@ mod tests {
             &json!({ "number": 1, "text": "т", "project": "uwuwu" })
         )
         .is_ok());
-        // fact_track правится на существующей строке (#1989): ключ в схеме
+        // depth правится на существующей строке (#2163): ключ в схеме
         // task_edit — гард #1572 его больше не режет
         assert!(
-            refuse_unknown_args("task_edit", &json!({ "number": 1, "fact_track": true })).is_ok(),
-            "fact_track — легальный ключ task_edit"
+            refuse_unknown_args("task_edit", &json!({ "number": 1, "depth": "fast" })).is_ok(),
+            "depth — легальный ключ task_edit"
         );
+        // выведенный fact_track получает рецепт замены, а не общий unknown
+        let retired = refuse_unknown_args("task_edit", &json!({ "number": 1, "fact_track": true }))
+            .expect_err("fact_track выведен");
+        assert!(retired.contains("depth: \"fast\""), "{retired}");
         assert!(
             refuse_unknown_args("task_edit", &json!({ "number": 1, "direct": true })).is_ok(),
             "direct — легальный ключ task_edit на существующей строке"

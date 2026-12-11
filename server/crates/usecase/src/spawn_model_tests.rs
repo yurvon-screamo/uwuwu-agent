@@ -272,7 +272,7 @@ impl TaskBoardRepo for RowsBoard {
         _priority: Option<&str>,
         _automerge: Option<bool>,
         _direct: Option<bool>,
-        _fact_track: Option<bool>,
+        _depth: Option<&str>,
         _complexity: Option<&str>,
     ) -> UsecaseResult<()> {
         Ok(())
