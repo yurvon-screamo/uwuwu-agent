@@ -9,7 +9,7 @@ use crate::ports::{
     Clock, CommentRef, DreamerMark, FmMutator, IssueFieldStore, IssueView, TaskBoardRepo,
     TickStateStore,
 };
-use crate::tasks::write::{TaskPatch, TaskWriteUseCase, TaskWriter};
+use crate::tasks::write::{EditReceipt, TaskPatch, TaskWriteUseCase, TaskWriter};
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{BranchName, ReviewVerdict, Slot, Status, Task, TaskFields, UtcMinute};
@@ -498,6 +498,26 @@ fn board(
         fresh_reads: Mutex::new(0),
         fresh_err,
     })
+}
+
+/// edit(status, owner_answer) с квитанцией: пины #2325 судят именно
+/// `owner_answer_ignored` в квитанции юзкейса, а не только факт записи.
+async fn edit_status_answer(
+    board: &Arc<StaleBoard>,
+    status: Status,
+    answer: Option<&str>,
+) -> UsecaseResult<EditReceipt> {
+    writer(board.clone())
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status: Some(status),
+                owner_answer: answer.map(str::to_string),
+                ..Default::default()
+            },
+        )
+        .await
 }
 
 /// edit(status) с произвольным носителем полей — direct/Empty-пины
@@ -1115,71 +1135,365 @@ async fn fresh_transport_failure_on_unreadable_cache_branch_fails_closed() {
     .await;
 }
 
-/// Пин fast path (Low код-ревью conflict-kickoff #1615): легальное
-/// ребро по сошедшемуся кеш-виду проходит БЕЗ fresh-рида — квотная
-/// дисциплина ADR-113/#1437 («fresh-рид не тратится на легальные
-/// переходы»); мутация «fresh-рид на каждом статусном edit» платит
-/// GraphQL на каждом переходе конвейера — пины её ловят. Кеш-вид и
+#[tokio::test]
+async fn owner_word_edge_cached_legal_carrier_needs_attention_without_answer_rejected() {
+    // #2325 пин 1 (обход): кеш-вид Todo по канону пускает Todo → Design,
+    // носитель живёт Needs attention — ребро без ответа владельца
+    // запрещено. Гард обязан свериться с носителем на owner-word цели
+    // (вариант А) и отказать до мутации по свежему значению.
+    let board = board(
+        Status::Todo,
+        Status::NeedsAttention,
+        Some(Status::Todo),
+        false,
+    );
+    let err = edit_status_answer(&board, Status::Design, None)
+        .await
+        .expect_err("Needs attention → Design без owner_answer запрещён");
+    let text = err.to_string();
+    assert!(
+        text.contains("NeedsAttention"),
+        "отказ назван по свежему носителю: {text}"
+    );
+    assert!(
+        text.contains("requires owner_answer"),
+        "отказ несёт рецепт слова владельца: {text}"
+    );
+    assert!(
+        board.writes().is_empty(),
+        "мутации не должно быть: {:?}",
+        board.writes()
+    );
+    assert_eq!(board.fresh_reads(), 1);
+}
+
+#[tokio::test]
+async fn owner_word_edge_cached_legal_carrier_needs_attention_with_answer_accepted() {
+    // #2325 пин 2 (ответ не теряется): тот же расходящийся вид, но ответ
+    // владельца передан — переход проходит по свежему носителю, и
+    // квитанция НЕ метит ответ ignored.
+    let board = board(
+        Status::Todo,
+        Status::NeedsAttention,
+        Some(Status::Todo),
+        false,
+    );
+    let receipt = edit_status_answer(&board, Status::Design, Some("владелец: ок"))
+        .await
+        .expect("Needs attention → Design с ответом владельца легален");
+    assert!(
+        !receipt.owner_answer_ignored,
+        "ответ использован ребром — ignored быть не должно"
+    );
+    assert_eq!(board.writes(), vec![(11, Status::Design)]);
+    assert_eq!(board.fresh_reads(), 1);
+}
+
+#[tokio::test]
+async fn owner_word_edge_reverse_stale_with_answer_keeps_legitimate_ignored() {
+    // #2325 пин 3 (обратный стейл): кеш отстаёт в Needs attention,
+    // носитель уже в Todo — ребро Todo → Design легально без ответа,
+    // переданный ключ честно помечается ignored (легитимный ignored
+    // вне owner-word ребра уцелел).
+    let board = board(
+        Status::NeedsAttention,
+        Status::Todo,
+        Some(Status::NeedsAttention),
+        false,
+    );
+    let receipt = edit_status_answer(&board, Status::Design, Some("владелец: ок"))
+        .await
+        .expect("ребро Todo → Design легально по свежему носителю");
+    assert!(
+        receipt.owner_answer_ignored,
+        "ребро не требовало слова — ignored легитимен"
+    );
+    assert_eq!(board.writes(), vec![(11, Status::Design)]);
+    assert_eq!(board.fresh_reads(), 1);
+}
+
+#[tokio::test]
+async fn owner_word_edge_reverse_stale_to_done_with_answer_rejected() {
+    // #2325 пин 4 (обратный стейл в запрет): кеш в Needs attention
+    // обещает возврат с ответом, носитель в Done — исходящих рёбер нет,
+    // ответ не спасает. Отказ по носителю, мутации нет, один рид.
+    let board = board(
+        Status::NeedsAttention,
+        Status::Done,
+        Some(Status::NeedsAttention),
+        false,
+    );
+    let err = edit_status_answer(&board, Status::Design, Some("владелец: ок"))
+        .await
+        .expect_err("Done → Design запрещён при любом ответе");
+    assert!(
+        err.to_string().contains("Done"),
+        "отказ назван по свежему носителю: {err}"
+    );
+    assert!(
+        board.writes().is_empty(),
+        "мутации не должно быть: {:?}",
+        board.writes()
+    );
+    assert_eq!(board.fresh_reads(), 1);
+}
+
+#[tokio::test]
+async fn draft_promotion_edge_stale_cache_requires_answer() {
+    // #2325 пин 5 (драфт-сторона): кеш показывает Review Analys, носитель
+    // в Draft — подъём Draft → Todo требует слова владельца. Без ответа
+    // отказ до мутации; с ответом подъём проходит, ignored=false.
+    let rejected = board(
+        Status::ReviewAnalys,
+        Status::Draft,
+        Some(Status::ReviewAnalys),
+        false,
+    );
+    let err = edit_status_answer(&rejected, Status::Todo, None)
+        .await
+        .expect_err("Draft → Todo без owner_answer запрещён");
+    let text = err.to_string();
+    assert!(
+        text.contains("Draft"),
+        "отказ назван по свежему носителю: {text}"
+    );
+    assert!(
+        text.contains("requires owner_answer"),
+        "отказ несёт рецепт слова владельца: {text}"
+    );
+    assert!(rejected.writes().is_empty());
+    assert_eq!(rejected.fresh_reads(), 1);
+
+    let accepted = board(
+        Status::ReviewAnalys,
+        Status::Draft,
+        Some(Status::ReviewAnalys),
+        false,
+    );
+    let receipt = edit_status_answer(&accepted, Status::Todo, Some("владелец: в пайп"))
+        .await
+        .expect("подъём драфта с ответом владельца легален");
+    assert!(
+        !receipt.owner_answer_ignored,
+        "ответ использован подъёмом драфта"
+    );
+    assert_eq!(accepted.writes(), vec![(11, Status::Todo)]);
+    assert_eq!(accepted.fresh_reads(), 1);
+}
+
+#[tokio::test]
+async fn fresh_transport_failure_on_owner_word_trigger_fails_closed() {
+    // #2325 пин 6 (транспорт): owner-word цель Design без ответа платит
+    // свежий рид до суждения — его сбой это громкая транспортная ошибка
+    // (fail-closed), а не тихий пропуск по кеш-виду и не канон-отказ.
+    let board = board(
+        Status::Todo,
+        Status::NeedsAttention,
+        Some(Status::Todo),
+        true,
+    );
+    let text = assert_fresh_transport_fail_closed(
+        &board,
+        11,
+        Status::Design,
+        "транспортный отказ свежего рида на owner-word триггере — громкий fail-closed",
+    )
+    .await;
+    assert!(
+        !text.contains("outside the pipeline canon"),
+        "канон-отказ по непроверенному кеш-виду маскирует сбой транспорта: {text}"
+    );
+}
+
+/// Квотный пин легального ребра по сошедшемуся кеш-виду (#1615, цена
+/// варианта А #2325): счётчик свежих ридов — ровно `expected`. Цели
+/// owner-word-способны (ReviewResult/UserReview) — гард платит один
+/// точечный рид, иначе кеш-вердикт не отличает носитель Needs attention.
+/// Ноль ридов уцелело только на целях вне owner-word множества
+/// (Needs attention/Wait/Deleted без ответа) — пин 7 ниже. Кеш-вид и
 /// носитель сходятся (wt-щит #1346 в силе), запись ровно одна.
-async fn assert_cache_edge_no_fresh_read(
+async fn assert_cache_edge_fresh_reads(
     fields: Arc<dyn IssueFieldStore>,
     carrier: Status,
     target: Status,
+    expected: usize,
 ) -> Arc<StaleBoard> {
     let board = board(carrier, carrier, Some(carrier), false);
     edit_status_with(&board, fields, target)
         .await
-        .expect("легальное ребро по кеш-виду проходит fast path");
+        .expect("легальное ребро по сошедшемуся виду проходит");
     assert_eq!(board.writes(), vec![(11, target)]);
     assert_eq!(
         board.fresh_reads(),
-        0,
-        "fast path не платит fresh-рид на легальном переходе"
+        expected,
+        "число свежих ридов на легальном переходе"
     );
     board
 }
 
 #[tokio::test]
-async fn ordinary_cache_edge_spends_no_fresh_read() {
+async fn ordinary_cache_edge_spends_one_fresh_read() {
     // Обычная строка, самый частый переход конвейера (дев сдал работу —
-    // In Progress → Ревью результата): гард решает по кеш-виду, ни
-    // одного fresh-рида. Мутант «fresh-рид на каждом статусном edit»
-    // красит этот пин (лишний GraphQL-рид на каждом легальном ребре).
-    assert_cache_edge_no_fresh_read(
+    // In Progress → Ревью результата): цель owner-word-способна, гард
+    // платит ровно один fresh-рид (#2325 вариант А вместо нуля #1615).
+    assert_cache_edge_fresh_reads(
         Arc::new(FilledFields),
         Status::InProgress,
         Status::ReviewResult,
+        1,
     )
     .await;
 }
 
 #[tokio::test]
-async fn direct_cache_edge_spends_no_fresh_read() {
-    // direct-строка (#1357), финализация по кеш-виду (In Progress →
-    // Review, ребро открыто только флагом Direct=on): флаг читается из
-    // кеш-ветки carrier_flags, fresh-ридов ноль. Мутант «direct-флаг не
-    // учтён на кеш-пути» уводит ребро на отказную ветку — лишний
-    // fresh-рид и ложное board.guard_stale_cache при честном кеш-виде;
-    // пин красит (счётчик 1 ≠ 0).
-    assert_cache_edge_no_fresh_read(
+async fn direct_cache_edge_spends_one_fresh_read() {
+    // direct-строка (#1357), финализация (In Progress → Review, ребро
+    // открыто только флагом Direct=on): цель owner-word-способна —
+    // ровно один fresh-рид, флаг читается по свежему current.
+    assert_cache_edge_fresh_reads(
         Arc::new(DirectFields),
         Status::InProgress,
         Status::UserReview,
+        1,
     )
     .await;
 }
 
 #[tokio::test]
-async fn fact_track_cache_edge_spends_no_fresh_read() {
-    // fact_track-строка (#1631), финализация по кеш-виду (ReviewResult →
-    // Review, ребро открыто только флагом FactTrack=on): зеркальный
-    // direct-пину — флаг учитывается на кеш-пути без fresh-рида.
-    assert_cache_edge_no_fresh_read(
+async fn fact_track_cache_edge_spends_one_fresh_read() {
+    // fact_track-строка (#1631), финализация (ReviewResult → Review,
+    // ребро открыто только флагом FactTrack=on): зеркальный direct-пину —
+    // ровно один fresh-рид на owner-word цели.
+    assert_cache_edge_fresh_reads(
         Arc::new(FactTrackFields),
         Status::ReviewResult,
         Status::UserReview,
+        1,
     )
     .await;
+}
+
+#[tokio::test]
+async fn answered_trigger_on_non_owner_word_target_reads_fresh_carrier() {
+    // #2325 Common ревью кода: дизъюнкт «ответ передан» триггера — не
+    // следствие owner-word-способности цели, а самостоятельный вход
+    // варианта А. Цель Needs attention owner-word-способной не является,
+    // но ответ передан: носитель Done, кеш InProgress — переход по кешу
+    // легален (InProgress → Needs attention), по носителю запрещён
+    // (Done без исходящих рёбер). Мутант «триггер только по цели» этот
+    // пин красит: принимает по кешу и пишет запись.
+    let board = board(
+        Status::InProgress,
+        Status::Done,
+        Some(Status::InProgress),
+        false,
+    );
+    let err = edit_status_answer(&board, Status::NeedsAttention, Some("владелец: ок"))
+        .await
+        .expect_err("Done → Needs attention запрещён — суждение по свежему носителю");
+    assert!(
+        err.to_string().contains("Done"),
+        "отказ назван по свежему носителю: {err}"
+    );
+    assert!(
+        board.writes().is_empty(),
+        "мутации не должно быть: {:?}",
+        board.writes()
+    );
+    assert_eq!(board.fresh_reads(), 1);
+}
+
+#[tokio::test]
+async fn fast_path_survives_on_needs_attention_target() {
+    // #2325 пин 7 (быстрый путь уцелел): цель Needs attention слова
+    // владельца не требует — сошедшийся кеш-вид решает без свежего рида.
+    assert_cache_edge_fresh_reads(
+        Arc::new(FilledFields),
+        Status::InProgress,
+        Status::NeedsAttention,
+        0,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn owner_word_trigger_covers_every_resume_target_and_todo() {
+    // #2325 пин тестера (полнота триггера): каждая цель множества
+    // `can_resume_after_answer` плюс подъём в Todo платит ровно один
+    // свежий рид на расходящемся кеше без ответа, даже когда кеш-вид
+    // пускает ребро. Носитель Needs attention: без ответа открыты
+    // только базовые рёбра в Analys/InProgress, прочие — отказ до
+    // мутации. Мутант «триггер только по Design» красит таблицу
+    // счётчиком ридов (0 вместо 1) и записью по кешу.
+    let cases: [(Status, Status, bool); 10] = [
+        (Status::Todo, Status::Analys, true),
+        (Status::Analys, Status::ReviewAnalys, false),
+        (Status::Todo, Status::Design, false),
+        (Status::Design, Status::ReviewPlan, false),
+        (Status::Todo, Status::InProgress, true),
+        (Status::InProgress, Status::ReviewResult, false),
+        (Status::InProgress, Status::Testing, false),
+        (Status::Testing, Status::ReviewTesting, false),
+        (Status::Testing, Status::UserReview, false),
+        (Status::ReviewAnalys, Status::Todo, false),
+    ];
+    for (cached, target, accepted) in cases {
+        let board = board(cached, Status::NeedsAttention, Some(cached), false);
+        let result = edit_status_answer(&board, target, None).await;
+        assert_eq!(
+            board.fresh_reads(),
+            1,
+            "цель {target:?}: ровно один свежий рид на owner-word триггере"
+        );
+        if accepted {
+            result
+                .unwrap_or_else(|err| panic!("цель {target:?}: ребро по носителю легально: {err}"));
+            assert_eq!(board.writes(), vec![(11, target)], "цель {target:?}");
+        } else {
+            assert!(result.is_err(), "цель {target:?}: отказ по носителю");
+            assert!(
+                board.writes().is_empty(),
+                "цель {target:?}: мутации не должно быть"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn whitespace_answer_does_not_trigger_fresh_read_on_plain_target() {
+    // #2325 пин тестера (trim-семантика триггера): пробельный ответ —
+    // не ответ: на цели вне owner-word множества быстрый путь кеша
+    // решает без свежего рида, как при None. Кеш пускает
+    // In Progress → Needs attention, носитель Done — прежний быстрый
+    // путь #1615 пишет по кешу, ключ честно помечен ignored. Мутант
+    // «триггер по любому Some без trim» уходит в свежее чтение и
+    // отказывает по носителю Done — пин краснеет.
+    let board = board(
+        Status::InProgress,
+        Status::Done,
+        Some(Status::InProgress),
+        false,
+    );
+    let receipt = edit_status_answer(&board, Status::NeedsAttention, Some("   "))
+        .await
+        .expect("пробельный ответ триггер не взводит — быстрый путь по кешу");
+    assert!(
+        receipt.owner_answer_ignored,
+        "пробельный ответ ребром не использован"
+    );
+    assert_eq!(board.writes(), vec![(11, Status::NeedsAttention)]);
+    assert_eq!(board.fresh_reads(), 0);
+}
+
+#[tokio::test]
+async fn fast_path_survives_on_wait_and_deleted_targets() {
+    // #2325 пин тестера (выжившие быстрого пути): тело задачи обещает
+    // ноль ридов не только для Needs attention, но и для Wait/Deleted
+    // без ответа на сошедшемся кеш-виде. Мутант «расширить триггер
+    // на Wait/Deleted» красит счётчик (1 вместо 0).
+    assert_cache_edge_fresh_reads(Arc::new(FilledFields), Status::InProgress, Status::Wait, 0)
+        .await;
+    assert_cache_edge_fresh_reads(Arc::new(FilledFields), Status::Todo, Status::Deleted, 0).await;
 }
 
 /// Фикстура вердикт-тестов (#1837): строка в Result review, state с
