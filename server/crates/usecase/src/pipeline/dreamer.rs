@@ -353,15 +353,9 @@ impl DreamerUseCase {
         let task = cand.task;
         let key = row_key(b, task.number());
         let package = task_package(list, &deps.boards, cand.board_idx, task);
-        if package.is_empty() {
-            deps.state.mark_task_dream(&key, cand.pos);
-            tracing::info!(
-                event = "dreamer.task_no_sessions",
-                row = %key,
-                "Дример: задачный ран пропущен — у строки нет живых сессий"
-            );
-            return Ok(false);
-        }
+        // Пустой пакет ран не отменяет (#2286/#2320): строка, исполненная
+        // ручной сессией вне env, получает ран по карточке/PR/git —
+        // промпт несёт явную клаузу пустого пакета.
         // Удержание: ход в полёте или живой фон любой сессии пакета.
         // Метка не ставится — строка ждёт следующего тика.
         if self.task_held(&package, now).await {
@@ -380,6 +374,7 @@ impl DreamerUseCase {
                 event = "dreamer.task_wakeup",
                 row = %key,
                 session = %session,
+                sessions = package.len(),
                 "Дример: повторный задачный ран — wakeup носителя"
             ),
             TaskCarrier::Spawned(session) => tracing::info!(
@@ -843,8 +838,19 @@ fn dump_lines(package: &[SessionInfo]) -> String {
         .collect()
 }
 
+/// Клауза пустого пакета (#2286/#2320): атрибутированных дампов нет,
+/// работа идёт по карточке задачи, PR и git-состоянию.
+fn empty_package_clause() -> &'static str {
+    "No attributed session dumps for this task (empty package): work from the task card, the PR cell, and git state instead.\n"
+}
+
 /// Промпт задачного рана (#1956): пакет сессий + тело задачи как рамка.
 fn task_run_prompt(b: &DreamerBoard, task: &Task, package: &[SessionInfo]) -> String {
+    let dumps = if package.is_empty() {
+        empty_package_clause().to_string()
+    } else {
+        dump_lines(package)
+    };
     format!(
         "Task run: task #{number} «{title}» (board «{board}», project {project}) is Done.\n\
          Read the task card: uwuwu_task_get {{number: {number}, project: \"{project}\"}} (the body is the chronology frame; the PR cell is in the row).\n\
@@ -856,13 +862,18 @@ fn task_run_prompt(b: &DreamerBoard, task: &Task, package: &[SessionInfo]) -> St
         title = task.title(),
         board = b.board,
         project = b.project,
-        dumps = dump_lines(package),
+        dumps = dumps,
     )
 }
 
 /// Повторный задачный ран (ADR-005): строка закрыта снова после прошлого
 /// дрима — носитель уже несёт методичку, промпт называет дельту.
 fn task_repeat_prompt(b: &DreamerBoard, task: &Task, package: &[SessionInfo]) -> String {
+    let dumps = if package.is_empty() {
+        empty_package_clause().to_string()
+    } else {
+        dump_lines(package)
+    };
     format!(
         "Repeat task run: task #{number} «{title}» was closed again at a newer position (board «{board}», project {project}).\n\
          Re-read the card and the sessions, process only the delta:\n\
@@ -872,6 +883,6 @@ fn task_repeat_prompt(b: &DreamerBoard, task: &Task, package: &[SessionInfo]) ->
         title = task.title(),
         board = b.board,
         project = b.project,
-        dumps = dump_lines(package),
+        dumps = dumps,
     )
 }
