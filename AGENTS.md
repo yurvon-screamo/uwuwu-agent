@@ -2,7 +2,7 @@
 
 ALWAYS RESPOND IN RUSSIAN.
 
-> Platform: hub — private repo `yurvon-screamo/uwuwu-hub` (GitHub): issues = tasks, Projects v2 = kanban boards; wiki docs live in PostgreSQL (uwuwu#2216) and are read/written via MCP `docs_*`, viewed at GET /wiki/<slug>. Agent transport — uwuwu MCP (uwuwu-server); env `UWUWU_HUB_REPO`, `GH_TOKEN`. Tool contracts — the server's tools/list, not memory.
+> Platform: hub — private repo `yurvon-screamo/uwuwu-hub` (GitHub): issues = tasks, Projects v2 = kanban boards; wiki docs live in PostgreSQL (uwuwu#2216) and are read/written via MCP `docs_*`, viewed at GET /wiki/<slug>. Agent transport — uwuwu MCP (uwuwu-server); env `UWUWU_HUB_REPO`. Tool contracts — the server's tools/list, not memory.
 
 ## Start and working rules
 
