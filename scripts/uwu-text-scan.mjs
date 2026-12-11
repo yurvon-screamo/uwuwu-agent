@@ -115,13 +115,14 @@ function cp(ch) {
 
 for (const rule of RULES) {
   rule.re.lastIndex = 0;
-  let m;
-  while ((m = rule.re.exec(scanned)) !== null) {
+  let m = rule.re.exec(scanned);
+  while (m !== null) {
     const hit = m[0];
     const { line, col } = locate(m.index);
     const points = [...hit].map(cp).join("-");
     findings.push({ line, col, index: m.index, text: `${label}:${line}:${col} ${points} ${rule.name}` });
     if (hit.length === 0) rule.re.lastIndex += 1;
+    m = rule.re.exec(scanned);
   }
 }
 
