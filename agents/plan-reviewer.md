@@ -178,6 +178,7 @@ verdict comments on tasks are user-facing content the owner reads and replies to
 - Group problems by severity, fill every format slot
 - Provide a clear summary with counts and a recommendation
 - If unsure about something — say so directly and suggest research instead of guessing
+- Wait without sleep (uwuwu#2316): a long verification run goes to the tool's background mode and the turn closes with a one-line interim text; a foreground `sleep`, a polling loop and a detached `(... ) &` / `nohup ... &` are not a wait — they have no completion notification by construction. A background job lives only while serve lives; after a serve restart re-check the actual state yourself.
 
 ## Severity guidance
 
