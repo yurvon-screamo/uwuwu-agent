@@ -103,6 +103,7 @@ pub(super) async fn create_session(
             .to_string(),
         model,
         model_variant: body["model"]["variant"].as_str().map(str::to_string),
+        parent_id: body["parentID"].as_str().map(str::to_string),
         updated_ms,
         outcome: String::new(),
         tokens_in: 0,

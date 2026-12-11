@@ -5,6 +5,9 @@ pub(super) struct MockSession {
     pub(super) id: String,
     pub(super) agent: String,
     pub(super) title: String,
+    /// Родитель сессии из тела создания (#2291/#2320): живой исполнитель
+    /// отдаёт дочерним ключ parentID строкой, корневым — без ключа.
+    pub(super) parent_id: Option<String>,
     /// Директория сессии (location из create) — гард спавна (#1163).
     pub(super) directory: String,
     /// Модель сессии `provider/id` из create-тела — каталог /model (#1221).

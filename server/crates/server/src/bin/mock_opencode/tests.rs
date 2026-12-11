@@ -153,6 +153,7 @@ fn mock_session(id: &str) -> MockSession {
         directory: "/tmp/checkout".into(),
         model: String::new(),
         model_variant: None,
+        parent_id: None,
         updated_ms: 0,
         outcome: String::new(),
         tokens_in: 0,

@@ -84,6 +84,11 @@ pub(super) fn session_json(s: &MockSession) -> Value {
     if !s.agent.is_empty() {
         v["agent"] = json!(s.agent);
     }
+    // Живая форма (#2291): parentID только у дочерних, строкой; у
+    // корневых ключа нет вовсе (не null).
+    if let Some(parent) = &s.parent_id {
+        v["parentID"] = json!(parent);
+    }
     // Session.Info.model живой формы (#1923): источник текущей модели
     // для идемпотентного switch_model (совпадающая модель — без POST).
     if !s.model.is_empty() {

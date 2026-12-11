@@ -603,6 +603,29 @@ fn session_page_cursor_shapes() {
 }
 
 #[test]
+fn session_page_parent_axis_matches_live_form() {
+    // #2291/#2320: живая форма kisa 2.5.1 — parentID строкой только
+    // у дочерних; у корневых ключа нет. Мутант «парсер вернул None
+    // для дочерней» обязан краснеть здесь. Змеиный запасной ключ
+    // остаётся легаси-запасом.
+    let mut child = page_item("child", "/x");
+    child["parentID"] = serde_json::json!("ses_parent");
+    let mut snake = page_item("snake", "/x");
+    snake["parent_id"] = serde_json::json!("ses_parent2");
+    let root = page_item("root", "/x");
+    let resp = serde_json::json!({ "data": [child, snake, root] });
+    let (page, _) = parse_session_page(&resp, 10);
+    assert_eq!(page.len(), 3);
+    assert_eq!(
+        page[0].parent_id.as_deref(),
+        Some("ses_parent"),
+        "дочерняя: parentID-строка доходит до SessionInfo"
+    );
+    assert_eq!(page[1].parent_id.as_deref(), Some("ses_parent2"));
+    assert_eq!(page[2].parent_id, None, "корневая: ключа нет — None");
+}
+
+#[test]
 fn base_trims_trailing_slash() {
     let c = OpencodeClient::new("https://x.y/".into(), "p".into(), None);
     assert_eq!(c.base, "https://x.y");

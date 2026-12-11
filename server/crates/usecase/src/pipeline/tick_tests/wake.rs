@@ -1071,3 +1071,134 @@ async fn addressed_comment_in_the_tail_wakes_nobody_and_moves_the_cursor() {
         "курсор уходит за адресованный — иначе тот всплывёт следующим тиком"
     );
 }
+
+#[tokio::test]
+async fn first_wakeup_without_seen_delivers_all_after_reader_birth() {
+    // #2281/#2320: сессии без seen-курсора первый wakeup несёт оба
+    // коммента новее рождения, дородовой срезан.
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_spawn("Задачи uwuwu", 61, Slot::Dev, 2000);
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![
+            CommentRef {
+                id: "before-birth".into(),
+                created_ms: 1500,
+                body: "дородовой коммент".into(),
+            },
+            CommentRef {
+                id: "verdict".into(),
+                created_ms: 3000,
+                body: "вердикт ревьюера".into(),
+            },
+            CommentRef {
+                id: "later".into(),
+                created_ms: 7000,
+                body: "чужой коммент после".into(),
+            },
+        ],
+        Some(1000),
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "первый wakeup доставлен");
+    let sent = sessions.prompts.lock().unwrap().join("\n");
+    assert!(
+        sent.contains("вердикт ревьюера"),
+        "промежуточный вердикт в теле: {sent}"
+    );
+    assert!(
+        sent.contains("чужой коммент после"),
+        "последний в теле: {sent}"
+    );
+    assert!(
+        !sent.contains("дородовой коммент"),
+        "дородовой срезан: {sent}"
+    );
+    assert_eq!(
+        state.last_seen_id().as_deref(),
+        Some("later"),
+        "курсор встал на последний — путь не повторяется"
+    );
+}
+
+fn tail_comment(id: &str, created_ms: u64) -> CommentRef {
+    CommentRef {
+        id: id.into(),
+        created_ms,
+        body: format!("тело {id}"),
+    }
+}
+
+#[test]
+fn tail_after_seen_without_cursor_returns_all_newer_than_birth() {
+    use crate::pipeline::actions::tail_after_seen;
+
+    let comments = vec![
+        tail_comment("old", 1000),
+        tail_comment("at-birth", 2000),
+        tail_comment("verdict", 3000),
+        tail_comment("later", 7000),
+    ];
+    let tail = tail_after_seen(comments, None, Some(2000));
+    let ids: Vec<&str> = tail.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["verdict", "later"],
+        "строго новее рождения, границы нет"
+    );
+}
+
+#[test]
+fn tail_after_seen_washed_cursor_returns_all_newer_than_birth() {
+    use crate::pipeline::actions::tail_after_seen;
+
+    let comments = vec![tail_comment("verdict", 3000), tail_comment("later", 7000)];
+    let tail = tail_after_seen(comments, Some("washed-away"), Some(2000));
+    let ids: Vec<&str> = tail.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["verdict", "later"],
+        "обе ветки отсутствия курсора — одно правило"
+    );
+}
+
+#[test]
+fn tail_after_seen_empty_birth_filter_falls_back_to_last() {
+    use crate::pipeline::actions::tail_after_seen;
+
+    // Пустой результат по фильтру рождения запрещён: иначе ломается
+    // поглощение бейзлайна (birth-пины :72/:108 обязаны остаться).
+    let comments = vec![tail_comment("only", 1500), tail_comment("last", 1800)];
+    let tail = tail_after_seen(comments, None, Some(2000));
+    let ids: Vec<&str> = tail.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, vec!["last"]);
+}
+
+#[test]
+fn tail_after_seen_no_birth_mark_keeps_last_only() {
+    use crate::pipeline::actions::tail_after_seen;
+
+    let comments = vec![tail_comment("a", 3000), tail_comment("b", 7000)];
+    let tail = tail_after_seen(comments, None, None);
+    let ids: Vec<&str> = tail.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, vec!["b"], "без метки рождения — прежняя семантика");
+}
+
+#[test]
+fn tail_after_seen_old_spawn_mark_delivers_whole_journal_since_birth() {
+    use crate::pipeline::actions::tail_after_seen;
+
+    // Пин принятого объёма (#2320 Low-1): старая метка слота, без
+    // курсора три чужих коммента после рождения — все три.
+    let comments = vec![
+        tail_comment("ancient", 10),
+        tail_comment("c1", 3000),
+        tail_comment("c2", 4000),
+        tail_comment("c3", 7000),
+    ];
+    let tail = tail_after_seen(comments, None, Some(2000));
+    let ids: Vec<&str> = tail.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, vec!["c1", "c2", "c3"]);
+}
