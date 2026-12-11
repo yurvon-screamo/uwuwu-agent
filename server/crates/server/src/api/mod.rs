@@ -6,6 +6,11 @@ pub(crate) mod oauth;
 mod text_input;
 mod tools;
 pub mod ui;
+pub(crate) mod ui_crons;
+pub(crate) mod ui_goals;
+pub(crate) mod ui_card;
+pub(crate) mod ui_repair;
+pub(crate) mod ui_write;
 
 #[cfg(test)]
 pub(crate) mod test_support;

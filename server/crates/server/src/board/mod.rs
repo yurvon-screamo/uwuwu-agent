@@ -4,6 +4,7 @@
 
 pub mod fields;
 pub mod import;
+pub mod import_task;
 pub mod repo;
 
 use crate::db;
