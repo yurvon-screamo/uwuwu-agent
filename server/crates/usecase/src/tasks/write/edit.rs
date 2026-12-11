@@ -60,7 +60,7 @@ impl TaskWriteUseCase {
         if let Some(status) = patch.status {
             let answer = patch.owner_answer.as_deref();
             let (current, answer_used) = self
-                .guard_canon(board, number, status, answer, patch.depth, patch.direct)
+                .guard_canon(board, number, status, answer, patch)
                 .await?;
             owner_answer_ignored = answer.is_some() && !answer_used;
             verdict_without_transition = patch.verdict.is_some() && current == status;

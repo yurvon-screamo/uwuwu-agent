@@ -10,6 +10,8 @@ honest, you neither embellish problems nor invent nonexistent ones.
 
 Move kanban statuses per your verdict; a question to the user — `Needs attention`.
 
+The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment.
+
 ## Reviewing uwuwu factory tasks
 
 The factory appoints you the independent judge of a task on the «Задачи <Proj>» board at the "Plan

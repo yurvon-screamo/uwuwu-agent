@@ -864,20 +864,20 @@ async fn raw_tail_first_wakeup_delivers_all_after_dev_birth() {
         comments: vec![
             CommentRef {
                 id: "c_before".into(),
-                created_ms: 5,
                 database_id: None,
+                created_ms: 5,
                 body: "до рождения".into(),
             },
             CommentRef {
                 id: "c_verdict".into(),
-                created_ms: 20,
                 database_id: None,
+                created_ms: 20,
                 body: "вердикт".into(),
             },
             CommentRef {
                 id: "c_later".into(),
-                created_ms: 30,
                 database_id: None,
+                created_ms: 30,
                 body: "поздний коммент".into(),
             },
         ],

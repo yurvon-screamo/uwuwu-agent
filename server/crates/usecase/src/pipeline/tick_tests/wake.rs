@@ -1106,20 +1106,20 @@ async fn first_wakeup_without_seen_delivers_all_after_reader_birth() {
         vec![
             CommentRef {
                 id: "before-birth".into(),
-                created_ms: 1500,
                 database_id: None,
+                created_ms: 1500,
                 body: "дородовой коммент".into(),
             },
             CommentRef {
                 id: "verdict".into(),
-                created_ms: 3000,
                 database_id: None,
+                created_ms: 3000,
                 body: "вердикт ревьюера".into(),
             },
             CommentRef {
                 id: "later".into(),
-                created_ms: 7000,
                 database_id: None,
+                created_ms: 7000,
                 body: "чужой коммент после".into(),
             },
         ],

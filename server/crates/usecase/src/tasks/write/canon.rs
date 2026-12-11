@@ -38,9 +38,9 @@ impl TaskWriteUseCase {
         number: u64,
         status: Status,
         owner_answer: Option<&str>,
-        patch_depth: Option<Depth>,
-        patch_direct: Option<bool>,
+        patch: &TaskPatch,
     ) -> UsecaseResult<(Status, bool)> {
+        let verdict = patch.verdict;
         // bool — ответ владельца реально понадобился для ребра; квитанция
         // обязана отличать его от ключа, переданного по привычке (#1619).
         // Эффективный класс (#1989): патч, иначе носитель — как в
@@ -53,9 +53,14 @@ impl TaskWriteUseCase {
             GuardView::Fresh(current) => {
                 let (carrier_direct, carrier_depth) =
                     self.carrier_classes(number, current, status).await;
-                let direct = patch_direct.unwrap_or(carrier_direct);
-                let depth = patch_depth.unwrap_or(carrier_depth);
+                let direct = patch.direct.unwrap_or(carrier_direct);
+                let depth = patch.depth.unwrap_or(carrier_depth);
                 if let Some(used) = canon_verdict(current, status, direct, depth, owner_answer) {
+                    if let Some(err) =
+                        Self::short_review_verdict_refusal(current, status, depth, verdict)
+                    {
+                        return Err(err);
+                    }
                     return Ok((current, used));
                 }
                 // отказ: кеш-вида как источника здесь нет (рид был свежим
@@ -81,9 +86,14 @@ impl TaskWriteUseCase {
                 if !owner_word_fresh_trigger(status, owner_answer) {
                     let (carrier_direct, carrier_depth) =
                         self.carrier_classes(number, cached, status).await;
-                    let direct = patch_direct.unwrap_or(carrier_direct);
-                    let depth = patch_depth.unwrap_or(carrier_depth);
+                    let direct = patch.direct.unwrap_or(carrier_direct);
+                    let depth = patch.depth.unwrap_or(carrier_depth);
                     if let Some(used) = canon_verdict(cached, status, direct, depth, owner_answer) {
+                        if let Some(err) =
+                            Self::short_review_verdict_refusal(cached, status, depth, verdict)
+                        {
+                            return Err(err);
+                        }
                         return Ok((cached, used));
                     }
                 }
@@ -94,11 +104,11 @@ impl TaskWriteUseCase {
                 )?;
                 let (carrier_direct, carrier_depth) =
                     self.carrier_classes(number, fresh, status).await;
-                let direct = patch_direct.unwrap_or(carrier_direct);
-                let depth = patch_depth.unwrap_or(carrier_depth);
-                let verdict = canon_verdict(fresh, status, direct, depth, owner_answer);
-                let answer_used = verdict == Some(true);
-                if verdict.is_none() {
+                let direct = patch.direct.unwrap_or(carrier_direct);
+                let depth = patch.depth.unwrap_or(carrier_depth);
+                let canon_used = canon_verdict(fresh, status, direct, depth, owner_answer);
+                let answer_used = canon_used == Some(true);
+                if canon_used.is_none() {
                     return Err(Self::reject_canon(CanonReject {
                         number,
                         fresh,
@@ -108,9 +118,42 @@ impl TaskWriteUseCase {
                         depth,
                     }));
                 }
+                if let Some(err) = Self::short_review_verdict_refusal(fresh, status, depth, verdict)
+                {
+                    return Err(err);
+                }
                 warn_guard_stale_cache(number, cached, fresh);
                 Ok((fresh, answer_used))
             }
+        }
+    }
+
+    /// Вердиктный гейт короткой глубины (#2279, профилактика #1998):
+    /// ребро ReviewResult → Review доменом открыто для lite/fast, но
+    /// Review на этом ребре ставит ревьюер результатом раунда — без
+    /// `verdict: approve` в том же вызове переход отказывается здесь,
+    /// на пути записи; доменный `can_transition_with` не трогается.
+    /// Полная глубина гейтом не затронута (ребро доменом закрыто).
+    /// Остаток принят владельцем: гейт актора не различает, подделанный
+    /// approve сессия разработчика передать может — закрывается
+    /// видимая форма обхода, не подделка.
+    fn short_review_verdict_refusal(
+        current: Status,
+        to: Status,
+        depth: Depth,
+        verdict: Option<ReviewVerdict>,
+    ) -> Option<UsecaseError> {
+        if depth.is_short()
+            && current == Status::ReviewResult
+            && to == Status::UserReview
+            && verdict != Some(ReviewVerdict::Approve)
+        {
+            Some(UsecaseError::Board(format!(
+                "transition {:?} → {:?} on a lite/fast row requires verdict: approve in the same call (#2279) — one write = transition + verdict; Review is set by the reviewer as the round verdict",
+                current, to
+            )))
+        } else {
+            None
         }
     }
 

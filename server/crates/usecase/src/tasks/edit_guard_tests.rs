@@ -12,7 +12,7 @@ use crate::ports::{
 use crate::tasks::write::{EditReceipt, TaskPatch, TaskWriteUseCase, TaskWriter};
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
-use uwuwu_domain::{BranchName, ReviewVerdict, Slot, Status, Task, TaskFields, UtcMinute};
+use uwuwu_domain::{BranchName, Depth, ReviewVerdict, Slot, Status, Task, TaskFields, UtcMinute};
 
 /// Фейк с расщеплённой правдой: снапшот (read_board) против носителя
 /// (row_status/set_status) — воспроизведение составного бага #1235.
@@ -212,6 +212,26 @@ impl IssueFieldStore for FactTrackFields {
             (crate::naming::F_PRIORITY.to_string(), "medium".to_string()),
             (crate::naming::F_AUTOMERGE.to_string(), "on".to_string()),
             (crate::naming::F_FACT_TRACK.to_string(), "on".to_string()),
+        ]))
+    }
+
+    async fn store(&self, _: u64, _: &[(&str, Option<String>)]) -> UsecaseResult<()> {
+        Ok(())
+    }
+}
+
+/// lite-строка (#2163): носитель несёт Depth=lite — гейт #2279 обязан
+/// закрывать ребро ReviewResult → Review симметрично fast-строке
+/// (тесты разработчика пинят только FactTrack-носитель = Fast).
+struct LiteFields;
+
+#[async_trait]
+impl IssueFieldStore for LiteFields {
+    async fn load(&self, _: u64) -> UsecaseResult<std::collections::HashMap<String, String>> {
+        Ok(std::collections::HashMap::from([
+            (crate::naming::F_PRIORITY.to_string(), "medium".to_string()),
+            (crate::naming::F_AUTOMERGE.to_string(), "on".to_string()),
+            (crate::naming::F_DEPTH.to_string(), "lite".to_string()),
         ]))
     }
 
@@ -675,11 +695,12 @@ async fn fact_track_row_finishes_to_review() {
             11,
             TaskPatch {
                 status: Some(Status::UserReview),
+                verdict: Some(ReviewVerdict::Approve),
                 ..Default::default()
             },
         )
         .await
-        .expect("fact_track-ребро ReviewResult → Review открыто флагом");
+        .expect("fact_track-ребро ReviewResult → Review открыто флагом и вердиктом (#2279)");
     assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
 }
 
@@ -1316,10 +1337,20 @@ async fn assert_cache_edge_fresh_reads(
     fields: Arc<dyn IssueFieldStore>,
     carrier: Status,
     target: Status,
+    verdict: Option<ReviewVerdict>,
     expected: usize,
 ) -> Arc<StaleBoard> {
     let board = board(carrier, carrier, Some(carrier), false);
-    edit_status_with(&board, fields, target)
+    writer_with(board.clone(), fields)
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status: Some(target),
+                verdict,
+                ..Default::default()
+            },
+        )
         .await
         .expect("легальное ребро по сошедшемуся виду проходит");
     assert_eq!(board.writes(), vec![(11, target)]);
@@ -1340,6 +1371,7 @@ async fn ordinary_cache_edge_spends_one_fresh_read() {
         Arc::new(FilledFields),
         Status::InProgress,
         Status::ReviewResult,
+        None,
         1,
     )
     .await;
@@ -1354,6 +1386,7 @@ async fn direct_cache_edge_spends_one_fresh_read() {
         Arc::new(DirectFields),
         Status::InProgress,
         Status::UserReview,
+        None,
         1,
     )
     .await;
@@ -1363,14 +1396,175 @@ async fn direct_cache_edge_spends_one_fresh_read() {
 async fn fact_track_cache_edge_spends_one_fresh_read() {
     // fact_track-строка (#1631), финализация (ReviewResult → Review,
     // ребро открыто только флагом FactTrack=on): зеркальный direct-пину —
-    // ровно один fresh-рид на owner-word цели.
+    // ровно один fresh-рид на owner-word цели; гейт #2279 требует
+    // verdict: approve в том же вызове.
     assert_cache_edge_fresh_reads(
         Arc::new(FactTrackFields),
         Status::ReviewResult,
         Status::UserReview,
+        Some(ReviewVerdict::Approve),
         1,
     )
     .await;
+}
+
+/// Вердиктный гейт короткой глубины (#2279, профилактика #1998):
+/// ребро ReviewResult → Review на lite/fast доменом открыто, но Review
+/// ставит ревьюер результатом раунда — без `verdict: approve` в том же
+/// вызове write-path отказывает на обеих ветках guard_current:
+/// свежей (кеш-вид = target или отсутствует) и кеш-ветке, включая
+/// stale-cache подветку со свежей сверкой. Мутации при отказе нет.
+#[tokio::test]
+async fn short_row_review_without_approve_is_refused_on_all_guard_branches() {
+    // (носитель, кеш-вид): свежая ветка — кеша нет (None) и кеш = target;
+    // кеш-ветка — кеш = ReviewResult; stale-cache — кеш отстаёт
+    // (InProgress), носитель живёт ReviewResult.
+    let branches: [(Status, Option<Status>); 4] = [
+        (Status::ReviewResult, None),
+        (Status::ReviewResult, Some(Status::UserReview)),
+        (Status::ReviewResult, Some(Status::ReviewResult)),
+        (Status::ReviewResult, Some(Status::InProgress)),
+    ];
+    for (carrier, cached) in branches {
+        for verdict in [None, Some(ReviewVerdict::RequestChanges)] {
+            let b = board(carrier, carrier, cached, false);
+            let err = writer_with(b.clone(), Arc::new(FactTrackFields))
+                .edit(
+                    "uwuwu",
+                    11,
+                    TaskPatch {
+                        status: Some(Status::UserReview),
+                        verdict,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .expect_err("без approve короткая строка в Review не уходит (#2279)");
+            let text = err.to_string();
+            assert!(
+                text.contains("requires verdict: approve"),
+                "отказ называет рецепт (кеш {cached:?}, вердикт {verdict:?}): {text}"
+            );
+            assert!(
+                b.writes().is_empty(),
+                "мутации нет (кеш {cached:?}, вердикт {verdict:?}): {:?}",
+                b.writes()
+            );
+        }
+    }
+}
+
+/// Позитив гейта #2279: `verdict: approve` в том же вызове открывает
+/// ребро на свежей и кеш-ветках (stale-cache сверка — с approve).
+#[tokio::test]
+async fn short_row_review_with_approve_passes_on_all_guard_branches() {
+    let branches: [(Status, Option<Status>); 3] = [
+        (Status::ReviewResult, None),
+        (Status::ReviewResult, Some(Status::ReviewResult)),
+        (Status::ReviewResult, Some(Status::InProgress)),
+    ];
+    for (carrier, cached) in branches {
+        let b = board(carrier, carrier, cached, false);
+        writer_with(b.clone(), Arc::new(FactTrackFields))
+            .edit(
+                "uwuwu",
+                11,
+                TaskPatch {
+                    status: Some(Status::UserReview),
+                    verdict: Some(ReviewVerdict::Approve),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("approve в том же вызове открывает ребро (#2279)");
+        assert_eq!(
+            b.writes(),
+            vec![(11, Status::UserReview)],
+            "запись ровно одна (кеш {cached:?})"
+        );
+    }
+}
+
+/// Тестер (#2319): гейт #2279 на lite-носителе — Gherkin тела задачи
+/// называет обе короткие глубины («lite или fast»); пины разработчика
+/// гоняют только FactTrack-носитель (Fast). Без approve — отказ с
+/// рецептом и без мутации; с approve в том же вызове — одна запись.
+#[tokio::test]
+async fn lite_row_review_requires_approve_verdict_in_same_call() {
+    // Arrange: lite-носитель в ReviewResult, свежая ветка гарда.
+    let refused = board(Status::ReviewResult, Status::ReviewResult, None, false);
+    let err = writer_with(refused.clone(), Arc::new(LiteFields))
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status: Some(Status::UserReview),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("lite-строка без вердикта в Review не уходит (#2279)");
+    assert!(
+        err.to_string().contains("requires verdict: approve"),
+        "отказ называет рецепт: {err}"
+    );
+    assert!(
+        refused.writes().is_empty(),
+        "мутации нет: {:?}",
+        refused.writes()
+    );
+
+    // Act+Assert: approve в том же вызове открывает ребро ровно одной записью.
+    let passed = board(Status::ReviewResult, Status::ReviewResult, None, false);
+    writer_with(passed.clone(), Arc::new(LiteFields))
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status: Some(Status::UserReview),
+                verdict: Some(ReviewVerdict::Approve),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("approve в том же вызове открывает ребро (#2279)");
+    assert_eq!(passed.writes(), vec![(11, Status::UserReview)]);
+}
+
+/// Тестер (#2319): эффективная глубина гейта — из патча, не только с
+/// носителя. Полная строка в ReviewResult одним вызовом ставит
+/// depth=lite и status=Review: домен ребро открывает по новой глубине,
+/// гейт обязан отказать без approve (иначе смена глубины в том же
+/// патче — обход гейта); позитив с approve пинит API-тест разработчика.
+#[tokio::test]
+async fn review_with_depth_switched_to_short_in_same_patch_requires_approve() {
+    // Arrange: полная строка (FilledFields без Depth/FactTrack) в ReviewResult.
+    let refused = board(Status::ReviewResult, Status::ReviewResult, None, false);
+    let err = writer_with(refused.clone(), Arc::new(FilledFields))
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status: Some(Status::UserReview),
+                depth: Some(Depth::Lite),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("depth+status одним патчем без вердикта — отказ гейта (#2279)");
+    assert!(
+        err.to_string().contains("requires verdict: approve"),
+        "отказ называет рецепт: {err}"
+    );
+    assert!(
+        refused.writes().is_empty(),
+        "мутации нет: {:?}",
+        refused.writes()
+    );
+    // Позитив того же патча с approve живёт на API-слое
+    // (`task_edit_fast_depth_with_review_status_uses_new_value`): здесь
+    // фикстура полей не персистит depth-ячейку, и подтверждение записи
+    // по носителю правомерно отказывает уже после гарда.
 }
 
 #[tokio::test]
@@ -1411,6 +1605,7 @@ async fn fast_path_survives_on_needs_attention_target() {
         Arc::new(FilledFields),
         Status::InProgress,
         Status::NeedsAttention,
+        None,
         0,
     )
     .await;
@@ -1491,9 +1686,22 @@ async fn fast_path_survives_on_wait_and_deleted_targets() {
     // ноль ридов не только для Needs attention, но и для Wait/Deleted
     // без ответа на сошедшемся кеш-виде. Мутант «расширить триггер
     // на Wait/Deleted» красит счётчик (1 вместо 0).
-    assert_cache_edge_fresh_reads(Arc::new(FilledFields), Status::InProgress, Status::Wait, 0)
-        .await;
-    assert_cache_edge_fresh_reads(Arc::new(FilledFields), Status::Todo, Status::Deleted, 0).await;
+    assert_cache_edge_fresh_reads(
+        Arc::new(FilledFields),
+        Status::InProgress,
+        Status::Wait,
+        None,
+        0,
+    )
+    .await;
+    assert_cache_edge_fresh_reads(
+        Arc::new(FilledFields),
+        Status::Todo,
+        Status::Deleted,
+        None,
+        0,
+    )
+    .await;
 }
 
 /// Фикстура вердикт-тестов (#1837): строка в Result review, state с

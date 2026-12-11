@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use std::sync::Arc;
 #[cfg(test)]
 use uwuwu_domain::TaskType;
-use uwuwu_domain::{Depth, Slot, Status, Task};
+use uwuwu_domain::{Depth, ReviewVerdict, Slot, Status, Task};
 mod body;
 mod canon;
 mod classguard;
