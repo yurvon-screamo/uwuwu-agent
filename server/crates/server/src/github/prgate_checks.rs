@@ -72,10 +72,10 @@ pub(super) fn classify_required_checks(contexts: &[Value]) -> Option<bool> {
 }
 
 /// Терминальный провал code-scanning анализа: чек `CodeQL` или
-/// `Analyze (...)` завершён с FAILURE/TIMED_OUT/ACTION_REQUIRED, а
-/// успешного завершения с тем же именем нет (перезапуск успешен —
-/// не провал). Незавершённый анализ сюда не попадает: он ещё может
-/// рассосаться сам и остаётся в классе ожидания.
+/// `Analyze (...)` завершён с FAILURE/TIMED_OUT/ACTION_REQUIRED/
+/// CANCELLED/STARTUP_FAILURE, а успешного завершения с тем же именем
+/// нет (перезапуск успешен — не провал). Незавершённый анализ сюда не
+/// попадает: он ещё может рассосаться сам и остаётся в классе ожидания.
 pub(super) fn analysis_failed(contexts: &[Value]) -> bool {
     fn is_analysis(name: Option<&str>) -> bool {
         name.is_some_and(|n| n == "CodeQL" || n.starts_with("Analyze ("))
@@ -93,7 +93,11 @@ pub(super) fn analysis_failed(contexts: &[Value]) -> bool {
         };
         match node["conclusion"].as_str() {
             Some("SUCCESS") => succeeded.push(name),
-            Some("FAILURE") | Some("TIMED_OUT") | Some("ACTION_REQUIRED") => failed.push(name),
+            Some("FAILURE")
+            | Some("TIMED_OUT")
+            | Some("ACTION_REQUIRED")
+            | Some("CANCELLED")
+            | Some("STARTUP_FAILURE") => failed.push(name),
             _ => {}
         }
     }

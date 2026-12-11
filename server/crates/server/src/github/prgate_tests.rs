@@ -275,6 +275,14 @@ fn analysis_failed_only_on_terminal_analysis_conclusions() {
         "status": "COMPLETED", "conclusion": "FAILURE"
     })];
     assert!(!analysis_failed(&other));
+    // отмена и сбой старта тоже терминальны на той же голове
+    for conclusion in ["CANCELLED", "STARTUP_FAILURE"] {
+        let terminal = vec![json!({
+            "__typename": "CheckRun", "name": "Analyze (rust)",
+            "status": "COMPLETED", "conclusion": conclusion
+        })];
+        assert!(analysis_failed(&terminal), "conclusion={conclusion}");
+    }
 }
 
 #[test]
