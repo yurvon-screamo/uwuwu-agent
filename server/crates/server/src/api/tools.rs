@@ -561,7 +561,8 @@ pub fn tool_descriptors() -> Value {
              session (content for the dreamer/audit); current secret values \
              are replaced with <redacted> before delivery (#1892)",
             object(json!({
-                "session": string("session id (ses_…)")
+                "session": string("session id (ses_…)"),
+                "compact": json!({"type":"boolean","description":"true — compact projection (#2270): reasoning parts dropped, tool outputs and long tool-argument strings truncated at 2000 chars with a [truncated: showing 2000 of <N> chars] marker; info, roles, user/assistant texts and tool names preserved. Default false — the full dump verbatim"})
             }))
         ),
         tool(
@@ -1154,6 +1155,15 @@ impl ToolHub {
         if !session.starts_with("ses_") {
             return Err("session must be ses_…".into());
         }
+        let compact = match args.get("compact") {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Null) | None => false,
+            Some(other) => {
+                return Err(format!(
+                    "compact: expecting boolean, got {other} — the mode is never interpreted silently"
+                ));
+            }
+        };
         let export = self
             .sessions
             .export_session_any(&session)
@@ -1162,7 +1172,14 @@ impl ToolHub {
         // Контур неутечки (#1892 §5): экспорт сессий уходит дримеру —
         // текущие значения стора редактируются до отдачи.
         let snapshot = self.secrets.values_snapshot().await;
-        ok_text(uwuwu_usecase::redact_values(&export, &snapshot))
+        let export = uwuwu_usecase::redact_values(&export, &snapshot);
+        // Компакт-проекция (#2270) — только API-слой, после редакции:
+        // портовый экспорт для кронов остаётся полным дословно.
+        ok_text(if compact {
+            compact_export(&export)
+        } else {
+            export
+        })
     }
 
     async fn task_create(&self, project: &str, args: &Value) -> Result<Value, String> {
@@ -2093,6 +2110,81 @@ fn render_section_report(section: &str, report: &uwuwu_usecase::SectionEditRepor
 /// Маркер деградированной квитанции (#1331): контрольное чтение носителя
 /// не состоялось — hash/размер от отправленного, ретрай мутации запрещён.
 /// Единая точка текста для task_body и секционного отчёта.
+/// Компакт-проекция экспорта (#2270, п. 3): reasoning выбрасывается,
+/// выводы инструментов и длинные строковые аргументы урезаются с
+/// пометкой; info, роли, тексты пользователя/ассистента и имена
+/// инструментов сохраняются. Не-JSON экспорт отдаётся как есть —
+/// проекции нечего разбирать, молчаливой потери нет.
+const COMPACT_LIMIT_CHARS: usize = 2000;
+
+fn compact_export(export: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<Value>(export) else {
+        return export.to_string();
+    };
+    if value.get("messages").is_some() {
+        if let Some(messages) = value.get_mut("messages") {
+            *messages = compact_value(messages, false);
+        }
+    }
+    value.to_string()
+}
+
+/// Рекурсивная проекция одного значения. `in_args` — внутри аргументов
+/// инструмента: длинные строки урезаются там и в выводах (`output`).
+fn compact_value(value: &Value, in_args: bool) -> Value {
+    match value {
+        Value::Object(map) => {
+            if map.get("type").and_then(|t| t.as_str()) == Some("reasoning") {
+                return Value::Null;
+            }
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (key, val) in map {
+                if key == "reasoningEncryptedContent" {
+                    continue;
+                }
+                let next_in_args =
+                    in_args || matches!(key.as_str(), "input" | "args" | "arguments");
+                let projected = if key == "output" {
+                    compact_tool_output(val)
+                } else {
+                    compact_value(val, next_in_args)
+                };
+                out.insert(key.clone(), projected);
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .filter(|item| item.get("type").and_then(|t| t.as_str()) != Some("reasoning"))
+                .map(|item| compact_value(item, in_args))
+                .collect(),
+        ),
+        Value::String(s) if in_args => Value::String(truncate_chars(s, COMPACT_LIMIT_CHARS)),
+        other => other.clone(),
+    }
+}
+
+/// Вывод инструмента: строка длиннее лимита урезается с пометкой;
+/// прочее содержимое (объекты/массивы) проходит общую проекцию.
+fn compact_tool_output(value: &Value) -> Value {
+    match value {
+        Value::String(s) => Value::String(truncate_chars(s, COMPACT_LIMIT_CHARS)),
+        other => compact_value(other, false),
+    }
+}
+
+/// Первые `limit` знаков + хвостовая пометка с полным размером;
+/// короткая строка возвращается дословно.
+fn truncate_chars(s: &str, limit: usize) -> String {
+    let total = s.chars().count();
+    if total <= limit {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(limit).collect();
+    format!("{head}[truncated: showing {limit} of {total} chars]")
+}
+
 fn delivery_unverified_marker() -> &'static str {
     "; ⚠ delivery not confirmed by a control read (carrier not read) — \
      retrying the mutation is forbidden, verify via task_get"

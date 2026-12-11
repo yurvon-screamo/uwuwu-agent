@@ -1456,6 +1456,95 @@ async fn task_create_rejects_unknown_type_with_canonical_list() {
     );
 }
 
+/// #2270 (п. 3): компакт выбрасывает reasoning и метит усечения;
+/// полный режим — прежний дамп целиком.
+#[tokio::test]
+async fn session_export_compact_drops_reasoning_and_marks_truncation() {
+    use crate::api::test_support::ExportStubSessions;
+    let base = hub();
+    let long_out = "y".repeat(2500);
+    let long_arg = "x".repeat(3000);
+    let export = json!({
+        "info": { "id": "ses_x" },
+        "messages": [
+            { "info": { "role": "user" }, "parts": [
+                { "type": "text", "text": "привет" },
+                { "type": "reasoning", "text": "скрытое-рассуждение" }
+            ]},
+            { "info": { "role": "assistant" }, "parts": [
+                { "type": "text", "text": "ответ" },
+                { "type": "tool", "tool": "bash", "state": {
+                    "input": { "command": long_arg },
+                    "output": long_out,
+                    "native": { "reasoningEncryptedContent": "enc-value" }
+                }}
+            ]}
+        ]
+    })
+    .to_string();
+    let tools = Arc::new(ToolHub {
+        tasks: base.tasks.clone(),
+        docs: base.docs.clone(),
+        person: base.person.clone(),
+        writer: base.writer.clone(),
+        clean: base.clean.clone(),
+        status: base.status.clone(),
+        wiki: base.wiki.clone(),
+        sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+            ExportStubSessions {
+                text: export.clone(),
+            },
+        ))),
+        search: base.search.clone(),
+        crons: base.crons.clone(),
+        blobs: base.blobs.clone(),
+        secrets: base.secrets.clone(),
+        goals: base.goals.clone(),
+        questions: base.questions.clone(),
+        grep: base.grep.clone(),
+    });
+    let full = call(&tools, "session_export", json!({ "session": "ses_x" }))
+        .await
+        .expect("полный экспорт");
+    assert!(
+        full.contains("скрытое-рассуждение") && full.contains(&"y".repeat(2500)),
+        "полный режим — дамп целиком: {}",
+        &full[..200.min(full.len())]
+    );
+    let compact = call(
+        &tools,
+        "session_export",
+        json!({ "session": "ses_x", "compact": true }),
+    )
+    .await
+    .expect("компактный экспорт");
+    let parsed: Value = serde_json::from_str(&compact).expect("компакт — JSON-объект");
+    assert_eq!(parsed["info"]["id"], "ses_x", "info сохранён");
+    assert!(parsed.get("data").is_none(), "без обёртки data");
+    assert!(
+        !compact.contains("скрытое-рассуждение"),
+        "reasoning выброшен: {compact}"
+    );
+    assert!(
+        !compact.contains("reasoningEncryptedContent") && !compact.contains("enc-value"),
+        "зашифрованное рассуждение выброшено: {compact}"
+    );
+    assert!(
+        compact.contains("привет") && compact.contains("ответ"),
+        "тексты целы"
+    );
+    assert!(compact.contains("\"bash\""), "имя инструмента сохранено");
+    assert!(
+        compact.contains("[truncated: showing 2000 of 2500 chars]"),
+        "вывод инструмента обрезан с пометкой: {compact}"
+    );
+    assert!(
+        compact.contains("[truncated: showing 2000 of 3000 chars]"),
+        "аргумент обрезан с пометкой: {compact}"
+    );
+    assert!(!compact.contains(&"y".repeat(2001)), "хвост вывода срезан");
+}
+
 #[tokio::test]
 async fn session_export_requires_ses_prefix() {
     let tools = hub();
