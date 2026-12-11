@@ -130,29 +130,8 @@ impl DreamerUseCase {
             );
             return Ok(0);
         }
-        // Seed посессионного пути (#2302/#2320): первый полный тик новой
-        // версии помечает все живые сессии пройденными без спавна, иначе
-        // ретро-бэклог штормит часами. Стоит после пик-/CUP-гардов и до
-        // task_pass; тик после seed идёт обычным путём. Неполный скан
-        // (failed) seed откладывает — иначе сессии офлайн-исполнителя
-        // заштормили бы позже.
-        if failed.is_empty() && !self.state.dreamer_sessions_seeded() {
-            let mut rows = 0usize;
-            for s in &list {
-                if self.state.dreamer_mark(&s.id).is_none() {
-                    self.state
-                        .mark_dreamer(&s.id, DreamerMark::UpTo(s.updated_ms));
-                    rows += 1;
-                }
-            }
-            self.state.mark_dreamer_sessions_seeded();
-            self.save_state();
-            tracing::info!(
-                event = "dreamer.sessions_seeded",
-                rows = rows,
-                "Дример: существующие сессии помечены без спавна"
-            );
-        }
+        // Seed посессионного пути: после пик-/CUP-гардов, до task_pass.
+        self.sessions_seed(&list, failed.is_empty());
         // Задачный ран первым (#1956): Done-строка владельца — главный
         // триггер, посессионный путь ниже обслуживает только сессии вне
         // задач (кроны) и ждёт своей очереди.
@@ -195,6 +174,33 @@ impl DreamerUseCase {
             }
         }
         Ok(1)
+    }
+
+    /// Seed-миграция посессионного пути (#2302/#2320), по образцу
+    /// task_seed: первый полный тик новой версии помечает все живые
+    /// сессии без метки пройденными без спавна (иначе ретро-бэклог
+    /// штормит часами). Неполный скан seed откладывает — иначе сессии
+    /// офлайн-исполнителя заштормили бы позже. Тик после seed идёт
+    /// обычным путём.
+    fn sessions_seed(&self, list: &[SessionInfo], list_complete: bool) {
+        if !list_complete || self.state.dreamer_sessions_seeded() {
+            return;
+        }
+        let mut rows = 0usize;
+        for s in list {
+            if self.state.dreamer_mark(&s.id).is_none() {
+                self.state
+                    .mark_dreamer(&s.id, DreamerMark::UpTo(s.updated_ms));
+                rows += 1;
+            }
+        }
+        self.state.mark_dreamer_sessions_seeded();
+        self.save_state();
+        tracing::info!(
+            event = "dreamer.sessions_seeded",
+            rows = rows,
+            "Дример: существующие сессии помечены без спавна"
+        );
     }
 
     /// Save сразу после метки дримера: спавн уже состоялся, откат
@@ -339,8 +345,8 @@ impl DreamerUseCase {
     }
 
     /// Одна попытка задачного рана по строке: пакет, удержания, носитель,
-    /// промпт, метка. false — строка отложена (удержана или пуста) и
-    /// проверяется следующая.
+    /// промпт, метка. false — строка отложена (удержана) и проверяется
+    /// следующая; пустой пакет ран не откладывает (#2286).
     async fn try_task_run(
         &self,
         deps: &TaskDreamerDeps,

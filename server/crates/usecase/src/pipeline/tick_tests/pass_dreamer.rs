@@ -3,6 +3,21 @@
 use super::*;
 use crate::pipeline::degraded_list_support::trap_events;
 
+/// Часы с большим now_ms — prune- и горизонт-сценарии (#2320) живут
+/// окнами в сутки, малый DREAM_NOW для них не годится.
+struct FarNow(u64);
+impl Clock for FarNow {
+    fn utc_minute(&self) -> UtcMinute {
+        UtcMinute {
+            minute_of_day: 100,
+            weekday: 3,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        self.0
+    }
+}
+
 #[tokio::test]
 async fn dreamer_held_when_cup_full() {
     // Дример-спавн — тоже запуск хода: при полном капе откладывается.
@@ -362,18 +377,6 @@ async fn dreamer_prune_retains_fresh_dead_marks_and_drops_stale_and_forever() {
     // горизонта удержания 30 суток; свежая мёртвая удерживается,
     // Forever вне скана сносится сразу; линк идёт за меткой источника.
     // Часы большие: DREAM_NOW мал для окна 30 суток.
-    struct FarNow(u64);
-    impl Clock for FarNow {
-        fn utc_minute(&self) -> UtcMinute {
-            UtcMinute {
-                minute_of_day: 100,
-                weekday: 3,
-            }
-        }
-        fn now_ms(&self) -> u64 {
-            self.0
-        }
-    }
     let now = 40 * 24 * 60 * 60_000u64;
     let fresh = now - 40 * 60_000;
     let stale = now - crate::pipeline::dreamer::TASK_DREAM_RETENTION_MS - 1000;
@@ -824,18 +827,6 @@ async fn dreamer_spawn_saves_state_in_same_tick() {
 async fn session_older_than_max_age_is_not_a_candidate() {
     // #2302/#2320 горизонт: старше dreamer_max_age_ms (7 суток в фикстуре)
     // — не кандидат даже без метки. Часы большие: DREAM_NOW мал для суток.
-    struct FarNow(u64);
-    impl Clock for FarNow {
-        fn utc_minute(&self) -> UtcMinute {
-            UtcMinute {
-                minute_of_day: 100,
-                weekday: 3,
-            }
-        }
-        fn now_ms(&self) -> u64 {
-            self.0
-        }
-    }
     let now = 40 * 24 * 60 * 60_000u64;
     let day_ms = 24 * 60 * 60_000u64;
     for (age_days, expected) in [(8u64, 0usize), (4, 1), (6, 1)] {

@@ -911,8 +911,6 @@ impl MemState {
     pub(crate) fn empty() -> Self {
         Self(Mutex::default())
     }
-    /// Последняя парная запись курсора — для сцен, проверяющих сдвиг seen.
-    /// Боевой стор хранит тот же факт в `StateFile.seen`.
     /// Число save() стора — пин «save сразу после метки» (#2320).
     pub(super) fn save_count(&self) -> u64 {
         self.0.lock().unwrap().saves
@@ -921,6 +919,8 @@ impl MemState {
     pub(super) fn clear_sessions_seeded(&self) {
         self.0.lock().unwrap().dreamer_sessions_seeded = false;
     }
+    /// Последняя парная запись курсора — для сцен, проверяющих сдвиг seen.
+    /// Боевой стор хранит тот же факт в `StateFile.seen`.
     pub(super) fn last_seen_id(&self) -> Option<String> {
         self.0
             .lock()
