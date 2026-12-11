@@ -19,6 +19,10 @@ pub struct PgSemanticBackend {
     wiki: Arc<dyn WikiRepo>,
     issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>>,
     embeddings: Arc<dyn Embedder>,
+    /// Длительность последнего fulltext-вызова этого бэкенда: search()
+    /// эмитит её в общем событии search.timing (один вызов SearchUseCase
+    /// = fulltext затем search, последовательно).
+    last_fulltext_ms: std::sync::Mutex<u64>,
 }
 
 enum DocSyncOutcome {
@@ -38,6 +42,7 @@ impl PgSemanticBackend {
             wiki,
             issues,
             embeddings,
+            last_fulltext_ms: std::sync::Mutex::new(0),
         };
         backend.ensure_dims().await?;
         Ok(backend)
@@ -219,9 +224,33 @@ impl PgSemanticBackend {
     }
 }
 
+impl PgSemanticBackend {
+    /// Число чанков индекса: 0 — индекс ещё не прогрет (холодное окно
+    /// после переключения). Обе секции тогда отвечают честной ошибкой
+    /// «index is not built», а не ложным «совпадений нет».
+    async fn chunks_count(&self) -> UsecaseResult<i64> {
+        let client = self.pool.get().await.map_err(db::map_err)?;
+        let row = client
+            .query_one("SELECT count(*) FROM search_chunks", &[])
+            .await
+            .map_err(db::map_err)?;
+        Ok(row.get(0))
+    }
+
+    async fn ensure_warm(&self) -> UsecaseResult<()> {
+        if self.chunks_count().await? == 0 {
+            return Err(uwuwu_usecase::UsecaseError::State(
+                "index is not built: search index is empty (cold index, warmup in progress)".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl SemanticBackend for PgSemanticBackend {
     async fn search(&self, query: &str, top: usize) -> UsecaseResult<Vec<(f32, String)>> {
+        self.ensure_warm().await?;
         let started = Instant::now();
         let qv = self.embeddings.embed_query(query).await?;
         let embed_ms = started.elapsed().as_millis() as u64;
@@ -260,12 +289,13 @@ impl SemanticBackend for PgSemanticBackend {
             .map_err(db::map_err)?;
         tx.commit().await.map_err(db::map_err).ok();
         let vector_ms = started.elapsed().as_millis() as u64 - embed_ms;
+        let fulltext_ms = std::mem::take(&mut *self.last_fulltext_ms.lock().expect("timing lock"));
         tracing::info!(
             event = "search.timing",
             embed_ms,
-            fulltext_ms = 0u64,
+            fulltext_ms,
             vector_ms,
-            "search timing split (NFT-2a instrument)"
+            "search timing split (NFT-2a instrument; one event per SearchUseCase call)"
         );
         Ok(rows
             .iter()
@@ -274,6 +304,7 @@ impl SemanticBackend for PgSemanticBackend {
     }
 
     async fn fulltext(&self, tokens: &[String], top: usize) -> UsecaseResult<Vec<String>> {
+        self.ensure_warm().await?;
         let started = Instant::now();
         if tokens.is_empty() {
             return Ok(Vec::new());
@@ -291,13 +322,7 @@ impl SemanticBackend for PgSemanticBackend {
             )
             .await
             .map_err(db::map_err)?;
-        tracing::info!(
-            event = "search.timing",
-            embed_ms = 0u64,
-            fulltext_ms = started.elapsed().as_millis() as u64,
-            vector_ms = 0u64,
-            "search timing split (NFT-2a instrument)"
-        );
+        *self.last_fulltext_ms.lock().expect("timing lock") = started.elapsed().as_millis() as u64;
         Ok(rows.iter().map(|r| r.get::<_, String>(0)).collect())
     }
 

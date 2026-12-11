@@ -820,7 +820,6 @@ impl Config {
         Ok(())
     }
 
-    /// Старт-проверки секции [search] (uwuwu#1798).
     /// Старт-проверки секции [db] (uwuwu#2216).
     fn validate_db(&self) -> Result<(), ConfigError> {
         let d = &self.db;
@@ -839,6 +838,7 @@ impl Config {
         Ok(())
     }
 
+    /// Старт-проверки секции [search] (uwuwu#1798).
     fn validate_search(&self) -> Result<(), ConfigError> {
         let s = &self.search;
         for (name, ok) in [

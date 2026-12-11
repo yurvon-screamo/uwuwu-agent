@@ -298,3 +298,54 @@ async fn boot_without_marker_and_flag_is_loud() {
     assert!(err.to_string().contains("не импортирована"), "{err}");
     cleanup(pool, dbname, admin).await;
 }
+
+#[tokio::test]
+async fn read_docs_caps_refuse_loudly() {
+    let Some((wiki, pool, dbname, admin)) = pg_wiki("caps").await else {
+        return;
+    };
+    wiki.write_doc(SLUG, BODY, "seed").await.expect("write");
+    wiki.write_doc("Experience/cap", "# Cap\n", "seed")
+        .await
+        .expect("write2");
+
+    // Кап по числу доков: снимок из двух доков при капе 1 — громкий отказ.
+    let mut values = uwuwu_usecase::runtime_values::test_values();
+    values.docs_grep_docs_cap = 1;
+    let _guard = uwuwu_usecase::runtime_values::override_for_test(values);
+    let err = wiki.read_docs().await.expect_err("кап по докам");
+    assert!(err.to_string().contains("docs cap"), "{err}");
+
+    // Кап по байтам: корпус больше капа — тот же класс отказа.
+    let mut values = uwuwu_usecase::runtime_values::test_values();
+    values.docs_grep_text_cap_bytes = 10;
+    let _guard = uwuwu_usecase::runtime_values::override_for_test(values);
+    let err = wiki.read_docs().await.expect_err("кап по байтам");
+    assert!(err.to_string().contains("text cap"), "{err}");
+    drop(_guard);
+    cleanup(pool, dbname, admin).await;
+}
+
+/// PG-эквивалент живого слаг-гарда по носителю (перенос из удалённого
+/// slug_guard_live_e2e, Low ревью кода): файл и папка-тезка сосуществуют
+/// в PG без файловой системы, листинг отдаёт обоих — пометку коллизии
+/// ставит usecase-слой (DocsView), адаптер ничего не прячет.
+#[tokio::test]
+async fn file_and_folder_twins_coexist_in_listing() {
+    let Some((wiki, pool, dbname, admin)) = pg_wiki("twins").await else {
+        return;
+    };
+    wiki.write_doc("Projects/uwuwu/ADR", "# ADR файл\n", "seed")
+        .await
+        .expect("file twin");
+    wiki.write_doc("Projects/uwuwu/ADR/ADR-001", "# ADR-001\n", "seed")
+        .await
+        .expect("folder twin");
+    let list = wiki.list_docs("Projects/uwuwu").await.expect("list");
+    assert!(list.iter().any(|s| s == "Projects/uwuwu/ADR"), "{list:?}");
+    assert!(
+        list.iter().any(|s| s == "Projects/uwuwu/ADR/ADR-001"),
+        "{list:?}"
+    );
+    cleanup(pool, dbname, admin).await;
+}

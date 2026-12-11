@@ -1,8 +1,10 @@
 //! Диагностика окружения памяти: срез A #1294 — THP-режим хоста и
 //! AnonHugePages процесса (server.thp); срез B' #1294 — разводка
 //! «куча vs cgroup-учёт» (server.memory): Railway-метрика =
-//! cgroup memory.current = RSS + page cache + kernel, mmap LanceDB
-//! оседает в page cache и засчитывается метрикой, не будучи кучей.
+//! cgroup memory.current = RSS + page cache + kernel. После переезда
+//! вики в PostgreSQL (uwuwu#2216) page cache больше не греют mmap-чтения
+//! LanceDB: остаются бинарь, журналы и файловые чтения ботов; проба
+//! 10.12 показала file-часть 255–258 МБ при anon 44–71 МБ.
 
 /// Снимок THP-контекста процесса: режим хоста + huge-страницы процесса.
 #[derive(Debug)]
@@ -23,7 +25,7 @@ pub fn snapshot() -> ThpSnapshot {
 }
 
 /// Разводка памяти процесса и cgroup (срез B' #1294): «кто держит
-/// полгига» — куча (RSS) или page cache (mmap-чтение LanceDB).
+/// полгига» — куча (RSS) или page cache (бинарь и файловые чтения).
 ///
 /// Скоуп: cgroup-путь /sys/fs/cgroup осмыслен внутри контейнера (Railway —
 /// целевой случай: файлы видят cgroup процесса). На systemd-хосте без

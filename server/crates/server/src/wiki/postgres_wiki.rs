@@ -93,17 +93,39 @@ impl WikiRepo for PostgresWiki {
         self.read_doc_with_sha(slug).await
     }
 
-    /// Снимок корпуса для docs_grep (#2053): отпечаток — 40 hex sha256
+    /// Снимок корпуса для docs_grep (#2053+#2216): отпечаток — 40 hex sha256
     /// сортированных пар (slug, version); порядок строк — COLLATE "C".
+    /// Капы [github] docs_grep_docs_cap/docs_grep_text_cap_bytes держат
+    /// громкий отказ при раздутом корпусе (обещание дескриптора тула):
+    /// снимок ограничен числом доков и байтами текста ещё в запросе.
     async fn read_docs(&self) -> UsecaseResult<(String, Vec<BulkDoc>)> {
+        let docs_cap = uwuwu_usecase::runtime_values::docs_grep_docs_cap() as i64;
+        let text_cap = uwuwu_usecase::runtime_values::docs_grep_text_cap_bytes() as i64;
         let client = self.client().await?;
         let rows = client
             .query(
-                "SELECT slug, content, doc_hash FROM wiki_docs ORDER BY slug COLLATE \"C\"",
-                &[],
+                "SELECT slug, content, doc_hash, \
+                 (SELECT count(*) FROM wiki_docs) AS total_docs, \
+                 (SELECT coalesce(sum(octet_length(content)),0) FROM wiki_docs) AS total_bytes \
+                 FROM wiki_docs ORDER BY slug COLLATE \"C\" LIMIT $1",
+                &[&(docs_cap + 1)],
             )
             .await
             .map_err(db::map_err)?;
+        if let Some(first) = rows.first() {
+            let total_docs: i64 = first.get(3);
+            let total_bytes: i64 = first.get(4);
+            if total_docs > docs_cap {
+                return Err(UsecaseError::Board(format!(
+                    "wiki snapshot: docs cap {docs_cap} exceeded (corpus {total_docs} docs)"
+                )));
+            }
+            if total_bytes > text_cap {
+                return Err(UsecaseError::Board(format!(
+                    "wiki snapshot: text cap {text_cap} bytes exceeded (corpus {total_bytes} bytes)"
+                )));
+            }
+        }
         let mut fingerprint_input = String::new();
         let mut docs = Vec::with_capacity(rows.len());
         for row in &rows {

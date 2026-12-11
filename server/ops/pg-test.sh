@@ -37,7 +37,7 @@ done
 export TEST_DATABASE_URL="postgres://postgres:testpass123@127.0.0.1:$PORT/postgres"
 cd "$(dirname "$0")/.."
 if [ "$#" -eq 0 ]; then
-  cargo test --test semantic_contract --test semantic_slug_escape --test semantic_fts_honesty
+  cargo test --test semantic_contract --test semantic_slug_escape --test semantic_fts_honesty --test wiki_pg_contract --test migrations_matrix --test wiki_route_pg
 else
   cargo test "$@"
 fi

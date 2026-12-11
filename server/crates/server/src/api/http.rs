@@ -100,8 +100,16 @@ fn text_response(status: StatusCode, body: String) -> impl IntoResponse {
     )
 }
 
+/// Исход чтения ревизии: живой пост-образ, ревизия-удаление (строка есть,
+/// content NULL) или отсутствие строки.
+enum RevContent {
+    Live(String),
+    Deleted,
+    Missing,
+}
+
 /// Контент по ревизии: пост-образ строки ревизии (rev — колонка rev).
-async fn content_at_rev(pool: &Pool, slug: &str, rev: &str) -> Result<Option<String>, String> {
+async fn content_at_rev(pool: &Pool, slug: &str, rev: &str) -> Result<RevContent, String> {
     let client = pool.get().await.map_err(|e| e.to_string())?;
     let row = client
         .query_opt(
@@ -110,10 +118,13 @@ async fn content_at_rev(pool: &Pool, slug: &str, rev: &str) -> Result<Option<Str
         )
         .await
         .map_err(|e| e.to_string())?;
-    match row {
-        Some(r) => Ok(r.get::<_, Option<String>>(0)),
-        None => Ok(None),
-    }
+    Ok(match row {
+        Some(r) => match r.get::<_, Option<String>>(0) {
+            Some(text) => RevContent::Live(text),
+            None => RevContent::Deleted,
+        },
+        None => RevContent::Missing,
+    })
 }
 
 /// Построчный diff двух текстов: LCS для умеренных размеров, иначе
@@ -246,10 +257,18 @@ async fn wiki_artifact(
         return text_response(StatusCode::NOT_FOUND, "empty slug\n".into());
     }
     // Diff двух ревизий — тот же носитель, что и ревизии (#2277 NFT-1).
+    // Половинчатый запрос (?from без ?to и наоборот) — честный 400, не живой док.
+    if q.from.is_some() != q.to.is_some() {
+        return text_response(
+            StatusCode::BAD_REQUEST,
+            "diff requires both ?from=<rev> and ?to=<rev>\n".into(),
+        );
+    }
     if let (Some(from), Some(to)) = (&q.from, &q.to) {
         let from_text = match content_at_rev(pool, &slug, from).await {
-            Ok(Some(t)) => t,
-            Ok(None) => {
+            Ok(RevContent::Live(t)) => t,
+            Ok(RevContent::Deleted) => String::new(),
+            Ok(RevContent::Missing) => {
                 return text_response(
                     StatusCode::NOT_FOUND,
                     format!("unknown revision «{from}» for «{slug}»\n"),
@@ -258,8 +277,9 @@ async fn wiki_artifact(
             Err(e) => return text_response(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}\n")),
         };
         let to_text = match content_at_rev(pool, &slug, to).await {
-            Ok(Some(t)) => t,
-            Ok(None) => {
+            Ok(RevContent::Live(t)) => t,
+            Ok(RevContent::Deleted) => String::new(),
+            Ok(RevContent::Missing) => {
                 return text_response(
                     StatusCode::NOT_FOUND,
                     format!("unknown revision «{to}» for «{slug}»\n"),
@@ -275,8 +295,12 @@ async fn wiki_artifact(
     }
     if let Some(rev) = &q.rev {
         return match content_at_rev(pool, &slug, rev).await {
-            Ok(Some(t)) => text_response(StatusCode::OK, t),
-            Ok(None) => text_response(
+            Ok(RevContent::Live(t)) => text_response(StatusCode::OK, t),
+            Ok(RevContent::Deleted) => text_response(
+                StatusCode::NOT_FOUND,
+                format!("revision «{rev}» of «{slug}» is a delete (no content)\n"),
+            ),
+            Ok(RevContent::Missing) => text_response(
                 StatusCode::NOT_FOUND,
                 format!("unknown revision «{rev}» for «{slug}»\n"),
             ),

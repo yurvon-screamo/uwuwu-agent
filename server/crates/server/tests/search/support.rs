@@ -80,6 +80,8 @@ impl Embedder for FixedEmbedder {
 /// Хост обязан быть локальным: боевой инстанс тестами не трогается (NFT-9).
 pub struct PgTest {
     pub pool: Pool,
+    /// DSN тестовой БД (миграции и матрицы).
+    pub url: String,
     dbname: String,
     admin_url: String,
 }
@@ -133,6 +135,7 @@ pub async fn pg_test(label: &str) -> Option<PgTest> {
         .expect("миграции на тестовой БД");
     Some(PgTest {
         pool,
+        url: test_url,
         dbname,
         admin_url: url,
     })

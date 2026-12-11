@@ -13,7 +13,7 @@ Form follows content. This is not «boxes with arrows» — it is the full expre
 - Text flowcharts/sequences → **mermaid** (inline; GitHub renders mermaid fences in issues natively)
 - Take `assets/template-vesper.html` (the theme for flat HTML) — the palette + typography; the layout and shapes are your own, driven by the content
 - No JS/CDN/animations: GitHub sanitizes html — script is not executed, do not build in interactivity
-- Where to insert: into the **issue body** — a mermaid fence or a picture (asset → raw URL); into a **wiki doc** (write via docs_write; the store is PostgreSQL) — an HTML/SVG block renders when viewing it through the GET /wiki/<slug> route
+- Where to insert: into the **issue body** — a mermaid fence or a picture (asset → raw URL); into a **wiki doc** (write via docs_write; the store is PostgreSQL) — the GET /wiki/<slug> route serves the raw markdown source, it does not render HTML/SVG (accepted loss of the PG move, uwuwu#2216/#2277: the block is preserved verbatim in the doc, the render is gone)
 
 ## Two layers of visuals (the ontology of choice)
 

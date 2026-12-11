@@ -994,8 +994,8 @@ async fn run(
     }));
 
     // Срез B' #1294: разводка «куча vs cgroup-учёт» — первая точка сразу
-    // (бут), дальше по [pipeline] memory_snapshot_period_ms (page cache от mmap LanceDB прогревается
-    // работой; Railway-метрика = cgroup current, куча = RSS).
+    // (бут), дальше по [pipeline] memory_snapshot_period_ms (page cache
+    // прогревается чтением бинаря и файлов; Railway-метрика = cgroup current, куча = RSS).
     let memory_task = tokio::spawn(memory_loop());
 
     tokio::select! {
@@ -1089,7 +1089,7 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
 
 /// Периодический снимок памяти (срез B' #1294): событие server.memory —
 /// RSS процесса против cgroup-счётчика (Railway-метрика = cgroup current;
-/// page cache от mmap LanceDB прогревается работой, не куча).
+/// page cache от чтения бинаря/файлов, не куча).
 async fn memory_loop() {
     let mut iv = tokio::time::interval(std::time::Duration::from_millis(
         uwuwu_usecase::runtime_values::memory_snapshot_period_ms(),
