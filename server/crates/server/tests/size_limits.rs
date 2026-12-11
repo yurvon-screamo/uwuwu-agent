@@ -492,9 +492,12 @@ mod unit {
 
     #[test]
     fn gate_errors_shrunk_baseline_is_stale() {
-        // Arrange: baseline-функция усохла под канон, но запись снимка ещё есть.
+        // Arrange: baseline-файл усох ниже снимка (300 в снимке, факт 120),
+        // baseline-функция усохла под канон (150 в снимке, факт 90).
         let base = Baseline {
-            files: BTreeMap::new(),
+            files: [("server/crates/x/src/a.rs".to_string(), 300)]
+                .into_iter()
+                .collect(),
             functions: vec![entry("server/crates/x/src/a.rs", "long", 1, 150)],
         };
         let files: BTreeMap<String, usize> = [("server/crates/x/src/a.rs".to_string(), 120)]
@@ -514,9 +517,21 @@ mod unit {
         // Act
         let errors = gate_errors(&base, &files, &fns, &[]);
 
-        // Assert: ratchet требует bless и на усыхание, а не только на рост.
-        assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(errors[0].contains("устаревший снимок"), "{errors:?}");
+        // Assert: ratchet требует bless и на усыхание, а не только на рост;
+        // обе ветки (файл и функция) именованы как устаревший снимок.
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(
+            errors[0].contains("a.rs")
+                && errors[0].contains("файл")
+                && errors[0].contains("снимок 300")
+                && errors[0].contains("факт 120")
+                && errors[0].contains("устаревший снимок"),
+            "{errors:?}"
+        );
+        assert!(
+            errors[1].contains("long") && errors[1].contains("устаревший снимок"),
+            "{errors:?}"
+        );
     }
 
     #[test]

@@ -14,8 +14,8 @@
 "server/crates/server/src/api/questions_tests.rs" = 466
 "server/crates/server/src/api/secrets_tests.rs" = 344
 "server/crates/server/src/api/test_support.rs" = 810
-"server/crates/server/src/api/tools.rs" = 2905
-"server/crates/server/src/api/tools_pins_tests.rs" = 3747
+"server/crates/server/src/api/tools.rs" = 2928
+"server/crates/server/src/api/tools_pins_tests.rs" = 4039
 "server/crates/server/src/api/tools_tests.rs" = 5764
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
 "server/crates/server/src/bots/runner.rs" = 364
@@ -67,7 +67,7 @@
 "server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 362
 "server/crates/server/tests/semantic_contract.rs" = 706
 "server/crates/server/tests/semantic_live_probe.rs" = 379
-"server/crates/server/tests/size_limits.rs" = 603
+"server/crates/server/tests/size_limits.rs" = 618
 "server/crates/server/tests/stand_harness_contract.rs" = 248
 "server/crates/server/tests/toml_port_bind.rs" = 343
 "server/crates/server/tests/wakeup_model_stand_e2e.rs" = 380
@@ -153,7 +153,7 @@
 file = "server/crates/server/src/api/tools.rs"
 name = "tool_descriptors"
 ordinal = 1
-lines = 525
+lines = 533
 
 [[functions]]
 file = "server/crates/server/src/bots/supervisor.rs"
