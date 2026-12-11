@@ -92,6 +92,25 @@ fn spawn_prompt_carries_data_marker_pointer_and_contract() {
 }
 
 #[test]
+fn spawn_prompt_names_worktree_agents_md_priority() {
+    // #2321 (срез 3Б): в промпте фабричной сессии живут две копии
+    // AGENTS.md; приоритет копии ворктри назван в общем шаблоне.
+    let task = Task::new(7, "t".into(), Status::Design);
+    let clause = "AGENTS.md priority (#2321): the task-worktree copy is canonical; the global master copy may lag — on conflict the worktree copy wins.";
+    for slot in [
+        Slot::Design,
+        Slot::Dev,
+        Slot::PlanReview,
+        Slot::ResultReview,
+        Slot::Test,
+        Slot::TestReview,
+    ] {
+        let prompt = spawn_prompt(&board(), &task, slot, "ses_pin");
+        assert!(prompt.contains(clause), "{slot:?}: строка приоритета ворктри потеряна");
+    }
+}
+
+#[test]
 fn spawn_prompt_tool_examples_name_the_board_project() {
     let task = Task::new(7, "t".into(), Status::Design);
     for slot in [Slot::Design, Slot::Dev] {
