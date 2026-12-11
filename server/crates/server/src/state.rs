@@ -1776,6 +1776,43 @@ mod tests {
     }
 
     #[test]
+    fn pre_seed_state_file_with_legacy_day_field_loads() {
+        // #2320 контракт 2: state-файл формата до среза 2 (поле
+        // dreamer_day снятого капа, ключа dreamer_sessions_seeded нет)
+        // читается без миграции: метки целы, seed-флаг — false (тик
+        // посеет на первом полном скане). Мутант deny_unknown_fields
+        // на StateFile роняет файл в corrupt-fallback — метка теряется.
+        let dir =
+            std::env::temp_dir().join(format!("uwuwu-state-dream-legacy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        {
+            let s = store(path.clone());
+            s.mark_dreamer("ses_a", DreamerMark::UpTo(100_500));
+            s.mark_dreamer_sessions_seeded();
+            TickStateStore::save(&s).unwrap();
+        }
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let obj = json.as_object_mut().expect("state — объект");
+        obj.insert("dreamer_day".into(), serde_json::json!(["2026-12-10", 3]));
+        obj.remove("dreamer_sessions_seeded");
+        std::fs::write(&path, json.to_string()).unwrap();
+        let s = store(path.clone());
+        assert_eq!(
+            s.dreamer_mark("ses_a"),
+            Some(DreamerMark::UpTo(100_500)),
+            "метка дореформенного файла переживает чтение"
+        );
+        assert!(
+            !s.dreamer_sessions_seeded(),
+            "отсутствующий ключ читается как несеянный"
+        );
+        drop(s);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn prune_dreamer_retains_fresh_dead_and_drops_stale_and_forever() {
         // #2320: удержание 30 суток по позиции метки; Forever вне
         // живого скана сносится сразу; линк следует за меткой источника.

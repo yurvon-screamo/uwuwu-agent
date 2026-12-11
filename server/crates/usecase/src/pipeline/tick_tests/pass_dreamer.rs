@@ -829,7 +829,9 @@ async fn session_older_than_max_age_is_not_a_candidate() {
     // — не кандидат даже без метки. Часы большие: DREAM_NOW мал для суток.
     let now = 40 * 24 * 60 * 60_000u64;
     let day_ms = 24 * 60 * 60_000u64;
-    for (age_days, expected) in [(8u64, 0usize), (4, 1), (6, 1)] {
+    // Ровно горизонт (7 суток) — ещё кандидат: отсекается только
+    // «старше» горизонта; мутант >= на границе краснеет здесь.
+    for (age_days, expected) in [(8u64, 0usize), (7, 1), (4, 1), (6, 1)] {
         let state = Arc::new(MemState(Mutex::default()));
         state.mark_dreamer_sessions_seeded();
         let sessions = Arc::new(FakeSessions::new());
