@@ -11,6 +11,12 @@ use crate::tasks::md_section::{heading_of, toggles_fence};
 /// карточки и возвращает чистый контент. Отказ до сети называет секцию,
 /// строку исходного ввода и рецепт.
 pub(crate) fn clean(input: &str, number: u64) -> UsecaseResult<String> {
+    clean_labeled(input, &format!("body of #{number}"))
+}
+
+/// Тот же детектор с параметризованной меткой носителя (#2270): у create
+/// номера ещё нет — метка «new task body» без номера.
+pub(crate) fn clean_labeled(input: &str, label: &str) -> UsecaseResult<String> {
     let no_card = strip_task_get_header(input);
     let no_fm = crate::fm_lite::strip(no_card);
     // Номер строки считается по вводу агента: ведущие обёртки срезаны,
@@ -25,7 +31,7 @@ pub(crate) fn clean(input: &str, number: u64) -> UsecaseResult<String> {
             Some(name) => format!("section «{name}», line {line}"),
             None => format!("line {line}"),
         };
-        return Err(refusal("body", number, &place));
+        return Err(refusal_labeled(label, &place));
     }
     Ok(stripped)
 }
@@ -85,10 +91,11 @@ fn fm_card_keys_follow(lines: &[&str], marker: usize) -> bool {
 
 /// Отказ с местом находки и рецептом (ADR-065: отказ учит контракт):
 /// вычистить вставленный фрагмент, повторить запись; легитимную цитату
-/// обернуть в код-фенс.
-pub(crate) fn refusal(what: &str, number: u64, place: &str) -> UsecaseError {
+/// обернуть в код-фенс. Метка носителя готова у вызывающего: «body of #N»
+/// у записи существующей строки, «new task body» у create (#2270).
+pub(crate) fn refusal_labeled(label: &str, place: &str) -> UsecaseError {
     UsecaseError::Board(format!(
-        "{what} of #{number}: write refused — a pasted task_get card (fm header / comments tail) \
+        "{label}: write refused — a pasted task_get card (fm header / comments tail) \
          is embedded at {place} outside a code fence; remove the pasted fragment and repeat the \
          write; a legitimate quote belongs inside a ``` fence"
     ))

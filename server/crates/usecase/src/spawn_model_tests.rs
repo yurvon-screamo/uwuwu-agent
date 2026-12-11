@@ -8,9 +8,9 @@ use crate::spawn_models::models_fixture;
 /// Явные алиасы фикстура (uwuwu#1798) — не второй источник из конфига.
 fn aliases() -> std::collections::HashMap<String, String> {
     [
-        ("flash", "opencode-go/muse-ember-1.1-free#high"),
-        ("common", "opencode-go/muse-ember-1.1-free#high"),
-        ("smart", "opencode-go/muse-ember-1.1-free#max"),
+        ("flash", "test/flash-model#high"),
+        ("common", "test/common-model#high"),
+        ("smart", "test/smart-model#max"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -149,11 +149,7 @@ impl TickStateStore for NoopState {
         None
     }
     fn link_dreamer_session(&self, _s: &str, _d: &str) {}
-    fn prune_dreamer(&self, _live: &std::collections::HashSet<String>) {}
-    fn dreamer_day_spawns(&self, _d: &str) -> u32 {
-        0
-    }
-    fn mark_dreamer_spawn(&self, _d: &str) {}
+    fn prune_dreamer(&self, _live: &std::collections::HashSet<String>, _now_ms: u64) {}
     fn last_spawn_ms(&self, _b: &str, _n: u64, _s: Slot) -> Option<u64> {
         None
     }
@@ -295,8 +291,15 @@ impl TaskBoardRepo for RowsBoard {
     async fn clear_session(&self, _b: &str, _n: u64, _s: Slot) -> UsecaseResult<()> {
         Ok(())
     }
-    async fn post_comment(&self, _n: u64, _body: &str) -> UsecaseResult<String> {
-        Ok("posted-1".into())
+    async fn post_comment(
+        &self,
+        _n: u64,
+        _body: &str,
+    ) -> UsecaseResult<crate::ports::PostedComment> {
+        Ok(crate::ports::PostedComment {
+            node_id: "posted-1".into(),
+            ..Default::default()
+        })
     }
     async fn close_issue(&self, _n: u64) -> UsecaseResult<()> {
         Ok(())
@@ -540,13 +543,13 @@ async fn cron_run_carries_model_from_server_map() {
 
 #[test]
 fn peak_gate_applies_only_to_glm_provider_1680() {
-    // Живая раскладка (#2284): smart больше не GLM — пик никого не держит.
+    // Синтетика фикстура: smart не GLM — пик никого не держит.
     // Тест пина держит сам предикат peak_applies, поэтому карту собирает
     // с GLM на smart явно.
     let mut glm_aliases = aliases();
     glm_aliases.insert(
         "smart".to_string(),
-        "zai-coding-plan/glm-5.4#high".to_string(),
+        "zai-coding-plan/glm-test#high".to_string(),
     );
     let assignments: std::collections::HashMap<String, String> =
         crate::spawn_models::test_assignments()
@@ -555,8 +558,8 @@ fn peak_gate_applies_only_to_glm_provider_1680() {
             .collect();
     let models = SpawnModels::from_config(&glm_aliases, &assignments, "zai-coding-plan")
         .expect("явная GLM-карта валидна");
-    // GLM-провайдер: peak держит их этапы (#1919: flash/common ушли на opencode-go,
-    // под peak остался только smart — ревьюверы и дример).
+    // GLM-провайдер: peak держит их этапы (в этой карте под peak только
+    // smart — ревьюверы и дример).
     for agent in [
         Agent::PlanReviewer,
         Agent::CodeQualityReviewer,
@@ -568,7 +571,7 @@ fn peak_gate_applies_only_to_glm_provider_1680() {
             "GLM-этап должен попадать под peak: {agent:?}"
         );
     }
-    // flash и common — opencode-go: без отложек.
+    // flash и common — синтетика фикстура (test): без отложек.
     for agent in [
         Agent::Developer,
         Agent::Tester,

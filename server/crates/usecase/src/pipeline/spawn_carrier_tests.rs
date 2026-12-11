@@ -207,6 +207,7 @@ impl AgentSessionGateway for PromptRecordingGw {
 }
 
 fn dreamer_usecase(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>) -> DreamerUseCase {
+    state.mark_dreamer_sessions_seeded();
     DreamerUseCase {
         sessions,
         state,
@@ -253,7 +254,7 @@ async fn dreamer_spawn_prompt_carries_pointer_and_export_form() {
     assert_eq!(session, "ses_new", "промпт — новому носителю");
     for clause in [
         "Methodology: agents/dreamer.md",
-        "uwuwu_session_export {session: \"ses_target\"}",
+        "uwuwu_session_export {session: \"ses_target\", compact: true}",
     ] {
         assert!(
             text.contains(clause),
@@ -287,7 +288,7 @@ async fn dreamer_wakeup_prompt_carries_pointer_and_export_form() {
     assert_eq!(session, "ses_dreamer", "промпт — живому носителю");
     for clause in [
         "Methodology: agents/dreamer.md",
-        "uwuwu_session_export {session: \"ses_target\"}",
+        "uwuwu_session_export {session: \"ses_target\", compact: true}",
         "only the delta",
     ] {
         assert!(

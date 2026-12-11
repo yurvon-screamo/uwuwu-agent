@@ -13,12 +13,12 @@ ALWAYS RESPOND IN RUSSIAN.
 - Before a destructive or irreversible operation (delete, move/overwrite, force-push, DB migration), make a backup. Normal edits are not destructive.
 - Before complicating a solution for a hypothetical race or unlikely security scenario, explain the problem, probability and cost, get consent. Do not expand scope for theoretical robustness.
 - Statuses for the owner — concise: a table, bullets or a list, not a long report.
-- Инструмент ищется `command -v <tool>` и листингом известных bin-каталогов; дотфайлы (`.bashrc`, `.profile`, `.config/*`) в сессии не читаются — там креды; имя переменной — `grep -o -E 'export [A-Z_]+' <файл>`.
+- Инструмент ищется `command -v <tool>` и листингом известных bin-каталогов; дотфайлы (`.bashrc`, `.profile`, `.config/*`) в сессии не читаются — там креды; имя переменной — `grep -o -E 'export [A-Z_]+' <файл>`. Значения секретов в сессию не печатаются ни из какого источника (`railway variables`, `env`, конфиги, `opencode.db`: `credential`, `account`) — только имена ключей и длина или форма записи.
 
 ## MCP uwuwu
 
 - Tool contracts — the uwuwu MCP server's tools/list, not memory or this doc; absent tools do not exist — a discrepancy is a server task.
-- Return forms (hint — the contract is tools/list): `task_get`/`docs_read`/`docs_ls`/`person_show`/`search`/`session_export` and all mutations return strings — slice with `String(r).slice(...)`, never `Object.keys` or `JSON.stringify` on a card; `task_list` returns a parsed array; a mutation receipt is a confirmation string (number, `body_hash`), not a new object — verify the result with `task_get`.
+- Return forms (hint — the contract is tools/list): `task_get`/`docs_read`/`docs_ls`/`person_show`/`search` and all mutations return strings — slice with `String(r).slice(...)`, never `Object.keys` or `JSON.stringify` on a card; exceptions (#2270): `task_list` returns a parsed array, `task_create` returns a JSON object `{number, status, project, url, kind, text}` and `session_export` returns a JSON object `{info, messages}` (no `data` envelope); a mutation receipt is a confirmation string (number, `body_hash`), not a new object — verify the result with `task_get`.
 - Mutations (task_*/docs_*) return the final state or an explicit error. ECONNRESET is not a broken tool: reads — retry 2–3 times with no delay, batches — per element; a lost response means unknown outcome: read the carrier back, retry only if absent.
 - `uwuwu_task_*` — rows: Title/Status/Branch/PR/Type; body = issue body, comments = issue comments; titles unique; `number` = row-id, no fuzzy resolution.
 - Doc addressing: `uwuwu_docs_read(slug)`, `uwuwu_docs_ls(path)`; a notebook prefix resolves into its root's children.

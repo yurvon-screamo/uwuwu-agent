@@ -2,17 +2,10 @@
 //! (private-only, greeting, реплай, чанки, сессии) и матрица жизненного
 //! цикла супервизора (spawn/stop/recreate/re-arm/hot/state/бэкофф).
 
-/// Фикстур алиасов бот-контура (uwuwu#1798) — явные raw-модели.
+/// Фикстур алиасов бот-контура (uwuwu#2312): делегирует единственной
+/// точке крейта usecase.
 fn test_aliases() -> ModelAliases {
-    let aliases: HashMap<String, String> = [
-        ("flash", "opencode-go/muse-ember-1.1-free#high"),
-        ("common", "opencode-go/muse-ember-1.1-free#high"),
-        ("smart", "opencode-go/muse-ember-1.1-free#max"),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v.to_string()))
-    .collect();
-    ModelAliases::from_map(&aliases).expect("fixture")
+    ModelAliases::test_aliases()
 }
 
 use std::collections::HashMap;
@@ -613,11 +606,7 @@ impl TickStateStore for MemTickState {
         None
     }
     fn link_dreamer_session(&self, _source: &str, _dreamer: &str) {}
-    fn prune_dreamer(&self, _live: &std::collections::HashSet<String>) {}
-    fn dreamer_day_spawns(&self, _day: &str) -> u32 {
-        0
-    }
-    fn mark_dreamer_spawn(&self, _day: &str) {}
+    fn prune_dreamer(&self, _live: &std::collections::HashSet<String>, _now_ms: u64) {}
     fn last_spawn_ms(&self, _b: &str, _n: u64, _s: Slot) -> Option<u64> {
         None
     }
@@ -1833,18 +1822,6 @@ fn stop_reason_discriminates_the_three_cases() {
     use super::supervisor::stop_reason;
     use uwuwu_domain::BotSpec;
     use uwuwu_usecase::bots::parse_bot_doc_with_aliases;
-    use uwuwu_usecase::ModelAliases;
-    fn test_aliases() -> ModelAliases {
-        let aliases: std::collections::HashMap<String, String> = [
-            ("flash", "opencode-go/muse-ember-1.1-free#high"),
-            ("common", "opencode-go/muse-ember-1.1-free#high"),
-            ("smart", "opencode-go/muse-ember-1.1-free#max"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
-        ModelAliases::from_map(&aliases).expect("fixture")
-    }
     fn parse_bot_doc(slug: &str, md: &str) -> Result<BotSpec, String> {
         parse_bot_doc_with_aliases(slug, md, &test_aliases())
     }

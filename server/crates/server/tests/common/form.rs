@@ -21,6 +21,9 @@ pub struct Pin {
     pub list_wrapper: String,
     pub list_cursor: bool,
     pub item_time: Vec<String>,
+    pub parent_key: String,
+    pub root_parent: String,
+    pub child_parent: String,
     pub default_agent_key: String,
     pub default_outcome: String,
     pub role_agent_key: String,
@@ -45,6 +48,18 @@ impl Pin {
             list_wrapper: sl["wrapper"].as_str().expect("session_list.wrapper").into(),
             list_cursor: sl["cursor"].as_bool().expect("session_list.cursor"),
             item_time: str_list(&sl["item_time"]),
+            parent_key: sl["parent_key"]
+                .as_str()
+                .expect("session_list.parent_key")
+                .into(),
+            root_parent: sl["root_parent"]
+                .as_str()
+                .expect("session_list.root_parent")
+                .into(),
+            child_parent: sl["child_parent"]
+                .as_str()
+                .expect("session_list.child_parent")
+                .into(),
             default_agent_key: ds["agent_key"]
                 .as_str()
                 .expect("default_session.agent_key")
