@@ -4,8 +4,8 @@ import { describe, expect, test } from "bun:test"
 import plugin, {
   createBypassTracker,
   isBypassedProvider,
-  type BypassTracker,
 } from "./index.ts"
+import { isolateLogs } from "./test-logs.ts"
 
 type HookEvent = {
   sessionID: string
@@ -19,29 +19,6 @@ type HookEvent = {
 }
 
 type SetupCtx = Parameters<typeof plugin.setup>[0]
-const LOG_SINK = Symbol.for("sticky-retry.log-sink")
-const BYPASS_GUARD = Symbol.for("sticky-retry.bypass")
-
-/** Живой журнал — внешняя зависимость: тесты перехватывают запись через
- *  те же symbol-синглтоны, что использует плагин, и восстанавливают их. */
-const isolateLogs = async <T>(
-  run: (lines: string[], bypass: BypassTracker) => Promise<T>,
-): Promise<T> => {
-  const globals = globalThis as { [key: symbol]: unknown }
-  const previousLog = globals[LOG_SINK]
-  const previousBypass = globals[BYPASS_GUARD]
-  const lines: string[] = []
-  globals[LOG_SINK] = (line: string) => { lines.push(line) }
-  globals[BYPASS_GUARD] = createBypassTracker()
-  try {
-    return await run(lines, globals[BYPASS_GUARD] as BypassTracker)
-  } finally {
-    if (previousLog === undefined) delete globals[LOG_SINK]
-    else globals[LOG_SINK] = previousLog
-    if (previousBypass === undefined) delete globals[BYPASS_GUARD]
-    else globals[BYPASS_GUARD] = previousBypass
-  }
-}
 
 const makeCtx = (
   hooks: Map<string, (event: HookEvent) => void>,
@@ -68,17 +45,21 @@ describe("opencode-go bypass", () => {
   })
 
   test("сессия opencode-go помечается и снимается при смене модели", () => {
-    const tracker = createBypassTracker()
+    const lines: string[] = []
+    const tracker = createBypassTracker((line) => lines.push(line))
     tracker.note("ses_one", "opencode-go")
     expect(tracker.has("ses_one")).toBe(true)
     tracker.note("ses_one", "zai-coding-plan")
     expect(tracker.has("ses_one")).toBe(false)
+    expect(lines).toEqual(["bypass opencode-go session=ses_one"])
   })
 
   test("другие сессии не помечаются", () => {
-    const tracker = createBypassTracker()
+    const lines: string[] = []
+    const tracker = createBypassTracker((line) => lines.push(line))
     tracker.note("ses_two", "zai-coding-plan")
     expect(tracker.has("ses_two")).toBe(false)
+    expect(lines).toEqual([])
   })
 
   test("первый заход в обход пишется один раз на сессию, а не на каждый event", () => {

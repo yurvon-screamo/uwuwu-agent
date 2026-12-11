@@ -4,6 +4,7 @@
 // переопределяются опцией delayMs — реальное расписание (1мин+) в тест не входит.
 import { describe, expect, test } from "bun:test"
 import { createProxyHandler, eventLogSuffix } from "./index.ts"
+import { isolateLogs } from "./test-logs.ts"
 import {
   stripUndefined,
   type RetryStatusEvent,
@@ -95,7 +96,7 @@ describe("createProxyHandler: 429 → retry → 200", () => {
         },
         body: JSON.stringify({ model: "m", messages: [1, 2, 3] }),
       })
-      const response = await handler(request)
+      const response = await isolateLogs(() => handler(request))
 
       expect(response.status).toBe(200)
       expect(await response.text()).toBe("ok")
@@ -133,7 +134,7 @@ describe("createProxyHandler: 429 → retry → 200", () => {
         `http://127.0.0.1/s/${encodeURIComponent(upstream.origin)}/chat/completions`,
         { method: "POST", body: "{}" },
       )
-      const response = await handler(request)
+      const response = await isolateLogs(() => handler(request))
       expect(response.status).toBe(200)
       expect(events.map(e => e.kind)).toEqual(["retry", "recovered"])
       expect(events[0]?.attempt).toBe(1)
@@ -153,7 +154,7 @@ describe("createProxyHandler: 429 → retry → 200", () => {
         `http://127.0.0.1/s/${encodeURIComponent(upstream.origin)}/chat/completions`,
         { method: "POST", body: "{}" },
       )
-      const response = await handler(request)
+      const response = await isolateLogs(() => handler(request))
       expect(response.status).toBe(200)
       expect(events).toEqual([])
     } finally {
@@ -170,7 +171,7 @@ describe("createProxyHandler: 429 → retry → 200", () => {
         `http://127.0.0.1/s/${encodeURIComponent(upstream.origin)}/chat/completions`,
         { method: "POST", body: "{}" },
       )
-      const response = await handler(request)
+      const response = await isolateLogs(() => handler(request))
       expect(response.status).toBe(401)
       expect(await response.text()).toBe("unauthorized")
       expect(upstream.requests.length).toBe(1)
@@ -196,7 +197,7 @@ describe("createProxyHandler: 429 → retry → 200", () => {
         `http://127.0.0.1/s/${encodeURIComponent(upstream.origin)}/chat/completions`,
         { method: "POST", body: "{}" },
       )
-      await handler(request)
+      await isolateLogs(() => handler(request))
       expect(events[0]?.detail).toContain("[url]")
       expect(events[0]?.detail).toContain("[redacted]")
       expect(events[0]?.detail).not.toContain("AIzaSy")
