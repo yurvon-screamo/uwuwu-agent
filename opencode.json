@@ -3,7 +3,7 @@
     "servers": {
       "uwuwu": {
         "type": "remote",
-        "url": "https://uwuwu-server-production.up.railway.app/mcp"
+        "url": "https://mcp.agent.uwuwu.net/mcp"
       }
     }
   },
