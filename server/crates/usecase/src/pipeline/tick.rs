@@ -7,13 +7,13 @@ use super::stall_gates::StallAct;
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
 use crate::ports::{Clock, PrGateway, QuotaProbe, TaskBoardRepo, TickStateStore};
-use crate::router::SessionRouter;
+use crate::router::{Gateway, SessionRouter};
 use crate::spawn_models::SpawnModels;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{
-    decide, gate_with_high_bypass, spawn_guard, Action, Awaits, Gate, LoopOutcome, Priority,
+    decide, gate_with_high_bypass, spawn_guard, Action, Agent, Awaits, Gate, LoopOutcome, Priority,
     ReviewRoundStep, SessionSighting, Slot, SpawnGuard, SpawnLoop, SpawnPolicy, Status, Task,
 };
 
@@ -236,13 +236,19 @@ pub(crate) enum SpawnHold {
 }
 
 /// Кандидат-жертва преемпшена (#1259): busy low/empty-строка доски, чей
-/// слот CUP может быть отдан кандидату строже нижнего ранга. Не-строки
-/// (кроны/боты/ручные сессии) в пул не попадают структурно — отбор идёт
-/// только по строкам досок.
-#[derive(Debug, Clone)]
+/// слот CUP может быть отдан кандидату строже нижнего ранга. Срез H
+/// (#2271, формулировка #2242): в пул также попадают нестрочные
+/// дример- и крон-сессии рангом Empty — опознание по union-скану:
+/// агент `dreamer` или тайтл «⏰ …» (канон спавна кронов, crons.rs).
+/// Боты и ручные сессии владельца в пул не попадают никогда (UC-05).
+#[derive(Clone)]
 pub(crate) struct PreemptCandidate {
-    /// Проект-исполнитель жертвы (abort/delete — через её гейтвей).
-    pub project: String,
+    /// Гейтвей исполнителя жертвы (abort/delete — через него): для
+    /// строчных — гейтвей проекта, для нестрочных — исполнителя,
+    /// в чьём списке сессии найдена (#2271 срез H).
+    pub gw: Gateway,
+    /// Нестрочная жертва: ячейки/слота нет, гашение без снятия ячейки.
+    pub nonrow: bool,
     /// Доска и слот жертвы: сброс луп-гварда/кулдауна и снятие ячейки
     /// на месте гашения (#1412).
     pub board: String,
@@ -583,9 +589,10 @@ impl TickUseCase {
         // Сессии отказного исполнителя в скан не входят (#1450) — их
         // строки отсеются поиском: гасить без зрения нельзя (#1263);
         // idle-жертвы не попадают (капа не держат); high/medium не
-        // гасятся никогда. Не-строки (кроны/боты/ручные) вне пула
-        // структурно — отбор только по строкам досок.
+        // гасятся никогда. Не-строки пула — только дример/крон (срез H
+        // ниже); боты и ручные сессии вне пула по-прежнему.
         let preempt_pool = PreemptPool::default();
+        let mut row_sessions: HashSet<String> = HashSet::new();
         for (bp, tasks) in boards.iter() {
             for t in tasks.iter() {
                 if !t.status().is_active() {
@@ -615,14 +622,46 @@ impl TickUseCase {
                     .state
                     .last_spawn_ms(&bp.board, t.number(), slot)
                     .unwrap_or(0);
+                row_sessions.insert(session.to_string());
                 preempt_pool.push(PreemptCandidate {
-                    project: bp.project.clone(),
+                    gw: self.sessions.project(&bp.project).clone(),
+                    nonrow: false,
                     board: bp.board.clone(),
                     slot,
                     number: t.number(),
                     session: session.to_string(),
                     priority: t.priority(),
                     spawned_ms,
+                });
+            }
+        }
+        // Срез H (#2271): нестрочные жертвы — только корневые busy
+        // дример- (агент dreamer) и крон-сессии (тайтл «⏰ …») из
+        // пер-исполнителных списков; строчные уже в пуле выше и не
+        // дублируются. Ранг Empty — ниже любого кандидата с приоритетом.
+        for (exec_name, res) in &per_exec {
+            let Ok(list) = res else { continue };
+            let Some(gw) = self.sessions.gateway_by_executor(exec_name) else {
+                continue;
+            };
+            for info in list {
+                if !info.busy || info.parent_id.is_some() || row_sessions.contains(&info.id) {
+                    continue;
+                }
+                let is_dreamer = naming::parse_agent(&info.agent) == Some(Agent::Dreamer);
+                let is_cron = info.title.starts_with('⏰');
+                if !is_dreamer && !is_cron {
+                    continue;
+                }
+                preempt_pool.push(PreemptCandidate {
+                    gw: gw.clone(),
+                    nonrow: true,
+                    board: String::new(),
+                    slot: Slot::Dev,
+                    number: 0,
+                    session: info.id.clone(),
+                    priority: Priority::Empty,
+                    spawned_ms: info.updated_ms,
                 });
             }
         }
@@ -1356,7 +1395,7 @@ impl TickUseCase {
             );
             return false;
         };
-        let victim_gw = self.sessions.project(&victim.project);
+        let victim_gw = &victim.gw;
         let aborted = victim_gw.abort_session(&victim.session).await;
         let deleted = if aborted.is_ok() {
             victim_gw.delete_session(&victim.session).await
@@ -1374,6 +1413,17 @@ impl TickUseCase {
                 // снапшота и счётчика (спавны тика поверх busy).
                 *active_now = active_now.saturating_sub(1);
                 out.preempts += 1;
+                if victim.nonrow {
+                    // Срез H (#2271): нестрочная жертва — ячейки нет,
+                    // снимать нечего; событие отличает её в журнале.
+                    tracing::info!(
+                        event = "cup.preempt.nonrow",
+                        waiter = task.number(),
+                        victim_session = %victim.session,
+                        "CUP: слот отдан гашением дример/крон-сессии (abort+delete)"
+                    );
+                    return true;
+                }
                 // Гашение — не смерть (#1412): слот отобран штатно, и
                 // возврат жертвы не «спавн без прогресса». Сброс на месте
                 // гашения: луп-гвард слота (иначе повторные гашения волной
