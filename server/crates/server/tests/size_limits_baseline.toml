@@ -67,7 +67,7 @@
 "server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 362
 "server/crates/server/tests/semantic_contract.rs" = 706
 "server/crates/server/tests/semantic_live_probe.rs" = 379
-"server/crates/server/tests/size_limits.rs" = 371
+"server/crates/server/tests/size_limits.rs" = 428
 "server/crates/server/tests/stand_harness_contract.rs" = 248
 "server/crates/server/tests/toml_port_bind.rs" = 343
 "server/crates/server/tests/wakeup_model_stand_e2e.rs" = 380

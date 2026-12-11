@@ -16,10 +16,45 @@ use syn::visit::Visit;
 const FILE_LIMIT: usize = 200;
 const FN_LIMIT: usize = 100;
 
+/// Позитивный `test` без пересечения `not` в предикате cfg: такой элемент
+/// живёт в тестовой сборке и каноном прод-функций не измеряется.
+/// `cfg(not(test))`, `cfg(not(any(test, ...)))` — прод; строка в
+/// `feature = "latest"` — не test (разбор по токенам, не подстрока).
+fn positive_test(tts: &[proc_macro2::TokenTree], negated: bool) -> bool {
+    use proc_macro2::TokenTree;
+    let parts: Vec<&[TokenTree]> = tts
+        .split(|t| matches!(t, TokenTree::Punct(p) if p.as_char() == ','))
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.len() != 1 {
+        return parts.iter().any(|part| positive_test(part, negated));
+    }
+    match parts[0] {
+        [TokenTree::Ident(id)] => !negated && id == "test",
+        [TokenTree::Ident(name), TokenTree::Group(g)] => {
+            let stream: Vec<TokenTree> = g.stream().into_iter().collect();
+            if name == "not" {
+                positive_test(&stream, !negated)
+            } else {
+                positive_test(&stream, negated)
+            }
+        }
+        [TokenTree::Group(g)] => {
+            let stream: Vec<TokenTree> = g.stream().into_iter().collect();
+            positive_test(&stream, negated)
+        }
+        _ => false,
+    }
+}
+
 fn cfg_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|a| {
         a.path().is_ident("cfg")
-            && matches!(&a.meta, syn::Meta::List(l) if l.tokens.to_string().contains("test"))
+            && matches!(&a.meta, syn::Meta::List(l)
+            if positive_test(
+                &l.tokens.clone().into_iter().collect::<Vec<_>>(),
+                false
+            ))
     })
 }
 
@@ -82,11 +117,19 @@ impl Visit<'_> for Collector {
     visit_fn_like!(visit_impl_item_fn, syn::ImplItemFn);
     visit_mod_like!(visit_item_mod, syn::ItemMod);
     visit_mod_like!(visit_item_impl, syn::ItemImpl);
+    visit_mod_like!(visit_item_trait, syn::ItemTrait);
     fn visit_trait_item_fn(&mut self, m: &syn::TraitItemFn) {
-        if m.default.is_some() && self.depth == 0 && !cfg_test(&m.attrs) {
+        let t = cfg_test(&m.attrs);
+        if m.default.is_some() && self.depth == 0 && !t {
             self.record(&m.sig.ident.to_string(), m.span());
         }
+        if t {
+            self.depth += 1;
+        }
         syn::visit::visit_trait_item_fn(self, m);
+        if t {
+            self.depth -= 1;
+        }
     }
 }
 
@@ -156,7 +199,10 @@ fn key(e: &FnEntry) -> (String, String, usize) {
 fn collect_rs(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display()))
-        .filter_map(|e| e.ok().map(|e| e.path()))
+        .map(|e| {
+            e.unwrap_or_else(|err| panic!("read_dir entry {}: {err}", dir.display()))
+                .path()
+        })
         .collect();
     entries.sort();
     for p in entries {
@@ -342,6 +388,17 @@ mod unit {
             .map(|e| e.ordinal)
             .collect();
         assert_eq!(ord, [1, 1, 2]);
+    }
+
+    #[test]
+    fn cfg_polarity() {
+        // Ревью PR #714 (High): подстрока «test» вырезала прод под not(...).
+        let src = "#[cfg(not(test))]\nfn prod_stub() {}\n#[cfg(not(any(test, feature = \"test-support\")))]\nfn prod_get() {}\n#[cfg(not(test))]\nmod pm { pub fn in_prod_mod() {} }\n#[cfg(any(test, feature = \"test-support\"))]\nfn test_and_feature() {}\n#[cfg(all(test, unix))]\nfn test_all() {}\n#[cfg(feature = \"latest\")]\nfn latest_feature() {}\n#[cfg(test)]\ntrait TStub { fn d(&self) { let _ = 1; } }\n";
+        let names: Vec<String> = measure_source(src).into_iter().map(|m| m.name).collect();
+        assert_eq!(
+            names,
+            ["prod_stub", "prod_get", "in_prod_mod", "latest_feature"]
+        );
     }
 
     #[test]
