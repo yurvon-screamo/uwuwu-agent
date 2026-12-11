@@ -241,6 +241,13 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         // strict-база ушла: потребитель скажет «обнови ветку»
         (true, "behind", Some(true), true, false, stale),
         (true, "unknown", Some(true), true, false, PrState::Pending),
+        // behind без вердикта required — ещё ожидание, не bounce вслепую
+        (true, "behind", None, true, false, PrState::Pending),
+        // красный required опережает свежесть базы
+        (true, "behind", Some(false), true, false, open(true, false)),
+        // упавший анализ опережает behind: красный, не «зелёный со stale-базой»
+        (true, "behind", Some(true), true, true, open(true, false)),
+        (true, "unstable", None, true, false, PrState::Pending),
     ];
     for (mergeable, state, verdict, base_fresh, failed, expected) in cases {
         assert_eq!(
@@ -314,6 +321,77 @@ fn graphql_contexts_rejects_missing_data_and_incomplete_pages() {
         graphql_contexts(&complete).expect("read").map(|n| n.len()),
         Some(1)
     );
+}
+
+#[test]
+fn analysis_failed_covers_every_terminal_conclusion_and_requires_completed() {
+    // Полный перечень терминальных заключений GitHub (тестер #2052): список
+    // в коде — FAILURE/TIMED_OUT/ACTION_REQUIRED/CANCELLED/STARTUP_FAILURE;
+    // раунды ревью пинили FAILURE и пару CANCELLED/STARTUP_FAILURE, а
+    // TIMED_OUT/ACTION_REQUIRED оставались без доказательства.
+    for conclusion in [
+        "FAILURE",
+        "TIMED_OUT",
+        "ACTION_REQUIRED",
+        "CANCELLED",
+        "STARTUP_FAILURE",
+    ] {
+        let terminal = vec![json!({
+            "__typename": "CheckRun", "name": "Analyze (rust)",
+            "status": "COMPLETED", "conclusion": conclusion
+        })];
+        assert!(analysis_failed(&terminal), "conclusion={conclusion}");
+    }
+    // Статус-гейт: заключение без COMPLETED ещё не терминально — анализ
+    // может перезапуститься и остаться в классе ожидания.
+    for status in ["IN_PROGRESS", "QUEUED"] {
+        let running = vec![json!({
+            "__typename": "CheckRun", "name": "Analyze (rust)",
+            "status": status, "conclusion": "FAILURE"
+        })];
+        assert!(!analysis_failed(&running), "status={status}");
+    }
+}
+
+#[test]
+fn completed_required_checkrun_without_conclusion_is_pending_not_green() {
+    // COMPLETED без conclusion — неполный вердикт: fail-closed в pending,
+    // а не зелёный по умолчанию (тестер #2052).
+    let contexts = vec![json!({
+        "__typename": "CheckRun", "isRequired": true,
+        "status": "COMPLETED", "conclusion": null
+    })];
+    assert_eq!(classify_required_checks(&contexts), None);
+}
+
+#[test]
+fn required_status_context_failure_is_red() {
+    // FAILURE у StatusContext — красный наравне с ERROR (тестер #2052):
+    // прежний тест пинил только ERROR-ветку.
+    let contexts = vec![json!({
+        "__typename": "StatusContext", "context": "legacy gate",
+        "isRequired": true, "state": "FAILURE"
+    })];
+    assert_eq!(classify_required_checks(&contexts), Some(false));
+}
+
+#[test]
+fn graphql_contexts_without_nodes_is_empty_and_null_pr_is_error() {
+    // contexts без nodes — пустой набор (дальше решает mergeable_state),
+    // а явный null pullRequest — громкая ошибка, не пустой набор.
+    let no_nodes = json!({ "data": { "repository": { "pullRequest": {
+        "statusCheckRollup": { "contexts": { "pageInfo": { "hasNextPage": false } } }
+    } } } });
+    assert_eq!(graphql_contexts(&no_nodes).expect("read"), Some(Vec::new()));
+    let null_contexts = json!({ "data": { "repository": { "pullRequest": {
+        "statusCheckRollup": { "contexts": null }
+    } } } });
+    assert_eq!(
+        graphql_contexts(&null_contexts).expect("read"),
+        Some(Vec::new())
+    );
+    let null_pr = json!({ "data": { "repository": { "pullRequest": null } } });
+    assert!(graphql_contexts(&null_pr).is_err());
 }
 
 #[tokio::test]
