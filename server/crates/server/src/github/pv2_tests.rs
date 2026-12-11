@@ -2,6 +2,7 @@
 //! (тело задачи #1236, 18.11): numeric field/item id, hex option id,
 //! Status в value.name.raw, Link-курсор пагинации.
 
+use crate::github::pv2::items_page_url;
 use crate::github::pv2_parse::{
     next_after, parse_field_catalog, parse_item_entry, parse_status_value,
 };
@@ -29,6 +30,21 @@ fn field_catalog_matches_live_probe_shape() {
     assert_eq!(
         meta.options.get("Todo").map(String::as_str),
         Some("79e23eab")
+    );
+}
+
+/// Пин порядка параметров URL list items (#2308): перестановка per_page
+/// и fields давала HTTP 400 «Field cannot be found» на всей доске —
+/// per_page получал id поля статуса, fields получал 100.
+#[test]
+fn items_page_url_keeps_per_page_and_fields_in_place() {
+    assert_eq!(
+        items_page_url("yurvon-screamo", 5, 442951857, 100, None),
+        "/users/yurvon-screamo/projectsV2/5/items?per_page=100&fields=442951857"
+    );
+    assert_eq!(
+        items_page_url("yurvon-screamo", 5, 442951857, 100, Some("cursor42")),
+        "/users/yurvon-screamo/projectsV2/5/items?per_page=100&fields=442951857&after=cursor42"
     );
 }
 

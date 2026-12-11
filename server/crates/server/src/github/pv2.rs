@@ -50,6 +50,26 @@ pub(crate) struct Pv2Item {
     pub(crate) status: Option<String>,
 }
 
+/// URL страницы list items: per_page и fields — два разных числа, и их
+/// перестановка (регрессия #1798, рестаур-фикс) давала HTTP 400
+/// «Field cannot be found» на всей доске. Единая точка сборки обеих
+/// страниц (первой и пагинации) — пин в pv2_tests.
+pub(crate) fn items_page_url(
+    owner: &str,
+    project_number: u64,
+    status_field_id: u64,
+    per_page: usize,
+    after: Option<&str>,
+) -> String {
+    let mut url = format!(
+        "/users/{owner}/projectsV2/{project_number}/items?per_page={per_page}&fields={status_field_id}"
+    );
+    if let Some(after) = after {
+        url.push_str(&format!("&after={after}"));
+    }
+    url
+}
+
 /// Ответ REST: не-2xx отдаётся наверх со статусом — толерантные ветки
 /// (404 снесённой строки) разбирают сами (прецедент hub.rest/fields.rest);
 /// Err — только transport/gherr-классы (403/429).
@@ -254,11 +274,12 @@ impl Pv2Rest {
         // fields=<Status field id>: list items по умолчанию несёт только
         // Title — Status-значения строк приходят только с этим параметром
         // (тест-раунд #1236: GET items/{id} слеп к Status навсегда)
-        let mut url = format!(
-            "/users/{owner}/projectsV2/{}/items?per_page={}&fields={}",
+        let mut url = items_page_url(
+            owner,
             meta.project_number,
             meta.status_field_id,
-            uwuwu_usecase::runtime_values::rest_per_page()
+            uwuwu_usecase::runtime_values::rest_per_page(),
+            None,
         );
         for _ in 0..uwuwu_usecase::runtime_values::item_pages() {
             let resp = self.rest(reqwest::Method::GET, &url, None).await?;
@@ -277,11 +298,12 @@ impl Pv2Rest {
             }
             match next_after(resp.link.as_deref()) {
                 Some(after) => {
-                    url = format!(
-                        "/users/{owner}/projectsV2/{}/items?per_page={}&fields={}&after={after}",
+                    url = items_page_url(
+                        owner,
                         meta.project_number,
                         meta.status_field_id,
-                        uwuwu_usecase::runtime_values::rest_per_page()
+                        uwuwu_usecase::runtime_values::rest_per_page(),
+                        Some(&after),
                     );
                 }
                 // пагинация исчерпана — индекс полный
