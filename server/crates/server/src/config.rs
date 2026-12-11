@@ -371,6 +371,12 @@ pub struct GithubCfg {
     pub wiki_cache_ttl_secs: u64,
     pub gql_budget_low: u64,
     pub rest_per_page: usize,
+    /// Точный поиск по вике (#2053): таймаут загрузки и общий дедлайн
+    /// вызова — секунды; капы — доки и байты текста `.md`.
+    pub docs_grep_timeout_secs: u64,
+    pub docs_grep_deadline_secs: u64,
+    pub docs_grep_docs_cap: usize,
+    pub docs_grep_text_cap_bytes: usize,
 }
 
 /// Blob-канал (Tigris/S3).
@@ -582,6 +588,10 @@ impl Config {
             status_cache_ttl_secs: self.github.status_cache_ttl_secs,
             gql_backoff_secs: self.github.gql_backoff_secs,
             rest_per_page: self.github.rest_per_page,
+            docs_grep_timeout_secs: self.github.docs_grep_timeout_secs,
+            docs_grep_deadline_secs: self.github.docs_grep_deadline_secs,
+            docs_grep_docs_cap: self.github.docs_grep_docs_cap,
+            docs_grep_text_cap_bytes: self.github.docs_grep_text_cap_bytes,
             asset_name_max_bytes: self.bots.asset_name_max_bytes,
             chunk_reply_chars: self.bots.chunk_reply_chars,
             user_msg_poll_ms: self.bots.user_msg_poll_ms,
@@ -865,6 +875,10 @@ impl Config {
             ("status_cache_ttl_secs", g.status_cache_ttl_secs > 0),
             ("gql_backoff_secs", g.gql_backoff_secs > 0),
             ("rest_per_page", g.rest_per_page > 0),
+            ("docs_grep_timeout_secs", g.docs_grep_timeout_secs > 0),
+            ("docs_grep_deadline_secs", g.docs_grep_deadline_secs > 0),
+            ("docs_grep_docs_cap", g.docs_grep_docs_cap > 0),
+            ("docs_grep_text_cap_bytes", g.docs_grep_text_cap_bytes > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(

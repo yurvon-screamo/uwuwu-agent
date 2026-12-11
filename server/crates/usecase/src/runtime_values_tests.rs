@@ -177,6 +177,10 @@ fn every_snapshot_field_follows_override() {
     check_field!(status_cache_ttl_secs);
     check_field!(gql_backoff_secs);
     check_field!(rest_per_page);
+    check_field!(docs_grep_timeout_secs);
+    check_field!(docs_grep_deadline_secs);
+    check_field!(docs_grep_docs_cap);
+    check_field!(docs_grep_text_cap_bytes);
     check_field!(asset_name_max_bytes);
     check_field!(chunk_reply_chars);
     check_field!(user_msg_poll_ms);

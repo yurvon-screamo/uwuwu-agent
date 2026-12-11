@@ -703,6 +703,7 @@ async fn fast_track_from_draft_and_todo() {
             "https://github.com/acme/hub/milestones".into(),
         )),
         docs: Arc::new(DocsView::new(wiki.clone())),
+        grep: Arc::new(uwuwu_usecase::DocsGrepUseCase { wiki: wiki.clone() }),
         person: Arc::new(PersonView::new(wiki.clone())),
         writer: writer.clone(),
         questions: Arc::new(uwuwu_usecase::QuestionsUseCase {
