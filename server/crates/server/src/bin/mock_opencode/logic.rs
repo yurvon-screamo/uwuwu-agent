@@ -122,7 +122,17 @@ impl McpCtx {
 }
 
 /// MCP-вызов uwuwu-server (tools/call). Ошибки — в лог, не роняют мок.
+/// Токен: MOCK_MCP_TOKEN_FILE (перечитывается на каждый вызов —
+/// shell-стенды обновляют файл после рестарта сервера, #2318)
+/// перекрывает параметр; нет файла/пуст — параметр как раньше.
 pub(crate) async fn mcp_call(base: &str, token: &str, tool: &str, args: Value) -> String {
+    let file_token = std::env::var("MOCK_MCP_TOKEN_FILE").ok().and_then(|path| {
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    });
+    let token = file_token.as_deref().unwrap_or(token);
     let client = reqwest::Client::new();
     let mut req = client
         .post(format!("{base}/mcp"))

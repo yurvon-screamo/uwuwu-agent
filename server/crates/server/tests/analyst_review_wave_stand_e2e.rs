@@ -46,7 +46,6 @@ fn bin_exe(name: &str) -> PathBuf {
 const EV_SPAWNED: &str = "analys_review.spawned";
 const EV_REUSED: &str = "analys_review.reused";
 const EV_COMPACTED: &str = "analys_review.compacted";
-const BEARER: &str = "e2e-1634-bearer";
 const PROJECT: &str = "stand";
 const BOARD: &str = "stand";
 const MODEL: &str = "zai-coding-plan/glm-5.4#high";
@@ -57,6 +56,7 @@ struct Stand {
     server: Child,
     port: u16,
     mock_port: u16,
+    token: String,
 }
 
 impl Drop for Stand {
@@ -75,6 +75,7 @@ async fn spawn_stand(dir: &Path, seed: &str) -> Stand {
         "mode = \"live\"\npoll_sec = 10\nport = {server_port}\n\n\
          {models}\
          {runtime}\
+         [oauth]\nissuer = \"http://127.0.0.1:{server_port}\"\nresource = \"http://127.0.0.1:{server_port}/mcp\"\npassword_env = \"UWUWU_OAUTH_LOGIN_PASSWORD\"\n\
          [hub]\nrepo = \"e2e/hub\"\ndriver = \"memory\"\n\n\
          [executor]\nname = \"mock\"\nurl = \"http://127.0.0.1:{mock_port}\"\n\n\
          [policy]\ncup = 7\n\n[policy.peak]\nenabled = false\nstart_min = 0\nend_min = 0\n\n\
@@ -88,23 +89,11 @@ async fn spawn_stand(dir: &Path, seed: &str) -> Stand {
     std::fs::write(dir.join("config.toml"), config).expect("config");
     std::fs::create_dir_all(dir.join("checkout")).expect("checkout");
 
-    let mock_log = std::fs::File::create(dir.join("mock.log")).expect("mock log");
-    let mock = Command::new(bin_exe("mock_opencode"))
-        .env("MOCK_MODE", "agent")
-        .env("MOCK_PORT", mock_port.to_string())
-        .env("MOCK_MCP_URL", format!("http://127.0.0.1:{server_port}"))
-        .env("MOCK_MCP_TOKEN", BEARER)
-        .env("MOCK_MCP_PROJECT", PROJECT)
-        .env("MOCK_STEP_MS", "300")
-        .stdout(Stdio::from(mock_log.try_clone().expect("mock log clone")))
-        .stderr(Stdio::from(mock_log))
-        .spawn()
-        .expect("spawn mock_opencode");
     let server_log = std::fs::File::create(dir.join("server.log")).expect("server log");
     let server = Command::new(bin_exe("uwuwu-server"))
         .env("UWUWU_SERVER_CONFIG", dir.join("config.toml"))
         .env("UWUWU_SERVER_STATE", dir.join("state.json"))
-        .env("UWUWU_SERVER_BEARER", BEARER)
+        .env("UWUWU_OAUTH_LOGIN_PASSWORD", "e2e")
         .env("UWUWU_OPENCODE_PASSWORD", "e2e")
         .env("GH_TOKEN", "e2e-dummy-token")
         .env("UWUWU_MOCK_SEED", seed)
@@ -115,28 +104,42 @@ async fn spawn_stand(dir: &Path, seed: &str) -> Stand {
         .stderr(Stdio::from(server_log))
         .spawn()
         .expect("spawn uwuwu-server");
-    let stand = Stand {
+    let http = reqwest::Client::new();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    assert!(
+        healthy(&http, server_port, deadline).await,
+        "сервер стенда не поднялся\n{}",
+        log_tail(&dir.join("server.log"))
+    );
+    let token = common::stand::oauth_access_token(server_port, "e2e")
+        .await
+        .expect("OAuth-флоу харнеса");
+    let mock_log = std::fs::File::create(dir.join("mock.log")).expect("mock log");
+    let mock = Command::new(bin_exe("mock_opencode"))
+        .env("MOCK_MODE", "agent")
+        .env("MOCK_PORT", mock_port.to_string())
+        .env("MOCK_MCP_URL", format!("http://127.0.0.1:{server_port}"))
+        .env("MOCK_MCP_TOKEN", &token)
+        .env("MOCK_MCP_PROJECT", PROJECT)
+        .env("MOCK_STEP_MS", "300")
+        .stdout(Stdio::from(mock_log.try_clone().expect("mock log clone")))
+        .stderr(Stdio::from(mock_log))
+        .spawn()
+        .expect("spawn mock_opencode");
+    Stand {
         dir: dir.to_path_buf(),
         mock,
         server,
         port: server_port,
         mock_port,
-    };
-    let http = reqwest::Client::new();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    assert!(
-        healthy(&http, stand.port, deadline).await,
-        "сервер стенда не поднялся\n{}",
-        log_tail(&stand.dir.join("server.log"))
-    );
-    stand
+        token,
+    }
 }
 
 async fn healthy(http: &reqwest::Client, port: u16, deadline: Instant) -> bool {
     while Instant::now() < deadline {
         if let Ok(resp) = http
             .get(format!("http://127.0.0.1:{port}/health"))
-            .header("Authorization", format!("Bearer {BEARER}"))
             .timeout(Duration::from_secs(2))
             .send()
             .await
@@ -150,10 +153,16 @@ async fn healthy(http: &reqwest::Client, port: u16, deadline: Instant) -> bool {
     false
 }
 
-async fn mcp_call(http: &reqwest::Client, port: u16, tool: &str, args: Value) -> String {
+async fn mcp_call(
+    http: &reqwest::Client,
+    port: u16,
+    token: &str,
+    tool: &str,
+    args: Value,
+) -> String {
     let resp = http
         .post(format!("http://127.0.0.1:{port}/mcp"))
-        .header("Authorization", format!("Bearer {BEARER}"))
+        .header("Authorization", format!("Bearer {token}"))
         .json(&json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -214,16 +223,18 @@ async fn wait_event(log: &Path, event: &str, secs: u64, what: &str) -> Value {
 
 async fn wait_status(
     http: &reqwest::Client,
-    port: u16,
+    stand: &Stand,
     number: u64,
     want: &str,
     secs: u64,
 ) -> String {
+    let (port, token) = (stand.port, stand.token.as_str());
     let deadline = Instant::now() + Duration::from_secs(secs);
     loop {
         let row = mcp_call(
             http,
             port,
+            token,
             "task_get",
             json!({ "number": number, "project": PROJECT }),
         )
@@ -255,10 +266,12 @@ fn created_number(receipt: &str) -> u64 {
         .unwrap_or_else(|| panic!("create не отдал номер: {receipt}"))
 }
 
-async fn seed_review_row(http: &reqwest::Client, port: u16, title: &str, probe: &str) -> u64 {
+async fn seed_review_row(http: &reqwest::Client, stand: &Stand, title: &str, probe: &str) -> u64 {
+    let (port, token) = (stand.port, stand.token.as_str());
     let receipt = mcp_call(
         http,
         port,
+        token,
         "task_create",
         json!({ "project": PROJECT, "title": title,
                 "body": format!("## Постановка\n\n{probe}\n"),
@@ -269,6 +282,7 @@ async fn seed_review_row(http: &reqwest::Client, port: u16, title: &str, probe: 
     mcp_call(
         http,
         port,
+        token,
         "task_edit",
         json!({ "number": number, "project": PROJECT, "status": "Review Analys" }),
     )
@@ -296,7 +310,7 @@ async fn review_wave_rides_master_session_then_respawns_after_loss() {
         .as_str()
         .expect("session id")
         .to_string();
-    wait_status(&http, stand.port, 901, "Todo", 60).await;
+    wait_status(&http, &stand, 901, "Todo", 60).await;
     let bound = binding_of(&stand.dir);
     assert_eq!(
         bound["session"].as_str(),
@@ -314,7 +328,7 @@ async fn review_wave_rides_master_session_then_respawns_after_loss() {
     );
 
     // 2. Вторая волна: та же сессия reuse'ится, новых спавнов нет.
-    let second = seed_review_row(&http, stand.port, "вторая волна", "probe-reuse").await;
+    let second = seed_review_row(&http, &stand, "вторая волна", "probe-reuse").await;
     let reused = wait_event(&server_log, EV_REUSED, 60, "reuse второй волны").await;
     assert_eq!(
         reused["fields"]["session"].as_str(),
@@ -326,7 +340,7 @@ async fn review_wave_rides_master_session_then_respawns_after_loss() {
         1,
         "новых спавнов нет — reuse, не пересоздание"
     );
-    wait_status(&http, stand.port, second, "Todo", 60).await;
+    wait_status(&http, &stand, second, "Todo", 60).await;
 
     // 3. Idle-компакт: нулевые пороги admit'ят нативный compact мастера.
     wait_event(&server_log, EV_COMPACTED, 90, "компакт мастера").await;
@@ -347,7 +361,7 @@ async fn review_wave_rides_master_session_then_respawns_after_loss() {
         .await
         .expect("DELETE session");
     assert!(del.status().is_success(), "мок удалил сессию");
-    let third = seed_review_row(&http, stand.port, "третья волна", "probe-respawn").await;
+    let third = seed_review_row(&http, &stand, "третья волна", "probe-respawn").await;
     let deadline = Instant::now() + Duration::from_secs(60);
     let respawned = loop {
         if count_event(&server_log, EV_SPAWNED) >= 2 {
@@ -367,7 +381,7 @@ async fn review_wave_rides_master_session_then_respawns_after_loss() {
         Some(fresh),
         "привязка перезаписана новой сессией"
     );
-    wait_status(&http, stand.port, third, "Todo", 60).await;
+    wait_status(&http, &stand, third, "Todo", 60).await;
 
     drop(stand);
     let _ = std::fs::remove_dir_all(&dir);

@@ -5,7 +5,7 @@
 //! пик-гейта), чтобы гейты не могли разойтись молча при правке одной
 //! из ролей.
 
-use crate::bots::{compact_verdict, CompactFacts, CompactPolicy};
+use crate::compact::{compact_verdict, CompactFacts, CompactPolicy};
 use crate::pipeline::analyst::AnalystBoard;
 use crate::ports::{Clock, Liveness, SessionInfo, TickStateStore};
 use crate::router::SessionRouter;

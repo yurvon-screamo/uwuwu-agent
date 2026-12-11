@@ -26,7 +26,9 @@ source "$(dirname "$0")/stand_ports.sh"
 ports="$(stand_pick_ports 2)"
 read -r PORT_SRV_D PORT_MOCK_D <<<"$ports"
 PORT_MOCK="${E2E_CRON_PORT_MOCK:-$PORT_MOCK_D}"; PORT_SRV="${E2E_CRON_PORT_SRV:-$PORT_SRV_D}"
-BEARER="${UWUWU_SERVER_BEARER:-stand-e2e-bearer}"
+TOKEN_FILE="/tmp/uwuwu-stand-token-$PORT_SRV"  # OAuth-токен стенда (#2318): свежий после каждого старта сервера
+# shellcheck disable=SC1091
+source "$(dirname "$0")/stand_config.sh"
 STATE=ops/state.json
 
 LOG_MOCK=/tmp/uwuwu-stand-crons-$PORT_MOCK-mock.log
@@ -38,7 +40,7 @@ fail() { printf '\033[1;31m[e2e-crons FAIL]\033[0m %s\n' "$*"; exit 1; }
 SRV_PID=""; MOCK_PID=""
 cleanup() { for pid in "$SRV_PID" "$MOCK_PID"; do
               [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
-            done; rm -f ops/config.memory.e2e-cron.toml "$STATE"; }
+            done; rm -f ops/config.memory.e2e-cron.toml "$STATE" "$TOKEN_FILE"; }
 trap cleanup EXIT
 
 mcp() { # MCP-вызов на живой сервер: mcp <tool> [json-args]
@@ -46,7 +48,7 @@ mcp() { # MCP-вызов на живой сервер: mcp <tool> [json-args]
   local args="${2:-}"
   [ -z "$args" ] && args='{}'
   curl -s --max-time 10 -X POST "http://127.0.0.1:$PORT_SRV/mcp" \
-    -H "Authorization: Bearer $BEARER" -H 'Content-Type: application/json' \
+    -H "Authorization: Bearer $(cat "$TOKEN_FILE" 2>/dev/null)" -H 'Content-Type: application/json' \
     -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":$args}}"
 }
 
@@ -56,6 +58,7 @@ rm -f "$STATE"
 
 sed -e "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|" \
     ops/config.memory.toml > ops/config.memory.e2e-cron.toml
+stand_append_oauth_section ops/config.memory.e2e-cron.toml "$PORT_SRV"
 
 # сид вики: валидный мастер (project: uwuwu — есть в [[project]] memory-конфига),
 # мастер с project вне карты, мастер с битым fm (нет project)
@@ -77,10 +80,11 @@ MOCK_MODE=plain MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=200 \
   ./target/debug/mock_opencode >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 UWUWU_SERVER_CONFIG=$PWD/ops/config.memory.e2e-cron.toml \
-PORT=$PORT_SRV UWUWU_SERVER_MODE=live UWUWU_SERVER_BEARER="$BEARER" \
+PORT=$PORT_SRV UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=mockpass \
 UWUWU_OPENCODE_PASSWORD=mockpass UWUWU_SERVER_STATE="$STATE" \
 RUST_LOG=info ./target/debug/uwuwu-server >"$LOG_SRV" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 sleep 2
 
 # ---------- cron_list: инвентарь /cron ----------
@@ -104,17 +108,23 @@ say "ожидание cron.fired (schedule 1m, до 100с)…"
 FIRED=""
 for _ in $(seq 1 50); do
   sleep 2
-  FIRED=$(grep -o '"event":"cron.fired","cron":"cron/Проба-крон/README"[^}]*' "$LOG_SRV" | head -1)
+  FIRED=$(grep -o '"event":"cron.fired","cron":"cron/Проба-крон/README"[^}]*' "$LOG_SRV" | head -1 || true)
   [ -n "$FIRED" ] && break
 done
 [ -n "$FIRED" ] || fail "крон не файрнулся за 100с (лог: $LOG_SRV)"
 say "файр: $FIRED"
 
 sleep 2
-JOURNAL=$(mcp docs_read '{"slug":"cron/Проба-крон/Журнал"}')
-echo "$JOURNAL" | grep -q 'run (daemon)' || fail "журнальная строка не записана на новый путь: $JOURNAL"
-echo "$JOURNAL" | grep -q '2026-..-..T..:..:..+09:00' || fail "штамп журнала не в JST: $JOURNAL"
-say "журнал на cron/Проба-крон/Журнал: строка запуска с JST-штампом"
+# Журнала больше нет (#1480): машинный учёт рана — state.json, секция
+# crons (last_fire_ms — источник is_due следующего файра).
+python3 - "$STATE" <<'PY' || fail "last_fire не записан в state после файра"
+import json, sys
+st = json.load(open(sys.argv[1]))
+row = (st.get("crons") or {}).get("Проба-крон") or {}
+assert row.get("last_fire_ms"), f"last_fire не записан в state: {row}"
+print(f"[e2e-crons] state: last_fire_ms={row['last_fire_ms']}")
+PY
+say "машинный учёт: файр записан в state (last_fire_ms), журнала нет (#1480)"
 
 # ---------- несчастья контура ----------
 grep -q '"event":"cron.project_unknown","cron":"cron/Чужой/README","project":"tool-project"' "$LOG_SRV" \
@@ -127,4 +137,4 @@ grep -q '"event":"cron.master_invalid","slug":"cron/Битый/README"' "$LOG_SR
   || fail "битый fm — нет warn cron.master_invalid"
 say "битый fm: skip+warn, мастер невидим"
 
-say "ИТОГ: E2E кронов зелёный (мастер → файр → журнал; фильтры; битые fm)"
+say "ИТОГ: E2E кронов зелёный (мастер → файр → state-учёт; фильтры; битые fm)"

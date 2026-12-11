@@ -30,10 +30,12 @@ pub(crate) fn committed_configs_root() -> std::path::PathBuf {
 /// покрытие всех носителей, не только живого.
 #[test]
 fn committed_configs_http_timeouts_are_seconds_scale() {
+    // [bots] снесена (#2318): gate_http_timeout_secs живёт в [executor];
+    // tg_http_timeout_secs переехал в [notify] (дефолт 35 в коде) —
+    // коммитнутые носители [notify] не включают, пинить нечего.
     let keys = [
         ("github", "http_timeout_secs"),
-        ("bots", "tg_http_timeout_secs"),
-        ("bots", "gate_http_timeout_secs"),
+        ("executor", "gate_http_timeout_secs"),
         ("search", "connect_secs"),
         ("search", "query_total_secs"),
         ("search", "batch_total_secs"),

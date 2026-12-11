@@ -20,11 +20,8 @@ pub enum UsecaseError {
     Pr(String),
     /// Персистентное состояние тика.
     State(String),
-    /// Telegram Bot API (боты, #1150).
+    /// Telegram Bot API (сигнализация [notify], #1150).
     Telegram(String),
-    /// Файл превышает потолок скачивания Bot API (20 MiB) — перманентный
-    /// отказ `getFile`, ретрай бессмысленен (#1171).
-    TelegramTooBig(String),
     /// Исполнитель отказал в доставке: сессии нет или она недоставляема
     /// (dead-session класс, #1288) — финальная, не временная: ретрай той
     /// же сессии бессмысленен, маршрут — resurrection/парковка.
@@ -83,7 +80,6 @@ impl fmt::Display for UsecaseError {
             Self::Pr(m) => write!(f, "pr: {m}"),
             Self::State(m) => write!(f, "state: {m}"),
             Self::Telegram(m) => write!(f, "telegram: {m}"),
-            Self::TelegramTooBig(m) => write!(f, "telegram too big: {m}"),
             Self::SessionNotFound(m) => write!(f, "session not found (dead-session): {m}"),
             Self::Blob(m) => write!(f, "blob: {m}"),
             Self::BlobTooBig(m) => write!(f, "blob too big: {m}"),

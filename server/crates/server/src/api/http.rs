@@ -1,5 +1,5 @@
-//! HTTP-presentation: /health под bearer-гейтом (MCP-поверхность — срез 2)
-//! и read-only артефакт вики GET /wiki/<slug> (uwuwu#2277, в ветке #2216).
+//! HTTP-presentation: /health (liveness без секретов, #2318) и
+//! read-only артефакт вики GET /wiki/<slug> (uwuwu#2277, в ветке #2216).
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -10,15 +10,13 @@ use deadpool_postgres::Pool;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
-use uwuwu_usecase::TickOutcome;
 
 pub struct AppState {
-    pub bearer: Arc<String>,
     pub mode: &'static str,
-    pub tick: Arc<std::sync::RwLock<TickOutcome>>,
     /// Пул PostgreSQL вики для артефакт-маршрута; None — memory-стенд.
     pub wiki_db: Option<Pool>,
-    /// Кука гейта опенкода целиком (oc_gate=<hash>); accepts alongside bearer.
+    /// Кука гейта опенкода целиком (oc_gate=<hash>) — единственный
+    /// гейт артефакта вики (#2318: bearer-ветка снесена).
     pub gate_cookie: Option<Arc<String>>,
 }
 
@@ -29,19 +27,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
-async fn health(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
-    let auth = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    let token = auth.strip_prefix("Bearer ").unwrap_or_default();
-    if token != *state.bearer {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "unauthorized" })),
-        );
-    }
-    let tick = state.tick.read().expect("tick lock").clone();
+/// Liveness без секретов (#2318): service/mode/version/commit.
+/// Поле tick убрано — исходы тика живут в логе и сигналах, не в health.
+async fn health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     (
         StatusCode::OK,
         Json(json!({
@@ -52,21 +40,13 @@ async fn health(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl 
             "commit": std::env::var("RAILWAY_SNAPSHOT_ID")
                 .or_else(|_| std::env::var("RAILWAY_GIT_COMMIT"))
                 .unwrap_or_else(|_| "unknown".into()),
-            "tick": tick,
         })),
     )
 }
 
-/// Гейт артефакта вики (#2277): bearer сервера или кука oc_gate опенкода.
+/// Гейт артефакта вики (#2277): только кука oc_gate опенкода (#2318).
 /// Без гейта — 401 и тело дока не отдаётся.
 fn gate_ok(state: &AppState, headers: &HeaderMap) -> bool {
-    let auth = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    if auth.strip_prefix("Bearer ") == Some(state.bearer.as_str()) {
-        return true;
-    }
     if let Some(cookie) = &state.gate_cookie {
         if let Some(raw) = headers
             .get(axum::http::header::COOKIE)
@@ -330,36 +310,21 @@ mod tests {
 
     fn app() -> Router {
         let state = Arc::new(AppState {
-            bearer: Arc::new("s3cret".into()),
             mode: "observe",
-            tick: Arc::new(std::sync::RwLock::new(TickOutcome::default())),
             wiki_db: None,
-            gate_cookie: None,
+            gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
         });
         router(state)
     }
 
+    /// #2318: /health — liveness без секретов: без заголовков 200,
+    /// поля tick в ответе нет, произвольный Authorization не нужен.
     #[tokio::test]
-    async fn health_requires_bearer() {
+    async fn health_is_open_liveness_without_tick() {
         let res = app()
             .oneshot(
                 Request::builder()
                     .uri("/health")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    #[tokio::test]
-    async fn health_returns_summary_with_token() {
-        let res = app()
-            .oneshot(
-                Request::builder()
-                    .uri("/health")
-                    .header("authorization", "Bearer s3cret")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -370,47 +335,7 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["service"], "uwuwu-server");
         assert_eq!(json["mode"], "observe");
-    }
-
-    /// /health несёт состав упавших досок из TickOutcome (#1503, fork А):
-    /// сериализация outcome наружу — автоматическая, пин от «потеряли
-    /// поле при правке структуры».
-    #[tokio::test]
-    async fn health_carries_boards_failed_from_tick_outcome() {
-        let tick = TickOutcome {
-            boards_failed: vec!["Задачи demo-project".to_string()],
-            rows_total: 5,
-            ..TickOutcome::default()
-        };
-        let state = Arc::new(AppState {
-            bearer: Arc::new("s3cret".into()),
-            mode: "observe",
-            tick: Arc::new(std::sync::RwLock::new(tick)),
-            wiki_db: None,
-            gate_cookie: None,
-        });
-        let res = router(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/health")
-                    .header("authorization", "Bearer s3cret")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let body = res.into_body().collect().await.unwrap().to_bytes();
-        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            json["tick"]["boards_failed"],
-            serde_json::json!(["Задачи demo-project"]),
-            "fork А: /health несёт состав упавших досок"
-        );
-        assert_eq!(
-            json["tick"]["rows_total"], 5,
-            "outcome сериализуется целиком"
-        );
+        assert!(json.get("tick").is_none(), "tick из /health убран: {json}");
     }
 
     #[tokio::test]
@@ -427,13 +352,31 @@ mod tests {
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
+    /// #2318: bearer-ветка гейта вики снесена — Authorization-заголовок
+    /// гейт не открывает (только кука oc_gate).
     #[tokio::test]
-    async fn wiki_artifact_with_bearer_in_memory_mode_is_404() {
+    async fn wiki_artifact_with_bearer_header_is_401() {
         let res = app()
             .oneshot(
                 Request::builder()
                     .uri("/wiki/Projects/uwuwu/README")
                     .header("authorization", "Bearer s3cret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// Кука проходит гейт (memory-режим → 404 отсутствия носителя, не 401).
+    #[tokio::test]
+    async fn wiki_artifact_with_cookie_in_memory_mode_is_404() {
+        let res = app()
+            .oneshot(
+                Request::builder()
+                    .uri("/wiki/Projects/uwuwu/README")
+                    .header("cookie", "oc_gate=test-hash")
                     .body(Body::empty())
                     .unwrap(),
             )

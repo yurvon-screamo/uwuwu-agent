@@ -1,6 +1,7 @@
 //! MCP presentation: streamable HTTP (JSON-RPC) на POST /mcp.
 //! Stateless-сервер: GET/DELETE → 405 (спека допускает), сессий нет —
-//! клиенты обязаны это переваривать. Auth — bearer (тот же, что /health).
+//! клиенты обязаны это переваривать. Auth — только OAuth-токен
+//! (#1814; статичный bearer снесён #2318).
 
 use crate::api::tools::ToolHub;
 use crate::api::OauthGate;
@@ -68,9 +69,10 @@ fn discover_result() -> Value {
 pub const BODY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
 
 pub struct McpState {
-    pub bearer: Arc<String>,
     pub tools: Arc<ToolHub>,
-    /// OAuth-гейт (#1814): None — выключен, поведение как раньше.
+    /// OAuth-гейт (#1814): единственный путь авторизации (#2318).
+    /// None — секция [oauth] отсутствует: fail-closed 401 на каждый
+    /// запрос, тихого обхода нет.
     pub oauth: Option<Arc<super::OauthGate>>,
 }
 
@@ -120,16 +122,13 @@ async fn handle(
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
-    if auth.strip_prefix("Bearer ").unwrap_or_default() != *state.bearer {
-        // Статичный bearer мимо — второй шанс: OAuth-токен (#1814).
-        // OAuth выключен — прежний 401 без challenge, как до задачи.
-        let token = auth.strip_prefix("Bearer ").unwrap_or_default();
-        let Some(gate) = &state.oauth else {
-            return json_error(None, -32000, "unauthorized");
-        };
-        if let Some(deny) = oauth_deny(gate, token).await {
-            return deny;
-        }
+    // Только OAuth (#2318): гейт выключен — fail-closed 401.
+    let token = auth.strip_prefix("Bearer ").unwrap_or_default();
+    let Some(gate) = &state.oauth else {
+        return json_error(None, -32000, "unauthorized");
+    };
+    if let Some(deny) = oauth_deny(gate, token).await {
+        return deny;
     }
     let msg: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
@@ -347,35 +346,42 @@ mod tests {
     use tower::ServiceExt;
     use uwuwu_usecase::TaskBoardRepo;
 
-    fn app_with_hub() -> (Router, Arc<MemoryHub>) {
+    async fn app_with_hub() -> (
+        Router,
+        Arc<MemoryHub>,
+        String,
+        crate::api::oauth::support::TmpDir,
+    ) {
+        let (gate, token, dir) = crate::api::test_support::oauth_gate_and_token().await;
         let (tools, memory) = tool_hub(
             Arc::new(StubWiki),
             blob_usecase(),
             Arc::new(StubCronState::default()),
         );
         let state = Arc::new(McpState {
-            bearer: Arc::new("test-bearer".to_string()),
             tools,
-            oauth: None,
+            oauth: Some(gate),
         });
-        (router(state), memory)
+        (router(state), memory, token, dir)
     }
 
-    fn app() -> Router {
-        app_with_hub().0
+    async fn app() -> (Router, String, crate::api::oauth::support::TmpDir) {
+        let (app, _memory, token, dir) = app_with_hub().await;
+        (app, token, dir)
     }
 
     /// Лимит тела отрезает на extractor'е: тело сверх BODY_LIMIT_BYTES —
-    /// 413 до bearer/парсинга (дефолт 2 MiB отрезал бы blob_put молча, #1292).
+    /// 413 до OAuth-гейта/парсинга (дефолт 2 MiB отрезал бы blob_put молча, #1292).
     #[tokio::test]
     async fn oversized_body_is_rejected_with_413() {
+        let (app, token, _dir) = app().await;
         let oversized = vec![b'x'; BODY_LIMIT_BYTES + 1];
-        let response = app()
+        let response = app
             .oneshot(
                 axum::http::Request::builder()
                     .method(axum::http::Method::POST)
                     .uri("/mcp")
-                    .header("authorization", "Bearer test-bearer")
+                    .header("authorization", format!("Bearer {token}"))
                     .body(axum::body::Body::from(oversized))
                     .expect("request ok"),
             )
@@ -384,17 +390,18 @@ mod tests {
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     }
 
-    /// Тело в пределах лимита доходит до обработчика (без-cookie → 401
-    /// от bearer-гарда — значит лимит пропустил).
+    /// Тело в пределах лимита доходит до обработчика (OAuth-токен → 200
+    /// от ping — значит лимит пропустил).
     #[tokio::test]
     async fn body_within_limit_passes_to_handler() {
+        let (app, token, _dir) = app().await;
         let body = br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_vec();
-        let response = app()
+        let response = app
             .oneshot(
                 axum::http::Request::builder()
                     .method(axum::http::Method::POST)
                     .uri("/mcp")
-                    .header("authorization", "Bearer test-bearer")
+                    .header("authorization", format!("Bearer {token}"))
                     .body(axum::body::Body::from(body))
                     .expect("request ok"),
             )
@@ -413,21 +420,23 @@ mod tests {
     /// байт-в-байт (тест-ревью #1572 Low-1/3).
     #[tokio::test]
     async fn contentless_mutations_refuse_loudly_over_the_wire_and_carrier_survives() {
-        let (app, memory) = app_with_hub();
+        let (app, memory, token, _dir) = app_with_hub().await;
 
         /// Один провод `tools/call` живёт в test_support (#1256, ревью
-        /// тестов #1537) — здесь только локальный bearer стенда.
+        /// тестов #1537) — здесь только токен стенда.
         async fn call_tool(
             app: &Router,
+            token: &str,
             name: &str,
             args: serde_json::Value,
         ) -> (StatusCode, serde_json::Value) {
-            crate::api::test_support::call_tool_wire(app, name, args, "test-bearer").await
+            crate::api::test_support::call_tool_wire(app, name, args, token).await
         }
 
         let body = "## Постановка\n\nДержатель массы тела — носитель не должен стереться.\n\n## Проверка\n\nНаполнитель пробы.\n";
         let (status, created) = call_tool(
             &app,
+            &token,
             "task_create",
             json!({ "title": "t: wire", "body": body }),
         )
@@ -446,7 +455,7 @@ mod tests {
         // Оракулы «носитель цел» снимаются до отказов: fm-hash по проводу
         // и байтовый снимок носителя в хабе — сверяются после (тест-ревью
         // #1572 Low-1: contains-маркеры не ловят тихую дописку/подмену).
-        let (_, before) = call_tool(&app, "task_get", json!({ "number": number })).await;
+        let (_, before) = call_tool(&app, &token, "task_get", json!({ "number": number })).await;
         let hash = fm_hash(
             before["result"]["content"][0]["text"]
                 .as_str()
@@ -460,7 +469,8 @@ mod tests {
             .body;
 
         // Сценарий 1: task_body без body — громкий отказ в isError-конверте
-        let (status, refused) = call_tool(&app, "task_body", json!({ "number": number })).await;
+        let (status, refused) =
+            call_tool(&app, &token, "task_body", json!({ "number": number })).await;
         assert_eq!(status, StatusCode::OK);
         assert!(
             refused.get("error").is_none(),
@@ -491,6 +501,7 @@ mod tests {
         // Сценарий 2: контент в чужих параметрах — отказ с перечнем до носителя
         let (status, unknown) = call_tool(
             &app,
+            &token,
             "task_body_section",
             json!({
                 "number": number,
@@ -525,7 +536,7 @@ mod tests {
 
         // Носитель цел следующим чтением по тому же проводу и в самом хабе:
         // fm-hash не изменился (отказы — no-write), маркеры секций на месте
-        let (_, intact) = call_tool(&app, "task_get", json!({ "number": number })).await;
+        let (_, intact) = call_tool(&app, &token, "task_get", json!({ "number": number })).await;
         let intact_text = intact["result"]["content"][0]["text"]
             .as_str()
             .unwrap_or_default();
@@ -555,13 +566,14 @@ mod tests {
 
     async fn post_raw(
         app: &Router,
+        token: &str,
         payload: Value,
         headers: &[(&str, &str)],
     ) -> (StatusCode, Value) {
         let mut builder = axum::http::Request::builder()
             .method(axum::http::Method::POST)
             .uri("/mcp")
-            .header("authorization", "Bearer test-bearer")
+            .header("authorization", format!("Bearer {token}"))
             .header("content-type", "application/json");
         for (k, v) in headers {
             builder = builder.header(*k, *v);
@@ -600,11 +612,12 @@ mod tests {
     /// легаси-версия и запросы без _meta на одном проводе.
     #[tokio::test]
     async fn dual_era_discover_and_modern_tools() {
-        let app = app();
+        let (app, token, _dir) = app().await;
 
         // bootstrap без _meta — modern-форма целиком
         let (status, body) = post_raw(
             &app,
+            &token,
             json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {} }),
             &[],
         )
@@ -629,6 +642,7 @@ mod tests {
         payload["params"] = modern_meta();
         let (status, body) = post_raw(
             &app,
+            &token,
             payload,
             &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
         )
@@ -647,6 +661,7 @@ mod tests {
         payload["params"]["_meta"] = modern_meta()["_meta"].clone();
         let (status, body) = post_raw(
             &app,
+            &token,
             payload,
             &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
         )
@@ -661,7 +676,7 @@ mod tests {
             "jsonrpc": "2.0", "id": 4, "method": "tools/list",
             "params": { "_meta": { META_PROTOCOL_VERSION_KEY: PROTOCOL_VERSION } }
         });
-        let (status, body) = post_raw(&app, payload, &[]).await;
+        let (status, body) = post_raw(&app, &token, payload, &[]).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(body["result"]["resultType"].is_null(), "{body}");
         assert!(body["result"]["ttlMs"].is_null(), "{body}");
@@ -669,6 +684,7 @@ mod tests {
         // без _meta — прежнее поведение: initialize/ ping живы, tools без resultType
         let (status, body) = post_raw(
             &app,
+            &token,
             json!({ "jsonrpc": "2.0", "id": 5, "method": "initialize", "params": {} }),
             &[],
         )
@@ -677,6 +693,7 @@ mod tests {
         assert_eq!(body["result"]["protocolVersion"], PROTOCOL_VERSION);
         let (status, body) = post_raw(
             &app,
+            &token,
             json!({ "jsonrpc": "2.0", "id": 6, "method": "ping" }),
             &[],
         )
@@ -687,7 +704,7 @@ mod tests {
 
     #[tokio::test]
     async fn dual_era_version_gate_and_header_gate() {
-        let app = app();
+        let (app, token, _dir) = app().await;
 
         // незнакомая версия на обычном методе и на discover — 400/-32022 с data
         for method in ["tools/list", "server/discover"] {
@@ -695,7 +712,7 @@ mod tests {
                 "jsonrpc": "2.0", "id": 1, "method": method,
                 "params": { "_meta": { META_PROTOCOL_VERSION_KEY: "1900-01-01" } }
             });
-            let (status, body) = post_raw(&app, payload, &[]).await;
+            let (status, body) = post_raw(&app, &token, payload, &[]).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{method}: {body}");
             assert_eq!(body["error"]["code"], -32022, "{body}");
             assert_eq!(body["error"]["data"]["requested"], "1900-01-01");
@@ -713,7 +730,7 @@ mod tests {
         ] {
             let mut payload = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
             payload["params"] = modern_meta();
-            let (status, body) = post_raw(&app, payload, &headers).await;
+            let (status, body) = post_raw(&app, &token, payload, &headers).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{headers:?}: {body}");
             assert_eq!(body["error"]["code"], -32020, "{body}");
         }
@@ -721,6 +738,7 @@ mod tests {
         // заголовок без _meta игнорируется (легаси)
         let (status, body) = post_raw(
             &app,
+            &token,
             json!({ "jsonrpc": "2.0", "id": 3, "method": "ping" }),
             &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
         )
@@ -730,12 +748,13 @@ mod tests {
 
     #[tokio::test]
     async fn dual_era_modern_legacy_methods_are_404_legacy_unknown_is_200() {
-        let app = app();
+        let (app, token, _dir) = app().await;
         for method in ["initialize", "ping", "no/such"] {
             let mut payload = json!({ "jsonrpc": "2.0", "id": 1, "method": method });
             payload["params"] = modern_meta();
             let (status, body) = post_raw(
                 &app,
+                &token,
                 payload,
                 &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
             )
@@ -746,6 +765,7 @@ mod tests {
         // легаси неизвестный метод — прежний HTTP 200
         let (status, body) = post_raw(
             &app,
+            &token,
             json!({ "jsonrpc": "2.0", "id": 2, "method": "no/such" }),
             &[],
         )
@@ -758,7 +778,7 @@ mod tests {
     /// сохраняет resultType=complete — ошибка операции, не транспорта.
     #[tokio::test]
     async fn dual_era_modern_tools_call_error_carries_result_type() {
-        let app = app();
+        let (app, token, _dir) = app().await;
         let mut payload = json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": { "name": "no_such_tool", "arguments": {} }
@@ -766,6 +786,7 @@ mod tests {
         payload["params"]["_meta"] = modern_meta()["_meta"].clone();
         let (status, body) = post_raw(
             &app,
+            &token,
             payload,
             &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
         )
@@ -780,13 +801,14 @@ mod tests {
     /// полный io.modelcontextprotocol/protocolVersion (#2321).
     #[tokio::test]
     async fn dual_era_short_meta_key_declares_modern() {
-        let app = app();
+        let (app, token, _dir) = app().await;
         let payload = json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/list",
             "params": { "_meta": { "protocolVersion": MODERN_PROTOCOL_VERSION } }
         });
         let (status, body) = post_raw(
             &app,
+            &token,
             payload,
             &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
         )
@@ -800,11 +822,12 @@ mod tests {
     /// целиком, без него — 400/-32020 до диспетча.
     #[tokio::test]
     async fn dual_era_modern_discover_gated_by_header() {
-        let app = app();
+        let (app, token, _dir) = app().await;
         let mut payload = json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover" });
         payload["params"] = modern_meta();
         let (status, body) = post_raw(
             &app,
+            &token,
             payload.clone(),
             &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
         )
@@ -816,7 +839,7 @@ mod tests {
             json!([MODERN_PROTOCOL_VERSION, PROTOCOL_VERSION]),
             "{body}"
         );
-        let (status, body) = post_raw(&app, payload, &[]).await;
+        let (status, body) = post_raw(&app, &token, payload, &[]).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         assert_eq!(body["error"]["code"], -32020, "{body}");
     }
@@ -825,20 +848,41 @@ mod tests {
     /// даже несовпадающий (#2321).
     #[tokio::test]
     async fn dual_era_explicit_legacy_ignores_bogus_header() {
-        let app = app();
+        let (app, token, _dir) = app().await;
         let payload = json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/list",
             "params": { "_meta": { META_PROTOCOL_VERSION_KEY: PROTOCOL_VERSION } }
         });
-        let (status, body) =
-            post_raw(&app, payload, &[("MCP-Protocol-Version", "1900-01-01")]).await;
+        let (status, body) = post_raw(
+            &app,
+            &token,
+            payload,
+            &[("MCP-Protocol-Version", "1900-01-01")],
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(body["result"]["resultType"].is_null(), "{body}");
     }
 
+    /// #2318: статичный bearer мёртв — произвольный токен (не OAuth
+    /// access) гейт /mcp не открывает; живой OAuth-токен той же фикстуры
+    /// discover проходит (dual_era_discover_and_modern_tools).
     #[tokio::test]
-    async fn discover_without_bearer_is_401() {
-        let app = app();
+    async fn static_bearer_token_is_401_2318() {
+        let (app, _token, _dir) = app().await;
+        let (status, body) = post_raw(
+            &app,
+            "stand-static-token",
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {} }),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    }
+
+    #[tokio::test]
+    async fn discover_without_token_is_401() {
+        let (app, _token, _dir) = app().await;
         let response = app
             .clone()
             .oneshot(

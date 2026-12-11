@@ -5,7 +5,7 @@
 
 mod attachment_guard;
 pub mod blobs;
-pub mod bots;
+pub mod compact;
 pub mod cron_journal;
 mod crons;
 pub mod docs_delete;
@@ -38,14 +38,12 @@ mod slug_guard_tests;
 mod spawn_model_tests;
 pub mod spawn_models;
 mod tasks;
+pub mod tg;
 
 pub use blobs::{
     BlobLimits, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase,
 };
-pub use bots::{
-    build_prompt, chunk_reply, classify_message, parse_bot_doc_with_aliases, plan_action,
-    BotStateStore, TelegramGateway, TgMessage, TgUpdate,
-};
+pub use compact::{compact_verdict, CompactFacts, CompactPolicy, CompactVerdict};
 pub use crons::{cron_name, jst_stamp, parse_schedule_text, CronUseCase, FireOutcome};
 pub use docs_delete::{
     DeleteGuard, DeleteReceipt, DeleteRefusal, DeleteRequest, DocsDeleteUseCase,
@@ -106,3 +104,4 @@ pub use tasks::write::{
     SectionWrite, TaskPatch, TaskWriteUseCase, TaskWriter,
 };
 pub use tasks::{atx_heading_level, body_hash};
+pub use tg::TelegramGateway;

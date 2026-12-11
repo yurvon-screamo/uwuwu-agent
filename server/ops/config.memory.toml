@@ -14,7 +14,7 @@
 #
 # Запуск из каталога server/ (воркспейс server/Cargo.toml):
 #   UWUWU_SERVER_CONFIG=ops/config.memory.toml \
-#   UWUWU_SERVER_MODE=observe UWUWU_SERVER_BEARER=… \
+#   UWUWU_SERVER_MODE=observe UWUWU_OAUTH_LOGIN_PASSWORD=… \
 #   GH_TOKEN=$GH_TOKEN UWUWU_SERVER_STATE=<scratch>/state.json PORT=<свободный> \
 #   UWUWU_MOCK_SEED="1148:Design" cargo run --bin uwuwu-server
 mode = "live"
@@ -28,6 +28,13 @@ driver = "memory"
 [executor]
 name = "local-mock"
 url = "http://127.0.0.1:8099"
+session_page_limit = 1000
+session_max_pages = 100
+gate_http_timeout_secs = 20
+stale_update_ms = 1800000
+poll_limit = 5
+user_msg_poll_ms = 3000
+list_limit = 10
 
 [executor.model_aliases]
 flash = "opencode-go/hy4-flash-free#high"
@@ -168,27 +175,6 @@ max_bytes = 20971520
 presign_ttl_secs = 604800
 presign_put_ttl_secs = 300
 put_sign_ttl_secs = 60
-[bots]
-tg_poll_sec = 25
-retry_pause_ms = 10000
-tg_http_timeout_secs = 35
-guard_backoff_base_ms = 30000
-guard_backoff_cap_ms = 1800000
-guard_healthy_ms = 600000
-reply_cap_ms = 3600000
-reply_poll_ms = 2000
 asset_name_max_bytes = 120
-chunk_reply_chars = 4000
-bot_debounce_ms = 60000
-user_msg_poll_ms = 3000
-stale_update_ms = 1800000
-session_page_limit = 1000
-session_max_pages = 100
-gate_http_timeout_secs = 20
-poll_limit = 5
-list_limit = 10
-
-# Хранилище секретов (#1892): redb-файл рядом со state.json; кэш 16 МиБ
-# (16777216) — канон; без секции secret_* тулы отказывают громко.
 [secrets]
 cache_size_bytes = 16777216

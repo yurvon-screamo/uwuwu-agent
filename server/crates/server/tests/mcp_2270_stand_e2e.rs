@@ -10,14 +10,14 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, spawn_stand, StandOptions, BEARER};
+use common::stand::{e2e_enabled, log_tail, spawn_stand, StandOptions};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
-async fn raw(http: &reqwest::Client, port: u16, method: &str, params: Value) -> Value {
+async fn raw(http: &reqwest::Client, port: u16, token: &str, method: &str, params: Value) -> Value {
     let resp = http
         .post(format!("http://127.0.0.1:{port}/mcp"))
-        .header("Authorization", format!("Bearer {BEARER}"))
+        .header("Authorization", format!("Bearer {token}"))
         .json(&json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -32,10 +32,17 @@ async fn raw(http: &reqwest::Client, port: u16, method: &str, params: Value) -> 
 }
 
 /// Вызов тула: (is_error, текст). Ошибки на проводе — isError: true.
-async fn call(http: &reqwest::Client, port: u16, tool: &str, args: Value) -> (bool, String) {
+async fn call(
+    http: &reqwest::Client,
+    port: u16,
+    token: &str,
+    tool: &str,
+    args: Value,
+) -> (bool, String) {
     let body = raw(
         http,
         port,
+        token,
         "tools/call",
         json!({ "name": tool, "arguments": args }),
     )
@@ -206,7 +213,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let dump = |ctx: &str| format!("{ctx}\n{}", log_tail(&server_log));
 
     // --- Каталог на проводе: 33 тула, docs_edit есть, формы объявлены.
-    let listed = raw(&http, stand.port, "tools/list", json!({})).await;
+    let listed = raw(&http, stand.port, &stand.token, "tools/list", json!({})).await;
     let tools = listed["result"]["tools"]
         .as_array()
         .expect("tools/list")
@@ -257,7 +264,7 @@ async fn mcp_2270_paths_over_the_wire() {
     // один create — регрессия формы не маскируется дублем заголовка.
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        let ready = raw(&http, stand.port, "tools/list", json!({})).await;
+        let ready = raw(&http, stand.port, &stand.token, "tools/list", json!({})).await;
         if ready["result"]["tools"]
             .as_array()
             .is_some_and(|t| !t.is_empty())
@@ -274,6 +281,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (is_error, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_create",
         json!({
             "project": "stand",
@@ -306,6 +314,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, card) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_get",
         json!({ "project": "stand", "number": number }),
     )
@@ -318,6 +327,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_create",
         json!({ "project": "stand", "title": "стенд квитанций 2270", "body": "## Постановка\n\nдубль\n" }),
     )
@@ -339,6 +349,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_create",
         json!({ "project": "stand", "title": "стенд композита 2270", "body": embedded }),
     )
@@ -351,6 +362,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_create",
         json!({ "project": "stand", "title": "стенд границы 2270", "body": card }),
     )
@@ -364,6 +376,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, receipt) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_comment",
         json!({ "project": "stand", "number": number, "text": "первый комментарий стенда\n" }),
     )
@@ -382,6 +395,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_comment",
         json!({
             "project": "stand", "number": number,
@@ -394,6 +408,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, card) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_get",
         json!({ "project": "stand", "number": number }),
     )
@@ -412,6 +427,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_comment",
         json!({ "project": "stand", "number": number, "reply_to": "424242424", "text": "сирота\n" }),
     )
@@ -426,6 +442,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_comment",
         json!({ "project": "stand", "number": number, "text": "Attachment:out/report.png\n" }),
     )
@@ -434,6 +451,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_comment",
         json!({
             "project": "stand", "number": number,
@@ -448,6 +466,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, fresh) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_get",
         json!({ "project": "stand", "number": number }),
     )
@@ -466,6 +485,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_body_section",
         json!({
             "project": "stand", "number": number, "section": "План",
@@ -480,6 +500,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_body_section",
         json!({ "project": "stand", "number": number, "section": "План", "base_hash": base_hash }),
     )
@@ -491,6 +512,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_body_section",
         json!({
             "project": "stand", "number": number, "section": "План",
@@ -505,6 +527,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, card) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_get",
         json!({ "project": "stand", "number": number }),
     )
@@ -529,12 +552,13 @@ async fn mcp_2270_paths_over_the_wire() {
             "битый after",
         ),
     ] {
-        let (err, text) = call(&http, stand.port, "task_get", args).await;
+        let (err, text) = call(&http, stand.port, &stand.token, "task_get", args).await;
         assert!(err, "{why} отказывает: {text}");
     }
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_body",
         json!({ "project": "stand", "number": number, "body": "## Постановка\n\nвторая версия\n\n## План\n\nновая секция из блоба\n" }),
     )
@@ -543,6 +567,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_body",
         json!({ "project": "stand", "number": number, "body": "## Постановка\n\nтретья версия\n\n## План\n\nновая секция из блоба\n" }),
     )
@@ -551,6 +576,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, card) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_get",
         json!({ "project": "stand", "number": number, "history": true }),
     )
@@ -584,6 +610,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, win) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_get",
         json!({ "project": "stand", "number": number, "history": true, "limit": 2 }),
     )
@@ -613,6 +640,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, card) = call(
         &http,
         stand.port,
+        &stand.token,
         "task_get",
         json!({ "project": "stand", "number": number, "history": true, "after": "2999-01-01T00:00:00Z" }),
     )
@@ -628,7 +656,7 @@ async fn mcp_2270_paths_over_the_wire() {
     // форму {info, messages} под data-обёрткой с reasoning-деталями.
     let created_session = http
         .post(format!("http://127.0.0.1:{}/api/session", stand.mock_port))
-        .header("Authorization", format!("Bearer {BEARER}"))
+        .header("Authorization", format!("Bearer {}", stand.token))
         .json(&json!({ "agent": "tester", "title": "стенд экспорта 2270" }))
         .send()
         .await
@@ -641,6 +669,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, full) = call(
         &http,
         stand.port,
+        &stand.token,
         "session_export",
         json!({ "session": session_id }),
     )
@@ -664,6 +693,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, compact) = call(
         &http,
         stand.port,
+        &stand.token,
         "session_export",
         json!({ "session": session_id, "compact": true }),
     )
@@ -693,6 +723,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "session_export",
         json!({ "session": session_id, "compact": "yes" }),
     )
@@ -708,6 +739,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "docs_write",
         json!({ "slug": slug, "content": "# Док\n\n## Раздел А\n\nстарый фрагмент\n\n## Раздел Б\n\nне трогать\n\nповтор\n\nповтор\n" }),
     )
@@ -716,6 +748,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, receipt) = call(
         &http,
         stand.port,
+        &stand.token,
         "docs_edit",
         json!({ "slug": slug, "old": "старый фрагмент", "new": "новый фрагмент" }),
     )
@@ -744,6 +777,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "docs_edit",
         json!({ "slug": slug, "old": "повтор", "new": "x" }),
     )
@@ -756,7 +790,14 @@ async fn mcp_2270_paths_over_the_wire() {
         text.contains("lines 17, 19"),
         "anchor-multi называет точные номера строк детерминированного сида: {text}"
     );
-    let (err, doc) = call(&http, stand.port, "docs_read", json!({ "slug": slug })).await;
+    let (err, doc) = call(
+        &http,
+        stand.port,
+        &stand.token,
+        "docs_read",
+        json!({ "slug": slug }),
+    )
+    .await;
     assert!(
         !err && doc.matches("повтор").count() == 2,
         "anchor-multi отказал без записи: {doc}"
@@ -765,6 +806,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, receipt) = call(
         &http,
         stand.port,
+        &stand.token,
         "docs_edit",
         json!({ "slug": slug, "old": "повтор", "new": "x", "replace_all": true }),
     )
@@ -781,7 +823,14 @@ async fn mcp_2270_paths_over_the_wire() {
         b_after < b_before && l_before == l_after && h_before != h_after,
         "поля квитанции replace_all: {receipt}"
     );
-    let (err, doc) = call(&http, stand.port, "docs_read", json!({ "slug": slug })).await;
+    let (err, doc) = call(
+        &http,
+        stand.port,
+        &stand.token,
+        "docs_read",
+        json!({ "slug": slug }),
+    )
+    .await;
     assert!(
         !err && doc.contains("новый фрагмент") && doc.contains("## Раздел Б\n\nне трогать"),
         "фрагмент заменён, сосед цел: {doc}"
@@ -789,6 +838,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "docs_edit",
         json!({ "slug": slug, "old": "отсутствует", "new": "x" }),
     )
@@ -800,6 +850,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, text) = call(
         &http,
         stand.port,
+        &stand.token,
         "docs_edit",
         json!({ "slug": slug, "old": "новый фрагмент", "new": "новый фрагмент" }),
     )
@@ -812,6 +863,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, receipt) = call(
         &http,
         stand.port,
+        &stand.token,
         "docs_append",
         json!({ "slug": "Experience/platform/CrlfValid2270", "line": "новая строка CRLF" }),
     )
@@ -824,6 +876,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, doc) = call(
         &http,
         stand.port,
+        &stand.token,
         "docs_read",
         json!({ "slug": "Experience/platform/CrlfValid2270" }),
     )
@@ -851,6 +904,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, receipt) = call(
         &http,
         stand.port,
+        &stand.token,
         "docs_append",
         json!({ "slug": "Experience/platform/CrlfKeyless2270", "line": "строка без ключей" }),
     )
@@ -863,6 +917,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, doc) = call(
         &http,
         stand.port,
+        &stand.token,
         "docs_read",
         json!({ "slug": "Experience/platform/CrlfKeyless2270" }),
     )
@@ -877,6 +932,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, receipt) = call(
         &http,
         stand.port,
+        &stand.token,
         "docs_append",
         json!({ "slug": "Experience/platform/CrlfThematic2270", "line": "строка после разрыва" }),
     )
@@ -889,6 +945,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let (err, doc) = call(
         &http,
         stand.port,
+        &stand.token,
         "docs_read",
         json!({ "slug": "Experience/platform/CrlfThematic2270" }),
     )

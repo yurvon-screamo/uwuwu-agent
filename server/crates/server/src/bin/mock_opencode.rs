@@ -37,7 +37,9 @@
 //! Env: MOCK_MODE (деф. plain), MOCK_PORT (8099 — дефолт standalone-ручного
 //!      запуска; скрипты стенда порт подбирают/передают явно, #1304),
 //!      MOCK_STEP_MS (1500), MOCK_MCP_URL (http://127.0.0.1:8090),
-//!      MOCK_MCP_TOKEN («»),
+//!      MOCK_MCP_TOKEN («»; если задан MOCK_MCP_TOKEN_FILE — токен
+//!      перечитывается из файла на каждый вызов, #2318: shell-стенды
+//!      кладут свежий OAuth-токен после каждого рестарта сервера),
 //!      MOCK_VERDICTS («plan:request_changes;result:request_changes;...») —
 //!      сценарные вердикты ревью-стадий по порядку (ре-энтри-циклы);
 //!      ключ «test-review:request_changes» — находки тест-ревьювера

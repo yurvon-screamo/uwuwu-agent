@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions, BEARER};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -39,7 +39,7 @@ async fn body_history_delta_over_the_wire() {
         let created = mcp_call(
             &http,
             stand.port,
-            BEARER,
+            &stand.token,
             "task_create",
             json!({
                 "project": "stand",
@@ -64,7 +64,7 @@ async fn body_history_delta_over_the_wire() {
     mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_body",
         json!({ "project": "stand", "number": number, "body": "## Постановка\n\nвторая версия\n" }),
     )
@@ -72,7 +72,7 @@ async fn body_history_delta_over_the_wire() {
     mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_body",
         json!({ "project": "stand", "number": number, "body": "## Постановка\n\nтретья версия\n" }),
     )
@@ -81,7 +81,7 @@ async fn body_history_delta_over_the_wire() {
     let plain = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_get",
         json!({ "project": "stand", "number": number }),
     )
@@ -94,7 +94,7 @@ async fn body_history_delta_over_the_wire() {
     let card = mcp_call(
         &http,
         stand.port,
-        BEARER,
+        &stand.token,
         "task_get",
         json!({ "project": "stand", "number": number, "history": true }),
     )

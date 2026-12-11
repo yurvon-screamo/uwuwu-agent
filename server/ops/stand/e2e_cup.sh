@@ -33,7 +33,7 @@ source "$(dirname "$0")/stand_ports.sh"
 ports="$(stand_pick_ports 3)"
 read -r PORT_A_D PORT_B_D PORT_SRV_D <<<"$ports"
 PORT_A="${PORT_MOCK_A:-$PORT_A_D}"; PORT_B="${PORT_MOCK_B:-$PORT_B_D}"; PORT_SRV="${PORT_SRV:-$PORT_SRV_D}"
-BEARER="${UWUWU_SERVER_BEARER:-stand-e2e-bearer}"
+TOKEN_FILE="/tmp/uwuwu-stand-token-$PORT_SRV"  # OAuth-токен стенда (#2318): свежий после каждого старта сервера
 export GH_TOKEN="${GH_TOKEN:-stand-e2e-dummy}"
 RUN_DIR="${UWUWU_STAND_RUN_DIR:-$(mktemp -d /tmp/uwuwu-stand-cup-XXXXXX)}"
 mkdir -p "$RUN_DIR"
@@ -105,6 +105,7 @@ env_root = "/home/operator/agents-env"
 executor = "node-b-mock"
 EOF
   stand_append_runtime_sections "$1"
+  stand_append_oauth_section "$1" "$PORT_SRV"
 }
 mk_config "$CONFIG"
 SRV_PID=""
@@ -163,10 +164,11 @@ sleep 1
 B1=$(mk_busy "$PORT_A" 0); B2=$(mk_busy "$PORT_A" 0)
 [ -n "$B1" ] && [ -n "$B2" ] || fail "филлеры busy не созданы"
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=live UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=x \
+  UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=x UWUWU_OPENCODE_PASSWORD=x \
   UWUWU_MOCK_SEED="Задачи uwuwu:3300:Design:Medium;Задачи uwuwu:3301:Design:Medium" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" x "$TOKEN_FILE"
 wait_phase 25
 grep -q '"event":"spawn.held_cup"' "$LOG_SRV" || fail "V1: held_cup нет — кап не считает busy"
 H1=$(grep -oE '"event":"spawn.done","number":330[01]' "$LOG_SRV" | wc -l || true)
@@ -193,10 +195,11 @@ HB=$(mk_busy "$PORT_A" 0)
 [ -n "$HB" ] || fail "V2: филлер окна не создан"
 rm -f "$STATE"   # свежие кандидаты без ячеек: дрен V1 израсходовал 3300/3301
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=live UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=x \
+  UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=x UWUWU_OPENCODE_PASSWORD=x \
   UWUWU_MOCK_SEED="Задачи uwuwu:3300:Design:Medium;Задачи uwuwu:3301:Design:Medium;Доска p2:3400:Design:Medium" \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" x "$TOKEN_FILE"
 wait_phase 25
 HELD_AFTER=$(grep -c '"event":"spawn.held_cup"' "$LOG_SRV" || true)
 [ "$HELD_AFTER" -gt "$HELD_BEFORE" ] || fail "V2: новых held_cup в окне V2 нет — reachable-кап не считается"
@@ -225,10 +228,11 @@ rm -f "$STATE"
 Z=$(mk_busy "$PORT_A" 2100000)   # 35 мин назад — протухший busy
 [ -n "$Z" ] || fail "V4: зомби-филлер не создан — сценарий недействителен"
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=live UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=x \
+  UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=x UWUWU_OPENCODE_PASSWORD=x \
   UWUWU_MOCK_SEED="Задачи uwuwu:3300:Design:Medium" \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" x "$TOKEN_FILE"
 wait_phase 25
 Z_SPAWN=$(grep -oE '"event":"spawn.done","number":3300' "$LOG_SRV" | wc -l || true)
 [ "$Z_SPAWN" -ge 1 ] || fail "V4: протухший busy держит слот — кандидат 3300 стоит"
@@ -240,10 +244,11 @@ stop_pid "$SRV_PID"; SRV_PID=""
 rm -f "$STATE"
 # кандидаты: 3300 (dev-спавн → stall-носитель), 3301; кап полон филлерами
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=live UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=x \
+  UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=x UWUWU_OPENCODE_PASSWORD=x \
   UWUWU_MOCK_SEED="Задачи uwuwu:3300:Design:Medium;Задачи uwuwu:3301:Design:Medium" \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" x "$TOKEN_FILE"
 wait_phase 25   # тик: спавны 3300/3301 (слоты свободны после V4 — busy филлер Z протух)
 # кап полон: два свежих busy-филлера
 F1=$(mk_busy "$PORT_A" 0); F2=$(mk_busy "$PORT_A" 0)
@@ -277,10 +282,11 @@ say "V6: продолжение p2 (поздняя доска) получает 
 stop_pid "$SRV_PID"; SRV_PID=""
 rm -f "$STATE"
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=live UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=x \
+  UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=x UWUWU_OPENCODE_PASSWORD=x \
   UWUWU_MOCK_SEED="Доска p2:3450:Design:Medium" \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" x "$TOKEN_FILE"
 wait_phase 25   # тик: спавн сессии Design-слота 3450 — материал продолжения
 DEV3450=$(grep -oE '"event":"spawn.done","number":3450[^}]*"session":"ses_mock[0-9a-f]+' "$LOG_SRV" | grep -oE 'ses_mock[0-9a-f]+' | tail -1 || true)
 [ -n "$DEV3450" ] || fail "V6: сессия Design-слота 3450 не спавнена — сценарий недействителен"
@@ -288,7 +294,7 @@ DEV3450=$(grep -oE '"event":"spawn.done","number":3450[^}]*"session":"ses_mock[0
 # (гейты переходов сервера: Analys → Review Analys → Todo → Design)
 mcp_tool() { # $1 tool, $2 args-json
   curl -s --max-time 10 -X POST "http://127.0.0.1:$PORT_SRV/mcp" \
-    -H "Authorization: Bearer $BEARER" -H 'Content-Type: application/json' \
+    -H "Authorization: Bearer $(cat "$TOKEN_FILE" 2>/dev/null)" -H 'Content-Type: application/json' \
     -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"
 }
 # кап полон ДО входа новичка в Design: тик в промежутке спавнил бы
@@ -340,10 +346,11 @@ L7=$(mk_busy "$PORT_A" 2100000 30000)   # флаг 35 мин назад, обн�
 HELD_BEFORE=$(grep -c '"event":"spawn.held_cup"' "$LOG_SRV" || true)
 SPAWN_BEFORE=$(grep -c '"event":"spawn.done","number":3300' "$LOG_SRV" || true)
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=live UWUWU_SERVER_BEARER="$BEARER" UWUWU_OPENCODE_PASSWORD=x \
+  UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=x UWUWU_OPENCODE_PASSWORD=x \
   UWUWU_MOCK_SEED="Задачи uwuwu:3300:Design:Medium" \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" x "$TOKEN_FILE"
 wait_phase 25
 HELD_AFTER=$(grep -c '"event":"spawn.held_cup"' "$LOG_SRV" || true)
 [ "$HELD_AFTER" -gt "$HELD_BEFORE" ] || fail "V7: длинный живой ход не держит слот — held_cup нет"

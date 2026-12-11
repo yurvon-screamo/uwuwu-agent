@@ -13,7 +13,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions, BEARER};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -29,11 +29,11 @@ fn status_of(card: &str) -> String {
         .unwrap_or_default()
 }
 
-async fn card(http: &reqwest::Client, port: u16, number: u64) -> String {
+async fn card(http: &reqwest::Client, port: u16, token: &str, number: u64) -> String {
     mcp_call(
         http,
         port,
-        BEARER,
+        token,
         "task_get",
         json!({ "number": number, "project": "stand" }),
     )
@@ -54,7 +54,6 @@ async fn short_depth_row_stays_out_of_the_test_contour() {
             mock_env: &[
                 ("MOCK_MODE", "agent"),
                 ("MOCK_MCP_URL", "http://127.0.0.1:{port}"),
-                ("MOCK_MCP_TOKEN", BEARER),
                 ("MOCK_MCP_PROJECT", "stand"),
                 ("MOCK_VERDICTS", "test:hold"),
             ],
@@ -74,7 +73,7 @@ async fn short_depth_row_stays_out_of_the_test_contour() {
     // (тестер держит раунд) — стенд живой, маршрут открыт.
     let deadline = Instant::now() + Duration::from_secs(120);
     let full = loop {
-        let card = card(&http, port, 911).await;
+        let card = card(&http, port, &stand.token, 911).await;
         if status_of(&card) == "Testing" {
             break card;
         }
@@ -90,7 +89,7 @@ async fn short_depth_row_stays_out_of_the_test_contour() {
     // Укороченная строка: доходит до Result review и остаётся там.
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
-        let card = card(&http, port, 910).await;
+        let card = card(&http, port, &stand.token, 910).await;
         let status = status_of(&card);
         if status == "Result review" {
             break;
@@ -114,7 +113,7 @@ async fn short_depth_row_stays_out_of_the_test_contour() {
         "ревьюер получил отказ канона на Testing\n{}",
         log_tail(&mock_log)
     );
-    let card = card(&http, port, 910).await;
+    let card = card(&http, port, &stand.token, 910).await;
     assert_eq!(
         status_of(&card),
         "Result review",

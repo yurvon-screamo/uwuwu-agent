@@ -919,7 +919,7 @@ async fn docs_write_refuses_unknown_root_without_file() {
         "ветка не названа в отказе: {err}"
     );
     assert!(
-        err.contains("Experience, Projects, bot, cron, person"),
+        err.contains("Experience, Projects, cron, person"),
         "канонический набор корня не назван: {err}"
     );
     let read = call(&tools, "docs_read", json!({ "slug": "cli/уникальная" })).await;
@@ -1455,10 +1455,10 @@ async fn docs_append_thematic_break_receipt_names_no_header() {
 #[tokio::test]
 async fn removed_cron_journal_refuses_loudly_over_mcp_wire() {
     let tools = hub();
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let state = Arc::new(super::McpState {
-        bearer: Arc::new("t-bearer".into()),
         tools,
-        oauth: None,
+        oauth: Some(gate),
     });
     let app = super::mcp_router(state);
 
@@ -1477,7 +1477,7 @@ async fn removed_cron_journal_refuses_loudly_over_mcp_wire() {
             "cron/Sentry-ночной-просмотр/Журнал",
         ),
     ] {
-        let answer = mcp_call(&app, "t-bearer", name, args).await;
+        let answer = mcp_call(&app, &token, name, args).await;
         assert_eq!(
             answer["result"]["isError"],
             Value::Bool(true),
@@ -1490,7 +1490,7 @@ async fn removed_cron_journal_refuses_loudly_over_mcp_wire() {
             text.contains("writing refused") && text.contains("#1576"),
             "{name}: {text}"
         );
-        let read = mcp_call(&app, "t-bearer", "docs_read", json!({ "slug": slug })).await;
+        let read = mcp_call(&app, &token, "docs_read", json!({ "slug": slug })).await;
         assert_eq!(
             read["result"]["isError"],
             Value::Bool(true),
@@ -1789,8 +1789,8 @@ async fn docs_write_creates_canonical_header_with_quoted_title_on_colon() {
 #[tokio::test]
 async fn docs_write_keeps_fm_from_payload_verbatim() {
     let tools = hub();
-    let slug = "bot/Помощник/README";
-    let payload = "---\ntitle: uwuwu-помощник\nenabled: true\nmodel: opencode-go/hy4-flash-free\ntoken_env: UWUWU_BOT_TOKEN_HELPER\nowner: operator\n---\n\nметодичка\n";
+    let slug = "Projects/uwuwu/Fixture-verbatim";
+    let payload = "---\ntitle: фикстура\ncustom: true\n---\n\nтело\n";
     let answer = call(
         &tools,
         "docs_write",
@@ -2874,14 +2874,14 @@ async fn docs_delete_without_backup_refuses_before_mutation() {
 #[tokio::test]
 async fn docs_delete_refusal_is_error_over_mcp_wire() {
     let tools = hub();
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let state = Arc::new(super::McpState {
-        bearer: Arc::new("t-bearer".into()),
         tools,
-        oauth: None,
+        oauth: Some(gate),
     });
     let app = super::mcp_router(state);
 
-    let answer = mcp_call(&app, "t-bearer", "docs_delete", json!({ "slug": "cli/x" })).await;
+    let answer = mcp_call(&app, &token, "docs_delete", json!({ "slug": "cli/x" })).await;
 
     assert_eq!(answer["result"]["isError"], Value::Bool(true), "{answer}");
     let text = answer["result"]["content"][0]["text"]
@@ -2984,14 +2984,14 @@ async fn docs_delete_success_is_not_error_over_mcp_wire() {
     )
     .await
     .expect("seed");
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let state = Arc::new(super::McpState {
-        bearer: Arc::new("t-bearer".into()),
         tools,
-        oauth: None,
+        oauth: Some(gate),
     });
     let app = super::mcp_router(state);
 
-    let answer = mcp_call(&app, "t-bearer", "docs_delete", json!({ "slug": slug })).await;
+    let answer = mcp_call(&app, &token, "docs_delete", json!({ "slug": slug })).await;
 
     assert_eq!(answer["result"]["isError"], Value::Bool(false), "{answer}");
     let text = answer["result"]["content"][0]["text"]
@@ -3686,26 +3686,26 @@ async fn docs_grep_prefix_miss_is_zero_not_a_refusal() {
 }
 
 /// Пин тестировщика uwuwu#2053: главный путь тула по проводу MCP.
-/// Диспетчерные пины выше не покрывают JSON-RPC-конверт и bearer —
+/// Диспетчерные пины выше не покрывают JSON-RPC-конверт и OAuth-гейт —
 /// агент видит именно их, а не результат прямого `tools.call`.
 #[tokio::test]
 async fn docs_grep_over_mcp_wire_returns_string_header_and_parseable_hits() {
     // Arrange
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let app = super::mcp_router(Arc::new(super::McpState {
-        bearer: Arc::new("t-bearer".into()),
         tools: hub(),
-        oauth: None,
+        oauth: Some(gate),
     }));
     let slug = "Projects/uwuwu/Grep wire fixture 2053";
     let seeded = mcp_call(
         &app,
-        "t-bearer",
+        &token,
         "docs_write",
         json!({ "slug": slug, "content": "MARKER2053 aaMARKER2053\n" }),
     )
     .await;
     assert_eq!(seeded["result"]["isError"], Value::Bool(false), "{seeded}");
-    let stored = mcp_call(&app, "t-bearer", "docs_read", json!({ "slug": slug })).await;
+    let stored = mcp_call(&app, &token, "docs_read", json!({ "slug": slug })).await;
     let stored = stored["result"]["content"][0]["text"]
         .as_str()
         .expect("сид прочитан")
@@ -3720,7 +3720,7 @@ async fn docs_grep_over_mcp_wire_returns_string_header_and_parseable_hits() {
     // Act
     let answer = mcp_call(
         &app,
-        "t-bearer",
+        &token,
         "docs_grep",
         json!({ "pattern": "MARKER2053", "path": "Projects/uwuwu" }),
     )
@@ -3758,20 +3758,14 @@ async fn docs_grep_over_mcp_wire_refuses_port_without_snapshot() {
         blob_usecase(),
         Arc::new(StubCronState::default()),
     );
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let app = super::mcp_router(Arc::new(super::McpState {
-        bearer: Arc::new("t-bearer".into()),
         tools,
-        oauth: None,
+        oauth: Some(gate),
     }));
 
     // Act
-    let answer = mcp_call(
-        &app,
-        "t-bearer",
-        "docs_grep",
-        json!({ "pattern": "env:false" }),
-    )
-    .await;
+    let answer = mcp_call(&app, &token, "docs_grep", json!({ "pattern": "env:false" })).await;
 
     // Assert
     assert_eq!(answer["result"]["isError"], Value::Bool(true), "{answer}");
@@ -3787,14 +3781,14 @@ async fn docs_grep_over_mcp_wire_refuses_port_without_snapshot() {
 #[tokio::test]
 async fn docs_grep_over_mcp_wire_honest_zero_names_docs_seen() {
     // Arrange
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let app = super::mcp_router(Arc::new(super::McpState {
-        bearer: Arc::new("t-bearer".into()),
         tools: hub(),
-        oauth: None,
+        oauth: Some(gate),
     }));
     let seeded = mcp_call(
         &app,
-        "t-bearer",
+        &token,
         "docs_write",
         json!({ "slug": "Projects/uwuwu/Grep zero fixture 2053", "content": "MARKER2053\n" }),
     )
@@ -3804,7 +3798,7 @@ async fn docs_grep_over_mcp_wire_honest_zero_names_docs_seen() {
     // Act
     let answer = mcp_call(
         &app,
-        "t-bearer",
+        &token,
         "docs_grep",
         json!({ "pattern": "NEEDLE_ABSENT_2053", "path": "Projects/uwuwu" }),
     )
@@ -3827,14 +3821,14 @@ async fn docs_grep_over_mcp_wire_honest_zero_names_docs_seen() {
 /// `docs_seen: 0` — единственный признак, что доки вообще не выбраны.
 #[tokio::test]
 async fn docs_grep_over_mcp_wire_prefix_typo_is_docs_seen_zero() {
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let app = super::mcp_router(Arc::new(super::McpState {
-        bearer: Arc::new("t-bearer".into()),
         tools: hub(),
-        oauth: None,
+        oauth: Some(gate),
     }));
     let seeded = mcp_call(
         &app,
-        "t-bearer",
+        &token,
         "docs_write",
         json!({ "slug": "Projects/uwuwu/Grep typo fixture 2053", "content": "MARKER2053\n" }),
     )
@@ -3844,7 +3838,7 @@ async fn docs_grep_over_mcp_wire_prefix_typo_is_docs_seen_zero() {
     // Act
     let answer = mcp_call(
         &app,
-        "t-bearer",
+        &token,
         "docs_grep",
         json!({ "pattern": "MARKER2053", "path": "Projects/nonexistent" }),
     )
@@ -3866,16 +3860,16 @@ async fn docs_grep_over_mcp_wire_prefix_typo_is_docs_seen_zero() {
 /// Пин тестировщика uwuwu#2053: многострочная игла отклоняется до чтения.
 #[tokio::test]
 async fn docs_grep_over_mcp_wire_multiline_needle_refuses_before_read() {
+    let (gate, token, _oauth_dir) = super::test_support::oauth_gate_and_token().await;
     let app = super::mcp_router(Arc::new(super::McpState {
-        bearer: Arc::new("t-bearer".into()),
         tools: hub(),
-        oauth: None,
+        oauth: Some(gate),
     }));
 
     // Act
     let answer = mcp_call(
         &app,
-        "t-bearer",
+        &token,
         "docs_grep",
         json!({ "pattern": "MARKER2053\nпродолжение" }),
     )

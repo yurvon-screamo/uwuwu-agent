@@ -2,7 +2,7 @@
 //! одну волну → одна мастер-сессия аналитика на проект (методичка
 //! agents/analyst: sourcing, соразмерность рамок, вердикты через MCP).
 
-use crate::bots::CompactPolicy;
+use crate::compact::CompactPolicy;
 use crate::error::UsecaseResult;
 use crate::pipeline::compact_pass::CompactPass;
 use crate::ports::{SessionInfo, SessionSpec, TaskBoardRepo, TickStateStore};

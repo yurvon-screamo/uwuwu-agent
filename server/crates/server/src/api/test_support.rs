@@ -116,13 +116,32 @@ pub(crate) fn blob_usecase() -> Arc<uwuwu_usecase::BlobUseCase> {
     ))
 }
 
+/// OAuth-фикстура wire-проб (#2318 S2): настоящий гейт из стенда
+/// oauth-тестов + access-токен, выданный полным флоу (DCR → login →
+/// consent → token). Возвращает (гейт, токен, гард каталога стенда —
+/// держать живым до конца теста).
+pub(crate) async fn oauth_gate_and_token() -> (
+    Arc<crate::api::OauthGate>,
+    String,
+    crate::api::oauth::support::TmpDir,
+) {
+    let (router, gate, _clock, dir) = crate::api::oauth::support::stand().await;
+    let issued = crate::api::oauth::support::full_token(
+        &router,
+        "http://127.0.0.1:8099/cb",
+        Some("mcp:tools"),
+    )
+    .await;
+    (gate, issued.access, dir)
+}
+
 /// Общий JSON-RPC `tools/call` через MCP-роутер (#1256, ревью тестов #1537):
 /// один провод на все wire-пробы вместо копий в mcp.rs и tools_tests.rs.
 pub(crate) async fn call_tool_wire(
     app: &axum::Router,
     name: &str,
     args: Value,
-    bearer: &str,
+    token: &str,
 ) -> (StatusCode, Value) {
     let payload = json!({
         "jsonrpc": "2.0",
@@ -136,7 +155,7 @@ pub(crate) async fn call_tool_wire(
             axum::http::Request::builder()
                 .method(axum::http::Method::POST)
                 .uri("/mcp")
-                .header("authorization", format!("Bearer {bearer}"))
+                .header("authorization", format!("Bearer {token}"))
                 .header("content-type", "application/json")
                 .body(axum::body::Body::from(payload.to_string()))
                 .expect("request ok"),
@@ -425,11 +444,11 @@ pub(crate) fn tool_hub_on_boards(
 
 /// Вызов инструмента через настоящий MCP-провод (POST /mcp, JSON-RPC
 /// tools/call) — общий хелпер для пинов уровня провода (#1256, третья
-/// копия развязана в #1576). Роутер и bearer отдаёт тест: фикстура не
+/// копия развязана в #1576). Роутер и токен отдаёт тест: фикстура не
 /// навязывает контур.
 pub(crate) async fn mcp_call(
     app: &axum::Router,
-    bearer: &str,
+    token: &str,
     name: &str,
     args: serde_json::Value,
 ) -> serde_json::Value {
@@ -450,7 +469,7 @@ pub(crate) async fn mcp_call(
             Request::builder()
                 .method("POST")
                 .uri("/mcp")
-                .header("authorization", format!("Bearer {bearer}"))
+                .header("authorization", format!("Bearer {token}"))
                 .header("content-type", "application/json")
                 .body(Body::from(payload.to_string()))
                 .expect("request ok"),

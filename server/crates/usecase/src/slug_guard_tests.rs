@@ -134,6 +134,20 @@ fn degraded_empty_live_skips_parent_and_suffix() {
 }
 
 #[test]
+fn bot_root_folder_is_dead_2318() {
+    // #2318 S3: корень bot снесён вместе с механикой ботов — запись и
+    // удаление по bot/* штатные тулы отказывают веткой RootPrefix
+    // (S5 потому и шёл до мержа). Общий unknown-root пин (cli/x) возврат
+    // именно bot в ROOT_FOLDERS не ловит.
+    assert_eq!(
+        check("bot/Помощник/README", &live(&[])),
+        SlugVerdict::RootPrefix(Vec::new())
+    );
+    assert_eq!(check_root("bot/Помощник/README"), Some(Vec::new()));
+    assert_eq!(check_root("bot/Маркетинг/x"), Some(Vec::new()));
+}
+
+#[test]
 fn root_check_works_without_tree() {
     // окно сбоя чтения/дерева: root-проверка не зависит от источников,
     // кандидатов в этом окне нет

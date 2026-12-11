@@ -89,7 +89,7 @@ impl OpencodeClient {
         // слепая зона «новейших-100» прятала ходы в полёте с тишиной
         // провайдера (#1150: 72 мин без движения time.updated) от second
         // source и env-гарда: churn спавнов кладёт новые сессии наверх.
-        // uwuwu#1726: лимиты страниц списка сессий — [bots] session_page_limit
+        // uwuwu#1726: лимиты страниц списка сессий — [executor] session_page_limit (#2318 S1)
         // и session_max_pages, не константы в коде.
         let page_limit = uwuwu_usecase::runtime_values::session_page_limit();
         let max_pages = uwuwu_usecase::runtime_values::session_max_pages();

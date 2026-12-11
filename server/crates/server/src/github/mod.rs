@@ -26,6 +26,5 @@ pub use fields::{
     F_DEV_SESSION, F_PLAN_REVIEW_SESSION, F_RESULT_REVIEW_SESSION, F_TEST_REVIEW_SESSION,
     F_TEST_SESSION,
 };
-pub(crate) use hub::encode_path;
 pub use hub::GitHubHub;
 pub use prgate::{parse_pr_url, GhPrGateway};

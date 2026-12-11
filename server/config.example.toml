@@ -25,6 +25,13 @@ repo = "yurvon-screamo/uwuwu-hub"
 [executor]
 name = "node-a"
 url = "https://opencode.uwuwu.net"
+session_page_limit = 1000
+session_max_pages = 100
+gate_http_timeout_secs = 20
+stale_update_ms = 1800000
+poll_limit = 5
+user_msg_poll_ms = 3000
+list_limit = 10
 # basic-пароль опенкода: env UWUWU_OPENCODE_PASSWORD
 
 # Карта моделей спавнов — единственный механизм конфигурации моделей
@@ -64,6 +71,7 @@ peak = { enabled = true, start_min = 360, end_min = 600 }
 # [notify]
 # tg_token_env = "UWUWU_NOTIFY_TG_TOKEN"
 # tg_chat_id = 0
+# tg_http_timeout_secs = 35
 
 # Проба квоты подписки провайдера моделей (#1477): гейт лимитной тишины —
 # исчерпание 5h-окна подписки ставит строки на паузу без пингов/эскалаций,
@@ -263,28 +271,7 @@ max_bytes = 20971520
 presign_ttl_secs = 604800
 presign_put_ttl_secs = 300
 put_sign_ttl_secs = 60
-
-[bots]
-tg_poll_sec = 25
-retry_pause_ms = 10000
-tg_http_timeout_secs = 35
-guard_backoff_base_ms = 30000
-guard_backoff_cap_ms = 1800000
-guard_healthy_ms = 600000
-reply_cap_ms = 3600000
-reply_poll_ms = 2000
 asset_name_max_bytes = 120
-chunk_reply_chars = 4000
-bot_debounce_ms = 60000
-user_msg_poll_ms = 3000
-stale_update_ms = 1800000
-session_page_limit = 1000
-session_max_pages = 100
-gate_http_timeout_secs = 20
-poll_limit = 5
-list_limit = 10
 
-# Хранилище секретов (#1892): redb-файл рядом со state.json; кэш 16 МиБ
-# (16777216) — канон; без секции secret_* тулы отказывают громко.
 [secrets]
 cache_size_bytes = 16777216
