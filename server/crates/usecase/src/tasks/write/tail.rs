@@ -123,6 +123,17 @@ fn section_starts_at(lines: &[(usize, &str)], index: usize, fence: bool) -> bool
 
 /// Штамп коммента рендера: `YYYY-MM-DDTHH:MM:SSZ` (UTC).
 fn is_comment_stamp(line: &str) -> bool {
+    // Рендер карточки (#2270) дописывает «  comment_id: <N>» после метки —
+    // штамп остаётся префиксом строки, суффикс детектору ленты не мешает.
+    let line = line
+        .split_once("  comment_id: ")
+        .map_or(line, |(stamp, id)| {
+            if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
+                stamp
+            } else {
+                line
+            }
+        });
     let bytes = line.as_bytes();
     if bytes.len() != 20 {
         return false;

@@ -221,21 +221,28 @@ impl TaskBoardRepo for FakeBoard {
     async fn set_pr(&self, _b: &str, _n: u64, _pr_url: &uwuwu_domain::PrUrl) -> UsecaseResult<()> {
         Ok(())
     }
-    async fn post_comment(&self, n: u64, body: &str) -> UsecaseResult<String> {
+    async fn post_comment(&self, n: u64, body: &str) -> UsecaseResult<PostedComment> {
         // фантом возвращает стандартный id без записи носителя:
         // нестандартный (пустой) ответ — отдельная fail-open ветка
         if self.phantom {
-            return Ok("phantom-comment".into());
+            return Ok(PostedComment {
+                node_id: "phantom-comment".into(),
+                ..Default::default()
+            });
         }
         let mut c = self.carrier.lock().expect("fake carrier");
         let id = format!("fakec-{}", c.comments.len() + 1);
         c.comments.push(CommentRef {
             id: id.clone(),
             created_ms: 0,
+            database_id: None,
             body: body.to_string(),
         });
         let _ = n;
-        Ok(id)
+        Ok(PostedComment {
+            node_id: id,
+            ..Default::default()
+        })
     }
     async fn close_issue(&self, _n: u64) -> UsecaseResult<()> {
         Ok(())
@@ -425,7 +432,7 @@ async fn create_cold_search_failure_fails_open() {
         .create("uwuwu", spec("тело против упавшего поиска"))
         .await
         .expect("сбой поиска не валит create");
-    assert_eq!(number, 1, "issue создан — гард fail-open");
+    assert_eq!(number.number, 1, "issue создан — гард fail-open");
 }
 
 /// Холодный ящик (#1293, дельта-раунды 2–3): rename в тайтл закрытой
@@ -983,22 +990,26 @@ fn create_body_no_duplicate_h2() {
     // инцидент #1149: агент шлёт тело в канон-форме — скелет не дублируется
     let canon = "## Постановка\n\nТекст.";
     assert_eq!(
-        render_create_body(&spec(canon)),
+        render_create_body(&spec(canon)).expect("рендер"),
         "## Постановка\n\nТекст.\n"
     );
     assert_eq!(
         render_create_body(&spec(canon))
+            .expect("рендер")
             .matches("## Постановка")
             .count(),
         1
     );
     // голый текст — скелет добавляется
     assert_eq!(
-        render_create_body(&spec("просто текст")),
+        render_create_body(&spec("просто текст")).expect("рендер"),
         "## Постановка\n\nпросто текст\n"
     );
     // пустое тело — тайтл как постановка
-    assert_eq!(render_create_body(&spec("")), "## Постановка\n\nt\n");
+    assert_eq!(
+        render_create_body(&spec("")).expect("рендер"),
+        "## Постановка\n\nt\n"
+    );
 }
 
 #[test]
@@ -1006,7 +1017,7 @@ fn create_body_strips_fm() {
     // инцидент #1151: дример скопировал fm-шапку старого канона —
     // граница вырезает fm независимо от дисциплины агента
     let with_fm = "---\nstatus: Draft\npriority: medium\n---\n## Постановка\n\nТекст.";
-    let out = render_create_body(&spec(with_fm));
+    let out = render_create_body(&spec(with_fm)).expect("рендер");
     assert!(!out.contains("status:"), "fm вырезан: {out}");
     assert_eq!(out.matches("## Постановка").count(), 1);
 }
@@ -1016,7 +1027,7 @@ fn create_body_strips_full_card_header() {
     // #1632: task_create идёт через тот же гард — копия карточки
     // task_get (тайтл-строка + fm) в body_md срезается на границе
     let card_copy = "#1526 t — In Progress\n\n--- fm ---\nbranch: b\npr: —\nautomerge: true\ndirect: false\nfact_track: false\ntype: bug\nbody_hash: h\n\n## Постановка\n\nТекст.";
-    let out = render_create_body(&spec(card_copy));
+    let out = render_create_body(&spec(card_copy)).expect("рендер");
     assert!(!out.contains("--- fm ---"), "шапка вырезана: {out}");
     assert!(!out.contains("#1526"), "тайтл-строка вырезана: {out}");
     assert_eq!(out, "## Постановка\n\nТекст.\n");
@@ -1025,7 +1036,7 @@ fn create_body_strips_full_card_header() {
 #[test]
 fn create_body_strips_task_get_header_without_trailing_newline() {
     let header = "--- fm ---\nbranch: x\npr: y\nautomerge: true\ndirect: false\nfact_track: false\ntype: feature\nbody_hash: h\nbody_bytes: 66";
-    let out = render_create_body(&spec(header));
+    let out = render_create_body(&spec(header)).expect("рендер");
     assert!(
         !out.contains("body_bytes"),
         "остаток шапки не становится телом: {out}"
@@ -1037,7 +1048,7 @@ fn create_body_strips_task_get_header_without_trailing_newline() {
 #[test]
 fn create_body_strips_crlf_card_header() {
     let card = "#1526 t — In Progress\r\n\r\n--- fm ---\r\nbranch: b\r\npr: —\r\nautomerge: true\r\ndirect: false\r\nfact_track: false\r\ntype: bug\r\nbody_hash: h\r\n\r\n## Постановка\r\nТекст.";
-    let out = render_create_body(&spec(card));
+    let out = render_create_body(&spec(card)).expect("рендер");
     assert_eq!(out, "## Постановка\r\nТекст.\n", "тело без шапки: {out}");
 }
 
@@ -2472,6 +2483,26 @@ async fn create_refuses_claimed_attachment_without_url() {
     let text = err.to_string();
     assert!(text.contains("blob_put"), "рецепт в отказе: {text}");
     assert!(text.contains("GET"), "GET-сверка в отказе: {text}");
+    assert!(
+        board.cells.lock().expect("fake board").is_empty(),
+        "строки нет — create_issue не вызывался"
+    );
+}
+
+/// #2270 (п. 6): композит карточки task_get в середине тела создания —
+/// отказ до create_issue (тот же детектор, что в set_body), строки нет.
+#[tokio::test]
+async fn create_refuses_pasted_card_in_body() {
+    let (u, board) = writecase(Arc::new(FakeFields::default()));
+    let body = "## Постановка\n\nтело\n\n--- fm ---\nbranch: x\npr: y\n\
+                body_hash: abc\n\nпродолжение\n";
+    let err = u
+        .create("uwuwu", spec(body))
+        .await
+        .expect_err("вставленная карточка в create — отказ до записи");
+    let text = err.to_string();
+    assert!(text.contains("new task body"), "метка носителя: {text}");
+    assert!(text.contains("code fence"), "рецепт в отказе: {text}");
     assert!(
         board.cells.lock().expect("fake board").is_empty(),
         "строки нет — create_issue не вызывался"

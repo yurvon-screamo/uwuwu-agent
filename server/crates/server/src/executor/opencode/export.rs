@@ -11,14 +11,7 @@ impl OpencodeClient {
             )
             .await?;
         Self::check(status, &format!("export {session}"))?;
-        // экспорт может быть data-обёрнут или plain-текстом
-        if let Some(text) = resp["data"].as_str() {
-            return Ok(text.to_string());
-        }
-        if let Some(text) = resp.as_str() {
-            return Ok(text.to_string());
-        }
-        Ok(resp.to_string())
+        Ok(unwrap_export(&resp))
     }
 
     pub(super) async fn last_activity_ms_op(&self, session: &str) -> UsecaseResult<Option<u64>> {

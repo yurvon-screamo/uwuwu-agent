@@ -1,21 +1,38 @@
 use super::*;
 
 impl TaskWriteUseCase {
-    pub(super) async fn create_impl(&self, project: &str, spec: NewTask) -> UsecaseResult<u64> {
-        let board = self.create_prepare(project, &spec).await?;
-        let number = self.create_issue(&board, project, &spec).await?;
+    pub(super) async fn create_impl(
+        &self,
+        project: &str,
+        spec: NewTask,
+    ) -> UsecaseResult<CreateReceipt> {
+        let (board, rendered_body) = self.create_prepare(project, &spec).await?;
+        let number = self
+            .create_issue(&board, project, &spec, &rendered_body)
+            .await?;
         self.create_cells(&board, number, &spec).await?;
-        self.create_birth_status(&board, number, &spec).await?;
-        Ok(number)
+        let status = self.create_birth_status(&board, number, &spec).await?;
+        Ok(CreateReceipt {
+            number,
+            status,
+            url: self.board.issue_html_url(number).await,
+        })
     }
 
-    async fn create_prepare(&self, project: &str, spec: &NewTask) -> UsecaseResult<String> {
+    async fn create_prepare(
+        &self,
+        project: &str,
+        spec: &NewTask,
+    ) -> UsecaseResult<(String, String)> {
         if spec.title.trim().is_empty() {
             return Err(UsecaseError::Board("title is empty".into()));
         }
         // #2114: заявленное вложение без URL — отказ до чтения доски и
         // create_issue (строки нет, рецепт в тексте отказа).
         crate::attachment_guard::guard(&spec.body_md)?;
+        // #2270 (п. 6): рендер тела — до любой сети; карточка в середине
+        // тела отказывает здесь, а не уходит в create_issue.
+        let rendered_body = render_create_body(spec)?;
         let board = self.board_of(project);
         if board.is_empty() {
             return Err(UsecaseError::Board(format!(
@@ -69,17 +86,23 @@ impl TaskWriteUseCase {
                 "draft and a non-full depth are mutually exclusive — a draft is outside the pipeline and has no depth shorter than full".into(),
             ));
         }
-        Ok(board)
+        Ok((board, rendered_body))
     }
 
-    async fn create_issue(&self, board: &str, project: &str, spec: &NewTask) -> UsecaseResult<u64> {
+    async fn create_issue(
+        &self,
+        board: &str,
+        project: &str,
+        spec: &NewTask,
+        rendered_body: &str,
+    ) -> UsecaseResult<u64> {
         let number = self
             .board
             .create_issue(
                 board,
                 project,
                 spec.title.trim(),
-                &render_create_body(spec),
+                rendered_body,
                 Some(naming::task_type_native_name(
                     spec.kind.unwrap_or(uwuwu_domain::TaskType::Feature),
                 )),
@@ -137,21 +160,25 @@ impl TaskWriteUseCase {
         board: &str,
         number: u64,
         spec: &NewTask,
-    ) -> UsecaseResult<()> {
+    ) -> UsecaseResult<Status> {
         // direct (#1357): строка рождается в In Progress — фабрика по ней
         // не спавнит (decide гасит спавн-ветку), работу ведёт сессия
         // поручения. draft (#1922): строка уходит в Draft — вне пайплайна;
         // оба статуса ставятся после add_to_board-дефолта Analys, как и
         // в оригинальном direct-пути. Аналитик-гейт не ветвится: это не
         // edit-переход из Analys; окно Analys — запросы одного usecase-вызова.
-        if spec.draft {
+        let status = if spec.draft {
             self.board.set_status(board, number, Status::Draft).await?;
+            Status::Draft
         } else if spec.direct {
             self.board
                 .set_status(board, number, Status::InProgress)
                 .await?;
-        }
-        Ok(())
+            Status::InProgress
+        } else {
+            Status::Analys
+        };
+        Ok(status)
     }
 
     pub(super) fn dup_check(&self, rows: &[Task], title: &str) -> UsecaseResult<()> {
@@ -161,31 +188,5 @@ impl TaskWriteUseCase {
             )));
         }
         Ok(())
-    }
-}
-
-/// Тело новой задачи: чистый markdown (fm снесён; приоритет/тип — нативные поля).
-/// Инвариант держит граница: fm-шапку (агенты копируют старый канон)
-/// вырезаем из любого входа — тело не несёт fm независимо от дисциплины
-/// вызывающего (инцидент #1151: дример завёл задачу с fm в теле).
-pub(crate) fn render_create_body(spec: &NewTask) -> String {
-    let safe_title: String = spec
-        .title
-        .chars()
-        .take(crate::runtime_values::title_max_chars())
-        .collect();
-    let content = if spec.body_md.is_empty() {
-        safe_title
-    } else {
-        // fm и дисплей-шапка task_get — на границе (инвариант сервера,
-        // #1151; fm-стек инцидента #1331)
-        strip_comments_tail(crate::fm_lite::strip(strip_task_get_header(&spec.body_md)))
-    };
-    // тело уже в канон-форме (агенты шлют «## Постановка…») — не дублируем
-    // H2 (инцидент #1149: скелет prepend'ался к готовому телу)
-    if content.trim_start().starts_with('#') {
-        format!("{content}\n")
-    } else {
-        format!("## Постановка\n\n{content}\n")
     }
 }

@@ -37,11 +37,13 @@ fn comments() -> Vec<CommentRef> {
         CommentRef {
             id: "c_q".into(),
             created_ms: 10,
+            database_id: None,
             body: "**Вопрос q-1 к роли author** (спрашивающий: ses_asker)\n\nЧто с грамматикой?\n\n_Ответ: task_answer(...)_".into(),
         },
         CommentRef {
             id: "c_a".into(),
             created_ms: 150,
+            database_id: None,
             body: "> **Вопрос q-1 к роли author**\n\n**Answer to q-1**\n\nГрамматика покрыта.".into(),
         },
     ]
@@ -519,16 +521,19 @@ fn addressed_comments_do_not_become_round_material_or_dev_boundary() {
         CommentRef {
             id: "c_old".into(),
             created_ms: 10,
+            database_id: None,
             body: "старый".into(),
         },
         CommentRef {
             id: "c_verdict".into(),
             created_ms: 40,
+            database_id: None,
             body: "вердикт".into(),
         },
         CommentRef {
             id: "c_q".into(),
             created_ms: 90,
+            database_id: None,
             body: "**Вопрос q-1 к роли tester**".into(),
         },
     ];
@@ -810,16 +815,19 @@ async fn raw_tail_drops_addressed_comments_but_moves_the_cursor() {
             CommentRef {
                 id: "c_seen".into(),
                 created_ms: 5,
+                database_id: None,
                 body: "уже доставлено".into(),
             },
             CommentRef {
                 id: "c_plain".into(),
                 created_ms: 10,
+                database_id: None,
                 body: "обычный коммент".into(),
             },
             CommentRef {
                 id: "c_q".into(),
                 created_ms: 20,
+                database_id: None,
                 body: "**Вопрос q-1 к роли tester**".into(),
             },
         ],
@@ -857,16 +865,19 @@ async fn raw_tail_first_wakeup_delivers_all_after_dev_birth() {
             CommentRef {
                 id: "c_before".into(),
                 created_ms: 5,
+                database_id: None,
                 body: "до рождения".into(),
             },
             CommentRef {
                 id: "c_verdict".into(),
                 created_ms: 20,
+                database_id: None,
                 body: "вердикт".into(),
             },
             CommentRef {
                 id: "c_later".into(),
                 created_ms: 30,
+                database_id: None,
                 body: "поздний коммент".into(),
             },
         ],

@@ -223,6 +223,22 @@ fn message_array_takes_both_response_shapes() {
 }
 
 #[test]
+fn unwrap_export_strips_data_envelope_in_both_shapes() {
+    // #2270: единственная форма экспорта — {info, messages} без data.
+    let object = serde_json::json!({
+        "data": { "info": { "id": "ses_1" }, "messages": [] }
+    });
+    let out = unwrap_export(&object);
+    let parsed: Value = serde_json::from_str(&out).expect("экспорт — JSON");
+    assert_eq!(parsed["info"]["id"], "ses_1");
+    assert!(parsed.get("data").is_none(), "обёртка снята: {out}");
+    let text = serde_json::json!({ "data": "plain text" });
+    assert_eq!(unwrap_export(&text), "plain text");
+    let bare = serde_json::json!({ "info": {}, "messages": [] });
+    assert_eq!(unwrap_export(&bare), bare.to_string());
+}
+
+#[test]
 fn shell_output_reads_live_carrier_shape() {
     // Живая форма shell-сообщения opencode 2.3.2 (throwaway-проба
     // #1526: POST shell → 204, в ленте type shell с output.output,

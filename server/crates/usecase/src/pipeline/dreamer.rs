@@ -819,7 +819,7 @@ fn dreamer_prompt(target: &str) -> String {
     format!(
         "Post-processing of a finished session {target}.\n\
          Methodology: agents/dreamer.md (loaded by opencode as your agent definition).\n\
-         Read the session: uwuwu_session_export {{session: \"{target}\"}}\n\
+         Read the session: uwuwu_session_export {{session: \"{target}\", compact: true}}\n\
          Act per that methodology; the outcome — one brief line.",
     )
 }
@@ -830,7 +830,7 @@ fn dreamer_prompt(target: &str) -> String {
 fn repeat_prompt(target: &str) -> String {
     format!(
         "Repeat run: session {target} gained new messages after the previous dream.\n\
-         Re-read the export (uwuwu_session_export {{session: \"{target}\"}}) and process only the delta.\n\
+         Re-read the export (uwuwu_session_export {{session: \"{target}\", compact: true}}) and process only the delta.\n\
          Methodology: agents/dreamer.md. Outcome — one brief line.",
     )
 }
@@ -840,7 +840,12 @@ fn repeat_prompt(target: &str) -> String {
 fn dump_lines(package: &[SessionInfo]) -> String {
     package
         .iter()
-        .map(|s| format!("- uwuwu_session_export {{session: \"{}\"}}\n", s.id))
+        .map(|s| {
+            format!(
+                "- uwuwu_session_export {{session: \"{}\", compact: true}}\n",
+                s.id
+            )
+        })
         .collect()
 }
 

@@ -332,6 +332,294 @@ async fn docs_append_refuses_suffix_of_live_article_with_candidate() {
     assert!(read.is_err(), "append создал файл-сироту: {read:?}");
 }
 
+/// #2270 (п. 4): docs_edit правит фрагмент через checked-путь; соседние
+/// разделы целы (регресс #2241); нет якоря / множественный якорь / no-op —
+/// отказы без записи; квитанция несёт счётчики и хеши до/после.
+#[tokio::test]
+async fn docs_edit_fragment_roundtrip_and_refusals() {
+    let tools = hub();
+    let slug = "Experience/platform/Правка2270";
+    call(
+        &tools,
+        "docs_write",
+        json!({
+            "slug": slug,
+            "content": "# Док\n\n## Раздел А\n\nстарый фрагмент\n\n## Раздел Б\n\nне трогать\n\nповтор\n\nповтор\n"
+        }),
+    )
+    .await
+    .expect("seed");
+    let receipt = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "старый фрагмент", "new": "новый фрагмент" }),
+    )
+    .await
+    .expect("edit");
+    assert!(receipt.contains("replacements: 1"), "квитанция: {receipt}");
+    assert!(receipt.contains("doc_hash "), "хеши в квитанции: {receipt}");
+    let after_hash = receipt
+        .split("doc_hash ")
+        .nth(1)
+        .and_then(|s| s.split("→").nth(1))
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    assert_eq!(after_hash.len(), 40, "doc_hash после — 40 hex: {receipt}");
+    let doc = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert!(doc.contains("новый фрагмент"), "фрагмент заменён: {doc}");
+    assert!(
+        doc.contains("## Раздел Б\n\nне трогать"),
+        "соседний раздел цел (#2241): {doc}"
+    );
+    // Нет якоря — отказ с doc_hash, без записи.
+    let err = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "отсутствует", "new": "x" }),
+    )
+    .await
+    .expect_err("нет якоря");
+    assert!(err.contains("anchor-not-found"), "ветка: {err}");
+    // Множественный якорь без replace_all — отказ с номерами строк.
+    let err = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "повтор", "new": "x" }),
+    )
+    .await
+    .expect_err("множественный якорь");
+    assert!(
+        err.contains("anchor-multi") && err.contains("lines"),
+        "ветка и строки: {err}"
+    );
+    // replace_all проходит.
+    let receipt = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "повтор", "new": "x", "replace_all": true }),
+    )
+    .await
+    .expect("replace_all");
+    assert!(receipt.contains("replacements: 2"), "квитанция: {receipt}");
+    // no-op — отказ (NFT-1).
+    let err = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "новый фрагмент", "new": "новый фрагмент" }),
+    )
+    .await
+    .expect_err("no-op");
+    assert!(err.contains("no-op"), "ветка: {err}");
+    // Пустой old — отказ; отсутствующий new — отказ; пустой new удаляет.
+    let err = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "", "new": "x" }),
+    )
+    .await
+    .expect_err("пустой old");
+    assert!(err.contains("old is required"), "ветка: {err}");
+    let err = call(&tools, "docs_edit", json!({ "slug": slug, "old": "новый" }))
+        .await
+        .expect_err("нет new");
+    assert!(err.contains("new is required"), "ветка: {err}");
+    call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "новый фрагмент\n\n", "new": "" }),
+    )
+    .await
+    .expect("удаление пустым new");
+    // Отсутствующий док — отказ с веткой и лекарством.
+    let err = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": "Experience/platform/нет-2270", "old": "a", "new": "b" }),
+    )
+    .await
+    .expect_err("нет дока");
+    assert!(
+        err.contains("edit-nonexistent") && err.contains("create it via docs_write"),
+        "ветка и лекарство: {err}"
+    );
+}
+
+/// #2270 (п. 7): секция через content_blob одним вызовом; оба источника —
+/// отказ; пустой блоб не чистит секцию.
+#[tokio::test]
+async fn task_body_section_content_blob_roundtrip() {
+    use base64::Engine as _;
+    let tools = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({
+            "title": "пин секции 2270",
+            "body": "## Постановка\n\nбыло\n\n## План\n\nстарая секция\n"
+        }),
+    )
+    .await
+    .expect("create");
+    let number = serde_json::from_str::<Value>(&created).expect("квитанция")["number"]
+        .as_u64()
+        .expect("number");
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("get");
+    let base_hash = card
+        .lines()
+        .find_map(|l| l.strip_prefix("body_hash: "))
+        .expect("body_hash в fm")
+        .to_string();
+    let put = call(
+        &tools,
+        "blob_put",
+        json!({
+            "filename": "section.md",
+            "number": number,
+            "data_base64": base64::engine::general_purpose::STANDARD.encode("новая секция из блоба\n".as_bytes())
+        }),
+    )
+    .await
+    .expect("blob_put");
+    let key = put
+        .lines()
+        .next()
+        .and_then(|l| l.strip_prefix("key: "))
+        .expect("ключ блоба")
+        .to_string();
+    // Оба источника — отказ.
+    let err = call(
+        &tools,
+        "task_body_section",
+        json!({
+            "number": number, "section": "План", "content": "inline",
+            "content_blob": key, "base_hash": base_hash
+        }),
+    )
+    .await
+    .expect_err("оба источника");
+    assert!(err.contains("not both"), "ветка: {err}");
+    let receipt = call(
+        &tools,
+        "task_body_section",
+        json!({
+            "number": number, "section": "План", "content_blob": key, "base_hash": base_hash
+        }),
+    )
+    .await
+    .expect("секция по блобу");
+    assert!(
+        receipt.contains("section «План» replaced"),
+        "квитанция секции: {receipt}"
+    );
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("get");
+    assert!(
+        card.contains("новая секция из блоба"),
+        "секция записана: {card}"
+    );
+}
+
+/// #2270 (пп. 2): дельта тела одним вызовом — блок после карточки,
+/// заголовок shown/of, дифф по возрастанию, предшественник окна,
+/// earliest recorded только у старейшей правки; без history блока нет.
+#[tokio::test]
+async fn task_get_history_delta_roundtrip() {
+    let tools = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "title": "пин истории 2270", "body": "## Постановка\n\nпервая версия\n" }),
+    )
+    .await
+    .expect("create");
+    let number = serde_json::from_str::<Value>(&created).expect("квитанция")["number"]
+        .as_u64()
+        .expect("number");
+    call(
+        &tools,
+        "task_body",
+        json!({ "number": number, "body": "## Постановка\n\nвторая версия\n" }),
+    )
+    .await
+    .expect("body 2");
+    call(
+        &tools,
+        "task_body",
+        json!({ "number": number, "body": "## Постановка\n\nтретья версия\n" }),
+    )
+    .await
+    .expect("body 3");
+    let plain = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("get без history");
+    assert!(
+        !plain.contains("--- body history ---"),
+        "без history блока нет"
+    );
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "history": true }),
+    )
+    .await
+    .expect("get с history");
+    assert!(
+        card.contains("--- body history ---\n"),
+        "блок истории: {card}"
+    );
+    assert!(
+        card.contains("history: shown 3 of 3 edits; truncated: no"),
+        "заголовок: {card}"
+    );
+    assert!(
+        card.contains("(earliest recorded)"),
+        "старейшая правка помечена: {card}"
+    );
+    assert!(
+        card.contains("+## Постановка") && card.contains("+первая версия"),
+        "earliest — полный после-образ плюсами: {card}"
+    );
+    assert!(
+        card.contains("-первая версия") && card.contains("+вторая версия"),
+        "diff соседних образов: {card}"
+    );
+    // Окно limit=2: truncated yes, предшественник — база первой показанной.
+    let windowed = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "history": true, "limit": 2 }),
+    )
+    .await
+    .expect("get с окном");
+    assert!(
+        windowed.contains("history: shown 2 of 3 edits; truncated: yes"),
+        "окно: {windowed}"
+    );
+    assert!(
+        !windowed.contains("earliest recorded"),
+        "у окна предшественник есть: {windowed}"
+    );
+    assert!(
+        windowed.contains("-первая версия") && windowed.contains("+вторая версия"),
+        "первая показанная diff'ится от предшественника: {windowed}"
+    );
+    // limit вне диапазона — отказ с границами.
+    let err = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "history": true, "limit": 51 }),
+    )
+    .await
+    .expect_err("limit 51");
+    assert!(err.contains("1..=50"), "границы в отказе: {err}");
+}
+
 // --- слаг-гард docs_write (#1613): ветки отказа на достоверно новом доке ---
 
 #[tokio::test]
@@ -801,8 +1089,8 @@ async fn docs_write_refuses_removed_cron_journal() {
     );
 }
 
-/// Low-фикс ревью: CRLF-шапка не разбирается портом, но квитанция не
-/// называет «fm нет» — она честно говорит о нечитаемом блоке.
+/// #2270 (п. 10): валидная CRLF-шапка — Refreshed: квитанция называет
+/// обновление lastmod, блок пересобран с LF, тело — байт-в-байт.
 #[tokio::test]
 async fn docs_append_crlf_header_receipt_names_unreadable_fm() {
     let wiki = Arc::new(CountingWiki::new());
@@ -825,13 +1113,24 @@ async fn docs_append_crlf_header_receipt_names_unreadable_fm() {
     .await
     .expect("append");
     assert!(
-        answer.contains("fm block unreadable") && answer.contains("lastmod not refreshed"),
+        answer.contains("lastmod refreshed"),
         "CRLF-шапка названа неверно: {answer}"
+    );
+    assert!(
+        !answer.contains("not refreshed"),
+        "ложного «не освежена» нет: {answer}"
     );
     let stored = call(&tools, "docs_read", json!({ "slug": slug }))
         .await
         .expect("read");
-    assert_eq!(stored, format!("{seeded}вторая запись\n"));
+    assert!(
+        stored.starts_with("---\ntitle: Журнал\nlastmod: "),
+        "блок пересобран с LF: {stored}"
+    );
+    assert!(
+        stored.contains("---\r\nпервая запись\r\nвторая запись\n"),
+        "тело сохранено байт-в-байт и строка дописана: {stored}"
+    );
 }
 
 /// Low-фикс ревью: тематический разрыв в начале документа — не fm,
@@ -1350,13 +1649,10 @@ async fn task_get_accepts_number_as_string() {
     )
     .await
     .expect("create");
-    let number: u64 = created
-        .trim_start_matches("task #")
-        .split(' ')
-        .next()
-        .unwrap()
-        .parse()
-        .expect("number");
+    let number: u64 = serde_json::from_str::<Value>(&created).expect("квитанция — JSON-объект")
+        ["number"]
+        .as_u64()
+        .expect("поле number");
     let text = call(&tools, "task_get", json!({ "number": number.to_string() }))
         .await
         .expect("get строкой");
@@ -1377,13 +1673,10 @@ async fn task_get_comment_carries_iso_utc_stamp() {
     )
     .await
     .expect("create");
-    let number: u64 = created
-        .trim_start_matches("task #")
-        .split(' ')
-        .next()
-        .unwrap()
-        .parse()
-        .expect("number");
+    let number: u64 = serde_json::from_str::<Value>(&created).expect("квитанция — JSON-объект")
+        ["number"]
+        .as_u64()
+        .expect("поле number");
     call(
         &tools,
         "task_comment",
@@ -1403,7 +1696,16 @@ async fn task_get_comment_carries_iso_utc_stamp() {
         .lines()
         .next()
         .expect("строка метки");
+    // Метка — первые 20 символов; после неё рендер дописывает
+    // «  comment_id: <database_id>» (#2270) для reply_to.
+    let (stamp, comment_id) = stamp
+        .split_once("  comment_id: ")
+        .expect("database_id в строке метки (#2270)");
     assert_eq!(stamp.len(), 20, "метка YYYY-MM-DDTHH:MM:SSZ ровно: {stamp}");
+    assert!(
+        !comment_id.is_empty() && comment_id.bytes().all(|b| b.is_ascii_digit()),
+        "comment_id — число: {comment_id}"
+    );
     let separators = [
         (4, '-'),
         (7, '-'),
@@ -1442,6 +1744,95 @@ async fn task_create_rejects_unknown_type_with_canonical_list() {
     );
 }
 
+/// #2270 (п. 3): компакт выбрасывает reasoning и метит усечения;
+/// полный режим — прежний дамп целиком.
+#[tokio::test]
+async fn session_export_compact_drops_reasoning_and_marks_truncation() {
+    use crate::api::test_support::ExportStubSessions;
+    let base = hub();
+    let long_out = "y".repeat(2500);
+    let long_arg = "x".repeat(3000);
+    let export = json!({
+        "info": { "id": "ses_x" },
+        "messages": [
+            { "info": { "role": "user" }, "parts": [
+                { "type": "text", "text": "привет" },
+                { "type": "reasoning", "text": "скрытое-рассуждение" }
+            ]},
+            { "info": { "role": "assistant" }, "parts": [
+                { "type": "text", "text": "ответ" },
+                { "type": "tool", "tool": "bash", "state": {
+                    "input": { "command": long_arg },
+                    "output": long_out,
+                    "native": { "reasoningEncryptedContent": "enc-value" }
+                }}
+            ]}
+        ]
+    })
+    .to_string();
+    let tools = Arc::new(ToolHub {
+        tasks: base.tasks.clone(),
+        docs: base.docs.clone(),
+        person: base.person.clone(),
+        writer: base.writer.clone(),
+        clean: base.clean.clone(),
+        status: base.status.clone(),
+        wiki: base.wiki.clone(),
+        sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+            ExportStubSessions {
+                text: export.clone(),
+            },
+        ))),
+        search: base.search.clone(),
+        crons: base.crons.clone(),
+        blobs: base.blobs.clone(),
+        secrets: base.secrets.clone(),
+        goals: base.goals.clone(),
+        questions: base.questions.clone(),
+        grep: base.grep.clone(),
+    });
+    let full = call(&tools, "session_export", json!({ "session": "ses_x" }))
+        .await
+        .expect("полный экспорт");
+    assert!(
+        full.contains("скрытое-рассуждение") && full.contains(&"y".repeat(2500)),
+        "полный режим — дамп целиком: {}",
+        &full[..200.min(full.len())]
+    );
+    let compact = call(
+        &tools,
+        "session_export",
+        json!({ "session": "ses_x", "compact": true }),
+    )
+    .await
+    .expect("компактный экспорт");
+    let parsed: Value = serde_json::from_str(&compact).expect("компакт — JSON-объект");
+    assert_eq!(parsed["info"]["id"], "ses_x", "info сохранён");
+    assert!(parsed.get("data").is_none(), "без обёртки data");
+    assert!(
+        !compact.contains("скрытое-рассуждение"),
+        "reasoning выброшен: {compact}"
+    );
+    assert!(
+        !compact.contains("reasoningEncryptedContent") && !compact.contains("enc-value"),
+        "зашифрованное рассуждение выброшено: {compact}"
+    );
+    assert!(
+        compact.contains("привет") && compact.contains("ответ"),
+        "тексты целы"
+    );
+    assert!(compact.contains("\"bash\""), "имя инструмента сохранено");
+    assert!(
+        compact.contains("[truncated: showing 2000 of 2500 chars]"),
+        "вывод инструмента обрезан с пометкой: {compact}"
+    );
+    assert!(
+        compact.contains("[truncated: showing 2000 of 3000 chars]"),
+        "аргумент обрезан с пометкой: {compact}"
+    );
+    assert!(!compact.contains(&"y".repeat(2001)), "хвост вывода срезан");
+}
+
 #[tokio::test]
 async fn session_export_requires_ses_prefix() {
     let tools = hub();
@@ -1449,6 +1840,72 @@ async fn session_export_requires_ses_prefix() {
         .await
         .expect_err("отказ");
     assert_eq!(err, "session must be ses_…");
+}
+
+/// #2270 (пп. 1, 5): квитанция task_comment несёт comment_id (database_id)
+/// и html_url; reply_to по database_id цитирует нужный комментарий.
+#[tokio::test]
+async fn task_comment_receipt_carries_id_and_reply_to_by_database_id_quotes() {
+    let tools = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "title": "пин коммента", "body": "## Постановка\n\nтело" }),
+    )
+    .await
+    .expect("create");
+    let number = serde_json::from_str::<Value>(&created).expect("квитанция create")["number"]
+        .as_u64()
+        .expect("number");
+    let receipt = call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "первый коммент-цитата" }),
+    )
+    .await
+    .expect("comment");
+    assert!(
+        receipt.contains("comment posted to #1"),
+        "прежняя фраза сохранена: {receipt}"
+    );
+    let comment_id = receipt
+        .split("comment_id: ")
+        .nth(1)
+        .and_then(|s| s.split(|c: char| !c.is_ascii_digit()).next())
+        .expect("comment_id в квитанции");
+    assert!(!comment_id.is_empty(), "comment_id не пуст: {receipt}");
+    assert!(
+        receipt.contains(&format!("#issuecomment-{comment_id}")),
+        "html_url с тем же id: {receipt}"
+    );
+    // reply_to по database_id: тело второго коммента цитирует первый.
+    call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "ответ в тред", "reply_to": comment_id }),
+    )
+    .await
+    .expect("reply comment");
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("get");
+    assert!(
+        card.contains("> первый коммент-цитата"),
+        "цитата по database_id: {card}"
+    );
+    assert!(
+        card.contains(&format!("comment_id: {comment_id}")),
+        "database_id в карточке: {card}"
+    );
+    // Неизвестный числовой якорь — громкий отказ без поста.
+    let err = call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "x", "reply_to": "424242" }),
+    )
+    .await
+    .expect_err("неизвестный database_id отказывается");
+    assert!(err.contains("424242"), "отказ называет якорь: {err}");
 }
 
 #[tokio::test]
@@ -1489,7 +1946,16 @@ async fn create_get_list_roundtrip_reports_analys_receipt() {
     )
     .await
     .expect("create");
-    assert_eq!(created, "task #1 created (Analys) on the uwuwu board");
+    let receipt: Value = serde_json::from_str(&created).expect("create receipt is a JSON object");
+    assert_eq!(receipt["number"], 1);
+    assert_eq!(receipt["status"], "Analys");
+    assert_eq!(receipt["project"], "uwuwu");
+    assert_eq!(receipt["url"], "https://mock.invalid/issues/1");
+    assert_eq!(receipt["kind"], "full");
+    assert_eq!(
+        receipt["text"],
+        "task #1 created (Analys) on the uwuwu board"
+    );
     let get = call(&tools, "task_get", json!({ "number": 1 }))
         .await
         .expect("get");
@@ -1517,8 +1983,11 @@ async fn status_wait_edit_reads_back_canon_wait() {
     )
     .await
     .expect("create direct");
+    let receipt: Value = serde_json::from_str(&created).expect("create receipt is a JSON object");
+    assert_eq!(receipt["number"], 1);
+    assert_eq!(receipt["kind"], "direct");
     assert_eq!(
-        created,
+        receipt["text"],
         "direct task #1 created (In Progress) on the uwuwu board"
     );
     let edited = call(
@@ -1824,8 +2293,16 @@ impl uwuwu_usecase::TaskBoardRepo for UnverifiedStatusBoard {
         self.inner.clear_session(board, number, slot).await
     }
 
-    async fn post_comment(&self, number: u64, body: &str) -> uwuwu_usecase::UsecaseResult<String> {
+    async fn post_comment(
+        &self,
+        number: u64,
+        body: &str,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::PostedComment> {
         self.inner.post_comment(number, body).await
+    }
+
+    async fn issue_html_url(&self, number: u64) -> Option<String> {
+        self.inner.issue_html_url(number).await
     }
 
     async fn close_issue(&self, number: u64) -> uwuwu_usecase::UsecaseResult<()> {
@@ -1944,8 +2421,11 @@ async fn task_edit_status_unverified_receipt_does_not_claim_success() {
     )
     .await
     .expect("create direct");
+    let receipt: Value = serde_json::from_str(&created).expect("create receipt is a JSON object");
+    assert_eq!(receipt["number"], 1);
+    assert_eq!(receipt["kind"], "direct");
     assert_eq!(
-        created,
+        receipt["text"],
         "direct task #1 created (In Progress) on the uwuwu board"
     );
     let edited = call(
@@ -2717,7 +3197,7 @@ fn return_form_every_descriptor_declares_form() {
         ("person_show", "Returns a string:"),
         ("goal_list", "Returns a string:"),
         ("projects", "Returns a string:"),
-        ("task_create", "Returns a string:"),
+        ("task_create", "Returns a JSON object:"),
         ("task_edit", "Returns a string:"),
         ("task_claim", "Returns a string:"),
         ("task_comment", "Returns a string:"),
@@ -2729,10 +3209,11 @@ fn return_form_every_descriptor_declares_form() {
         ("board_status_rename", "Returns a string:"),
         ("docs_append", "Returns a string:"),
         ("docs_write", "Returns a string:"),
+        ("docs_edit", "Returns a string:"),
         ("docs_delete", "Returns a string:"),
         ("cron_list", "Returns a string:"),
         ("search", "Returns a string:"),
-        ("session_export", "Returns a string:"),
+        ("session_export", "Returns a JSON object:"),
         ("task_body", "Returns a string:"),
         ("task_body_section", "Returns a string:"),
         ("blob_put", "Returns a string:"),
@@ -2771,7 +3252,10 @@ fn return_form_trap_hints_present() {
             &["not an object", "body_bytes", "comments marker"],
         ),
         ("task_create", &["receipt", "#N", "task_get"]),
-        ("session_export", &["{data}", "unwrapped", ".data"]),
+        (
+            "session_export",
+            &["{info, messages}", "no data envelope", ".data"],
+        ),
         ("task_body", &["body_hash", "not the new body"]),
         ("search", &["[fulltext]", "[semantic]", "not {items}"]),
         (

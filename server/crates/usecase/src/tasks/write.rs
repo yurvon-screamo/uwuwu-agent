@@ -5,7 +5,8 @@
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
 use crate::ports::{
-    Clock, CommentRef, IssueFieldStore, StatusDelivery, TaskBoardRepo, TickStateStore,
+    Clock, CommentRef, IssueFieldStore, PostedComment, StatusDelivery, TaskBoardRepo,
+    TickStateStore,
 };
 use crate::tasks::embedded_card;
 use crate::tasks::md_section;
@@ -29,8 +30,7 @@ mod title;
 mod types;
 mod verify;
 
-#[cfg(test)]
-pub(crate) use create::render_create_body;
+pub(crate) use body::render_create_body;
 pub(crate) use expectations::EditExpectations;
 #[cfg(test)]
 pub(crate) use guards::{radical_shrink, section_guard_floor};
@@ -38,8 +38,8 @@ pub(crate) use guards::{shrink_guard, verifiable_current, GuardView, ShrinkMeasu
 pub(crate) use header::strip_task_get_header;
 pub(crate) use tail::{comments_tail_starts_at, strip_comments_tail};
 pub use types::{
-    BodyWriteReceipt, EditReceipt, NewTask, SectionAction, SectionEditReport, SectionWrite,
-    TaskPatch,
+    BodyWriteReceipt, CreateReceipt, EditReceipt, NewTask, SectionAction, SectionEditReport,
+    SectionWrite, TaskPatch,
 };
 pub(crate) use verify::{verify_carrier, Delivery};
 
@@ -47,7 +47,7 @@ pub(crate) use verify::{verify_carrier, Delivery};
 pub trait TaskWriter: Send + Sync {
     /// Создание: Analys (create-дефолт #1135), лейбл proj:<project>,
     /// fm-скелет; дубль тайтла — ошибка.
-    async fn create(&self, project: &str, spec: NewTask) -> UsecaseResult<u64>;
+    async fn create(&self, project: &str, spec: NewTask) -> UsecaseResult<CreateReceipt>;
     /// Правка: статус/ветка/PR/приоритет/тайтл/тип (статус — поле доски,
     /// ветка/PR/приоритет — нативные поля issue, тип — нативный issue
     /// Type #1271, тайтл — rename). Статусная запись возвращает честную
@@ -60,8 +60,14 @@ pub trait TaskWriter: Send + Sync {
     ) -> UsecaseResult<EditReceipt>;
     /// Заявка сессии в слот (dev — по умолчанию).
     async fn claim(&self, number: u64, session: &str, slot: Option<Slot>) -> UsecaseResult<()>;
-    /// Коммент (reply — цитатный якорь).
-    async fn comment(&self, number: u64, text: &str, reply_to: Option<&str>) -> UsecaseResult<()>;
+    /// Коммент (reply — цитатный якорь); квитанция несёт три
+    /// идентичности поста (#2270).
+    async fn comment(
+        &self,
+        number: u64,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> UsecaseResult<PostedComment>;
     /// Закрытие: Status=Done + issue closed (reason: completed|not_planned).
     /// Доска строки резолвится по всему конфигу (мультиборд, #1135).
     async fn close(&self, number: u64, not_planned: bool) -> UsecaseResult<()>;
@@ -119,7 +125,7 @@ impl TaskWriteUseCase {
 
 #[async_trait]
 impl TaskWriter for TaskWriteUseCase {
-    async fn create(&self, project: &str, spec: NewTask) -> UsecaseResult<u64> {
+    async fn create(&self, project: &str, spec: NewTask) -> UsecaseResult<CreateReceipt> {
         self.create_impl(project, spec).await
     }
 
@@ -137,10 +143,13 @@ impl TaskWriter for TaskWriteUseCase {
         self.board.set_session("", number, resolved, session).await
     }
 
-    async fn comment(&self, number: u64, text: &str, reply_to: Option<&str>) -> UsecaseResult<()> {
-        self.comment_verified(number, text, reply_to)
-            .await
-            .map(|_| ())
+    async fn comment(
+        &self,
+        number: u64,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> UsecaseResult<PostedComment> {
+        self.comment_verified(number, text, reply_to).await
     }
 
     async fn close(&self, number: u64, not_planned: bool) -> UsecaseResult<()> {

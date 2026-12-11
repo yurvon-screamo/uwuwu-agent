@@ -152,7 +152,19 @@ fn has_claim_label(before: &str, after: &str) -> bool {
     const LABELS: [&str; 4] = ["скриншот", "screenshot", "attachment", "attachments"];
     LABELS.iter().any(|label| {
         let with_colon = format!("{label}:");
-        contains_word(before, &with_colon) || contains_word(after, &with_colon)
+        contains_label(before, &with_colon) || contains_label(after, &with_colon)
+    })
+}
+
+/// Метка с двоеточием (#2270, п. 11): правая граница слова после `:` не
+/// требуется — путь после двоеточия начинается буквой
+/// (`Attachment:out/report.png`). Левая граница — как у слова.
+fn contains_label(text: &str, label: &str) -> bool {
+    text.match_indices(label).any(|(at, _)| {
+        text[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric())
     })
 }
 
@@ -205,17 +217,6 @@ fn window_after(body: &str, at: usize) -> String {
 
 fn has_url(window: &str) -> bool {
     window.contains("http://") || window.contains("https://")
-}
-
-/// Границы слова: «вложен» внутри «вложение/вложенный/вложенность» не считается
-/// заявлениями, равно как «приложен» внутри «приложение». Алфавитно-цифровой
-/// символ — по Unicode, кириллица в границах не ломает матч.
-fn contains_word(text: &str, word: &str) -> bool {
-    text.match_indices(word).any(|(at, _)| {
-        let before = text[..at].chars().next_back();
-        let after = text[at + word.len()..].chars().next();
-        before.is_none_or(|c| !c.is_alphanumeric()) && after.is_none_or(|c| !c.is_alphanumeric())
-    })
 }
 
 const WINDOW_CHARS: usize = 96;
@@ -327,6 +328,20 @@ mod tests {
             "Screenshot: screen.png\n",
             "Attachment: out/report.png\n",
             "Attachments: out/report.png\n",
+        ] {
+            assert!(claims_attachment_without_url(body), "тело: {body}");
+        }
+    }
+
+    /// #2270 (п. 11): метка с двоеточием без пробела — путь начинается
+    /// буквой, правая граница слова после «:» не требуется.
+    #[test]
+    fn claim_label_without_space_after_colon_is_refused() {
+        for body in [
+            "Attachment:out/report.png\n",
+            "Attachments:out/report.png\n",
+            "Скриншот:out/report.png\n",
+            "Screenshot:out/report.png\n",
         ] {
             assert!(claims_attachment_without_url(body), "тело: {body}");
         }

@@ -45,7 +45,7 @@ pub(crate) use liveness::{html_gate_response, transport_error_kind, transport_er
 pub(crate) use parse::session_busy;
 pub(crate) use parse::{
     latest_meaningful_is_assistant, message_activity_ms, message_array, newest_assistant_tokens,
-    parse_session_page, shell_output,
+    parse_session_page, shell_output, unwrap_export,
 };
 #[cfg(test)]
 pub(crate) use sessions::create_session_body;

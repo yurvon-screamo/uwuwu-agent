@@ -37,6 +37,22 @@ pub(crate) fn message_array(resp: &Value) -> Option<&Vec<Value>> {
     resp.as_array().or_else(|| resp["data"].as_array())
 }
 
+/// Экспорт сессии: тело ответа может быть data-обёрнуто (строка или
+/// объект {info, messages}) или plain-текстом. Обёртка снимается в
+/// обеих ветках (#2270): форма {info, messages} — единственная.
+pub(crate) fn unwrap_export(resp: &Value) -> String {
+    if let Some(text) = resp["data"].as_str() {
+        return text.to_string();
+    }
+    if resp["data"].is_object() {
+        return resp["data"].to_string();
+    }
+    if let Some(text) = resp.as_str() {
+        return text.to_string();
+    }
+    resp.to_string()
+}
+
 /// Текст shell-сообщения живой формы (opencode 2.3.2, живая проба #1526):
 /// {"type":"shell","command","status","output":{"output",...}}.
 /// None — сообщение ещё в полёте (status running) или чужое.

@@ -99,6 +99,16 @@ pub struct SectionEditReport {
     pub verified: bool,
 }
 
+/// Квитанция создания (#2270): номер, итоговая стадия и URL issue —
+/// машинный объект тула, агент не достаёт номер регексом по тексту.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateReceipt {
+    pub number: u64,
+    pub status: Status,
+    /// html_url issue хаба; None — адаптер URL не сообщает.
+    pub url: Option<String>,
+}
+
 /// Payload секционной записи: дельта + свежесть + осознанное преодоление
 /// гарда сжатия (#1572). Один семантический юнит — сигнатура юзкейса
 /// остаётся плоской (identity → payload → квитанция).
