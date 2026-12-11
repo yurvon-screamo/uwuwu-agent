@@ -161,7 +161,7 @@ async fn handle(
     }
     let era = match era_gate(&msg, &headers, id.clone()) {
         Ok(era) => era,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     // server/discover — bootstrap modern-эры: клиент вправе спросить
     // список версий до любого запроса; без _meta это не легаси-метод,
@@ -170,7 +170,24 @@ async fn handle(
         return json_ok(id, discover_result());
     }
     let modern = era == Era::Modern;
-    let result = match method {
+    let result = dispatch(state.clone(), &msg, method, modern).await;
+    match result {
+        Some(result) => json_ok(id, result),
+        None if modern => json_error_status(
+            id,
+            -32601,
+            &format!("method not found: {method}"),
+            StatusCode::NOT_FOUND,
+        ),
+        None => json_error(id, -32601, &format!("method not found: {method}")),
+    }
+}
+
+/// Диспетч методов по эре (#2321): modern добавляет resultType
+/// complete-ответам (tools/list — ещё кэширующие подсказки), легаси —
+/// прежние тела байт-в-байт; initialize/ping в modern-эре отсутствуют.
+async fn dispatch(state: Arc<McpState>, msg: &Value, method: &str, modern: bool) -> Option<Value> {
+    match method {
         "initialize" if !modern => Some(initialize_result()),
         "tools/list" => {
             let mut result = json!({ "tools": state.tools.descriptors() });
@@ -181,7 +198,7 @@ async fn handle(
             }
             Some(result)
         }
-        "tools/call" => match state.tools.call(&msg).await {
+        "tools/call" => match state.tools.call(msg).await {
             Ok(content) => {
                 let mut result = json!({ "content": content, "isError": false });
                 if modern {
@@ -202,16 +219,6 @@ async fn handle(
         },
         "ping" if !modern => Some(json!({})),
         _ => None,
-    };
-    match result {
-        Some(result) => json_ok(id, result),
-        None if modern => json_error_status(
-            id,
-            -32601,
-            &format!("method not found: {method}"),
-            StatusCode::NOT_FOUND,
-        ),
-        None => json_error(id, -32601, &format!("method not found: {method}")),
     }
 }
 
@@ -220,9 +227,9 @@ async fn handle(
 /// метод; modern-запрос обязан зеркалить версию в заголовок
 /// MCP-Protocol-Version (-32020 при расхождении). Легаси-трафик
 /// заголовками не трогаем: без `_meta` запрос легаси независимо от них.
-fn era_gate(msg: &Value, headers: &HeaderMap, id: Option<Value>) -> Result<Era, Response> {
+fn era_gate(msg: &Value, headers: &HeaderMap, id: Option<Value>) -> Result<Era, Box<Response>> {
     let era = era_of(msg).map_err(|requested| {
-        json_error_data(
+        Box::new(json_error_data(
             id.clone(),
             -32022,
             "Unsupported protocol version",
@@ -231,14 +238,14 @@ fn era_gate(msg: &Value, headers: &HeaderMap, id: Option<Value>) -> Result<Era, 
                 "requested": requested,
             })),
             StatusCode::BAD_REQUEST,
-        )
+        ))
     })?;
     if era == Era::Modern {
         let header = headers
             .get("MCP-Protocol-Version")
             .and_then(|v| v.to_str().ok());
         if header != Some(MODERN_PROTOCOL_VERSION) {
-            return Err(json_error_data(
+            return Err(Box::new(json_error_data(
                 id,
                 -32020,
                 "Header mismatch",
@@ -247,7 +254,7 @@ fn era_gate(msg: &Value, headers: &HeaderMap, id: Option<Value>) -> Result<Era, 
                     "received": header,
                 })),
                 StatusCode::BAD_REQUEST,
-            ));
+            )));
         }
     }
     Ok(era)
