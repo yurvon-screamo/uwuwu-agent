@@ -86,21 +86,6 @@
       "resource": "*"
     },
     {
-      "action": "read",
-      "effect": "ask",
-      "resource": "*.env"
-    },
-    {
-      "action": "read",
-      "effect": "ask",
-      "resource": "*.env.*"
-    },
-    {
-      "action": "read",
-      "effect": "allow",
-      "resource": "*.env.example"
-    },
-    {
       "action": "question",
       "effect": "deny",
       "resource": "*"
