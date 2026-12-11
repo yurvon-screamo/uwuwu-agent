@@ -10,7 +10,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, spawn_stand, StandOptions};
+use common::stand::{e2e_enabled, log_tail, spawn_stand, stand_dir, StandOptions};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -165,25 +165,13 @@ fn parse_comment_id(receipt: &str) -> u64 {
     digits.parse().expect("comment_id — число")
 }
 
-/// Каталог стенда убирается и при панике теста (Drop-гард тестера):
-/// иначе упавший прогон оставляет временный каталог с процессами.
-struct DirGuard(std::path::PathBuf);
-
-impl Drop for DirGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[tokio::test]
 async fn mcp_2270_paths_over_the_wire() {
     if !e2e_enabled() {
         println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("mcp-2270-stand-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let _dir_guard = DirGuard(dir.clone());
+    let dir = stand_dir("mcp-2270-stand");
     // CRLF-сиды вики стенда (#2226): memory-носитель кладёт документы
     // дословно из UWUWU_MOCK_DOCS — единственный путь на проводе
     // получить хранимый документ с CRLF-шапкой (docs_write её
@@ -956,5 +944,4 @@ async fn mcp_2270_paths_over_the_wire() {
     );
 
     drop(stand);
-    let _ = std::fs::remove_dir_all(&dir);
 }

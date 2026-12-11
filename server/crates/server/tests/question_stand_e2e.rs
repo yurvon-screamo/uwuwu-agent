@@ -21,10 +21,11 @@
 mod common;
 
 use common::stand::{
-    e2e_enabled, log_tail, mcp_call, spawn_stand, spawn_stand_tweaked, Stand, StandOptions,
+    e2e_enabled, log_tail, mcp_call, spawn_stand, spawn_stand_tweaked, stand_dir, Stand,
+    StandOptions,
 };
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const EV_SPAWN: &str = "spawn.done";
@@ -82,21 +83,6 @@ fn disabled_state() -> String {
   "question_seq": {{"stand:903": 2}}
 }}"#
     )
-}
-
-/// Каталог стенда теста: у параллельных тестов он свой (общий стирал бы
-/// логи соседа).
-fn unique_dir(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("question-stand-e2e-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
-}
-
-/// Остановить стенд и убрать каталог: иначе /tmp копит логи прогонов.
-fn cleanup(stand: Stand, dir: &Path) {
-    drop(stand);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Последнее событие JSON-лога сервера с данным event.
@@ -193,7 +179,7 @@ async fn question_loop_delivers_without_the_owner() {
         return;
     }
     // Тестер держит раунд: строка остаётся в Testing с живой idle-сессией.
-    let dir = unique_dir("live");
+    let dir = stand_dir("question-stand-e2e-live");
     let stand = spawn_stand(
         &dir,
         StandOptions {
@@ -295,7 +281,7 @@ async fn question_loop_delivers_without_the_owner() {
         "адресованные комменты разбудили держателя\n{}",
         log_tail(&server_log)
     );
-    cleanup(stand, &dir);
+    drop(stand);
 }
 
 #[tokio::test]
@@ -308,7 +294,7 @@ async fn closed_row_question_loop_delivers_without_the_owner() {
     // `task_claim` пишет ячейку без проверки статуса (`tasks/write.rs`);
     // гард «клейм только для In Progress» потребует другого способа
     // положить сессию роли в закрытую строку.
-    let dir = unique_dir("closed");
+    let dir = stand_dir("question-stand-e2e-closed");
     let stand = spawn_stand(
         &dir,
         StandOptions {
@@ -417,7 +403,7 @@ async fn closed_row_question_loop_delivers_without_the_owner() {
         header.contains("— Done"),
         "статус закрытой строки после петли: {header}"
     );
-    cleanup(stand, &dir);
+    drop(stand);
 }
 
 #[tokio::test]
@@ -426,7 +412,7 @@ async fn disabled_mechanism_refuses_ask_and_closes_by_fresh_read() {
         println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
         return;
     }
-    let dir = unique_dir("disabled");
+    let dir = stand_dir("question-stand-e2e-disabled");
     let state = disabled_state();
     let stand = spawn_stand_tweaked(
         &dir,
@@ -538,5 +524,5 @@ async fn disabled_mechanism_refuses_ask_and_closes_by_fresh_read() {
             log_tail(&server_log)
         );
     }
-    cleanup(stand, &dir);
+    drop(stand);
 }

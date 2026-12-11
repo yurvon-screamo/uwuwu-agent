@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, stand_dir, StandOptions};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -16,8 +16,7 @@ async fn body_history_delta_over_the_wire() {
         println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("body-history-stand-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = stand_dir("body-history-stand");
     let stand = spawn_stand(
         &dir,
         StandOptions {
@@ -124,5 +123,4 @@ async fn body_history_delta_over_the_wire() {
 
     // Стенд не удаляет каталог сам — тест убирает свой стенд.
     drop(stand);
-    let _ = std::fs::remove_dir_all(&dir);
 }

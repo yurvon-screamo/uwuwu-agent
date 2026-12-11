@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, stand_dir, StandOptions};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -66,8 +66,7 @@ async fn complexity_edit_switches_the_live_session_model() {
         println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("complexity-model-stand-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = stand_dir("complexity-model-stand");
     let stand = spawn_stand(
         &dir,
         StandOptions {
@@ -142,5 +141,4 @@ async fn complexity_edit_switches_the_live_session_model() {
     // Тест убирает свой стенд (прецедент wakeup_model_stand_e2e): иначе
     // каждый прогон оставляет конфиг, state.json и логи в /tmp.
     drop(stand);
-    let _ = std::fs::remove_dir_all(&dir);
 }

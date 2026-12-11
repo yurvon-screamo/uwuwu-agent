@@ -9,7 +9,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, stand_dir, StandOptions};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -21,8 +21,7 @@ async fn class_pair_is_explained_once_and_parked() {
         println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("class-conflict-stand-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = stand_dir("class-conflict-stand");
     let stand = spawn_stand(
         &dir,
         StandOptions {
@@ -79,5 +78,4 @@ async fn class_pair_is_explained_once_and_parked() {
     // wakeup_model_stand_e2e): иначе каждый прогон оставляет логи и
     // state.json в /tmp.
     drop(stand);
-    let _ = std::fs::remove_dir_all(&dir);
 }

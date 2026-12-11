@@ -19,7 +19,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, spawn_stand, StandOptions};
+use common::stand::{e2e_enabled, log_tail, spawn_stand, stand_dir, StandOptions};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
@@ -51,8 +51,7 @@ async fn gone_marks_survive_passes_and_tail_reaches_the_script() {
         println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("env-gc-stand-e2e-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = stand_dir("env-gc-stand-e2e");
     // 21 строка закрыта 3 суток назад (кандидаты при env_gc_hours = 1;
     // батч-кап 20), 21-я — за капом первого прохода
     let seed: String = (3001..=3021u32)
@@ -125,5 +124,4 @@ async fn gone_marks_survive_passes_and_tail_reaches_the_script() {
     assert_eq!(events(&read(&mock_log), "mock.shell").len(), 2);
 
     drop(stand);
-    let _ = std::fs::remove_dir_all(&dir);
 }

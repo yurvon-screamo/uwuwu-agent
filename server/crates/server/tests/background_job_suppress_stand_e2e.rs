@@ -19,7 +19,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, stand_dir, StandOptions};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -79,9 +79,7 @@ async fn background_job_suppresses_stall_then_releases_when_job_ends() {
         return;
     }
 
-    let dir = std::env::temp_dir().join(format!("jobs-stand-e2e-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("stand dir");
+    let dir = stand_dir("jobs-stand-e2e");
 
     // Файл выдачи мока: молодой running-джоб (20 мин). Env наследуется
     // mock-процессом из стенда (Command наследует окружение).
