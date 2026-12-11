@@ -149,4 +149,37 @@ mod tests {
         assert_eq!(ModelAlias::Smart.shift(-1), ModelAlias::Common);
         assert_eq!(ModelAlias::Common.shift(0), ModelAlias::Common);
     }
+
+    /// Пин контракта фикстура (uwuwu#2312): три синтетические модели
+    /// попарно различны — при равных строках перестановка алиасов
+    /// тестам невидима; провайдер `test` никогда не под пиком.
+    #[test]
+    fn test_fixture_models_are_pairwise_distinct_and_off_peak() {
+        // Arrange + Act
+        let fixture = ModelAliases::test_aliases();
+
+        // Assert
+        assert_ne!(
+            fixture.get(ModelAlias::Flash),
+            fixture.get(ModelAlias::Common),
+            "flash и common фикстура обязаны различаться строкой"
+        );
+        assert_ne!(
+            fixture.get(ModelAlias::Flash),
+            fixture.get(ModelAlias::Smart),
+            "flash и smart фикстура обязаны различаться строкой"
+        );
+        assert_ne!(
+            fixture.get(ModelAlias::Common),
+            fixture.get(ModelAlias::Smart),
+            "common и smart фикстура обязаны различаться строкой"
+        );
+        for alias in ModelAlias::ALL {
+            assert_eq!(
+                fixture.get(alias).model.provider(),
+                "test",
+                "фикстура вне пика zai-coding-plan"
+            );
+        }
+    }
 }
