@@ -106,7 +106,10 @@ fn spawn_prompt_names_worktree_agents_md_priority() {
         Slot::TestReview,
     ] {
         let prompt = spawn_prompt(&board(), &task, slot, "ses_pin");
-        assert!(prompt.contains(clause), "{slot:?}: строка приоритета ворктри потеряна");
+        assert!(
+            prompt.contains(clause),
+            "{slot:?}: строка приоритета ворктри потеряна"
+        );
     }
 }
 

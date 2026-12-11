@@ -337,7 +337,10 @@ fn advance_origin(fx: &Fixture, tag: &str, name: &str, content: &str) -> String 
     );
     std::fs::write(pusher.join(name), content).expect("файл пушера записан");
     git_out(&pusher, &["add", name]);
-    git_out(&pusher, &["commit", "-q", "-m", &format!("origin advance {tag}")]);
+    git_out(
+        &pusher,
+        &["commit", "-q", "-m", &format!("origin advance {tag}")],
+    );
     git_out(&pusher, &["push", "-q", "origin", "master"]);
     let (head, _) = git_out(&pusher, &["rev-parse", "HEAD"]);
     head.trim().to_string()
@@ -372,7 +375,10 @@ fn task_env_refresh_ff_advances_clean_master() {
     let (env_head_before, _) = git_out(&repo, &["rev-parse", "HEAD"]);
     let second = run_task_env(&env_root, &fx.carrier, "2321ff");
     let stdout2 = String::from_utf8_lossy(&second.stdout);
-    assert!(second.status.success(), "повторный запуск зелёный: {stdout2}");
+    assert!(
+        second.status.success(),
+        "повторный запуск зелёный: {stdout2}"
+    );
     assert!(
         stdout2.contains("master refresh: актуален"),
         "идемпотентный исход: {stdout2}"
@@ -392,7 +398,10 @@ fn task_env_refresh_skips_dirty_master_and_spawn_survives() {
 
     let out = run_task_env(&env_root, &fx.carrier, "2321dirty");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "спавн не падает на грязном мастере: {stdout}");
+    assert!(
+        out.status.success(),
+        "спавн не падает на грязном мастере: {stdout}"
+    );
     assert!(
         stdout.contains("master refresh: пропущен (грязно)"),
         "причина пропуска названа: {stdout}"
@@ -478,7 +487,10 @@ fn task_env_refresh_skips_classic_checkout() {
 
     let out = run_task_env(&env_root, &fx.carrier, "2321classic");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "классический чекаут переиспользуется: {stdout}");
+    assert!(
+        out.status.success(),
+        "классический чекаут переиспользуется: {stdout}"
+    );
     assert!(
         stdout.contains("master refresh: пропущен (classic checkout)"),
         "причина названа: {stdout}"
