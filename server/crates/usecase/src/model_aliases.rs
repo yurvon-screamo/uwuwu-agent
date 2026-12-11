@@ -70,14 +70,16 @@ impl ModelAliases {
         }
     }
 
-    /// Тестовый фикстур алиасов (uwuwu#1798): явные raw-модели, не второй
-    /// источник. Продовый канон снесён — значения приходят из `Config`.
-    #[cfg(test)]
-    pub(crate) fn test_aliases() -> Self {
+    /// Тестовый фикстур алиасов (uwuwu#2312): синтетическая тройка,
+    /// единственная точка крейта. Провайдер `test` никогда не попадает
+    /// под пик `zai-coding-plan`; три модели различны намеренно —
+    /// при равных строках перестановка алиасов тестам невидима.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_aliases() -> Self {
         let raw: HashMap<String, String> = [
-            ("flash", "opencode-go/muse-ember-1.1-free#high"),
-            ("common", "opencode-go/muse-ember-1.1-free#high"),
-            ("smart", "opencode-go/muse-ember-1.1-free#max"),
+            ("flash", "test/flash-model#high"),
+            ("common", "test/common-model#high"),
+            ("smart", "test/smart-model#max"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -146,5 +148,38 @@ mod tests {
         assert_eq!(ModelAlias::Smart.shift(1), ModelAlias::Smart);
         assert_eq!(ModelAlias::Smart.shift(-1), ModelAlias::Common);
         assert_eq!(ModelAlias::Common.shift(0), ModelAlias::Common);
+    }
+
+    /// Пин контракта фикстура (uwuwu#2312): три синтетические модели
+    /// попарно различны — при равных строках перестановка алиасов
+    /// тестам невидима; провайдер `test` никогда не под пиком.
+    #[test]
+    fn test_fixture_models_are_pairwise_distinct_and_off_peak() {
+        // Arrange + Act
+        let fixture = ModelAliases::test_aliases();
+
+        // Assert
+        assert_ne!(
+            fixture.get(ModelAlias::Flash),
+            fixture.get(ModelAlias::Common),
+            "flash и common фикстура обязаны различаться строкой"
+        );
+        assert_ne!(
+            fixture.get(ModelAlias::Flash),
+            fixture.get(ModelAlias::Smart),
+            "flash и smart фикстура обязаны различаться строкой"
+        );
+        assert_ne!(
+            fixture.get(ModelAlias::Common),
+            fixture.get(ModelAlias::Smart),
+            "common и smart фикстура обязаны различаться строкой"
+        );
+        for alias in ModelAlias::ALL {
+            assert_eq!(
+                fixture.get(alias).model.provider(),
+                "test",
+                "фикстура вне пика zai-coding-plan"
+            );
+        }
     }
 }

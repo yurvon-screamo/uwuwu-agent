@@ -205,9 +205,11 @@ greeting: Привет!\nenabled: false\n---\n\n## Методичка\nсозд�
     #[test]
     fn legacy_entry_point_resolves_canonical_alias() {
         let spec = parse_bot_doc("s", &alias_doc("smart")).unwrap();
-        assert_eq!(spec.model.provider, "opencode-go");
-        assert_eq!(spec.model.id, "muse-ember-1.1-free");
-        assert_eq!(spec.model.variant.as_deref(), Some("max"));
+        let aliases = ModelAliases::test_aliases();
+        let want = aliases.get(ModelAlias::Smart);
+        assert_eq!(spec.model.provider, want.model.provider());
+        assert_eq!(spec.model.id, want.model.id());
+        assert_eq!(spec.model.variant, want.variant);
     }
 
     /// Опечатка в регистре алиаса — не тихая подмена моделью по умолчанию.

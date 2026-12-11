@@ -421,12 +421,11 @@ async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
 
 /// #1933: ось сложности. Смена `Complexity` строки доезжает до живой
 /// сессии: тик считает модель по текущей сложности (сдвиг алиаса
-/// flash → common, а для агента на flash под одной моделью — и сдвига
-/// не видно), а не по спавн-модели сессии. Пин держит путь
+/// flash → common), а не по спавн-модели сессии. Пин держит путь
 /// «сложность → for_stage → switch_model» на ось, где модели всплывают:
 /// smart строка (план-ревью) при Low уходит в flash-модель, при Regular
-/// остаётся smart. Под flash и common — одна и та же модель (решение
-/// владельца 11.12, #2284).
+/// остаётся smart. Синтетика фикстура (uwuwu#2312): flash и common —
+/// разные raw-модели, сдвиг пинится и по ключу алиаса.
 #[tokio::test]
 async fn complexity_change_actualizes_live_session_model() {
     use uwuwu_domain::Complexity;
@@ -437,7 +436,7 @@ async fn complexity_change_actualizes_live_session_model() {
     assert_ne!(
         models.alias_for_key_shifted("developer", Complexity::Regular),
         models.alias_for_key_shifted("developer", Complexity::High),
-        "сдвиг алиаса по сложности виден по ключу, даже когда сырые модели одинаковы"
+        "сдвиг алиаса по сложности виден по ключу"
     );
 
     // Направление оси: каждая сложность — своя модель живой сессии.
