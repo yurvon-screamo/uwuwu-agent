@@ -647,15 +647,49 @@ fn nonrow_session(id: &str, title: &str, agent: &str) -> crate::ports::SessionIn
 }
 
 /// Срез H (#2271, формулировка #2242): при полном капе и отсутствии
-/// строчных жертв преемпшен гасит busy дример- или крон-сессию
-/// (опознание: агент dreamer / тайтл ⏰), ячейки не трогает.
+/// строчных жертв преемпшен гасит busy дример-сессию (опознание: агент
+/// dreamer), ячейки не трогает. Две сцены по ревью — жертва конкретна.
 #[tokio::test]
-async fn cup_preempts_busy_dreamer_or_cron_session_2271() {
+async fn cup_preempts_busy_dreamer_session_2271() {
     let mut waiter = task(2, Status::InProgress);
     waiter.set_priority(Priority::High);
     let (u, board, sessions, _) = usecase(vec![waiter], PrState::Missing);
     sessions.extra.lock().unwrap().extend([
         nonrow_session("ses_dreamer", "🌙 дример #9", "dreamer"),
+        nonrow_session("ses_bot", "bot runner", "general"),
+        nonrow_session("ses_chat", "Чат владельца", "developer"),
+    ]);
+    let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
+
+    assert_eq!(out.preempts, 1, "слот отдан гашением нестрочной жертвы");
+    assert_eq!(
+        sessions.deleted.lock().unwrap().as_slice(),
+        ["ses_dreamer"],
+        "жертва — дример-сессия, не бот и не ручной чат"
+    );
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_dreamer"],
+        "abort предшествует delete той же сессии"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("clear#")),
+        "нестрочной жертве ячейку не снимают — её нет"
+    );
+}
+
+/// Срез H: крон-сессия (тайтл «⏰ …») — жертва тем же путём.
+#[tokio::test]
+async fn cup_preempts_busy_cron_session_2271() {
+    let mut waiter = task(2, Status::InProgress);
+    waiter.set_priority(Priority::High);
+    let (u, board, sessions, _) = usecase(vec![waiter], PrState::Missing);
+    sessions.extra.lock().unwrap().extend([
         nonrow_session("ses_cron", "⏰ крон · 10.12", ""),
         nonrow_session("ses_bot", "bot runner", "general"),
         nonrow_session("ses_chat", "Чат владельца", "developer"),
@@ -663,17 +697,12 @@ async fn cup_preempts_busy_dreamer_or_cron_session_2271() {
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
 
     assert_eq!(out.preempts, 1, "слот отдан гашением нестрочной жертвы");
-    let deleted = sessions.deleted.lock().unwrap().clone();
-    assert_eq!(deleted.len(), 1, "погашена ровно одна сессия: {deleted:?}");
-    assert!(
-        deleted[0] == "ses_dreamer" || deleted[0] == "ses_cron",
-        "жертва — дример или крон, не бот и не ручной чат: {deleted:?}"
-    );
     assert_eq!(
-        sessions.aborted.lock().unwrap().as_slice(),
-        deleted.as_slice(),
-        "abort предшествует delete той же сессии"
+        sessions.deleted.lock().unwrap().as_slice(),
+        ["ses_cron"],
+        "жертва — крон-сессия, не бот и не ручной чат"
     );
+    assert_eq!(sessions.aborted.lock().unwrap().as_slice(), ["ses_cron"]);
     assert!(
         !board
             .log

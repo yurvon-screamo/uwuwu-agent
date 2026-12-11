@@ -31,14 +31,34 @@ async fn limit_exhaustion_holds_row_without_pings_escalation_or_counters() {
 
 /// Срез F (#2271, инцидент #2244): квота zai исчерпана, а модель этапа
 /// строки — opencode-go (фикстура моделей). Гейт чужого провайдера не
-/// ставит паузу и пробу даже не вызывает.
+/// ставит паузу, пробу не вызывает — а строка получает обычный мягкий
+/// пинг (сценарий BDD тела: «мягкий пинг уходит»).
 #[tokio::test]
 async fn quota_of_other_provider_never_pauses_the_row() {
+    const NOW: u64 = 100_000_000;
     let quota = Arc::new(FakeQuota::with_provider(
         FakeQuotaState::Exhausted,
         "zai-coding-plan",
     ));
-    let (_board, _state, u) = quota_stall_fixture(Some(quota.clone()));
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        activity_ms: Some(NOW - 25 * 60_000),
+        idle_reply: true,
+        ..FakeSessions::new()
+    });
+    let state = Arc::new(MemState(Mutex::default()));
+    let u = quota_stall_usecase(board, sess.clone(), state, Some(quota.clone()));
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
         out.limit_paused, 0,
@@ -48,6 +68,12 @@ async fn quota_of_other_provider_never_pauses_the_row() {
         quota.calls.load(std::sync::atomic::Ordering::Relaxed),
         0,
         "проба чужого провайдера не вызывается вовсе (#2244: 34 тика)"
+    );
+    assert_eq!(out.soft_pings, 1, "после пропуска гейта уходит мягкий пинг");
+    let prompts = sess.prompts.lock().unwrap();
+    assert!(
+        prompts.iter().any(|p| p.contains("Soft ping")),
+        "записанный промпт — мягкий сталл-пинг в сессию строки: {prompts:?}"
     );
 }
 

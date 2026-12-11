@@ -598,6 +598,15 @@ impl TickUseCase {
                 if !t.status().is_active() {
                     continue;
                 }
+                // Срез H (#2271, ревью Low): исключение строчных сессий из
+                // нестрочного пула строится по ВСЕМ активным строкам до
+                // фильтров жертвы — строчная сессия не должна попасть в
+                // нестрочный пул по совпадению маркера (агент/тайтл).
+                if let Some(slot) = t.stage_slot() {
+                    if let Some(s) = t.session_of(slot) {
+                        row_sessions.insert(s.to_string());
+                    }
+                }
                 // #1616 (срез 5): direct-строка — не жертва преемпшена.
                 // Гашение (abort+delete сессии + снятие клейма) — фабричный
                 // «мув» по direct-строке, контракту #1357 противоречит;
@@ -622,7 +631,6 @@ impl TickUseCase {
                     .state
                     .last_spawn_ms(&bp.board, t.number(), slot)
                     .unwrap_or(0);
-                row_sessions.insert(session.to_string());
                 preempt_pool.push(PreemptCandidate {
                     gw: self.sessions.project(&bp.project).clone(),
                     nonrow: false,

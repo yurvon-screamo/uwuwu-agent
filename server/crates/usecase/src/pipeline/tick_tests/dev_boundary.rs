@@ -860,6 +860,192 @@ async fn needs_attention_return_dead_dev_session_loses_resume_record() {
     assert!(sessions.compacted.lock().unwrap().is_empty());
 }
 
+/// Common-1 раунда ревью (#2271): запасные пути dev_resume запинены, как у
+/// границы. Сцена отказа шага: attempts растёт, запись держится, поста нет.
+#[tokio::test]
+async fn resume_step_failure_increments_attempts_and_holds_record() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((93, Status::InProgress));
+    state.set_dev_resume("B", 93, Some(0));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    sessions.prompt_fails = true;
+    let (usecase, board, sessions) = boundary_usecase(
+        vec![boundary_task(93, "ses_dev")],
+        vec![],
+        sessions,
+        state.clone(),
+    );
+
+    let _ = usecase.run(&plan(Mode::Live, 7)).await;
+
+    assert_eq!(
+        state.dev_resume("B", 93),
+        Some(1),
+        "отказ шага инкрементит attempts, запись открыта на ретрай"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("comment#93=")),
+        "запасного поста до предела нет"
+    );
+    assert!(sessions.compacted.lock().unwrap().is_empty());
+}
+
+/// Common-1: на пределе попыток доставка уходит в запасной пост с хвостом,
+/// запись снимается (геометрия give_up границы).
+#[tokio::test]
+async fn resume_give_up_at_limit_posts_fallback_and_clears_record() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((94, Status::InProgress));
+    state.set_dev_resume("B", 94, Some(2));
+    state.set_last_comment_id_for("B", 94, Slot::Dev, "ses_dev", "old");
+    let comments = vec![
+        CommentRef {
+            id: "old".into(),
+            created_ms: 1000,
+            body: "старое".into(),
+        },
+        CommentRef {
+            id: "owner".into(),
+            created_ms: 3000,
+            body: "ответ владельца: делай дальше".into(),
+        },
+    ];
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    sessions.prompt_fails = true;
+    let (usecase, board, _sessions) = boundary_usecase(
+        vec![boundary_task(94, "ses_dev")],
+        comments,
+        sessions,
+        state.clone(),
+    );
+
+    let _ = usecase.run(&plan(Mode::Live, 7)).await;
+
+    let log = board.log.lock().unwrap();
+    let post = log
+        .iter()
+        .find(|line| line.starts_with("comment#94="))
+        .expect("запасной пост опубликован");
+    assert!(post.contains("Implementation phase"), "пост: {post}");
+    assert!(
+        post.contains("ответ владельца: делай дальше"),
+        "пост несёт хвост после seen: {post}"
+    );
+    assert_eq!(state.dev_resume("B", 94), None, "запись снята после поста");
+}
+
+/// Common-1: отказ запасного поста держит запись на пределе — следующий
+/// тик повторит только пост, доставка не теряется молча.
+#[tokio::test]
+async fn resume_give_up_post_failure_holds_record_at_limit() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((95, Status::InProgress));
+    state.set_dev_resume("B", 95, Some(2));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    sessions.prompt_fails = true;
+    let (usecase, board, _sessions) = boundary_usecase(
+        vec![boundary_task(95, "ses_dev")],
+        vec![],
+        sessions,
+        state.clone(),
+    );
+    board
+        .comment_fails
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+
+    let _ = usecase.run(&plan(Mode::Live, 7)).await;
+
+    assert_eq!(
+        state.dev_resume("B", 95),
+        Some(3),
+        "отказ поста удерживает запись на DELIVERY_LIMIT"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("comment#95=")),
+        "пост не опубликован"
+    );
+}
+
+/// Common-1: отказ чтения хвоста держит запись на пределе без сброса;
+/// после восстановления чтения следующий тик уходит в запасной пост.
+#[tokio::test]
+async fn resume_tail_failure_holds_at_limit_then_posts() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((96, Status::InProgress));
+    state.set_dev_resume("B", 96, Some(0));
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, board, sessions) = boundary_usecase(
+        vec![boundary_task(96, "ses_dev")],
+        vec![],
+        sessions,
+        state.clone(),
+    );
+    board
+        .comments_fails
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+
+    let _ = usecase.run(&plan(Mode::Live, 7)).await;
+    assert_eq!(
+        state.dev_resume("B", 96),
+        Some(3),
+        "отказ хвоста поднимает запись на предел, не сбрасывает её"
+    );
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+
+    board
+        .comments_fails
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    let _ = usecase.run(&plan(Mode::Live, 7)).await;
+    assert_eq!(
+        state.dev_resume("B", 96),
+        None,
+        "следующий тик: запасной пост снял запись"
+    );
+    assert!(
+        board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("comment#96=") && l.contains("Implementation phase")),
+        "запасной пост опубликован"
+    );
+}
+
 #[tokio::test]
 async fn approve_from_test_review_round_does_not_compact() {
     assert_no_boundary_compaction(
