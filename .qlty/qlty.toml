@@ -95,9 +95,11 @@ name = "bandit"
 [file_types.osv-scanner]
 globs = ["**/bun.lock"]
 
-[[plugin]]
-name = "clippy"
-
+# clippy-плагин qlty снят 11.12.2026 (#2314, из #1608): бандled-тулчейн
+# плагина (rust 1.77.2 из кеша qlty) не понимает Cargo.lock версии 4 и
+# edition2024 — каждая инвокация умирала exit 101 за сотые секунды, а
+# qlty печатал Success и «No issues»: молча пустой срез. Clippy-гейт —
+# нативный cargo clippy (CI-джоба rust + локальный гейт), не qlty.
 [[plugin]]
 name = "osv-scanner"
 

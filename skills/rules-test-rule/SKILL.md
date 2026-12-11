@@ -17,6 +17,7 @@ Your primary metric is **Resistance to Refactoring**.
 5. **One concept per test** — a test checks one thing. If a test checks multiple aspects, when it fails, it's unclear what exactly broke.
 6. **Test name = specification** — the name should read like a description of the expected behavior in natural language.
 7. **A test that never fails is useless** — just as useless as a test that always fails. If a test cannot catch a regression, it's not needed.
+8. **Configuration is not a test subject.** Do not blanket-cover application configuration with tests (field values, defaults, wiring) — a pile of config-pinning tests breaks on every config change and catches no logic regression. Check behavior at the boundaries; a config-only change is verified by the live run and the project's own config validation. (Same clause lives in `agents/tester.md` and `agents/developer.md`.)
 
 ## Mocks & Dependencies
 
