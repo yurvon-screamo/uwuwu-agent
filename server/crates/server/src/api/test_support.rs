@@ -740,7 +740,7 @@ impl TickStateStore for StubState {
         None
     }
     fn link_dreamer_session(&self, _: &str, _: &str) {}
-    fn prune_dreamer(&self, _: &std::collections::HashSet<String>) {}
+    fn prune_dreamer(&self, _: &std::collections::HashSet<String>, _now_ms: u64) {}
     fn last_spawn_ms(&self, _: &str, _: u64, _: Slot) -> Option<u64> {
         None
     }

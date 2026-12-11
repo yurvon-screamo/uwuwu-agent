@@ -75,6 +75,7 @@ analyst_wave_cooldown_ms = 900000
 analyst_cycle_limit = 3
 analyst_review_cooldown_ms = 900000
 dreamer_idle_ms = 1800000
+dreamer_max_age_ms = 604800000
 cron_dir = "cron"
 cron_run_silence_ms = 21600000
 cron_late_fire_window_ms = 86400000

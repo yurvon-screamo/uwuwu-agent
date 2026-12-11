@@ -76,6 +76,7 @@ value!(analyst_wave_cooldown_ms, u64);
 value!(analyst_cycle_limit, u32);
 value!(analyst_review_cooldown_ms, u64);
 value!(dreamer_idle_ms, u64);
+value!(dreamer_max_age_ms, u64);
 value!(cron_dir, String);
 value!(cron_run_silence_ms, u64);
 value!(cron_late_fire_window_ms, u64);

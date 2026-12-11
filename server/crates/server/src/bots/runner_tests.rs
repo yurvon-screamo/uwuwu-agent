@@ -613,7 +613,7 @@ impl TickStateStore for MemTickState {
         None
     }
     fn link_dreamer_session(&self, _source: &str, _dreamer: &str) {}
-    fn prune_dreamer(&self, _live: &std::collections::HashSet<String>) {}
+    fn prune_dreamer(&self, _live: &std::collections::HashSet<String>, _now_ms: u64) {}
     fn last_spawn_ms(&self, _b: &str, _n: u64, _s: Slot) -> Option<u64> {
         None
     }

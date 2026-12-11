@@ -47,6 +47,8 @@ fn task_uc_at(
     sessions: Arc<FakeSessions>,
     rows: Vec<Task>,
 ) -> (DreamerUseCase, Arc<FakeBoard>) {
+    // Тестовый контур сеянный по умолчанию (#2320), как dreamer_uc.
+    state.mark_dreamer_sessions_seeded();
     let board = Arc::new(FakeBoard {
         rows: rows.into(),
         log: Mutex::default(),
@@ -185,6 +187,11 @@ async fn done_task_spawns_one_task_run_with_its_sessions() {
         state.task_dream(&format!("{BOARD}#77")).map(|d| d.pos),
         Some(closed_at),
         "метка Done-цикла на месте"
+    );
+    assert_eq!(
+        state.save_count(),
+        1,
+        "durability (#2320): save сразу после метки задачного рана в том же тике"
     );
 }
 

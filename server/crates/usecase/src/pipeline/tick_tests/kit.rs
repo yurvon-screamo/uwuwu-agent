@@ -833,6 +833,12 @@ pub(super) struct MemStateInner {
     /// Связки «исходная → дример-сессия» (wakeup-сценарии, #1306).
     pub(super) dreamer_links: BTreeMap<String, String>,
 
+    /// Seed посессионного пути (#2320): по умолчанию не сеянный —
+    /// хелперы dreamer_uc/task_uc ставят флаг явно.
+    pub(super) dreamer_sessions_seeded: bool,
+    /// Счётчик save() стора — пин durability меток дримера (#2320).
+    pub(super) saves: u64,
+
     /// Задачный дример (#1956): seed-миграция и метки Done-циклов строк.
     pub(super) dreamer_task_seeded: bool,
     pub(super) dreamer_tasks: BTreeMap<String, TaskDream>,
@@ -907,6 +913,14 @@ impl MemState {
     }
     /// Последняя парная запись курсора — для сцен, проверяющих сдвиг seen.
     /// Боевой стор хранит тот же факт в `StateFile.seen`.
+    /// Число save() стора — пин «save сразу после метки» (#2320).
+    pub(super) fn save_count(&self) -> u64 {
+        self.0.lock().unwrap().saves
+    }
+    /// Снять seed-флаг посессионного пути (seed-тесты строят несеянный state).
+    pub(super) fn clear_sessions_seeded(&self) {
+        self.0.lock().unwrap().dreamer_sessions_seeded = false;
+    }
     pub(super) fn last_seen_id(&self) -> Option<String> {
         self.0
             .lock()
@@ -980,10 +994,28 @@ impl TickStateStore for MemState {
             .dreamer_links
             .insert(s.into(), d.into());
     }
-    fn prune_dreamer(&self, live: &std::collections::HashSet<String>) {
+    fn prune_dreamer(&self, live: &std::collections::HashSet<String>, now_ms: u64) {
         let mut g = self.0.lock().unwrap();
-        g.dreamer_marks.retain(|id, _| live.contains(id));
-        g.dreamer_links.retain(|source, _| live.contains(source));
+        g.dreamer_marks.retain(|id, mark| {
+            live.contains(id)
+                || match mark {
+                    DreamerMark::Forever => false,
+                    DreamerMark::UpTo(pos) => {
+                        now_ms.saturating_sub(*pos)
+                            < crate::pipeline::dreamer::TASK_DREAM_RETENTION_MS
+                    }
+                }
+        });
+        let kept_marks: std::collections::HashSet<String> =
+            g.dreamer_marks.keys().cloned().collect();
+        g.dreamer_links
+            .retain(|source, _| live.contains(source) || kept_marks.contains(source));
+    }
+    fn dreamer_sessions_seeded(&self) -> bool {
+        self.0.lock().unwrap().dreamer_sessions_seeded
+    }
+    fn mark_dreamer_sessions_seeded(&self) {
+        self.0.lock().unwrap().dreamer_sessions_seeded = true;
     }
     fn last_spawn_ms(&self, _b: &str, n: u64, s: Slot) -> Option<u64> {
         self.0
@@ -1484,6 +1516,7 @@ impl TickStateStore for MemState {
         g.master.len() != before
     }
     fn save(&self) -> UsecaseResult<()> {
+        self.0.lock().unwrap().saves += 1;
         Ok(())
     }
 }

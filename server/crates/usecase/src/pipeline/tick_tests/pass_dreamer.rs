@@ -357,38 +357,84 @@ async fn dreamer_queue_drains_past_old_threshold_while_audit_dreamer_is_live() {
 }
 
 #[tokio::test]
-async fn dreamer_prune_drops_dead_session_state() {
-    // Гигиена: метки/линки сессий вне живого скана сносятся — рост state
-    // ограничен живыми сессиями (500-граница легаси ушла, #1306).
+async fn dreamer_prune_retains_fresh_dead_marks_and_drops_stale_and_forever() {
+    // #2320: метка сессии вне живого скана сносится только старше
+    // горизонта удержания 30 суток; свежая мёртвая удерживается,
+    // Forever вне скана сносится сразу; линк идёт за меткой источника.
+    // Часы большие: DREAM_NOW мал для окна 30 суток.
+    struct FarNow(u64);
+    impl Clock for FarNow {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            self.0
+        }
+    }
+    let now = 40 * 24 * 60 * 60_000u64;
+    let fresh = now - 40 * 60_000;
+    let stale = now - crate::pipeline::dreamer::TASK_DREAM_RETENTION_MS - 1000;
     let state = Arc::new(MemState(Mutex::default()));
-    state.mark_dreamer("ses_live", DreamerMark::UpTo(DREAM_NOW - 40 * 60_000));
-    state.mark_dreamer("ses_dead", DreamerMark::UpTo(DREAM_NOW - 40 * 60_000));
-    state.link_dreamer_session("ses_live", "ses_l1");
-    state.link_dreamer_session("ses_dead", "ses_d1");
+    state.mark_dreamer_sessions_seeded();
+    state.mark_dreamer("ses_live", DreamerMark::UpTo(fresh));
+    state.mark_dreamer("ses_fresh_dead", DreamerMark::UpTo(fresh));
+    state.mark_dreamer("ses_stale_dead", DreamerMark::UpTo(stale));
+    state.mark_dreamer("ses_forever_dead", DreamerMark::Forever);
+    state.link_dreamer_session("ses_fresh_dead", "ses_fd");
+    state.link_dreamer_session("ses_stale_dead", "ses_sd");
+    state.link_dreamer_session("ses_forever_dead", "ses_fd2");
     let sessions = Arc::new(FakeSessions::new());
-
-    // живая сессия — сама в скане (кандидат); ses_target/ses_dead вне него
     sessions
         .extra
         .lock()
         .unwrap()
         .push(crate::ports::SessionInfo {
-            updated_ms: DREAM_NOW - 31 * 60_000,
+            updated_ms: now - 31 * 60_000,
             ..fake_session("ses_live", "developer", "succeeded", 700, false)
         });
-    let u = dreamer_uc(state.clone(), sessions, 7);
+    let u = DreamerUseCase {
+        sessions: Arc::new(SessionRouter::uniform(sessions)),
+        state: state.clone(),
+        clock: Arc::new(FarNow(now)),
+        models: Arc::new(crate::spawn_models::models_fixture()),
+        checkout: "/tmp/checkout".into(),
+        cup: 7,
+        peak: PeakWindow::default(),
+        tasks: None,
+    };
     assert_eq!(u.tick().await.unwrap(), 1);
-    assert!(
-        state.dreamer_mark("ses_dead").is_none(),
-        "метка мёртвой сессии снесена"
+    assert_eq!(
+        state.dreamer_mark("ses_fresh_dead"),
+        Some(DreamerMark::UpTo(fresh)),
+        "свежая мёртвая метка удержана горизонтом"
+    );
+    assert_eq!(
+        state.dreamer_session("ses_fresh_dead").as_deref(),
+        Some("ses_fd"),
+        "линк удержанной метки на месте"
     );
     assert!(
-        state.dreamer_session("ses_dead").is_none(),
-        "линк мёртвой сессии снесён"
+        state.dreamer_mark("ses_stale_dead").is_none(),
+        "метка старше горизонта снесена"
+    );
+    assert!(
+        state.dreamer_session("ses_stale_dead").is_none(),
+        "линк снесён вместе с меткой источника"
+    );
+    assert!(
+        state.dreamer_mark("ses_forever_dead").is_none(),
+        "Forever вне живого скана сносится сразу"
+    );
+    assert!(
+        state.dreamer_session("ses_forever_dead").is_none(),
+        "линк Forever-источника снесён вместе с меткой"
     );
     assert_eq!(
         state.dreamer_mark("ses_live"),
-        Some(DreamerMark::UpTo(DREAM_NOW - 31 * 60_000)),
+        Some(DreamerMark::UpTo(now - 31 * 60_000)),
         "живая сессия обработана штатно"
     );
 }
@@ -713,4 +759,111 @@ async fn dreamer_reply_probe_aggregates_executor_failures() {
         text.contains("default") && text.contains("node-b"),
         "{text}"
     );
+}
+
+#[tokio::test]
+async fn sessions_seed_marks_live_sessions_without_spawning() {
+    // #2302/#2320: первый полный тик несеянного состояния помечает
+    // живые сессии позицией их активности, шторма ретро-ранов нет.
+    use crate::pipeline::degraded_list_support::has_exact_field;
+
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    sessions.extra.lock().unwrap().push(revived_target());
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(crate::ports::SessionInfo {
+            updated_ms: DREAM_NOW - 61 * 60_000,
+            ..fake_session("ses_other", "developer", "succeeded", 700, false)
+        });
+    let u = dreamer_uc(state.clone(), sessions.clone(), 7);
+    state.clear_sessions_seeded();
+    let (guard, records) = trap_events();
+    let spawned = u.tick().await.unwrap();
+    drop(guard);
+    assert_eq!(spawned, 0, "seed не спавнит");
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+    assert!(sessions.spawned.lock().unwrap().is_empty());
+    assert_eq!(
+        state.dreamer_mark("ses_target"),
+        Some(DreamerMark::UpTo(DREAM_NOW - 31 * 60_000)),
+        "сессия помечена позицией активности"
+    );
+    assert_eq!(
+        state.dreamer_mark("ses_other"),
+        Some(DreamerMark::UpTo(DREAM_NOW - 61 * 60_000))
+    );
+    assert!(state.dreamer_sessions_seeded(), "seed зафиксирован");
+    assert!(state.save_count() >= 1, "seed сохранён сразу");
+    let records = records.lock().unwrap();
+    assert!(
+        has_exact_field(&records, "event", "dreamer.sessions_seeded"),
+        "seed виден в логе: {records:?}"
+    );
+    assert!(
+        has_exact_field(&records, "rows", "2"),
+        "rows называет число посеянных: {records:?}"
+    );
+}
+
+#[tokio::test]
+async fn dreamer_spawn_saves_state_in_same_tick() {
+    // #2302/#2320 durability: save сразу после mark_dreamer в том же тике.
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_dreamer("ses_target", DreamerMark::UpTo(DREAM_NOW - 40 * 60_000));
+    let sessions = Arc::new(FakeSessions::new());
+    sessions.extra.lock().unwrap().push(revived_target());
+    let u = dreamer_uc(state.clone(), sessions, 7);
+    assert_eq!(u.tick().await.unwrap(), 1);
+    assert_eq!(state.save_count(), 1, "ровно один save после метки спавна");
+}
+
+#[tokio::test]
+async fn session_older_than_max_age_is_not_a_candidate() {
+    // #2302/#2320 горизонт: старше dreamer_max_age_ms (7 суток в фикстуре)
+    // — не кандидат даже без метки. Часы большие: DREAM_NOW мал для суток.
+    struct FarNow(u64);
+    impl Clock for FarNow {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            self.0
+        }
+    }
+    let now = 40 * 24 * 60 * 60_000u64;
+    let day_ms = 24 * 60 * 60_000u64;
+    for (age_days, expected) in [(8u64, 0usize), (4, 1), (6, 1)] {
+        let state = Arc::new(MemState(Mutex::default()));
+        state.mark_dreamer_sessions_seeded();
+        let sessions = Arc::new(FakeSessions::new());
+        sessions
+            .extra
+            .lock()
+            .unwrap()
+            .push(crate::ports::SessionInfo {
+                updated_ms: now - age_days * day_ms,
+                ..fake_session("ses_old", "developer", "succeeded", 700, false)
+            });
+        let u = DreamerUseCase {
+            sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
+            state,
+            clock: Arc::new(FarNow(now)),
+            models: Arc::new(crate::spawn_models::models_fixture()),
+            checkout: "/tmp/checkout".into(),
+            cup: 7,
+            peak: PeakWindow::default(),
+            tasks: None,
+        };
+        assert_eq!(
+            u.tick().await.unwrap(),
+            expected,
+            "возраст {age_days} суток при горизонте 7 суток"
+        );
+    }
 }

@@ -804,8 +804,16 @@ pub trait TickStateStore: Send + Sync {
     fn dreamer_session(&self, source: &str) -> Option<String>;
     fn link_dreamer_session(&self, source: &str, dreamer: &str);
     /// Гигиена: метки и линки сессий, которых нет в живом union-скане,
-    /// сносятся (рост state ограничен живыми сессиями, #1306).
-    fn prune_dreamer(&self, live: &std::collections::HashSet<String>);
+    /// сносятся по удержанию 30 суток (рост state ограничен, #1306, #2320):
+    /// свежая мёртвая метка удерживается, Forever вне скана сносится сразу.
+    fn prune_dreamer(&self, live: &std::collections::HashSet<String>, now_ms: u64);
+    /// Seed посессионного пути выполнен: существующие сессии помечены
+    /// без спавна (иначе деплой штормит ретро-бэклог, #2302/#2320).
+    /// Дефолт false — фейки без контура дримера живут прежней семантикой.
+    fn dreamer_sessions_seeded(&self) -> bool {
+        false
+    }
+    fn mark_dreamer_sessions_seeded(&self) {}
     /// Анти-шторм: ms последнего спавна слота строки (cooldown).
     fn last_spawn_ms(&self, board: &str, number: u64, slot: Slot) -> Option<u64>;
     fn mark_spawn(&self, board: &str, number: u64, slot: Slot, at_ms: u64);

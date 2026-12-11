@@ -63,6 +63,7 @@ pub struct RuntimeValues {
     pub analyst_cycle_limit: u32,
     pub analyst_review_cooldown_ms: u64,
     pub dreamer_idle_ms: u64,
+    pub dreamer_max_age_ms: u64,
     pub cron_dir: String,
     pub cron_run_silence_ms: u64,
     pub cron_late_fire_window_ms: u64,
