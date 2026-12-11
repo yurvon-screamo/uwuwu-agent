@@ -221,6 +221,16 @@ async fn board_crud_sessions_comments_body_goals() {
         .post_comment_as(n, "x", "owner", Some(999_999_999))
         .await
         .is_err());
+    // Пин #1531 (tester): пустой и пробельный комментарий не принимаются —
+    // UI блокирует пустоту на клиенте, сервер обязан отклонять сам.
+    assert!(board
+        .post_comment_as(n, "", "owner", None)
+        .await
+        .is_err());
+    assert!(board
+        .post_comment_as(n, "   ", "owner", None)
+        .await
+        .is_err());
 
     // Цели: последовательность не сталкивает проекты (Common-4).
     let g1 = board
