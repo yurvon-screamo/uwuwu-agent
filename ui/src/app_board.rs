@@ -95,6 +95,24 @@ impl App {
         resp.clicked()
     }
 
+    /// Заголовок колонки доски: имя, счётчик, кнопка сворачивания «В работе».
+    fn column_header(col: &mut egui::Ui, name: &str, count: usize, collapsed: bool) -> bool {
+        let danger = name == "Требуется внимания";
+        col.label(
+            RichText::new(format!("{name} · {count}"))
+                .strong()
+                .color(if danger { theme::ERROR } else { theme::TEXT }),
+        );
+        name == "В работе"
+            && col
+                .button(if collapsed {
+                    "Развернуть"
+                } else {
+                    "Свернуть"
+                })
+                .clicked()
+    }
+
     /// Колонки доски: заголовки групп и карточки; возвращает (кликнутую, тоггл сворачивания).
     fn board_columns(
         &mut self,
@@ -108,21 +126,7 @@ impl App {
             for (gi, (name, _statuses)) in GROUPS.iter().enumerate() {
                 let col = &mut cols[gi];
                 let rows = &columns_data[gi];
-                let danger = *name == "Требуется внимания";
-                col.label(
-                    RichText::new(format!("{name} · {}", rows.len()))
-                        .strong()
-                        .color(if danger { theme::ERROR } else { theme::TEXT }),
-                );
-                if *name == "В работе"
-                    && col
-                        .button(if collapsed {
-                            "Развернуть"
-                        } else {
-                            "Свернуть"
-                        })
-                        .clicked()
-                {
+                if Self::column_header(col, name, rows.len(), collapsed) {
                     toggle_collapse = true;
                 }
                 col.separator();
@@ -298,7 +302,14 @@ impl App {
             ui.separator();
         }
         if let Some(rid) = self.reply_to {
-            ui.label(RichText::new(format!("Ответ на комментарий #{rid}")).color(theme::TEXT_DIM));
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("Ответ на комментарий #{rid}")).color(theme::TEXT_DIM),
+                );
+                if ui.small_button("Снять ответ").clicked() {
+                    self.reply_to = None;
+                }
+            });
         }
         ui.text_edit_multiline(&mut self.comment_text);
         if ui.button("Отправить").clicked() && !self.comment_text.trim().is_empty() {

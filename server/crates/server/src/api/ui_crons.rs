@@ -179,10 +179,17 @@ pub(crate) async fn edit_cron(
                     }
                     None => {
                         if let Ok(Some(snap)) = ui.wiki.read_doc_with_sha(&slug).await {
-                            let _ = ui
+                            if let Err(e) = ui
                                 .wiki
                                 .delete_doc(&slug, &snap.blob_sha, "cron edit rollback")
-                                .await;
+                                .await
+                            {
+                                tracing::error!(event = "cron.rollback_failed", slug = %slug, error = %e, "Откат правки крона не выполнен");
+                                return err(
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    &format!("roundtrip не пройден; откат не выполнен: {e}"),
+                                );
+                            }
                         }
                     }
                 }

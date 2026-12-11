@@ -114,16 +114,15 @@ impl Schedule {
         }
     }
 
-    /// Следующий момент файра строго после `after_ms` при факте `last_run`:
-    /// минутный скан через тот же is_due (семантика одна на показ и на файр).
-    /// Once — до 370 суток, остальные виды — 9 суток (cron-expr плотнее).
+    /// Следующий момент файра строго после `after_ms` при факте `last_run`.
+    /// Once считается напрямую из варианта расписания; остальные виды —
+    /// минутный скан через тот же is_due на горизонте 9 суток.
     pub fn next_fire_ms(&self, after_ms: u64, last_run: Option<u64>) -> Option<u64> {
         if let ScheduleKind::Once { at, on } = &self.kind {
             // Прямой расчёт момента вместо минутного скана на 370 суток.
             if last_run.is_some() {
                 return None;
             }
-            let (_, _, _, _, _) = jst_fields(after_ms);
             let day_index = ((after_ms / 1000 + 9 * 3600) / 86_400) as i64;
             let (y0, _, _) = civil_from_days(day_index);
             let (day, month) = on.parts();

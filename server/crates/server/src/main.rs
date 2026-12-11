@@ -576,283 +576,61 @@ fn build_tool_hub(
     (tool_hub, writer_for_ui, crons_usecase)
 }
 
-async fn run(
-    cfg: Config,
-    secrets: config::Secrets,
+/// Сборка сайдкаров тика (вынесено из run() под гейт сложности, раунд 4).
+/// Поля конфига, читаемые сборкой сайдкаров (вид cfg из run()).
+struct SidecarCfgView {
+    sweep_days: u32,
+    env_gc_hours: u32,
+    env_gc_observe: bool,
+    pipeline: config::PipelineCfg,
+    compact: Option<config::CompactCfg>,
+}
+
+struct SidecarDeps {
+    boards_info: Vec<(String, String, String)>,
+    wiki: Arc<dyn uwuwu_usecase::WikiRepo>,
+    sessions: Arc<uwuwu_usecase::SessionRouter>,
+    clock: Arc<dyn uwuwu_usecase::Clock>,
+    spawn_models: Arc<uwuwu_usecase::SpawnModels>,
     plan: Arc<uwuwu_usecase::TickPlan>,
-    config_path: PathBuf,
-) -> Result<(), String> {
-    if run_import_if_requested(&cfg, &secrets, &plan).await? {
-        return Ok(());
-    }
-    let wiring = build_board_wiring(&cfg, &secrets, &plan).await?;
-    let board = wiring.board;
-    let field_store = wiring.field_store;
-    let memory_hub = wiring.memory_hub;
-    let github_hub = wiring.github_hub;
-    let pg_hub = wiring.pg_hub;
-    let pg_pool = wiring.pg_pool;
-    // Исполнители и роутер «проект → executor» (#1203)
-    let clock = Arc::new(clock::SystemClock);
-    let sessions = build_sessions(&cfg, &secrets, clock.clone())?;
-    // PR-гейт: диспетчер по хосту PR-URL — GitHub + Gitea (#1269)
-    let prs = Arc::new(prgate::RoutedPrGateway::new(
-        github::GhPrGateway::new(secrets.gh_token.clone()),
-        gitea::GiteaPrGateway::new(secrets.gitea_tokens.clone()),
-    ));
-    let state_path = cfg.state_path(&config_path);
-    let state = Arc::new(state::JsonStateStore::load(state_path, clock.clone()));
-    // undo-журнал чистки (#1158): файл рядом со state.json на volume
-    let clean_journals = Arc::new(clean_journal::JsonCleanJournals::load(
-        cfg.state_path(&config_path).with_file_name("undo.json"),
-    ));
-    // write-ahead pre-image журнал rename статуса (#1447): рядом со state.json
-    let rename_preimages = Arc::new(rename_journal::JsonStatusPreImages::load(
-        cfg.state_path(&config_path)
-            .with_file_name("rename-pre-image.json"),
-    ));
-    // Два слоя карты моделей (#1684): алиасы несут raw, агенты ссылаются
-    // на алиас. Ошибка любого слоя — отказ старта, не тихий фоллбэк.
-    let spawn_models = Arc::new(uwuwu_usecase::SpawnModels::from_config(
-        &cfg.executor.model_aliases,
-        &cfg.executor.models,
-        &cfg.pipeline.peak_provider,
-    )?);
-    // Проба квоты подписки провайдера (#1477): opt-in владельца ([quota]).
-    // Секция без ключа-env — громкий старт-отказ (прецедент [notify]:
-    // включённая секция молча без ключа — «док врёт»).
-    let quota: Option<Arc<dyn uwuwu_usecase::QuotaProbe>> = match cfg.quota.as_ref() {
-        Some(q) => {
-            let probe = quota::quota_probe_from_cfg(q).map_err(|e| e.to_string())?;
-            tracing::info!(
-                event = "quota.enabled",
-                base_url = %q.base_url,
-                "Проба квоты включена: лимитная тишина сталл-детекта без эскалации"
-            );
-            Some(probe)
-        }
-        None => None,
+    state: Arc<state::JsonStateStore>,
+    notify: Option<(Arc<dyn uwuwu_usecase::TelegramGateway>, i64)>,
+    board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
+    usecase: Arc<uwuwu_usecase::TickUseCase>,
+    semantic_backend: Option<Arc<dyn uwuwu_usecase::SemanticBackend>>,
+    sweep_days: u32,
+    env_gc_hours: u32,
+    env_gc_observe: bool,
+    pipeline: config::PipelineCfg,
+    compact: Option<config::CompactCfg>,
+}
+
+fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
+    let SidecarDeps {
+        boards_info,
+        wiki,
+        sessions,
+        clock,
+        spawn_models,
+        plan,
+        state,
+        notify,
+        board,
+        usecase,
+        semantic_backend,
+        sweep_days,
+        env_gc_hours,
+        env_gc_observe,
+        pipeline,
+        compact,
+    } = deps;
+    let cfg = SidecarCfgView {
+        sweep_days,
+        env_gc_hours,
+        env_gc_observe,
+        pipeline,
+        compact,
     };
-    let usecase = Arc::new(TickUseCase {
-        board: board.clone(),
-        sessions: sessions.clone(),
-        prs: prs.clone(),
-        clock: clock.clone(),
-        state: state.clone(),
-        models: spawn_models.clone(),
-        boot_ms: clock.now_ms(),
-        quota,
-    });
-
-    let mode_label: &'static str = match plan.mode {
-        uwuwu_usecase::Mode::Observe => "observe",
-        uwuwu_usecase::Mode::Live => "live",
-    };
-    // Query-вьюхи для MCP-инструментов (чтения)
-    let boards_cfg: Vec<(String, String)> = plan
-        .boards
-        .iter()
-        .map(|b| (b.project.clone(), b.board.clone()))
-        .collect();
-    let task_view = Arc::new(uwuwu_usecase::TaskView::new(
-        board.clone(),
-        boards_cfg.clone(),
-        cfg.hub.repo.clone(),
-    ));
-    // Реестр целей (#1216): milestones hub-репо, префикс [проект] в
-    // тайтле; memory-стенд отвечает «не заведены» (GoalsRepo мок-реализация).
-    let goals_repo: Arc<dyn uwuwu_usecase::GoalsRepo> = match &memory_hub {
-        Some(mem) => mem.clone(),
-        None => {
-            if let Some(pg) = &pg_hub {
-                pg.clone()
-            } else {
-                github_hub
-                    .clone()
-                    .expect("github hub построен вне memory-режима")
-            }
-        }
-    };
-    let goals_view = Arc::new(uwuwu_usecase::GoalsView::new(
-        goals_repo,
-        boards_cfg.iter().map(|(p, _)| p.clone()).collect(),
-        if pg_hub.is_some() {
-            String::new()
-        } else {
-            format!("https://github.com/{}/milestones", cfg.hub.repo)
-        },
-    ));
-    // PostgreSQL вики и поиска (uwuwu#2216): пул и миграции до адаптеров,
-    // одноразовый импорт на буте по метке db_meta (флаг env только до
-    // переключения). Вне memory-драйвера DATABASE_URL обязателен (secrets).
-    let wiki_pool: Option<deadpool_postgres::Pool> = match memory_hub {
-        Some(_) => None,
-        None => {
-            let pool = pg_pool.clone().expect("pg pool собран выше");
-            let bootstrap_flag = std::env::var("UWUWU_WIKI_BOOTSTRAP")
-                .map(|v| v == "1")
-                .unwrap_or(false);
-            wiki::bootstrap::ensure_imported(
-                &pool,
-                &cfg.hub.repo,
-                "main",
-                &secrets.gh_token,
-                bootstrap_flag,
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-            Some(pool)
-        }
-    };
-    let wiki: Arc<dyn uwuwu_usecase::WikiRepo> = match &memory_hub {
-        Some(mem) => mem.clone(),
-        None => Arc::new(wiki::PostgresWiki::new(
-            wiki_pool.clone().expect("pool собран вне memory-режима"),
-        )),
-    };
-    // Семантика: PostgreSQL/pgvector + локальная Ollama через релей (#1687, #2216).
-    // Включение — наличием UWUWU_EMBED_URL; без неё поиск честно без индекса.
-    // Отказ открытия (размерность/доступность PG) — громкий отказ старта.
-    let embed_url = std::env::var("UWUWU_EMBED_URL")
-        .ok()
-        .filter(|v| !v.is_empty());
-    let semantic_backend: Option<Arc<dyn uwuwu_usecase::SemanticBackend>> = match embed_url {
-        Some(url) => {
-            let embed: Arc<dyn search::Embedder> =
-                Arc::new(search::OllamaEmbeddings::new(url, search::embed_model()));
-            // github-хаб индексирует и задачи (юзер-стори «по вики/задачам»)
-            let issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>> = github_hub
-                .clone()
-                .map(|gh| gh as Arc<dyn uwuwu_usecase::IssueIndexSource>)
-                .or_else(|| {
-                    pg_hub
-                        .clone()
-                        .map(|pg| pg as Arc<dyn uwuwu_usecase::IssueIndexSource>)
-                });
-            let pool = wiki_pool
-                .clone()
-                .ok_or_else(|| "semantic: PostgreSQL-пул недоступен в memory-режиме".to_string())?;
-            let backend = search::PgSemanticBackend::open(pool, wiki.clone(), issues, embed)
-                .await
-                .map_err(|e| e.to_string())?;
-            Some(Arc::new(backend) as Arc<dyn uwuwu_usecase::SemanticBackend>)
-        }
-        None => None,
-    };
-    let search_usecase = Arc::new(uwuwu_usecase::SearchUseCase {
-        semantic: semantic_backend.clone(),
-    });
-
-    // Blob-канал (#1292): сборка из env — см. build_blob_usecase.
-    let blobs_usecase = build_blob_usecase(&cfg.blob)?;
-
-    // Хранилище секретов (#1892): redb рядом со state.json — см. build_secrets_usecase.
-    let secrets_usecase = build_secrets_usecase(&cfg, &config_path);
-
-    // Писатель один: комментарий вопроса/ответа публикуется тем же
-    // write-путём, что и обычный коммент (#2007).
-    let task_writer = Arc::new(uwuwu_usecase::TaskWriteUseCase {
-        board: board.clone(),
-        fields: field_store,
-        boards: boards_cfg.clone(),
-        clock: clock.clone(),
-        state: state.clone(),
-    });
-    let questions = Arc::new(uwuwu_usecase::QuestionsUseCase {
-        board: board.clone(),
-        boards: boards_cfg.clone(),
-        sessions: sessions.clone(),
-        state: state.clone(),
-        clock: clock.clone(),
-        writer: task_writer.clone(),
-    });
-
-    let (tool_hub, writer_for_ui, crons_usecase) = build_tool_hub(ToolHubParts {
-        task_writer,
-        blobs_usecase,
-        secrets_usecase,
-        task_view,
-        goals_view,
-        wiki: wiki.clone(),
-        questions,
-        boards_cfg: boards_cfg.clone(),
-        clock: clock.clone(),
-        sessions: sessions.clone(),
-        search_usecase: search_usecase.clone(),
-        clean_journals,
-        rename_preimages,
-        memory_hub: memory_hub.clone(),
-        pg_hub: pg_hub.clone(),
-        github_hub: github_hub.clone(),
-        spawn_models: spawn_models.clone(),
-        projects_checkout: plan
-            .boards
-            .iter()
-            .map(|b| (b.project.clone(), b.checkout.clone()))
-            .collect(),
-        cup: plan.policy.cup,
-        state: state.clone() as Arc<dyn uwuwu_usecase::CronStateStore>,
-    });
-
-    let ui_state: Option<Arc<api::ui::UiState>> = pg_hub.as_ref().map(|pg| {
-        Arc::new(api::ui::UiState {
-            pg: pg.clone(),
-            writer: writer_for_ui.clone(),
-            sessions: sessions.clone(),
-            wiki: wiki.clone(),
-            crons: crons_usecase.clone(),
-            boards: boards_cfg.clone(),
-        })
-    });
-    let http_state = Arc::new(api::AppState {
-        mode: mode_label,
-        wiki_db: wiki_pool.clone(),
-        gate_cookie: secrets.opencode_gate_cookie.clone().map(Arc::new),
-        ui: ui_state,
-    });
-    // OAuth 2.1 для MCP-клиентов (#1814): единственный гейт /mcp
-    // (#2318). Секция [oauth] отсутствует — None: /mcp fail-closed 401.
-    // Секция без env не доезжает сюда: secrets() отказал на старте.
-    let mut app = api::http_router(http_state);
-    let mut mcp_oauth = None;
-    if let (Some(oauth_cfg), Some(password)) = (&cfg.oauth, &secrets.oauth_login_password) {
-        let (oauth_routes, gate) = api::build_oauth(
-            oauth_cfg,
-            password,
-            clock.clone(),
-            &cfg.state_path(&config_path),
-        )
-        .await?;
-        app = app.merge(oauth_routes);
-        mcp_oauth = Some(gate);
-    }
-    let mcp_state = Arc::new(api::McpState {
-        tools: tool_hub,
-        oauth: mcp_oauth,
-    });
-    let app = app.merge(api::mcp_router(mcp_state));
-
-    // ТГ-сигнализация инцидентов и кроновых сбоев (#1281, UC-02): строится
-    // до сайдкаров — крон-сайдкар несёт notify в CronUseCase (#1480).
-    let notify = cfg
-        .tg_notify()
-        // run() возвращает String; префикс «конфиг:» сохраняем из Display
-        // ConfigError (BootError-конверсия — вне скоупа #1281)
-        .map_err(|e| format!("конфиг: {e}"))?
-        .map(|(token, chat)| {
-            (
-                Arc::new(tg::TelegramClient::new(token))
-                    as Arc<dyn uwuwu_usecase::tg::TelegramGateway>,
-                chat,
-            )
-        });
-
-    // Сателлиты конвейера: кроны (вики-носитель), триаж черновиков, дример
-    let boards_info: Vec<(String, String, String)> = plan
-        .boards
-        .iter()
-        .map(|b| (b.project.clone(), b.board.clone(), b.checkout.clone()))
-        .collect();
     let mut sidecars: Vec<Sidecar> = Vec::new();
     // observe — полностью без мутаций: сайдкары (кроны/триаж/дример/семантика)
     // не исполняются, решения видны только в логе основного тика
@@ -1138,6 +916,304 @@ async fn run(
             }),
         });
     }
+    sidecars
+}
+
+async fn run(
+    cfg: Config,
+    secrets: config::Secrets,
+    plan: Arc<uwuwu_usecase::TickPlan>,
+    config_path: PathBuf,
+) -> Result<(), String> {
+    if run_import_if_requested(&cfg, &secrets, &plan).await? {
+        return Ok(());
+    }
+    let wiring = build_board_wiring(&cfg, &secrets, &plan).await?;
+    let board = wiring.board;
+    let field_store = wiring.field_store;
+    let memory_hub = wiring.memory_hub;
+    let github_hub = wiring.github_hub;
+    let pg_hub = wiring.pg_hub;
+    let pg_pool = wiring.pg_pool;
+    // Исполнители и роутер «проект → executor» (#1203)
+    let clock = Arc::new(clock::SystemClock);
+    let sessions = build_sessions(&cfg, &secrets, clock.clone())?;
+    // PR-гейт: диспетчер по хосту PR-URL — GitHub + Gitea (#1269)
+    let prs = Arc::new(prgate::RoutedPrGateway::new(
+        github::GhPrGateway::new(secrets.gh_token.clone()),
+        gitea::GiteaPrGateway::new(secrets.gitea_tokens.clone()),
+    ));
+    let state_path = cfg.state_path(&config_path);
+    let state = Arc::new(state::JsonStateStore::load(state_path, clock.clone()));
+    // undo-журнал чистки (#1158): файл рядом со state.json на volume
+    let clean_journals = Arc::new(clean_journal::JsonCleanJournals::load(
+        cfg.state_path(&config_path).with_file_name("undo.json"),
+    ));
+    // write-ahead pre-image журнал rename статуса (#1447): рядом со state.json
+    let rename_preimages = Arc::new(rename_journal::JsonStatusPreImages::load(
+        cfg.state_path(&config_path)
+            .with_file_name("rename-pre-image.json"),
+    ));
+    // Два слоя карты моделей (#1684): алиасы несут raw, агенты ссылаются
+    // на алиас. Ошибка любого слоя — отказ старта, не тихий фоллбэк.
+    let spawn_models = Arc::new(uwuwu_usecase::SpawnModels::from_config(
+        &cfg.executor.model_aliases,
+        &cfg.executor.models,
+        &cfg.pipeline.peak_provider,
+    )?);
+    // Проба квоты подписки провайдера (#1477): opt-in владельца ([quota]).
+    // Секция без ключа-env — громкий старт-отказ (прецедент [notify]:
+    // включённая секция молча без ключа — «док врёт»).
+    let quota: Option<Arc<dyn uwuwu_usecase::QuotaProbe>> = match cfg.quota.as_ref() {
+        Some(q) => {
+            let probe = quota::quota_probe_from_cfg(q).map_err(|e| e.to_string())?;
+            tracing::info!(
+                event = "quota.enabled",
+                base_url = %q.base_url,
+                "Проба квоты включена: лимитная тишина сталл-детекта без эскалации"
+            );
+            Some(probe)
+        }
+        None => None,
+    };
+    let usecase = Arc::new(TickUseCase {
+        board: board.clone(),
+        sessions: sessions.clone(),
+        prs: prs.clone(),
+        clock: clock.clone(),
+        state: state.clone(),
+        models: spawn_models.clone(),
+        boot_ms: clock.now_ms(),
+        quota,
+    });
+
+    let mode_label: &'static str = match plan.mode {
+        uwuwu_usecase::Mode::Observe => "observe",
+        uwuwu_usecase::Mode::Live => "live",
+    };
+    // Query-вьюхи для MCP-инструментов (чтения)
+    let boards_cfg: Vec<(String, String)> = plan
+        .boards
+        .iter()
+        .map(|b| (b.project.clone(), b.board.clone()))
+        .collect();
+    let task_view = Arc::new(uwuwu_usecase::TaskView::new(
+        board.clone(),
+        boards_cfg.clone(),
+        cfg.hub.repo.clone(),
+    ));
+    // Реестр целей (#1216): milestones hub-репо, префикс [проект] в
+    // тайтле; memory-стенд отвечает «не заведены» (GoalsRepo мок-реализация).
+    let goals_repo: Arc<dyn uwuwu_usecase::GoalsRepo> = match &memory_hub {
+        Some(mem) => mem.clone(),
+        None => {
+            if let Some(pg) = &pg_hub {
+                pg.clone()
+            } else {
+                github_hub
+                    .clone()
+                    .expect("github hub построен вне memory-режима")
+            }
+        }
+    };
+    let goals_view = Arc::new(uwuwu_usecase::GoalsView::new(
+        goals_repo,
+        boards_cfg.iter().map(|(p, _)| p.clone()).collect(),
+        if pg_hub.is_some() {
+            String::new()
+        } else {
+            format!("https://github.com/{}/milestones", cfg.hub.repo)
+        },
+    ));
+    // PostgreSQL вики и поиска (uwuwu#2216): пул и миграции до адаптеров,
+    // одноразовый импорт на буте по метке db_meta (флаг env только до
+    // переключения). Вне memory-драйвера DATABASE_URL обязателен (secrets).
+    let wiki_pool: Option<deadpool_postgres::Pool> = match memory_hub {
+        Some(_) => None,
+        None => {
+            let pool = pg_pool.clone().expect("pg pool собран выше");
+            let bootstrap_flag = std::env::var("UWUWU_WIKI_BOOTSTRAP")
+                .map(|v| v == "1")
+                .unwrap_or(false);
+            wiki::bootstrap::ensure_imported(
+                &pool,
+                &cfg.hub.repo,
+                "main",
+                &secrets.gh_token,
+                bootstrap_flag,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Some(pool)
+        }
+    };
+    let wiki: Arc<dyn uwuwu_usecase::WikiRepo> = match &memory_hub {
+        Some(mem) => mem.clone(),
+        None => Arc::new(wiki::PostgresWiki::new(
+            wiki_pool.clone().expect("pool собран вне memory-режима"),
+        )),
+    };
+    // Семантика: PostgreSQL/pgvector + локальная Ollama через релей (#1687, #2216).
+    // Включение — наличием UWUWU_EMBED_URL; без неё поиск честно без индекса.
+    // Отказ открытия (размерность/доступность PG) — громкий отказ старта.
+    let embed_url = std::env::var("UWUWU_EMBED_URL")
+        .ok()
+        .filter(|v| !v.is_empty());
+    let semantic_backend: Option<Arc<dyn uwuwu_usecase::SemanticBackend>> = match embed_url {
+        Some(url) => {
+            let embed: Arc<dyn search::Embedder> =
+                Arc::new(search::OllamaEmbeddings::new(url, search::embed_model()));
+            // github-хаб индексирует и задачи (юзер-стори «по вики/задачам»)
+            let issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>> = github_hub
+                .clone()
+                .map(|gh| gh as Arc<dyn uwuwu_usecase::IssueIndexSource>)
+                .or_else(|| {
+                    pg_hub
+                        .clone()
+                        .map(|pg| pg as Arc<dyn uwuwu_usecase::IssueIndexSource>)
+                });
+            let pool = wiki_pool
+                .clone()
+                .ok_or_else(|| "semantic: PostgreSQL-пул недоступен в memory-режиме".to_string())?;
+            let backend = search::PgSemanticBackend::open(pool, wiki.clone(), issues, embed)
+                .await
+                .map_err(|e| e.to_string())?;
+            Some(Arc::new(backend) as Arc<dyn uwuwu_usecase::SemanticBackend>)
+        }
+        None => None,
+    };
+    let search_usecase = Arc::new(uwuwu_usecase::SearchUseCase {
+        semantic: semantic_backend.clone(),
+    });
+
+    // Blob-канал (#1292): сборка из env — см. build_blob_usecase.
+    let blobs_usecase = build_blob_usecase(&cfg.blob)?;
+
+    // Хранилище секретов (#1892): redb рядом со state.json — см. build_secrets_usecase.
+    let secrets_usecase = build_secrets_usecase(&cfg, &config_path);
+
+    // Писатель один: комментарий вопроса/ответа публикуется тем же
+    // write-путём, что и обычный коммент (#2007).
+    let task_writer = Arc::new(uwuwu_usecase::TaskWriteUseCase {
+        board: board.clone(),
+        fields: field_store,
+        boards: boards_cfg.clone(),
+        clock: clock.clone(),
+        state: state.clone(),
+    });
+    let questions = Arc::new(uwuwu_usecase::QuestionsUseCase {
+        board: board.clone(),
+        boards: boards_cfg.clone(),
+        sessions: sessions.clone(),
+        state: state.clone(),
+        clock: clock.clone(),
+        writer: task_writer.clone(),
+    });
+
+    let (tool_hub, writer_for_ui, crons_usecase) = build_tool_hub(ToolHubParts {
+        task_writer,
+        blobs_usecase,
+        secrets_usecase,
+        task_view,
+        goals_view,
+        wiki: wiki.clone(),
+        questions,
+        boards_cfg: boards_cfg.clone(),
+        clock: clock.clone(),
+        sessions: sessions.clone(),
+        search_usecase: search_usecase.clone(),
+        clean_journals,
+        rename_preimages,
+        memory_hub: memory_hub.clone(),
+        pg_hub: pg_hub.clone(),
+        github_hub: github_hub.clone(),
+        spawn_models: spawn_models.clone(),
+        projects_checkout: plan
+            .boards
+            .iter()
+            .map(|b| (b.project.clone(), b.checkout.clone()))
+            .collect(),
+        cup: plan.policy.cup,
+        state: state.clone() as Arc<dyn uwuwu_usecase::CronStateStore>,
+    });
+
+    let ui_state: Option<Arc<api::ui::UiState>> = pg_hub.as_ref().map(|pg| {
+        Arc::new(api::ui::UiState {
+            pg: pg.clone(),
+            writer: writer_for_ui.clone(),
+            sessions: sessions.clone(),
+            wiki: wiki.clone(),
+            crons: crons_usecase.clone(),
+            boards: boards_cfg.clone(),
+        })
+    });
+    let http_state = Arc::new(api::AppState {
+        mode: mode_label,
+        wiki_db: wiki_pool.clone(),
+        gate_cookie: secrets.opencode_gate_cookie.clone().map(Arc::new),
+        ui: ui_state,
+    });
+    // OAuth 2.1 для MCP-клиентов (#1814): единственный гейт /mcp
+    // (#2318). Секция [oauth] отсутствует — None: /mcp fail-closed 401.
+    // Секция без env не доезжает сюда: secrets() отказал на старте.
+    let mut app = api::http_router(http_state);
+    let mut mcp_oauth = None;
+    if let (Some(oauth_cfg), Some(password)) = (&cfg.oauth, &secrets.oauth_login_password) {
+        let (oauth_routes, gate) = api::build_oauth(
+            oauth_cfg,
+            password,
+            clock.clone(),
+            &cfg.state_path(&config_path),
+        )
+        .await?;
+        app = app.merge(oauth_routes);
+        mcp_oauth = Some(gate);
+    }
+    let mcp_state = Arc::new(api::McpState {
+        tools: tool_hub,
+        oauth: mcp_oauth,
+    });
+    let app = app.merge(api::mcp_router(mcp_state));
+
+    // ТГ-сигнализация инцидентов и кроновых сбоев (#1281, UC-02): строится
+    // до сайдкаров — крон-сайдкар несёт notify в CronUseCase (#1480).
+    let notify = cfg
+        .tg_notify()
+        // run() возвращает String; префикс «конфиг:» сохраняем из Display
+        // ConfigError (BootError-конверсия — вне скоупа #1281)
+        .map_err(|e| format!("конфиг: {e}"))?
+        .map(|(token, chat)| {
+            (
+                Arc::new(tg::TelegramClient::new(token))
+                    as Arc<dyn uwuwu_usecase::tg::TelegramGateway>,
+                chat,
+            )
+        });
+
+    // Сателлиты конвейера: кроны (вики-носитель), триаж черновиков, дример
+    let boards_info: Vec<(String, String, String)> = plan
+        .boards
+        .iter()
+        .map(|b| (b.project.clone(), b.board.clone(), b.checkout.clone()))
+        .collect();
+    let sidecars = build_sidecars(SidecarDeps {
+        boards_info,
+        wiki: wiki.clone(),
+        sessions: sessions.clone(),
+        clock: clock.clone(),
+        spawn_models: spawn_models.clone(),
+        plan: plan.clone(),
+        state: state.clone(),
+        notify: notify.clone(),
+        board: board.clone(),
+        usecase: usecase.clone(),
+        semantic_backend: semantic_backend.clone(),
+        sweep_days: cfg.sweep_days,
+        env_gc_hours: cfg.env_gc_hours,
+        env_gc_observe: cfg.env_gc_observe,
+        pipeline: cfg.pipeline.clone(),
+        compact: cfg.compact.clone(),
+    });
 
     let http_task = tokio::spawn(serve(cfg.port(), app));
     let tick_task = tokio::spawn(tick_loop(TickLoopArgs {

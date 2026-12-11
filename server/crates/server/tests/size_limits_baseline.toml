@@ -1,7 +1,7 @@
 # Сгенерировано пином size_limits (uwuwu#2333), не править руками.
 # Bless: UWUWU_SIZE_LIMITS_BLESS=1 cargo test -p uwuwu-server --test size_limits
 [files]
-"server/crates/domain/src/cron.rs" = 623
+"server/crates/domain/src/cron.rs" = 622
 "server/crates/domain/src/guard.rs" = 285
 "server/crates/domain/src/pipeline.rs" = 917
 "server/crates/domain/src/question.rs" = 354
@@ -18,7 +18,7 @@
 "server/crates/server/src/api/tools_pins_tests.rs" = 4256
 "server/crates/server/src/api/tools_tests.rs" = 5967
 "server/crates/server/src/api/ui.rs" = 219
-"server/crates/server/src/api/ui_crons.rs" = 266
+"server/crates/server/src/api/ui_crons.rs" = 273
 "server/crates/server/src/api/ui_repair.rs" = 228
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
 "server/crates/server/src/board/mod.rs" = 313
@@ -39,7 +39,7 @@
 "server/crates/server/src/github/hub_snapshot_tests.rs" = 221
 "server/crates/server/src/github/prgate.rs" = 471
 "server/crates/server/src/github/pv2.rs" = 525
-"server/crates/server/src/main.rs" = 1740
+"server/crates/server/src/main.rs" = 1816
 "server/crates/server/src/mockhub.rs" = 2162
 "server/crates/server/src/prgate.rs" = 323
 "server/crates/server/src/quota_tests.rs" = 270
@@ -190,9 +190,15 @@ lines = 112
 
 [[functions]]
 file = "server/crates/server/src/main.rs"
+name = "build_sidecars"
+ordinal = 1
+lines = 313
+
+[[functions]]
+file = "server/crates/server/src/main.rs"
 name = "run"
 ordinal = 1
-lines = 589
+lines = 322
 
 [[functions]]
 file = "server/crates/server/src/main.rs"
