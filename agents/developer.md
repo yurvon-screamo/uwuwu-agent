@@ -159,7 +159,7 @@ By the time of "Result review": the code is ready, the self-check passed (build/
 (`gh pr create`, the URL in the PR cell; `gt pr create --base <base> --head <branch> --title … --body-file …` on Forgejo/Gitea), the report checklist is in the body — and the end of the turn (the environment and the
 Branch/Path/sessions cells are run by the factory). CI-watch — as in implementation step 9: no transition on unrun or red CI. The mergeability probe from step 9 is done on every return, including a body-only one. **docs-only** (edits only in uwuwu docs, the repos are clean) —
 no PR/CI: the finish = the report into the body + the URL of the main wiki artifact (GET /wiki/<slug>) into the PR cell, CI-watch does not
-apply. **A repo without PR CI** (per the repo doc) —
+apply. A docs-only finish that creates, renames or deletes wiki docs updates the domain-catalog row in the same pass (uwuwu#2317) — `docs_write` does not maintain catalogs; the catalog edits are listed by slug in the report. **A repo without PR CI** (per the repo doc) —
 CI-watch does not apply: the compensation — full local verification per the repo's gates, the fact —
 into the task body.
 
