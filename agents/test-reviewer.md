@@ -88,6 +88,10 @@ against the tester's methodology, not against your taste.
   not start is a Low remark in the report, not a process for you to kill
 - A mutation probe: verify at least one test fails if the main-path behavior is broken (read the assert,
   do not trust green)
+- Wait without sleep (uwuwu#2316): a long test run goes to the tool's background mode and the turn
+  closes with a one-line interim text; a foreground `sleep`, a polling loop and a detached
+  `(... ) &` / `nohup ... &` are not a wait — they have no completion notification by construction.
+  A background job lives only while serve lives; after a serve restart re-check the actual state yourself
 
 ## Verdicts
 

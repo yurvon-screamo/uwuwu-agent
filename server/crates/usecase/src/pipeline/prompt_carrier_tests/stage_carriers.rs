@@ -85,6 +85,13 @@ fn spawn_prompt_carries_data_marker_pointer_and_contract() {
     assert!(prompt.contains("stage=developer/design"));
     assert!(prompt.contains("Methodology: agents/developer.md"));
     assert!(prompt.contains("SLEEPS after the reply"));
+    // Элементы четвёртого пункта Turn contract (uwuwu#2316): живой фон,
+    // запрет foreground sleep, запрет отцепления, рестарт serve, граница часа.
+    assert!(prompt.contains("still running in the tool's background mode"));
+    assert!(prompt.contains("Waiting is never foreground `sleep`"));
+    assert!(prompt.contains("`nohup ... &`): those forms have no completion notification"));
+    assert!(prompt.contains("lives only while serve"));
+    assert!(prompt.contains("longer than an hour is split into parts"));
     assert!(
         prompt.contains("tools.uwuwu.person_show()")
             && prompt.contains("tools.uwuwu.docs_read({slug:")

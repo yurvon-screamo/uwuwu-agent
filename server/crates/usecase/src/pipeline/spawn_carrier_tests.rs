@@ -120,6 +120,14 @@ fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
             "a status transition (tools.uwuwu.task_edit",
             "+ status\n«Needs attention»",
             "owner_answer",
+            // Элементы четвёртого пункта Turn contract (uwuwu#2316) — по фрагменту
+            // на каждый: живой фон, запрет foreground sleep, запрет отцепления,
+            // оговорка рестарта serve, граница часа.
+            "still running in the tool's background mode",
+            "Waiting is never foreground `sleep`",
+            "`nohup ... &`): those forms have no completion notification",
+            "lives only while serve",
+            "longer than an hour is split into parts",
         ] {
             assert!(
                 prompt.contains(clause),
