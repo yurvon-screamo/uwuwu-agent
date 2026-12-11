@@ -267,6 +267,7 @@ impl TaskBoardRepo for CommentBoard {
             task: Task::new(n, String::new(), Status::Empty),
             body: String::new(),
             comments: vec![],
+            comments_total: None,
         })
     }
     async fn issue_fields(&self, _n: u64) -> UsecaseResult<TaskFields> {

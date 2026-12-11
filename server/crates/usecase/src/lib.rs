@@ -74,11 +74,11 @@ pub use pipeline::{
 };
 pub use ports::{
     AgentSessionGateway, AppendOutcome, AssistantReply, BodyEdit, BodyEdits, Clock, CommentRef,
-    CronRow, CronRunTrack, CronStateStore, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator,
-    IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, PostCheck, PostedComment,
-    PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo,
-    SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore,
-    WikiRepo,
+    CommentsWindow, CronRow, CronRunTrack, CronStateStore, DocDeleteCommit, DocSnapshot,
+    DreamerMark, FmMutator, IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness,
+    PostCheck, PostedComment, PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe,
+    QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream,
+    TaskDreamerStore, TickStateStore, WikiRepo,
 };
 pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
@@ -97,7 +97,10 @@ pub use tasks::questions::{
     AnswerRequest, AskRequest, QuestionRecord, QuestionStateWire, QuestionsUseCase,
     UnansweredReasonWire,
 };
-pub use tasks::views::{sanitize_slug, DocsView, PersonView, TaskView};
+pub use tasks::views::{
+    sanitize_slug, CardView, DocsView, PersonView, TaskView, COMMENTS_LIMIT_MAX,
+    COMMENTS_WINDOW_CAP,
+};
 pub use tasks::write::{
     BodyWriteReceipt, CreateReceipt, EditReceipt, NewTask, SectionAction, SectionEditReport,
     SectionWrite, TaskPatch, TaskWriteUseCase, TaskWriter,

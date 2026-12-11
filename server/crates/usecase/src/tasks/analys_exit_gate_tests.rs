@@ -131,6 +131,7 @@ impl TaskBoardRepo for GateBoard {
             task,
             body: String::new(),
             comments: vec![],
+            comments_total: None,
         })
     }
 

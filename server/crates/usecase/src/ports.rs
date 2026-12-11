@@ -159,6 +159,21 @@ pub trait TaskBoardRepo: Send + Sync {
     async fn latest_comments(&self, number: u64) -> UsecaseResult<Vec<CommentRef>>;
     /// Полная карта задачи: агрегат + тело issue + все комменты.
     async fn read_issue(&self, board: &str, number: u64) -> UsecaseResult<IssueView>;
+    /// Окно ленты комментариев от свежего края (#2331): offset новейших
+    /// пропускается, берутся ещё limit; возврат — окно по возрастанию
+    /// времени внутри окна + честный total носителя. Дефолт — громкий
+    /// отказ: адаптер, не умеющий листать ленту за первую страницу,
+    /// обязан сказать об этом, а не вернуть молча пустое окно.
+    async fn comments_window(
+        &self,
+        number: u64,
+        _offset: usize,
+        _limit: usize,
+    ) -> UsecaseResult<CommentsWindow> {
+        Err(UsecaseError::Board(format!(
+            "comments window #{number}: carrier does not paginate the comment feed"
+        )))
+    }
     /// Дешёвое обогащение: только нативные поля issue (сессии/ветка/PR/
     /// приоритет/тип) одним REST-зовом — без тела и повторного snapshot
     /// доски. Snapshot Projects v2 глобальных полей issue не несёт:
@@ -279,6 +294,21 @@ pub struct IssueView {
     pub task: Task,
     pub body: String,
     pub comments: Vec<CommentRef>,
+    /// Полное число комментариев на носителе (поле `comments` issue),
+    /// когда носитель его несёт; None — носитель не заявил, потребитель
+    /// откатывается к числу прочитанных (#2331: заголовок окна обязан
+    /// называть честный total, а не размер первой страницы фетча).
+    pub comments_total: Option<usize>,
+}
+
+/// Окно ленты комментариев (#2331): показанный срез в хронологическом
+/// порядке (по возрастанию внутри окна) + полное число комментариев
+/// на носителе. Окно адресуется от свежего края: offset пропускает
+/// столько новейших, limit ограничивает размер окна.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommentsWindow {
+    pub comments: Vec<CommentRef>,
+    pub total: usize,
 }
 
 /// Живой док: содержимое и blob SHA из одного и того же ответа.
