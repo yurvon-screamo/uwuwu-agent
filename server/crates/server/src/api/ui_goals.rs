@@ -109,6 +109,11 @@ pub(crate) async fn edit_goal(
             );
         }
     }
+    match goal_project(&ui, _p.clone(), id).await {
+        Ok(false) => return err(StatusCode::NOT_FOUND, &format!("goal #{id}")),
+        Ok(true) => {}
+        Err(resp) => return *resp,
+    }
     match ui
         .pg
         .edit_goal(

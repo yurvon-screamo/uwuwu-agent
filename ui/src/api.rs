@@ -84,6 +84,7 @@ pub struct CronRow {
     pub project: String,
     pub agent: Option<String>,
     pub last_fire_ms: Option<i64>,
+    pub next_fire_ms: Option<i64>,
     pub body: String,
 }
 

@@ -203,7 +203,7 @@ async fn create_task(
         depth: None,
         draft: false,
     };
-    match ui.writer.create(&p, spec).await {
+    match crate::board::scoped_actor("owner", ui.writer.create(&p, spec)).await {
         Ok(r) => ok(json!({ "number": r.number, "status": "Analys" })),
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }

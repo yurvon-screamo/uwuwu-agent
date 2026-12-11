@@ -5,6 +5,19 @@ use crate::api::{CronRow, GoalRow};
 use crate::theme;
 use egui::{RichText, ScrollArea};
 
+enum RowAction {
+    None,
+    Edit,
+    Delete,
+}
+
+fn fmt_ms(ms: Option<i64>) -> String {
+    match ms {
+        None => "—".to_string(),
+        Some(v) => format!("{v}"),
+    }
+}
+
 impl App {
     pub(crate) fn goals_view(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
@@ -22,52 +35,93 @@ impl App {
                     }
                     ui.checkbox(&mut self.show_closed_goals, "Показать завершённые");
                 });
-                ScrollArea::vertical().show(ui, |ui| {
-                    let mut edit: Option<GoalRow> = None;
-                    let mut del: Option<i64> = None;
-                    for g in self.goals.clone() {
-                        if g.status == "closed" && !self.show_closed_goals {
-                            continue;
-                        }
-                        let label = if g.status == "closed" {
-                            "Достигнута"
-                        } else {
-                            "В работе"
-                        };
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("#{} {}", g.id, g.title)).strong());
-                            ui.label(RichText::new(label).color(theme::TEXT_DIM));
-                            if ui.button("✎").clicked() {
-                                edit = Some(g.clone());
+                ScrollArea::vertical()
+                    .id_salt("goals-scroll")
+                    .show(ui, |ui| {
+                        let mut edit: Option<GoalRow> = None;
+                        let mut del: Option<i64> = None;
+                        for g in self.goals.clone() {
+                            if g.status == "closed" && !self.show_closed_goals {
+                                continue;
                             }
-                            if ui.button("🗑").clicked() {
-                                del = Some(g.id);
+                            match self.goal_row(ui, &g) {
+                                RowAction::Edit => edit = Some(g.clone()),
+                                RowAction::Delete => del = Some(g.id),
+                                RowAction::None => {}
                             }
-                        });
-                        if !g.body.is_empty() {
-                            ui.label(&g.body);
                         }
-                        ui.separator();
-                    }
-                    if let Some(g) = edit {
-                        self.goal_modal = GoalModal {
-                            open: true,
-                            id: Some(g.id),
-                            title: g.title,
-                            body: g.body,
-                            status: g.status,
-                        };
-                    }
-                    if let Some(id) = del {
-                        self.api.spawn_send(
-                            self.tx(),
-                            "DELETE".into(),
-                            format!("/api/projects/{}/goals/{id}", self.project),
-                            serde_json::json!({}),
-                        );
-                    }
-                });
+                        if let Some(g) = edit {
+                            self.goal_modal = GoalModal {
+                                open: true,
+                                id: Some(g.id),
+                                title: g.title,
+                                body: g.body,
+                                status: g.status,
+                            };
+                        }
+                        if let Some(id) = del {
+                            self.api.spawn_send(
+                                self.tx(),
+                                "DELETE".into(),
+                                format!("/api/projects/{}/goals/{id}", self.project),
+                                serde_json::json!({}),
+                            );
+                        }
+                    });
             });
+    }
+
+    fn goal_row(&mut self, ui: &mut egui::Ui, g: &GoalRow) -> RowAction {
+        let label = if g.status == "closed" {
+            "Достигнута"
+        } else {
+            "В работе"
+        };
+        let mut action = RowAction::None;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("#{} {}", g.id, g.title)).strong());
+            ui.label(RichText::new(label).color(theme::TEXT_DIM));
+            if ui.button("✎").clicked() {
+                action = RowAction::Edit;
+            }
+            if ui.button("🗑").clicked() {
+                action = RowAction::Delete;
+            }
+        });
+        if !g.body.is_empty() {
+            ui.label(&g.body);
+        }
+        ui.separator();
+        action
+    }
+
+    fn cron_row(&mut self, ui: &mut egui::Ui, c: &CronRow) -> RowAction {
+        let mut action = RowAction::None;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&c.title).strong());
+            ui.label(
+                RichText::new(format!("{} · {}", c.schedule, c.project))
+                    .color(theme::TEXT_DIM)
+                    .monospace(),
+            );
+            if ui.button("✎").clicked() {
+                action = RowAction::Edit;
+            }
+            if ui.button("🗑").clicked() {
+                action = RowAction::Delete;
+            }
+        });
+        ui.label(
+            RichText::new(format!(
+                "последний: {} · следующий: {}",
+                fmt_ms(c.last_fire_ms),
+                fmt_ms(c.next_fire_ms)
+            ))
+            .color(theme::TEXT_DIM)
+            .small(),
+        );
+        ui.separator();
+        action
     }
 
     pub(crate) fn schedule_view(&mut self, ui: &mut egui::Ui) {
@@ -86,47 +140,39 @@ impl App {
                         body: String::new(),
                     };
                 }
-                ScrollArea::vertical().show(ui, |ui| {
-                    let mut edit: Option<CronRow> = None;
-                    let mut del: Option<String> = None;
-                    for c in self.crons.clone() {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&c.title).strong());
-                            ui.label(
-                                RichText::new(format!("{} · {}", c.schedule, c.project))
-                                    .color(theme::TEXT_DIM)
-                                    .monospace(),
+                ScrollArea::vertical()
+                    .id_salt("crons-scroll")
+                    .show(ui, |ui| {
+                        let mut edit: Option<CronRow> = None;
+                        let mut del: Option<String> = None;
+                        for c in self.crons.clone() {
+                            match self.cron_row(ui, &c) {
+                                RowAction::Edit => edit = Some(c.clone()),
+                                RowAction::Delete => del = Some(c.name.clone()),
+                                RowAction::None => {}
+                            }
+                        }
+                        if let Some(c) = edit {
+                            self.cron_modal = CronModal {
+                                open: true,
+                                name: c.name,
+                                editing: true,
+                                title: c.title,
+                                schedule: c.schedule,
+                                project: c.project,
+                                agent: c.agent.clone().unwrap_or_else(|| "developer".into()),
+                                body: c.body,
+                            };
+                        }
+                        if let Some(name) = del {
+                            self.api.spawn_send(
+                                self.tx(),
+                                "DELETE".into(),
+                                format!("/api/crons/{name}"),
+                                serde_json::json!({}),
                             );
-                            if ui.button("✎").clicked() {
-                                edit = Some(c.clone());
-                            }
-                            if ui.button("🗑").clicked() {
-                                del = Some(c.name.clone());
-                            }
-                        });
-                        ui.separator();
-                    }
-                    if let Some(c) = edit {
-                        self.cron_modal = CronModal {
-                            open: true,
-                            name: c.name,
-                            editing: true,
-                            title: c.title,
-                            schedule: c.schedule,
-                            project: c.project,
-                            agent: c.agent.clone().unwrap_or_else(|| "developer".into()),
-                            body: c.body,
-                        };
-                    }
-                    if let Some(name) = del {
-                        self.api.spawn_send(
-                            self.tx(),
-                            "DELETE".into(),
-                            format!("/api/crons/{name}"),
-                            serde_json::json!({}),
-                        );
-                    }
-                });
+                        }
+                    });
             });
     }
 

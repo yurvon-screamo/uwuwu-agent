@@ -65,6 +65,36 @@ impl App {
         }
     }
 
+    /// Карточка строки доски: рамка + мета; возвращает клик.
+    fn board_card(ui: &mut egui::Ui, t: &TaskRow) -> bool {
+        let resp = egui::Frame::new()
+            .fill(theme::SURFACE)
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.label(RichText::new(format!("#{}  {}", t.number, t.title)).strong());
+                if let Some(stage) = &t.stage_slot {
+                    ui.label(RichText::new(stage_label(stage)).color(theme::MINT).small());
+                }
+                ui.label(
+                    RichText::new(format!(
+                        "{} · {} · {}",
+                        t.status,
+                        t.kind.as_deref().unwrap_or("—"),
+                        if t.priority.is_empty() {
+                            "—".into()
+                        } else {
+                            t.priority.clone()
+                        }
+                    ))
+                    .color(theme::TEXT_DIM)
+                    .small(),
+                );
+            })
+            .response;
+        resp.clicked()
+    }
+
     /// Колонки доски: заголовки групп и карточки; возвращает (кликнутую, тоггл сворачивания).
     fn board_columns(
         &mut self,
@@ -103,39 +133,7 @@ impl App {
                     .id_salt(format!("board-col-{gi}"))
                     .show(col, |ui| {
                         for t in rows {
-                            let resp = egui::Frame::new()
-                                .fill(theme::SURFACE)
-                                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                                .inner_margin(egui::Margin::same(8))
-                                .show(ui, |ui| {
-                                    ui.label(
-                                        RichText::new(format!("#{}  {}", t.number, t.title))
-                                            .strong(),
-                                    );
-                                    if let Some(stage) = &t.stage_slot {
-                                        ui.label(
-                                            RichText::new(stage_label(stage))
-                                                .color(theme::MINT)
-                                                .small(),
-                                        );
-                                    }
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} · {} · {}",
-                                            t.status,
-                                            t.kind.as_deref().unwrap_or("—"),
-                                            if t.priority.is_empty() {
-                                                "—".into()
-                                            } else {
-                                                t.priority.clone()
-                                            }
-                                        ))
-                                        .color(theme::TEXT_DIM)
-                                        .small(),
-                                    );
-                                })
-                                .response;
-                            if resp.clicked() {
+                            if Self::board_card(ui, t) {
                                 clicked = Some(t.number);
                             }
                         }
@@ -191,35 +189,41 @@ impl App {
         });
     }
 
+    /// Строка статуса в «Параметры»: комбо + PATCH без оптимизма.
+    fn params_status(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        ui.label("Статус");
+        let mut st = card.status.clone();
+        egui::ComboBox::from_id_salt("status_combo")
+            .selected_text(st.clone())
+            .show_ui(ui, |ui| {
+                for s in STATUSES {
+                    ui.selectable_value(&mut st, s.to_string(), s);
+                }
+            });
+        if st != card.status {
+            let over = card.status == "Done" || card.status == "Deleted";
+            let body = if over {
+                serde_json::json!({ "status": st, "override_status": true })
+            } else {
+                serde_json::json!({ "status": st })
+            };
+            self.api.spawn_send(
+                self.tx(),
+                "PATCH".into(),
+                format!("/api/tasks/{}", card.number),
+                body,
+            );
+            // без оптимизма: карточку обновит ответ сервера (poll)
+        }
+        ui.end_row();
+    }
+
     /// Таблица «Параметры» карточки (fm-набор, без новых полей).
     fn card_params(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         ui.vertical(|ui| {
             ui.label(RichText::new("Параметры").strong().color(theme::MINT));
             egui::Grid::new("params").num_columns(2).show(ui, |ui| {
-                ui.label("Статус");
-                let mut st = card.status.clone();
-                egui::ComboBox::from_id_salt("status_combo")
-                    .selected_text(st.clone())
-                    .show_ui(ui, |ui| {
-                        for s in STATUSES {
-                            ui.selectable_value(&mut st, s.to_string(), s);
-                        }
-                    });
-                if st != card.status {
-                    let over = card.status == "Done" || card.status == "Deleted";
-                    let body = if over {
-                        serde_json::json!({ "status": st, "override_status": true })
-                    } else {
-                        serde_json::json!({ "status": st })
-                    };
-                    self.api.spawn_send(
-                        self.tx(),
-                        "PATCH".into(),
-                        format!("/api/tasks/{}", card.number),
-                        body,
-                    );
-                    // без оптимизма: карточку обновит ответ сервера (poll)
-                }
+                self.params_status(ui, card);
                 ui.end_row();
                 ui.label("Тип");
                 ui.label(card.kind.clone().unwrap_or_else(|| "—".into()));

@@ -116,10 +116,17 @@ pub(crate) async fn create_cron(
             Err(resp) => {
                 // Откат: битый мастер не должен остаться в вики.
                 if let Ok(Some(snap)) = ui.wiki.read_doc_with_sha(&slug).await {
-                    let _ = ui
+                    if let Err(e) = ui
                         .wiki
                         .delete_doc(&slug, &snap.blob_sha, "cron create rollback")
-                        .await;
+                        .await
+                    {
+                        tracing::error!(event = "cron.rollback_failed", slug = %slug, error = %e, "Откат записи крона не выполнен — битый мастер остался в вики");
+                        return err(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            &format!("roundtrip не пройден; откат не выполнен: {e}"),
+                        );
+                    }
                 }
                 *resp
             }
@@ -162,7 +169,13 @@ pub(crate) async fn edit_cron(
                 // Откат: вернуть прежнее содержимое (или удалить новое).
                 match &old_doc {
                     Some(old) => {
-                        let _ = ui.wiki.write_doc(&slug, old, "cron edit rollback").await;
+                        if let Err(e) = ui.wiki.write_doc(&slug, old, "cron edit rollback").await {
+                            tracing::error!(event = "cron.rollback_failed", slug = %slug, error = %e, "Откат правки крона не выполнен");
+                            return err(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                &format!("roundtrip не пройден; откат не выполнен: {e}"),
+                            );
+                        }
                     }
                     None => {
                         if let Ok(Some(snap)) = ui.wiki.read_doc_with_sha(&slug).await {

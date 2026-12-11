@@ -67,7 +67,11 @@ pub(crate) async fn close_task(
     match crate::board::scoped_actor("owner", ui.writer.close(n as u64, false)).await {
         Ok(()) => match reason_comment(&ui, n, b.reason.as_deref()).await {
             Ok(()) => ok(json!({ "number": n, "status": "Done" })),
-            Err(resp) => *resp,
+            // Задача уже закрыта: отказ причины — предупреждение, не ошибка
+            // (повторный close клиентом упрётся в гард Done).
+            Err(_resp) => ok(
+                json!({ "number": n, "status": "Done", "reason_warning": "причина закрытия не записана" }),
+            ),
         },
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }

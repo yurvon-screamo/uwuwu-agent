@@ -458,6 +458,124 @@ async fn build_board_wiring(
     })
 }
 
+struct ToolHubParts {
+    task_writer: Arc<uwuwu_usecase::TaskWriteUseCase>,
+    blobs_usecase: Arc<uwuwu_usecase::BlobUseCase>,
+    secrets_usecase: Arc<uwuwu_usecase::SecretsUseCase>,
+    task_view: Arc<uwuwu_usecase::TaskView>,
+    goals_view: Arc<uwuwu_usecase::GoalsView>,
+    wiki: Arc<dyn uwuwu_usecase::WikiRepo>,
+    questions: Arc<uwuwu_usecase::QuestionsUseCase>,
+    boards_cfg: Vec<(String, String)>,
+    clock: Arc<dyn uwuwu_usecase::Clock>,
+    sessions: Arc<uwuwu_usecase::SessionRouter>,
+    search_usecase: Arc<uwuwu_usecase::SearchUseCase>,
+    clean_journals: Arc<clean_journal::JsonCleanJournals>,
+    rename_preimages: Arc<rename_journal::JsonStatusPreImages>,
+    memory_hub: Option<Arc<mockhub::MemoryHub>>,
+    pg_hub: Option<Arc<board::PostgresBoard>>,
+    github_hub: Option<Arc<github::GitHubHub>>,
+    spawn_models: Arc<uwuwu_usecase::SpawnModels>,
+    projects_checkout: std::collections::HashMap<String, String>,
+    cup: usize,
+    state: Arc<dyn uwuwu_usecase::CronStateStore>,
+}
+
+/// Сборка ToolHub (вынесено из run() под гейт сложности, раунд 3).
+#[allow(clippy::too_many_arguments)]
+fn build_tool_hub(
+    parts: ToolHubParts,
+) -> (
+    Arc<api::ToolHub>,
+    Arc<uwuwu_usecase::TaskWriteUseCase>,
+    Arc<uwuwu_usecase::CronUseCase>,
+) {
+    let ToolHubParts {
+        task_writer,
+        blobs_usecase,
+        secrets_usecase,
+        task_view,
+        goals_view,
+        wiki,
+        questions,
+        boards_cfg,
+        clock,
+        sessions,
+        search_usecase,
+        clean_journals,
+        rename_preimages,
+        memory_hub,
+        pg_hub,
+        github_hub,
+        spawn_models,
+        projects_checkout,
+        cup,
+        state,
+    } = parts;
+    let writer_for_ui = task_writer.clone();
+    let crons_usecase = Arc::new(uwuwu_usecase::CronUseCase::new(
+        wiki.clone(),
+        sessions.clone(),
+        clock.clone(),
+        spawn_models.clone(),
+        projects_checkout,
+        cup,
+        state.clone(),
+        // MCP-инстанс учёт читает, сбоев не сигналит
+        None,
+    ));
+    let tool_hub = Arc::new(api::ToolHub {
+        blobs: blobs_usecase,
+        secrets: secrets_usecase,
+        tasks: task_view,
+        goals: goals_view,
+        docs: Arc::new(uwuwu_usecase::DocsView::new(wiki.clone())),
+        grep: Arc::new(uwuwu_usecase::DocsGrepUseCase { wiki: wiki.clone() }),
+        person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
+        writer: task_writer,
+        questions,
+        clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
+            // driver-независимо: gh-хаб и memory-хаб несут CleanBoardRepo
+            clean: match &memory_hub {
+                Some(mem) => mem.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
+                None => {
+                    if let Some(pg) = &pg_hub {
+                        pg.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>
+                    } else {
+                        github_hub.clone().expect("gh-хаб собран при driver=github")
+                            as Arc<dyn uwuwu_usecase::CleanBoardRepo>
+                    }
+                }
+            },
+            journals: clean_journals,
+            boards: boards_cfg.clone(),
+            clock: clock.clone(),
+        }),
+        status: Arc::new(uwuwu_usecase::BoardStatusRenameUseCase {
+            // rename статуса канбана (#1447): driver-независимо, как clean
+            repo: match &memory_hub {
+                Some(mem) => mem.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
+                None => {
+                    if let Some(pg) = &pg_hub {
+                        pg.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>
+                    } else {
+                        github_hub.clone().expect("gh-хаб собран при driver=github")
+                            as Arc<dyn uwuwu_usecase::BoardStatusRepo>
+                    }
+                }
+            },
+            journal: rename_preimages,
+            boards: boards_cfg.clone(),
+            clock: clock.clone(),
+        }),
+        wiki: wiki.clone(),
+        sessions: sessions.clone(),
+        search: search_usecase.clone(),
+        crons: crons_usecase.clone(),
+    });
+    (tool_hub, writer_for_ui, crons_usecase)
+}
+
 async fn run(
     cfg: Config,
     secrets: config::Secrets,
@@ -649,69 +767,31 @@ async fn run(
         writer: task_writer.clone(),
     });
 
-    let writer_for_ui = task_writer.clone();
-    let crons_usecase = Arc::new(uwuwu_usecase::CronUseCase::new(
-        wiki.clone(),
-        sessions.clone(),
-        clock.clone(),
-        spawn_models.clone(),
-        plan.boards
+    let (tool_hub, writer_for_ui, crons_usecase) = build_tool_hub(ToolHubParts {
+        task_writer,
+        blobs_usecase,
+        secrets_usecase,
+        task_view,
+        goals_view,
+        wiki: wiki.clone(),
+        questions,
+        boards_cfg: boards_cfg.clone(),
+        clock: clock.clone(),
+        sessions: sessions.clone(),
+        search_usecase: search_usecase.clone(),
+        clean_journals,
+        rename_preimages,
+        memory_hub: memory_hub.clone(),
+        pg_hub: pg_hub.clone(),
+        github_hub: github_hub.clone(),
+        spawn_models: spawn_models.clone(),
+        projects_checkout: plan
+            .boards
             .iter()
             .map(|b| (b.project.clone(), b.checkout.clone()))
             .collect(),
-        plan.policy.cup,
-        state.clone(),
-        // MCP-инстанс учёт читает, сбоев не сигналит
-        None,
-    ));
-    let tool_hub = Arc::new(api::ToolHub {
-        blobs: blobs_usecase,
-        secrets: secrets_usecase,
-        tasks: task_view,
-        goals: goals_view,
-        docs: Arc::new(uwuwu_usecase::DocsView::new(wiki.clone())),
-        grep: Arc::new(uwuwu_usecase::DocsGrepUseCase { wiki: wiki.clone() }),
-        person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
-        writer: task_writer,
-        questions,
-        clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
-            // driver-независимо: gh-хаб и memory-хаб несут CleanBoardRepo
-            clean: match &memory_hub {
-                Some(mem) => mem.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
-                None => {
-                    if let Some(pg) = &pg_hub {
-                        pg.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>
-                    } else {
-                        github_hub.clone().expect("gh-хаб собран при driver=github")
-                            as Arc<dyn uwuwu_usecase::CleanBoardRepo>
-                    }
-                }
-            },
-            journals: clean_journals,
-            boards: boards_cfg.clone(),
-            clock: clock.clone(),
-        }),
-        status: Arc::new(uwuwu_usecase::BoardStatusRenameUseCase {
-            // rename статуса канбана (#1447): driver-независимо, как clean
-            repo: match &memory_hub {
-                Some(mem) => mem.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
-                None => {
-                    if let Some(pg) = &pg_hub {
-                        pg.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>
-                    } else {
-                        github_hub.clone().expect("gh-хаб собран при driver=github")
-                            as Arc<dyn uwuwu_usecase::BoardStatusRepo>
-                    }
-                }
-            },
-            journal: rename_preimages,
-            boards: boards_cfg.clone(),
-            clock: clock.clone(),
-        }),
-        wiki: wiki.clone(),
-        sessions: sessions.clone(),
-        search: search_usecase.clone(),
-        crons: crons_usecase.clone(),
+        cup: plan.policy.cup,
+        state: state.clone() as Arc<dyn uwuwu_usecase::CronStateStore>,
     });
 
     let ui_state: Option<Arc<api::ui::UiState>> = pg_hub.as_ref().map(|pg| {
