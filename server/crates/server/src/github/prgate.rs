@@ -396,10 +396,7 @@ impl GhPrGateway {
             true
         };
         Ok(Some(compose_pr_state(
-            mergeable,
-            state,
-            verdict,
-            base_fresh,
+            mergeable, state, verdict, base_fresh,
         )))
     }
 
@@ -743,11 +740,17 @@ mod tests {
             (false, "dirty", None, true, open(false, false)),
             (false, "dirty", Some(false), true, open(false, false)),
             (true, "clean", Some(true), true, open(true, true)),
-            (true, "clean", Some(true), false, PrState::Open {
-                mergeable: true,
-                ci_green: true,
-                base_fresh: false,
-            }),
+            (
+                true,
+                "clean",
+                Some(true),
+                false,
+                PrState::Open {
+                    mergeable: true,
+                    ci_green: true,
+                    base_fresh: false,
+                },
+            ),
             (true, "unstable", Some(true), true, open(true, true)),
             (true, "clean", Some(false), true, open(true, false)),
             (true, "blocked", Some(true), true, PrState::Pending),
@@ -810,14 +813,19 @@ mod tests {
             .probe("yurvon-screamo/origa", Some(&green), None)
             .await
             .expect("probe на открытом PR");
-        assert_eq!(
-            probe.state,
-            PrState::Open {
-                mergeable: true,
-                ci_green: true,
-                base_fresh: true,
-            },
-            "URL: {green}"
+        // base_fresh не пиним: он зависит от движения master после рана PR,
+        // точную таблицу даёт compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked
+        assert!(
+            matches!(
+                probe.state,
+                PrState::Open {
+                    mergeable: true,
+                    ci_green: true,
+                    ..
+                }
+            ),
+            "URL: {green} → {:?}",
+            probe.state
         );
 
         // gate ещё не отрепорчен: GitHub держит PR (blocked), зелёного быть не должно
