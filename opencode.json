@@ -79,9 +79,71 @@
   "lsp": true,
   "permissions": [
     {
+      "action": "*",
+      "effect": "allow",
+      "resource": "*"
+    },
+    {
+      "action": "question",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "subagent",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
       "action": "todowrite",
       "effect": "deny",
       "resource": "*"
+    },
+    {
+      "action": "generate_image",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "generate_video",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "classify",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "automation_*",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "opencode_*",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "browser",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "browser_*",
+      "effect": "deny",
+      "resource": "*"
+    }
+  ],
+  "policies": [
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "question:*"
+    },
+    {
+      "action": "tool.use",
+      "effect": "deny",
+      "resource": "subagent:*"
     }
   ],
   "plugins": []

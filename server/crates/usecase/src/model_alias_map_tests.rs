@@ -14,12 +14,18 @@ fn strings(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         .collect()
 }
 
+/// Синтетическая тройка файла (uwuwu#2312): ожидания выводятся из этих
+/// констант, а не повторяют литералы; живая раскладка тут не зеркалится.
+const FLASH_RAW: &str = "test/flash-model#high";
+const COMMON_RAW: &str = "test/common-model#high";
+const SMART_RAW: &str = "test/smart-model#max";
+
 /// Именованный фикстур алиасов — явные raw-модели, не встроенный конфиг.
 fn fixture_alias_raws() -> HashMap<String, String> {
     strings(&[
-        ("flash", "opencode-go/muse-ember-1.1-free#high"),
-        ("common", "opencode-go/muse-ember-1.1-free#high"),
-        ("smart", "opencode-go/muse-ember-1.1-free#max"),
+        ("flash", FLASH_RAW),
+        ("common", COMMON_RAW),
+        ("smart", SMART_RAW),
     ])
 }
 
@@ -51,8 +57,8 @@ fn from_parts(
 #[test]
 fn complexity_shift_moves_alias_before_raw_model_selection() {
     let models = from_parts(None, None).expect("фикстур валиден");
-    let flash = SpawnModel::parse("opencode-go/muse-ember-1.1-free#high").unwrap();
-    let common = SpawnModel::parse("opencode-go/muse-ember-1.1-free#high").unwrap();
+    let flash = SpawnModel::parse(FLASH_RAW).unwrap();
+    let common = SpawnModel::parse(COMMON_RAW).unwrap();
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::Regular),
         flash
@@ -60,14 +66,14 @@ fn complexity_shift_moves_alias_before_raw_model_selection() {
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::High),
         common,
-        "alias реально двинулся вверх (raw-строка та же)"
+        "alias реально двинулся вверх (raw-модель common)"
     );
     assert_eq!(
         models.for_agent_shifted(Agent::Developer, Complexity::Low),
         flash,
         "низкая на нижней границе — flash остаётся flash"
     );
-    let smart = SpawnModel::parse("opencode-go/muse-ember-1.1-free#max").unwrap();
+    let smart = SpawnModel::parse(SMART_RAW).unwrap();
     assert_eq!(
         models.for_agent_shifted(Agent::PlanReviewer, Complexity::Low),
         common,
@@ -78,8 +84,8 @@ fn complexity_shift_moves_alias_before_raw_model_selection() {
         smart,
         "высокая на верхней границе — smart остаётся smart"
     );
-    // Под flash и common — одна модель: alias-shift виден только по ключу,
-    // а не по raw-строке, поэтому и проверяем ключ отдельно.
+    // Синтетика: flash и common — разные raw-модели, но сдвиг дополнительно
+    // пинится по ключу алиаса, а не только по строке.
     assert_eq!(
         models.alias_for_key_shifted("developer", Complexity::High),
         ModelAlias::Common
@@ -98,7 +104,7 @@ fn alias_level_stays_available_at_runtime() {
     assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Common));
     assert_eq!(
         models.model_for_alias(ModelAlias::Common),
-        &SpawnModel::parse("opencode-go/muse-ember-1.1-free#high").unwrap()
+        &SpawnModel::parse(COMMON_RAW).unwrap()
     );
 }
 
@@ -137,13 +143,10 @@ fn custom_assignment_moves_agent_and_its_runtime_alias() {
     let models = from_parts(Some(&aliases), Some(&assignments)).expect("карта валидна");
     assert_eq!(
         models.for_agent(Agent::Tester),
-        SpawnModel::parse("opencode-go/muse-ember-1.1-free#high").unwrap()
+        SpawnModel::parse(FLASH_RAW).unwrap()
     );
     assert_eq!(models.alias_for_agent(Agent::Tester), ModelAlias::Flash);
-    assert_eq!(
-        models.for_default(),
-        SpawnModel::parse("opencode-go/muse-ember-1.1-free#max").unwrap()
-    );
+    assert_eq!(models.for_default(), SpawnModel::parse(SMART_RAW).unwrap());
     assert_eq!(models.alias_for_key("default"), Some(ModelAlias::Smart));
 }
 
@@ -274,11 +277,11 @@ fn peak_filter_follows_shifted_model_including_synthetic_map() {
     );
 
     // Синтетическая карта: tester→smart даёт присутствие под peak GLM
-    // (smart теперь muse#max, поэтому карта синтетическая — GLM задан явно).
+    // (smart фикстура — не GLM, поэтому карта синтетическая: GLM задан явно).
     let aliases = strings(&[
-        ("flash", "opencode-go/muse-ember-1.1-free#high"),
-        ("common", "opencode-go/muse-ember-1.1-free#high"),
-        ("smart", "zai-coding-plan/glm-5.4#high"),
+        ("flash", FLASH_RAW),
+        ("common", COMMON_RAW),
+        ("smart", "zai-coding-plan/glm-test#high"),
     ]);
     let assignments = fixture_assignment_raws();
     let mut shifted_assignments = assignments.clone();
@@ -288,7 +291,7 @@ fn peak_filter_follows_shifted_model_including_synthetic_map() {
     let tester = synthetic.for_agent_shifted(Agent::Tester, Complexity::High);
     assert_eq!(
         tester,
-        SpawnModel::parse("zai-coding-plan/glm-5.4#high").unwrap()
+        SpawnModel::parse("zai-coding-plan/glm-test#high").unwrap()
     );
     assert!(peak_applies(&tester, provider));
     // Провайдер пика из конфига: сдвинутая модель common под peak.

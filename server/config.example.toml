@@ -39,12 +39,12 @@ list_limit = 10
 # спавна; деф-файлы агентов (agents/*.md) моделей не несут.
 # Алиасы (#1684): raw-модель — на алиасе, агент ссылается на алиас.
 # Формат raw: "provider/id[#variant]". Отсутствие секции — канон владельца.
-# Раскладка: все три алиаса — opencode-go muse-ember-1.1-free (#2284,
+# Раскладка: все три алиаса — opencode muse-ember-1.1-free (#2327,
 # решение владельца 11.12): flash/common — #high, smart — #max.
 [executor.model_aliases]
-flash = "opencode-go/muse-ember-1.1-free#high"
-common = "opencode-go/muse-ember-1.1-free#high"
-smart = "opencode-go/muse-ember-1.1-free#max"
+flash = "opencode/muse-ember-1.1-free#high"
+common = "opencode/muse-ember-1.1-free#high"
+smart = "opencode/muse-ember-1.1-free#max"
 
 # Ключ "default" — bootstrap-сессии; рабочие Design/Dev пишут "developer".
 [executor.models]
@@ -208,6 +208,7 @@ analyst_wave_cooldown_ms = 900000
 analyst_cycle_limit = 3
 analyst_review_cooldown_ms = 900000
 dreamer_idle_ms = 1800000
+dreamer_max_age_ms = 604800000
 cron_dir = "cron"
 cron_run_silence_ms = 21600000
 cron_late_fire_window_ms = 86400000

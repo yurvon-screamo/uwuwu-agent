@@ -132,6 +132,7 @@ fn every_snapshot_field_follows_override() {
     check_field!(analyst_cycle_limit);
     check_field!(analyst_review_cooldown_ms);
     check_field!(dreamer_idle_ms);
+    check_field!(dreamer_max_age_ms);
     check_field!(cron_dir);
     check_field!(cron_run_silence_ms);
     check_field!(cron_late_fire_window_ms);

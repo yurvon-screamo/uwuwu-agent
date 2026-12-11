@@ -7,6 +7,8 @@
 mod api;
 mod clean_journal;
 mod clock;
+#[cfg(test)]
+mod committed_configs_tests;
 mod config;
 mod db;
 mod diag;
