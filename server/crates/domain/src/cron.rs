@@ -413,6 +413,21 @@ mod tests {
     }
 
     #[test]
+    fn cron_schedule_display_prints_all_fields_in_cron_order() {
+        // #2289 (tester): у каждого поля своё различимое значение —
+        // перестановка dom/month/dow в рендере не пройдёт незаметно
+        // (в каноническом тесте разработчика они все Any).
+        let schedule = CronSchedule::new(
+            CronField::list(vec![5]),
+            CronField::list(vec![4]),
+            CronField::list(vec![3]),
+            CronField::list(vec![2]),
+            CronField::list(vec![1]),
+        );
+        assert_eq!(schedule.to_string(), "5 4 3 2 1");
+    }
+
+    #[test]
     fn cron_expr_window_dedup() {
         let s = Schedule::new(ScheduleKind::Cron(CronSchedule::new(
             CronField::list(vec![30]),

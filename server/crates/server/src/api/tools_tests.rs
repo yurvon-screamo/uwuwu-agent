@@ -3864,6 +3864,26 @@ async fn cron_list_renders_machine_accounting() {
     assert!(out.contains("fails 0"), "{out}");
 }
 
+#[tokio::test]
+async fn cron_list_renders_canonical_range_expression_in_all_fields() {
+    // #2289 (tester): диапазоны во всех полях проходят fm → парсер →
+    // подпись инвентаря; в выдаче каноническая форма (диапазоны
+    // развёрнуты в явные значения), плейсхолдера нет ни у одной строки.
+    let wiki = Arc::new(crate::mockhub::MemoryHub::from_env());
+    wiki.write_doc(
+        "cron/диапазон/README",
+        "---\ntitle: Диапазон\nschedule: 0-5 9 1 6 1-5\nproject: uwuwu\n---\nТело",
+        "test range master",
+    )
+    .await
+    .unwrap();
+    let (tools, _memory) = tool_hub(wiki, blob_usecase(), Arc::new(StubCronState::default()));
+    let out = call(&tools, "cron_list", json!({})).await.unwrap();
+    assert!(out.contains("Диапазон [uwuwu]"), "{out}");
+    assert!(out.contains("`0,1,2,3,4,5 9 1 6 1,2,3,4,5 (JST)`"), "{out}");
+    assert!(!out.contains("cron-expr (JST)"), "{out}");
+}
+
 // ==== #1572: гард пустой записи и чужих параметров на write-path тел ====
 
 /// Тело с крупной секцией в ещё более крупном теле — дыра гарда сжатия
