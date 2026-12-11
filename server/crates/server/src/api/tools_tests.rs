@@ -3831,6 +3831,14 @@ async fn cron_list_renders_machine_accounting() {
     )
     .await
     .unwrap();
+    // #2289: второй мастер с cron-expr — инвентарь обязан показать выражение
+    wiki.write_doc(
+        "cron/кронтест/README",
+        "---\ntitle: КронТест\nschedule: 30 8 * * *\nproject: uwuwu\n---\nТело",
+        "test cron master",
+    )
+    .await
+    .unwrap();
     let seeded = StubCronState::default().with_row(
         "тест",
         uwuwu_usecase::CronRow {
@@ -3847,6 +3855,8 @@ async fn cron_list_renders_machine_accounting() {
     assert!(out.contains("`every 5 min`"), "{out}");
     assert!(out.contains("last fire 2026-11-15T02:29:00+09:00"), "{out}");
     assert!(out.contains("fails 2"), "{out}");
+    assert!(out.contains("`30 8 * * * (JST)`"), "{out}");
+    assert!(!out.contains("cron-expr (JST)"), "{out}");
     // Пустое состояние: «never», отказов нет
     let (tools, _memory) = tool_hub(wiki, blob_usecase(), Arc::new(StubCronState::default()));
     let out = call(&tools, "cron_list", json!({})).await.unwrap();

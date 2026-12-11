@@ -2,6 +2,8 @@
 //! ноль зависимостей, время — epoch ms; грамматика строк носителя и
 //! рендер штампов учёта — юзкейс/инфра (crons.rs, naming).
 
+use std::fmt;
+
 use crate::agent::AgentSlot;
 /// Мастер крона: вики-док `cron/<имя>/README.md` с валидным расписанием.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +207,20 @@ impl CronSchedule {
     }
 }
 
+/// Каноническая форма выражения (#2289): парсер разворачивает диапазоны
+/// и списки в явные значения, шаги вида со звёздочкой не принимает вовсе,
+/// поэтому `0-5` печатается как `0,1,2,3,4,5` — смысл тот же, текст
+/// отличается от сырого текста мастера. Пять полей через пробел.
+impl fmt::Display for CronSchedule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} {} {} {} {}",
+            self.minute, self.hour, self.day_of_month, self.month, self.day_of_week
+        )
+    }
+}
+
 /// Поле cron-expr: `*` или явный список значений.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CronField {
@@ -221,6 +237,23 @@ impl CronField {
         match self {
             Self::Any => true,
             Self::List(values) => values.contains(v),
+        }
+    }
+}
+
+impl fmt::Display for CronField {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Any => write!(f, "*"),
+            Self::List(values) => {
+                for (i, v) in values.0.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ",")?;
+                    }
+                    write!(f, "{v}")?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -337,6 +370,46 @@ mod tests {
             !s.is_due(ms(20771, 21, 0), Some(1), LATE_MS),
             "уже запускался"
         );
+    }
+
+    #[test]
+    fn cron_schedule_display_canonical() {
+        // #2289: каноническая форма — поля как есть, диапазоны уже
+        // развёрнуты парсером в явные значения списка
+        let plain = CronSchedule::new(
+            CronField::list(vec![30]),
+            CronField::list(vec![8]),
+            CronField::Any,
+            CronField::Any,
+            CronField::Any,
+        );
+        assert_eq!(plain.to_string(), "30 8 * * *");
+        let range = CronSchedule::new(
+            CronField::list(vec![0, 1, 2, 3, 4, 5]),
+            CronField::list(vec![8]),
+            CronField::Any,
+            CronField::Any,
+            CronField::Any,
+        );
+        assert_eq!(range.to_string(), "0,1,2,3,4,5 8 * * *");
+        let list = CronSchedule::new(
+            CronField::list(vec![1, 3, 15]),
+            CronField::list(vec![8]),
+            CronField::Any,
+            CronField::Any,
+            CronField::Any,
+        );
+        assert_eq!(list.to_string(), "1,3,15 8 * * *");
+        let any = CronSchedule::new(
+            CronField::Any,
+            CronField::Any,
+            CronField::Any,
+            CronField::Any,
+            CronField::Any,
+        );
+        assert_eq!(any.to_string(), "* * * * *");
+        assert_eq!(CronField::Any.to_string(), "*");
+        assert_eq!(CronField::list(vec![1, 3, 15]).to_string(), "1,3,15");
     }
 
     #[test]
