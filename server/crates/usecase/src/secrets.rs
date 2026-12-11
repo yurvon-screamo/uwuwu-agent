@@ -177,6 +177,10 @@ fn needle_index(values: &[SecretValue]) -> std::collections::HashMap<u8, Vec<&st
 /// первого байта. Стоимость — размер текста плюс совпадения, а не
 /// «число значений × размер текста» (замер ревью, раунд 2: прежняя
 /// реализация `find` по всем значениям была в десятки раз дороже).
+/// Инвариант срезов: курсор идёт по байтам, но совпадение может начаться
+/// только на границе символа — первый байт валидного значения никогда
+/// не continuation-байт (0x80–0xBF), поэтому `&text[mark..at]` всегда
+/// режется по границам символов.
 pub fn redact_values(text: &str, values: &[SecretValue]) -> String {
     let index = needle_index(values);
     if index.is_empty() || text.is_empty() {
