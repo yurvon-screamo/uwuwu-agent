@@ -107,17 +107,23 @@ say "ожидание cron.fired (schedule 1m, до 100с)…"
 FIRED=""
 for _ in $(seq 1 50); do
   sleep 2
-  FIRED=$(grep -o '"event":"cron.fired","cron":"cron/Проба-крон/README"[^}]*' "$LOG_SRV" | head -1)
+  FIRED=$(grep -o '"event":"cron.fired","cron":"cron/Проба-крон/README"[^}]*' "$LOG_SRV" | head -1 || true)
   [ -n "$FIRED" ] && break
 done
 [ -n "$FIRED" ] || fail "крон не файрнулся за 100с (лог: $LOG_SRV)"
 say "файр: $FIRED"
 
 sleep 2
-JOURNAL=$(mcp docs_read '{"slug":"cron/Проба-крон/Журнал"}')
-echo "$JOURNAL" | grep -q 'run (daemon)' || fail "журнальная строка не записана на новый путь: $JOURNAL"
-echo "$JOURNAL" | grep -q '2026-..-..T..:..:..+09:00' || fail "штамп журнала не в JST: $JOURNAL"
-say "журнал на cron/Проба-крон/Журнал: строка запуска с JST-штампом"
+# Журнала больше нет (#1480): машинный учёт рана — state.json, секция
+# crons (last_fire_ms — источник is_due следующего файра).
+python3 - "$STATE" <<'PY' || fail "last_fire не записан в state после файра"
+import json, sys
+st = json.load(open(sys.argv[1]))
+row = (st.get("crons") or {}).get("Проба-крон") or {}
+assert row.get("last_fire_ms"), f"last_fire не записан в state: {row}"
+print(f"[e2e-crons] state: last_fire_ms={row['last_fire_ms']}")
+PY
+say "машинный учёт: файр записан в state (last_fire_ms), журнала нет (#1480)"
 
 # ---------- несчастья контура ----------
 grep -q '"event":"cron.project_unknown","cron":"cron/Чужой/README","project":"tool-project"' "$LOG_SRV" \
@@ -130,4 +136,4 @@ grep -q '"event":"cron.master_invalid","slug":"cron/Битый/README"' "$LOG_SR
   || fail "битый fm — нет warn cron.master_invalid"
 say "битый fm: skip+warn, мастер невидим"
 
-say "ИТОГ: E2E кронов зелёный (мастер → файр → журнал; фильтры; битые fm)"
+say "ИТОГ: E2E кронов зелёный (мастер → файр → state-учёт; фильтры; битые fm)"
