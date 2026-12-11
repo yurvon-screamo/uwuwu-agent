@@ -48,12 +48,14 @@ pub(crate) fn analyst_boards() -> Vec<AnalystBoard> {
 }
 
 fn dreamer(cup: usize) -> DreamerUseCase {
+    let state = empty_tick_state();
+    state.mark_dreamer_sessions_seeded();
     DreamerUseCase {
         sessions: Arc::new(SessionRouter::uniform(gateway_with_busy_sessions(
             2,
             "succeeded",
         ))),
-        state: empty_tick_state(),
+        state,
         clock: Arc::new(DreamerClock),
         models: Arc::new(models_fixture()),
         checkout: "/tmp/checkout".into(),

@@ -170,6 +170,10 @@ pub(super) fn dreamer_uc(
             DREAM_NOW
         }
     }
+    use crate::ports::TickStateStore as _;
+    // Тестовый контур сеянный по умолчанию (#2320): без этого первый
+    // тик ушёл бы в seed вместо спавна; seed-тесты сбрасывают флаг явно.
+    state.mark_dreamer_sessions_seeded();
     DreamerUseCase {
         sessions: Arc::new(SessionRouter::uniform(sessions)),
         state,

@@ -198,6 +198,7 @@ impl AgentSessionGateway for PromptRecordingGw {
 }
 
 fn dreamer_usecase(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>) -> DreamerUseCase {
+    state.mark_dreamer_sessions_seeded();
     DreamerUseCase {
         sessions,
         state,

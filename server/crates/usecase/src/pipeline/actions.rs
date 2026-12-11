@@ -518,7 +518,10 @@ impl TickUseCase {
         let seen = self
             .state
             .last_comment_id_for(&board.board, task.number(), slot, session);
-        let tail = tail_after_seen(comments, seen.as_deref());
+        // Рождение читателя (#2281/#2320): метка спавна слота читается
+        // до хвоста — без курсора первый wakeup несёт всё новее рождения.
+        let spawned_at = self.state.last_spawn_ms(&board.board, task.number(), slot);
+        let tail = tail_after_seen(comments, seen.as_deref(), spawned_at);
         let Some(last) = tail.last().cloned() else {
             // Журнал пуст при открытом маркере тестера (#1607): будить
             // нечем — вход доставляет re-entry wake; иначе тихий пропуск.
@@ -536,11 +539,10 @@ impl TickUseCase {
         {
             let sessions = self.sessions.project(&board.project);
             let activity = sessions.last_activity_ms(session).await?;
-            // Рождение читателя: метка последнего спавна слота. Реестр-коммент,
-            // изданный до рождения сессии, никогда не был для неё «новым» —
-            // спавн-промпт несёт контекст (#1204). Нет метки (внешний claim,
-            // legacy-state) — член рождения выключен, семантика прежняя.
-            let spawned_at = self.state.last_spawn_ms(&board.board, task.number(), slot);
+            // Рождение читателя: метка спавна слота прочитана выше
+            // (нужна и хвосту без курсора, и срезу рождения здесь).
+            // Реестр-коммент, изданный до рождения сессии, никогда не был
+            // для неё «новым» — спавн-промпт несёт контекст (#1204).
             let fresh = last.created_ms > activity.unwrap_or(0);
             // Ход завершён (последнее сообщение сессии — финальный ответ
             // агента): коммиты хвоста созданы во время хода — активность
@@ -1264,16 +1266,37 @@ pub(crate) fn fresh_round_comments<'a>(
 }
 
 /// Канонический хвост после курсора: комменты строго за `seen`.
-pub(crate) fn tail_after_seen(comments: Vec<CommentRef>, seen: Option<&str>) -> Vec<CommentRef> {
+/// Без курсора (нет или вымылся) и с меткой рождения читателя
+/// (`spawned_at`, #2281/#2320) — все комменты новее рождения: первый
+/// wakeup не теряет промежуточные вердикты. Пустой фильтр рождения
+/// запрещён: прежнее поведение (последний) сохраняет поглощение
+/// бейзлайна в actions. Объём принят явно: метка слота может быть
+/// старой (внешний claim без нового спавна) — первый wakeup несёт
+/// журнал с рождения, курсор после доставки встаёт на последний.
+pub(crate) fn tail_after_seen(
+    comments: Vec<CommentRef>,
+    seen: Option<&str>,
+    spawned_at: Option<u64>,
+) -> Vec<CommentRef> {
+    let born_tail = |comments: Vec<CommentRef>| -> Vec<CommentRef> {
+        if let Some(at) = spawned_at {
+            let fresh: Vec<CommentRef> = comments
+                .iter()
+                .filter(|c| c.created_ms > at)
+                .cloned()
+                .collect();
+            if !fresh.is_empty() {
+                return fresh;
+            }
+        }
+        comments.into_iter().next_back().into_iter().collect()
+    };
     match seen {
         Some(seen_id) => match comments.iter().position(|c| c.id == seen_id) {
             Some(i) => comments.into_iter().skip(i + 1).collect(),
-            // seen вымылся из журнала — доставляем последний
-            None => comments.into_iter().next_back().into_iter().collect(),
+            None => born_tail(comments),
         },
-        // seen ещё нет — доставляем последний (журнал целиком не спамим:
-        // у старых задач он длинный)
-        None => comments.into_iter().next_back().into_iter().collect(),
+        None => born_tail(comments),
     }
 }
 
