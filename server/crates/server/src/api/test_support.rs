@@ -402,6 +402,7 @@ pub(crate) fn tool_hub_on_boards(
             "https://github.com/acme/hub/milestones".into(),
         )),
         docs: Arc::new(uwuwu_usecase::DocsView::new(wiki.clone())),
+        grep: Arc::new(uwuwu_usecase::DocsGrepUseCase { wiki: wiki.clone() }),
         person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
         writer: writer.clone(),
         questions: Arc::new(uwuwu_usecase::QuestionsUseCase {

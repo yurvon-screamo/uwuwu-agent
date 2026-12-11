@@ -522,6 +522,7 @@ async fn run(
         tasks: task_view,
         goals: goals_view,
         docs: Arc::new(uwuwu_usecase::DocsView::new(wiki.clone())),
+        grep: Arc::new(uwuwu_usecase::DocsGrepUseCase { wiki: wiki.clone() }),
         person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
         writer: task_writer,
         questions,

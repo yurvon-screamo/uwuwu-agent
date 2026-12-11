@@ -3,6 +3,7 @@
 mod append;
 mod github_wiki;
 mod gitwiki;
+mod tarball_grep;
 mod witness;
 
 pub(crate) use append::append_to;
