@@ -1,25 +1,21 @@
-//! Интеграционный пин #1473 (срез 1): отказ FTS-запроса не молчит —
-//! fulltext() пробрасывает Err в usecase, где секция рендерит
-//! «— недоступен: …». Мастер до фикса глотал Err в Ok(vec![])
-//! («честная пустота») — секция полнотекста исчезала из выдачи,
-//! неотличимая от «совпадений нет» (ложно-негативный дедуп).
-//!
-//! Индукция отказа: data-файлы таблицы сносятся при живом манифесте —
-//! open_table читает манифест, execute() падает на отсутствующих файлах.
-//! Санити заодно пиннит корневой фикс: FTS-индекс создаётся при открытии
-//! бекенда, полнотекст ищет латиницу и кириллицу (simple-токенизатор).
+//! Интеграционный пин #1473/#2216: отказ полнотекста не молчит —
+//! fulltext() пробрасывает Err в usecase; simple-токенизатор tsvector
+//! покрывает латиницу и кириллицу; корпус, проиндексированный до
+//! «перезапуска», находится без реиндексации, дельта доезжает новым тиком.
 //!
 //! Крейт бинарный, lib-таргета нет: модули search подключаются
 //! зеркалом tests/search/mod.rs (паттерн semantic_slug_escape).
 
+#[allow(dead_code)]
+#[path = "../src/db/mod.rs"]
+mod db;
 mod search;
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 
-use search::semantic_backend::LanceSemanticBackend;
-use search::support::{lance_dir, FakeWiki, FixedEmbedder, TempDirGuard};
+use search::pg_backend::PgSemanticBackend;
+use search::support::{pg_test, FakeWiki, FixedEmbedder, PgTest};
 use uwuwu_usecase::SemanticBackend;
 
 const SLUG_A: &str = "Experience/platform/Пин полнотекста: база";
@@ -28,103 +24,90 @@ const SLUG_C: &str = "Experience/platform/Пин полнотекста: дел�
 const SLUG: &str = "Experience/platform/Пин честного полнотекста";
 const DOC_MD: &str = "# Пин #1473\n\nRailway деплой монолита идёт мержем в master.";
 
-async fn seeded_backend() -> (LanceSemanticBackend, TempDirGuard) {
-    let guard = TempDirGuard(lance_dir("fts-honesty"));
-    let dir = guard.0.clone();
+async fn seeded_backend() -> Option<(PgSemanticBackend, PgTest)> {
+    let pg = pg_test("fts-honesty").await?;
     let wiki = Arc::new(FakeWiki {
         docs: HashMap::from([(
             SLUG.to_string(),
             (DOC_MD.to_string(), "sha-1473".to_string()),
         )]),
     });
-    let backend = LanceSemanticBackend::open(dir, wiki, None, Arc::new(FixedEmbedder))
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
         .await
-        .expect("open lance backend");
+        .expect("open pg backend");
     backend.sync_index(10).await.expect("seed sync ok");
-    (backend, guard)
-}
-
-/// Снос data-файлов таблицы при живом манифесте: open_table succeeds,
-/// execute() падает на отсутствующих файлах.
-fn break_data_files(volume: &Path) {
-    let data_dir = volume.join("chunks.lance").join("data");
-    std::fs::remove_dir_all(&data_dir).expect("drop data dir");
+    Some((backend, pg))
 }
 
 #[tokio::test]
-async fn fts_finds_seeded_doc_before_breakage() {
-    let (backend, _dir) = seeded_backend().await;
-
+async fn fts_finds_seeded_doc_latin_and_cyrillic() {
+    let Some((backend, pg)) = seeded_backend().await else {
+        return;
+    };
     let latin = backend.fulltext(&["railway".to_string()], 5).await;
     assert!(
         latin.as_ref().expect("fts ok").iter().any(|s| s == SLUG),
         "сеяный док находится FTS (латиница), факт: {latin:?}"
     );
-
     let cyrillic = backend.fulltext(&["монолита".to_string()], 5).await;
     assert!(
         cyrillic.as_ref().expect("fts ok").iter().any(|s| s == SLUG),
-        "simple-токенизатор индекса покрывает кириллицу, факт: {cyrillic:?}"
+        "simple-токенизатор покрывает кириллицу, факт: {cyrillic:?}"
     );
+    // AND-семантика одним запросом: оба токена обязаны быть в чанке.
+    let both = backend
+        .fulltext(&["railway".to_string(), "монолита".to_string()], 5)
+        .await
+        .expect("fts ok");
+    assert!(
+        both.iter().any(|s| s == SLUG),
+        "AND по токенам, факт: {both:?}"
+    );
+    let absent = backend
+        .fulltext(
+            &["railway".to_string(), "несуществующийтокен".to_string()],
+            5,
+        )
+        .await
+        .expect("fts ok");
+    assert!(
+        absent.is_empty(),
+        "AND с отсутствующим токеном пуст, факт: {absent:?}"
+    );
+    pg.cleanup().await;
 }
 
 #[tokio::test]
 async fn fts_query_failure_is_honest_error_not_silent_empty() {
-    let (backend, dir) = seeded_backend().await;
-    break_data_files(&dir.0);
-
+    let Some((backend, pg)) = seeded_backend().await else {
+        return;
+    };
+    // Индукция отказа: таблица чанков снесена — запрос обязан упасть Err,
+    // а не вернуть тихое Ok(vec![]) («совпадений нет»).
+    {
+        let client = pg.pool.get().await.expect("client");
+        client
+            .execute("DROP TABLE search_chunks", &[])
+            .await
+            .expect("drop chunks");
+    }
     let hits = backend.fulltext(&["railway".to_string()], 5).await;
-
-    // Мастер до фикса: Ok(vec![]) — «честная пустота», секция исчезает
-    // из выдачи. Фикс: Err пробрасывается в usecase.
     assert!(
         hits.is_err(),
         "отказ FTS должен быть честным Err, факт: {hits:?}"
     );
+    pg.cleanup().await;
 }
 
-/// Прод-форма первой развёртки (#1473, Low ревью кода): том с уже
-/// наполненным корпусом без индекса (эпоха до фикса), бут нового кода
-/// строит FTS-индекс по нему, дописанные после бута строки идут дельтой.
-/// Пин: полный текст находит и индексированную базу, и дельту.
+/// Корпус, проиндексированный первым бэкендом, находится вторым без
+/// реиндексации; новый док доезжает дельтой (changed=1).
 #[tokio::test]
-async fn fulltext_covers_prefilled_corpus_and_post_boot_delta() {
-    let guard = TempDirGuard(lance_dir("fts-prefill"));
-    let dir = guard.0.clone();
-
-    // Наполняем том и сносим индекс, созданный при open: в лансе чанки
-    // без инвертированного индекса — состояние тома на момент бута фикса.
-    {
-        let wiki = Arc::new(FakeWiki {
-            docs: HashMap::from([
-                (
-                    SLUG_A.to_string(),
-                    (
-                        "# A\n\nRailway деплой монолита идёт мержем.".to_string(),
-                        "sha-a".into(),
-                    ),
-                ),
-                (
-                    SLUG_B.to_string(),
-                    (
-                        "# B\n\nМонолит живёт на Railway, объём /data.".to_string(),
-                        "sha-b".into(),
-                    ),
-                ),
-            ]),
-        });
-        let backend = LanceSemanticBackend::open(dir.clone(), wiki, None, Arc::new(FixedEmbedder))
-            .await
-            .expect("open #1");
-        backend.sync_index(10).await.expect("corpus sync");
-        drop(backend);
-        drop_fts_index(&dir).await;
-    }
-
-    // Бут с фиксом по наполненному тому: индекс строится по существующему
-    // корпусу; дельта — новый док, старые не реиндексируются (sha-гейт).
-    let wiki = Arc::new(FakeWiki {
-        docs: HashMap::from([
+async fn fulltext_covers_prefilled_corpus_and_post_reopen_delta() {
+    let Some(pg) = pg_test("fts-prefill").await else {
+        return;
+    };
+    let wiki_ab = |extra: Option<(&str, &str, &str)>| {
+        let mut docs: HashMap<String, (String, String)> = HashMap::from([
             (
                 SLUG_A.to_string(),
                 (
@@ -139,18 +122,35 @@ async fn fulltext_covers_prefilled_corpus_and_post_boot_delta() {
                     "sha-b".into(),
                 ),
             ),
-            (
-                SLUG_C.to_string(),
-                (
-                    "# C\n\nПреемпшен гасит low-приоритетные ходы по капу.".to_string(),
-                    "sha-c".into(),
-                ),
-            ),
-        ]),
-    });
-    let backend = LanceSemanticBackend::open(dir, wiki, None, Arc::new(FixedEmbedder))
+        ]);
+        if let Some((slug, body, sha)) = extra {
+            docs.insert(slug.to_string(), (body.to_string(), sha.to_string()));
+        }
+        Arc::new(FakeWiki { docs })
+    };
+    {
+        let backend = PgSemanticBackend::open(
+            pg.pool.clone(),
+            wiki_ab(None),
+            None,
+            Arc::new(FixedEmbedder),
+        )
         .await
-        .expect("open #2 — бут по наполненному тому");
+        .expect("open #1");
+        backend.sync_index(10).await.expect("corpus sync");
+    }
+    let backend = PgSemanticBackend::open(
+        pg.pool.clone(),
+        wiki_ab(Some((
+            SLUG_C,
+            "# C\n\nПреемпшен гасит low-приоритетные ходы по капу.",
+            "sha-c",
+        ))),
+        None,
+        Arc::new(FixedEmbedder),
+    )
+    .await
+    .expect("open #2 — поверх проиндексированного корпуса");
     let changed = backend.sync_index(10).await.expect("delta sync");
     assert_eq!(changed, 1, "дельта — только новый док");
 
@@ -162,27 +162,8 @@ async fn fulltext_covers_prefilled_corpus_and_post_boot_delta() {
         let hits = backend.fulltext(&[token.to_string()], 5).await;
         assert!(
             hits.as_ref().expect("fts ok").iter().any(|s| s == slug),
-            "полнотекст покрывает «{token}» (индексированная база и дельта), факт: {hits:?}"
+            "полнотекст покрывает «{token}» (база и дельта), факт: {hits:?}"
         );
     }
-}
-
-/// Снос FTS-индексов таблицы чанков: из теста нужен отдельный коннект —
-/// chunks() бекенда не виден (pub(super)).
-async fn drop_fts_index(volume: &std::path::Path) {
-    use lancedb::index::IndexType;
-    let db = lancedb::connection::ConnectBuilder::new(volume.to_str().expect("utf8 path"))
-        .execute()
-        .await
-        .expect("connect");
-    let table = db
-        .open_table("chunks")
-        .execute()
-        .await
-        .expect("open chunks");
-    for idx in table.list_indices().await.expect("indices") {
-        if matches!(idx.index_type, IndexType::FTS) {
-            table.drop_index(&idx.name).await.expect("drop fts index");
-        }
-    }
+    pg.cleanup().await;
 }

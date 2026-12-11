@@ -1,15 +1,16 @@
 //! Общий бойлерплейк интеграционных тестов семантики: фейк вики-репо,
-//! счётный/фиксированный мок-эмбеддер, временный Lance-том с гардом уборки.
+//! фиксированный мок-эмбеддер, PG-тестовая БД (uwuwu#2216).
 //! Дублировать это в каждом тест-файле — identical-code smell (#1473).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use deadpool_postgres::Pool;
 use uwuwu_usecase::{UsecaseResult, WikiRepo};
 
 use super::semantic::{search_dims, Embedder};
+use crate::db;
 
 /// Фейк вики-репо: (markdown, git-sha) по слагу.
 pub struct FakeWiki {
@@ -72,25 +73,111 @@ impl Embedder for FixedEmbedder {
     }
 }
 
-/// Lance-том в уникальной временной папке (без новой dev-dep tempfile):
-/// наносекунда в суффиксе разводит параллельные тесты одного процесса.
-pub fn lance_dir(label: &str) -> PathBuf {
+/// Изолированная тестовая БД на том же локальном инстансе: своя база на
+/// тест (миграции и расширение vector живут в ней), DROP в cleanup.
+/// Без TEST_DATABASE_URL — None (SKIP с именем), под CI — паника:
+/// молчаливый пропуск PG-слоя запрещён (класс #2096, план #2216).
+/// Хост обязан быть локальным: боевой инстанс тестами не трогается (NFT-9).
+pub struct PgTest {
+    pub pool: Pool,
+    /// DSN тестовой БД (миграции и матрицы).
+    pub url: String,
+    dbname: String,
+    admin_url: String,
+}
+
+pub async fn pg_test(label: &str) -> Option<PgTest> {
+    let url = match std::env::var("TEST_DATABASE_URL") {
+        Ok(v) if !v.trim().is_empty() => v,
+        _ => {
+            if std::env::var_os("CI").is_some() {
+                panic!(
+                    "TEST_DATABASE_URL обязателен под CI (PG-тесты #2216 не пропускаются молча)"
+                );
+            }
+            eprintln!("SKIP: TEST_DATABASE_URL не задан — PG-тест «{label}» пропущен");
+            return None;
+        }
+    };
+    assert!(
+        url.contains("localhost") || url.contains("127.0.0.1"),
+        "TEST_DATABASE_URL обязан указывать на локальный инстанс (NFT-9): {}",
+        redact(&url)
+    );
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
         .as_nanos();
-    std::env::temp_dir().join(format!(
-        "uwuwu-semantic-{label}-{}-{nanos}",
-        std::process::id()
-    ))
+    let clean_label: String = label
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let dbname = format!("uwuwu_t_{clean_label}_{}_{nanos}", std::process::id());
+    let admin = db::open_pool(&url).expect("admin pool");
+    {
+        let client = admin.get().await.expect("admin client");
+        client
+            .execute(&format!("CREATE DATABASE \"{dbname}\""), &[])
+            .await
+            .expect("create test database");
+    }
+    admin.close();
+    let test_url = replace_dbname(&url, &dbname);
+    let pool = db::open_pool(&test_url).expect("test pool");
+    db::migrations::migrate(&test_url)
+        .await
+        .expect("миграции на тестовой БД");
+    Some(PgTest {
+        pool,
+        url: test_url,
+        dbname,
+        admin_url: url,
+    })
 }
 
-/// Guard чистит папку при любом исходе теста, паника включительно —
-/// падающие прогоны не копят мусор в /tmp (замечание ревью #1392).
-pub struct TempDirGuard(pub PathBuf);
+impl PgTest {
+    /// Снести тестовую БД: пул закрыт, соединения добиты FORCE.
+    pub async fn cleanup(self) {
+        self.pool.close();
+        if let Ok(admin) = db::open_pool(&self.admin_url) {
+            if let Ok(client) = admin.get().await {
+                let _ = client
+                    .execute(
+                        &format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", self.dbname),
+                        &[],
+                    )
+                    .await;
+            }
+            admin.close();
+        }
+    }
+}
 
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+fn redact(url: &str) -> String {
+    match url.find('@') {
+        Some(at) => format!(
+            "{}***@{}",
+            &url[..url.find("://").map(|i| i + 3).unwrap_or(0)],
+            &url[at + 1..]
+        ),
+        None => url.to_string(),
+    }
+}
+
+/// DSN с заменённым именем базы (последний сегмент пути до '?').
+fn replace_dbname(url: &str, dbname: &str) -> String {
+    let (base, query) = match url.find('?') {
+        Some(i) => (&url[..i], &url[i..]),
+        None => (url, ""),
+    };
+    match base.rfind('/') {
+        Some(i) => format!("{}/{dbname}{query}", &base[..i]),
+        None => url.to_string(),
     }
 }

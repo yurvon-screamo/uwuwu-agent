@@ -1060,6 +1060,23 @@ fn trunc(s: &str) -> String {
     s.chars().take(200).collect()
 }
 
+/// Путь/запрос в URL: пробелы и не-ascii — percent-encoding (без новой
+/// зависимости: кодируем всё вне безопасного множества). Переехал из
+/// wiki/github_wiki.rs при сносе GitHub-вики (uwuwu#2216): потребители —
+/// этот модуль и raw-ссылки ассетов ботов.
+pub(crate) fn encode_path(path: &str) -> String {
+    let mut out = String::new();
+    for b in path.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'/' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 /// Маппинг сырых имён полей → типизированный TaskFields (домен не знает имён;
 /// невалидные значения полей (не-ses_ id, не-http URL) → None: мусор в ячейке
 /// не становится заявкой — валидация в value-объектах домена).
@@ -1591,15 +1608,14 @@ impl TaskBoardRepo for GitHubHub {
     async fn issues_with_title(&self, title: &str) -> UsecaseResult<Vec<u64>> {
         // REST search — вне GraphQL-бюджета (#1293, dup_check create);
         // поиск фразой + клиентский фильтр точного равенства тайтла.
-        // percent-encode — реюз вики-энкодера (без новой зависимости,
-        // канон github_wiki::encode_path)
+        // percent-encode — локальный энкодер пути (без новой зависимости)
         let query = format!("repo:{} in:title \"{}\"", self.repo, title.replace('"', ""));
         let (status, body) = self
             .rest(
                 reqwest::Method::GET,
                 &format!(
                     "/search/issues?q={}&per_page={}",
-                    crate::wiki::encode_path(&query),
+                    encode_path(&query),
                     uwuwu_usecase::runtime_values::rest_per_page()
                 ),
                 None,
@@ -1730,7 +1746,7 @@ impl GoalsRepo for GitHubHub {
                 reqwest::Method::GET,
                 &format!(
                     "/repos/{}/milestones?state=open&per_page={}",
-                    crate::wiki::encode_path(&self.repo),
+                    encode_path(&self.repo),
                     uwuwu_usecase::runtime_values::rest_per_page()
                 ),
                 None,

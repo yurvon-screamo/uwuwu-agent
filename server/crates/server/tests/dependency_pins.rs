@@ -197,3 +197,126 @@ fn live_cargo_audit_has_no_rustsec_2026_0592() {
         "живой cargo audit нашёл {ADVISORY}: {hits:?}"
     );
 }
+
+/// Пин среза #2216: LanceDB вырезан целиком — пакета lancedb нет ни в
+/// lockfile, ни, как следствие, в дереве зависимостей прод-бинаря.
+#[test]
+fn lancedb_absent_from_lockfile() {
+    let lock = lockfile_path();
+    let text = std::fs::read_to_string(&lock)
+        .unwrap_or_else(|e| panic!("не прочитан {}: {e}", lock.display()));
+    assert!(
+        !text.contains("name = \"lancedb\""),
+        "lancedb вернулся в Cargo.lock — LanceDB обязан оставаться вырезанным (uwuwu#2216)"
+    );
+}
+
+/// Корень репозитория от манифеста server/crates/server.
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("..")
+}
+
+/// Пин среза #2216 (секция «Проверка» тела задачи): protoc ушёл вместе
+/// с lance-деревом — ни в Dockerfile, ни в CI его больше нет. Комментарий
+/// строки (от первого # до конца: и полнострочный, и хвостовой) не
+/// считается: слово в комментарии — не шаг установки protoc.
+#[test]
+fn protoc_absent_from_dockerfile_and_ci() {
+    for rel in ["server/Dockerfile", ".github/workflows/ci.yml"] {
+        let path = repo_root().join(rel);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("не прочитан {}: {e}", path.display()));
+        let offending: Vec<&str> = text
+            .lines()
+            .map(|line| line.split('#').next().unwrap_or(line))
+            .filter(|code| code.contains("protoc"))
+            .collect();
+        assert!(
+            offending.is_empty(),
+            "protoc вернулся в {rel} (шаги вне комментариев): {offending:?} — LanceDB обязан оставаться вырезанным (uwuwu#2216)"
+        );
+    }
+}
+
+/// Рекурсивно собирает .rs-файлы каталога.
+fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
+    let entries = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("не прочитан каталог {}: {e}", dir.display()));
+    for entry in entries {
+        let path = entry.expect("запись каталога").path();
+        if path.is_dir() {
+            collect_rs(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// Пин среза #2216: прод-реализаций WikiRepo ровно две известные —
+/// PostgresWiki (боевой носитель, postgres_wiki.rs) и MemoryHub
+/// (memory-стенд, mockhub.rs; записан квалифицированно —
+/// `impl uwuwu_usecase::WikiRepo for MemoryHub`). Сканируем «WikiRepo for»
+/// и имя типа за ним на тексте со схлопнутыми пробельными символами:
+/// квалифицированная форма и заголовок, разорванный переносом строки
+/// (rustfmt кладёт «for <Type>» на следующую строку у длинных имён),
+/// не должны проскальзывать.
+/// Тестовые заглушки в *_tests.rs и test_support.rs не считаются.
+#[test]
+fn single_production_wiki_repo_impl() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    collect_rs(&src, &mut files);
+    let mut hits: Vec<String> = Vec::new();
+    for path in &files {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if name.ends_with("_tests.rs") || name == "test_support.rs" {
+            continue;
+        }
+        let raw = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("не прочитан {}: {e}", path.display()));
+        // Схлопываем пробелы: разрыв заголовка impl переносом строки не прячет реализацию.
+        let text: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        for (offset, _) in text.match_indices("WikiRepo for") {
+            let tail = text[offset + "WikiRepo for".len()..].trim_start();
+            let ty: String = tail
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            hits.push(format!("{name}:{ty}"));
+        }
+    }
+    hits.sort();
+    assert_eq!(
+        hits,
+        vec![
+            "mockhub.rs:MemoryHub".to_string(),
+            "postgres_wiki.rs:PostgresWiki".to_string()
+        ],
+        "прод-реализации WikiRepo обязаны быть ровно PostgresWiki и MemoryHub (в своих файлах), найдены: {hits:?}"
+    );
+}
+
+/// Пин среза #2216 (NFT-3): носители вики и поиска не ходят в сеть —
+/// ни HTTP-клиента, ни GitHub API в PostgresWiki и PgSemanticBackend.
+#[test]
+fn postgres_wiki_and_backend_have_no_network_calls() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for rel in ["wiki/postgres_wiki.rs", "search/pg_backend.rs"] {
+        let path = src.join(rel);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("не прочитан {}: {e}", path.display()));
+        for forbidden in ["reqwest", "api.github.com"] {
+            assert!(
+                !text.contains(forbidden),
+                "{rel} содержит «{forbidden}» — носитель вики/поиска обязан работать только по SQL (uwuwu#2216, NFT-3)"
+            );
+        }
+    }
+}

@@ -5,6 +5,7 @@
 //! осознанно сбрасывается); token_env/enabled → stop/start, сессия живёт.
 
 mod asset_store;
+pub(crate) mod git_writer;
 mod inbox;
 mod runner;
 #[cfg(test)]
@@ -12,6 +13,7 @@ mod runner_tests;
 pub(crate) mod supervisor;
 
 pub use asset_store::{GitAssetStore, MemoryAssetStore};
+pub use git_writer::GitWriter;
 pub use supervisor::BotSupervisor;
 
 /// Дифференцированный итог hot-обновления (#1424, ревью Low 2):

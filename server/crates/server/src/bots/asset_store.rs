@@ -1,6 +1,6 @@
 //! Реализации `BotAssetStore` (#1171): прод — коммит файла в приватный
 //! hub-репо рядом с доком бота (`docs/bot/<бот>/…`, ff-only через
-//! GitWikiWriter; раскладка /bot — #1214), e2e/memory — в-памяти
+//! GitWriter; раскладка /bot — #1214), e2e/memory — в-памяти
 //! приёмник стенда. Нормализация имени — контракт usecase
 //! (`normalize_asset_name`), здесь только путь и ссылка.
 
@@ -8,7 +8,8 @@ use std::sync::Mutex;
 use uwuwu_usecase::bots::{normalize_asset_name, BotAssetStore, MediaKind};
 use uwuwu_usecase::UsecaseResult;
 
-use crate::wiki::{encode_path, GitWikiWriter};
+use super::git_writer::GitWriter;
+use crate::github::encode_path;
 
 /// Ссылка ассета: raw-URL приватного репо — владельцу открывается
 /// браузерной сессией, агентам — gh. Инлайн-рендер в issue GitHub camo
@@ -16,13 +17,13 @@ use crate::wiki::{encode_path, GitWikiWriter};
 const RAW_BASE: &str = "https://raw.githubusercontent.com";
 
 pub struct GitAssetStore {
-    writer: std::sync::Arc<GitWikiWriter>,
+    writer: std::sync::Arc<GitWriter>,
     repo: String,
     branch: String,
 }
 
 impl GitAssetStore {
-    pub fn new(writer: std::sync::Arc<GitWikiWriter>, repo: String, branch: String) -> Self {
+    pub fn new(writer: std::sync::Arc<GitWriter>, repo: String, branch: String) -> Self {
         Self {
             writer,
             repo,

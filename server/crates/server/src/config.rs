@@ -14,6 +14,7 @@ pub const ENV_BEARER: &str = "UWUWU_SERVER_BEARER";
 pub const ENV_STATE_PATH: &str = "UWUWU_SERVER_STATE";
 pub const ENV_MODE: &str = "UWUWU_SERVER_MODE";
 pub const ENV_OPENCODE_GATE: &str = "UWUWU_OPENCODE_GATE";
+pub const ENV_DATABASE_URL: &str = "DATABASE_URL";
 /// Gitea-инстансы PR-гейта: «host=token,host=token» (#1269); нет/пусто —
 /// Gitea-PR ждут владельца в Review (Foreign), деплой не ломается.
 pub const ENV_GITEA_TOKENS: &str = "GITEA_TOKENS";
@@ -261,6 +262,8 @@ pub struct Config {
     /// источник. Секции обязательны в загружаемом файле — отсутствие или
     /// лишний ключ дают отказ старта с именем (`deny_unknown_fields`).
     pub search: SearchCfg,
+    /// Слой PostgreSQL вики и поиска (uwuwu#2216).
+    pub db: DbCfg,
     pub pipeline: PipelineCfg,
     pub api: ApiCfg,
     pub github: GithubCfg,
@@ -281,6 +284,16 @@ pub struct SecretsCfg {
     pub cache_size_bytes: usize,
 }
 
+/// Слой PostgreSQL (uwuwu#2216): пул и таймауты db.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DbCfg {
+    pub pool_size: usize,
+    pub connect_timeout_secs: u64,
+    pub statement_timeout_ms: u64,
+    pub lock_timeout_secs: u64,
+}
+
 /// Поиск и эмбеддинги: единственный носитель значений — `[search]` TOML.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -296,7 +309,6 @@ pub struct SearchCfg {
     pub digest_chars: usize,
     pub recent_issues_cap: usize,
     pub query_overfetch_factor: usize,
-    pub retention_secs: u64,
     pub sync_backoff_ms: u64,
 }
 
@@ -388,7 +400,6 @@ pub struct GithubCfg {
     pub snap_cache_ttl_secs: u64,
     pub status_cache_ttl_secs: u64,
     pub gql_backoff_secs: u64,
-    pub wiki_cache_ttl_secs: u64,
     pub gql_budget_low: u64,
     pub rest_per_page: usize,
     /// Точный поиск по вике (#2053): таймаут загрузки и общий дедлайн
@@ -459,6 +470,8 @@ pub struct Secrets {
     /// Пароль владельца для /oauth/login (#1814): Some — секция [oauth]
     /// есть и env задан; None — OAuth выключен, страница логина 404.
     pub oauth_login_password: Option<String>,
+    /// PostgreSQL вики и поиска (uwuwu#2216): Some вне memory-драйвера.
+    pub database_url: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -536,7 +549,6 @@ impl Config {
             page_size: self.github.page_size,
             max_pages: self.github.max_pages,
             gql_budget_low: self.github.gql_budget_low,
-            wiki_cache_ttl_secs: self.github.wiki_cache_ttl_secs,
             session_page_limit: self.bots.session_page_limit,
             session_max_pages: self.bots.session_max_pages,
             gate_http_timeout_secs: self.bots.gate_http_timeout_secs,
@@ -561,7 +573,10 @@ impl Config {
             digest_chars: self.search.digest_chars,
             recent_issues_cap: self.search.recent_issues_cap,
             query_overfetch_factor: self.search.query_overfetch_factor,
-            retention_secs: self.search.retention_secs,
+            db_pool_size: self.db.pool_size,
+            db_connect_timeout_secs: self.db.connect_timeout_secs,
+            db_statement_timeout_ms: self.db.statement_timeout_ms,
+            db_lock_timeout_secs: self.db.lock_timeout_secs,
             slot_session_live_ms: self.pipeline.slot_session_live_ms,
             review_round_cap: self.pipeline.review_round_cap,
             clean_journal_cap: self.pipeline.clean_journal_cap,
@@ -632,6 +647,7 @@ impl Config {
         self.validate_executor()?;
         self.validate_pipeline()?;
         self.validate_search()?;
+        self.validate_db()?;
         self.validate_api()?;
         self.validate_github()?;
         self.validate_bots()?;
@@ -804,6 +820,24 @@ impl Config {
         Ok(())
     }
 
+    /// Старт-проверки секции [db] (uwuwu#2216).
+    fn validate_db(&self) -> Result<(), ConfigError> {
+        let d = &self.db;
+        for (name, ok) in [
+            ("pool_size", d.pool_size > 0),
+            ("connect_timeout_secs", d.connect_timeout_secs > 0),
+            ("statement_timeout_ms", d.statement_timeout_ms > 0),
+            ("lock_timeout_secs", d.lock_timeout_secs > 0),
+        ] {
+            if !ok {
+                return Err(ConfigError::Validation(format!(
+                    "[db] {name} должен быть > 0"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Старт-проверки секции [search] (uwuwu#1798).
     fn validate_search(&self) -> Result<(), ConfigError> {
         let s = &self.search;
@@ -818,7 +852,6 @@ impl Config {
             ("digest_chars", s.digest_chars > 0),
             ("recent_issues_cap", s.recent_issues_cap > 0),
             ("query_overfetch_factor", s.query_overfetch_factor > 0),
-            ("retention_secs", s.retention_secs > 0),
             ("sync_backoff_ms", s.sync_backoff_ms > 0),
         ] {
             if !ok {
@@ -879,7 +912,6 @@ impl Config {
         }
         for (name, ok) in [
             ("http_timeout_secs", g.http_timeout_secs > 0),
-            ("wiki_cache_ttl_secs", g.wiki_cache_ttl_secs > 0),
             ("gql_budget_low", g.gql_budget_low > 0),
             ("page_size", g.page_size > 0),
             ("max_pages", g.max_pages > 0),
@@ -1187,6 +1219,17 @@ impl Config {
                 ))
             })?),
         };
+        // PostgreSQL вики (uwuwu#2216): вне memory-стенда DATABASE_URL
+        // обязателен — тихого ухода на GitHub-вики больше нет.
+        let database_url = if self.hub.driver == "memory" {
+            non_empty_env(ENV_DATABASE_URL).unwrap_or_default()
+        } else {
+            non_empty_env(ENV_DATABASE_URL).ok_or_else(|| {
+                ConfigError::Validation(format!(
+                    "{ENV_DATABASE_URL} обязателен (PostgreSQL вики и поиска, uwuwu#2216)"
+                ))
+            })?
+        };
         Ok(Secrets {
             gh_token,
             opencode_password,
@@ -1194,6 +1237,7 @@ impl Config {
             gitea_tokens,
             bearer,
             oauth_login_password,
+            database_url,
         })
     }
 
@@ -1378,7 +1422,7 @@ pub(crate) mod tests {
                 }
             }
         }
-        for section in ["search", "pipeline", "api", "github", "blob", "bots"] {
+        for section in ["search", "pipeline", "api", "github", "blob", "bots", "db"] {
             if !table.contains_key(section) {
                 if let Some(v) = base.get(section) {
                     table.insert(section.to_string(), v.clone());
@@ -2057,6 +2101,10 @@ env_root = "/tmp/env"
             ("clean_batch_cap", "pipeline"),
             ("clean_journal_cap", "pipeline"),
             ("connect_secs", "search"),
+            ("pool_size", "db"),
+            ("connect_timeout_secs", "db"),
+            ("statement_timeout_ms", "db"),
+            ("lock_timeout_secs", "db"),
             ("cron_late_fire_window_ms", "pipeline"),
             ("cron_run_silence_ms", "pipeline"),
             ("digest_chars", "search"),
@@ -2095,7 +2143,6 @@ env_root = "/tmp/env"
             ("reply_cap_ms", "bots"),
             ("reply_poll_ms", "bots"),
             ("rest_per_page", "github"),
-            ("retention_secs", "search"),
             ("retry_pause_ms", "bots"),
             ("review_round_cap", "pipeline"),
             ("section_guard_floor", "api"),
@@ -2130,7 +2177,6 @@ env_root = "/tmp/env"
             ("verify_gql_attempts", "github"),
             ("verify_gql_pause_ms", "github"),
             ("verify_pause_ms", "pipeline"),
-            ("wiki_cache_ttl_secs", "github"),
         ] {
             let err = load_with_override(key, section, toml::Value::Integer(0))
                 .expect_err("нуль ключа отклонён на загрузке");
@@ -2225,7 +2271,7 @@ env_root = "/tmp/env"
         let base = committed_config();
         for (section, key) in [
             ("pipeline", "stall_silence_ms"),
-            ("search", "retention_secs"),
+            ("search", "chunk_chars"),
             ("api", "title_max_chars"),
             ("github", "page_size"),
             ("blob", "max_bytes"),

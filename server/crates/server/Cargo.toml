@@ -30,9 +30,9 @@ tokio = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-futures = "0.3.34"
-# LanceDB embedded: проток нужен lance-стеку (prost-build) — ставится в CI/Docker
-lancedb = "0.41.0"
+tokio-postgres = { workspace = true }
+deadpool-postgres = { workspace = true }
+refinery = { workspace = true }
 oauth-as = { version = "1.1", features = ["http", "axum", "resource-metadata"] }
 # Хранилище секретов (#1892): embedded KV на volume, кэш ограничен конфигом.
 redb = "5.0"
@@ -42,6 +42,8 @@ tar = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+# только тесты/пробы (прод-код futures больше не зовёт после сноса Lance, uwuwu#2216)
+futures = "0.3.34"
 uwuwu-usecase = { path = "../usecase", features = ["test-support"] }
 http-body-util = { workspace = true }
 tower = { workspace = true }

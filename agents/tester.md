@@ -96,7 +96,7 @@ Do not run a fourth round.
 
 **Docs-only tasks**: without an executable artifact the manual run and auto-coverage make no sense,
 the repos are untouched — diff/CI n/a. The verification reduces to: docs per the canon, the described steps
-reproducible (commands run, links alive), the PR cell carries the main wiki artifact.
+reproducible (commands run, links alive), the PR cell carries the main wiki artifact (the GET /wiki/<slug> route behind the server gate).
 In doubt about boundaries — a question to the user; do not breed vacuum fail rounds.
 
 ## Phase 1 — the manual run: launch the solution and use it like a normal user

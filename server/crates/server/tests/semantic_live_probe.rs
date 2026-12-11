@@ -1,23 +1,27 @@
 //! Живой e2e полного индекса (#1687): реальная вика uwuwu-hub (1456 md)
 //! и реальные дайджесты задач (до 400) против локальной Ollama на node-a
 //! (`UWUWU_EMBED_URL`, в прогоне — прямой `http://127.0.0.1:11434`).
-//! Том — `<env>/scratch/semantic-live-probe` (env UWUWU_PROBE_VOLUME), не temp.
+//! Хранилище — изолированная тестовая БД PG (TEST_DATABASE_URL, локальный
+//! инстанс; uwuwu#2216): на прогон создаётся и сносится.
 //! Вывод `--nocapture` — носитель доказательств до мержа: события
 //! `semantic.index_state`, контрольные запросы, обе секции поиска.
 //!
 //! Один ignored-тест в таргете: `--ignored` без фильтра не поднимает
 //! соседние пробы (#1687, раунд 4 Low-2).
 
+#[allow(dead_code)]
+#[path = "../src/db/mod.rs"]
+mod db;
 mod search;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
+use search::pg_backend::PgSemanticBackend;
 use search::semantic::{embed_model, OllamaEmbeddings};
-use search::semantic_backend::LanceSemanticBackend;
+use search::support::pg_test;
 use serde_json::Value;
 use uwuwu_usecase::{
     IssueDigest, IssueIndexSource, SearchUseCase, SemanticBackend, UsecaseError, UsecaseResult,
@@ -299,24 +303,12 @@ fn init_json_logs() {
 }
 
 #[tokio::test]
-#[ignore] // GH_TOKEN + UWUWU_EMBED_URL + UWUWU_PROBE_VOLUME + сеть (read-only)
+#[ignore] // GH_TOKEN + UWUWU_EMBED_URL + TEST_DATABASE_URL + сеть (read-only к GitHub)
 async fn live_full_index_and_control_queries() {
     init_json_logs();
     let token = std::env::var("GH_TOKEN").expect("GH_TOKEN");
-    let dir = PathBuf::from(
-        std::env::var("UWUWU_PROBE_VOLUME")
-            .expect("UWUWU_PROBE_VOLUME=<env>/scratch/semantic-live-probe"),
-    );
     let reuse = std::env::var("UWUWU_PROBE_REUSE").as_deref() == Ok("1");
-    if !reuse {
-        // Гард: том пробы обязан лежать в scratch задачи, не в произвольном пути.
-        assert!(
-            dir.to_string_lossy().contains("/scratch/"),
-            "UWUWU_PROBE_VOLUME должен быть в <env>/scratch, факт: {}",
-            dir.display()
-        );
-        let _ = std::fs::remove_dir_all(&dir); // полный rebuild, не частичный индекс
-    }
+    let pg = pg_test("live-probe").await.expect("TEST_DATABASE_URL");
     let wiki = Arc::new(ProbeWiki {
         live: LiveWiki::open(token.clone()).await.expect("живая вика"),
     });
@@ -327,17 +319,16 @@ async fn live_full_index_and_control_queries() {
             .build()
             .expect("client"),
     });
-    let backend = LanceSemanticBackend::open(
-        dir,
+    let backend = PgSemanticBackend::open(
+        pg.pool.clone(),
         wiki,
         Some(issues as Arc<dyn IssueIndexSource>),
         Arc::new(embedder_from_env()),
     )
     .await
-    .expect("open lance backend");
+    .expect("open pg backend");
 
-    // Полный корпус строится итерациями, как прод (19 доков за тик), только
-    // крупнее шаг: один вызов упирается в бюджет тика и не доходит до задач.
+    // Полный корпус строится итерациями, как прод, крупнее шаг тика.
     let mut total = 0usize;
     for tick in 1..=8 {
         if reuse {
@@ -382,4 +373,7 @@ async fn live_full_index_and_control_queries() {
         .map(|h| h.slug.as_str());
     eprintln!("свежая правка: {fresh_top:?}");
     assert_eq!(fresh_top, Some(FRESH_SLUG), "свежая правка — top-1");
+    if !reuse {
+        pg.cleanup().await;
+    }
 }
