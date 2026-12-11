@@ -29,6 +29,70 @@ pub(crate) fn blob_limits() -> uwuwu_usecase::BlobLimits {
     }
 }
 
+/// Памятный носитель секретов (#1892): фикстура проводных тестов
+/// `secret_*` — те же проекты, что у стенда плана (два конвейерных + бакет).
+#[derive(Default)]
+pub(crate) struct MemSecretStore {
+    data: Mutex<HashMap<(String, String), String>>,
+}
+
+#[async_trait]
+impl uwuwu_usecase::SecretStore for MemSecretStore {
+    async fn put(
+        &self,
+        project: &str,
+        key: &uwuwu_domain::SecretKey,
+        value: &uwuwu_domain::SecretValue,
+    ) -> UsecaseResult<bool> {
+        let mut map = self.data.lock().expect("mem secret lock");
+        let id = (project.to_string(), key.as_str().to_string());
+        let existed = map.contains_key(&id);
+        map.insert(id, value.as_str().to_string());
+        Ok(existed)
+    }
+    async fn get(
+        &self,
+        project: &str,
+        key: &uwuwu_domain::SecretKey,
+    ) -> UsecaseResult<Option<uwuwu_domain::SecretValue>> {
+        let map = self.data.lock().expect("mem secret lock");
+        Ok(map
+            .get(&(project.to_string(), key.as_str().to_string()))
+            .map(|v| uwuwu_domain::SecretValue::new(v.clone())))
+    }
+    async fn delete(&self, project: &str, key: &uwuwu_domain::SecretKey) -> UsecaseResult<bool> {
+        let mut map = self.data.lock().expect("mem secret lock");
+        Ok(map
+            .remove(&(project.to_string(), key.as_str().to_string()))
+            .is_some())
+    }
+    async fn list_keys(&self, project: &str) -> UsecaseResult<Vec<uwuwu_domain::SecretKey>> {
+        let map = self.data.lock().expect("mem secret lock");
+        let mut keys: Vec<uwuwu_domain::SecretKey> = map
+            .keys()
+            .filter(|(p, _)| p == project)
+            .filter_map(|(_, k)| uwuwu_domain::SecretKey::parse(k))
+            .collect();
+        keys.sort();
+        Ok(keys)
+    }
+    async fn values_snapshot(&self) -> UsecaseResult<Vec<uwuwu_domain::SecretValue>> {
+        let map = self.data.lock().expect("mem secret lock");
+        Ok(map
+            .values()
+            .map(|v| uwuwu_domain::SecretValue::new(v.clone()))
+            .collect())
+    }
+}
+
+/// Фикстура юзкейса секретов для проводных тестов (#1892).
+pub(crate) fn secrets_usecase() -> Arc<uwuwu_usecase::SecretsUseCase> {
+    Arc::new(uwuwu_usecase::SecretsUseCase::ready(
+        Arc::new(MemSecretStore::default()),
+        vec!["uwuwu".to_string(), "origa".to_string(), "ckii".to_string()],
+    ))
+}
+
 /// Именованный фикстур карт моделей (uwuwu#1798): явные карты, не второй
 /// источник из встроенного конфига и не канон-фолбэк.
 pub(crate) fn models_fixture() -> uwuwu_usecase::SpawnModels {
@@ -365,6 +429,7 @@ pub(crate) fn tool_hub_on_boards(
         sessions: sessions_router,
         search: Arc::new(uwuwu_usecase::SearchUseCase { semantic: None }),
         blobs,
+        secrets: secrets_usecase(),
         crons: Arc::new(uwuwu_usecase::CronUseCase::new(
             wiki,
             Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
@@ -605,6 +670,46 @@ impl AgentSessionGateway for StubSessions {
     }
     async fn export_session(&self, _: &str) -> UsecaseResult<String> {
         Ok(String::new())
+    }
+    async fn last_assistant_reply(
+        &self,
+        _: &str,
+    ) -> UsecaseResult<Option<uwuwu_usecase::AssistantReply>> {
+        Ok(None)
+    }
+}
+
+/// Гейтвей с заданным текстом экспорта (#1892): проба редакции
+/// `session_export` — текст с значением обязан выйти замазанным.
+pub(crate) struct ExportStubSessions {
+    pub text: String,
+}
+
+#[async_trait]
+impl AgentSessionGateway for ExportStubSessions {
+    async fn create_session(&self, _: &SessionSpec) -> UsecaseResult<String> {
+        Ok("ses_stub".into())
+    }
+    async fn prompt(&self, _: &str, _: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn run_command(&self, _: &str, _: &str, _: &str, _: u64) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn liveness(&self, _: &str) -> Liveness {
+        Liveness::Unknown
+    }
+    async fn delete_session(&self, _: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn last_activity_ms(&self, _: &str) -> UsecaseResult<Option<u64>> {
+        Ok(None)
+    }
+    async fn list_sessions(&self) -> UsecaseResult<Vec<SessionInfo>> {
+        Ok(vec![])
+    }
+    async fn export_session(&self, _: &str) -> UsecaseResult<String> {
+        Ok(self.text.clone())
     }
     async fn last_assistant_reply(
         &self,

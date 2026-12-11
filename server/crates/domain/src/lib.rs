@@ -13,6 +13,7 @@ mod guard;
 mod pipeline;
 mod project;
 mod question;
+mod secret;
 mod task;
 mod task_type;
 
@@ -27,6 +28,7 @@ pub use cron::{
 pub use guard::{sighting_is_live, sighting_known, spawn_guard, SessionSighting, SpawnGuard};
 pub use project::{Goal, Persona, Project, ProjectName};
 pub use question::{AnswerBy, QuestionRole, QuestionState, TransitionError, UnansweredReason};
+pub use secret::{secret_ref, SecretKey, SecretValue, SECRET_KEY_MAX_CHARS};
 pub use task::{BranchName, PrUrl, SessionRef, Slot, Status, Task, TaskFields, Vcs};
 pub use task::{Complexity, Priority};
 pub use task_type::TaskType;

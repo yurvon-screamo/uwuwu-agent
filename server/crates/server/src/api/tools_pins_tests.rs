@@ -2737,6 +2737,10 @@ fn return_form_every_descriptor_declares_form() {
         ("task_body_section", "Returns a string:"),
         ("blob_put", "Returns a string:"),
         ("blob_get", "Returns a string:"),
+        ("secret_put", "Returns a string:"),
+        ("secret_get", "Returns a string:"),
+        ("secret_delete", "Returns a string:"),
+        ("secret_list", "Returns a string:"),
     ];
     let catalog = super::tools::tool_descriptors();
     let tools = catalog.as_array().expect("каталог — массив");
