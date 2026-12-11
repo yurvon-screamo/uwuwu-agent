@@ -20,6 +20,27 @@ fn hub() -> Arc<ToolHub> {
     tools
 }
 
+fn hub_with_secrets(secrets: Arc<uwuwu_usecase::SecretsUseCase>) -> Arc<ToolHub> {
+    let base = hub();
+    Arc::new(ToolHub {
+        tasks: base.tasks.clone(),
+        docs: base.docs.clone(),
+        person: base.person.clone(),
+        writer: base.writer.clone(),
+        clean: base.clean.clone(),
+        status: base.status.clone(),
+        wiki: base.wiki.clone(),
+        sessions: base.sessions.clone(),
+        search: base.search.clone(),
+        crons: base.crons.clone(),
+        blobs: base.blobs.clone(),
+        secrets,
+        goals: base.goals.clone(),
+        questions: base.questions.clone(),
+        grep: base.grep.clone(),
+    })
+}
+
 async fn call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String> {
     let msg = json!({ "params": { "name": name, "arguments": args } });
     match tools.call(&msg).await {
@@ -228,4 +249,96 @@ async fn secret_unconfigured_usecase_refuses_loudly() {
     assert!(err.to_string().contains("not configured"), "{err}");
     assert!(unconfigured.values_snapshot().await.is_empty());
     let _ = secrets_usecase();
+}
+
+/// План §1: обязательность project распространяется на все четыре тула,
+/// а не только на запись — чтение и удаление без project не должны
+/// молча ходить в дефолтный бакет диспетчера.
+#[tokio::test]
+async fn secret_read_tools_require_project_no_default_bucket() {
+    let tools = hub();
+    call(
+        &tools,
+        "secret_put",
+        json!({ "project": "uwuwu", "key": "token", "value": TRAP }),
+    )
+    .await
+    .expect("значение в дефолтном проекте");
+
+    for (name, args) in [
+        ("secret_get", json!({ "key": "token" })),
+        ("secret_delete", json!({ "key": "token" })),
+        ("secret_list", json!({})),
+        ("secret_get", json!({ "project": "", "key": "token" })),
+        ("secret_get", json!({ "project": "  ", "key": "token" })),
+        ("secret_list", json!({ "project": "" })),
+    ] {
+        let err = call(&tools, name, args)
+            .await
+            .expect_err("без project тул обязан отказать");
+        assert!(err.contains("project is required"), "{name}: {err}");
+        assert!(!err.contains(TRAP), "{name} утёк значение: {err}");
+    }
+
+    // Состояние не повреждено: секрет на месте, удаление без project его не снесло.
+    let got = call(
+        &tools,
+        "secret_get",
+        json!({ "project": "uwuwu", "key": "token" }),
+    )
+    .await
+    .expect("чтение с явным проектом");
+    assert_eq!(got, TRAP);
+}
+
+/// Пустое или отсутствующее значение — отказ записи, ключ в бакете не появляется.
+#[tokio::test]
+async fn secret_put_refuses_missing_or_empty_value_and_writes_nothing() {
+    let tools = hub();
+    for args in [
+        json!({ "project": "origa", "key": "api_token" }),
+        json!({ "project": "origa", "key": "api_token", "value": "" }),
+        json!({ "project": "origa", "value": TRAP }),
+    ] {
+        let err = call(&tools, "secret_put", args)
+            .await
+            .expect_err("неполная запись обязана отказать");
+        assert!(!err.contains(TRAP), "ошибка записи утекла значение: {err}");
+    }
+    let list = call(&tools, "secret_list", json!({ "project": "origa" }))
+        .await
+        .expect("список после отказов");
+    assert_eq!(list, "no secrets in project origa");
+}
+
+/// Битый файл стора: сервер жив, все четыре тула отказывают громко,
+/// значение в отказ не попадает (плановый гард единственной копии §1).
+#[tokio::test]
+async fn secret_broken_backend_refuses_on_wire_without_value() {
+    let broken = Arc::new(uwuwu_usecase::SecretsUseCase::broken(
+        "redb open: не redb вовсе".to_string(),
+        vec!["origa".to_string()],
+    ));
+    let tools = hub_with_secrets(broken);
+    for (name, args) in [
+        (
+            "secret_put",
+            json!({ "project": "origa", "key": "api_token", "value": TRAP }),
+        ),
+        (
+            "secret_get",
+            json!({ "project": "origa", "key": "api_token" }),
+        ),
+        (
+            "secret_delete",
+            json!({ "project": "origa", "key": "api_token" }),
+        ),
+        ("secret_list", json!({ "project": "origa" })),
+    ] {
+        let err = call(&tools, name, args)
+            .await
+            .expect_err("битый стор обязан отказать на проводе");
+        assert!(err.contains("store unavailable"), "{name}: {err}");
+        assert!(!err.contains(TRAP), "{name} утёк значение: {err}");
+    }
 }
