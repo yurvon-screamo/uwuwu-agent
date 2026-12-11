@@ -66,6 +66,18 @@ fn short_depth_scope_growth_clause_is_present_in_agents_md() {
     );
 }
 
+/// uwuwu#2317: правило строки каталога — канон `AGENTS.md` держит его
+/// целиком (док и строка каталога одной записью, нормализация резолва).
+#[test]
+fn catalog_row_rule_clause_is_present_in_agents_md_2317() {
+    let canon = repo_file("AGENTS.md");
+    assert_clauses(
+        &canon,
+        "AGENTS.md",
+        &["**Catalog rule (uwuwu#2317)**: a wiki doc and its row in the domain catalog (`*-индекс` / `Experience/_index`) are one write — `docs_write` does not know about the catalog, so the same edit adds/removes the catalog row and re-checks that the normalized link resolves. Normalization: strip `<>`, cut the literal `#` fragment before percent-decoding, drop the `.md` suffix, resolve `./`/`../` from the catalog file; a literal `#` in a filename is percent-encoded as `%23` in the target."],
+    );
+}
+
 /// #2163 (UC-1): маршрут по глубине — канон `AGENTS.md` держит его в четырёх
 /// точках: буллет Fast-track (глубина правится `task_edit`, route lite/fast,
 /// закрытый тест-контур), строка таблицы ролей (approve ревьюера результата),

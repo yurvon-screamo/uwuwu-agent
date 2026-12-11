@@ -499,16 +499,24 @@ pub fn tool_descriptors() -> Value {
         tool(
             "docs_append",
             "Returns a string: receipt with the slug, the resulting line \
-             count and the fm branch; not the doc. Append a line to the end of an \
+             count and the fm branch; not the doc. Append a block to the end of an \
              EXISTING wiki doc (experience articles, doc appendices; versioned append). \
-             The fm `lastmod` is refreshed at append when the header is readable; \
-             without fm the header is not invented, and an unreadable fm block is \
-             reported without blocking the line. Never creates a file: a missing doc \
-             is refused append-nonexistent with suffix candidates and the hint to \
-             create via docs_write",
+             The `line` value may be a multiline block: it is written verbatim, \
+             inner newlines (including fence contents) are kept as passed, and the \
+             blank-line separator acts only at the junction with the previous doc \
+             line (a leading ATX heading is separated by one blank line, the rest \
+             stays adjacent). One trailing newline is always added after the \
+             block: a block ending with a newline leaves a trailing blank line. \
+             An empty or whitespace-only block is refused append-empty without \
+             writing. The fm `lastmod` is refreshed at append when the header is \
+             readable; without fm the header is not invented, and an unreadable \
+             fm block is reported without blocking the block. Never creates a \
+             file: a missing doc is refused append-nonexistent with suffix \
+             candidates and the hint to create via docs_write",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
-                "line": string("the whole line (markdown)"),
+                "line": string("the block to append (markdown; may be multiline — \
+                               inner newlines kept verbatim)"),
                 "message": string("revision message; default append")
             }))
         ),
@@ -958,10 +966,29 @@ impl ToolHub {
     }
 
     async fn docs_append(&self, args: &Value) -> Result<Value, String> {
-        require_args(args, &["slug", "line"])?;
+        // #2332: require_args не годится для `line` — пустая строка обязана
+        // получить доменный отказ append-empty ниже, а не «required».
+        // Требуем присутствие ключей прежним текстом отказа.
+        if args.get("slug").and_then(Value::as_str).is_none()
+            || args.get("line").and_then(Value::as_str).is_none()
+        {
+            return Err("slug and line are required".to_string());
+        }
         let slug = sanitize_slug(&arg_str(args, "slug"));
         if slug.is_empty() {
             return Err(empty_slug_error());
+        }
+        // #2332: пустой или пробельный блок — отказ после проверки slug,
+        // до писателя и до cron-гарда (порядок с проверкой существования
+        // пинит тест: пустой блок по отсутствующему slug получает
+        // append-empty, а не append-nonexistent). Образец — отказ пустых
+        // blob-объектов.
+        let line = arg_str(args, "line");
+        if line.trim().is_empty() {
+            return Err(
+                "refused: append-empty — line is empty or whitespace-only; nothing was written"
+                    .to_string(),
+            );
         }
         // #1576: create-on-missing (#1353) не должен воскрешать снесённый
         // журнал крона — отказ до записи, без мутации носителя. Нормализация
@@ -975,11 +1002,7 @@ impl ToolHub {
         // доменный отказ писателя; кандидаты суффикса — best-effort из
         // дерева (сбой дерева → отказ без кандидатов, факт от дерева
         // не зависит: писатель читает авторитетно)
-        match self
-            .wiki
-            .append_doc(&slug, &arg_str(args, "line"), &message, &now)
-            .await
-        {
+        match self.wiki.append_doc(&slug, &line, &message, &now).await {
             Ok(outcome) => {
                 let mut fact =
                     format!("appended to «{slug}» — lines in the doc: {}", outcome.lines);
