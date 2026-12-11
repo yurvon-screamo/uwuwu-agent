@@ -1667,6 +1667,122 @@ impl TaskBoardRepo for GitHubHub {
     async fn latest_comments(&self, number: u64) -> UsecaseResult<Vec<CommentRef>> {
         self.all_comments(number).await
     }
+
+    /// История тела (#2270): GraphQL `Issue.userContentEdits`, новейшие
+    /// первыми, страница 100 от свежего края до пересечения границы
+    /// `after_ms` (исключительная) или исчерпания истории. Скан длиннее
+    /// 500 правок без достижения границы — громкий отказ. Возврат:
+    /// окно новейших `limit` из отфильтрованного множества + trailing
+    /// предшественник (первая правка не позже границы), если есть.
+    async fn body_edits(
+        &self,
+        number: u64,
+        after_ms: u64,
+        limit: usize,
+    ) -> UsecaseResult<uwuwu_usecase::BodyEdits> {
+        const PAGE: u32 = 100;
+        const SCAN_CAP: usize = 500;
+        let (owner, name) = self.repo.split_once('/').unwrap_or((&self.repo, ""));
+        let mut filtered: Vec<uwuwu_usecase::BodyEdit> = Vec::new();
+        let mut predecessor: Option<uwuwu_usecase::BodyEdit> = None;
+        let mut cursor: Option<String> = None;
+        let mut scanned = 0usize;
+        loop {
+            let data = self
+                .gql_retrying(
+                    BODY_EDITS_QUERY,
+                    json!({
+                        "owner": owner,
+                        "name": name,
+                        "number": number,
+                        "first": PAGE,
+                        "after": cursor,
+                    }),
+                )
+                .await?;
+            let (page, has_next, end_cursor) = parse_body_edits_page(&data, number)?;
+            let mut crossed = false;
+            for edit in page {
+                scanned += 1;
+                if edit.edited_ms > after_ms {
+                    filtered.push(edit);
+                } else {
+                    predecessor = Some(edit);
+                    crossed = true;
+                    break;
+                }
+            }
+            if crossed || !has_next {
+                break;
+            }
+            if scanned > SCAN_CAP {
+                return Err(UsecaseError::Board(format!(
+                    "body history #{number}: scan exceeded {SCAN_CAP} edits without reaching \
+                     the after boundary — refusing to truncate silently; pass a later after"
+                )));
+            }
+            cursor = end_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        let total = filtered.len();
+        let shown = total.min(limit);
+        // Предшественник окна: следующая старшая правка отфильтрованного
+        // множества, либо пред-after правка скана, когда окно покрывает
+        // всё множество.
+        let predecessor = filtered.get(shown).cloned().or(predecessor);
+        let edits: Vec<uwuwu_usecase::BodyEdit> = filtered[..shown].to_vec();
+        Ok(uwuwu_usecase::BodyEdits {
+            total,
+            edits,
+            predecessor,
+        })
+    }
+}
+
+const BODY_EDITS_QUERY: &str =
+    "query($owner: String!, $name: String!, $number: Int!, $first: Int!, $after: String) \
+    { repository(owner: $owner, name: $name) { issue(number: $number) { \
+    userContentEdits(first: $first, after: $after) { \
+    pageInfo { hasNextPage endCursor } \
+    edges { node { editedAt editor { login } diff } } } } } }";
+
+/// Страница userContentEdits → (правки в порядке выдачи носителя,
+/// hasNextPage, endCursor). Чистая функция — пин на фикстуре без сети.
+fn parse_body_edits_page(
+    data: &Value,
+    number: u64,
+) -> UsecaseResult<(Vec<uwuwu_usecase::BodyEdit>, bool, Option<String>)> {
+    let conn = &data["repository"]["issue"]["userContentEdits"];
+    if conn.is_null() {
+        return Err(UsecaseError::Board(format!(
+            "body history #{number}: issue not found on the carrier"
+        )));
+    }
+    let mut edits = Vec::new();
+    if let Some(edges) = conn["edges"].as_array() {
+        for edge in edges {
+            let node = &edge["node"];
+            let Some(edited_at) = node["editedAt"].as_str() else {
+                continue;
+            };
+            let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(edited_at) else {
+                continue;
+            };
+            edits.push(uwuwu_usecase::BodyEdit {
+                edited_ms: parsed.timestamp_millis().max(0) as u64,
+                editor: node["editor"]["login"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                after_body: node["diff"].as_str().unwrap_or_default().to_string(),
+            });
+        }
+    }
+    let has_next = conn["pageInfo"]["hasNextPage"].as_bool().unwrap_or(false);
+    let cursor = conn["pageInfo"]["endCursor"].as_str().map(str::to_string);
+    Ok((edits, has_next, cursor))
 }
 
 /// Эхо-проверка replace_body: GitHub нормализует пустое тело в null
@@ -1676,6 +1792,44 @@ impl TaskBoardRepo for GitHubHub {
 /// записано, байт-в-байт.
 fn body_echo_applied(sent: &str, echoed: &serde_json::Value) -> bool {
     echoed["body"].as_str() == Some(sent) || (sent.is_empty() && echoed["body"].is_null())
+}
+
+#[cfg(test)]
+mod body_edits_page_tests {
+    use super::parse_body_edits_page;
+    use serde_json::json;
+
+    /// Фикстура страницы userContentEdits (#2270): поле diff несёт полный
+    /// после-образ; порядок выдачи — новейшие первыми.
+    #[test]
+    fn parses_page_fixture_newest_first() {
+        let data = json!({
+            "repository": { "issue": { "userContentEdits": {
+                "pageInfo": { "hasNextPage": true, "endCursor": "cur1" },
+                "edges": [
+                    { "node": { "editedAt": "2026-12-11T06:23:20Z",
+                                "editor": { "login": "yurvon-screamo" },
+                                "diff": "## Постановка\n\nновая\n" } },
+                    { "node": { "editedAt": "2026-12-11T06:22:51Z",
+                                "editor": { "login": "bot" },
+                                "diff": "## Постановка\n\nстарая\n" } }
+                ]
+            } } }
+        });
+        let (edits, has_next, cursor) = parse_body_edits_page(&data, 2270).expect("страница");
+        assert!(has_next);
+        assert_eq!(cursor.as_deref(), Some("cur1"));
+        assert_eq!(edits.len(), 2);
+        assert_eq!(edits[0].editor, "yurvon-screamo");
+        assert!(edits[0].after_body.contains("новая"));
+        assert!(edits[0].edited_ms > edits[1].edited_ms, "новейшие первыми");
+    }
+
+    #[test]
+    fn missing_issue_is_loud() {
+        let data = json!({ "repository": { "issue": null } });
+        assert!(parse_body_edits_page(&data, 2270).is_err());
+    }
 }
 
 #[cfg(test)]

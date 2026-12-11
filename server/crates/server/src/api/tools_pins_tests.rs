@@ -332,6 +332,294 @@ async fn docs_append_refuses_suffix_of_live_article_with_candidate() {
     assert!(read.is_err(), "append создал файл-сироту: {read:?}");
 }
 
+/// #2270 (п. 4): docs_edit правит фрагмент через checked-путь; соседние
+/// разделы целы (регресс #2241); нет якоря / множественный якорь / no-op —
+/// отказы без записи; квитанция несёт счётчики и хеши до/после.
+#[tokio::test]
+async fn docs_edit_fragment_roundtrip_and_refusals() {
+    let tools = hub();
+    let slug = "Experience/platform/Правка2270";
+    call(
+        &tools,
+        "docs_write",
+        json!({
+            "slug": slug,
+            "content": "# Док\n\n## Раздел А\n\nстарый фрагмент\n\n## Раздел Б\n\nне трогать\n\nповтор\n\nповтор\n"
+        }),
+    )
+    .await
+    .expect("seed");
+    let receipt = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "старый фрагмент", "new": "новый фрагмент" }),
+    )
+    .await
+    .expect("edit");
+    assert!(receipt.contains("replacements: 1"), "квитанция: {receipt}");
+    assert!(receipt.contains("doc_hash "), "хеши в квитанции: {receipt}");
+    let after_hash = receipt
+        .split("doc_hash ")
+        .nth(1)
+        .and_then(|s| s.split("→").nth(1))
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    assert_eq!(after_hash.len(), 40, "doc_hash после — 40 hex: {receipt}");
+    let doc = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert!(doc.contains("новый фрагмент"), "фрагмент заменён: {doc}");
+    assert!(
+        doc.contains("## Раздел Б\n\nне трогать"),
+        "соседний раздел цел (#2241): {doc}"
+    );
+    // Нет якоря — отказ с doc_hash, без записи.
+    let err = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "отсутствует", "new": "x" }),
+    )
+    .await
+    .expect_err("нет якоря");
+    assert!(err.contains("anchor-not-found"), "ветка: {err}");
+    // Множественный якорь без replace_all — отказ с номерами строк.
+    let err = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "повтор", "new": "x" }),
+    )
+    .await
+    .expect_err("множественный якорь");
+    assert!(
+        err.contains("anchor-multi") && err.contains("lines"),
+        "ветка и строки: {err}"
+    );
+    // replace_all проходит.
+    let receipt = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "повтор", "new": "x", "replace_all": true }),
+    )
+    .await
+    .expect("replace_all");
+    assert!(receipt.contains("replacements: 2"), "квитанция: {receipt}");
+    // no-op — отказ (NFT-1).
+    let err = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "новый фрагмент", "new": "новый фрагмент" }),
+    )
+    .await
+    .expect_err("no-op");
+    assert!(err.contains("no-op"), "ветка: {err}");
+    // Пустой old — отказ; отсутствующий new — отказ; пустой new удаляет.
+    let err = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "", "new": "x" }),
+    )
+    .await
+    .expect_err("пустой old");
+    assert!(err.contains("old is required"), "ветка: {err}");
+    let err = call(&tools, "docs_edit", json!({ "slug": slug, "old": "новый" }))
+        .await
+        .expect_err("нет new");
+    assert!(err.contains("new is required"), "ветка: {err}");
+    call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "новый фрагмент\n\n", "new": "" }),
+    )
+    .await
+    .expect("удаление пустым new");
+    // Отсутствующий док — отказ с веткой и лекарством.
+    let err = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": "Experience/platform/нет-2270", "old": "a", "new": "b" }),
+    )
+    .await
+    .expect_err("нет дока");
+    assert!(
+        err.contains("edit-nonexistent") && err.contains("create it via docs_write"),
+        "ветка и лекарство: {err}"
+    );
+}
+
+/// #2270 (п. 7): секция через content_blob одним вызовом; оба источника —
+/// отказ; пустой блоб не чистит секцию.
+#[tokio::test]
+async fn task_body_section_content_blob_roundtrip() {
+    use base64::Engine as _;
+    let tools = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({
+            "title": "пин секции 2270",
+            "body": "## Постановка\n\nбыло\n\n## План\n\nстарая секция\n"
+        }),
+    )
+    .await
+    .expect("create");
+    let number = serde_json::from_str::<Value>(&created).expect("квитанция")["number"]
+        .as_u64()
+        .expect("number");
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("get");
+    let base_hash = card
+        .lines()
+        .find_map(|l| l.strip_prefix("body_hash: "))
+        .expect("body_hash в fm")
+        .to_string();
+    let put = call(
+        &tools,
+        "blob_put",
+        json!({
+            "filename": "section.md",
+            "number": number,
+            "data_base64": base64::engine::general_purpose::STANDARD.encode("новая секция из блоба\n".as_bytes())
+        }),
+    )
+    .await
+    .expect("blob_put");
+    let key = put
+        .lines()
+        .next()
+        .and_then(|l| l.strip_prefix("key: "))
+        .expect("ключ блоба")
+        .to_string();
+    // Оба источника — отказ.
+    let err = call(
+        &tools,
+        "task_body_section",
+        json!({
+            "number": number, "section": "План", "content": "inline",
+            "content_blob": key, "base_hash": base_hash
+        }),
+    )
+    .await
+    .expect_err("оба источника");
+    assert!(err.contains("not both"), "ветка: {err}");
+    let receipt = call(
+        &tools,
+        "task_body_section",
+        json!({
+            "number": number, "section": "План", "content_blob": key, "base_hash": base_hash
+        }),
+    )
+    .await
+    .expect("секция по блобу");
+    assert!(
+        receipt.contains("section «План» replaced"),
+        "квитанция секции: {receipt}"
+    );
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("get");
+    assert!(
+        card.contains("новая секция из блоба"),
+        "секция записана: {card}"
+    );
+}
+
+/// #2270 (пп. 2): дельта тела одним вызовом — блок после карточки,
+/// заголовок shown/of, дифф по возрастанию, предшественник окна,
+/// earliest recorded только у старейшей правки; без history блока нет.
+#[tokio::test]
+async fn task_get_history_delta_roundtrip() {
+    let tools = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "title": "пин истории 2270", "body": "## Постановка\n\nпервая версия\n" }),
+    )
+    .await
+    .expect("create");
+    let number = serde_json::from_str::<Value>(&created).expect("квитанция")["number"]
+        .as_u64()
+        .expect("number");
+    call(
+        &tools,
+        "task_body",
+        json!({ "number": number, "body": "## Постановка\n\nвторая версия\n" }),
+    )
+    .await
+    .expect("body 2");
+    call(
+        &tools,
+        "task_body",
+        json!({ "number": number, "body": "## Постановка\n\nтретья версия\n" }),
+    )
+    .await
+    .expect("body 3");
+    let plain = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("get без history");
+    assert!(
+        !plain.contains("--- body history ---"),
+        "без history блока нет"
+    );
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "history": true }),
+    )
+    .await
+    .expect("get с history");
+    assert!(
+        card.contains("--- body history ---\n"),
+        "блок истории: {card}"
+    );
+    assert!(
+        card.contains("history: shown 3 of 3 edits; truncated: no"),
+        "заголовок: {card}"
+    );
+    assert!(
+        card.contains("(earliest recorded)"),
+        "старейшая правка помечена: {card}"
+    );
+    assert!(
+        card.contains("+## Постановка") && card.contains("+первая версия"),
+        "earliest — полный после-образ плюсами: {card}"
+    );
+    assert!(
+        card.contains("-первая версия") && card.contains("+вторая версия"),
+        "diff соседних образов: {card}"
+    );
+    // Окно limit=2: truncated yes, предшественник — база первой показанной.
+    let windowed = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "history": true, "limit": 2 }),
+    )
+    .await
+    .expect("get с окном");
+    assert!(
+        windowed.contains("history: shown 2 of 3 edits; truncated: yes"),
+        "окно: {windowed}"
+    );
+    assert!(
+        !windowed.contains("earliest recorded"),
+        "у окна предшественник есть: {windowed}"
+    );
+    assert!(
+        windowed.contains("-первая версия") && windowed.contains("+вторая версия"),
+        "первая показанная diff'ится от предшественника: {windowed}"
+    );
+    // limit вне диапазона — отказ с границами.
+    let err = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "history": true, "limit": 51 }),
+    )
+    .await
+    .expect_err("limit 51");
+    assert!(err.contains("1..=50"), "границы в отказе: {err}");
+}
+
 // --- слаг-гард docs_write (#1613): ветки отказа на достоверно новом доке ---
 
 #[tokio::test]
@@ -2921,6 +3209,7 @@ fn return_form_every_descriptor_declares_form() {
         ("board_status_rename", "Returns a string:"),
         ("docs_append", "Returns a string:"),
         ("docs_write", "Returns a string:"),
+        ("docs_edit", "Returns a string:"),
         ("docs_delete", "Returns a string:"),
         ("cron_list", "Returns a string:"),
         ("search", "Returns a string:"),

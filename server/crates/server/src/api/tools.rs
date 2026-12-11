@@ -67,6 +67,7 @@ const MUTATION_TOOLS: &[&str] = &[
     "secret_delete",
     "docs_write",
     "docs_append",
+    "docs_edit",
     "docs_delete",
 ];
 
@@ -239,9 +240,16 @@ pub fn tool_descriptors() -> Value {
              line and before the comments marker. A number addresses an \
              issue only in the hub repo: a board row from another repo with \
              the same number makes the call REFUSED as ambiguous, with or \
-             without an explicit project",
+             without an explicit project. With history: true an extra \
+             «--- body history ---» block is appended after the comments tail \
+             (slicing of the body is unchanged): shown X of Y header plus \
+             per-edit UTC time, editor login and a line-by-line diff between \
+             successive body images",
             object(json!({ "number": integer("task number (row-id)"),
-                         "project": string("project; default uwuwu") }))
+                         "project": string("project; default uwuwu"),
+                         "history": json!({"type":"boolean","description":"true — append the body-edit history block (#2270); default false"}),
+                         "after": string("RFC3339 editedAt boundary, exclusive (strictly later edits); only with history: true; empty — whole history"),
+                         "limit": json!({"type":"integer","description":"max shown edits, newest window; default 20, range 1..=50 (outside — refused)"}) }))
         ),
         tool(
             "docs_ls",
@@ -523,6 +531,25 @@ pub fn tool_descriptors() -> Value {
             }))
         ),
         tool(
+            "docs_edit",
+            "Returns a string: receipt with slug, replacement count, bytes and lines \
+             before→after and doc_hash before→after; not the doc. Point edit of an \
+             EXISTING wiki doc by literal fragment: the server reads the snapshot \
+             itself and writes through the checked path — a snapshot race is a loud \
+             refusal without a write. `old` not found — refused with the current \
+             doc_hash; more than one occurrence without replace_all — refused with \
+             the count and line numbers; old == new — refused as no-op. Empty `new` \
+             deletes the fragment deliberately. Slug is sanitized like docs_read; \
+             a missing doc is refused with suffix candidates",
+            object(json!({
+                "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
+                "old": string("literal fragment to replace (non-empty; a part of the doc, not the whole doc contract)"),
+                "new": string("replacement fragment; required argument, empty string deletes the fragment deliberately"),
+                "replace_all": json!({"type":"boolean","description":"true — replace every occurrence; default false (a multiple anchor without it is refused with line numbers)"}),
+                "message": string("revision message; default edit")
+            }))
+        ),
+        tool(
             "docs_delete",
             "Returns a string: receipt with the branch, backup key and post-check; \
              not the doc. Delete a wiki doc by full slug. A verbatim backup is stored \
@@ -598,7 +625,8 @@ pub fn tool_descriptors() -> Value {
             "Returns a string: section receipt with body_hash and byte count; \
              not the new section — verify with task_get. Sectional edit of the task \
              body: a section delta instead of the full body \
-             (large bodies — this path only); freshness — base_hash; radical shrink (a third \
+             (large bodies — this path only; large section content via content_blob \
+             — a blob_put key, same channel as task_body's body_blob); freshness — base_hash; radical shrink (a third \
              of the carrier or a big section cut) refuses — deliberate shrink repeats with \
              confirm: true; a card copied into the content is refused — wrap \
              quotes in a code fence",
@@ -627,6 +655,12 @@ pub fn tool_descriptors() -> Value {
                                   level or above; a card inside the content is refused (wrap \
                                   quotes in a code fence); ABSENT parameter is a loud refusal \
                                   (write, not read); empty string — clear the section deliberately"),
+                "content_blob": string("blob key holding the new section content as UTF-8 \
+                                       bytes (uploaded via blob_put; the server reads it — no \
+                                       manual escaping). Exactly one of content/content_blob; \
+                                       an empty or whitespace-only blob object is refused and \
+                                       never clears the section (only an explicit content: \"\" \
+                                       clears deliberately)"),
                 "base_hash": string("body_hash of the body at read time (fm block of \
                                     task_get or a prior receipt); required"),
                 "confirm": json!({"type":"boolean","description":"true — deliberately \
@@ -758,6 +792,7 @@ impl ToolHub {
             "goal_list" => self.goal_list(&project).await,
             "docs_append" => self.docs_append(args).await,
             "docs_write" => self.docs_write(args).await,
+            "docs_edit" => self.docs_edit(args).await,
             "docs_delete" => self.docs_delete(&project, args).await,
             "cron_list" => self.cron_list(args).await,
             "search" => self.search(args).await,
@@ -812,6 +847,44 @@ impl ToolHub {
 
     async fn task_get(&self, project: &str, args: &Value) -> Result<Value, String> {
         let number = need_number(args)?;
+        // Дельта тела (#2270): history выключена по умолчанию; after —
+        // RFC3339-метка editedAt, граница исключительная; limit 1..=50.
+        let history = match args.get("history") {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Null) | None => false,
+            Some(other) => {
+                return Err(format!(
+                    "history: expecting boolean, got {other} — the mode is never interpreted silently"
+                ));
+            }
+        };
+        let mut after_ms = 0u64;
+        let mut limit = 20usize;
+        if history {
+            let after_raw = arg_str(args, "after");
+            if !after_raw.is_empty() {
+                after_ms = chrono::DateTime::parse_from_rfc3339(&after_raw)
+                    .map(|t| t.timestamp_millis().max(0) as u64)
+                    .map_err(|e| {
+                        format!(
+                            "after: expected an RFC3339 editedAt timestamp, got «{after_raw}»: {e}"
+                        )
+                    })?;
+            }
+            if let Some(v) = args.get("limit") {
+                if !v.is_null() {
+                    let raw = v
+                        .as_i64()
+                        .ok_or_else(|| format!("limit: expecting integer 1..=50, got {v}"))?;
+                    if !(1..=50).contains(&raw) {
+                        return Err(format!(
+                            "limit: {raw} is outside 1..=50 — the cap bounds the GraphQL quota per call"
+                        ));
+                    }
+                    limit = raw as usize;
+                }
+            }
+        }
         let card = self.tasks.card(project, number).await.map_err(view_err)?;
         let view = card.issue;
         let mut out = format!(
@@ -853,6 +926,18 @@ impl ToolHub {
                 };
                 out.push_str(&format!("---\n{stamp}\n{}\n", c.body));
             }
+        }
+        // Дельта тела (#2270): блок истории — после карточки целиком
+        // (тела и ленты), нарезка тела между body_bytes и маркером
+        // комментариев не ломается.
+        if history {
+            let block = self
+                .tasks
+                .body_history(number, after_ms, limit)
+                .await
+                .map_err(view_err)?;
+            out.push_str("\n\n--- body history ---\n");
+            out.push_str(&block);
         }
         ok_text(out)
     }
@@ -1045,6 +1130,100 @@ impl ToolHub {
     }
 
     /// #1658: удаление дока — слаг-гард → живое чтение → бэкап → снос.
+    /// Точечная правка дока по якорю (#2270, п. 4): сервер читает снимок
+    /// сам и пишет через checked-путь с токеном того же чтения — агентского
+    /// base нет. Исходы: нет якоря / множественный якорь / no-op — отказ
+    /// без записи (NFT-1: неприменившаяся замена не отчитывается успехом).
+    async fn docs_edit(&self, args: &Value) -> Result<Value, String> {
+        let slug = sanitize_slug(&arg_str(args, "slug"));
+        if slug.is_empty() {
+            return Err(empty_slug_error());
+        }
+        cron_journal::refuse(&slug)?;
+        let old = arg_str(args, "old");
+        if old.is_empty() {
+            return Err(
+                "old is required and must be non-empty (the literal fragment to replace)".into(),
+            );
+        }
+        // new: обязательный аргумент; пустая строка — осознанное удаление.
+        let new = match args.get("new") {
+            Some(Value::String(s)) => s.clone(),
+            _ => {
+                return Err(
+                    "new is required (pass an explicit empty string to delete the fragment)".into(),
+                )
+            }
+        };
+        if old == new {
+            return Err(format!(
+                "refused: no-op — old and new are identical for «{slug}»; nothing was written"
+            ));
+        }
+        let replace_all = match args.get("replace_all") {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Null) | None => false,
+            Some(other) => {
+                return Err(format!(
+                    "replace_all: expecting boolean, got {other} — the flag is never interpreted silently"
+                ));
+            }
+        };
+        let snapshot = match self.wiki.read_doc_snapshot(&slug).await {
+            Ok(Some(doc)) => doc,
+            Ok(None) => {
+                let candidates = suffix_candidates_best_effort(self.wiki.as_ref(), &slug).await;
+                return Err(edit_missing_error(&slug, &candidates));
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        let content = &snapshot.content;
+        let hits: Vec<usize> = content.match_indices(&old).map(|(at, _)| at).collect();
+        let hash_before = crate::db::doc_hash(content);
+        if hits.is_empty() {
+            return Err(format!(
+                "refused: anchor-not-found — «{slug}» has no occurrence of the fragment; \
+                 current doc_hash: {hash_before}; nothing was written"
+            ));
+        }
+        if hits.len() > 1 && !replace_all {
+            let lines: Vec<String> = hits
+                .iter()
+                .map(|at| (1 + content[..*at].matches('\n').count()).to_string())
+                .collect();
+            return Err(format!(
+                "refused: anchor-multi — «{slug}» has {} occurrences of the fragment \
+                 (lines {}); pass replace_all: true to replace every occurrence, or \
+                 widen the fragment; nothing was written",
+                hits.len(),
+                lines.join(", ")
+            ));
+        }
+        let next = if replace_all {
+            content.replace(&old, &new)
+        } else {
+            content.replacen(&old, &new, 1)
+        };
+        let message = message_or(args, format!("edit: {slug}"));
+        let expected_sha = (!snapshot.blob_sha.is_empty()).then_some(snapshot.blob_sha.as_str());
+        self.wiki
+            .write_doc_checked(&slug, &next, &message, expected_sha)
+            .await
+            .map_err(|e| write_refusal_error(&e))?;
+        let hash_after = crate::db::doc_hash(&next);
+        ok_text(format!(
+            "edited «{slug}» — replacements: {}; bytes {}→{}; lines {}→{}; \
+             doc_hash {}→{}",
+            hits.len(),
+            content.len(),
+            next.len(),
+            doc_lines(content),
+            doc_lines(&next),
+            hash_before,
+            hash_after
+        ))
+    }
+
     async fn docs_delete(&self, project: &str, args: &Value) -> Result<Value, String> {
         require_args(args, &["slug"])?;
         let slug = sanitize_slug(&arg_str(args, "slug"));
@@ -1519,7 +1698,10 @@ impl ToolHub {
     async fn task_body_section(&self, project: &str, args: &Value) -> Result<Value, String> {
         let number = need_number(args)?;
         let section = arg_str(args, "section");
-        let content = args.get("content").and_then(|v| v.as_str());
+        // Канал блоба (#2270, п. 7): ровно один источник, как у task_body.
+        // Пустой inline очищает секцию осознанно; пустой/пробельный или
+        // не-UTF-8 блоб отказывается в read_text до записи.
+        let content = resolve_text(&self.blobs, args, "content", "content_blob").await?;
         let base_hash = arg_str(args, "base_hash");
         // confirm (#1409): осознанное проведение радикального сжатия мимо
         // гарда; без него гард отвечает отказом с длинами было/стало
@@ -1540,7 +1722,7 @@ impl ToolHub {
                 number,
                 SectionWrite {
                     section: &section,
-                    content,
+                    content: content.as_deref(),
                     base_hash: &base_hash,
                     confirm,
                 },
@@ -1885,6 +2067,27 @@ async fn suffix_candidates_best_effort(
 /// Отказ append-nonexistent (#1613, развилка Б): имя ветки + строка-
 /// лекарство (детерминированный мост: создание — только docs_write)
 /// + кандидаты суффикса, если нашлись.
+// Число строк дока для квитанции (#2270): пустой док — 0 строк.
+fn doc_lines(content: &str) -> usize {
+    if content.is_empty() {
+        0
+    } else {
+        content.lines().count()
+    }
+}
+
+/// Отказ docs_edit по отсутствующему доку: по образцу docs_append
+/// (имя ветки + кандидаты суффикса), создание — только docs_write.
+fn edit_missing_error(slug: &str, candidates: &[String]) -> String {
+    let mut out = format!(
+        "refused: edit-nonexistent — doc «{slug}» does not exist; create it via docs_write"
+    );
+    if !candidates.is_empty() {
+        out.push_str(&format!("; suffix candidates: {}", candidates.join(", ")));
+    }
+    out
+}
+
 fn append_missing_error(slug: &str, candidates: &[String]) -> String {
     let mut out = format!(
         "refused: append-nonexistent — doc «{slug}» does not exist; create it via docs_write"
@@ -2478,7 +2681,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 32, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 33, "контракт поверхности: {names:?}");
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -2584,7 +2787,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 32, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 33, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);

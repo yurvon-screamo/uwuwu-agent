@@ -23,6 +23,9 @@ struct HubState {
     fields: HashMap<u64, TaskFields>,
     /// number → тело issue
     bodies: HashMap<u64, String>,
+    /// number → история правок тела (#2270): create/replace дописывают
+    /// после-образы по возрастанию; edited_ms — монотонный синтетический.
+    body_history: HashMap<u64, Vec<uwuwu_usecase::BodyEdit>>,
     /// number → комменты
     comments: HashMap<u64, Vec<CommentRef>>,
     /// number → issue closed
@@ -744,6 +747,7 @@ impl TaskBoardRepo for MemoryHub {
             state.tasks.insert(number, task);
             state.board_tags.insert(number, board.to_string());
             state.bodies.insert(number, body.to_string());
+            record_history(state, number, body);
             Ok(number)
         })
     }
@@ -845,6 +849,7 @@ impl TaskBoardRepo for MemoryHub {
                 return Err(UsecaseError::Board(format!("mockhub: #{number} нет")));
             }
             state.bodies.insert(number, body_md.to_string());
+            record_history(state, number, body_md);
             Ok(())
         })
     }
@@ -852,6 +857,56 @@ impl TaskBoardRepo for MemoryHub {
     async fn latest_comments(&self, number: u64) -> UsecaseResult<Vec<CommentRef>> {
         self.with_state(|state| Ok(state.comments.get(&number).cloned().unwrap_or_default()))
     }
+
+    /// История тела стенда (#2270): та же семантика окна, что у живого
+    /// носителя, поверх записанных после-образов.
+    async fn body_edits(
+        &self,
+        number: u64,
+        after_ms: u64,
+        limit: usize,
+    ) -> UsecaseResult<uwuwu_usecase::BodyEdits> {
+        self.with_state(|state| {
+            let history = state.body_history.get(&number).cloned().unwrap_or_default();
+            // desc: новейшие первыми
+            let mut desc: Vec<uwuwu_usecase::BodyEdit> = history.into_iter().rev().collect();
+            let mut filtered: Vec<uwuwu_usecase::BodyEdit> = Vec::new();
+            let mut predecessor: Option<uwuwu_usecase::BodyEdit> = None;
+            for edit in desc.drain(..) {
+                if edit.edited_ms > after_ms {
+                    filtered.push(edit);
+                } else {
+                    predecessor = Some(edit);
+                    break;
+                }
+            }
+            let total = filtered.len();
+            let shown = total.min(limit);
+            let predecessor = filtered.get(shown).cloned().or(predecessor);
+            let edits: Vec<uwuwu_usecase::BodyEdit> = filtered[..shown].to_vec();
+            Ok(uwuwu_usecase::BodyEdits {
+                total,
+                edits,
+                predecessor,
+            })
+        })
+    }
+}
+
+/// Запись после-образа в историю мока (#2270) с монотонной synthetic
+/// меткой: порядок правок детерминирован независимо от часов.
+fn record_history(state: &mut HubState, number: u64, body: &str) {
+    state.counter += 1;
+    let edited_ms = 1_750_000_000_000 + state.counter * 1000;
+    state
+        .body_history
+        .entry(number)
+        .or_default()
+        .push(uwuwu_usecase::BodyEdit {
+            edited_ms,
+            editor: "mock".to_string(),
+            after_body: body.to_string(),
+        });
 }
 
 /// Чистка доски (#1158) на стенде: item-id проксируется номером задачи,

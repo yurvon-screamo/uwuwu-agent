@@ -5520,6 +5520,25 @@ fn descriptors_advertise_blob_text_channels() {
         props.contains_key("body") && props.contains_key("body_blob"),
         "обе формы тела в схеме: {props:?}"
     );
+
+    let section = list
+        .as_array()
+        .expect("catalog")
+        .iter()
+        .find(|t| t["name"] == "task_body_section")
+        .expect("task_body_section in catalog");
+    let props = section["inputSchema"]["properties"]
+        .as_object()
+        .expect("props");
+    assert!(
+        props.contains_key("content") && props.contains_key("content_blob"),
+        "обе формы секции в схеме: {props:?}"
+    );
+    let description = section["description"].as_str().expect("description");
+    assert!(
+        description.contains("content_blob") && description.contains("blob_put"),
+        "контракт блоба секции в описании: {description}"
+    );
 }
 
 /// uwuwu#2010 (tester): главный путь каталога — форма возврата доходит
