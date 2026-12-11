@@ -37,11 +37,13 @@ fn comments() -> Vec<CommentRef> {
         CommentRef {
             id: "c_q".into(),
             created_ms: 10,
+            database_id: None,
             body: "**Вопрос q-1 к роли author** (спрашивающий: ses_asker)\n\nЧто с грамматикой?\n\n_Ответ: task_answer(...)_".into(),
         },
         CommentRef {
             id: "c_a".into(),
             created_ms: 150,
+            database_id: None,
             body: "> **Вопрос q-1 к роли author**\n\n**Answer to q-1**\n\nГрамматика покрыта.".into(),
         },
     ]
@@ -519,16 +521,19 @@ fn addressed_comments_do_not_become_round_material_or_dev_boundary() {
         CommentRef {
             id: "c_old".into(),
             created_ms: 10,
+            database_id: None,
             body: "старый".into(),
         },
         CommentRef {
             id: "c_verdict".into(),
             created_ms: 40,
+            database_id: None,
             body: "вердикт".into(),
         },
         CommentRef {
             id: "c_q".into(),
             created_ms: 90,
+            database_id: None,
             body: "**Вопрос q-1 к роли tester**".into(),
         },
     ];
@@ -810,16 +815,19 @@ async fn raw_tail_drops_addressed_comments_but_moves_the_cursor() {
             CommentRef {
                 id: "c_seen".into(),
                 created_ms: 5,
+                database_id: None,
                 body: "уже доставлено".into(),
             },
             CommentRef {
                 id: "c_plain".into(),
                 created_ms: 10,
+                database_id: None,
                 body: "обычный коммент".into(),
             },
             CommentRef {
                 id: "c_q".into(),
                 created_ms: 20,
+                database_id: None,
                 body: "**Вопрос q-1 к роли tester**".into(),
             },
         ],
@@ -842,6 +850,64 @@ async fn raw_tail_drops_addressed_comments_but_moves_the_cursor() {
         tail.last_id.as_deref(),
         Some("c_q"),
         "курсор двигается за весь хвост — иначе адресованный всплывёт"
+    );
+}
+
+#[tokio::test]
+async fn raw_tail_first_wakeup_delivers_all_after_dev_birth() {
+    // #2281/#2320 срез 5, dev-граница: без seen-курсора хвост dev-темы
+    // несёт все комменты новее метки спавна слота Dev, а не только
+    // последний. Пин на мутанте «dev_tail не передал spawned_at».
+    let board = FakeBoard {
+        rows: Mutex::new(vec![]),
+        log: Mutex::default(),
+        comments: vec![
+            CommentRef {
+                id: "c_before".into(),
+                database_id: None,
+                created_ms: 5,
+                body: "до рождения".into(),
+            },
+            CommentRef {
+                id: "c_verdict".into(),
+                database_id: None,
+                created_ms: 20,
+                body: "вердикт".into(),
+            },
+            CommentRef {
+                id: "c_later".into(),
+                database_id: None,
+                created_ms: 30,
+                body: "поздний коммент".into(),
+            },
+        ],
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
+    };
+    let state = MemState(Mutex::default());
+    state.mark_spawn("B", 7, Slot::Dev, 15);
+    let tail = crate::pipeline::dev_tail::raw_tail(&board, &state, &board_plan(), 7, "ses_dev")
+        .await
+        .expect("хвост читается");
+    assert!(
+        tail.text.contains("вердикт") && tail.text.contains("поздний коммент"),
+        "оба послерожденных коммента в хвосте: {:?}",
+        tail.text
+    );
+    assert!(
+        !tail.text.contains("до рождения"),
+        "дородовой коммент срезан: {:?}",
+        tail.text
+    );
+    assert_eq!(
+        tail.last_id.as_deref(),
+        Some("c_later"),
+        "курсор встаёт на последний доставленный"
     );
 }
 

@@ -1331,14 +1331,75 @@ async fn task_create_fast_depth_short_pipe() {
         .await
         .expect("ход {to} легален");
     }
-    // вердикт approve — сразу Review, мимо Testing
+    // вердикт approve — сразу Review, мимо Testing (#2279: вердикт в том же вызове)
     call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "Review", "verdict": "approve" }),
+    )
+    .await
+    .expect("fact_track-ребро ReviewResult → Review открыто");
+}
+
+/// Тестер (#2319): вердиктный гейт #2279 на границе MCP — task_edit
+/// fast-строки из «Ревью результата» в Review без verdict отклоняется
+/// с рецептом, статус на носителе не меняется; тот же вызов с
+/// verdict approve проходит (позитив — соседний тест выше).
+#[tokio::test]
+async fn task_edit_fast_row_review_without_verdict_is_refused() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "гейт без вердикта: очевидное", "body": "б", "depth": "fast" }),
+    )
+    .await
+    .expect("fast-create accepted");
+    let n: u64 = created
+        .trim()
+        .split('#')
+        .nth(1)
+        .and_then(|s| s.split(' ').next())
+        .and_then(|s| s.parse().ok())
+        .expect("номер в ответе");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "priority": "medium", "automerge": true }),
+    )
+    .await
+    .expect("поля разбора заполнены (гейт Analys)");
+    for to in ["In Progress", "Result review"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": to }),
+        )
+        .await
+        .expect("ход {to} легален");
+    }
+    let err = call(
         &tools,
         "task_edit",
         json!({ "project": "uwuwu", "number": n, "status": "Review" }),
     )
     .await
-    .expect("fact_track-ребро ReviewResult → Review открыто");
+    .expect_err("без verdict ребро ReviewResult → Review закрыто гейтом (#2279)");
+    assert!(
+        err.contains("requires verdict: approve"),
+        "отказ называет рецепт: {err}"
+    );
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "project": "uwuwu", "number": n }),
+    )
+    .await
+    .expect("task_get ок");
+    assert!(
+        card.contains("Result review"),
+        "статус не мутировал, строка в «Ревью результата»: {card}"
+    );
 }
 
 /// #2163, сценарий 1 приёмки: строка «Упрощённый» (русская форма аргумента)
@@ -1415,10 +1476,10 @@ async fn task_create_lite_depth_accepts_russian_form_and_keeps_design() {
     call(
         &tools,
         "task_edit",
-        json!({ "number": n, "status": "Review" }),
+        json!({ "number": n, "status": "Review", "verdict": "approve" }),
     )
     .await
-    .expect("Result review → Review открыт");
+    .expect("Result review → Review открыт (#2279: с вердиктом в том же вызове)");
 }
 
 /// #2163: пустая строка глубины — «не задано»: ячейка не трогается, строка
@@ -1573,7 +1634,7 @@ async fn task_edit_turns_an_existing_row_into_fast_depth() {
     assert!(card.contains("depth: fast"), "depth on carrier: {card}");
 
     // возврат в работу и укороченный контур с текущей стадии
-    for status in ["In Progress", "Result review", "Review"] {
+    for status in ["In Progress", "Result review"] {
         call(
             &tools,
             "task_edit",
@@ -1582,6 +1643,13 @@ async fn task_edit_turns_an_existing_row_into_fast_depth() {
         .await
         .expect("phase {status} считает флаг с носителя");
     }
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "Review", "verdict": "approve" }),
+    )
+    .await
+    .expect("phase Review считает флаг с носителя (#2279: с вердиктом)");
     call(
         &tools,
         "task_edit",
@@ -1885,7 +1953,7 @@ async fn task_edit_fast_depth_with_review_status_uses_new_value() {
     call(
         &tools,
         "task_edit",
-        json!({ "project": "uwuwu", "number": n, "depth": "fast", "status": "Review" }),
+        json!({ "project": "uwuwu", "number": n, "depth": "fast", "status": "Review", "verdict": "approve" }),
     )
     .await
     .expect("новый флаг открыл ReviewResult → Review");
@@ -3831,6 +3899,14 @@ async fn cron_list_renders_machine_accounting() {
     )
     .await
     .unwrap();
+    // #2289: второй мастер с cron-expr — инвентарь обязан показать выражение
+    wiki.write_doc(
+        "cron/кронтест/README",
+        "---\ntitle: КронТест\nschedule: 30 8 * * *\nproject: uwuwu\n---\nТело",
+        "test cron master",
+    )
+    .await
+    .unwrap();
     let seeded = StubCronState::default().with_row(
         "тест",
         uwuwu_usecase::CronRow {
@@ -3847,11 +3923,33 @@ async fn cron_list_renders_machine_accounting() {
     assert!(out.contains("`every 5 min`"), "{out}");
     assert!(out.contains("last fire 2026-11-15T02:29:00+09:00"), "{out}");
     assert!(out.contains("fails 2"), "{out}");
+    assert!(out.contains("`30 8 * * * (JST)`"), "{out}");
+    assert!(!out.contains("cron-expr (JST)"), "{out}");
     // Пустое состояние: «never», отказов нет
     let (tools, _memory) = tool_hub(wiki, blob_usecase(), Arc::new(StubCronState::default()));
     let out = call(&tools, "cron_list", json!({})).await.unwrap();
     assert!(out.contains("last fire never"), "{out}");
     assert!(out.contains("fails 0"), "{out}");
+}
+
+#[tokio::test]
+async fn cron_list_renders_canonical_range_expression_in_all_fields() {
+    // #2289 (tester): диапазоны во всех полях проходят fm → парсер →
+    // подпись инвентаря; в выдаче каноническая форма (диапазоны
+    // развёрнуты в явные значения), плейсхолдера нет ни у одной строки.
+    let wiki = Arc::new(crate::mockhub::MemoryHub::from_env());
+    wiki.write_doc(
+        "cron/диапазон/README",
+        "---\ntitle: Диапазон\nschedule: 0-5 9 1 6 1-5\nproject: uwuwu\n---\nТело",
+        "test range master",
+    )
+    .await
+    .unwrap();
+    let (tools, _memory) = tool_hub(wiki, blob_usecase(), Arc::new(StubCronState::default()));
+    let out = call(&tools, "cron_list", json!({})).await.unwrap();
+    assert!(out.contains("Диапазон [uwuwu]"), "{out}");
+    assert!(out.contains("`0,1,2,3,4,5 9 1 6 1,2,3,4,5 (JST)`"), "{out}");
+    assert!(!out.contains("cron-expr (JST)"), "{out}");
 }
 
 // ==== #1572: гард пустой записи и чужих параметров на write-path тел ====
@@ -5520,6 +5618,25 @@ fn descriptors_advertise_blob_text_channels() {
         props.contains_key("body") && props.contains_key("body_blob"),
         "обе формы тела в схеме: {props:?}"
     );
+
+    let section = list
+        .as_array()
+        .expect("catalog")
+        .iter()
+        .find(|t| t["name"] == "task_body_section")
+        .expect("task_body_section in catalog");
+    let props = section["inputSchema"]["properties"]
+        .as_object()
+        .expect("props");
+    assert!(
+        props.contains_key("content") && props.contains_key("content_blob"),
+        "обе формы секции в схеме: {props:?}"
+    );
+    let description = section["description"].as_str().expect("description");
+    assert!(
+        description.contains("content_blob") && description.contains("blob_put"),
+        "контракт блоба секции в описании: {description}"
+    );
 }
 
 /// uwuwu#2010 (tester): главный путь каталога — форма возврата доходит
@@ -5575,6 +5692,12 @@ async fn mcp_tools_list_declares_return_form_of_every_tool() {
                 "task_list: форма не объявлена: {description}"
             );
             array_forms += 1;
+        } else if matches!(name, "task_create" | "session_export") {
+            // Исключения формы A (#2270): JSON-объект вместо строки.
+            assert!(
+                description.starts_with("Returns a JSON object:"),
+                "{name}: форма не объявлена: {description}"
+            );
         } else {
             assert!(
                 description.starts_with("Returns a string:"),

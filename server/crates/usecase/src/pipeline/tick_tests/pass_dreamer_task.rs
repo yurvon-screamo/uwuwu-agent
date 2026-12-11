@@ -47,6 +47,8 @@ fn task_uc_at(
     sessions: Arc<FakeSessions>,
     rows: Vec<Task>,
 ) -> (DreamerUseCase, Arc<FakeBoard>) {
+    // Тестовый контур сеянный по умолчанию (#2320), как dreamer_uc.
+    state.mark_dreamer_sessions_seeded();
     let board = Arc::new(FakeBoard {
         rows: rows.into(),
         log: Mutex::default(),
@@ -185,6 +187,11 @@ async fn done_task_spawns_one_task_run_with_its_sessions() {
         state.task_dream(&format!("{BOARD}#77")).map(|d| d.pos),
         Some(closed_at),
         "метка Done-цикла на месте"
+    );
+    assert_eq!(
+        state.save_count(),
+        1,
+        "durability (#2320): save сразу после метки задачного рана в том же тике"
     );
 }
 
@@ -528,4 +535,87 @@ async fn running_compaction_defers_the_per_session_run() {
     );
     assert!(sessions.spawned.lock().unwrap().is_empty());
     assert!(sessions.prompts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn done_row_with_empty_package_still_spawns_task_run() {
+    // #2286/#2320: Done-строка без атрибутированных сессий получает
+    // задачный ран по карточке вместо тихого закрытия меткой.
+    use crate::pipeline::degraded_list_support::{has_exact_field, trap_events};
+
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    let closed_at = DREAM_NOW - 60_000;
+    let (u, _) = task_uc(
+        state.clone(),
+        sessions.clone(),
+        vec![done_row(77, closed_at)],
+    );
+    let (guard, records) = trap_events();
+    assert_eq!(u.tick().await.unwrap(), 1, "пустой пакет не отменяет ран");
+    drop(guard);
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1);
+    assert!(prompts[0].contains("Task run: task #77"), "{prompts:?}");
+    assert!(
+        prompts[0].contains("uwuwu_task_get {number: 77, project: \"p\"}"),
+        "работа по карточке: {prompts:?}"
+    );
+    assert!(
+        prompts[0].contains("No attributed session dumps"),
+        "клауза пустого пакета: {prompts:?}"
+    );
+    assert!(
+        !prompts[0].contains("uwuwu_session_export"),
+        "дампов нет: {prompts:?}"
+    );
+    drop(prompts);
+    assert_eq!(
+        state.task_dream(&format!("{BOARD}#77")).map(|d| d.pos),
+        Some(closed_at),
+        "метка Done-цикла стоит как у обычного рана"
+    );
+    let records = records.lock().unwrap();
+    assert!(
+        has_exact_field(&records, "event", "dreamer.task_spawned"),
+        "ран виден в логе: {records:?}"
+    );
+    assert!(
+        has_exact_field(&records, "sessions", "0"),
+        "пустой пакет назван честно: {records:?}"
+    );
+    assert!(
+        !records.iter().any(|r| r.contains("task_no_sessions")),
+        "тихого закрытия больше нет: {records:?}"
+    );
+}
+
+#[tokio::test]
+async fn empty_package_repeat_prompt_carries_clause() {
+    // #2320: повторный пробуждённый носитель с пустым пакетом несёт
+    // ту же клаузу (task_repeat_prompt).
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let row = format!("{BOARD}#77");
+    let first = DREAM_NOW - 120_000;
+    state.mark_task_dream(&row, first);
+    state.link_task_dreamer(&row, "ses_dream");
+    let sessions = Arc::new(FakeSessions::new());
+    sessions.extra.lock().unwrap().push(fake_session(
+        "ses_dream",
+        "dreamer",
+        "succeeded",
+        9_000,
+        false,
+    ));
+    let (u, _) = task_uc(state, sessions.clone(), vec![done_row(77, first + 1000)]);
+    assert_eq!(u.tick().await.unwrap(), 1, "новое закрытие — repeat-ран");
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1);
+    assert!(prompts[0].contains("Repeat task run"), "{prompts:?}");
+    assert!(
+        prompts[0].contains("No attributed session dumps"),
+        "клауза в повторном промпте: {prompts:?}"
+    );
 }

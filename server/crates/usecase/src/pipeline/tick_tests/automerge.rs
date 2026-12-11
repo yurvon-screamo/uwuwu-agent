@@ -68,6 +68,7 @@ fn seeded_comment(number: u64, error: &str) -> CommentRef {
     CommentRef {
         id: format!("c-automerge-{number}"),
         created_ms: 2,
+        database_id: None,
         body: TickUseCase::automerge_probe_failure_comment(error),
     }
 }
@@ -324,7 +325,9 @@ async fn automerge_stale_base_bounces_without_merge() {
     assert!(
         log.iter().any(|l| {
             l.contains("comment#12=")
-                && l.contains("базовая ветка ушла после рана — обнови ветку, верни в Review")
+                && l.contains(
+                    "базовая ветка ушла после рана — обнови ветку, верни в «Ревью результата»",
+                )
         }),
         "коммент называет причину и лечение: {log:?}"
     );

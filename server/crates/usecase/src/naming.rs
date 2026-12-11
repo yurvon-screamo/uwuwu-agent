@@ -310,7 +310,7 @@ pub fn schedule_label(s: &Schedule) -> String {
                 at.minute_of_day() % 60
             )
         }
-        ScheduleKind::Cron(_) => "cron-expr (JST)".into(),
+        ScheduleKind::Cron(c) => format!("{c} (JST)"),
     }
 }
 
@@ -329,7 +329,7 @@ pub const TASK_TYPES: [TaskType; 8] = [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use uwuwu_domain::{IntervalMinutes, JstTime};
+    use uwuwu_domain::{CronField, CronSchedule, IntervalMinutes, JstTime};
 
     #[test]
     fn priority_parsing_unified() {
@@ -442,6 +442,15 @@ mod tests {
             JstTime::new(9, 0).expect("valid time"),
         )));
         assert_eq!(daily, "daily 09:00 JST");
+        // #2289: cron-ветка печатает выражение полями, а не плейсхолдер
+        let cron = schedule_label(&Schedule::new(ScheduleKind::Cron(CronSchedule::new(
+            CronField::list(vec![30]),
+            CronField::list(vec![8]),
+            CronField::Any,
+            CronField::Any,
+            CronField::Any,
+        ))));
+        assert_eq!(cron, "30 8 * * * (JST)");
     }
 
     #[test]

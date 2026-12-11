@@ -120,6 +120,15 @@ fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
             "a status transition (tools.uwuwu.task_edit",
             "+ status\n«Needs attention»",
             "owner_answer",
+            // Элементы четвёртого пункта Turn contract (uwuwu#2316) — по фрагменту
+            // на каждый: живой фон, запрет foreground sleep, запрет отцепления,
+            // оговорка рестарта serve, граница часа.
+            "still running in the tool's background mode",
+            "Waiting is never foreground `sleep`",
+            "a polling loop",
+            "`nohup ... &`): those forms have no completion notification",
+            "lives only while serve",
+            "longer than an hour is split into parts",
         ] {
             assert!(
                 prompt.contains(clause),
@@ -198,6 +207,7 @@ impl AgentSessionGateway for PromptRecordingGw {
 }
 
 fn dreamer_usecase(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>) -> DreamerUseCase {
+    state.mark_dreamer_sessions_seeded();
     DreamerUseCase {
         sessions,
         state,
@@ -244,7 +254,7 @@ async fn dreamer_spawn_prompt_carries_pointer_and_export_form() {
     assert_eq!(session, "ses_new", "промпт — новому носителю");
     for clause in [
         "Methodology: agents/dreamer.md",
-        "uwuwu_session_export {session: \"ses_target\"}",
+        "uwuwu_session_export {session: \"ses_target\", compact: true}",
     ] {
         assert!(
             text.contains(clause),
@@ -278,7 +288,7 @@ async fn dreamer_wakeup_prompt_carries_pointer_and_export_form() {
     assert_eq!(session, "ses_dreamer", "промпт — живому носителю");
     for clause in [
         "Methodology: agents/dreamer.md",
-        "uwuwu_session_export {session: \"ses_target\"}",
+        "uwuwu_session_export {session: \"ses_target\", compact: true}",
         "only the delta",
     ] {
         assert!(

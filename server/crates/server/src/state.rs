@@ -153,9 +153,10 @@ struct StateFile {
     /// «board:number» → (статус цикла, кругов) — цикл-гвард аналитики (#1135).
     #[serde(default)]
     analys_loops: BTreeMap<String, (String, u32)>,
-    /// Дневной счётчик дримера: (дата JST, спавнов).
-    #[serde(default)]
-    dreamer_day: Option<(String, u32)>,
+    /// Seed посессионного пути дримера выполнен (#2302/#2320): старые
+    /// state-файлы читаются с false и сеются на первом полном тике.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    dreamer_sessions_seeded: bool,
     /// «slug бота» → сессия + offset (раннер ботов, #1150).
     #[serde(default)]
     bots: BTreeMap<String, BotRow>,
@@ -695,34 +696,35 @@ impl TickStateStore for JsonStateStore {
             .insert(source.to_string(), dreamer.to_string());
     }
 
-    fn prune_dreamer(&self, live: &std::collections::HashSet<String>) {
+    fn prune_dreamer(&self, live: &std::collections::HashSet<String>, now_ms: u64) {
         let mut guard = self.state.lock().expect("state lock");
-        guard.dreamer.retain(|id, _| live.contains(id));
+        guard.dreamer.retain(|id, mark| {
+            live.contains(id)
+                || match mark {
+                    // Предмет вечного скипа умер — удерживать нечего (#2320).
+                    DreamerMark::Forever => false,
+                    DreamerMark::UpTo(pos) => now_ms.saturating_sub(*pos) < TASK_DREAM_RETENTION_MS,
+                }
+        });
+        // Линк сносится вместе с меткой источника.
+        let kept_marks: std::collections::HashSet<String> = guard.dreamer.keys().cloned().collect();
         guard
             .dreamer_links
-            .retain(|source, _| live.contains(source));
+            .retain(|source, _| live.contains(source) || kept_marks.contains(source));
     }
 
-    fn dreamer_day_spawns(&self, day_key: &str) -> u32 {
+    fn dreamer_sessions_seeded(&self) -> bool {
         self.state
             .lock()
             .expect("state lock")
-            .dreamer_day
-            .as_ref()
-            .filter(|(d, _)| d == day_key)
-            .map(|(_, n)| *n)
-            .unwrap_or(0)
+            .dreamer_sessions_seeded
     }
 
-    fn mark_dreamer_spawn(&self, day_key: &str) {
-        let mut guard = self.state.lock().expect("state lock");
-        let n = guard
-            .dreamer_day
-            .as_ref()
-            .filter(|(d, _)| d == day_key)
-            .map(|(_, n)| *n)
-            .unwrap_or(0);
-        guard.dreamer_day = Some((day_key.to_string(), n + 1));
+    fn mark_dreamer_sessions_seeded(&self) {
+        self.state
+            .lock()
+            .expect("state lock")
+            .dreamer_sessions_seeded = true;
     }
 
     fn last_spawn_ms(&self, board: &str, number: u64, slot: Slot) -> Option<u64> {
@@ -1754,6 +1756,7 @@ mod tests {
             s.mark_dreamer("ses_a", DreamerMark::UpTo(100_500));
             s.mark_dreamer("ses_bot", DreamerMark::Forever);
             s.link_dreamer_session("ses_a", "ses_dream_a");
+            s.mark_dreamer_sessions_seeded();
             TickStateStore::save(&s).unwrap();
         }
         let s = store(path.clone());
@@ -1767,6 +1770,91 @@ mod tests {
             s.dreamer_session("ses_a").as_deref(),
             Some("ses_dream_a"),
             "линк носителя переживает рестарт"
+        );
+        assert!(s.dreamer_sessions_seeded(), "seed-флаг переживает рестарт");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn pre_seed_state_file_with_legacy_day_field_loads() {
+        // #2320 контракт 2: state-файл формата до среза 2 (поле
+        // dreamer_day снятого капа, ключа dreamer_sessions_seeded нет)
+        // читается без миграции: метки целы, seed-флаг — false (тик
+        // посеет на первом полном скане). Мутант deny_unknown_fields
+        // на StateFile роняет файл в corrupt-fallback — метка теряется.
+        let dir =
+            std::env::temp_dir().join(format!("uwuwu-state-dream-legacy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        {
+            let s = store(path.clone());
+            s.mark_dreamer("ses_a", DreamerMark::UpTo(100_500));
+            s.mark_dreamer_sessions_seeded();
+            TickStateStore::save(&s).unwrap();
+        }
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let obj = json.as_object_mut().expect("state — объект");
+        obj.insert("dreamer_day".into(), serde_json::json!(["2026-12-10", 3]));
+        obj.remove("dreamer_sessions_seeded");
+        std::fs::write(&path, json.to_string()).unwrap();
+        let s = store(path.clone());
+        assert_eq!(
+            s.dreamer_mark("ses_a"),
+            Some(DreamerMark::UpTo(100_500)),
+            "метка дореформенного файла переживает чтение"
+        );
+        assert!(
+            !s.dreamer_sessions_seeded(),
+            "отсутствующий ключ читается как несеянный"
+        );
+        drop(s);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn prune_dreamer_retains_fresh_dead_and_drops_stale_and_forever() {
+        // #2320: удержание 30 суток по позиции метки; Forever вне
+        // живого скана сносится сразу; линк следует за меткой источника.
+        use std::collections::HashSet;
+        let dir =
+            std::env::temp_dir().join(format!("uwuwu-state-dream-prune-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        let s = store(path);
+        let day_ms = 24 * 60 * 60_000u64;
+        let now = 40 * day_ms;
+        s.mark_dreamer("ses_live", DreamerMark::UpTo(now - 1000));
+        s.mark_dreamer("ses_fresh", DreamerMark::UpTo(now - day_ms));
+        s.mark_dreamer(
+            "ses_stale",
+            DreamerMark::UpTo(now - TASK_DREAM_RETENTION_MS - 1000),
+        );
+        s.mark_dreamer("ses_bot", DreamerMark::Forever);
+        s.link_dreamer_session("ses_fresh", "ses_d_fresh");
+        s.link_dreamer_session("ses_stale", "ses_d_stale");
+        s.prune_dreamer(&HashSet::from(["ses_live".to_string()]), now);
+        assert!(s.dreamer_mark("ses_live").is_some(), "живая метка на месте");
+        assert!(
+            s.dreamer_mark("ses_fresh").is_some(),
+            "свежая мёртвая удержана"
+        );
+        assert_eq!(
+            s.dreamer_session("ses_fresh").as_deref(),
+            Some("ses_d_fresh"),
+            "линк удержанной метки на месте"
+        );
+        assert!(
+            s.dreamer_mark("ses_stale").is_none(),
+            "старая метка снесена"
+        );
+        assert!(
+            s.dreamer_session("ses_stale").is_none(),
+            "линк снесён вместе с меткой"
+        );
+        assert!(
+            s.dreamer_mark("ses_bot").is_none(),
+            "Forever вне скана снесён"
         );
         std::fs::remove_dir_all(&dir).ok();
     }

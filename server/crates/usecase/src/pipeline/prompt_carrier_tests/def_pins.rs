@@ -105,7 +105,7 @@ fn dreamer_def_pins_clauses_migrated_from_rust_prompts() {
         &dreamer,
         "dreamer",
         &[
-            "Per-session run: the dump in full — the command from the prompt",
+            "Per-session run: the compact dump from the prompt",
             "### 4. Project documentation hygiene",
             "Read the project docs **live**",
             "### 5. Experience (always)",
@@ -399,6 +399,39 @@ fn tester_def_pins_reentry_delta_mode() {
         &tester,
         "tester",
         &["**Delta mode (a re-entry after the bug loop)**"],
+    );
+}
+
+/// #2219 (NFT-1): слово владельца из чата сессии доезжает до задачи
+/// дословным комментарием в том же ходе — клауза дословно в стадийных
+/// дефах; снос строки из любого дефа краснит пин до мержа.
+#[test]
+fn chat_owner_word_clause_is_pinned_in_stage_defs() {
+    for agent in ["developer", "code-quality-reviewer", "tester"] {
+        let doc = agent_doc(agent);
+        assert_clauses(
+            &doc,
+            agent,
+            &["The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment."],
+        );
+    }
+}
+
+/// #2287: вход директом на живой строке, «свои PR» и стоп на пустой
+/// дельте перед мержем — канон живёт в дефе разработчика.
+#[test]
+fn developer_def_pins_direct_entry_and_delta_stop_clauses() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &[
+            "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft with full depth",
+            "other rows' PRs under the shared account — ask the owner with a «PR → строка → статус» list",
+            "zeros in `gh pr view --json additions,deletions,changedFiles` or an empty `git diff --cached origin/master`",
+            "дельта снята — закрыть PR или восстановить?",
+            "`git checkout origin/master -- .` in a conflict merge is forbidden",
+        ],
     );
 }
 

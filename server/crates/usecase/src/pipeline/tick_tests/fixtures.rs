@@ -187,9 +187,9 @@ pub(super) fn explicit_models() -> Arc<crate::spawn_models::SpawnModels> {
     )
 }
 
-/// Явная пик-карта (#2284: smart больше не GLM): smart живёт у провайдера
-/// пика, flash/common — как в живой раскладке. Пик-сценарии правят именно
-/// поведение окна, поэтому карту собирают сами, а не берут живую.
+/// Явная пик-карта: smart живёт у провайдера пика, flash/common —
+/// синтетика фикстура. Пик-сценарии правят именно поведение окна,
+/// поэтому карту собирают сами, а не берут живую.
 pub(super) fn explicit_peak_models() -> Arc<crate::spawn_models::SpawnModels> {
     let raws: HashMap<String, String> = [
         ("flash", &flash_raw()),
@@ -362,9 +362,9 @@ pub(super) fn plan_review_task(n: u64, session: &str) -> Task {
 /// uwuwu#1798: именованный фикстур моделей — явные значения, не второй
 /// источник из встроенного конфига.
 pub(super) const PEAK_PROVIDER: &str = "zai-coding-plan";
-const FLASH_RAW: &str = "opencode-go/muse-ember-1.1-free#high";
-const SMART_RAW: &str = "opencode-go/muse-ember-1.1-free#max";
-const COMMON_RAW: &str = "opencode-go/muse-ember-1.1-free#high";
+const FLASH_RAW: &str = "test/flash-model#high";
+const SMART_RAW: &str = "test/smart-model#max";
+const COMMON_RAW: &str = "test/common-model#high";
 
 pub(super) fn flash_raw() -> String {
     FLASH_RAW.to_string()

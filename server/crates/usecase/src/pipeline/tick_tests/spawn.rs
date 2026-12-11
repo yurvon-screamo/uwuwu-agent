@@ -421,6 +421,20 @@ async fn spawn_prompt_demands_finish_transaction() {
         prompt.contains("SLEEPS after the reply"),
         "промпт объясняет сон сессии"
     );
+    // Элементы четвёртого пункта Turn contract (uwuwu#2316) — по фрагменту на каждый.
+    for clause in [
+        "still running in the tool's background mode",
+        "Waiting is never foreground `sleep`",
+        "a polling loop",
+        "`nohup ... &`): those forms have no completion notification",
+        "lives only while serve",
+        "longer than an hour is split into parts",
+    ] {
+        assert!(
+            prompt.contains(clause),
+            "промпт потерял элемент Turn contract: «{clause}»"
+        );
+    }
     assert!(
         prompt.contains("Plan review"),
         "финал хода назван для стадии"
@@ -711,9 +725,11 @@ async fn dreamer_title_carries_marker() {
         }
     }
     let sessions = Arc::new(FakeSessions::with_finished("dev", "готово"));
+    let dreamer_state = Arc::new(MemState(Mutex::default()));
+    dreamer_state.mark_dreamer_sessions_seeded();
     let u = crate::pipeline::dreamer::DreamerUseCase {
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        state: Arc::new(MemState(Mutex::default())),
+        state: dreamer_state,
         clock: Arc::new(FarClock(AtomicU64::new(2_000_000))), // > idle-порога 30 мин
         models: Arc::new(crate::spawn_models::models_fixture()),
         checkout: "/tmp/checkout".into(),

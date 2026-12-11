@@ -99,8 +99,8 @@ impl TaskBoardRepo for GateBoard {
         Ok(())
     }
 
-    async fn post_comment(&self, _: u64, _: &str) -> UsecaseResult<String> {
-        Ok(String::new())
+    async fn post_comment(&self, _: u64, _: &str) -> UsecaseResult<crate::ports::PostedComment> {
+        Ok(crate::ports::PostedComment::default())
     }
 
     async fn close_issue(&self, _: u64) -> UsecaseResult<()> {

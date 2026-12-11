@@ -26,6 +26,7 @@ async fn wakeup_prompt_routes_to_project_executor() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент".into(),
         }],
         Arc::new(FixedClock),
@@ -85,6 +86,7 @@ async fn own_comment_older_than_reader_birth_is_sliced_and_baseline_moves() {
         vec![CommentRef {
             id: "triage-echo".into(),
             created_ms: 3000,
+            database_id: None,
             body: "старый триаж-коммент".into(),
         }],
         Some(5000),
@@ -113,6 +115,7 @@ async fn pre_birth_user_comment_is_not_delivered_as_wakeup() {
         vec![CommentRef {
             id: "older-user".into(),
             created_ms: 1500,
+            database_id: None,
             body: "ответ владельца до рождения сессии".into(),
         }],
         Some(1000),
@@ -147,16 +150,19 @@ async fn mixed_tail_delivers_foreign_comments_only() {
             CommentRef {
                 id: "old-seen".into(),
                 created_ms: 1000,
+                database_id: None,
                 body: "старое".into(),
             },
             CommentRef {
                 id: "own-echo".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "мой отчёт".into(),
             },
             CommentRef {
                 id: "owner-reply".into(),
                 created_ms: 7000,
+                database_id: None,
                 body: "ответ владельца".into(),
             },
         ],
@@ -186,6 +192,7 @@ async fn user_comment_wakes_holder_as_before() {
         vec![CommentRef {
             id: "user-q".into(),
             created_ms: 3000,
+            database_id: None,
             body: "вопрос владельца".into(),
         }],
         Some(5000),
@@ -209,6 +216,7 @@ async fn fresh_agent_comment_of_another_stage_wakes_holder() {
         vec![CommentRef {
             id: "verdict".into(),
             created_ms: 7000,
+            database_id: None,
             body: "request_changes ревьювера".into(),
         }],
         Some(5000),
@@ -233,6 +241,7 @@ async fn own_comment_mid_turn_with_live_journal_is_not_delivered() {
         vec![CommentRef {
             id: "own-echo".into(),
             created_ms: 3000,
+            database_id: None,
             body: "мой отчёт".into(),
         }],
         Some(5000),
@@ -263,6 +272,7 @@ async fn fresh_reader_consumes_stale_registry_tail_without_delivery() {
         vec![CommentRef {
             id: "triage-echo".into(),
             created_ms: 3000,
+            database_id: None,
             body: "старый триаж-коммент".into(),
         }],
         None, // пустой журнал свежей сессии
@@ -290,6 +300,7 @@ async fn unknown_activity_fails_open_and_delivers_tail() {
         vec![CommentRef {
             id: "own-echo".into(),
             created_ms: 3000,
+            database_id: None,
             body: "мой отчёт".into(),
         }],
         None,
@@ -361,6 +372,7 @@ async fn wake_pins_the_slot_agent() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "владелец: продолжай".into(),
         }],
         Some(1000),
@@ -390,6 +402,7 @@ async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "владелец: продолжай".into(),
         }],
         Some(1000),
@@ -421,12 +434,11 @@ async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
 
 /// #1933: ось сложности. Смена `Complexity` строки доезжает до живой
 /// сессии: тик считает модель по текущей сложности (сдвиг алиаса
-/// flash → common, а для агента на flash под одной моделью — и сдвига
-/// не видно), а не по спавн-модели сессии. Пин держит путь
+/// flash → common), а не по спавн-модели сессии. Пин держит путь
 /// «сложность → for_stage → switch_model» на ось, где модели всплывают:
 /// smart строка (план-ревью) при Low уходит в flash-модель, при Regular
-/// остаётся smart. Под flash и common — одна и та же модель (решение
-/// владельца 11.12, #2284).
+/// остаётся smart. Синтетика фикстура (uwuwu#2312): flash и common —
+/// разные raw-модели, сдвиг пинится и по ключу алиаса.
 #[tokio::test]
 async fn complexity_change_actualizes_live_session_model() {
     use uwuwu_domain::Complexity;
@@ -437,7 +449,7 @@ async fn complexity_change_actualizes_live_session_model() {
     assert_ne!(
         models.alias_for_key_shifted("developer", Complexity::Regular),
         models.alias_for_key_shifted("developer", Complexity::High),
-        "сдвиг алиаса по сложности виден по ключу, даже когда сырые модели одинаковы"
+        "сдвиг алиаса по сложности виден по ключу"
     );
 
     // Направление оси: каждая сложность — своя модель живой сессии.
@@ -449,6 +461,7 @@ async fn complexity_change_actualizes_live_session_model() {
             vec![CommentRef {
                 id: "c1".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "владелец: продолжай".into(),
             }],
             Some(1000),
@@ -490,6 +503,7 @@ async fn wakeup_held_when_cup_full() {
         comments: vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент владельца".into(),
         }],
         fields_fails: false,
@@ -574,6 +588,7 @@ async fn wakeup_delivery_occupies_cup_slot() {
         comments: vec![CommentRef {
             id: "c180".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент владельца".into(),
         }],
         fields_fails: false,
@@ -666,6 +681,7 @@ async fn undelivered_comment_is_not_marked_seen() {
             comments: vec![CommentRef {
                 id: "verdict".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "вердикт".into(),
             }],
         });
@@ -764,6 +780,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         comments: vec![CommentRef {
             id: "verdict".into(),
             created_ms: 3000,
+            database_id: None,
             body: "вердикт".into(),
         }],
     });
@@ -862,16 +879,19 @@ async fn multi_comment_tail_delivered_together() {
             CommentRef {
                 id: "A".into(),
                 created_ms: 900,
+                database_id: None,
                 body: "агентский отчёт".into(),
             },
             CommentRef {
                 id: "c1".into(),
                 created_ms: 950,
+                database_id: None,
                 body: "вердикт ревьювера".into(),
             },
             CommentRef {
                 id: "c2".into(),
                 created_ms: 980,
+                database_id: None,
                 body: "ответ владельца".into(),
             },
         ],
@@ -977,6 +997,7 @@ async fn inflight_comment_delivered_after_agent_reply() {
         comments: vec![CommentRef {
             id: "verdict".into(),
             created_ms: 3000,
+            database_id: None,
             body: "вердикт ревьювера".into(),
         }],
     });
@@ -1035,11 +1056,13 @@ fn wake_tail(
             CommentRef {
                 id: seen.into(),
                 created_ms: 1000,
+                database_id: None,
                 body: "старое".into(),
             },
             CommentRef {
                 id: tail_id.into(),
                 created_ms: 3000,
+                database_id: None,
                 body: tail_body.into(),
             },
         ],
@@ -1070,4 +1093,139 @@ async fn addressed_comment_in_the_tail_wakes_nobody_and_moves_the_cursor() {
         Some("q-and-a"),
         "курсор уходит за адресованный — иначе тот всплывёт следующим тиком"
     );
+}
+
+#[tokio::test]
+async fn first_wakeup_without_seen_delivers_all_after_reader_birth() {
+    // #2281/#2320: сессии без seen-курсора первый wakeup несёт оба
+    // коммента новее рождения, дородовой срезан.
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_spawn("Задачи uwuwu", 61, Slot::Dev, 2000);
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![
+            CommentRef {
+                id: "before-birth".into(),
+                database_id: None,
+                created_ms: 1500,
+                body: "дородовой коммент".into(),
+            },
+            CommentRef {
+                id: "verdict".into(),
+                database_id: None,
+                created_ms: 3000,
+                body: "вердикт ревьюера".into(),
+            },
+            CommentRef {
+                id: "later".into(),
+                database_id: None,
+                created_ms: 7000,
+                body: "чужой коммент после".into(),
+            },
+        ],
+        Some(1000),
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "первый wakeup доставлен");
+    let sent = sessions.prompts.lock().unwrap().join("\n");
+    assert!(
+        sent.contains("вердикт ревьюера"),
+        "промежуточный вердикт в теле: {sent}"
+    );
+    assert!(
+        sent.contains("чужой коммент после"),
+        "последний в теле: {sent}"
+    );
+    assert!(
+        !sent.contains("дородовой коммент"),
+        "дородовой срезан: {sent}"
+    );
+    assert_eq!(
+        state.last_seen_id().as_deref(),
+        Some("later"),
+        "курсор встал на последний — путь не повторяется"
+    );
+}
+
+fn tail_comment(id: &str, created_ms: u64) -> CommentRef {
+    CommentRef {
+        id: id.into(),
+        database_id: None,
+        created_ms,
+        body: format!("тело {id}"),
+    }
+}
+
+#[test]
+fn tail_after_seen_without_cursor_returns_all_newer_than_birth() {
+    use crate::pipeline::actions::tail_after_seen;
+
+    let comments = vec![
+        tail_comment("old", 1000),
+        tail_comment("at-birth", 2000),
+        tail_comment("verdict", 3000),
+        tail_comment("later", 7000),
+    ];
+    let tail = tail_after_seen(comments, None, Some(2000));
+    let ids: Vec<&str> = tail.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["verdict", "later"],
+        "строго новее рождения, границы нет"
+    );
+}
+
+#[test]
+fn tail_after_seen_washed_cursor_returns_all_newer_than_birth() {
+    use crate::pipeline::actions::tail_after_seen;
+
+    let comments = vec![tail_comment("verdict", 3000), tail_comment("later", 7000)];
+    let tail = tail_after_seen(comments, Some("washed-away"), Some(2000));
+    let ids: Vec<&str> = tail.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["verdict", "later"],
+        "обе ветки отсутствия курсора — одно правило"
+    );
+}
+
+#[test]
+fn tail_after_seen_empty_birth_filter_falls_back_to_last() {
+    use crate::pipeline::actions::tail_after_seen;
+
+    // Пустой результат по фильтру рождения запрещён: иначе ломается
+    // поглощение бейзлайна (birth-пины :72/:108 обязаны остаться).
+    let comments = vec![tail_comment("only", 1500), tail_comment("last", 1800)];
+    let tail = tail_after_seen(comments, None, Some(2000));
+    let ids: Vec<&str> = tail.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, vec!["last"]);
+}
+
+#[test]
+fn tail_after_seen_no_birth_mark_keeps_last_only() {
+    use crate::pipeline::actions::tail_after_seen;
+
+    let comments = vec![tail_comment("a", 3000), tail_comment("b", 7000)];
+    let tail = tail_after_seen(comments, None, None);
+    let ids: Vec<&str> = tail.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, vec!["b"], "без метки рождения — прежняя семантика");
+}
+
+#[test]
+fn tail_after_seen_old_spawn_mark_delivers_whole_journal_since_birth() {
+    use crate::pipeline::actions::tail_after_seen;
+
+    // Пин принятого объёма (#2320 Low-1): старая метка слота, без
+    // курсора три чужих коммента после рождения — все три.
+    let comments = vec![
+        tail_comment("ancient", 10),
+        tail_comment("c1", 3000),
+        tail_comment("c2", 4000),
+        tail_comment("c3", 7000),
+    ];
+    let tail = tail_after_seen(comments, None, Some(2000));
+    let ids: Vec<&str> = tail.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, vec!["c1", "c2", "c3"]);
 }

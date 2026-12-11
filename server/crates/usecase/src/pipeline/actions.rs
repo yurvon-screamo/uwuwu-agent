@@ -518,7 +518,10 @@ impl TickUseCase {
         let seen = self
             .state
             .last_comment_id_for(&board.board, task.number(), slot, session);
-        let tail = tail_after_seen(comments, seen.as_deref());
+        // Рождение читателя (#2281/#2320): метка спавна слота читается
+        // до хвоста — без курсора первый wakeup несёт всё новее рождения.
+        let spawned_at = self.state.last_spawn_ms(&board.board, task.number(), slot);
+        let tail = tail_after_seen(comments, seen.as_deref(), spawned_at);
         let Some(last) = tail.last().cloned() else {
             // Журнал пуст при открытом маркере тестера (#1607): будить
             // нечем — вход доставляет re-entry wake; иначе тихий пропуск.
@@ -536,11 +539,10 @@ impl TickUseCase {
         {
             let sessions = self.sessions.project(&board.project);
             let activity = sessions.last_activity_ms(session).await?;
-            // Рождение читателя: метка последнего спавна слота. Реестр-коммент,
-            // изданный до рождения сессии, никогда не был для неё «новым» —
-            // спавн-промпт несёт контекст (#1204). Нет метки (внешний claim,
-            // legacy-state) — член рождения выключен, семантика прежняя.
-            let spawned_at = self.state.last_spawn_ms(&board.board, task.number(), slot);
+            // Рождение читателя: метка спавна слота прочитана выше
+            // (нужна и хвосту без курсора, и срезу рождения здесь).
+            // Реестр-коммент, изданный до рождения сессии, никогда не был
+            // для неё «новым» — спавн-промпт несёт контекст (#1204).
             let fresh = last.created_ms > activity.unwrap_or(0);
             // Ход завершён (последнее сообщение сессии — финальный ответ
             // агента): коммиты хвоста созданы во время хода — активность
@@ -1128,7 +1130,7 @@ impl TickUseCase {
                 self.bounce(
                     board,
                     task,
-                    "базовая ветка ушла после рана — обнови ветку, верни в Review",
+                    "базовая ветка ушла после рана — обнови ветку, верни в «Ревью результата»",
                     out,
                 )
                 .await?;
@@ -1264,16 +1266,37 @@ pub(crate) fn fresh_round_comments<'a>(
 }
 
 /// Канонический хвост после курсора: комменты строго за `seen`.
-pub(crate) fn tail_after_seen(comments: Vec<CommentRef>, seen: Option<&str>) -> Vec<CommentRef> {
+/// Без курсора (нет или вымылся) и с меткой рождения читателя
+/// (`spawned_at`, #2281/#2320) — все комменты новее рождения: первый
+/// wakeup не теряет промежуточные вердикты. Пустой фильтр рождения
+/// запрещён: прежнее поведение (последний) сохраняет поглощение
+/// бейзлайна в actions. Объём принят явно: метка слота может быть
+/// старой (внешний claim без нового спавна) — первый wakeup несёт
+/// журнал с рождения, курсор после доставки встаёт на последний.
+pub(crate) fn tail_after_seen(
+    comments: Vec<CommentRef>,
+    seen: Option<&str>,
+    spawned_at: Option<u64>,
+) -> Vec<CommentRef> {
+    let born_tail = |comments: Vec<CommentRef>| -> Vec<CommentRef> {
+        if let Some(at) = spawned_at {
+            let fresh: Vec<CommentRef> = comments
+                .iter()
+                .filter(|c| c.created_ms > at)
+                .cloned()
+                .collect();
+            if !fresh.is_empty() {
+                return fresh;
+            }
+        }
+        comments.into_iter().next_back().into_iter().collect()
+    };
     match seen {
         Some(seen_id) => match comments.iter().position(|c| c.id == seen_id) {
             Some(i) => comments.into_iter().skip(i + 1).collect(),
-            // seen вымылся из журнала — доставляем последний
-            None => comments.into_iter().next_back().into_iter().collect(),
+            None => born_tail(comments),
         },
-        // seen ещё нет — доставляем последний (журнал целиком не спамим:
-        // у старых задач он длинный)
-        None => comments.into_iter().next_back().into_iter().collect(),
+        None => born_tail(comments),
     }
 }
 
@@ -1357,7 +1380,17 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
          «Needs attention»;\n\
          3) a question to another role of this task (tools.uwuwu.task_ask) — you may end\n\
          the turn: the answer arrives as a wakeup, the stall contour is suppressed until\n\
-         the answer or its TTL.\n\
+         the answer or its TTL;\n\
+         4) a long-running command still running in the tool's background mode — end the\n\
+         turn with a one-line interim text naming the command and what its completion\n\
+         will bring; the completion wakeup resumes the turn.\n\
+         Waiting is never foreground `sleep`, a polling loop (`until ...; do sleep ...;\n\
+         done` and timeout/SECONDS equivalents), or a detached process (`(... ) &`,\n\
+         `nohup ... &`): those forms have no completion notification by construction.\n\
+         A background job lives only while serve lives; after a wakeup about a cancelled\n\
+         background command, re-check the actual state yourself instead of waiting for\n\
+         the lost notification. A run longer than an hour is split into parts or gets a\n\
+         comment on the task.\n\
          «Worked and went silent» = the row hangs until the pipeline auto-ping\n\
          (15 min after a finished turn, up to 60 min while the turn is in progress).\n\
          \n\
@@ -1371,6 +1404,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
          - project canon docs: tools.uwuwu.docs_ls({{path: \"Projects/{project}\"}}), then tools.uwuwu.docs_read({{slug: \"<name from the listing>\"}}) for README, Design Spec, the deployment doc, and runbooks on the task topic. Never guess a slug: a doc absent from the folder is a normal skip\n\
          - run the task: tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}}) / tools.uwuwu.task_comment({{number: {number}, text: …}}) — the status call always names the board project; comment and claim are number-addressed{claim_hint}\n\
          \n\
+         AGENTS.md priority (#2321): the task-worktree copy is canonical; the global master copy may lag — on conflict the worktree copy wins.\n\
          Work per the AGENTS.md canon; reports and questions go in comments (tools.uwuwu.task_comment).",
         number = task.number(),
         title = task.title(),

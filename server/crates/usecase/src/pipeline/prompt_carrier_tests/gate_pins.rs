@@ -36,6 +36,7 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
                 "2 minutes for the catalog-change",
                 "Never hand-roll raw MCP clients",
                 "`gh api` against the hub is not a fallback.",
+                "First step of a repeat round: one `task_get` call with `history: true`",
             ],
         ),
         (
@@ -276,6 +277,33 @@ fn natural_language_heuristic_clauses_are_present_2180() {
             "A natural-language heuristic is an open class",
             "never a universal promise",
             "there is no third class fix",
+        ],
+    );
+}
+
+/// #2219 (NFT-1): та же клауза слова владельца из чата — в дефе
+/// plan-reviewer (кросс-дефовый гейт, семейство этого файла).
+#[test]
+fn chat_owner_word_clause_is_pinned_in_plan_reviewer_def() {
+    let doc = agent_doc("plan-reviewer");
+    assert_clauses(
+        &doc,
+        "plan-reviewer",
+        &["The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment."],
+    );
+}
+
+/// #2287: вход директом на живой строке — канон `AGENTS.md`, подпункт
+/// «Direct tasks»: `task_edit(direct: true)` на строке не в Draft с
+/// полной глубиной; флаг поставить нельзя — вопрос владельцу.
+#[test]
+fn direct_entry_on_live_row_clause_is_present_in_agents_md() {
+    let canon = repo_file("AGENTS.md");
+    assert_clauses(
+        &canon,
+        "AGENTS.md",
+        &[
+            "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft with full depth, then `task_claim` and the direct-row finish (Review + PR cell); the flag cannot be set — a question to the owner before the first factory status.",
         ],
     );
 }

@@ -147,10 +147,12 @@ pub trait TaskBoardRepo: Send + Sync {
     /// Очистить сессию слота строки (переход в раунд свежих глаз:
     /// ревью/тест-сессии не переживают смену стадии — канон сессий).
     async fn clear_session(&self, board: &str, number: u64, slot: Slot) -> UsecaseResult<()>;
-    /// Опубликовать коммент; возвращает node_id созданного коммента
-    /// (пустая строка — id недоступен: маркировка реестра невозможна,
-    /// self-эхо-фильтр деградирует честно — fail-open).
-    async fn post_comment(&self, number: u64, body: &str) -> UsecaseResult<String>;
+    /// Опубликовать коммент; возвращает три идентичности созданного
+    /// коммента (#2270): node_id — верификация доставки и маркировка
+    /// (пустой — id недоступен: маркировка невозможна, self-эхо-фильтр
+    /// деградирует честно — fail-open); database_id — числовой id для
+    /// reply_to; html_url — URL коммента.
+    async fn post_comment(&self, number: u64, body: &str) -> UsecaseResult<PostedComment>;
     /// Закрыть issue (Done по канону = closed).
     async fn close_issue(&self, number: u64) -> UsecaseResult<()>;
     /// Хвост комментов задачи (для wakeup: новые против последнего).
@@ -178,6 +180,24 @@ pub trait TaskBoardRepo: Send + Sync {
         body: &str,
         kind_name: Option<&str>,
     ) -> UsecaseResult<u64>;
+    /// html_url issue по номеру — поле квитанции create (#2270).
+    /// Дефолт None (адаптеры без носителя не выдумывают URL);
+    /// GitHub-хаб отвечает каноническим URL своего репозитория.
+    async fn issue_html_url(&self, _number: u64) -> Option<String> {
+        None
+    }
+    /// История правок тела (#2270): total — размер множества строго
+    /// после `after_ms`; edits — окно новейших правок в порядке выдачи
+    /// носителя (новейшие первыми); predecessor — база диффа окна.
+    /// Дефолт — пустая история (моки); живой носитель переопределяет.
+    async fn body_edits(
+        &self,
+        _number: u64,
+        _after_ms: u64,
+        _limit: usize,
+    ) -> UsecaseResult<BodyEdits> {
+        Ok(BodyEdits::default())
+    }
     /// Запись нативного типа issue (PATCH issue {"type": имя}; #1271):
     /// неизвестное имя — HTTP 422 от GitHub (громко через gherr),
     /// тихий дроп без push-доступа ловится сверкой эха ответа.
@@ -383,11 +403,47 @@ pub trait WikiRepo: Send + Sync {
 }
 
 /// Коммент задачи в терминах wakeup: идентичность + время создания.
+/// `id` — node_id (верификация доставки); `database_id` — числовой id
+/// носителя для reply_to (#2270), None у адаптеров без живого POST.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentRef {
     pub id: String,
+    pub database_id: Option<u64>,
     pub created_ms: u64,
     pub body: String,
+}
+
+/// Результат публикации коммента (#2270): все три идентичности из
+/// ответа POST носителя одним возвратом порта.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PostedComment {
+    pub node_id: String,
+    pub database_id: Option<u64>,
+    pub html_url: String,
+}
+
+/// Одна правка тела в истории (#2270): после-образ тела целиком —
+/// дифф между соседними правками считает юзкейс.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyEdit {
+    /// Метка editedAt в мс (UTC) — граница `after` исключительная.
+    pub edited_ms: u64,
+    /// Логин редактора.
+    pub editor: String,
+    /// Полный после-образ тела после этой правки.
+    pub after_body: String,
+}
+
+/// Окно истории тела (#2270): total — множество строго после after;
+/// edits — показанное окно новейших правок в порядке выдачи носителя
+/// (новейшие первыми); predecessor — правка непосредственно старше
+/// старейшей показанной в полной истории (база её диффа), когда она
+/// существует; None — старейшая показанная есть старейшая в истории.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BodyEdits {
+    pub total: usize,
+    pub edits: Vec<BodyEdit>,
+    pub predecessor: Option<BodyEdit>,
 }
 
 /// Ссылка на сессию опенкода исполнителя.
@@ -804,11 +860,16 @@ pub trait TickStateStore: Send + Sync {
     fn dreamer_session(&self, source: &str) -> Option<String>;
     fn link_dreamer_session(&self, source: &str, dreamer: &str);
     /// Гигиена: метки и линки сессий, которых нет в живом union-скане,
-    /// сносятся (рост state ограничен живыми сессиями, #1306).
-    fn prune_dreamer(&self, live: &std::collections::HashSet<String>);
-    /// Дример: спавнов за сутки (day_key = дата JST) — дневной кап.
-    fn dreamer_day_spawns(&self, day_key: &str) -> u32;
-    fn mark_dreamer_spawn(&self, day_key: &str);
+    /// сносятся по удержанию 30 суток (рост state ограничен, #1306, #2320):
+    /// свежая мёртвая метка удерживается, Forever вне скана сносится сразу.
+    fn prune_dreamer(&self, live: &std::collections::HashSet<String>, now_ms: u64);
+    /// Seed посессионного пути выполнен: существующие сессии помечены
+    /// без спавна (иначе деплой штормит ретро-бэклог, #2302/#2320).
+    /// Дефолт false — фейки без контура дримера живут прежней семантикой.
+    fn dreamer_sessions_seeded(&self) -> bool {
+        false
+    }
+    fn mark_dreamer_sessions_seeded(&self) {}
     /// Анти-шторм: ms последнего спавна слота строки (cooldown).
     fn last_spawn_ms(&self, board: &str, number: u64, slot: Slot) -> Option<u64>;
     fn mark_spawn(&self, board: &str, number: u64, slot: Slot, at_ms: u64);

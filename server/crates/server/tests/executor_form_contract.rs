@@ -336,6 +336,61 @@ async fn session_list_matches_pin_wrapper_and_agent_semantics() {
     d.finish("session-list");
 }
 
+#[tokio::test]
+async fn session_list_parent_axis_matches_pin() {
+    // #2291/#2320: ось родителя живой формы — дочерняя сессия (создана
+    // сырым POST с parentID в теле) отдаёт ключ parentID строкой,
+    // корневая — без ключа. Шов мок → парсер: парсер сверен юнитом
+    // session_page_parent_axis_matches_live_form с той же формой.
+    let (base, _mock) = spawn_mock(&[]);
+    wait_ready(&base).await;
+    let http = reqwest::Client::new();
+    let pin = Pin::load();
+
+    let parent_id = create_session_with(&base, &http, json!({ "title": "root probe" })).await;
+    let child_id = create_session_with(
+        &base,
+        &http,
+        json!({ "title": "child probe", "parentID": parent_id }),
+    )
+    .await;
+    let list = get_json(&http, &format!("{base}/api/session")).await;
+    let items = list["data"].as_array().cloned().unwrap_or_default();
+
+    let mut d = Diff::default();
+    let root = items.iter().find(|i| i["id"] == parent_id);
+    let child = items.iter().find(|i| i["id"] == child_id);
+    d.expect(
+        "session_list.root_present",
+        root.is_some(),
+        "корневой сессии нет",
+    );
+    d.expect(
+        "session_list.child_present",
+        child.is_some(),
+        "дочерней сессии нет",
+    );
+    if let Some(item) = root {
+        let has_key = item
+            .as_object()
+            .map(|o| o.contains_key(&pin.parent_key))
+            .unwrap_or(false);
+        d.expect(
+            &format!("session_list.root_parent[{}]", pin.root_parent),
+            !has_key,
+            "ключ родителя у корневой сессии (пин заявляет absent)",
+        );
+    }
+    if let Some(item) = child {
+        d.expect(
+            &format!("session_list.child_parent[{}]", pin.child_parent),
+            item[&pin.parent_key].as_str() == Some(parent_id.as_str()),
+            "дочерняя сессия без строкового parentID родителя",
+        );
+    }
+    d.finish("session-list parent axis");
+}
+
 // ---------- юнит-пины: носитель пина и дифф-механика ----------
 
 #[tokio::test]
@@ -437,6 +492,9 @@ fn pin_carries_every_contract_axis() {
     assert!(
         pin.item_time.contains(&"busy".to_string()) && pin.item_time.contains(&"idle".to_string())
     );
+    assert_eq!(pin.parent_key, "parentID");
+    assert_eq!(pin.root_parent, "absent");
+    assert_eq!(pin.child_parent, "string");
     assert_eq!(pin.default_agent_key, "absent");
     assert_eq!(pin.default_outcome, "null");
     assert_eq!(pin.role_agent_key, "string");

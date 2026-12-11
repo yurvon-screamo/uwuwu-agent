@@ -4,7 +4,7 @@
 //! 404-стояк, ад-хок фикс 49a080d1).
 //!
 //! Цепочка правды: вызовы клиента ⊆ MOCK_ROUTES ⊆ роутер мока.
-//!   пин 1 (скан): path-литералы executor/opencode.rs ⊆ манифест
+//!   пин 1 (скан): path-литералы прод-файлов executor/opencode(.rs|/) ⊆ манифест
 //!   пин 2 (проб): каждый маршрут манифеста роутер реально обслуживает
 //!
 //! Носитель красного сигнала — локальный self-check (cargo test) и
@@ -21,8 +21,19 @@ use mock_routes::{canonical, MOCK_ROUTES};
 
 // ---------- пин 1: скан клиента ----------
 
-/// Исходник клиента. include_str! мёртвым путём — compile-error, не тишина.
-const CLIENT_SRC: &str = include_str!("../src/executor/opencode.rs");
+/// Прод-исходники клиента: корень и подмодули расщепления (#2322).
+/// include_str! мёртвым путём — compile-error, не тишина. Тесты
+/// (opencode_tests.rs, gate_timeout_pin_tests.rs) в агрегат не входят.
+const CLIENT_SRCS: &[&str] = &[
+    include_str!("../src/executor/opencode.rs"),
+    include_str!("../src/executor/opencode/parse.rs"),
+    include_str!("../src/executor/opencode/liveness.rs"),
+    include_str!("../src/executor/opencode/sessions.rs"),
+    include_str!("../src/executor/opencode/switch.rs"),
+    include_str!("../src/executor/opencode/prompt.rs"),
+    include_str!("../src/executor/opencode/export.rs"),
+    include_str!("../src/executor/opencode/gateway.rs"),
+];
 
 /// Impl-часть: до первого `#[cfg(test)]` — литералы тест-модуля
 /// (`"/tmp"`, `"/x"`) не маршруты.
@@ -91,16 +102,21 @@ fn method_after(src: &str, from: usize) -> Option<String> {
 
 #[test]
 fn client_route_literals_are_covered_by_mock_manifest() {
-    let impl_src = impl_part(CLIENT_SRC);
-    let client_routes: Vec<(String, String)> = leading_slash_literals(impl_src)
-        .into_iter()
-        .map(|(pos, lit)| {
+    assert!(!CLIENT_SRCS.is_empty(), "агрегат скана клиента пуст");
+    let mut client_routes: Vec<(String, String)> = Vec::new();
+    for src in CLIENT_SRCS {
+        let impl_src = impl_part(src);
+        client_routes.extend(leading_slash_literals(impl_src).into_iter().map(|(pos, lit)| {
             let method = method_after(impl_src, pos + lit.len()).unwrap_or_else(|| {
                 panic!("литерал «{lit}» без следующего reqwest::Method — не маршрут? поправь вызов или область скана");
             });
             (method, canonical(lit))
-        })
-        .collect();
+        }));
+    }
+    assert!(
+        !client_routes.is_empty(),
+        "агрегат скана клиента не дал маршрутов"
+    );
     let manifest: std::collections::HashSet<_> = MOCK_ROUTES
         .iter()
         .map(|(m, p)| (m.to_string(), canonical(p)))
@@ -117,7 +133,10 @@ fn client_route_literals_are_covered_by_mock_manifest() {
     );
     // канарейка: маршрутных литералов ровно столько, сколько call-сайтов
     // во всём файле (call-сайт с путём вне одного литерала — тоже красный)
-    let calls = CLIENT_SRC.matches(".call(").count();
+    let calls: usize = CLIENT_SRCS
+        .iter()
+        .map(|s| s.matches(".call(").count())
+        .sum();
     assert_eq!(
         client_routes.len(),
         calls,

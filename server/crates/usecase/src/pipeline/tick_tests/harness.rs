@@ -171,11 +171,13 @@ pub(super) fn review_window_comments() -> Vec<CommentRef> {
         CommentRef {
             id: "old-seen".into(),
             created_ms: 1000,
+            database_id: None,
             body: "старое".into(),
         },
         CommentRef {
             id: "verdict".into(),
             created_ms: 3000,
+            database_id: None,
             body: "request_changes ревьювера".into(),
         },
     ]
@@ -236,15 +238,23 @@ impl TaskBoardRepo for CommentBoard {
     async fn clear_session(&self, _b: &str, _n: u64, _slot: Slot) -> UsecaseResult<()> {
         Ok(())
     }
-    async fn post_comment(&self, _n: u64, body: &str) -> UsecaseResult<String> {
+    async fn post_comment(
+        &self,
+        _n: u64,
+        body: &str,
+    ) -> UsecaseResult<crate::ports::PostedComment> {
         let mut c = self.comments.lock().unwrap();
         let id = format!("fakec-{}", c.len() + 1);
         c.push(CommentRef {
             id: id.clone(),
             created_ms: 0,
+            database_id: None,
             body: body.to_string(),
         });
-        Ok(id)
+        Ok(crate::ports::PostedComment {
+            node_id: id,
+            ..Default::default()
+        })
     }
     async fn close_issue(&self, _n: u64) -> UsecaseResult<()> {
         Ok(())
