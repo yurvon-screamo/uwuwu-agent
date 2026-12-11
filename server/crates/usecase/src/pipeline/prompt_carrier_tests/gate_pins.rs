@@ -280,6 +280,21 @@ fn chat_owner_word_clause_is_pinned_in_plan_reviewer_def() {
     );
 }
 
+/// #2287: вход директом на живой строке — канон `AGENTS.md`, подпункт
+/// «Direct tasks»: `task_edit(direct: true)` на строке не в Draft с
+/// полной глубиной; флаг поставить нельзя — вопрос владельцу.
+#[test]
+fn direct_entry_on_live_row_clause_is_present_in_agents_md() {
+    let canon = repo_file("AGENTS.md");
+    assert_clauses(
+        &canon,
+        "AGENTS.md",
+        &[
+            "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft with full depth, then `task_claim` and the direct-row finish (Review + PR cell); the flag cannot be set — a question to the owner before the first factory status.",
+        ],
+    );
+}
+
 /// #2178: шаблон `/fast` в `opencode.json` — сначала person/search, креды
 /// только из access-дока вики, дока нет — спросить владельца.
 #[test]

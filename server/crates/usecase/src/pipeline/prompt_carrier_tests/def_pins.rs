@@ -365,6 +365,24 @@ fn chat_owner_word_clause_is_pinned_in_stage_defs() {
     }
 }
 
+/// #2287: вход директом на живой строке, «свои PR» и стоп на пустой
+/// дельте перед мержем — канон живёт в дефе разработчика.
+#[test]
+fn developer_def_pins_direct_entry_and_delta_stop_clauses() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &[
+            "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft with full depth",
+            "other rows' PRs under the shared account — ask the owner with a «PR → строка → статус» list",
+            "zeros in `gh pr view --json additions,deletions,changedFiles` or an empty `git diff --cached origin/master`",
+            "дельта снята — закрыть PR или восстановить?",
+            "`git checkout origin/master -- .` in a conflict merge is forbidden",
+        ],
+    );
+}
+
 #[test]
 fn tester_def_pins_coverage_pin_red_proof() {
     // #2283: пин покрытия без красного доказательства пином не является —
