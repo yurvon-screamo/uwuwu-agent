@@ -568,7 +568,7 @@ fn peak_gate_applies_only_to_glm_provider_1680() {
             "GLM-этап должен попадать под peak: {agent:?}"
         );
     }
-    // flash и common — opencode-go: без отложек.
+    // flash и common — синтетика фикстура (test): без отложек.
     for agent in [
         Agent::Developer,
         Agent::Tester,
