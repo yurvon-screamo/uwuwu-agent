@@ -89,7 +89,8 @@ describe("allowZero — только у @opentelemetry/core (#2229)", () => {
   })
 
   test("уязвимая копия ниже минимума не проходит atLeast", () => {
-    const core = FIXES.find((f) => f.name === "@opentelemetry/core")!
+    const core = FIXES.find((f) => f.name === "@opentelemetry/core")
+    if (!core) throw new Error("@opentelemetry/core отсутствует в FIXES")
     expect(atLeast("2.7.0", core.min)).toBe(false)
     expect(atLeast("2.8.0", core.min)).toBe(true)
   })
