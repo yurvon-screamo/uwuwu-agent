@@ -128,6 +128,114 @@ async fn docs_append_separates_heading_from_previous_body() {
     assert_eq!(stored, format!("{with_stamp}\n## Новый раздел\n"));
 }
 
+/// #2332: многострочный блок одним вызовом пишется дословно — fence и
+/// внутренние пустые строки без изменений, квитанция считает строки
+/// результата, разделитель действует только на стыке.
+#[tokio::test]
+async fn docs_append_multiline_block_with_fence_is_verbatim() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Блок fence (#2332)";
+    let seeded = "# Журнал\n\n- пункт\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+    let block = "## Новый раздел\n\nабзац\n\n```rust\nfn x() {}\n\n- внутри fence\n```";
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": block }),
+    )
+    .await
+    .expect("append block");
+    assert!(
+        answer.contains("lines in the doc: 13"),
+        "квитанция без числа строк блока: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(
+        stored,
+        "# Журнал\n\n- пункт\n\n## Новый раздел\n\nабзац\n\n```rust\nfn x() {}\n\n- внутри fence\n```\n"
+    );
+}
+
+/// #2332: пустой и пробельный блок — громкий отказ append-empty без
+/// записи: содержимое дока байт-в-байт прежнее (fm-штамп не тронут,
+/// сид без fm — чтение после отказа равно сиду).
+#[tokio::test]
+async fn docs_append_refuses_empty_block_without_writing() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Пустой блок (#2332)";
+    let seeded = "# Журнал\n\nпервая запись\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+    for line in ["", "  \n\t \n"] {
+        let err = call(&tools, "docs_append", json!({ "slug": slug, "line": line }))
+            .await
+            .expect_err("отказ пустого блока");
+        assert_eq!(
+            err,
+            "refused: append-empty — line is empty or whitespace-only; nothing was written"
+        );
+        let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+            .await
+            .expect("read");
+        assert_eq!(stored, seeded, "док изменён отказом пустого блока");
+    }
+}
+
+/// #2332: пустой блок проверяется до писателя — по отсутствующему slug
+/// ответ append-empty, а не append-nonexistent; гард стоит также до
+/// cron-гарда снесённого журнала. Файл при этом не создаётся.
+#[tokio::test]
+async fn docs_append_empty_block_precedes_missing_and_cron_refusals() {
+    let tools = hub();
+    let slug = "Experience/platform/нет-дока-2332";
+    let err = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "   " }),
+    )
+    .await
+    .expect_err("отказ пустого блока");
+    assert_eq!(
+        err,
+        "refused: append-empty — line is empty or whitespace-only; nothing was written"
+    );
+    assert!(
+        call(&tools, "docs_read", json!({ "slug": slug }))
+            .await
+            .is_err(),
+        "пустой append создал файл"
+    );
+    let cron_err = call(
+        &tools,
+        "docs_append",
+        json!({
+            "slug": "cron/Loop-надёжность-конвейера/Журнал",
+            "line": ""
+        }),
+    )
+    .await
+    .expect_err("отказ пустого блока на cron-slug");
+    assert_eq!(
+        cron_err,
+        "refused: append-empty — line is empty or whitespace-only; nothing was written"
+    );
+}
+
 /// #2154 — третья ветка записи дока: `docs_append` освежает `lastmod`
 /// моментом записи, остальные ключи fm и тело — байт в байт.
 #[tokio::test]
@@ -3268,6 +3376,17 @@ fn return_form_trap_hints_present() {
         ),
         ("blob_get", &["receipt with a fresh URL", "not an object"]),
         ("task_list", &["rows", "null"]),
+        (
+            "docs_append",
+            &[
+                "multiline block",
+                "written verbatim",
+                "only at the junction",
+                "trailing blank line",
+                "append-empty",
+                "append-nonexistent",
+            ],
+        ),
         (
             "docs_grep",
             &[
