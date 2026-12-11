@@ -547,23 +547,24 @@ async fn deleted_doc_is_pruned_from_index_but_task_digest_survives() {
     let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
         docs: HashMap::from([(
             slug.to_string(),
-            ("# Удалённый\n\nтекст про деплой и поиск.".to_string(), "sha-del".to_string()),
+            (
+                "# Удалённый\n\nтекст про деплой и поиск.".to_string(),
+                "sha-del".to_string(),
+            ),
         )]),
     });
-    let backend = PgSemanticBackend::open(
-        pg.pool.clone(),
-        wiki,
-        None,
-        Arc::new(FixedEmbedder),
-    )
-    .await
-    .expect("open");
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
+        .await
+        .expect("open");
     assert_eq!(backend.sync_index(10).await.expect("seed sync"), 1);
     let hits = backend
         .fulltext(&["деплой".to_string()], 5)
         .await
         .expect("полнотекст до удаления");
-    assert!(hits.iter().any(|s| s == slug), "док виден до удаления: {hits:?}");
+    assert!(
+        hits.iter().any(|s| s == slug),
+        "док виден до удаления: {hits:?}"
+    );
 
     // Ручной дайджест задачи в индексе (как пишет sync_issues).
     {
@@ -589,14 +590,10 @@ async fn deleted_doc_is_pruned_from_index_but_task_digest_survives() {
     let empty_wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
         docs: Default::default(),
     });
-    let backend2 = PgSemanticBackend::open(
-        pg.pool.clone(),
-        empty_wiki,
-        None,
-        Arc::new(FixedEmbedder),
-    )
-    .await
-    .expect("open2");
+    let backend2 =
+        PgSemanticBackend::open(pg.pool.clone(), empty_wiki, None, Arc::new(FixedEmbedder))
+            .await
+            .expect("open2");
     let changed = backend2.sync_index(10).await.expect("prune sync");
     assert!(changed >= 1, "вычистка — активность тика, факт: {changed}");
 
@@ -616,7 +613,10 @@ async fn deleted_doc_is_pruned_from_index_but_task_digest_survives() {
         .get(0);
     assert_eq!(wiki_rows, 0, "мета удалённого дока вычищена");
     let task_rows: i64 = client
-        .query_one("SELECT count(*) FROM search_meta WHERE slug = 'task-777'", &[])
+        .query_one(
+            "SELECT count(*) FROM search_meta WHERE slug = 'task-777'",
+            &[],
+        )
         .await
         .expect("task count")
         .get(0);
