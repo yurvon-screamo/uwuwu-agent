@@ -322,6 +322,175 @@ fn task_env_reuse_refreshes_remote_refs_without_moving_head() {
     cleanup(fx);
 }
 
+/// Отдельный клон двигает origin/master коммитом с файлом `name`.
+fn advance_origin(fx: &Fixture, tag: &str, name: &str, content: &str) -> String {
+    let pusher = fx.root.join(format!("pusher-{tag}"));
+    let bare = fx.root.join("origin.git");
+    git_out(
+        &fx.root,
+        &[
+            "clone",
+            "-q",
+            bare.to_str().expect("utf8"),
+            pusher.to_str().expect("utf8"),
+        ],
+    );
+    std::fs::write(pusher.join(name), content).expect("файл пушера записан");
+    git_out(&pusher, &["add", name]);
+    git_out(&pusher, &["commit", "-q", "-m", &format!("origin advance {tag}")]);
+    git_out(&pusher, &["push", "-q", "origin", "master"]);
+    let (head, _) = git_out(&pusher, &["rev-parse", "HEAD"]);
+    head.trim().to_string()
+}
+
+#[test]
+fn task_env_refresh_ff_advances_clean_master() {
+    let fx = fixture();
+    let env_root = fx.root.join("env");
+    let new_head = advance_origin(&fx, "ff", "fresh-marker.txt", "origin fresh\n");
+
+    let out = run_task_env(&env_root, &fx.carrier, "2321ff");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "скрипт зелёный: {stdout}");
+    assert!(
+        stdout.contains("master refresh: обновлён"),
+        "исход одной строкой: {stdout}"
+    );
+    let (carrier_head, _) = git_out(&fx.carrier, &["rev-parse", "HEAD"]);
+    assert_eq!(carrier_head.trim(), new_head, "мастер продвинут ff");
+    assert!(
+        fx.carrier.join("fresh-marker.txt").exists(),
+        "свежий файл носителя в мастере после refresh"
+    );
+    assert!(
+        env_root.join("2321ff/repo/fresh-marker.txt").exists(),
+        "env создан от свежего origin"
+    );
+
+    // Повторный запуск (ветка переиспользования) идемпотентен.
+    let repo = env_root.join("2321ff/repo");
+    let (env_head_before, _) = git_out(&repo, &["rev-parse", "HEAD"]);
+    let second = run_task_env(&env_root, &fx.carrier, "2321ff");
+    let stdout2 = String::from_utf8_lossy(&second.stdout);
+    assert!(second.status.success(), "повторный запуск зелёный: {stdout2}");
+    assert!(
+        stdout2.contains("master refresh: актуален"),
+        "идемпотентный исход: {stdout2}"
+    );
+    let (env_head_after, _) = git_out(&repo, &["rev-parse", "HEAD"]);
+    assert_eq!(env_head_after, env_head_before, "HEAD env не сдвинулся");
+    cleanup(fx);
+}
+
+#[test]
+fn task_env_refresh_skips_dirty_master_and_spawn_survives() {
+    let fx = fixture();
+    let env_root = fx.root.join("env");
+    advance_origin(&fx, "dirty", "fresh-marker.txt", "origin fresh\n");
+    std::fs::write(fx.carrier.join("carrier-marker.txt"), "dirty edit\n")
+        .expect("грязная правка записана");
+
+    let out = run_task_env(&env_root, &fx.carrier, "2321dirty");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "спавн не падает на грязном мастере: {stdout}");
+    assert!(
+        stdout.contains("master refresh: пропущен (грязно)"),
+        "причина пропуска названа: {stdout}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fx.carrier.join("carrier-marker.txt")).expect("правка читается"),
+        "dirty edit\n",
+        "грязное рабочее состояние мастера не тронуто"
+    );
+    assert!(
+        env_root.join("2321dirty/repo").join(".git").exists(),
+        "env поднялся несмотря на пропуск"
+    );
+    cleanup(fx);
+}
+
+#[test]
+fn task_env_refresh_skips_diverged_master() {
+    let fx = fixture();
+    let env_root = fx.root.join("env");
+    advance_origin(&fx, "div", "fresh-marker.txt", "origin fresh\n");
+    std::fs::write(fx.carrier.join("local-only.txt"), "local\n").expect("локальный файл записан");
+    git_out(&fx.carrier, &["add", "local-only.txt"]);
+    git_out(&fx.carrier, &["commit", "-q", "-m", "local commit"]);
+    let (local_head, _) = git_out(&fx.carrier, &["rev-parse", "HEAD"]);
+
+    let out = run_task_env(&env_root, &fx.carrier, "2321div");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "спавн жив при дивергенции: {stdout}");
+    assert!(
+        stdout.contains("master refresh: пропущен (дивергенция)"),
+        "причина названа: {stdout}"
+    );
+    let (head_after, _) = git_out(&fx.carrier, &["rev-parse", "HEAD"]);
+    assert_eq!(head_after, local_head, "локальный HEAD мастера не тронут");
+    cleanup(fx);
+}
+
+#[test]
+fn task_env_refresh_reports_untracked_file_blocking_ff() {
+    let fx = fixture();
+    let env_root = fx.root.join("env");
+    advance_origin(&fx, "untracked", "blocked.txt", "upstream\n");
+    std::fs::write(fx.carrier.join("blocked.txt"), "local untracked\n")
+        .expect("неотслеживаемый файл записан");
+    let (head_before, _) = git_out(&fx.carrier, &["rev-parse", "HEAD"]);
+
+    let out = run_task_env(&env_root, &fx.carrier, "2321untr");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "спавн жив при запрете ff: {stdout}");
+    assert!(
+        stdout.contains("master refresh: пропущен (ff запрещён неотслеживаемым файлом)"),
+        "причина названа закрытым списком: {stdout}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fx.carrier.join("blocked.txt")).expect("файл читается"),
+        "local untracked\n",
+        "неотслеживаемый файл не перезаписан"
+    );
+    let (head_after, _) = git_out(&fx.carrier, &["rev-parse", "HEAD"]);
+    assert_eq!(head_after, head_before, "HEAD мастера не сдвинулся");
+    cleanup(fx);
+}
+
+#[test]
+fn task_env_refresh_skips_classic_checkout() {
+    let fx = fixture();
+    let env_root = fx.root.join("env");
+    let repo = env_root.join("2321classic/repo");
+    std::fs::create_dir_all(repo.parent().expect("env-каталог")).expect("env-каталог создан");
+    let bare = fx.root.join("origin.git");
+    git_out(
+        &fx.root,
+        &[
+            "clone",
+            "-q",
+            bare.to_str().expect("utf8"),
+            repo.to_str().expect("utf8"),
+        ],
+    );
+    let (head_before, _) = git_out(&repo, &["rev-parse", "HEAD"]);
+    advance_origin(&fx, "classic", "fresh-marker.txt", "origin fresh\n");
+
+    let out = run_task_env(&env_root, &fx.carrier, "2321classic");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "классический чекаут переиспользуется: {stdout}");
+    assert!(
+        stdout.contains("master refresh: пропущен (classic checkout)"),
+        "причина названа: {stdout}"
+    );
+    let (head_after, _) = git_out(&repo, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        head_after, head_before,
+        "HEAD классического чекаута не продвинут refresh-ем"
+    );
+    cleanup(fx);
+}
+
 #[test]
 fn task_env_rejects_empty_row_loudly() {
     let fx = fixture();
