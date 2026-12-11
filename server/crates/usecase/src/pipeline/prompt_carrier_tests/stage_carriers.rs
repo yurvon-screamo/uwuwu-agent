@@ -85,10 +85,40 @@ fn spawn_prompt_carries_data_marker_pointer_and_contract() {
     assert!(prompt.contains("stage=developer/design"));
     assert!(prompt.contains("Methodology: agents/developer.md"));
     assert!(prompt.contains("SLEEPS after the reply"));
+    // Элементы четвёртого пункта Turn contract (uwuwu#2316): живой фон,
+    // запрет foreground sleep, запрет отцепления, рестарт serve, граница часа.
+    assert!(prompt.contains("still running in the tool's background mode"));
+    assert!(prompt.contains("Waiting is never foreground `sleep`"));
+    assert!(prompt.contains("a polling loop"));
+    assert!(prompt.contains("`nohup ... &`): those forms have no completion notification"));
+    assert!(prompt.contains("lives only while serve"));
+    assert!(prompt.contains("longer than an hour is split into parts"));
     assert!(
         prompt.contains("tools.uwuwu.person_show()")
             && prompt.contains("tools.uwuwu.docs_read({slug:")
     );
+}
+
+#[test]
+fn spawn_prompt_names_worktree_agents_md_priority() {
+    // #2321 (срез 3Б): в промпте фабричной сессии живут две копии
+    // AGENTS.md; приоритет копии ворктри назван в общем шаблоне.
+    let task = Task::new(7, "t".into(), Status::Design);
+    let clause = "AGENTS.md priority (#2321): the task-worktree copy is canonical; the global master copy may lag — on conflict the worktree copy wins.";
+    for slot in [
+        Slot::Design,
+        Slot::Dev,
+        Slot::PlanReview,
+        Slot::ResultReview,
+        Slot::Test,
+        Slot::TestReview,
+    ] {
+        let prompt = spawn_prompt(&board(), &task, slot, "ses_pin");
+        assert!(
+            prompt.contains(clause),
+            "{slot:?}: строка приоритета ворктри потеряна"
+        );
+    }
 }
 
 #[test]

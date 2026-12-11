@@ -1331,14 +1331,75 @@ async fn task_create_fast_depth_short_pipe() {
         .await
         .expect("ход {to} легален");
     }
-    // вердикт approve — сразу Review, мимо Testing
+    // вердикт approve — сразу Review, мимо Testing (#2279: вердикт в том же вызове)
     call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "Review", "verdict": "approve" }),
+    )
+    .await
+    .expect("fact_track-ребро ReviewResult → Review открыто");
+}
+
+/// Тестер (#2319): вердиктный гейт #2279 на границе MCP — task_edit
+/// fast-строки из «Ревью результата» в Review без verdict отклоняется
+/// с рецептом, статус на носителе не меняется; тот же вызов с
+/// verdict approve проходит (позитив — соседний тест выше).
+#[tokio::test]
+async fn task_edit_fast_row_review_without_verdict_is_refused() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "гейт без вердикта: очевидное", "body": "б", "depth": "fast" }),
+    )
+    .await
+    .expect("fast-create accepted");
+    let n: u64 = created
+        .trim()
+        .split('#')
+        .nth(1)
+        .and_then(|s| s.split(' ').next())
+        .and_then(|s| s.parse().ok())
+        .expect("номер в ответе");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "priority": "medium", "automerge": true }),
+    )
+    .await
+    .expect("поля разбора заполнены (гейт Analys)");
+    for to in ["In Progress", "Result review"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": to }),
+        )
+        .await
+        .expect("ход {to} легален");
+    }
+    let err = call(
         &tools,
         "task_edit",
         json!({ "project": "uwuwu", "number": n, "status": "Review" }),
     )
     .await
-    .expect("fact_track-ребро ReviewResult → Review открыто");
+    .expect_err("без verdict ребро ReviewResult → Review закрыто гейтом (#2279)");
+    assert!(
+        err.contains("requires verdict: approve"),
+        "отказ называет рецепт: {err}"
+    );
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "project": "uwuwu", "number": n }),
+    )
+    .await
+    .expect("task_get ок");
+    assert!(
+        card.contains("Result review"),
+        "статус не мутировал, строка в «Ревью результата»: {card}"
+    );
 }
 
 /// #2163, сценарий 1 приёмки: строка «Упрощённый» (русская форма аргумента)
@@ -1415,10 +1476,10 @@ async fn task_create_lite_depth_accepts_russian_form_and_keeps_design() {
     call(
         &tools,
         "task_edit",
-        json!({ "number": n, "status": "Review" }),
+        json!({ "number": n, "status": "Review", "verdict": "approve" }),
     )
     .await
-    .expect("Result review → Review открыт");
+    .expect("Result review → Review открыт (#2279: с вердиктом в том же вызове)");
 }
 
 /// #2163: пустая строка глубины — «не задано»: ячейка не трогается, строка
@@ -1573,7 +1634,7 @@ async fn task_edit_turns_an_existing_row_into_fast_depth() {
     assert!(card.contains("depth: fast"), "depth on carrier: {card}");
 
     // возврат в работу и укороченный контур с текущей стадии
-    for status in ["In Progress", "Result review", "Review"] {
+    for status in ["In Progress", "Result review"] {
         call(
             &tools,
             "task_edit",
@@ -1582,6 +1643,13 @@ async fn task_edit_turns_an_existing_row_into_fast_depth() {
         .await
         .expect("phase {status} считает флаг с носителя");
     }
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "Review", "verdict": "approve" }),
+    )
+    .await
+    .expect("phase Review считает флаг с носителя (#2279: с вердиктом)");
     call(
         &tools,
         "task_edit",
@@ -1885,7 +1953,7 @@ async fn task_edit_fast_depth_with_review_status_uses_new_value() {
     call(
         &tools,
         "task_edit",
-        json!({ "project": "uwuwu", "number": n, "depth": "fast", "status": "Review" }),
+        json!({ "project": "uwuwu", "number": n, "depth": "fast", "status": "Review", "verdict": "approve" }),
     )
     .await
     .expect("новый флаг открыл ReviewResult → Review");

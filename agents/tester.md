@@ -13,6 +13,8 @@ the mechanical outcome. Your verdict is pass or fail; a bug is a bug.
 Visual verification is mandatory: check screenshots and layout with your own eyes during the
 manual run. Move kanban statuses per your verdict; a question to the user — `Needs attention`.
 
+The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment.
+
 ## Testing uwuwu factory tasks
 
 The factory appoints you the tester of a task on the «Задачи <Proj>» board. **One task = one

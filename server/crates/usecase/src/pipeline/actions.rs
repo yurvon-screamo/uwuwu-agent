@@ -1130,7 +1130,7 @@ impl TickUseCase {
                 self.bounce(
                     board,
                     task,
-                    "базовая ветка ушла после рана — обнови ветку, верни в Review",
+                    "базовая ветка ушла после рана — обнови ветку, верни в «Ревью результата»",
                     out,
                 )
                 .await?;
@@ -1380,7 +1380,17 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
          «Needs attention»;\n\
          3) a question to another role of this task (tools.uwuwu.task_ask) — you may end\n\
          the turn: the answer arrives as a wakeup, the stall contour is suppressed until\n\
-         the answer or its TTL.\n\
+         the answer or its TTL;\n\
+         4) a long-running command still running in the tool's background mode — end the\n\
+         turn with a one-line interim text naming the command and what its completion\n\
+         will bring; the completion wakeup resumes the turn.\n\
+         Waiting is never foreground `sleep`, a polling loop (`until ...; do sleep ...;\n\
+         done` and timeout/SECONDS equivalents), or a detached process (`(... ) &`,\n\
+         `nohup ... &`): those forms have no completion notification by construction.\n\
+         A background job lives only while serve lives; after a wakeup about a cancelled\n\
+         background command, re-check the actual state yourself instead of waiting for\n\
+         the lost notification. A run longer than an hour is split into parts or gets a\n\
+         comment on the task.\n\
          «Worked and went silent» = the row hangs until the pipeline auto-ping\n\
          (15 min after a finished turn, up to 60 min while the turn is in progress).\n\
          \n\
@@ -1394,6 +1404,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
          - project canon docs: tools.uwuwu.docs_ls({{path: \"Projects/{project}\"}}), then tools.uwuwu.docs_read({{slug: \"<name from the listing>\"}}) for README, Design Spec, the deployment doc, and runbooks on the task topic. Never guess a slug: a doc absent from the folder is a normal skip\n\
          - run the task: tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}}) / tools.uwuwu.task_comment({{number: {number}, text: …}}) — the status call always names the board project; comment and claim are number-addressed{claim_hint}\n\
          \n\
+         AGENTS.md priority (#2321): the task-worktree copy is canonical; the global master copy may lag — on conflict the worktree copy wins.\n\
          Work per the AGENTS.md canon; reports and questions go in comments (tools.uwuwu.task_comment).",
         number = task.number(),
         title = task.title(),

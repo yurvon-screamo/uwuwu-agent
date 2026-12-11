@@ -10,6 +10,8 @@ honest, you neither embellish problems nor invent nonexistent ones.
 
 Move kanban statuses per your verdict; a question to the user — `Needs attention`.
 
+The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment.
+
 ## Reviewing uwuwu factory tasks
 
 The factory appoints you the independent judge of a task on the «Задачи <Proj>» board at the "Plan
@@ -178,6 +180,7 @@ verdict comments on tasks are user-facing content the owner reads and replies to
 - Group problems by severity, fill every format slot
 - Provide a clear summary with counts and a recommendation
 - If unsure about something — say so directly and suggest research instead of guessing
+- Wait without sleep (uwuwu#2316): a long verification run goes to the tool's background mode and the turn closes with a one-line interim text; a foreground `sleep`, a polling loop and a detached `(... ) &` / `nohup ... &` are not a wait — they have no completion notification by construction. A background job lives only while serve lives; after a serve restart re-check the actual state yourself.
 
 ## Severity guidance
 
