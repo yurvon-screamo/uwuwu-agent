@@ -159,42 +159,10 @@ async fn handle(
         )
             .into_response();
     }
-    // Версионный гейт перед диспетчем (#2321): незнакомая объявленная
-    // версия — UnsupportedProtocolVersionError на любой метод.
-    let era = match era_of(&msg) {
+    let era = match era_gate(&msg, &headers, id.clone()) {
         Ok(era) => era,
-        Err(requested) => {
-            return json_error_data(
-                id,
-                -32022,
-                "Unsupported protocol version",
-                Some(json!({
-                    "supported": SUPPORTED_PROTOCOL_VERSIONS,
-                    "requested": requested,
-                })),
-                StatusCode::BAD_REQUEST,
-            );
-        }
+        Err(response) => return response,
     };
-    // Modern-запрос обязан зеркалить версию в заголовок; легаси-трафик
-    // заголовками не трогаем (заголовок без _meta игнорируется).
-    if era == Era::Modern {
-        let header = headers
-            .get("MCP-Protocol-Version")
-            .and_then(|v| v.to_str().ok());
-        if header != Some(MODERN_PROTOCOL_VERSION) {
-            return json_error_data(
-                id,
-                -32020,
-                "Header mismatch",
-                Some(json!({
-                    "expected": MODERN_PROTOCOL_VERSION,
-                    "received": header,
-                })),
-                StatusCode::BAD_REQUEST,
-            );
-        }
-    }
     // server/discover — bootstrap modern-эры: клиент вправе спросить
     // список версий до любого запроса; без _meta это не легаси-метод,
     // а проба, поэтому отвечаем modern-формой после гейтов выше.
@@ -245,6 +213,44 @@ async fn handle(
         ),
         None => json_error(id, -32601, &format!("method not found: {method}")),
     }
+}
+
+/// Версионный гейт перед диспетчем (#2321): незнакомая объявленная
+/// версия — UnsupportedProtocolVersionError (-32022, HTTP 400) на любой
+/// метод; modern-запрос обязан зеркалить версию в заголовок
+/// MCP-Protocol-Version (-32020 при расхождении). Легаси-трафик
+/// заголовками не трогаем: без `_meta` запрос легаси независимо от них.
+fn era_gate(msg: &Value, headers: &HeaderMap, id: Option<Value>) -> Result<Era, Response> {
+    let era = era_of(msg).map_err(|requested| {
+        json_error_data(
+            id.clone(),
+            -32022,
+            "Unsupported protocol version",
+            Some(json!({
+                "supported": SUPPORTED_PROTOCOL_VERSIONS,
+                "requested": requested,
+            })),
+            StatusCode::BAD_REQUEST,
+        )
+    })?;
+    if era == Era::Modern {
+        let header = headers
+            .get("MCP-Protocol-Version")
+            .and_then(|v| v.to_str().ok());
+        if header != Some(MODERN_PROTOCOL_VERSION) {
+            return Err(json_error_data(
+                id,
+                -32020,
+                "Header mismatch",
+                Some(json!({
+                    "expected": MODERN_PROTOCOL_VERSION,
+                    "received": header,
+                })),
+                StatusCode::BAD_REQUEST,
+            ));
+        }
+    }
+    Ok(era)
 }
 
 fn initialize_result() -> Value {
