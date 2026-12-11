@@ -1374,6 +1374,36 @@ async fn fact_track_cache_edge_spends_one_fresh_read() {
 }
 
 #[tokio::test]
+async fn answered_trigger_on_non_owner_word_target_reads_fresh_carrier() {
+    // #2325 Common ревью кода: дизъюнкт «ответ передан» триггера — не
+    // следствие owner-word-способности цели, а самостоятельный вход
+    // варианта А. Цель Needs attention owner-word-способной не является,
+    // но ответ передан: носитель Done, кеш InProgress — переход по кешу
+    // легален (InProgress → Needs attention), по носителю запрещён
+    // (Done без исходящих рёбер). Мутант «триггер только по цели» этот
+    // пин красит: принимает по кешу и пишет запись.
+    let board = board(
+        Status::InProgress,
+        Status::Done,
+        Some(Status::InProgress),
+        false,
+    );
+    let err = edit_status_answer(&board, Status::NeedsAttention, Some("владелец: ок"))
+        .await
+        .expect_err("Done → Needs attention запрещён — суждение по свежему носителю");
+    assert!(
+        err.to_string().contains("Done"),
+        "отказ назван по свежему носителю: {err}"
+    );
+    assert!(
+        board.writes().is_empty(),
+        "мутации не должно быть: {:?}",
+        board.writes()
+    );
+    assert_eq!(board.fresh_reads(), 1);
+}
+
+#[tokio::test]
 async fn fast_path_survives_on_needs_attention_target() {
     // #2325 пин 7 (быстрый путь уцелел): цель Needs attention слова
     // владельца не требует — сошедшийся кеш-вид решает без свежего рида.

@@ -210,6 +210,32 @@ fn verifiable_current(board: &str, number: u64, status: Option<Status>) -> Useca
     }
 }
 
+/// Триггер свежего чтения носителя в ветке Cached канон-гарда (#2325,
+/// вариант А): ответ владельца передан (непуст после trim) ИЛИ цель
+/// owner-word-способна — возврат из Needs attention в стадию-источник
+/// (`can_resume_after_answer`) или подъём драфта в Todo. Чистый предикат
+/// вынесен из `guard_canon`, чтобы не наращивать ветвления в самой
+/// нагруженной функции файла (qlty function-complexity, ревью #2325).
+fn owner_word_fresh_trigger(to: Status, owner_answer: Option<&str>) -> bool {
+    let answered = owner_answer.is_some_and(|answer| !answer.trim().is_empty());
+    answered || uwuwu_domain::Status::can_resume_after_answer(to) || to == Status::Todo
+}
+
+/// Событие отставания кеш-вида гарда (#1615/#2325): только при реальном
+/// расхождении свежего носителя и кеша — совпавший owner-word переход
+/// платит рид молча, иначе сигнал класса #1612 утонет в шуме.
+fn warn_guard_stale_cache(number: u64, cached: Status, fresh: Status) {
+    if fresh != cached {
+        tracing::warn!(
+            event = "board.guard_stale_cache",
+            number,
+            cached = %naming::status_name(cached),
+            fresh = %naming::status_name(fresh),
+            "Кеш-вид гарда отстал от носителя — переход проведён по свежему чтению (#1615/#2325)"
+        );
+    }
+}
+
 /// Точечная правка ячеек: None — не трогаем.
 #[derive(Debug, Clone, Default)]
 pub struct TaskPatch {
@@ -1649,10 +1675,7 @@ impl TaskWriteUseCase {
                 // метится ignored. Такие переходы судятся по свежему носителю
                 // блоком ниже; быстрый путь без свежего рида сохраняется для
                 // прочих целей без ответа и для отказной сверки по кешу.
-                let answered = owner_answer.is_some_and(|answer| !answer.trim().is_empty());
-                let owner_word_capable =
-                    uwuwu_domain::Status::can_resume_after_answer(status) || status == Status::Todo;
-                if !answered && !owner_word_capable {
+                if !owner_word_fresh_trigger(status, owner_answer) {
                     let (carrier_direct, carrier_depth) =
                         self.carrier_classes(number, cached, status).await;
                     let direct = patch_direct.unwrap_or(carrier_direct);
@@ -1704,19 +1727,7 @@ impl TaskWriteUseCase {
                         depth,
                     }));
                 }
-                // #2325 Low-1: событие отставания кеша — только при реальном
-                // расхождении; совпавший по кешу и носителю owner-word
-                // переход платит рид молча, иначе сигнал класса #1612
-                // утонет в шуме на каждом маршрутном переходе конвейера.
-                if fresh != cached {
-                    tracing::warn!(
-                        event = "board.guard_stale_cache",
-                        number,
-                        cached = %naming::status_name(cached),
-                        fresh = %naming::status_name(fresh),
-                        "Кеш-вид гарда отстал от носителя — переход проведён по свежему чтению (#1615/#2325)"
-                    );
-                }
+                warn_guard_stale_cache(number, cached, fresh);
                 Ok((fresh, answer_used))
             }
         }
