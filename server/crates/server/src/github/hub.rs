@@ -1704,7 +1704,9 @@ impl TaskBoardRepo for GitHubHub {
                 None,
             )
             .await?;
-        let total = issue["comments"].as_u64().unwrap_or_default() as usize;
+        // Согласованно с read_issue: отсутствие поля — не ноль ленты;
+        // фолбэк ниже подставляет число прочитанного скана.
+        let total_known = issue["comments"].as_u64().map(|n| n as usize);
         let per_page = uwuwu_usecase::runtime_values::rest_per_page();
         let mut collected_desc: Vec<CommentRef> = Vec::new();
         let mut page = 1u32;
@@ -1720,13 +1722,17 @@ impl TaskBoardRepo for GitHubHub {
             }
             page += 1;
         }
+        let scanned = collected_desc.len();
         let comments = collected_desc
             .into_iter()
             .skip(offset)
             .take(limit)
             .rev()
             .collect();
-        Ok(uwuwu_usecase::CommentsWindow { comments, total })
+        Ok(uwuwu_usecase::CommentsWindow {
+            comments,
+            total: total_known.unwrap_or(scanned),
+        })
     }
 
     /// История тела (#2270): GraphQL `Issue.userContentEdits`, новейшие

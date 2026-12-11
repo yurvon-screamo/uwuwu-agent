@@ -119,8 +119,18 @@ impl TaskView {
         let comments_fetched = view.comments.len();
         let fetched_total = view.comments_total;
         let need_end = offset.saturating_add(limit);
-        let page_full = comments_fetched >= crate::runtime_values::rest_per_page();
-        let (comments, comments_total) = if need_end <= comments_fetched || !page_full {
+        // Маршрутизация окна (#2331, ревью): при известном total носителя
+        // порт зовётся ровно когда окно уходит за прочитанное при ленте
+        // длиннее прочитанного; прокси «страница полна» — только фолбэк
+        // для носителей без total.
+        let carrier_needed = match fetched_total {
+            Some(total) => need_end > comments_fetched && total > comments_fetched,
+            None => {
+                need_end > comments_fetched
+                    && comments_fetched >= crate::runtime_values::rest_per_page()
+            }
+        };
+        let (comments, comments_total) = if !carrier_needed {
             let total = fetched_total.unwrap_or(comments_fetched);
             let window = view
                 .comments

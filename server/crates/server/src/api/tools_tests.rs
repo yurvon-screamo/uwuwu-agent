@@ -2645,6 +2645,44 @@ async fn task_get_comments_next_window_without_duplicates() {
     );
 }
 
+/// #2331 (ревью, Low): мок-порт окна на ленте больше сотни — прямой
+/// пин адресации от свежего края за первой «страницей» носителя.
+#[tokio::test]
+async fn mock_comments_window_beyond_first_hundred() {
+    let (tools, memory) = hub();
+    let (number, _) = create_task(&tools, "t: порт окна за сотню", "## П\n\nx.\n").await;
+    for i in 0..120 {
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": format!("коммент {i} из 120") }),
+        )
+        .await
+        .expect("comment");
+    }
+    let window = memory
+        .comments_window(number, 105, 5)
+        .await
+        .expect("окно порта");
+    assert_eq!(window.total, 120);
+    let bodies: Vec<&str> = window.comments.iter().map(|c| c.body.as_str()).collect();
+    assert_eq!(
+        bodies,
+        vec![
+            "коммент 10 из 120",
+            "коммент 11 из 120",
+            "коммент 12 из 120",
+            "коммент 13 из 120",
+            "коммент 14 из 120"
+        ],
+        "окно за сотней по возрастанию: {bodies:?}"
+    );
+    assert!(
+        window.comments.iter().all(|c| c.database_id.is_some()),
+        "database_id у каждого"
+    );
+}
+
 /// #2331: кастомный comments_limit без offset — укороченное свежее окно;
 /// offset за концом ленты — заголовок «shown 0 of total», а не тишина.
 #[tokio::test]
