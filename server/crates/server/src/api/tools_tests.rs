@@ -2579,6 +2579,167 @@ async fn task_get_comments_tail_carries_latest_window_in_chronological_order() {
         at += found;
     }
 }
+/// #2331: следующее окно ленты — старые комментарии через MCP без
+/// дублей с первым окном, с database_id каждого; заголовок называет
+/// shown/total и offset.
+#[tokio::test]
+async fn task_get_comments_next_window_without_duplicates() {
+    let window = uwuwu_usecase::runtime_values::card_comments();
+    let total = window + 2;
+    let (tools, _memory) = hub();
+    let (number, _) = create_task(&tools, "t: окно ленты", "## П\n\nx.\n").await;
+    for i in 0..total {
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": format!("коммент {i} из {total}") }),
+        )
+        .await
+        .expect("comment");
+    }
+
+    let first = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("первое окно");
+    let second = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_offset": window, "comments_limit": window }),
+    )
+    .await
+    .expect("второе окно");
+
+    // Первое окно: свежие, старейших нет.
+    assert!(
+        first.contains(&format!("коммент {} из {total}", total - 1)),
+        "первое окно несёт новейший: {first}"
+    );
+    assert!(
+        !first.contains(&format!("коммент 0 из {total}")),
+        "первое окно не несёт старейший: {first}"
+    );
+    // Второе окно: ровно старейшие за первым, без дублей, по возрастанию,
+    // каждый с comment_id.
+    let boundary = format!("\n\n--- comments (shown 2 of {total}; offset {window}) ---");
+    let tail_at = second.find(&boundary).expect("заголовок второго окна");
+    let tail = &second[tail_at..];
+    assert!(tail.contains(&format!("коммент 0 из {total}")), "{tail}");
+    assert!(tail.contains(&format!("коммент 1 из {total}")), "{tail}");
+    assert!(
+        !tail.contains(&format!("коммент 2 из {total}")),
+        "дубля первого окна нет: {tail}"
+    );
+    assert_eq!(
+        tail.matches("comment_id:").count(),
+        2,
+        "database_id у каждого: {tail}"
+    );
+    // Тело режется как прежде: body_bytes сходится со срезом до маркера.
+    let start = second.find("body_bytes: ").expect("fm") + "body_bytes: ".len();
+    let line_end = start + second[start..].find('\n').expect("конец строки");
+    let declared: usize = second[start..line_end].parse().expect("целое");
+    assert_eq!(
+        second[line_end + 2..tail_at].len(),
+        declared,
+        "тело: {second}"
+    );
+}
+
+/// #2331: кастомный comments_limit без offset — укороченное свежее окно;
+/// offset за концом ленты — заголовок «shown 0 of total», а не тишина.
+#[tokio::test]
+async fn task_get_comments_limit_and_beyond_end_window() {
+    let (tools, _memory) = hub();
+    let (number, _) = create_task(&tools, "t: предел окна", "## П\n\nx.\n").await;
+    for i in 0..5 {
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": format!("коммент {i} из 5") }),
+        )
+        .await
+        .expect("comment");
+    }
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_limit": 3 }),
+    )
+    .await
+    .expect("окно из трёх");
+    assert!(
+        card.contains("--- comments (latest 3 of 5) ---"),
+        "заголовок кастомного окна: {card}"
+    );
+    assert!(card.contains("коммент 4 из 5"), "{card}");
+    assert!(!card.contains("коммент 1 из 5"), "старше окна нет: {card}");
+
+    let beyond = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_offset": 5, "comments_limit": 3 }),
+    )
+    .await
+    .expect("окно за концом");
+    assert!(
+        beyond.contains("--- comments (shown 0 of 5; offset 5) ---"),
+        "пустое окно называет границы: {beyond}"
+    );
+}
+
+/// #2331 (NFT-1): кап объёма — громкий отказ с границами, не обрезка;
+/// вне-диапазонные и нецелые значения окна тоже отказ.
+#[tokio::test]
+async fn task_get_comments_window_cap_refuses_loudly() {
+    let (tools, _memory) = hub();
+    let (number, _) = create_task(&tools, "t: кап окна", "## П\n\nx.\n").await;
+    for (args, needle) in [
+        (
+            json!({ "comments_offset": 491, "comments_limit": 10 }),
+            "500",
+        ),
+        (json!({ "comments_limit": 51 }), "1..=50"),
+        (json!({ "comments_limit": 0 }), "1..=50"),
+        (json!({ "comments_offset": -1 }), ">= 0"),
+    ] {
+        let mut full = json!({ "number": number });
+        full.as_object_mut()
+            .expect("object")
+            .extend(args.as_object().expect("object").clone());
+        let err = call(&tools, "task_get", full)
+            .await
+            .expect_err("громкий отказ");
+        assert!(
+            err.contains(needle),
+            "отказ называет границу {needle}: {err}"
+        );
+    }
+    let err = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_offset": "десять" }),
+    )
+    .await
+    .expect_err("нецелый offset — отказ");
+    assert!(err.contains("comments_offset"), "{err}");
+}
+
+/// #2331: дескриптор task_get рекламирует аргументы окна комментариев.
+#[test]
+fn task_get_descriptor_advertises_comments_window_args() {
+    let list = tool_descriptors();
+    let get = list
+        .as_array()
+        .expect("каталог")
+        .iter()
+        .find(|t| t["name"].as_str() == Some("task_get"))
+        .expect("task_get в каталоге");
+    let props = &get["inputSchema"]["properties"];
+    for key in ["comments_offset", "comments_limit"] {
+        assert!(props.get(key).is_some(), "{key} в схеме: {props}");
+    }
+}
+
 /// #1604 (тест-ревью Common-2): сериализация компактная — одна строка;
 /// pretty парсится так же и тесты проходят, но на большой доске съедает
 /// окно показа финального результата.

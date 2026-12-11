@@ -137,6 +137,7 @@ impl TaskBoardRepo for StaleBoard {
             task: Self::task(n, Status::Todo),
             body: String::new(),
             comments: vec![],
+            comments_total: None,
         })
     }
 
