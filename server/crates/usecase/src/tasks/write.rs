@@ -11,7 +11,7 @@ use crate::tasks::embedded_card;
 use crate::tasks::md_section;
 use async_trait::async_trait;
 use std::sync::Arc;
-use uwuwu_domain::{ReviewVerdict, Slot, Status, Task, TaskType};
+use uwuwu_domain::{Depth, ReviewVerdict, Slot, Status, Task, TaskType};
 
 /// Параметры создания задачи (канон create: Analys + дефолты, #1135).
 #[derive(Debug, Clone, Default)]
@@ -31,15 +31,16 @@ pub struct NewTask {
     /// сразу в In Progress (поля разбора create пишет явно), финализируется
     /// агентом в Review. Create-only: task_edit флаг не принимает.
     pub direct: bool,
-    /// fact_track-класс (#1631): укороченный пайп без Design и без
-    /// тестирования. На create — mutually exclusive с direct и draft.
-    /// На существующей строке класс правится task_edit (fact_track в
-    /// TaskPatch, #1989) — пересоздание строки не нужно.
-    pub fact_track: bool,
+    /// Глубина пайпа (#2163): Full / Lite / Fast. None — аргумент не
+    /// передан, ячейка Depth не пишется (пустая = Полный по правилу
+    /// чтения). На create не-Full глубина несовместима с direct и
+    /// draft. На существующей строке глубина правится task_edit
+    /// (depth в TaskPatch) — пересоздание строки не нужно.
+    pub depth: Option<Depth>,
     /// draft-класс (#1922): черновик агента; строка рождается в Draft —
     /// вне пайплайна, подъём в Analys/Todo/In Progress только со словом
     /// владельца (owner_answer на task_edit). Create-only, immutable.
-    /// Взаимоисключающ с direct и fact_track.
+    /// Взаимоисключающ с direct и не-Полной глубиной.
     pub draft: bool,
 }
 
@@ -221,9 +222,9 @@ pub struct TaskPatch {
     pub title: Option<String>,
     /// Автомерж on/off (#1232): до-пометка старых строк, выключение.
     pub automerge: Option<bool>,
-    /// fact_track on/off на существующей строке (#1989): перевод в
-    /// укороченный пайп или обратно без пересоздания. None — не трогать.
-    pub fact_track: Option<bool>,
+    /// Глубина пайпа на существующей строке (#2163, было fact_track
+    /// #1989): Full/Lite/Fast без пересоздания. None — не трогать.
+    pub depth: Option<Depth>,
     /// direct on/off на существующей строке: перевод в прямой пайп или
     /// обратно без пересоздания; None — не трогать. Классы взаимоисключающи.
     pub direct: Option<bool>,
@@ -252,7 +253,7 @@ impl TaskPatch {
                 complexity: None,
                 title: None,
                 automerge: None,
-                fact_track: None,
+                depth: None,
                 direct: None,
                 kind: None,
                 owner_answer: None,
@@ -274,16 +275,17 @@ pub struct TaskWriteUseCase {
     pub state: Arc<dyn TickStateStore>,
 }
 
-/// Вход отказа канона (#1933): свежий носитель, кеш-вид, целевой статус и
-/// класс строки. Value-объект вместо шести параметров — qlty-порог.
+/// Вход отказа канона (#1933, #2163): свежий носитель, кеш-вид, целевой
+/// статус и глубина строки. Value-объект вместо шести параметров — qlty-порог.
 struct CanonReject<'a> {
     number: u64,
     fresh: Status,
     cached: Option<Status>,
     to: Status,
     owner_answer: Option<&'a str>,
-    /// fact_track-строка: тест-контур закрыт, отказ называет рецепт ребра.
-    fact_track: bool,
+    /// Глубина строки: укороченная закрывает тест-контур, отказ называет
+    /// рецепт ребра.
+    depth: Depth,
 }
 
 impl TaskWriteUseCase {
@@ -500,19 +502,24 @@ impl TaskWriter for TaskWriteUseCase {
                 cold[0]
             )));
         }
-        // direct (#1357) и fact_track (#1631) — взаимоисключающие классы:
-        // direct минует Result review, fact_track его требует; строка не
-        // может жить обоими пайпами сразу — отказ громкий, носитель чист
-        if spec.direct && spec.fact_track {
+        // Глубина (#2163) и классы строки — взаимоисключающие оси:
+        // direct-строка идёт мимо всех стадий, укороченная глубина
+        // закрывает тест-контур, draft вне пайплайна. Пары «draft × direct»
+        // и «draft/direct × не-Полная глубина» — отказ громкий, носитель чист.
+        let create_depth = spec.depth.unwrap_or_default();
+        if spec.draft && spec.direct {
             return Err(UsecaseError::Board(
-                "direct and fact_track are mutually exclusive — a row cannot bypass and require Result review at once".into(),
+                "draft and direct are mutually exclusive — a row cannot be outside the pipeline and run the direct pipe at once".into(),
             ));
         }
-        // draft (#1922) — третий, внепайплайновый класс: несовместим ни
-        // с direct (In Progress), ни с fact_track (укороченный пайп).
-        if spec.draft && (spec.direct || spec.fact_track) {
+        if spec.direct && create_depth.is_short() {
             return Err(UsecaseError::Board(
-                "draft is mutually exclusive with direct and fact_track — a row cannot be outside the pipeline and in it at once".into(),
+                "direct and a non-full depth are mutually exclusive — a direct row bypasses every stage, so its depth stays full".into(),
+            ));
+        }
+        if spec.draft && create_depth.is_short() {
+            return Err(UsecaseError::Board(
+                "draft and a non-full depth are mutually exclusive — a draft is outside the pipeline and has no depth shorter than full".into(),
             ));
         }
         let number = self
@@ -530,12 +537,12 @@ impl TaskWriter for TaskWriteUseCase {
         // тип уехал в теле POST create (нативный issue Type, #1271):
         // атомарно, дрейф между issue и полем невозможен; тихий дроп
         // без push-доступа ловит сверка эха на границе носителя
-        // Приоритет/Complexity/Automerge/Direct/FactTrack — ячейки снапшота доски:
+        // Приоритет/Complexity/Automerge/Direct/Depth — ячейки снапшота доски:
         // единая точка записи board-адаптера с кеш-гигиеной (#1258; add_to_board
         // инвалидирует ДО записи полей — окно кеша без полей закрывается
         // адаптером). Автомерж пишется всегда — состояние на носителе явно
-        // (канон #1232); direct и fact_track тоже всегда (#1357, #1631:
-        // on/off, не умолчание чтения).
+        // (канон #1232); direct всегда (#1357: on/off, не умолчание
+        // чтения), глубина — когда аргумент передан (пустая = Полный).
         let priority = if spec.priority.is_empty() {
             // direct-строке поля разбора пишет create (развилка 2 плана):
             // пустой priority → medium (дефолт владельца 13.11); обычная
@@ -563,7 +570,7 @@ impl TaskWriter for TaskWriteUseCase {
                 priority,
                 Some(spec.automerge),
                 Some(spec.direct),
-                Some(spec.fact_track),
+                spec.depth.map(naming::depth_name),
                 complexity,
             )
             .await?;
@@ -617,14 +624,7 @@ impl TaskWriter for TaskWriteUseCase {
         if let Some(status) = patch.status {
             let answer = patch.owner_answer.as_deref();
             let (current, answer_used) = self
-                .guard_canon(
-                    &board,
-                    number,
-                    status,
-                    answer,
-                    patch.fact_track,
-                    patch.direct,
-                )
+                .guard_canon(&board, number, status, answer, patch.depth, patch.direct)
                 .await?;
             owner_answer_ignored = answer.is_some() && !answer_used;
             verdict_without_transition = patch.verdict.is_some() && current == status;
@@ -702,14 +702,15 @@ impl TaskWriter for TaskWriteUseCase {
         if !field_patch.is_empty() {
             self.fields.store(number, &field_patch).await?;
         }
-        // Приоритет/Automerge/FactTrack/Complexity — ячейки снапшота доски:
-        // единая точка записи board-адаптера с кеш-гигиеной (read-your-writes
-        // #1258); мимо неё значения протухали в снапшоте до TTL (проба на
-        // проде 18.11). fact_track на edit (#1989) пишется тем же портом,
-        // что и на create — нативный FactTrack и кеш снапшота не расходятся.
+        // Приоритет/Automerge/Depth/Direct/Complexity — ячейки снапшота
+        // доски: единая точка записи board-адаптера с кеш-гигиеной
+        // (read-your-writes #1258); мимо неё значения протухали в снапшоте
+        // до TTL (проба на проде 18.11). Глубина на edit (#2163) пишется
+        // тем же портом, что и на create — ячейка Depth и кеш снапшота не
+        // расходятся.
         if patch.priority.is_some()
             || patch.automerge.is_some()
-            || patch.fact_track.is_some()
+            || patch.depth.is_some()
             || patch.direct.is_some()
             || patch.complexity.is_some()
         {
@@ -720,7 +721,7 @@ impl TaskWriter for TaskWriteUseCase {
                     patch.priority.as_deref(),
                     patch.automerge,
                     patch.direct,
-                    patch.fact_track,
+                    patch.depth.map(naming::depth_name),
                     patch.complexity.as_deref(),
                 )
                 .await?;
@@ -746,7 +747,7 @@ impl TaskWriter for TaskWriteUseCase {
                 pr: want_pr,
                 priority: want_priority,
                 automerge: want_automerge,
-                fact_track: patch.fact_track,
+                depth: patch.depth,
                 direct: patch.direct,
                 complexity: want_complexity,
                 kind: want_kind,
@@ -1295,10 +1296,26 @@ fn is_comment_stamp(line: &str) -> bool {
 /// («--- fm ---» внутри текста) не трогается. Зеркало рендера: рендер
 /// меняется — менять формы здесь; пин в tools_tests собран из
 /// реального рендера и краснеет при расхождении (#1604 — body_bytes;
-/// #1631 — fact_track).
+/// #1631 — fact_track; #2163 — depth).
 pub(crate) fn strip_task_get_header(md: &str) -> &str {
-    // Актуальный рендер (#1689): complexity между fact_track и type
+    // Актуальный рендер (#2163): depth вместо fact_track, complexity
+    // между depth и type
     const KEYS: [&str; 9] = [
+        "branch: ",
+        "pr: ",
+        "automerge: ",
+        "direct: ",
+        "depth: ",
+        "complexity: ",
+        "type: ",
+        "body_hash: ",
+        "body_bytes: ",
+    ];
+    // Легаси-рендер #1689..#2163: девять ключей с fact_track и complexity.
+    // Поколение, жившее до #2163, — карточки в контексте агентов ещё
+    // цитируются; без набора такой вход не срезается (Common код-ревью
+    // раунда 1 #2163), а embedded_card отвечает отказом на вставку.
+    const LEGACY_KEYS_FACT_TRACK_9: [&str; 9] = [
         "branch: ",
         "pr: ",
         "automerge: ",
@@ -1348,6 +1365,7 @@ pub(crate) fn strip_task_get_header(md: &str) -> &str {
         pos,
         &[
             &KEYS[..],
+            &LEGACY_KEYS_FACT_TRACK_9[..],
             &LEGACY_KEYS_8[..],
             &LEGACY_KEYS[..],
             &LEGACY_KEYS_6[..],
@@ -1448,7 +1466,7 @@ struct EditExpectations {
     pr: Option<String>,
     priority: Option<String>,
     automerge: Option<bool>,
-    fact_track: Option<bool>,
+    depth: Option<Depth>,
     direct: Option<bool>,
     complexity: Option<String>,
     kind: Option<TaskType>,
@@ -1463,7 +1481,7 @@ impl EditExpectations {
                 &self.pr,
                 &self.priority,
                 self.automerge,
-                self.fact_track,
+                self.depth,
                 self.direct,
                 &self.complexity,
                 self.kind,
@@ -1500,8 +1518,8 @@ impl EditExpectations {
                 out.push("automerge");
             }
         }
-        if self.fact_track.is_some_and(|f| view.task.fact_track() != f) {
-            out.push("fact_track");
+        if self.depth.is_some_and(|d| view.task.depth() != d) {
+            out.push("depth");
         }
         if self.direct.is_some_and(|d| view.task.direct() != d) {
             out.push("direct");
@@ -1577,7 +1595,7 @@ impl TaskWriteUseCase {
         number: u64,
         status: Status,
         owner_answer: Option<&str>,
-        patch_fact_track: Option<bool>,
+        patch_depth: Option<Depth>,
         patch_direct: Option<bool>,
     ) -> UsecaseResult<(Status, bool)> {
         // bool — ответ владельца реально понадобился для ребра; квитанция
@@ -1590,18 +1608,18 @@ impl TaskWriteUseCase {
             // Свежий носитель уже оплачен (рид #1437/нечитаемый кеш-вид):
             // повторной fresh-сверки нет — канон-проверка по нему
             GuardView::Fresh(current) => {
-                let (carrier_direct, carrier_fact_track) =
-                    self.carrier_flags(number, current, status).await;
+                let (carrier_direct, carrier_depth) =
+                    self.carrier_classes(number, current, status).await;
                 let direct = patch_direct.unwrap_or(carrier_direct);
-                let fact_track = patch_fact_track.unwrap_or(carrier_fact_track);
-                if uwuwu_domain::Status::can_transition_with(current, status, direct, fact_track) {
+                let depth = patch_depth.unwrap_or(carrier_depth);
+                if uwuwu_domain::Status::can_transition_with(current, status, direct, depth) {
                     return Ok((current, false));
                 }
                 if uwuwu_domain::Status::can_transition_with_answer(
                     current,
                     status,
                     direct,
-                    fact_track,
+                    depth,
                     owner_answer,
                 ) {
                     return Ok((current, true));
@@ -1614,22 +1632,22 @@ impl TaskWriteUseCase {
                     cached: None,
                     to: status,
                     owner_answer,
-                    fact_track,
+                    depth,
                 }))
             }
             GuardView::Cached(cached) => {
-                let (carrier_direct, carrier_fact_track) =
-                    self.carrier_flags(number, cached, status).await;
+                let (carrier_direct, carrier_depth) =
+                    self.carrier_classes(number, cached, status).await;
                 let direct = patch_direct.unwrap_or(carrier_direct);
-                let fact_track = patch_fact_track.unwrap_or(carrier_fact_track);
-                if uwuwu_domain::Status::can_transition_with(cached, status, direct, fact_track) {
+                let depth = patch_depth.unwrap_or(carrier_depth);
+                if uwuwu_domain::Status::can_transition_with(cached, status, direct, depth) {
                     return Ok((cached, false));
                 }
                 if uwuwu_domain::Status::can_transition_with_answer(
                     cached,
                     status,
                     direct,
-                    fact_track,
+                    depth,
                     owner_answer,
                 ) {
                     return Ok((cached, true));
@@ -1639,24 +1657,24 @@ impl TaskWriteUseCase {
                     number,
                     self.board.fresh_row_status(board, number).await?,
                 )?;
-                let (carrier_direct, carrier_fact_track) =
-                    self.carrier_flags(number, fresh, status).await;
+                let (carrier_direct, carrier_depth) =
+                    self.carrier_classes(number, fresh, status).await;
                 let direct = patch_direct.unwrap_or(carrier_direct);
-                let fact_track = patch_fact_track.unwrap_or(carrier_fact_track);
+                let depth = patch_depth.unwrap_or(carrier_depth);
                 let answer_used =
-                    !uwuwu_domain::Status::can_transition_with(fresh, status, direct, fact_track)
+                    !uwuwu_domain::Status::can_transition_with(fresh, status, direct, depth)
                         && uwuwu_domain::Status::can_transition_with_answer(
                             fresh,
                             status,
                             direct,
-                            fact_track,
+                            depth,
                             owner_answer,
                         );
                 if !uwuwu_domain::Status::can_transition_with_answer(
                     fresh,
                     status,
                     direct,
-                    fact_track,
+                    depth,
                     owner_answer,
                 ) {
                     return Err(Self::reject_canon(CanonReject {
@@ -1665,7 +1683,7 @@ impl TaskWriteUseCase {
                         cached: Some(cached),
                         to: status,
                         owner_answer,
-                        fact_track,
+                        depth,
                     }));
                 }
                 tracing::warn!(
@@ -1691,7 +1709,7 @@ impl TaskWriteUseCase {
             cached,
             to,
             owner_answer,
-            fact_track,
+            depth,
         } = reject;
         match cached {
             Some(cached) => tracing::warn!(
@@ -1711,16 +1729,17 @@ impl TaskWriteUseCase {
             ),
         }
         let no_owner_word = owner_answer.is_none_or(|answer| answer.trim().is_empty());
-        let hint = if fact_track
+        let hint = if depth.is_short()
             && to == Status::Testing
             && matches!(fresh, Status::InProgress | Status::ReviewResult)
         {
-            // #1933: у fact_track-строки тест-контур закрыт, рецепт у
-            // каждого ребра свой — иначе agent пробует то же ребро снова.
+            // #1933/#2163: у строки с укороченной глубиной тест-контур
+            // закрыт, рецепт у каждого ребра свой — иначе agent пробует то
+            // же ребро снова.
             if fresh == Status::ReviewResult {
-                "; fact_track row: the test contour is closed — a clean approve goes to Review (Result review → Review)"
+                "; lite/fast row: the test contour is closed — a clean approve goes to Review (Result review → Review)"
             } else {
-                "; fact_track row: the test contour is closed — the next stage is Result review; the jump to Review is direct-only"
+                "; lite/fast row: the test contour is closed — the next stage is Result review; the jump to Review is direct-only"
             }
         } else if fresh == Status::NeedsAttention
             && !uwuwu_domain::Status::can_transition(fresh, to)
@@ -1744,13 +1763,13 @@ impl TaskWriteUseCase {
         ))
     }
 
-    /// Флаги классов строк с носителя (#1357, #1631): direct гвардит
-    /// ребро In Progress → Review, fact_track — ReviewResult →
-    /// UserReview и запреты тест-контура. На этих рёбрах (и только на
-    /// них) флаги читаются свежим fields.load, на остальных (false,
-    /// false). Отдельный метод: edit не несёт редкой читающей ветки
+    /// Классы строки с носителя (#1357, #2163): direct гвардит ребро
+    /// In Progress → Review, глубина — ReviewResult → UserReview и
+    /// запрет тест-контура. На этих рёбрах (и только на них) классы
+    /// читаются свежим fields.load, на остальных — (false, Full).
+    /// Отдельный метод: edit не несёт редкой читающей ветки
     /// (smell-гигиена дельты).
-    async fn carrier_flags(&self, number: u64, current: Status, to: Status) -> (bool, bool) {
+    async fn carrier_classes(&self, number: u64, current: Status, to: Status) -> (bool, Depth) {
         use Status as S;
         let relevant = matches!(
             (current, to),
@@ -1760,7 +1779,7 @@ impl TaskWriteUseCase {
                 | (S::ReviewResult, S::Testing)
         );
         if !relevant {
-            return (false, false);
+            return (false, Depth::Full);
         }
         match self.fields.load(number).await {
             Ok(fields) => (
@@ -1768,12 +1787,15 @@ impl TaskWriteUseCase {
                     .get(naming::F_DIRECT)
                     .map(|v| v == "on")
                     .unwrap_or(false),
-                fields
-                    .get(naming::F_FACT_TRACK)
-                    .map(|v| v == "on")
-                    .unwrap_or(false),
+                // Глубина: правило чтения одно на все сайты
+                // (`naming::depth_from_carrier`), тот же источник, что у тика.
+                naming::depth_from_carrier(
+                    fields.get(naming::F_DEPTH).map(String::as_str),
+                    fields.get(naming::F_FACT_TRACK).map(String::as_str),
+                    number,
+                ),
             ),
-            // чтение полей упало — флаги неизвестны: классовые рёбра
+            // чтение полей упало — классы неизвестны: классовые рёбра
             // закрыты (консервативно), отказ громкий на следующем
             // гарде канона
             Err(e) => {
@@ -1781,16 +1803,16 @@ impl TaskWriteUseCase {
                     event = "board.class_flags_unreadable",
                     number,
                     error = %e,
-                    "Флаги классов не прочитаны — классовые рёбра закрыты"
+                    "Классы строки не прочитаны — классовые рёбра закрыты"
                 );
-                (false, false)
+                (false, Depth::Full)
             }
         }
     }
 
     /// Предусловия патча до любой мутации: парность вердикта (#1837) и
-    /// совместимость класса fact_track (#1989) — отказ отклоняет вызов
-    /// целиком, а не только одну ячейку.
+    /// классовая пара строки (direct × глубина, #1357/#2163) — отказ
+    /// отклоняет вызов целиком, а не только одну ячейку.
     async fn guard_patch_preconditions(
         &self,
         board: &str,
@@ -1803,24 +1825,30 @@ impl TaskWriteUseCase {
                     .into(),
             ));
         }
-        if let Some(on) = patch.fact_track {
-            self.guard_fact_track_edit(board, number, on).await?;
-        }
-        if let Some(on) = patch.direct {
-            self.guard_direct_edit(board, number, on).await?;
+        if patch.depth.is_some() || patch.direct.is_some() {
+            self.guard_class_pair(board, number, patch).await?;
         }
         Ok(())
     }
 
-    /// Правка класса fact_track на живой строке (#1989): direct и draft —
-    /// взаимоисключающие классы, инвариант create повторяется на edit;
-    /// тест-контур фасттрек-строке закрыт по канону — включение флага на
-    /// строке в Testing/Testing review не проводится, даже отдельной
-    /// правкой. Статус и флаги читаются только при включении (`on`).
-    async fn guard_fact_track_edit(&self, board: &str, number: u64, on: bool) -> UsecaseResult<()> {
-        if !on {
-            return Ok(());
-        }
+    /// Классовая пара строки на правке (#2163, было guard_fact_track_edit и
+    /// guard_direct_edit #1989): судятся результирующие значения обоих
+    /// ключей — значение патча сильнее носителя (#654), статус патча
+    /// сильнее текущей стадии. Границы:
+    /// - direct + не-Полная глубина несовместимы (direct минует стадии);
+    /// - черновик вне пайпа: не-Полная глубина на Draft отклоняется;
+    /// - тест-контур закрыт для не-Полной глубины (Testing/Testing review);
+    /// - Fast не ставится на строку в Design/Plan review (слово владельца,
+    ///   развилка 2 #2163): маршрут Fast без Design — рецепт одной правки
+    ///   глубины вместе со статусом In Progress.
+    ///
+    /// Полная глубина проходит на любой стадии, включая Draft и direct.
+    async fn guard_class_pair(
+        &self,
+        board: &str,
+        number: u64,
+        patch: &TaskPatch,
+    ) -> UsecaseResult<()> {
         // Дисциплина guard_current (#1615): кеш-вид нечитаем — свежее
         // чтение носителя, чтобы только что созданный драфт не проскочил.
         let status = match self.board.row_status(board, number).await? {
@@ -1831,54 +1859,48 @@ impl TaskWriteUseCase {
                 self.board.fresh_row_status(board, number).await?,
             )?,
         };
-        if status == Status::Draft {
-            return Err(UsecaseError::Board(format!(
-                "edit #{number}: fact_track is refused on a Draft row — the draft is outside the pipeline (promote it first)"
-            )));
-        }
-        if matches!(status, Status::Testing | Status::ReviewTesting) {
-            return Err(UsecaseError::Board(format!(
-                "edit #{number}: fact_track cannot be turned on inside the testing contour (Testing / Testing review) — leave the test contour first"
-            )));
-        }
+        let resulting_stage = patch.status.unwrap_or(status);
         let fields = self.fields.load(number).await.map_err(|e| {
             UsecaseError::Board(format!("edit #{number}: class flags unreadable — {e}"))
         })?;
-        if fields.get(naming::F_DIRECT).is_some_and(|v| v == "on") {
+        let carrier_direct = fields.get(naming::F_DIRECT).is_some_and(|v| v == "on");
+        let carrier_depth = naming::depth_from_carrier(
+            fields.get(naming::F_DEPTH).map(String::as_str),
+            fields.get(naming::F_FACT_TRACK).map(String::as_str),
+            number,
+        );
+        let direct = patch.direct.unwrap_or(carrier_direct);
+        let depth = patch.depth.unwrap_or(carrier_depth);
+
+        if direct && depth.is_short() {
             return Err(UsecaseError::Board(format!(
-                "edit #{number}: direct and fact_track are mutually exclusive — the row already runs the direct pipe"
+                "edit #{number}: direct and a non-full depth are mutually exclusive — a direct row bypasses every stage, so its depth stays full (set depth: \"full\" first, or drop direct)"
             )));
         }
-        Ok(())
-    }
-
-    /// Правка класса direct на живой строке: симметрия fact_track —
-    /// драфт вне пайплайна и fact_track-строка с укороченным пайпом не
-    /// переводятся в прямой пайп одной правкой. Выключение direct всегда
-    /// легально (строка возвращается в обычный конвейер).
-    async fn guard_direct_edit(&self, board: &str, number: u64, on: bool) -> UsecaseResult<()> {
-        if !on {
-            return Ok(());
+        if let Some(depth_patch) = patch.depth {
+            if depth_patch.is_short() {
+                if resulting_stage == Status::Draft {
+                    return Err(UsecaseError::Board(format!(
+                        "edit #{number}: a non-full depth is refused on a Draft row — the draft is outside the pipeline (promote it first, or keep depth: \"full\")"
+                    )));
+                }
+                if matches!(resulting_stage, Status::Testing | Status::ReviewTesting) {
+                    return Err(UsecaseError::Board(format!(
+                        "edit #{number}: a non-full depth cannot be set inside the testing contour (Testing / Testing review) — leave the test contour first"
+                    )));
+                }
+            }
+            if depth_patch == Depth::Fast
+                && matches!(resulting_stage, Status::Design | Status::ReviewPlan)
+            {
+                return Err(UsecaseError::Board(format!(
+                    "edit #{number}: depth \"fast\" is refused on a row in Design / Plan review — the fast route has no Design; move the row with task_edit(depth: \"fast\", status: \"In Progress\")"
+                )));
+            }
         }
-        let status = match self.board.row_status(board, number).await? {
-            Some(s) if s != Status::Empty => s,
-            _ => verifiable_current(
-                board,
-                number,
-                self.board.fresh_row_status(board, number).await?,
-            )?,
-        };
-        if status == Status::Draft {
+        if patch.direct == Some(true) && resulting_stage == Status::Draft {
             return Err(UsecaseError::Board(format!(
                 "edit #{number}: direct is refused on a Draft row — promote it first"
-            )));
-        }
-        let fields = self.fields.load(number).await.map_err(|e| {
-            UsecaseError::Board(format!("edit #{number}: class flags unreadable — {e}"))
-        })?;
-        if fields.get(naming::F_FACT_TRACK).is_some_and(|v| v == "on") {
-            return Err(UsecaseError::Board(format!(
-                "edit #{number}: direct and fact_track are mutually exclusive — the row already runs the shortened pipe"
             )));
         }
         Ok(())
@@ -1935,7 +1957,7 @@ impl TaskWriteUseCase {
                 );
                 Err(UsecaseError::Board(format!(
                     "edit #{number}: the write was not confirmed by reading the carrier ({detail}\
-                     title/branch/PR/priority/automerge/fact_track) — do not retry blindly, verify via task_get"
+                     title/branch/PR/priority/automerge/depth) — do not retry blindly, verify via task_get"
                 )))
             }
             Delivery::Blind => {
@@ -1993,7 +2015,7 @@ mod tests {
             complexity: String::new(),
             automerge: true,
             direct: false,
-            fact_track: false,
+            depth: None,
             draft: false,
         }
     }
@@ -2035,7 +2057,8 @@ mod tests {
         complexity: Option<String>,
         automerge: bool,
         direct: bool,
-        fact_track: bool,
+        /// Сырое значение ячейки Depth (#2163): None — не задавалась.
+        depth: Option<String>,
         kind: Option<TaskType>,
         status: Status,
     }
@@ -2052,7 +2075,7 @@ mod tests {
                 complexity: None,
                 automerge: false,
                 direct: false,
-                fact_track: false,
+                depth: None,
                 kind: None,
                 status: Status::Empty,
             }
@@ -2095,7 +2118,12 @@ mod tests {
             task.set_kind(self.kind);
             task.set_automerge(self.automerge);
             task.set_direct(self.direct);
-            task.set_fact_track(self.fact_track);
+            task.set_depth(
+                self.depth
+                    .as_deref()
+                    .map(crate::naming::parse_depth)
+                    .unwrap_or_default(),
+            );
             IssueView {
                 task,
                 body: self.body.clone(),
@@ -2105,13 +2133,13 @@ mod tests {
     }
 
     /// Запись ячеек снапшота: номер + приоритет + automerge + direct +
-    /// fact_track (#1258, #1631).
+    /// depth (#1258, #2163).
     type CellWrite = (
         u64,
         Option<String>,
         Option<bool>,
         Option<bool>,
-        Option<bool>,
+        Option<String>,
     );
 
     #[async_trait]
@@ -2135,13 +2163,16 @@ mod tests {
             p: Option<&str>,
             a: Option<bool>,
             d: Option<bool>,
-            f: Option<bool>,
+            f: Option<&str>,
             _c: Option<&str>,
         ) -> UsecaseResult<()> {
-            self.cells
-                .lock()
-                .expect("fake board")
-                .push((n, p.map(str::to_string), a, d, f));
+            self.cells.lock().expect("fake board").push((
+                n,
+                p.map(str::to_string),
+                a,
+                d,
+                f.map(str::to_string),
+            ));
             self.complexity_cells
                 .lock()
                 .expect("fake board")
@@ -2157,7 +2188,7 @@ mod tests {
                     c.direct = d;
                 }
                 if let Some(f) = f {
-                    c.fact_track = f;
+                    c.depth = Some(f.to_string());
                 }
             }
             Ok(())
@@ -2481,7 +2512,7 @@ mod tests {
         let cells = board.cells.lock().expect("fake board").clone();
         assert_eq!(
             cells,
-            vec![(1, None, Some(true), Some(false), Some(false))],
+            vec![(1, None, Some(true), Some(false), None)],
             "create потерял automerge (мимо board-порта)"
         );
         // fields.store больше не несёт ячейку снапшота (Приоритет/Automerge —
@@ -2503,7 +2534,7 @@ mod tests {
         u.create("uwuwu", s).await.unwrap();
         assert_eq!(
             board.cells.lock().expect("fake board").clone(),
-            vec![(1, None, Some(false), Some(false), Some(false))],
+            vec![(1, None, Some(false), Some(false), None)],
         );
     }
 
@@ -2517,7 +2548,7 @@ mod tests {
         u.create("uwuwu", s).await.unwrap();
         assert_eq!(
             board.cells.lock().expect("fake board").clone(),
-            vec![(1, Some("low".into()), Some(true), Some(false), Some(false))],
+            vec![(1, Some("low".into()), Some(true), Some(false), None)],
         );
     }
 
@@ -2546,13 +2577,7 @@ mod tests {
         u.create("uwuwu", s).await.unwrap();
         assert_eq!(
             board.cells.lock().expect("fake board").clone(),
-            vec![(
-                1,
-                Some("medium".into()),
-                Some(false),
-                Some(true),
-                Some(false)
-            )],
+            vec![(1, Some("medium".into()), Some(false), Some(true), None)],
             "direct: medium/off/on — решение разбора на носителе явно"
         );
         let carrier = board.carrier.lock().expect("fake carrier");
@@ -2576,13 +2601,7 @@ mod tests {
         u.create("uwuwu", s).await.unwrap();
         assert_eq!(
             board.cells.lock().expect("fake board").clone(),
-            vec![(
-                1,
-                Some("medium".into()),
-                Some(true),
-                Some(false),
-                Some(false)
-            )],
+            vec![(1, Some("medium".into()), Some(true), Some(false), None)],
             "draft: medium/on — поля разбора на носителе с рождения"
         );
         assert_eq!(
@@ -2592,41 +2611,40 @@ mod tests {
         );
     }
 
-    /// fact_track-create (#1631): флаг пишется на board-порт явно
-    /// (on — не умолчание чтения); строка — обычная Analys (вход рукой,
-    /// вердикт Б), set_status не зовётся.
+    /// depth-create (#2163): ячейка глубины пишется на board-порт явно,
+    /// когда аргумент передан; строка — обычная Analys (вход рукой).
     #[tokio::test]
-    async fn create_fact_track_writes_flag_and_stays_in_analys() {
+    async fn create_depth_writes_cell_and_stays_in_analys() {
         let fields = Arc::new(FakeFields::default());
         let (u, board) = writecase(fields);
         let mut s = spec("тело");
-        s.fact_track = true;
+        s.depth = Some(Depth::Fast);
         u.create("uwuwu", s).await.unwrap();
         assert_eq!(
             board.cells.lock().expect("fake board").clone(),
-            vec![(1, None, Some(true), Some(false), Some(true))],
-            "fact_track on пишется явно — состояние на носителе"
+            vec![(1, None, Some(true), Some(false), Some("fast".into()))],
+            "depth fast пишется явно — состояние на носителе"
         );
         let carrier = board.carrier.lock().expect("fake carrier");
         assert_eq!(
             carrier.status,
             Status::Empty,
-            "fact_track-строка не уходит в In Progress сама (вердикт Б)"
+            "строка с укороченной глубиной не уходит в In Progress сама"
         );
-        assert!(carrier.fact_track);
+        assert_eq!(carrier.depth.as_deref(), Some("fast"));
     }
 
-    /// direct + fact_track взаимоисключающи (#1631): отказ громкий,
+    /// direct + не-Полная глубина взаимоисключающи (#2163): отказ громкий,
     /// строка не рождается.
     #[tokio::test]
-    async fn create_direct_and_fact_track_conflict() {
+    async fn create_direct_and_short_depth_conflict() {
         let fields = Arc::new(FakeFields::default());
         let (u, _) = writecase(fields);
         let mut s = spec("тело");
         s.direct = true;
-        s.fact_track = true;
+        s.depth = Some(Depth::Fast);
         let res = u.create("uwuwu", s).await;
-        assert!(res.is_err(), "оба флага — отказ");
+        assert!(res.is_err(), "direct + fast — отказ");
     }
 
     /// Обычная create-строка — канон как был: Analys (set_status не звался),
@@ -2638,7 +2656,7 @@ mod tests {
         u.create("uwuwu", spec("тело")).await.unwrap();
         assert_eq!(
             board.cells.lock().expect("fake board").clone(),
-            vec![(1, None, Some(true), Some(false), Some(false))],
+            vec![(1, None, Some(true), Some(false), None)],
             "direct off пишется явно — состояние на носителе"
         );
         assert_eq!(
@@ -2745,10 +2763,10 @@ mod tests {
         );
     }
 
-    /// #1989: fact_track правится на живой строке через board-порт
+    /// #2163: глубина правится на живой строке через board-порт
     /// (read-your-writes #1258) и подтверждается чтением носителя.
     #[tokio::test]
-    async fn edit_patches_fact_track_and_verifies_carrier() {
+    async fn edit_patches_depth_and_verifies_carrier() {
         let fields = Arc::new(FakeFields::default());
         let (u, board) = writecase(fields);
         board.carrier.lock().expect("fake carrier").status = Status::InProgress;
@@ -2756,24 +2774,27 @@ mod tests {
             "uwuwu",
             1,
             TaskPatch {
-                fact_track: Some(true),
+                depth: Some(Depth::Fast),
                 ..TaskPatch::default()
             },
         )
         .await
-        .expect("edit fact_track");
+        .expect("edit depth");
         assert_eq!(
             board.cells.lock().expect("fake board").clone(),
-            vec![(1, None, None, None, Some(true))],
-            "класс строки пишется тем же портом, что direct на create"
+            vec![(1, None, None, None, Some("fast".into()))],
+            "глубина пишется тем же портом, что direct на create"
         );
-        assert!(board.carrier.lock().expect("fake carrier").fact_track);
+        assert_eq!(
+            board.carrier.lock().expect("fake carrier").depth.as_deref(),
+            Some("fast")
+        );
     }
 
-    /// #1989: фантомный edit(fact_track) — громкий отказ по контрольному
-    /// чтению, перечень называет новый ключ.
+    /// #2163: фантомный edit(depth) — громкий отказ по контрольному
+    /// чтению, перечень называет ключ.
     #[tokio::test]
-    async fn phantom_edit_fact_track_is_loud() {
+    async fn phantom_edit_depth_is_loud() {
         let fields = Arc::new(FakeFields::default());
         let u = writecase_carrier(fields, true, false);
         let err = u
@@ -2781,22 +2802,22 @@ mod tests {
                 "uwuwu",
                 1,
                 TaskPatch {
-                    fact_track: Some(true),
+                    depth: Some(Depth::Fast),
                     ..Default::default()
                 },
             )
             .await
-            .expect_err("фантомный edit fact_track — громкий отказ");
+            .expect_err("фантомный edit depth — громкий отказ");
         let text = err.to_string();
         assert!(
-            text.contains("mismatched: fact_track"),
+            text.contains("mismatched: depth"),
             "перечень несошедших ключей: {text}"
         );
     }
 
-    /// #1989: отказ по классу Direct — на уровне юзкейса, до мутаций.
+    /// #2163: отказ по паре Direct × глубина — на уровне юзкейса, до мутаций.
     #[tokio::test]
-    async fn edit_fact_track_refused_on_direct_row() {
+    async fn edit_depth_refused_on_direct_row() {
         let fields = Arc::new(FakeFields::default());
         fields
             .stored
@@ -2810,19 +2831,50 @@ mod tests {
                 "uwuwu",
                 1,
                 TaskPatch {
-                    fact_track: Some(true),
+                    depth: Some(Depth::Fast),
                     ..Default::default()
                 },
             )
             .await
-            .expect_err("direct + fact_track — отказ");
+            .expect_err("direct + fast — отказ");
         assert!(err.to_string().contains("mutually exclusive"), "{err}");
         assert!(board.cells.lock().expect("fake board").is_empty());
     }
 
-    /// #1989: отказ по классу Draft и по тест-контуру — тот же гард.
+    /// #2163: пара direct × глубина судится по результирующим значениям —
+    /// снятие direct вместе с сужением глубины проходит (патч сильнее
+    /// носителя, принцип #654).
     #[tokio::test]
-    async fn edit_fact_track_refused_on_draft_and_testing_rows() {
+    async fn edit_direct_off_with_short_depth_passes() {
+        let fields = Arc::new(FakeFields::default());
+        fields
+            .stored
+            .lock()
+            .expect("fake fields")
+            .insert(naming::F_DIRECT.into(), "on".into());
+        let (u, board) = writecase(fields);
+        board.carrier.lock().expect("fake carrier").status = Status::InProgress;
+        board.carrier.lock().expect("fake carrier").direct = true;
+        u.edit(
+            "uwuwu",
+            1,
+            TaskPatch {
+                direct: Some(false),
+                depth: Some(Depth::Lite),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("результирующая пара легальна — правка проходит");
+        assert_eq!(
+            board.cells.lock().expect("fake board").clone(),
+            vec![(1, None, None, Some(false), Some("lite".into()))]
+        );
+    }
+
+    /// #2163: отказ по классу Draft и по тест-контуру — тот же гард.
+    #[tokio::test]
+    async fn edit_depth_refused_on_draft_and_testing_rows() {
         for (status, needle) in [
             (Status::Draft, "Draft row"),
             (Status::Testing, "testing contour"),
@@ -2835,12 +2887,12 @@ mod tests {
                     "uwuwu",
                     1,
                     TaskPatch {
-                        fact_track: Some(true),
+                        depth: Some(Depth::Fast),
                         ..Default::default()
                     },
                 )
                 .await
-                .expect_err("класс/стадия запрещают флаг");
+                .expect_err("класс/стадия запрещают глубину");
             assert!(err.to_string().contains(needle), "{status:?}: {err}");
             assert!(board.cells.lock().expect("fake board").is_empty());
         }
@@ -3079,10 +3131,19 @@ mod tests {
         assert_eq!(strip_task_get_header(&md), "## Тело");
     }
 
-    /// Карточка актуального рендера (#1604+#1631): восемь ключей,
-    /// `body_bytes` последним. Прежние фикстуры формы B — легаси-7;
-    /// без этого пина актуальная форма держится только tools-зеркалом.
-    fn card_copy_fresh_with_title(title: &str) -> String {
+    /// Карточка актуального рендера (#2163): девять ключей, `body_bytes`
+    /// последним, `depth` на месте `fact_track`.
+    fn card_copy_current(title: &str) -> String {
+        format!(
+            "{title}\n\n--- fm ---\nbranch: b\npr: —\nautomerge: true\ndirect: \
+             false\ndepth: full\ncomplexity: regular\ntype: bug\nbody_hash: h\nbody_bytes: 42\n\n## Постановка\nтекст"
+        )
+    }
+
+    /// Карточка поколения #1689..#2163 — `fact_track` + `complexity`.
+    /// Поколение живое: сессии, заспавненные до деплоя, цитируют такие
+    /// карточки, и правка тела по ним обязана срезаться молча.
+    fn card_copy_previous(title: &str) -> String {
         format!(
             "{title}\n\n--- fm ---\nbranch: b\npr: —\nautomerge: true\ndirect: \
              false\nfact_track: false\ncomplexity: regular\ntype: bug\nbody_hash: h\nbody_bytes: 42\n\n## Постановка\nтекст"
@@ -3091,7 +3152,16 @@ mod tests {
 
     #[test]
     fn task_get_fresh_render_card_copy_is_stripped() {
-        let md = card_copy_fresh_with_title("#1632 t — In Progress");
+        let md = card_copy_current("#1632 t — In Progress");
+        assert_eq!(strip_task_get_header(&md), "## Постановка\nтекст");
+    }
+
+    /// Карточка предыдущего поколения (с `fact_track`) — под отдельным
+    /// пином: зеркало рендера обязано срезать каждое поколение, а не
+    /// только актуальное.
+    #[test]
+    fn task_get_previous_render_with_fact_track_is_stripped() {
+        let md = card_copy_previous("#1689 t — In Progress");
         assert_eq!(strip_task_get_header(&md), "## Постановка\nтекст");
     }
 
@@ -3108,7 +3178,7 @@ mod tests {
     /// записи это отказ #1572.
     #[test]
     fn task_get_fresh_render_card_without_newline_strips_to_empty() {
-        let md = "#1632 t — In Progress\n\n--- fm ---\nbranch: b\npr: —\nautomerge: true\ndirect: false\nfact_track: false\ncomplexity: regular\ntype: bug\nbody_hash: h\nbody_bytes: 42";
+        let md = "#1632 t — In Progress\n\n--- fm ---\nbranch: b\npr: —\nautomerge: true\ndirect: false\ndepth: full\ncomplexity: regular\ntype: bug\nbody_hash: h\nbody_bytes: 42";
         assert_eq!(strip_task_get_header(md), "");
     }
 
@@ -3622,6 +3692,27 @@ mod tests {
             .expect("цитата в фенсе проходит");
         let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
         assert_eq!(stored, body, "тело записано байт-в-байт");
+    }
+
+    /// Актуальное поколение карточки (`depth`) срезается тем же путём,
+    /// что и предыдущее: оба поколения держит `strip_task_get_header`.
+    #[tokio::test]
+    async fn set_body_strips_current_render_card() {
+        let (u, board) = writecase(Arc::new(FakeFields::default()));
+        let input = format!(
+            "{}## Постановка\n\nСвоё тело.\n",
+            card_copy_current("#2163 t — In Progress")
+        );
+        u.set_body("uwuwu", 1, Some(&input))
+            .await
+            .expect("актуальная карточка срезается");
+        let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+        assert!(stored.contains("## Постановка\n\nСвоё тело."), "{stored}");
+        assert!(!stored.contains("--- fm ---"), "шапка ушла: {stored}");
+        assert!(
+            !stored.contains("depth: full"),
+            "ключ глубины ушёл: {stored}"
+        );
     }
 
     /// Маркер ленты сам по себе — второй признак склейки: в середине тела

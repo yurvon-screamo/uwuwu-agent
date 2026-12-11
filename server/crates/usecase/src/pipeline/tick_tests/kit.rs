@@ -122,7 +122,7 @@ impl TaskBoardRepo for FakeBoard {
         _p: Option<&str>,
         _a: Option<bool>,
         _d: Option<bool>,
-        _f: Option<bool>,
+        _f: Option<&str>,
         _c: Option<&str>,
     ) -> UsecaseResult<()> {
         Ok(())
@@ -192,9 +192,10 @@ impl TaskBoardRepo for FakeBoard {
                 // без неё apply_fields сбрасывал бы сдвиг на каждом тике
                 f.set_complexity(t.complexity());
 
-                // fact_track (#1933): тот же канонический путь, что у direct —
-                // фейк без переноса сбрасывал бы флаг пары на каждом тике
-                f.set_fact_track(t.fact_track());
+                // глубина (#2163, было fact_track #1933): тот же канонический
+                // путь, что у direct — фейк без переноса сбрасывал бы
+                // значение пары на каждом тике
+                f.set_depth(t.depth());
                 f
             })
             .unwrap_or_default())

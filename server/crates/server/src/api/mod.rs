@@ -16,6 +16,9 @@ mod collision_tests;
 mod questions_tests;
 
 #[cfg(test)]
+mod secrets_tests;
+
+#[cfg(test)]
 mod tools_pins_tests;
 
 #[cfg(test)]

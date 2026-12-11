@@ -124,6 +124,17 @@ checkout = "D:/1xgames/game-service"
 env_root = "D:/agents-env"
 executor = "redmi"
 
+# Владельцы бакетов секретов без доски и спавнов (#1892 NFT-4): полей
+# конвейера нет намеренно; бакет secrets_<project> заводится на старте.
+[[project]]
+name = "ckii"
+
+[[project]]
+name = "desloper"
+
+[[project]]
+name = "netcore"
+
 # Операционные значения (uwuwu#1726): единственный носитель — этот файл.
 [search]
 semantic_sync_budget = 512
@@ -220,6 +231,10 @@ gql_backoff_secs = 300
 wiki_cache_ttl_secs = 300
 gql_budget_low = 300
 rest_per_page = 100
+docs_grep_timeout_secs = 30
+docs_grep_deadline_secs = 30
+docs_grep_docs_cap = 4000
+docs_grep_text_cap_bytes = 33554432
 
 [blob]
 max_bytes = 20971520
@@ -271,3 +286,9 @@ register_window_min = 15
 login_limit = 10
 login_window_min = 15
 client_ttl_days = 30
+
+# Хранилище секретов (#1892): redb-файл рядом со state.json на volume;
+# cache_size_bytes = 16 МиБ (16777216) — слово владельца 09.12.2026,
+# дефолт redb 1 GiB не принимается.
+[secrets]
+cache_size_bytes = 16777216

@@ -154,6 +154,10 @@ gql_backoff_secs = 300
 wiki_cache_ttl_secs = 300
 gql_budget_low = 300
 rest_per_page = 100
+docs_grep_timeout_secs = 30
+docs_grep_deadline_secs = 30
+docs_grep_docs_cap = 4000
+docs_grep_text_cap_bytes = 33554432
 [blob]
 max_bytes = 20971520
 presign_ttl_secs = 604800
@@ -178,3 +182,8 @@ session_max_pages = 100
 gate_http_timeout_secs = 20
 poll_limit = 5
 list_limit = 10
+
+# Хранилище секретов (#1892): redb-файл рядом со state.json; кэш 16 МиБ
+# (16777216) — канон; без секции secret_* тулы отказывают громко.
+[secrets]
+cache_size_bytes = 16777216

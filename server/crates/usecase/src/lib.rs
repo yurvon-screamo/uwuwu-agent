@@ -9,6 +9,7 @@ pub mod bots;
 pub mod cron_journal;
 mod crons;
 pub mod docs_delete;
+pub mod docs_grep;
 mod error;
 pub mod fm_guard;
 mod fm_lite;
@@ -25,6 +26,7 @@ mod router_tests;
 pub mod runtime_values;
 #[cfg(test)]
 mod runtime_values_tests;
+pub mod secrets;
 pub use runtime_values::RuntimeValues;
 mod search;
 #[cfg(test)]
@@ -48,13 +50,18 @@ pub use crons::{cron_name, jst_stamp, parse_schedule_text, CronUseCase, FireOutc
 pub use docs_delete::{
     DeleteGuard, DeleteReceipt, DeleteRefusal, DeleteRequest, DocsDeleteUseCase,
 };
+pub use docs_grep::{
+    format_report, prefix_matches, BulkDoc, DocsGrepUseCase, GrepError, GrepHit, GrepReport,
+    GrepRequest, DEFAULT_TOP, MAX_PATTERN_CHARS, MAX_TOP,
+};
 pub use error::{UsecaseError, UsecaseResult, ViewError};
 pub use goals::{gist_of, Goal, GoalsRepo, GoalsView};
 pub use model_aliases::{ModelAlias, ModelAliases};
 pub use naming::{
-    agent_name, complexity_name, parse_agent, parse_complexity, parse_complexity_strict,
-    parse_priority, parse_status, parse_task_type, priority_name, schedule_label, slot_key,
-    status_name, status_names, task_type_name, task_type_native_name, F_AUTOMERGE, F_COMPLEXITY,
+    agent_name, complexity_name, depth_from_carrier, depth_name, parse_agent, parse_complexity,
+    parse_complexity_strict, parse_depth, parse_depth_strict, parse_priority, parse_status,
+    parse_task_type, parse_task_type_carrier, priority_name, schedule_label, slot_key, status_name,
+    status_names, task_type_name, task_type_native_name, F_AUTOMERGE, F_COMPLEXITY, F_DEPTH,
     F_DIRECT, F_FACT_TRACK, F_PRIORITY, TASK_TYPES,
 };
 pub use pipeline::env_gc;
@@ -74,6 +81,7 @@ pub use ports::{
 };
 pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
+pub use secrets::{redact_values, SecretStore, SecretsUseCase};
 pub use spawn_models::SpawnModels;
 pub use tasks::board_status::{
     verify_attempts, BoardStatusRenameUseCase, BoardStatusRepo, RenameReport, StatusFieldImage,

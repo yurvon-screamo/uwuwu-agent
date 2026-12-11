@@ -1438,7 +1438,7 @@ async fn task_create_rejects_unknown_type_with_canonical_list() {
     .expect_err("отказ");
     assert_eq!(
         err,
-        "unknown type «супер»: bug|spike|docs|other|feature|refactoring|legacy|qa|infrastructure"
+        "unknown type «супер»: bug|spike|docs|other|feature|refactoring|qa|infrastructure"
     );
 }
 
@@ -1805,12 +1805,12 @@ impl uwuwu_usecase::TaskBoardRepo for UnverifiedStatusBoard {
         priority: Option<&str>,
         automerge: Option<bool>,
         direct: Option<bool>,
-        fact_track: Option<bool>,
+        depth: Option<&str>,
         complexity: Option<&str>,
     ) -> uwuwu_usecase::UsecaseResult<()> {
         self.inner
             .set_board_cells(
-                board, number, priority, automerge, direct, fact_track, complexity,
+                board, number, priority, automerge, direct, depth, complexity,
             )
             .await
     }
@@ -2710,6 +2710,10 @@ fn return_form_every_descriptor_declares_form() {
         ("task_get", "Returns a string:"),
         ("docs_ls", "Returns a string:"),
         ("docs_read", "Returns a string:"),
+        (
+            "docs_grep",
+            "Returns a string: tab-separated lines with a summary header; not an object",
+        ),
         ("person_show", "Returns a string:"),
         ("goal_list", "Returns a string:"),
         ("projects", "Returns a string:"),
@@ -2733,6 +2737,10 @@ fn return_form_every_descriptor_declares_form() {
         ("task_body_section", "Returns a string:"),
         ("blob_put", "Returns a string:"),
         ("blob_get", "Returns a string:"),
+        ("secret_put", "Returns a string:"),
+        ("secret_get", "Returns a string:"),
+        ("secret_delete", "Returns a string:"),
+        ("secret_list", "Returns a string:"),
     ];
     let catalog = super::tools::tool_descriptors();
     let tools = catalog.as_array().expect("каталог — массив");
@@ -2776,6 +2784,19 @@ fn return_form_trap_hints_present() {
         ),
         ("blob_get", &["receipt with a fresh URL", "not an object"]),
         ("task_list", &["rows", "null"]),
+        (
+            "docs_grep",
+            &[
+                "not an object",
+                "40-hex commit sha",
+                "Unicode-scalar offset",
+                "tab-separated",
+                "truncated",
+                "docs_seen",
+                "single line",
+                "<WS>",
+            ],
+        ),
     ];
     let catalog = super::tools::tool_descriptors();
     let tools = catalog.as_array().expect("каталог — массив");
@@ -2791,5 +2812,452 @@ fn return_form_trap_hints_present() {
                 "{name}: описание потеряло подсказку {phrase}: {description}"
             );
         }
+    }
+}
+
+/// Живой диспетчер на мок-хабе: сводка первой строкой и ровно три
+/// табуляции в строке хита (форма возврата #2010, NFT-1).
+#[tokio::test]
+async fn docs_grep_dispatcher_returns_header_and_parseable_hits() {
+    let tools = hub();
+    call(
+        &tools,
+        "docs_write",
+        json!({
+            "slug": "Projects/uwuwu/Grep fixture 2053",
+            "content": "# T\n\nMARKER2053 строка\n"
+        }),
+    )
+    .await
+    .expect("seed doc");
+    let out = call(
+        &tools,
+        "docs_grep",
+        json!({ "pattern": "MARKER2053", "path": "Projects/uwuwu" }),
+    )
+    .await
+    .expect("grep");
+    let mut lines = out.lines();
+    let head = lines.next().expect("summary header");
+    assert!(
+        head.starts_with("sha: 0000000000000000000000000000000000000000"),
+        "sha в заголовке: {head}"
+    );
+    assert!(head.contains("matches: 1") && head.contains("lines: 1"));
+    assert!(head.contains("docs_seen: 1") && head.contains("truncated: no"));
+    let hit = lines.next().expect("hit line");
+    assert_eq!(hit.split('\t').count(), 4, "три табуляции: {hit}");
+    assert!(hit.starts_with("Projects/uwuwu/Grep fixture 2053\t"));
+    assert!(hit.contains("MARKER2053"));
+}
+
+#[tokio::test]
+async fn docs_grep_refuses_bad_input_before_reading_the_port() {
+    let tools = hub();
+    let cases = [
+        (json!({}), "pattern is required"),
+        (json!({ "pattern": "x", "top": 0 }), "top must be >= 1"),
+        (json!({ "pattern": "x", "top": -3 }), "top must be >= 1"),
+        (
+            json!({ "pattern": "x", "top": 2.5 }),
+            "top must be a positive integer",
+        ),
+        (
+            json!({ "pattern": "x", "top": "10" }),
+            "top must be a positive integer",
+        ),
+        (
+            json!({ "pattern": "x", "top": 1e20 }),
+            "top must be a positive integer",
+        ),
+        (
+            json!({ "pattern": "env:false\nx" }),
+            "pattern must be a single line",
+        ),
+        (
+            json!({ "pattern": "x".repeat(257) }),
+            "pattern exceeds 256 chars",
+        ),
+    ];
+    for (args, expected) in cases {
+        let err = call(&tools, "docs_grep", args)
+            .await
+            .expect_err("отказ до чтения");
+        assert!(err.contains(expected), "{expected}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn docs_grep_prefix_miss_is_zero_not_a_refusal() {
+    let tools = hub();
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": "Projects/uwuwu/Grep fixture 2053", "content": "MARKER2053\n" }),
+    )
+    .await
+    .expect("seed doc");
+    let out = call(
+        &tools,
+        "docs_grep",
+        json!({ "pattern": "MARKER2053", "path": "Projects/nonexistent" }),
+    )
+    .await
+    .expect("честный ноль");
+    assert!(out.starts_with("sha: "), "сводка: {out}");
+    assert!(out.contains("matches: 0") && out.contains("docs_seen: 0"));
+    assert_eq!(out.lines().count(), 1, "хитов нет");
+}
+
+/// Пин тестировщика uwuwu#2053: главный путь тула по проводу MCP.
+/// Диспетчерные пины выше не покрывают JSON-RPC-конверт и bearer —
+/// агент видит именно их, а не результат прямого `tools.call`.
+#[tokio::test]
+async fn docs_grep_over_mcp_wire_returns_string_header_and_parseable_hits() {
+    // Arrange
+    let app = super::mcp_router(Arc::new(super::McpState {
+        bearer: Arc::new("t-bearer".into()),
+        tools: hub(),
+        oauth: None,
+    }));
+    let slug = "Projects/uwuwu/Grep wire fixture 2053";
+    let seeded = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_write",
+        json!({ "slug": slug, "content": "MARKER2053 aaMARKER2053\n" }),
+    )
+    .await;
+    assert_eq!(seeded["result"]["isError"], Value::Bool(false), "{seeded}");
+    let stored = mcp_call(&app, "t-bearer", "docs_read", json!({ "slug": slug })).await;
+    let stored = stored["result"]["content"][0]["text"]
+        .as_str()
+        .expect("сид прочитан")
+        .to_string();
+    let (line_no, line) = stored
+        .lines()
+        .enumerate()
+        .find(|(_, l)| l.contains("MARKER2053"))
+        .expect("игла в сиде");
+    let cols: Vec<_> = line.match_indices("MARKER2053").map(|(i, _)| i).collect();
+
+    // Act
+    let answer = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_grep",
+        json!({ "pattern": "MARKER2053", "path": "Projects/uwuwu" }),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(answer["result"]["isError"], Value::Bool(false), "{answer}");
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .expect("форма возврата — строка");
+    let mut lines = text.lines();
+    let head = lines.next().expect("сводка первой строкой");
+    assert_eq!(
+        head,
+        "sha: 0000000000000000000000000000000000000000; matches: 2; lines: 1; shown: 2; truncated: no; docs_seen: 1",
+        "сводка: {head}"
+    );
+    let hits: Vec<_> = lines.collect();
+    assert_eq!(hits.len(), 2, "два вхождения на одной строке: {text}");
+    for (hit, col) in hits.iter().zip(cols) {
+        assert_eq!(hit.split('\t').count(), 4, "три табуляции: {hit}");
+        assert!(
+            hit.starts_with(&format!("{slug}\t{}\t{col}\t", line_no + 1)),
+            "строка и 0-based колонка: {hit}"
+        );
+    }
+}
+
+/// Пин тестировщика uwuwu#2053: по проводу MCP порт без снимка —
+/// отказ, а не правдоподобный «ничего не найдено» (C-2 ревью тестов).
+#[tokio::test]
+async fn docs_grep_over_mcp_wire_refuses_port_without_snapshot() {
+    let (tools, _aux) = tool_hub(
+        Arc::new(super::test_support::StubWiki),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let app = super::mcp_router(Arc::new(super::McpState {
+        bearer: Arc::new("t-bearer".into()),
+        tools,
+        oauth: None,
+    }));
+
+    // Act
+    let answer = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_grep",
+        json!({ "pattern": "env:false" }),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(answer["result"]["isError"], Value::Bool(true), "{answer}");
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(text.contains("read_docs is not implemented"), "{text}");
+    assert!(!text.contains("matches:"), "{text}");
+}
+
+/// Пин тестировщика uwuwu#2053: отсутствующая игла — не отказ,
+/// `docs_seen` называет число доступных доков.
+#[tokio::test]
+async fn docs_grep_over_mcp_wire_honest_zero_names_docs_seen() {
+    // Arrange
+    let app = super::mcp_router(Arc::new(super::McpState {
+        bearer: Arc::new("t-bearer".into()),
+        tools: hub(),
+        oauth: None,
+    }));
+    let seeded = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_write",
+        json!({ "slug": "Projects/uwuwu/Grep zero fixture 2053", "content": "MARKER2053\n" }),
+    )
+    .await;
+    assert_eq!(seeded["result"]["isError"], Value::Bool(false), "{seeded}");
+
+    // Act
+    let answer = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_grep",
+        json!({ "pattern": "NEEDLE_ABSENT_2053", "path": "Projects/uwuwu" }),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(answer["result"]["isError"], Value::Bool(false), "{answer}");
+    assert_eq!(
+        answer["result"]["content"][0]["text"]
+            .as_str()
+            .expect("строка")
+            .lines()
+            .next()
+            .expect("сводка"),
+        "sha: 0000000000000000000000000000000000000000; matches: 0; lines: 0; shown: 0; truncated: no; docs_seen: 1"
+    );
+}
+
+/// Пин тестировщика uwuwu#2053: опечатка в префиксе видна по
+/// `docs_seen: 0` — единственный признак, что доки вообще не выбраны.
+#[tokio::test]
+async fn docs_grep_over_mcp_wire_prefix_typo_is_docs_seen_zero() {
+    let app = super::mcp_router(Arc::new(super::McpState {
+        bearer: Arc::new("t-bearer".into()),
+        tools: hub(),
+        oauth: None,
+    }));
+    let seeded = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_write",
+        json!({ "slug": "Projects/uwuwu/Grep typo fixture 2053", "content": "MARKER2053\n" }),
+    )
+    .await;
+    assert_eq!(seeded["result"]["isError"], Value::Bool(false), "{seeded}");
+
+    // Act
+    let answer = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_grep",
+        json!({ "pattern": "MARKER2053", "path": "Projects/nonexistent" }),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(answer["result"]["isError"], Value::Bool(false), "{answer}");
+    assert_eq!(
+        answer["result"]["content"][0]["text"]
+            .as_str()
+            .expect("строка")
+            .lines()
+            .next()
+            .expect("сводка"),
+        "sha: 0000000000000000000000000000000000000000; matches: 0; lines: 0; shown: 0; truncated: no; docs_seen: 0"
+    );
+}
+
+/// Пин тестировщика uwuwu#2053: многострочная игла отклоняется до чтения.
+#[tokio::test]
+async fn docs_grep_over_mcp_wire_multiline_needle_refuses_before_read() {
+    let app = super::mcp_router(Arc::new(super::McpState {
+        bearer: Arc::new("t-bearer".into()),
+        tools: hub(),
+        oauth: None,
+    }));
+
+    // Act
+    let answer = mcp_call(
+        &app,
+        "t-bearer",
+        "docs_grep",
+        json!({ "pattern": "MARKER2053\nпродолжение" }),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(answer["result"]["isError"], Value::Bool(true), "{answer}");
+    assert!(
+        answer["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("pattern must be a single line"),
+        "{answer}"
+    );
+}
+
+/// Сид дока для пинов `top` через живой диспетчер.
+async fn seed_grep_fixture(tools: &ToolHub, slug: &str, content: &str) {
+    call(
+        tools,
+        "docs_write",
+        json!({ "slug": slug, "content": content }),
+    )
+    .await
+    .expect("seed doc");
+}
+
+/// Сводка целиком: `contains` и `starts_with` не ловят лишний `docs_seen`.
+fn grep_fixture_summary(out: &str) -> &str {
+    out.lines().next().expect("сводка первой строкой")
+}
+
+/// Пин тестировщика uwuwu#2053 (ревью тестов C-1): `top: 1` усекает
+/// вывод до одного хита, но total остаётся точным.
+#[tokio::test]
+async fn docs_grep_top_one_keeps_exact_total_and_shows_one_hit() {
+    let tools = hub();
+    seed_grep_fixture(
+        &tools,
+        "Projects/uwuwu/Grep top one 2053",
+        &"TOKEN2053".repeat(250),
+    )
+    .await;
+
+    // Act
+    let out = call(
+        &tools,
+        "docs_grep",
+        json!({ "pattern": "TOKEN2053", "top": 1 }),
+    )
+    .await
+    .expect("grep");
+
+    // Assert
+    assert_eq!(
+        grep_fixture_summary(&out),
+        "sha: 0000000000000000000000000000000000000000; matches: 250; lines: 1; shown: 1; truncated: yes; docs_seen: 1"
+    );
+    assert_eq!(out.lines().count(), 2, "сводка и один хит: {out}");
+}
+
+/// Пин тестировщика uwuwu#2053 (ревью тестов C-1): `top` капится
+/// на 200, при exceed ровно 200 `truncated` остаётся честным `no`.
+#[tokio::test]
+async fn docs_grep_caps_top_at_200_and_reports_truncation_honestly() {
+    let tools = hub();
+    seed_grep_fixture(
+        &tools,
+        "Projects/uwuwu/Grep cap 251 2053",
+        &"TOKEN251".repeat(251),
+    )
+    .await;
+    seed_grep_fixture(
+        &tools,
+        "Projects/uwuwu/Grep cap 200 2053",
+        &"TOKEN200".repeat(200),
+    )
+    .await;
+
+    // Act / Assert
+    for (pattern, top, matches, truncated) in [
+        ("TOKEN251", 200, 251, "yes"),
+        ("TOKEN251", 201, 251, "yes"),
+        ("TOKEN251", 300, 251, "yes"),
+        ("TOKEN200", 201, 200, "no"),
+    ] {
+        let out = call(
+            &tools,
+            "docs_grep",
+            json!({
+                "pattern": pattern,
+                "top": top,
+                "path": format!("Projects/uwuwu/Grep cap {matches} 2053"),
+            }),
+        )
+        .await
+        .expect("grep");
+        assert_eq!(
+            grep_fixture_summary(&out),
+            format!(
+                "sha: 0000000000000000000000000000000000000000; matches: {matches}; lines: 1; shown: 200; truncated: {truncated}; docs_seen: 1"
+            ),
+            "{pattern} top={top}: {out}"
+        );
+        assert_eq!(out.lines().count(), 201, "{pattern} top={top}");
+    }
+}
+
+/// Пин тестировщика uwuwu#2053 (ревью тестов C-1): без `top`
+/// показывается 50 вхождений, total точный.
+#[tokio::test]
+async fn docs_grep_defaults_to_50_shown_hits() {
+    let tools = hub();
+    seed_grep_fixture(
+        &tools,
+        "Projects/uwuwu/Grep default 2053",
+        &"TOKEN60".repeat(60),
+    )
+    .await;
+
+    // Act
+    let out = call(&tools, "docs_grep", json!({ "pattern": "TOKEN60" }))
+        .await
+        .expect("grep");
+
+    // Assert
+    assert_eq!(
+        grep_fixture_summary(&out),
+        "sha: 0000000000000000000000000000000000000000; matches: 60; lines: 1; shown: 50; truncated: yes; docs_seen: 1"
+    );
+    assert_eq!(out.lines().count(), 51, "сводка и 50 хитов: {out}");
+}
+
+/// Пин тестировщика uwuwu#2053 (ревью тестов C-1): игла ровно в 256
+/// скаляров принимается в обоих алфавитах — счёт идёт по знакам.
+#[tokio::test]
+async fn docs_grep_accepts_256_scalar_pattern_in_both_alphabets() {
+    let tools = hub();
+    for (slug, needle) in [
+        ("Projects/uwuwu/Grep ascii 2053", "a".repeat(256)),
+        ("Projects/uwuwu/Grep cyrillic 2053", "Ж".repeat(256)),
+    ] {
+        seed_grep_fixture(&tools, slug, &needle).await;
+
+        // Act
+        let out = call(
+            &tools,
+            "docs_grep",
+            json!({ "pattern": needle, "path": slug }),
+        )
+        .await
+        .expect("grep");
+
+        // Assert
+        assert_eq!(
+            grep_fixture_summary(&out),
+            "sha: 0000000000000000000000000000000000000000; matches: 1; lines: 1; shown: 1; truncated: no; docs_seen: 1",
+            "{slug}: {out}"
+        );
     }
 }

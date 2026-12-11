@@ -126,10 +126,10 @@ pub trait TaskBoardRepo: Send + Sync {
     /// записанные значения сразу — write-through кешированного снапшота
     /// при живой строке, инвалидация при отсутствующей (окно create).
     /// None — ячейку не трогаем. Ветка/PR/Тип живут мимо снапшота —
-    /// идут через IssueFieldStore напрямую. direct (#1357) и fact_track
-    /// (#1631) — как automerge: состояние на носителе явно, write-through
-    /// тот же; direct — create-only, а fact_track правится и на edit
-    /// (#1989): не тронутые ячейки приходят как None.
+    /// идут через IssueFieldStore напрямую. direct (#1357) и глубина
+    /// пайпа (#2163, ранее fact_track #1631) — как automerge: состояние
+    /// на носителе явно, write-through тот же; direct и глубина правятся
+    /// на edit (create-only снят #654): не тронутые ячейки приходят как None.
     // Семь параметров (без self) — принятый техдолг #1662: рефактор в value-объект
     // выходит за рамки введения сложности (#1689) и делается отдельно.
     #[allow(clippy::too_many_arguments)]
@@ -140,7 +140,7 @@ pub trait TaskBoardRepo: Send + Sync {
         priority: Option<&str>,
         automerge: Option<bool>,
         direct: Option<bool>,
-        fact_track: Option<bool>,
+        depth: Option<&str>,
         complexity: Option<&str>,
     ) -> UsecaseResult<()>;
 
@@ -315,6 +315,18 @@ pub trait WikiRepo: Send + Sync {
             blob_sha: String::new(),
         }))
     }
+    /// Снимок одного коммита для точного поиска (#2053, NFT-1): sha из
+    /// префикса архива и все доки `docs/**/*.md` (слаги без docs/.md).
+    /// Адаптер не знает о префиксе: отбор по сегментам делает юзкейс,
+    /// поэтому префикс без совпадений остаётся честным нулём, а пустой
+    /// снимок — громким отказом. Дефолт громкий: адаптер без снимка не
+    /// должен выдавать «ничего не найдено».
+    async fn read_docs(&self) -> UsecaseResult<(String, Vec<crate::docs_grep::BulkDoc>)> {
+        Err(UsecaseError::Board(
+            "wiki: read_docs is not implemented".into(),
+        ))
+    }
+
     /// Пути .md под префиксом (напр. «Projects/uwuwu»), без docs/.
     async fn list_docs(&self, prefix: &str) -> UsecaseResult<Vec<String>>;
     /// Слаги + git blob-sha всех доков (одно дерево): инкрементальный

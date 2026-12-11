@@ -199,12 +199,19 @@ fn default_compact_cooldown_min() -> u64 {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ProjectCfg {
     pub name: String,
-    pub board: String,
-    pub repo: String,
+    /// Доска/репозиторий/чекаут/env — все четыре либо заданы (проект
+    /// конвейера), либо все пусты (запись-владелец бакета секретов без
+    /// доски и спавнов, #1892 NFT-4); смешанный набор — отказ старта.
+    #[serde(default)]
+    pub board: Option<String>,
+    #[serde(default)]
+    pub repo: Option<String>,
     /// Мастер-чекаут проекта на исполнителе (cwd bootstrap-сессии).
-    pub checkout: String,
+    #[serde(default)]
+    pub checkout: Option<String>,
     /// Корень env задач на исполнителе (~/agents-env).
-    pub env_root: String,
+    #[serde(default)]
+    pub env_root: Option<String>,
     /// Исполнитель проекта: имя из [[executors]] или дефолтного
     /// [executor]; None/пусто — дефолтный (#1203).
     pub executor: Option<String>,
@@ -264,6 +271,19 @@ pub struct Config {
     pub github: GithubCfg,
     pub blob: BlobCfg,
     pub bots: BotsCfg,
+    /// Хранилище секретов (#1892): секции нет — `secret_*` тулы отвечают
+    /// громким отказом, сервер работает; тихого фолбэка на env/доки нет.
+    #[serde(default)]
+    pub secrets: Option<SecretsCfg>,
+}
+
+/// Хранилище секретов на redb (#1892): файл рядом со state.json на volume.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretsCfg {
+    /// Размер кэша redb в байтах: боевой канон — 16 МиБ (16777216, слово
+    /// владельца 09.12.2026); дефолт redb 1 GiB не принимается.
+    pub cache_size_bytes: usize,
 }
 
 /// Поиск и эмбеддинги: единственный носитель значений — `[search]` TOML.
@@ -376,6 +396,12 @@ pub struct GithubCfg {
     pub wiki_cache_ttl_secs: u64,
     pub gql_budget_low: u64,
     pub rest_per_page: usize,
+    /// Точный поиск по вике (#2053): таймаут загрузки и общий дедлайн
+    /// вызова — секунды; капы — доки и байты текста `.md`.
+    pub docs_grep_timeout_secs: u64,
+    pub docs_grep_deadline_secs: u64,
+    pub docs_grep_docs_cap: usize,
+    pub docs_grep_text_cap_bytes: usize,
 }
 
 /// Blob-канал (Tigris/S3).
@@ -587,6 +613,10 @@ impl Config {
             status_cache_ttl_secs: self.github.status_cache_ttl_secs,
             gql_backoff_secs: self.github.gql_backoff_secs,
             rest_per_page: self.github.rest_per_page,
+            docs_grep_timeout_secs: self.github.docs_grep_timeout_secs,
+            docs_grep_deadline_secs: self.github.docs_grep_deadline_secs,
+            docs_grep_docs_cap: self.github.docs_grep_docs_cap,
+            docs_grep_text_cap_bytes: self.github.docs_grep_text_cap_bytes,
             asset_name_max_bytes: self.bots.asset_name_max_bytes,
             chunk_reply_chars: self.bots.chunk_reply_chars,
             user_msg_poll_ms: self.bots.user_msg_poll_ms,
@@ -870,6 +900,10 @@ impl Config {
             ("status_cache_ttl_secs", g.status_cache_ttl_secs > 0),
             ("gql_backoff_secs", g.gql_backoff_secs > 0),
             ("rest_per_page", g.rest_per_page > 0),
+            ("docs_grep_timeout_secs", g.docs_grep_timeout_secs > 0),
+            ("docs_grep_deadline_secs", g.docs_grep_deadline_secs > 0),
+            ("docs_grep_docs_cap", g.docs_grep_docs_cap > 0),
+            ("docs_grep_text_cap_bytes", g.docs_grep_text_cap_bytes > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
@@ -991,10 +1025,32 @@ impl Config {
             }
         }
         self.validate_executors()?;
+        // [secrets] (#1892): включённая секция с нулевым кэшем — опечатка
+        // конфига; громкий старт вместо тихого «кэш 0» у redb.
+        if let Some(s) = &self.secrets {
+            if s.cache_size_bytes == 0 {
+                return Err(ConfigError::Validation(
+                    "[secrets] cache_size_bytes обязан быть > 0".into(),
+                ));
+            }
+        }
         for p in &self.project {
-            if p.name.is_empty() || p.board.is_empty() || p.repo.is_empty() {
+            if p.name.is_empty() {
+                return Err(ConfigError::Validation(
+                    "проект без имени: {name,board,repo}".into(),
+                ));
+            }
+            // #1892 NFT-5: запись-«владелец бакета» (board/repo/checkout/
+            // env_root все пусты) легальна; смешанный набор — отказ старта:
+            // полупроект конвейера не должен тихо терять спавны.
+            let fields = [&p.board, &p.repo, &p.checkout, &p.env_root];
+            let present = fields
+                .iter()
+                .filter(|f| f.as_deref().is_some_and(|v| !v.trim().is_empty()))
+                .count();
+            if present != 0 && present != 4 {
                 return Err(ConfigError::Validation(format!(
-                    "проект {}{{name,board,repo}} обязан быть непустым",
+                    "проект «{}»: поля {{board,repo,checkout,env_root}} либо все заданы, либо все пусты (запись-владелец бакета, #1892)",
                     p.name
                 )));
             }
@@ -1189,18 +1245,18 @@ impl Config {
             if !names.insert(name.to_string()) {
                 return Err(format!("проект «{name}» уже в конфиге"));
             }
-            if p.board.trim().is_empty() {
-                return Err(format!("проект «{name}»: пустая доска"));
+            // #1892 NFT-5: запись-владелец бакета (все четыре поля пусты)
+            // в план тика не попадает — доски и спавнов у неё нет.
+            let full = [&p.board, &p.repo, &p.checkout, &p.env_root]
+                .iter()
+                .all(|f| f.as_deref().is_some_and(|v| !v.trim().is_empty()));
+            if !full {
+                continue;
             }
-            if p.repo.trim().split('/').count() != 2 {
+            let repo = p.repo.as_deref().unwrap_or_default().trim();
+            if repo.split('/').count() != 2 {
                 return Err(format!(
-                    "проект «{name}»: repo «{}» не в форме owner/name",
-                    p.repo.trim()
-                ));
-            }
-            if p.checkout.trim().is_empty() || p.env_root.trim().is_empty() {
-                return Err(format!(
-                    "проект «{name}»: пустой checkout/env_root (спавн невозможен)"
+                    "проект «{name}»: repo «{repo}» не в форме owner/name"
                 ));
             }
         }
@@ -1220,12 +1276,18 @@ impl Config {
             boards: self
                 .project
                 .iter()
-                .map(|p| BoardPlan {
-                    project: p.name.trim().to_string(),
-                    board: p.board.trim().to_string(),
-                    repo: p.repo.trim().to_string(),
-                    checkout: p.checkout.trim().to_string(),
-                    env_root: p.env_root.trim().to_string(),
+                .filter_map(|p| {
+                    // Записи-владельцы бакетов (#1892) в план тика не попадают.
+                    let full = [&p.board, &p.repo, &p.checkout, &p.env_root]
+                        .iter()
+                        .all(|f| f.as_deref().is_some_and(|v| !v.trim().is_empty()));
+                    full.then(|| BoardPlan {
+                        project: p.name.trim().to_string(),
+                        board: p.board.as_deref().unwrap_or_default().trim().to_string(),
+                        repo: p.repo.as_deref().unwrap_or_default().trim().to_string(),
+                        checkout: p.checkout.as_deref().unwrap_or_default().trim().to_string(),
+                        env_root: p.env_root.as_deref().unwrap_or_default().trim().to_string(),
+                    })
                 })
                 .collect(),
         })
@@ -1792,9 +1854,25 @@ env_root = "/tmp/env"
         let cfg = parse_test_config(raw).expect("прод-конфиг валиден");
         // uwuwu#1726: проверяем структуру, а не значения конфига.
         for p in &cfg.project {
-            assert!(!p.checkout.is_empty(), "checkout {} задан", p.name);
-            assert!(!p.env_root.is_empty(), "env_root {} задан", p.name);
-            assert!(!p.repo.is_empty(), "repo {} задан", p.name);
+            // #1892 NFT-5: записи-владельцы бакетов полей конвейера не несут.
+            if p.checkout.is_none() {
+                continue;
+            }
+            assert!(
+                !p.checkout.as_deref().unwrap_or_default().is_empty(),
+                "checkout {} задан",
+                p.name
+            );
+            assert!(
+                !p.env_root.as_deref().unwrap_or_default().is_empty(),
+                "env_root {} задан",
+                p.name
+            );
+            assert!(
+                !p.repo.as_deref().unwrap_or_default().is_empty(),
+                "repo {} задан",
+                p.name
+            );
         }
     }
 
@@ -1828,17 +1906,19 @@ env_root = "/tmp/env"
         let local = cfg
             .project
             .iter()
-            .filter(|p| p.executor.as_deref().is_none_or(|e| e == default_name));
+            .filter(|p| p.executor.as_deref().is_none_or(|e| e == default_name))
+            .filter(|p| p.checkout.is_some());
         for p in local {
-            let meta = std::fs::metadata(&p.checkout).unwrap_or_else(|e| {
+            let checkout = p.checkout.as_deref().unwrap_or_default();
+            let meta = std::fs::metadata(checkout).unwrap_or_else(|e| {
                 panic!(
                     "checkout {} существует ({}): {e} — спавны проекта мертвы на cwd",
-                    p.name, p.checkout
+                    p.name, checkout
                 )
             });
             assert!(meta.is_dir(), "checkout {} — каталог", p.name);
             let head = std::process::Command::new("git")
-                .args(["-C", &p.checkout, "rev-parse", "--verify", "HEAD"])
+                .args(["-C", checkout, "rev-parse", "--verify", "HEAD"])
                 .output()
                 .expect("git вызывается");
             assert!(
@@ -1848,7 +1928,7 @@ env_root = "/tmp/env"
                 String::from_utf8_lossy(&head.stderr)
             );
             let origin = std::process::Command::new("git")
-                .args(["-C", &p.checkout, "remote", "get-url", "origin"])
+                .args(["-C", checkout, "remote", "get-url", "origin"])
                 .output()
                 .expect("git вызывается");
             assert!(
@@ -2260,6 +2340,49 @@ env_root = "/tmp/env"
             uwuwu_usecase::runtime_values::card_comments(),
             edited_value as usize,
             "правка TOML доезжает до потребителя через snapshot()"
+        );
+    }
+
+    /// #1892 NFT-5: запись-владелец бакета без полей конвейера валидна и
+    /// в план тика не попадает; смешанный набор — отказ старта.
+    #[test]
+    fn bucket_only_project_skips_tick_plan_and_mixed_fails() {
+        let with_bucket = format!(
+            "{}\n[[project]]\nname = \"bucket-only\"\n",
+            committed_config()
+        );
+        let cfg = parse_test_config(&with_bucket).expect("конфиг парсится");
+        cfg.validate().expect("запись-владелец бакета валидна");
+        let plan = cfg.to_tick_plan().expect("план тика строится");
+        assert!(
+            plan.boards.iter().all(|b| b.project != "bucket-only"),
+            "bucket-only не в плане тика: {:?}",
+            plan.boards.iter().map(|b| &b.project).collect::<Vec<_>>()
+        );
+
+        let mixed = format!(
+            "{}\n[[project]]\nname = \"mixed\"\nboard = \"Задачи mixed\"\n",
+            committed_config()
+        );
+        let cfg = parse_test_config(&mixed).expect("конфиг парсится");
+        let err = cfg.validate().expect_err("смешанный набор обязан отказать");
+        assert!(err.to_string().contains("mixed"), "{err}");
+    }
+
+    /// #1892: [secrets] с нулевым кэшем — отказ старта; боевое значение
+    /// прод-конфига (16 МиБ) пинится здесь, секция отсутствует в
+    /// других конфигах — тулы откажут, старт жив.
+    #[test]
+    fn secrets_cache_zero_rejected_and_prod_carries_16mib() {
+        let bad = committed_config().replace("cache_size_bytes = 16777216", "cache_size_bytes = 0");
+        let cfg = parse_test_config(&bad).expect("конфиг парсится");
+        assert!(cfg.validate().is_err(), "нулевой кэш обязан отказать");
+
+        let prod = parse_test_config(&committed_config()).expect("прод-конфиг валиден");
+        assert_eq!(
+            prod.secrets.as_ref().map(|s| s.cache_size_bytes),
+            Some(16_777_216),
+            "прод-конфиг несёт [secrets] cache_size_bytes = 16 МиБ (#1892)"
         );
     }
 }

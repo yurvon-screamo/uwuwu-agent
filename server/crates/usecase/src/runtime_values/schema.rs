@@ -88,6 +88,11 @@ pub struct RuntimeValues {
     pub status_cache_ttl_secs: u64,
     pub gql_backoff_secs: u64,
     pub rest_per_page: usize,
+    /// Точный поиск по вике (#2053): таймаут, дедлайн, капы доков и текста.
+    pub docs_grep_timeout_secs: u64,
+    pub docs_grep_deadline_secs: u64,
+    pub docs_grep_docs_cap: usize,
+    pub docs_grep_text_cap_bytes: usize,
     pub asset_name_max_bytes: usize,
     pub chunk_reply_chars: usize,
     pub user_msg_poll_ms: u64,

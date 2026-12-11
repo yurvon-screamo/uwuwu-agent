@@ -23,9 +23,11 @@ requirement is a finding.
 - **Attachments** — a file name (`image-….png`) is not a carrier: an attachment counts only with
   an http(s) URL verified by GET. A claim carried into the statement without that URL —
   request_changes.
-- **Filled fields** — `priority`, `complexity`, `automerge`, and fast-track where it applies. An empty
-  or unjustified field — request_changes (fast-track is not demanded on a live row:
-  the analyst sets `fact_track` when creating a row by a split; flipping it later is the owner's `task_edit`). Fast-track (`fact_track`) is for a trivial task with no tester.
+- **Filled fields** — `priority`, `complexity`, `automerge`, and `depth` from the matrix
+  (`agents/analyst.md`, Contract). An empty or unjustified field — request_changes (a deviation
+  from the matrix is legal only with a reason in the body). The analyst sets `depth` when creating
+  a row; changing the depth of a live row is the owner's `task_edit`. `fast` is for a row without
+  a tester and without Design.
 - **Split and merge** — a split only where a row glues unrelated work; a merge only around
   one feature, never into a row taken into work or closed. A chopped-up task, a merged
   live row, or an obvious glue left unsplit — request_changes.
