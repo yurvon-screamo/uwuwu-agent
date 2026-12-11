@@ -5575,6 +5575,12 @@ async fn mcp_tools_list_declares_return_form_of_every_tool() {
                 "task_list: форма не объявлена: {description}"
             );
             array_forms += 1;
+        } else if matches!(name, "task_create" | "session_export") {
+            // Исключения формы A (#2270): JSON-объект вместо строки.
+            assert!(
+                description.starts_with("Returns a JSON object:"),
+                "{name}: форма не объявлена: {description}"
+            );
         } else {
             assert!(
                 description.starts_with("Returns a string:"),

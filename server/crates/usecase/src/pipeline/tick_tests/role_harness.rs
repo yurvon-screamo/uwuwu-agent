@@ -437,9 +437,16 @@ impl TaskBoardRepo for FakeMultiBoard {
     async fn issue_fields(&self, n: u64) -> UsecaseResult<TaskFields> {
         Ok(self.fields.get(&n).cloned().unwrap_or_default())
     }
-    async fn post_comment(&self, n: u64, _body: &str) -> UsecaseResult<String> {
+    async fn post_comment(
+        &self,
+        n: u64,
+        _body: &str,
+    ) -> UsecaseResult<crate::ports::PostedComment> {
         self.log.lock().unwrap().push(format!("comment#{n}"));
-        Ok(format!("multi-comment#{n}"))
+        Ok(crate::ports::PostedComment {
+            node_id: format!("multi-comment#{n}"),
+            ..Default::default()
+        })
     }
     async fn close_issue(&self, _n: u64) -> UsecaseResult<()> {
         Ok(())
@@ -583,8 +590,8 @@ impl TaskBoardRepo for CloseBoard {
     async fn issue_fields(&self, _: u64) -> UsecaseResult<TaskFields> {
         Ok(TaskFields::default())
     }
-    async fn post_comment(&self, _: u64, _: &str) -> UsecaseResult<String> {
-        Ok(String::new())
+    async fn post_comment(&self, _: u64, _: &str) -> UsecaseResult<crate::ports::PostedComment> {
+        Ok(crate::ports::PostedComment::default())
     }
     async fn close_issue(&self, _: u64) -> UsecaseResult<()> {
         Ok(())
@@ -920,6 +927,7 @@ pub(super) fn foreign_comment() -> Vec<CommentRef> {
     vec![CommentRef {
         id: "c1".into(),
         created_ms: 1999,
+        database_id: None,
         body: "чужой коммент: wakeup доставит".into(),
     }]
 }

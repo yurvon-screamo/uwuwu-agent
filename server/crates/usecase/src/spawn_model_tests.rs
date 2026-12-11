@@ -295,8 +295,15 @@ impl TaskBoardRepo for RowsBoard {
     async fn clear_session(&self, _b: &str, _n: u64, _s: Slot) -> UsecaseResult<()> {
         Ok(())
     }
-    async fn post_comment(&self, _n: u64, _body: &str) -> UsecaseResult<String> {
-        Ok("posted-1".into())
+    async fn post_comment(
+        &self,
+        _n: u64,
+        _body: &str,
+    ) -> UsecaseResult<crate::ports::PostedComment> {
+        Ok(crate::ports::PostedComment {
+            node_id: "posted-1".into(),
+            ..Default::default()
+        })
     }
     async fn close_issue(&self, _n: u64) -> UsecaseResult<()> {
         Ok(())

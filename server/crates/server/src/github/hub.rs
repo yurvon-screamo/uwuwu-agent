@@ -808,6 +808,7 @@ impl GitHubHub {
                             chrono::DateTime::parse_from_rfc3339(c["created_at"].as_str()?).ok()?;
                         Some(CommentRef {
                             id: c["node_id"].as_str()?.to_string(),
+                            database_id: c["id"].as_u64(),
                             created_ms: created.timestamp_millis() as u64,
                             body: c["body"].as_str().unwrap_or_default().to_string(),
                         })
@@ -1363,7 +1364,11 @@ impl TaskBoardRepo for GitHubHub {
         Ok(())
     }
 
-    async fn post_comment(&self, number: u64, body: &str) -> UsecaseResult<String> {
+    async fn post_comment(
+        &self,
+        number: u64,
+        body: &str,
+    ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
         let (status, resp) = self
             .rest(
                 reqwest::Method::POST,
@@ -1378,7 +1383,16 @@ impl TaskBoardRepo for GitHubHub {
         }
         // node_id — та же идентичность, что в журнале latest_comments;
         // пусто (нестандартный ответ) — маркировка невозможна, fail-open.
-        Ok(resp["node_id"].as_str().unwrap_or_default().to_string())
+        // database_id/html_url — из того же ответа POST (#2270).
+        Ok(uwuwu_usecase::PostedComment {
+            node_id: resp["node_id"].as_str().unwrap_or_default().to_string(),
+            database_id: resp["id"].as_u64(),
+            html_url: resp["html_url"].as_str().unwrap_or_default().to_string(),
+        })
+    }
+
+    async fn issue_html_url(&self, number: u64) -> Option<String> {
+        Some(format!("https://github.com/{}/issues/{number}", self.repo))
     }
 
     async fn close_issue(&self, number: u64) -> UsecaseResult<()> {

@@ -204,7 +204,7 @@ impl TaskBoardRepo for FakeBoard {
             })
             .unwrap_or_default())
     }
-    async fn post_comment(&self, n: u64, body: &str) -> UsecaseResult<String> {
+    async fn post_comment(&self, n: u64, body: &str) -> UsecaseResult<crate::ports::PostedComment> {
         if self.comment_fails.load(Ordering::Relaxed) {
             return Err(UsecaseError::Session(
                 "post_comment недоступен (мок)".into(),
@@ -213,7 +213,10 @@ impl TaskBoardRepo for FakeBoard {
         let mut log = self.log.lock().unwrap();
         let id = format!("posted-{}", log.len() + 1);
         log.push(format!("comment#{n}={body}"));
-        Ok(id)
+        Ok(crate::ports::PostedComment {
+            node_id: id,
+            ..Default::default()
+        })
     }
     async fn close_issue(&self, n: u64) -> UsecaseResult<()> {
         self.log.lock().unwrap().push(format!("close#{n}"));

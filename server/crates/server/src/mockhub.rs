@@ -655,18 +655,26 @@ impl TaskBoardRepo for MemoryHub {
         })
     }
 
-    async fn post_comment(&self, number: u64, body: &str) -> UsecaseResult<String> {
+    async fn post_comment(
+        &self,
+        number: u64,
+        body: &str,
+    ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
         // Fault-режим phantom-записей (#1331): «успех» со стандартным id,
         // состояние носителя не меняется — контрольное чтение юзкейса
         // обязано отказывать громко. Не пустой id: пустой — отдельная
         // fail-open ветка нестандартного ответа.
         if phantom_writes() {
-            return Ok("phantom-comment".into());
+            return Ok(uwuwu_usecase::PostedComment {
+                node_id: "phantom-comment".into(),
+                ..Default::default()
+            });
         }
         self.with_state(|state| {
             let counter = &mut state.counter;
             *counter += 1;
             let id = format!("mockc-{counter}");
+            let database_id = 900_000 + *counter;
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
@@ -674,10 +682,21 @@ impl TaskBoardRepo for MemoryHub {
             state.comments.entry(number).or_default().push(CommentRef {
                 id: id.clone(),
                 created_ms: now,
+                database_id: Some(database_id),
                 body: body.to_string(),
             });
-            Ok(id)
+            Ok(uwuwu_usecase::PostedComment {
+                node_id: id,
+                database_id: Some(database_id),
+                html_url: format!(
+                    "https://mock.invalid/issues/{number}#issuecomment-{database_id}"
+                ),
+            })
         })
+    }
+
+    async fn issue_html_url(&self, number: u64) -> Option<String> {
+        Some(format!("https://mock.invalid/issues/{number}"))
     }
 
     async fn close_issue(&self, number: u64) -> UsecaseResult<()> {

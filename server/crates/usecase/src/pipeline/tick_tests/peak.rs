@@ -197,6 +197,7 @@ async fn medium_wakeup_deferred_in_peak() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент".into(),
         }],
         state,
@@ -227,6 +228,7 @@ async fn high_wakeup_passes_peak() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент".into(),
         }],
         state,
@@ -454,6 +456,7 @@ async fn low_complexity_wakeup_passes_peak() {
             vec![CommentRef {
                 id: "c1".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "свежий коммент".into(),
             }],
             state,
@@ -756,6 +759,7 @@ async fn peak_defers_medium_without_false_stalls_orphans_and_pending_wakeups() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент — будильник pendинг до конца окна".into(),
         }],
         state,
@@ -823,6 +827,7 @@ async fn deferred_wakeup_delivered_after_window_without_loss_or_dup() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент владельца".into(),
         }],
         state.clone(),
@@ -905,6 +910,7 @@ async fn continuation_wakeup_on_later_board_beats_new_design_on_first() {
             vec![CommentRef {
                 id: "c201".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "владелец: продолжай".into(),
             }],
         )]

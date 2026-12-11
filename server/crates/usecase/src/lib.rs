@@ -73,11 +73,12 @@ pub use pipeline::{
     STAGE_PROMPTS, TASK_DREAM_RETENTION_MS,
 };
 pub use ports::{
-    AgentSessionGateway, AppendOutcome, AssistantReply, Clock, CommentRef, CronRow, CronRunTrack,
-    CronStateStore, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueDigest,
-    IssueFieldStore, IssueIndexSource, IssueView, Liveness, PostCheck, PrGateway, PrProbe, PrState,
-    QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery,
-    TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore, WikiRepo,
+    AgentSessionGateway, AppendOutcome, AssistantReply, BodyEdit, BodyEdits, Clock, CommentRef,
+    CronRow, CronRunTrack, CronStateStore, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator,
+    IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, PostCheck, PostedComment,
+    PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo,
+    SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore,
+    WikiRepo,
 };
 pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
@@ -98,7 +99,7 @@ pub use tasks::questions::{
 };
 pub use tasks::views::{sanitize_slug, DocsView, PersonView, TaskView};
 pub use tasks::write::{
-    BodyWriteReceipt, EditReceipt, NewTask, SectionAction, SectionEditReport, SectionWrite,
-    TaskPatch, TaskWriteUseCase, TaskWriter,
+    BodyWriteReceipt, CreateReceipt, EditReceipt, NewTask, SectionAction, SectionEditReport,
+    SectionWrite, TaskPatch, TaskWriteUseCase, TaskWriter,
 };
 pub use tasks::{atx_heading_level, body_hash};

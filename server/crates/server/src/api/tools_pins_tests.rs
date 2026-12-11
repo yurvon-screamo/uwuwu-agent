@@ -1350,13 +1350,10 @@ async fn task_get_accepts_number_as_string() {
     )
     .await
     .expect("create");
-    let number: u64 = created
-        .trim_start_matches("task #")
-        .split(' ')
-        .next()
-        .unwrap()
-        .parse()
-        .expect("number");
+    let number: u64 = serde_json::from_str::<Value>(&created).expect("квитанция — JSON-объект")
+        ["number"]
+        .as_u64()
+        .expect("поле number");
     let text = call(&tools, "task_get", json!({ "number": number.to_string() }))
         .await
         .expect("get строкой");
@@ -1377,13 +1374,10 @@ async fn task_get_comment_carries_iso_utc_stamp() {
     )
     .await
     .expect("create");
-    let number: u64 = created
-        .trim_start_matches("task #")
-        .split(' ')
-        .next()
-        .unwrap()
-        .parse()
-        .expect("number");
+    let number: u64 = serde_json::from_str::<Value>(&created).expect("квитанция — JSON-объект")
+        ["number"]
+        .as_u64()
+        .expect("поле number");
     call(
         &tools,
         "task_comment",
@@ -1403,7 +1397,16 @@ async fn task_get_comment_carries_iso_utc_stamp() {
         .lines()
         .next()
         .expect("строка метки");
+    // Метка — первые 20 символов; после неё рендер дописывает
+    // «  comment_id: <database_id>» (#2270) для reply_to.
+    let (stamp, comment_id) = stamp
+        .split_once("  comment_id: ")
+        .expect("database_id в строке метки (#2270)");
     assert_eq!(stamp.len(), 20, "метка YYYY-MM-DDTHH:MM:SSZ ровно: {stamp}");
+    assert!(
+        !comment_id.is_empty() && comment_id.bytes().all(|b| b.is_ascii_digit()),
+        "comment_id — число: {comment_id}"
+    );
     let separators = [
         (4, '-'),
         (7, '-'),
@@ -1451,6 +1454,72 @@ async fn session_export_requires_ses_prefix() {
     assert_eq!(err, "session must be ses_…");
 }
 
+/// #2270 (пп. 1, 5): квитанция task_comment несёт comment_id (database_id)
+/// и html_url; reply_to по database_id цитирует нужный комментарий.
+#[tokio::test]
+async fn task_comment_receipt_carries_id_and_reply_to_by_database_id_quotes() {
+    let tools = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "title": "пин коммента", "body": "## Постановка\n\nтело" }),
+    )
+    .await
+    .expect("create");
+    let number = serde_json::from_str::<Value>(&created).expect("квитанция create")["number"]
+        .as_u64()
+        .expect("number");
+    let receipt = call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "первый коммент-цитата" }),
+    )
+    .await
+    .expect("comment");
+    assert!(
+        receipt.contains("comment posted to #1"),
+        "прежняя фраза сохранена: {receipt}"
+    );
+    let comment_id = receipt
+        .split("comment_id: ")
+        .nth(1)
+        .and_then(|s| s.split(|c: char| !c.is_ascii_digit()).next())
+        .expect("comment_id в квитанции");
+    assert!(!comment_id.is_empty(), "comment_id не пуст: {receipt}");
+    assert!(
+        receipt.contains(&format!("#issuecomment-{comment_id}")),
+        "html_url с тем же id: {receipt}"
+    );
+    // reply_to по database_id: тело второго коммента цитирует первый.
+    call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "ответ в тред", "reply_to": comment_id }),
+    )
+    .await
+    .expect("reply comment");
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("get");
+    assert!(
+        card.contains("> первый коммент-цитата"),
+        "цитата по database_id: {card}"
+    );
+    assert!(
+        card.contains(&format!("comment_id: {comment_id}")),
+        "database_id в карточке: {card}"
+    );
+    // Неизвестный числовой якорь — громкий отказ без поста.
+    let err = call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "x", "reply_to": "424242" }),
+    )
+    .await
+    .expect_err("неизвестный database_id отказывается");
+    assert!(err.contains("424242"), "отказ называет якорь: {err}");
+}
+
 #[tokio::test]
 async fn task_body_section_requires_base_hash() {
     let tools = hub();
@@ -1489,7 +1558,16 @@ async fn create_get_list_roundtrip_reports_analys_receipt() {
     )
     .await
     .expect("create");
-    assert_eq!(created, "task #1 created (Analys) on the uwuwu board");
+    let receipt: Value = serde_json::from_str(&created).expect("create receipt is a JSON object");
+    assert_eq!(receipt["number"], 1);
+    assert_eq!(receipt["status"], "Analys");
+    assert_eq!(receipt["project"], "uwuwu");
+    assert_eq!(receipt["url"], "https://mock.invalid/issues/1");
+    assert_eq!(receipt["kind"], "full");
+    assert_eq!(
+        receipt["text"],
+        "task #1 created (Analys) on the uwuwu board"
+    );
     let get = call(&tools, "task_get", json!({ "number": 1 }))
         .await
         .expect("get");
@@ -1517,8 +1595,11 @@ async fn status_wait_edit_reads_back_canon_wait() {
     )
     .await
     .expect("create direct");
+    let receipt: Value = serde_json::from_str(&created).expect("create receipt is a JSON object");
+    assert_eq!(receipt["number"], 1);
+    assert_eq!(receipt["kind"], "direct");
     assert_eq!(
-        created,
+        receipt["text"],
         "direct task #1 created (In Progress) on the uwuwu board"
     );
     let edited = call(
@@ -1824,8 +1905,16 @@ impl uwuwu_usecase::TaskBoardRepo for UnverifiedStatusBoard {
         self.inner.clear_session(board, number, slot).await
     }
 
-    async fn post_comment(&self, number: u64, body: &str) -> uwuwu_usecase::UsecaseResult<String> {
+    async fn post_comment(
+        &self,
+        number: u64,
+        body: &str,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::PostedComment> {
         self.inner.post_comment(number, body).await
+    }
+
+    async fn issue_html_url(&self, number: u64) -> Option<String> {
+        self.inner.issue_html_url(number).await
     }
 
     async fn close_issue(&self, number: u64) -> uwuwu_usecase::UsecaseResult<()> {
@@ -1944,8 +2033,11 @@ async fn task_edit_status_unverified_receipt_does_not_claim_success() {
     )
     .await
     .expect("create direct");
+    let receipt: Value = serde_json::from_str(&created).expect("create receipt is a JSON object");
+    assert_eq!(receipt["number"], 1);
+    assert_eq!(receipt["kind"], "direct");
     assert_eq!(
-        created,
+        receipt["text"],
         "direct task #1 created (In Progress) on the uwuwu board"
     );
     let edited = call(
@@ -2717,7 +2809,7 @@ fn return_form_every_descriptor_declares_form() {
         ("person_show", "Returns a string:"),
         ("goal_list", "Returns a string:"),
         ("projects", "Returns a string:"),
-        ("task_create", "Returns a string:"),
+        ("task_create", "Returns a JSON object:"),
         ("task_edit", "Returns a string:"),
         ("task_claim", "Returns a string:"),
         ("task_comment", "Returns a string:"),
@@ -2732,7 +2824,7 @@ fn return_form_every_descriptor_declares_form() {
         ("docs_delete", "Returns a string:"),
         ("cron_list", "Returns a string:"),
         ("search", "Returns a string:"),
-        ("session_export", "Returns a string:"),
+        ("session_export", "Returns a JSON object:"),
         ("task_body", "Returns a string:"),
         ("task_body_section", "Returns a string:"),
         ("blob_put", "Returns a string:"),
@@ -2771,7 +2863,10 @@ fn return_form_trap_hints_present() {
             &["not an object", "body_bytes", "comments marker"],
         ),
         ("task_create", &["receipt", "#N", "task_get"]),
-        ("session_export", &["{data}", "unwrapped", ".data"]),
+        (
+            "session_export",
+            &["{info, messages}", "no data envelope", ".data"],
+        ),
         ("task_body", &["body_hash", "not the new body"]),
         ("search", &["[fulltext]", "[semantic]", "not {items}"]),
         (

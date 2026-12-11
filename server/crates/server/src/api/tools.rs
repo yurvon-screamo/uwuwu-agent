@@ -301,8 +301,9 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_create",
-            "Returns a string: receipt «task #N created …». The number is \
-             inside the text: extract N after # and verify the row with task_get. \
+            "Returns a JSON object: {number, status, project, url, kind, text} \
+             — number is the row id field, no regex over text; text carries \
+             the human receipt «task #N created …» and task_get verifies the row. \
              Create a task on the project board (Analys by default; draft — a Draft \
              row outside the pipeline until the owner promotes it; title unique; \
              direct — straight to In Progress; an owner order «here and now»/«сделай \
@@ -358,7 +359,8 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "task_comment",
-            "Returns a string: receipt with the task number and byte count; \
+            "Returns a string: receipt with the task number, byte count, \
+             comment_id (database_id for reply_to) and the comment URL; \
              not the posted comment object. Comment on a task \
              (question/report to the owner; wakes agents). Short text — \
              inline via text. Large text (a report of tens of KB) — via text_blob: upload the \
@@ -377,7 +379,7 @@ pub fn tool_descriptors() -> Value {
                 "text_blob": string("blob key holding the comment text as UTF-8 bytes \
                                      (uploaded via blob_put; the server reads it — no manual \
                                      escaping)"),
-                "reply_to": string("quote anchor for thread reply (optional)")
+                "reply_to": string("quote anchor for thread reply (optional): a numeric database_id from a comment receipt or task_get card resolves server-side to that comment's quote; a non-numeric value is quoted literally; an unknown numeric id is refused")
             }))
         ),
         tool(
@@ -554,8 +556,8 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "session_export",
-            "Returns a string: the export text; the executor already unwrapped \
-             the {data} envelope — do not look for a .data field. Export an opencode \
+            "Returns a JSON object: {info, messages} — no data envelope, do not \
+             look for a .data field. Export an opencode \
              session (content for the dreamer/audit); current secret values \
              are replaced with <redacted> before delivery (#1892)",
             object(json!({
@@ -842,11 +844,13 @@ impl ToolHub {
                 card.comments_fetched
             ));
             for c in &view.comments {
-                out.push_str(&format!(
-                    "---\n{}\n{}\n",
-                    iso_utc_stamp(c.created_ms),
-                    c.body
-                ));
+                // database_id рядом с датой (#2270): reply_to по номеру
+                // цитирует этот комментарий без обхода хаба.
+                let stamp = match c.database_id {
+                    Some(id) => format!("{}  comment_id: {id}", iso_utc_stamp(c.created_ms)),
+                    None => iso_utc_stamp(c.created_ms),
+                };
+                out.push_str(&format!("---\n{stamp}\n{}\n", c.body));
             }
         }
         ok_text(out)
@@ -1203,24 +1207,46 @@ impl ToolHub {
             depth,
             draft,
         };
-        let n = self
+        let receipt = self
             .writer
             .create(project, spec)
             .await
             .map_err(|e| e.to_string())?;
+        let n = receipt.number;
         let depth_note = match depth {
             Some(d) if d != uwuwu_domain::Depth::Full => {
                 format!(", depth {}", uwuwu_usecase::depth_name(d))
             }
             _ => String::new(),
         };
-        ok_text(if draft {
+        // Машинная квитанция (#2270, форма A): number/status/project/url/kind
+        // полями, прежняя человекочитаемая строка — text. Тот же приём,
+        // что у task_list: JSON текстом внутри text-блока.
+        let text = if draft {
             format!("draft task #{n} created (Draft) on the {project} board — outside the pipeline until the owner promotes it")
         } else if direct {
             format!("direct task #{n} created (In Progress) on the {project} board")
         } else {
             format!("task #{n} created (Analys) on the {project} board{depth_note}")
-        })
+        };
+        let kind = if draft {
+            "draft".to_string()
+        } else if direct {
+            "direct".to_string()
+        } else {
+            uwuwu_usecase::depth_name(depth.unwrap_or_default()).to_string()
+        };
+        ok_text(
+            json!({
+                "number": n,
+                "status": uwuwu_usecase::status_name(receipt.status),
+                "project": project,
+                "url": receipt.url.unwrap_or_default(),
+                "kind": kind,
+                "text": text,
+            })
+            .to_string(),
+        )
     }
 
     async fn task_edit(&self, project: &str, args: &Value) -> Result<Value, String> {
@@ -1323,11 +1349,22 @@ impl ToolHub {
             .ok_or_else(|| text_source_error("text", "text_blob"))?;
         let reply = str_arg(args, "reply_to");
         let size = text.len();
-        self.writer
+        let posted = self
+            .writer
             .comment(number, &text, reply.as_deref())
             .await
             .map_err(|e| e.to_string())?;
-        ok_text(format!("comment posted to #{number} ({size} bytes)"))
+        // Квитанция несёт database_id для reply_to и html_url (#2270);
+        // node_id — верификация доставки внутри юзкейса, в текст не идёт.
+        let mut receipt = format!("comment posted to #{number} ({size} bytes)");
+        match posted.database_id {
+            Some(id) => receipt.push_str(&format!("; comment_id: {id}")),
+            None => receipt.push_str("; comment_id: unavailable"),
+        }
+        if !posted.html_url.is_empty() {
+            receipt.push_str(&format!("; url: {}", posted.html_url));
+        }
+        ok_text(receipt)
     }
 
     async fn task_ask(&self, project: &str, args: &Value) -> Result<Value, String> {

@@ -18,7 +18,7 @@ ALWAYS RESPOND IN RUSSIAN.
 ## MCP uwuwu
 
 - Tool contracts — the uwuwu MCP server's tools/list, not memory or this doc; absent tools do not exist — a discrepancy is a server task.
-- Return forms (hint — the contract is tools/list): `task_get`/`docs_read`/`docs_ls`/`person_show`/`search`/`session_export` and all mutations return strings — slice with `String(r).slice(...)`, never `Object.keys` or `JSON.stringify` on a card; `task_list` returns a parsed array; a mutation receipt is a confirmation string (number, `body_hash`), not a new object — verify the result with `task_get`.
+- Return forms (hint — the contract is tools/list): `task_get`/`docs_read`/`docs_ls`/`person_show`/`search` and all mutations return strings — slice with `String(r).slice(...)`, never `Object.keys` or `JSON.stringify` on a card; exceptions (#2270): `task_list` returns a parsed array, `task_create` returns a JSON object `{number, status, project, url, kind, text}` and `session_export` returns a JSON object `{info, messages}` (no `data` envelope); a mutation receipt is a confirmation string (number, `body_hash`), not a new object — verify the result with `task_get`.
 - Mutations (task_*/docs_*) return the final state or an explicit error. ECONNRESET is not a broken tool: reads — retry 2–3 times with no delay, batches — per element; a lost response means unknown outcome: read the carrier back, retry only if absent.
 - `uwuwu_task_*` — rows: Title/Status/Branch/PR/Type; body = issue body, comments = issue comments; titles unique; `number` = row-id, no fuzzy resolution.
 - Doc addressing: `uwuwu_docs_read(slug)`, `uwuwu_docs_ls(path)`; a notebook prefix resolves into its root's children.
