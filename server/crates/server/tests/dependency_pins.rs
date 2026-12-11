@@ -220,8 +220,9 @@ fn repo_root() -> PathBuf {
 }
 
 /// Пин среза #2216 (секция «Проверка» тела задачи): protoc ушёл вместе
-/// с lance-деревом — ни в Dockerfile, ни в CI его больше нет. Комментарии
-/// не считаются: слово в комментарии — не шаг установки protoc.
+/// с lance-деревом — ни в Dockerfile, ни в CI его больше нет. Комментарий
+/// строки (от первого # до конца: и полнострочный, и хвостовой) не
+/// считается: слово в комментарии — не шаг установки protoc.
 #[test]
 fn protoc_absent_from_dockerfile_and_ci() {
     for rel in ["server/Dockerfile", ".github/workflows/ci.yml"] {
@@ -230,8 +231,8 @@ fn protoc_absent_from_dockerfile_and_ci() {
             .unwrap_or_else(|e| panic!("не прочитан {}: {e}", path.display()));
         let offending: Vec<&str> = text
             .lines()
-            .filter(|line| !line.trim_start().starts_with('#'))
-            .filter(|line| line.contains("protoc"))
+            .map(|line| line.split('#').next().unwrap_or(line))
+            .filter(|code| code.contains("protoc"))
             .collect();
         assert!(
             offending.is_empty(),
@@ -258,7 +259,10 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
 /// PostgresWiki (боевой носитель, postgres_wiki.rs) и MemoryHub
 /// (memory-стенд, mockhub.rs; записан квалифицированно —
 /// `impl uwuwu_usecase::WikiRepo for MemoryHub`). Сканируем «WikiRepo for»
-/// и имя типа за ним: квалифицированная форма не должна проскальзывать.
+/// и имя типа за ним на тексте со схлопнутыми пробельными символами:
+/// квалифицированная форма и заголовок, разорванный переносом строки
+/// (rustfmt кладёт «for <Type>» на следующую строку у длинных имён),
+/// не должны проскальзывать.
 /// Тестовые заглушки в *_tests.rs и test_support.rs не считаются.
 #[test]
 fn single_production_wiki_repo_impl() {
@@ -275,8 +279,10 @@ fn single_production_wiki_repo_impl() {
         if name.ends_with("_tests.rs") || name == "test_support.rs" {
             continue;
         }
-        let text = std::fs::read_to_string(path)
+        let raw = std::fs::read_to_string(path)
             .unwrap_or_else(|e| panic!("не прочитан {}: {e}", path.display()));
+        // Схлопываем пробелы: разрыв заголовка impl переносом строки не прячет реализацию.
+        let text: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
         for (offset, _) in text.match_indices("WikiRepo for") {
             let tail = text[offset + "WikiRepo for".len()..].trim_start();
             let ty: String = tail
