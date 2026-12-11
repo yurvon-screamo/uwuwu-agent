@@ -754,6 +754,88 @@ mod tests {
         assert_eq!(body["error"]["code"], -32601, "{body}");
     }
 
+    /// Modern tools/call с ошибкой тула (#2321): конверт isError
+    /// сохраняет resultType=complete — ошибка операции, не транспорта.
+    #[tokio::test]
+    async fn dual_era_modern_tools_call_error_carries_result_type() {
+        let app = app();
+        let mut payload = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "no_such_tool", "arguments": {} }
+        });
+        payload["params"]["_meta"] = modern_meta()["_meta"].clone();
+        let (status, body) = post_raw(
+            &app,
+            payload,
+            &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["resultType"], "complete", "{body}");
+        assert_eq!(body["result"]["isError"], json!(true), "{body}");
+        assert!(body["result"]["ttlMs"].is_null(), "{body}");
+    }
+
+    /// Короткий ключ `_meta.protocolVersion` объявляет эру так же, как
+    /// полный io.modelcontextprotocol/protocolVersion (#2321).
+    #[tokio::test]
+    async fn dual_era_short_meta_key_declares_modern() {
+        let app = app();
+        let payload = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/list",
+            "params": { "_meta": { "protocolVersion": MODERN_PROTOCOL_VERSION } }
+        });
+        let (status, body) = post_raw(
+            &app,
+            payload,
+            &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["resultType"], "complete", "{body}");
+    }
+
+    /// Modern-объявленный discover проходит тот же гейт заголовка,
+    /// что остальные modern-методы (#2321): с заголовком — форма
+    /// целиком, без него — 400/-32020 до диспетча.
+    #[tokio::test]
+    async fn dual_era_modern_discover_gated_by_header() {
+        let app = app();
+        let mut payload = json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover" });
+        payload["params"] = modern_meta();
+        let (status, body) = post_raw(
+            &app,
+            payload.clone(),
+            &[("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["resultType"], "complete", "{body}");
+        assert_eq!(
+            body["result"]["supportedVersions"],
+            json!([MODERN_PROTOCOL_VERSION, PROTOCOL_VERSION]),
+            "{body}"
+        );
+        let (status, body) = post_raw(&app, payload, &[]).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], -32020, "{body}");
+    }
+
+    /// Явная легаси-версия в _meta: заголовок не трогает запрос,
+    /// даже несовпадающий (#2321).
+    #[tokio::test]
+    async fn dual_era_explicit_legacy_ignores_bogus_header() {
+        let app = app();
+        let payload = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/list",
+            "params": { "_meta": { META_PROTOCOL_VERSION_KEY: PROTOCOL_VERSION } }
+        });
+        let (status, body) =
+            post_raw(&app, payload, &[("MCP-Protocol-Version", "1900-01-01")]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["result"]["resultType"].is_null(), "{body}");
+    }
+
     #[tokio::test]
     async fn discover_without_bearer_is_401() {
         let app = app();
