@@ -26,6 +26,8 @@ pub(super) async fn agent_question(
     prompt_text: &str,
     mcp: &McpCtx,
 ) -> bool {
+    // Вопрос роли (#2007): промпт вопроса — не стадия. Мок отвечает
+    // task_answer и НЕ двигает статус строки (контракт хода сохранён).
     if let Some(rest) = prompt_text.strip_prefix(uwuwu_usecase::QUESTION_PROMPT_MARKER) {
         let qid = format!(
             "q-{}",

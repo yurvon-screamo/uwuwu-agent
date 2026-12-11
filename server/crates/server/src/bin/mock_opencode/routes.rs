@@ -32,8 +32,8 @@ pub(super) fn gate_post_reject() -> Response {
     (StatusCode::METHOD_NOT_ALLOWED, [("allow", "GET, HEAD")]).into_response()
 }
 
-use super::routes2::{routes_command_shell, routes_prompt, routes_special};
-use super::routes3::{routes_message, routes_switch};
+use super::routes_drive::{routes_command_shell, routes_prompt, routes_special};
+use super::routes_session::{routes_message, routes_switch};
 
 pub(super) fn build_router(ctx: RouteCtx) -> Router {
     Router::new()

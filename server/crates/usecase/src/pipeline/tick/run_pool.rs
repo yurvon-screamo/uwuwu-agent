@@ -7,6 +7,13 @@ impl TickUseCase {
         boards: &[(&BoardPlan, Vec<Task>)],
         scan: &[crate::ports::SessionInfo],
     ) -> (PreemptPool, HashSet<String>) {
+        // Пул жертв преемпшена (#1259) на #1231-базе: busy берётся из
+        // union-скана (SessionInfo.busy), не пер-сессионными пробами.
+        // Сессии отказного исполнителя в скан не входят (#1450) — их
+        // строки отсеются поиском: гасить без зрения нельзя (#1263);
+        // idle-жертвы не попадают (капа не держат); high/medium не
+        // гасятся никогда. Не-строки пула — только дример/крон (срез H
+        // ниже); боты и ручные сессии вне пула по-прежнему.
         let preempt_pool = PreemptPool::default();
         let mut row_sessions: HashSet<String> = HashSet::new();
         for (bp, tasks) in boards.iter() {
@@ -68,6 +75,10 @@ impl TickUseCase {
         row_sessions: &HashSet<String>,
         per_exec: &[(String, UsecaseResult<Vec<crate::ports::SessionInfo>>)],
     ) {
+        // Срез H (#2271): нестрочные жертвы — только корневые busy
+        // дример- (агент dreamer) и крон-сессии (тайтл «⏰ …») из
+        // пер-исполнителных списков; строчные уже в пуле выше и не
+        // дублируются. Ранг Empty — ниже любого кандидата с приоритетом.
         for (exec_name, res) in per_exec {
             let Ok(list) = res else { continue };
             let Some(gw) = self.sessions.gateway_by_executor(exec_name) else {
@@ -104,6 +115,11 @@ impl TickUseCase {
         only: Option<u64>,
         now: uwuwu_domain::UtcMinute,
     ) -> Vec<PeakAbortCandidate> {
+        // #2206: пик гасит идущие ходы строк на целевом провайдере.
+        // Жертва — busy-сессия из union-скана; high и direct не тронуты,
+        // нестроковые сессии (кроны, боты, дример) в отбор не попадают.
+        // Гашение до обхода строк: освободившийся слот виден вопросам
+        // и спавнам этого же тика.
         let peak_victims = if plan.mode == Mode::Live && plan.policy.peak.holds(now) {
             let mut victims = Vec::new();
             // Срез G (#2271): общую сессию двух строк пик гасит один раз —

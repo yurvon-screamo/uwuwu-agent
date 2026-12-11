@@ -44,6 +44,10 @@ pub(super) async fn prompt(
 }
 
 fn prompt_refused(store: &Store, session: &MockSession, id: &str) -> bool {
+    // lost-ручки стенда #1288: отказ доставки до любых эффектов хода —
+    // сессия остаётся в store (GET 200 → probe Alive) и в списке (десинк)
+    // либо скрыта по directory (lost-resurrection). Нумерация попыток
+    // доставки общая: порог AFTER отсчитывает успешные доставки.
     if session_is_lost(store, &session.directory) {
         tracing::warn!(event = "mock.prompt_lost", %id, "lost-directory ручка: prompt → 404");
         return true;

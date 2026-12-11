@@ -22,6 +22,7 @@ mod preempt;
 mod review;
 mod row;
 mod run;
+mod run_log;
 mod run_pool;
 mod spawn;
 mod spawn_apply;
@@ -63,6 +64,13 @@ impl TickUseCase {
         let mut out = TickOutcome::default();
         let mut boards = self.run_read_boards(plan, &mut out).await?;
         let enrich_failed = self.run_enrich(&mut boards).await;
+        // Гигиена контура вопросов (#2007): записи закрытых вопросов старше
+        // TTL, счётчики/индекс адресованных — по уходу строки с досок.
+        // Строки читаются до collect_candidates: тот дренирует снапшот.
+        // Неполное зрение — prune не ходит: отказ чтения одной доски (#1503)
+        // выкинул бы её строки из live, и гигиена снесла бы открытые вопросы,
+        // кап и индекс адресованных целой доски. Канон репо: analyst.rs и
+        // dreamer.rs («полное зрение — условие prune»).
         if let Some(live) = question_live_rows(&boards, &out.boards_failed) {
             self.state.prune_questions(&live);
         }
@@ -75,7 +83,12 @@ impl TickUseCase {
             scan.fallback_active
         };
         out.sessions_busy = global_active;
+        // Счётчик капа — один на весь тик, общий для всех досок (#1244):
+        // спавн одной доски занимает слот глобального капа, следующая
+        // доска видит занятость через ссылку
         let mut active_now = global_active;
+        // Глобальная очередь кандидатов (#1586) строится до обхода досок;
+        // дебаг-гейт одной строки (мок-E2E) — UWUWU_ONLY_TASK=<number>.
         let only = std::env::var("UWUWU_ONLY_TASK")
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok());
@@ -86,9 +99,15 @@ impl TickUseCase {
             .await;
         let rows = collect_candidates(&mut boards, only);
         let holders = self.stage_holders(&rows);
+        // Вопросы агентов (#2007): проход до обхода строк — слот из общего
+        // active_now, правило порядка по карте держателей стадий. Исключение
+        // из «проход ячейки не читает»: снапшот служит только порядку,
+        // резолв адресата вопроса остался в task_ask.
         self.question_pass(plan, &holders, &mut active_now, &mut out)
             .await;
         for (_, _, board, task) in &rows {
+            // Пер-проектное зрение (#1263): контекст доски — список её
+            // исполнителя; чужие исполнители зрение проекта не гасят.
             let executor = self.sessions.project_executor_name(&board.project);
             let sightings = scan
                 .sight_by_executor

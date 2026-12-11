@@ -25,6 +25,7 @@ mod guards;
 mod header;
 mod section;
 mod tail;
+mod title;
 mod types;
 mod verify;
 

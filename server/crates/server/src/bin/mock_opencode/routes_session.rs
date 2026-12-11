@@ -73,6 +73,13 @@ pub(super) fn routes_message(ctx: &RouteCtx) -> Router {
             }),
         )
 }
+// Прямой shell без LLM (#1526): живой носитель
+// исполняет команду синхронно и отвечает 204;
+// в ленту ложится shell-сообщение со stdout.
+// Семантика эмуляции task-env-gc.sh: вердикт-строка
+// «ENV-GC <row> SWEPT» на каждый токен после
+// литерала sweep; FOREIGN/DIRTY и пр. — дело
+// реального скрипта (e2e 14c гоняет его живьём).
 pub(super) async fn shell_command(store: Arc<Store>, id: String, body: Value) -> Response {
     let command = body["command"].as_str().unwrap_or_default().to_string();
     tracing::info!(event = "mock.shell", id = %id, command = %command, "POST /shell");
@@ -107,6 +114,17 @@ pub(super) async fn shell_command(store: Arc<Store>, id: String, body: Value) ->
     s.shell_messages.push((created, command, output));
     (StatusCode::NO_CONTENT, Json(json!(null))).into_response()
 }
+// Живые фоновые джобы (#1823): MOCK_JOBS_FILE — ручка
+// стенда: путь к JSON-файлу выдачи, читается на КАЖДЫЙ
+// запрос (стенд переписывает файл между тиками без
+// рестарта мока — прецедент per-request MOCK_CMD_DELAY_MS;
+// env здесь не годится: процесс мока отдельный).
+// Файл отсутствует/не задан — `{data: []}` (джобов нет).
+// Штамп time.started — на совести стенда: свежий штамп =
+// молодой джоб (подавление), древний = старый (пинг).
+// Допущение single-session: sessionID из query логируется,
+// но файл отдаётся как есть — мок односессионный, как и
+// стенд; многосессионному стенду нужен per-session файл.
 async fn jobs_handler(params: HashMap<String, String>) -> Response {
     let session_id = params.get("sessionID").cloned().unwrap_or_default();
     match std::env::var("MOCK_JOBS_FILE")

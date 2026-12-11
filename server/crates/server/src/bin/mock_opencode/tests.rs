@@ -117,8 +117,8 @@ fn every_mock_status_assignment_is_canonical_key() {
         include_str!("agent_act.rs"),
         include_str!("tail.rs"),
         include_str!("routes.rs"),
-        include_str!("routes2.rs"),
-        include_str!("routes3.rs"),
+        include_str!("routes_drive.rs"),
+        include_str!("routes_session.rs"),
     ];
     let needle = "status = \"";
     let mut scanned: Vec<&str> = Vec::new();

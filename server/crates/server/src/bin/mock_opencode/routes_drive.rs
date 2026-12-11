@@ -1,6 +1,6 @@
 use super::control::abort_session;
 use super::routes::gate_post_reject;
-use super::routes3::shell_command;
+use super::routes_session::shell_command;
 use super::*;
 
 pub(super) fn routes_prompt(ctx: &RouteCtx) -> Router {

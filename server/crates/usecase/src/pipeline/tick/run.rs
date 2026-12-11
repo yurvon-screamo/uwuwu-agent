@@ -15,6 +15,8 @@ impl TickUseCase {
         plan: &'a TickPlan,
         out: &mut TickOutcome,
     ) -> UsecaseResult<Vec<(&'a BoardPlan, Vec<Task>)>> {
+        // CUP-кап глобальный по проектам (канон #1133): активные строки
+        // считаются по всем доскам до обхода, не per-board
         let mut boards = Vec::with_capacity(plan.boards.len());
         for board in &plan.boards {
             // Изоляция фейла доски (#1503): 502 одной доски не роняет тик —
@@ -51,6 +53,13 @@ impl TickUseCase {
     }
 
     pub(crate) async fn run_enrich(&self, boards: &mut [(&BoardPlan, Vec<Task>)]) -> HashSet<u64> {
+        // Enrichment: snapshot Projects v2 не несёт глобальных полей issue
+        // (сессии/ветка/PR) — строки действующих стадий дотягиваем одним
+        // REST-зовом каждая. Без этого тик не видит сессию стадии:
+        // wakeup недостижим, needs_spawn вечен → спавн-дубли и недоставленные
+        // комменты (инцидент ночи 15-16.11). Отказ enrichment (#1163):
+        // строка пропускается тиком — решение по невидимым ячейкам
+        // (сессия всегда None) и есть механизм дубль-спавнов.
         let mut enrich_failed: HashSet<u64> = HashSet::new();
         for (bp, tasks) in boards.iter_mut() {
             for t in tasks.iter_mut() {
@@ -82,6 +91,17 @@ impl TickUseCase {
         boards: &[(&BoardPlan, Vec<Task>)],
         out: &mut TickOutcome,
     ) -> RunScan {
+        // CUP единый (#1231) с деградацией по исполнителю (#1450):
+        // отказ одного исполнителя больше не обнуляет зрение конвейера.
+        // Кап = реальный busy union-списка ЖИВЫХ исполнителей; отказной
+        // вклад не даёт — его строки держит слепой hold (#1263), спавн
+        // к нему невозможен, а занятые слоты мертвы вместе с ним.
+        // Бывший strict-фолбэк («любой отказ → статусный счёт всех
+        // досок») при одном офлайн-ноуте морозил весь конвейер: 37
+        // активных строк при капе 7 = сутки spawns=0 (инцидент 21.11).
+        // Гард спавна читает список СВОЕГО исполнителя (sight_by_executor,
+        // #1263): живая сирота отказного исполнителя спрятана от дубль-
+        // спавна слепотой его проектов, а не глобальным параличом.
         let per_exec = self.sessions.list_sessions_per_executor().await;
         // Контракт слияния — одна точка с роутером (router::merge_reachable,
         // ревью #1450): extend живых + имена отказных с warn по каждому.
@@ -125,64 +145,5 @@ impl TickUseCase {
             any_ok,
             fallback_active,
         }
-    }
-
-    pub(crate) fn run_finish(&self, out: &TickOutcome, plan: &TickPlan) {
-        if let Err(e) = self.state.save() {
-            tracing::error!(event = "state.save_failed", error = %e, "Failed to save tick state");
-        }
-        // Полоса отказов пробы за тик — одно громкое событие деградации
-        // (массовый Err = класс гейт-окна #1160); обработка строк при этом
-        // не останавливалась — изоляция построчная (#1281).
-        if out.probe_failed >= crate::runtime_values::probe_degrade_min_rows() {
-            tracing::error!(
-                event = "stall.probe_degraded",
-                probe_failed = out.probe_failed,
-                "Проба активности исполнителя деградировала: массовый отказ сталл-проб — вердикты тишины недостоверны"
-            );
-        }
-        tracing::info!(
-            event = "tick.completed",
-            rows = out.rows_total,
-            spawns = out.spawns_done,
-            held_cup = out.held_cup,
-            sessions_busy = out.sessions_busy,
-            preempts = out.preempts,
-            peak_aborts = out.peak_aborts,
-            deferred_peak = out.deferred_peak,
-            wakeups = out.wakeups,
-            wakeups_deferred = out.wakeups_deferred,
-            lost_deferred = out.lost_deferred,
-            automerge_accepted = out.automerge_accepted,
-            automerge_bounced = out.automerge_bounced,
-            held_live = out.held_live,
-            stall_pings = out.stall_pings,
-            soft_pings = out.soft_pings,
-            soft_pings_deferred = out.soft_pings_deferred,
-            stall_flagged = out.stall_flagged,
-            compaction_running = out.compaction_running,
-            limit_paused = out.limit_paused,
-            live_job_suppressed = out.live_job_suppressed,
-            review_flagged = out.review_flagged,
-            classes_conflict = out.classes_conflict,
-            session_lost_flagged = out.session_lost_flagged,
-            observed = out.observed,
-            spawns_allowed = out.spawns_allowed,
-            enrich_skipped = out.enrich_skipped,
-            probe_failed = out.probe_failed,
-            questions_delivered = out.questions_delivered,
-            questions_deferred = out.questions_deferred,
-            questions_order_deferred = out.questions_order_deferred,
-            questions_unanswered = out.questions_unanswered,
-            answers_delivered = out.answers_delivered,
-            answers_deferred = out.answers_deferred,
-            answers_order_deferred = out.answers_order_deferred,
-            questions_status_moved = out.questions_status_moved,
-            questions_inputs_stale = out.questions_inputs_stale,
-            stall_question_pending = out.stall_question_pending,
-            mode = ?plan.mode,
-            failed = out.actions_failed,
-            "Tick completed"
-        );
     }
 }

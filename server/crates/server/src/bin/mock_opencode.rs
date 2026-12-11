@@ -72,10 +72,10 @@ mod logic;
 mod prompt;
 #[path = "mock_opencode/routes.rs"]
 mod routes;
-#[path = "mock_opencode/routes2.rs"]
-mod routes2;
-#[path = "mock_opencode/routes3.rs"]
-mod routes3;
+#[path = "mock_opencode/routes_drive.rs"]
+mod routes_drive;
+#[path = "mock_opencode/routes_session.rs"]
+mod routes_session;
 #[path = "mock_opencode/sessions.rs"]
 mod sessions;
 #[path = "mock_opencode/state.rs"]
@@ -83,13 +83,14 @@ mod state;
 #[path = "mock_opencode/tail.rs"]
 mod tail;
 
+use listings::export;
 #[cfg(test)]
 use logic::{action_for_status, stage_action_of_prompt, task_number_of, wave_numbers};
 use prompt::prompt;
 use routes::{build_router, RouteCtx};
 use sessions::{create_session, switch_agent, switch_model};
 use state::{cfg, now_ms, session_is_lost, MockSession, Store};
-use tail::{export, message_tail};
+use tail::message_tail;
 
 type Resp = (StatusCode, Json<Value>);
 

@@ -73,6 +73,18 @@ pub(super) async fn message_tail(store: Arc<Store>, id: String) -> Resp {
             (StatusCode::OK, Json(tail))
         }
         Some(s) => {
+            // Форма — живой опенкод 2.3 (пин #1254): хвост обёрнут
+            // {data:[...]}, time.updated нет ни у одного события; ответ
+            // ответ ассистента несёт created/firstToken/streamed/completed,
+            // сессия без ответа открывается idle-событием (только
+            // created — активность хвоста по нему же). Shell-сообщения
+            // env-gc (#1526, без slash-команды и LLM): type shell со
+            // stdout исхода в output.output — идут перед idle в desc,
+            // свежайшее первым, как order=desc живого API. Форма —
+            // живой носитель 2.3.2 (throwaway-проба #1526): user-сообщений
+            // команда не создаёт, assistant-поворота нет; пин формы —
+            // fixtures/executor_form_pin.json, юнит
+            // shell_output_reads_live_carrier_shape
             let mut tail = tail_shell_msgs(s);
             tail_compactions(s, &mut tail);
             tail_reply(s, &mut tail);
@@ -172,19 +184,5 @@ fn tail_reply(s: &MockSession, tail: &mut Vec<Value>) {
         tail.insert(0, msg);
     } else {
         tail.push(msg);
-    }
-}
-
-pub(super) async fn export(store: Arc<Store>, id: String) -> Resp {
-    let sessions = store.sessions.lock().expect("store");
-    match sessions.get(&id) {
-        Some(s) => (
-            StatusCode::OK,
-            Json(json!({ "data": format!(
-                "# экспорт {}\n\nagent: {}\ntitle: {}\noutcome: {}\n",
-                s.id, s.agent, s.title, s.outcome
-            )})),
-        ),
-        None => (StatusCode::NOT_FOUND, Json(json!({ "status": "404" }))),
     }
 }

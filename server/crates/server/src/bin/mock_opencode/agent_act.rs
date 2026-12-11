@@ -87,6 +87,8 @@ pub(super) async fn agent_actions(
     }
 }
 
+/// «Работа агента»: sleep → стадия из промпта → коммент + канон-переход
+/// через MCP uwuwu → succeeded.
 pub(super) async fn work_like_agent(
     store: Arc<Store>,
     mcp_url: String,
@@ -96,6 +98,9 @@ pub(super) async fn work_like_agent(
     step_ms: u64,
 ) {
     tokio::time::sleep(Duration::from_millis(step_ms)).await;
+    // проект MCP-вызовов: изолированные стенды (#1135 fullwave) гонят конфиг
+    // без uwuwu — без project сервер дефолтит uwuwu и отклоняет вызов.
+    // Дефолт пустой (прод-сценарии с uwuwu в конфиге работают как раньше).
     let mcp = McpCtx {
         base: mcp_url,
         token: mcp_token,
@@ -106,6 +111,10 @@ pub(super) async fn work_like_agent(
     }
     let verdict = agent_stage(&store, &session, &prompt_text, &mcp).await;
     if verdict.silent_hold {
+        // тихий ход: завершён, постов нет — будить нечем, выходим до
+        // task_comment/task_edit (лента и статус не тронуты). Ход при
+        // этом закрыт: busy снят, idle поставлен — следующий промпт
+        // (вопрос роли, #2007) обязан найти сессию свободной.
         agent_succeed(&store, &session.id);
         return;
     }

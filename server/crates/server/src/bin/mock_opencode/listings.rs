@@ -123,3 +123,17 @@ pub(super) async fn delete_session(store: Arc<Store>, id: String) -> Resp {
         (StatusCode::NOT_FOUND, Json(json!({ "status": "404" })))
     }
 }
+
+pub(super) async fn export(store: Arc<Store>, id: String) -> Resp {
+    let sessions = store.sessions.lock().expect("store");
+    match sessions.get(&id) {
+        Some(s) => (
+            StatusCode::OK,
+            Json(json!({ "data": format!(
+                "# экспорт {}\n\nagent: {}\ntitle: {}\noutcome: {}\n",
+                s.id, s.agent, s.title, s.outcome
+            )})),
+        ),
+        None => (StatusCode::NOT_FOUND, Json(json!({ "status": "404" }))),
+    }
+}

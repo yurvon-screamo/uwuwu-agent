@@ -104,7 +104,8 @@ pub(crate) fn wave_numbers(prompt: &str) -> Vec<u64> {
         .collect()
 }
 
-/// Контекст MCP-вызовов мока (буквенные параметры вместо сигнатуры).
+/// Контекст MCP-вызовов мока: группирует базу, токен и проект одного вызова,
+/// чтобы хелперы «агента» не несли каждую строку отдельным параметром.
 pub(crate) struct McpCtx {
     pub(crate) base: String,
     pub(crate) token: String,
