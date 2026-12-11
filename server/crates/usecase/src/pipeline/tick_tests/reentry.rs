@@ -220,6 +220,7 @@ async fn test_slot_reentry_with_foreign_comments_wakeup_owns_entry() {
     let comments = vec![CommentRef {
         id: "c1".into(),
         created_ms: 3000,
+        database_id: None,
         body: "вердикт ревьювера: правь".into(),
     }];
     let (u, _, sessions, _) =
@@ -450,11 +451,13 @@ async fn test_reentry_delivered_when_tail_fully_own_echo() {
             CommentRef {
                 id: "old-seen".into(),
                 created_ms: 1000,
+                database_id: None,
                 body: "старое".into(),
             },
             CommentRef {
                 id: "own-echo".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "мой отчёт тестера".into(),
             },
         ],
@@ -873,6 +876,7 @@ async fn wakeup_model_switch_failure_holds_prompt_and_seen_marker() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "владелец: продолжай".into(),
         }],
         Some(1000),
@@ -931,6 +935,7 @@ async fn tester_reentry_carries_verdict_after_self_echo_advanced_seen() {
         vec![CommentRef {
             id: "verdict-1871".into(),
             created_ms: 3000,
+            database_id: None,
             body: "Вердикт test-reviewer: request_changes — 1 High, 4 Common, 6 Low".into(),
         }],
         state.clone(),
@@ -991,6 +996,7 @@ async fn tester_reentry_holds_journal_when_activity_probe_unavailable() {
         vec![CommentRef {
             id: "verdict-1871".into(),
             created_ms: 3000,
+            database_id: None,
             body: "Вердикт: request_changes — 1 High".into(),
         }],
         state.clone(),

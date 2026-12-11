@@ -68,6 +68,7 @@ fn seeded_comment(number: u64, error: &str) -> CommentRef {
     CommentRef {
         id: format!("c-automerge-{number}"),
         created_ms: 2,
+        database_id: None,
         body: TickUseCase::automerge_probe_failure_comment(error),
     }
 }

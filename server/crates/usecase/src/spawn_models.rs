@@ -193,7 +193,7 @@ impl SpawnModels {
 
 /// Тестовая раскладка назначений: пара с алиасами и провайдером пика —
 /// единый фикстур для всех сцен тика (uwuwu#1798).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn test_assignments() -> HashMap<String, ModelAlias> {
     [
         ("default", ModelAlias::Common),
@@ -211,7 +211,7 @@ pub(crate) fn test_assignments() -> HashMap<String, ModelAlias> {
     .collect()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn models_fixture() -> SpawnModels {
     SpawnModels::new(
         crate::model_aliases::ModelAliases::test_aliases(),

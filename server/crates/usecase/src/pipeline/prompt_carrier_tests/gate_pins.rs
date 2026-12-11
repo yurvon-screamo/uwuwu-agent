@@ -36,6 +36,7 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
                 "2 minutes for the catalog-change",
                 "Never hand-roll raw MCP clients",
                 "`gh api` against the hub is not a fallback.",
+                "First step of a repeat round: one `task_get` call with `history: true`",
             ],
         ),
         (

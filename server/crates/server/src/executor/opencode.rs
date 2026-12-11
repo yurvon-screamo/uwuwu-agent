@@ -69,6 +69,22 @@ fn message_array(resp: &Value) -> Option<&Vec<Value>> {
     resp.as_array().or_else(|| resp["data"].as_array())
 }
 
+/// Экспорт сессии: тело ответа может быть data-обёрнуто (строка или
+/// объект {info, messages}) или plain-текстом. Обёртка снимается в
+/// обеих ветках (#2270): форма {info, messages} — единственная.
+fn unwrap_export(resp: &Value) -> String {
+    if let Some(text) = resp["data"].as_str() {
+        return text.to_string();
+    }
+    if resp["data"].is_object() {
+        return resp["data"].to_string();
+    }
+    if let Some(text) = resp.as_str() {
+        return text.to_string();
+    }
+    resp.to_string()
+}
+
 /// Текст shell-сообщения живой формы (opencode 2.3.2, живая проба #1526):
 /// {"type":"shell","command","status","output":{"output",...}}.
 /// None — сообщение ещё в полёте (status running) или чужое.
@@ -688,14 +704,7 @@ impl AgentSessionGateway for OpencodeClient {
             )
             .await?;
         Self::check(status, &format!("export {session}"))?;
-        // экспорт может быть data-обёрнут или plain-текстом
-        if let Some(text) = resp["data"].as_str() {
-            return Ok(text.to_string());
-        }
-        if let Some(text) = resp.as_str() {
-            return Ok(text.to_string());
-        }
-        Ok(resp.to_string())
+        Ok(unwrap_export(&resp))
     }
 
     async fn last_activity_ms(&self, session: &str) -> UsecaseResult<Option<u64>> {
@@ -1231,6 +1240,22 @@ mod tests {
         assert_eq!(message_array(&bare).map(Vec::len), Some(1));
         assert_eq!(message_array(&wrapped).map(Vec::len), Some(1));
         assert!(message_array(&serde_json::json!({})).is_none());
+    }
+
+    #[test]
+    fn unwrap_export_strips_data_envelope_in_both_shapes() {
+        // #2270: единственная форма экспорта — {info, messages} без data.
+        let object = serde_json::json!({
+            "data": { "info": { "id": "ses_1" }, "messages": [] }
+        });
+        let out = unwrap_export(&object);
+        let parsed: Value = serde_json::from_str(&out).expect("экспорт — JSON");
+        assert_eq!(parsed["info"]["id"], "ses_1");
+        assert!(parsed.get("data").is_none(), "обёртка снята: {out}");
+        let text = serde_json::json!({ "data": "plain text" });
+        assert_eq!(unwrap_export(&text), "plain text");
+        let bare = serde_json::json!({ "info": {}, "messages": [] });
+        assert_eq!(unwrap_export(&bare), bare.to_string());
     }
 
     #[test]

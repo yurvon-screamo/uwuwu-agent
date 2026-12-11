@@ -197,6 +197,7 @@ async fn medium_wakeup_deferred_in_peak() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент".into(),
         }],
         state,
@@ -227,6 +228,7 @@ async fn high_wakeup_passes_peak() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент".into(),
         }],
         state,
@@ -402,7 +404,7 @@ async fn compact_pass_peak_defers_only_target_provider_1661() {
 
 #[tokio::test]
 async fn low_complexity_moves_reviewer_out_of_peak_gate() {
-    // #1689: smart (GLM) → common (opencode-go) снимает peak-задержку,
+    // #1689: smart (GLM) → common (синтетика фикстуры test) снимает peak-задержку,
     // хотя приоритет Medium и окно GLM активны (#1680).
     let mut row = task(7, Status::ReviewPlan);
     row.set_priority(Priority::Medium);
@@ -454,6 +456,7 @@ async fn low_complexity_wakeup_passes_peak() {
             vec![CommentRef {
                 id: "c1".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "свежий коммент".into(),
             }],
             state,
@@ -756,6 +759,7 @@ async fn peak_defers_medium_without_false_stalls_orphans_and_pending_wakeups() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент — будильник pendинг до конца окна".into(),
         }],
         state,
@@ -823,6 +827,7 @@ async fn deferred_wakeup_delivered_after_window_without_loss_or_dup() {
         vec![CommentRef {
             id: "c1".into(),
             created_ms: 3000,
+            database_id: None,
             body: "свежий коммент владельца".into(),
         }],
         state.clone(),
@@ -905,6 +910,7 @@ async fn continuation_wakeup_on_later_board_beats_new_design_on_first() {
             vec![CommentRef {
                 id: "c201".into(),
                 created_ms: 3000,
+                database_id: None,
                 body: "владелец: продолжай".into(),
             }],
         )]
@@ -1235,28 +1241,28 @@ async fn glm_busy_turn_aborted_in_peak_2206() {
     );
 }
 
-/// opencode-go не подпадает под пик: его идущий ход не прерывается.
+/// Вне-peak провайдер фикстуры (test) не подпадает под пик: его идущий ход не прерывается.
 #[tokio::test]
-async fn opencode_go_busy_turn_kept_in_peak_2206() {
+async fn off_peak_provider_busy_turn_kept_in_peak_2206() {
     let model = crate::spawn_models::models_fixture().for_agent(uwuwu_domain::Agent::Developer);
     assert!(
         !crate::spawn_models::peak_applies(&model, "zai-coding-plan"),
-        "пин раскладки: developer на opencode-go"
+        "пин раскладки: developer на вне-peak провайдере фикстуры"
     );
     let (u, _, sessions, _) = fixture_usecase_with_models(
-        vec![row_with_session(2207, "ses_go_busy", Priority::Medium)],
+        vec![row_with_session(2207, "ses_offpeak_busy", Priority::Medium)],
         Vec::new(),
         Arc::new(MemState(Mutex::default())),
         Arc::new(PeakClock),
         FakeSessions::new(),
         Arc::new(crate::spawn_models::models_fixture()),
     );
-    live_busy(&sessions, "ses_go_busy");
+    live_busy(&sessions, "ses_offpeak_busy");
     u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
 
     assert!(
         sessions.aborted.lock().unwrap().is_empty(),
-        "ход opencode-go в пике не гасится"
+        "ход вне-peak провайдера в пике не гасится"
     );
 }
 
@@ -1307,11 +1313,11 @@ async fn stall_soft_ping_held_in_peak_for_glm_2206() {
     );
 }
 
-/// Та же тишина у opencode-go будится в пике — защита от перегиба гейта.
+/// Та же тишина у вне-peak провайдера фикстуры будится в пике — защита от перегиба гейта.
 #[tokio::test]
 async fn stall_soft_ping_passes_peak_for_off_provider_2206() {
     let (u, _, sessions, _) = fixture_usecase_with_models(
-        vec![row_with_session(2210, "ses_go_idle", Priority::Medium)],
+        vec![row_with_session(2210, "ses_offpeak_idle", Priority::Medium)],
         Vec::new(),
         Arc::new(MemState(Mutex::default())),
         Arc::new(PeakBigClock),
@@ -1325,7 +1331,7 @@ async fn stall_soft_ping_passes_peak_for_off_provider_2206() {
     );
     let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
 
-    assert_eq!(out.soft_pings, 1, "opencode-go будится в пике");
+    assert_eq!(out.soft_pings, 1, "вне-peak провайдер будится в пике");
     assert!(sessions
         .prompts
         .lock()

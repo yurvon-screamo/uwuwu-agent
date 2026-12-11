@@ -93,7 +93,7 @@ fn dreamer_def_pins_clauses_migrated_from_rust_prompts() {
         &dreamer,
         "dreamer",
         &[
-            "Per-session run: the dump in full — the command from the prompt",
+            "Per-session run: the compact dump from the prompt",
             "### 4. Project documentation hygiene",
             "Read the project docs **live**",
             "### 5. Experience (always)",
