@@ -21,7 +21,7 @@
 mod common;
 
 use common::stand::{
-    e2e_enabled, log_tail, mcp_call, spawn_stand, spawn_stand_tweaked, stand_dir, Stand,
+    e2e_enabled, log_tail, mcp_call, spawn_stand, spawn_stand_tweaked, stand_dir,
     StandOptions,
 };
 use serde_json::{json, Value};
