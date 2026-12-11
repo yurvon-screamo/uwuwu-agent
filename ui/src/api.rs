@@ -98,12 +98,24 @@ impl Api {
             .expect("reqwest client")
     }
 
+    fn auth_header(
+        &self,
+        req: reqwest::blocking::RequestBuilder,
+    ) -> reqwest::blocking::RequestBuilder {
+        // #2318: статичный bearer снесён — нативный клиент ходит кукой
+        // oc_gate из env UWUWU_UI_TOKEN=oc_gate=<hash>; префикс не oc_gate —
+        // легаси-bearer для стендов до слияния.
+        if self.token.starts_with("oc_gate=") {
+            req.header("Cookie", &self.token)
+        } else {
+            req.header("Authorization", format!("Bearer {}", self.token))
+        }
+    }
+
     fn get_json(&self, path: &str) -> Result<Value, String> {
         let url = format!("{}{path}", self.base.trim_end_matches('/'));
         let resp = self
-            .client()
-            .get(&url)
-            .header("Authorization", format!("Bearer {}", self.token))
+            .auth_header(self.client().get(&url))
             .send()
             .map_err(|e| e.to_string())?;
         let status = resp.status();
@@ -122,8 +134,8 @@ impl Api {
             "DELETE" => self.client().delete(&url),
             _ => self.client().get(&url),
         };
-        let resp = req
-            .header("Authorization", format!("Bearer {}", self.token))
+        let resp = self
+            .auth_header(req)
             .json(&body)
             .send()
             .map_err(|e| e.to_string())?;
