@@ -13,6 +13,7 @@ pub(crate) fn soft_ping_prompt(
     board: &BoardPlan,
     number: u64,
     status: Status,
+    slot: Slot,
     no_holder_turn: bool,
 ) -> String {
     // #2016: после окна ожидания пинг всё равно уходит, но не обвиняет
@@ -25,8 +26,18 @@ pub(crate) fn soft_ping_prompt(
     // #2148: имя текущего статуса и явное «не закрывающий» — повтор того же
     // статуса больше не выглядит исполнением контракта хода. Таблицы
     // закрывающих статусов остаются в дефах агентов, сервер их не дублирует.
+    // #2271 срез E: дев в In Progress пингуется по имени действия —
+    // «реализуй план из тела», закрытие хода — статус Result review,
+    // а не абстрактный <next stage>.
+    let action = if slot == Slot::Dev && status == Status::InProgress {
+        "You are the implementer (Slot::Dev): implement the plan in the task body; \
+         when code, PR and self-check are ready, close the turn with status «Result review». "
+    } else {
+        ""
+    };
     format!(
         "⏰ Soft ping: {lead} — row #{number} is at status «{status}»; that status is not a closing transition. \
+         {action}\
          Close the transaction per the turn contract: \
          tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: <next stage>}}) \
          or ask the owner in a comment + Needs attention, or ask another role of this task \
@@ -219,7 +230,7 @@ impl TickUseCase {
             }
             gw.prompt(
                 session,
-                &soft_ping_prompt(board, task.number(), task.status(), no_holder_turn),
+                &soft_ping_prompt(board, task.number(), task.status(), slot, no_holder_turn),
             )
             .await?;
             self.state
