@@ -243,6 +243,7 @@ impl TaskBoardRepo for FakeBoard {
             task,
             body: String::new(),
             comments: vec![],
+            comments_total: None,
         })
     }
     async fn create_issue(

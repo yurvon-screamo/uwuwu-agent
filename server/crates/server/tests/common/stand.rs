@@ -375,6 +375,57 @@ async fn health(http: &reqwest::Client, port: u16, deadline: Instant) -> bool {
     false
 }
 
+/// Каталог стенда убирается и при панике теста (Drop-гард тестера):
+/// иначе упавший прогон оставляет временный каталог с процессами.
+pub struct DirGuard(pub std::path::PathBuf);
+
+impl Drop for DirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Сырой JSON-RPC вызов по проводу стенда (#2331): нужен тестам,
+/// которым важно isError и tools/list, а не только текст ответа.
+pub async fn mcp_raw(http: &reqwest::Client, port: u16, method: &str, params: Value) -> Value {
+    let resp = http
+        .post(format!("http://127.0.0.1:{port}/mcp"))
+        .header("Authorization", format!("Bearer {BEARER}"))
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": method,
+            "params": params,
+        }))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .expect("MCP POST");
+    resp.json().await.expect("MCP JSON")
+}
+
+/// Вызов тула с флагом ошибки: (is_error, текст).
+pub async fn mcp_call_full(
+    http: &reqwest::Client,
+    port: u16,
+    tool: &str,
+    args: Value,
+) -> (bool, String) {
+    let body = mcp_raw(
+        http,
+        port,
+        "tools/call",
+        json!({ "name": tool, "arguments": args }),
+    )
+    .await;
+    let is_error = body["result"]["isError"].as_bool().unwrap_or(false);
+    let text = body["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    (is_error, text)
+}
+
 pub async fn mcp_call(
     http: &reqwest::Client,
     port: u16,
