@@ -864,6 +864,22 @@ mod tests {
         assert!(body["result"]["resultType"].is_null(), "{body}");
     }
 
+    /// #2318: статичный bearer мёртв — произвольный токен (не OAuth
+    /// access) гейт /mcp не открывает; живой OAuth-токен той же фикстуры
+    /// discover проходит (dual_era_discover_and_modern_tools).
+    #[tokio::test]
+    async fn static_bearer_token_is_401_2318() {
+        let (app, _token, _dir) = app().await;
+        let (status, body) = post_raw(
+            &app,
+            "stand-static-token",
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {} }),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    }
+
     #[tokio::test]
     async fn discover_without_token_is_401() {
         let (app, _token, _dir) = app().await;

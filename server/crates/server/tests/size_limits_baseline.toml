@@ -8,7 +8,7 @@
 "server/crates/domain/src/task.rs" = 1613
 "server/crates/server/src/api/collision_tests.rs" = 344
 "server/crates/server/src/api/http.rs" = 403
-"server/crates/server/src/api/mcp.rs" = 887
+"server/crates/server/src/api/mcp.rs" = 903
 "server/crates/server/src/api/oauth/support.rs" = 484
 "server/crates/server/src/api/oauth/tests_flow.rs" = 714
 "server/crates/server/src/api/questions_tests.rs" = 466
@@ -91,7 +91,7 @@
 "server/crates/usecase/src/pipeline/env_gc/row.rs" = 332
 "server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1414
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/def_pins.rs" = 452
-"server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 324
+"server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 348
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 275
 "server/crates/usecase/src/pipeline/questions.rs" = 639
 "server/crates/usecase/src/pipeline/spawn_carrier_tests.rs" = 299

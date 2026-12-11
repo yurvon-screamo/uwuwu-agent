@@ -307,6 +307,30 @@ fn direct_entry_on_live_row_clause_is_present_in_agents_md() {
     );
 }
 
+/// #2318 S0/S2: tracked `opencode.json` — сервер uwuwu в OAuth-режиме:
+/// нет `oauth: false` (иначе `opencode mcp auth` флоу не запускает), нет
+/// заголовка Authorization со статичным токеном (после сноса bearer
+/// каждый запрос ловил бы 401), URL канонический — переезд на railway-
+/// домен ронял бинарь сверкой покрытия resource.
+#[test]
+fn opencode_json_uwuwu_server_is_oauth_mode_2318() {
+    let config = repo_file("opencode.json");
+    let v: serde_json::Value =
+        serde_json::from_str(&config).expect("opencode.json — валидный JSON");
+    let srv = &v["mcp"]["servers"]["uwuwu"];
+    assert_eq!(srv["url"], "https://mcp.agent.uwuwu.net/mcp", "{srv}");
+    assert_ne!(
+        srv.get("oauth"),
+        Some(&serde_json::Value::Bool(false)),
+        "oauth: false отключает OAuth-флоу клиента: {srv}"
+    );
+    let auth_header = srv.get("headers").and_then(|h| h.get("Authorization"));
+    assert!(
+        auth_header.is_none(),
+        "статичный Authorization в tracked-конфиге мёртв после #2318: {srv}"
+    );
+}
+
 /// #2178: шаблон `/fast` в `opencode.json` — сначала person/search, креды
 /// только из access-дока вики, дока нет — спросить владельца.
 #[test]
