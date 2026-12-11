@@ -70,14 +70,16 @@ impl ModelAliases {
         }
     }
 
-    /// Тестовый фикстур алиасов (uwuwu#1798): явные raw-модели, не второй
-    /// источник. Продовый канон снесён — значения приходят из `Config`.
-    #[cfg(test)]
-    pub(crate) fn test_aliases() -> Self {
+    /// Тестовый фикстур алиасов (uwuwu#2312): синтетическая тройка,
+    /// единственная точка крейта. Провайдер `test` никогда не попадает
+    /// под пик `zai-coding-plan`; три модели различны намеренно —
+    /// при равных строках перестановка алиасов тестам невидима.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_aliases() -> Self {
         let raw: HashMap<String, String> = [
-            ("flash", "opencode-go/muse-ember-1.1-free#high"),
-            ("common", "opencode-go/muse-ember-1.1-free#high"),
-            ("smart", "opencode-go/muse-ember-1.1-free#max"),
+            ("flash", "test/flash-model#high"),
+            ("common", "test/common-model#high"),
+            ("smart", "test/smart-model#max"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))

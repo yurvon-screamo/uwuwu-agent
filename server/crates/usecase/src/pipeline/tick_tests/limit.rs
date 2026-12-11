@@ -30,7 +30,7 @@ async fn limit_exhaustion_holds_row_without_pings_escalation_or_counters() {
 }
 
 /// Срез F (#2271, инцидент #2244): квота zai исчерпана, а модель этапа
-/// строки — opencode-go (фикстура моделей). Гейт чужого провайдера не
+/// строки — синтетический провайдер фикстуры моделей. Гейт чужого провайдера не
 /// ставит паузу, пробу не вызывает — а строка получает обычный мягкий
 /// пинг (сценарий BDD тела: «мягкий пинг уходит»).
 #[tokio::test]
@@ -62,7 +62,7 @@ async fn quota_of_other_provider_never_pauses_the_row() {
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
         out.limit_paused, 0,
-        "чужая квота не паузит строку на opencode-go"
+        "чужая квота не паузит строку синтетического фикстура"
     );
     assert_eq!(
         quota.calls.load(std::sync::atomic::Ordering::Relaxed),
@@ -80,9 +80,10 @@ async fn quota_of_other_provider_never_pauses_the_row() {
 /// Срез F: квота провайдера модели этапа — пауза как раньше.
 #[tokio::test]
 async fn quota_of_stage_provider_pauses_the_row() {
+    // Провайдер этапа — провайдер синтетического фикстура моделей (static).
     let quota = Arc::new(FakeQuota::with_provider(
         FakeQuotaState::Exhausted,
-        "opencode-go",
+        "test",
     ));
     let (_board, _state, u) = quota_stall_fixture(Some(quota.clone()));
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
