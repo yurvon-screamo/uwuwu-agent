@@ -463,3 +463,74 @@ async fn index_state_is_logged_on_tick_with_changes_and_on_empty_tick() {
     assert_eq!(events[1], events[0], "счётчики неизменны на changed=0");
     pg.cleanup().await;
 }
+
+/// Холодное окно (ревью кода, Common раунда 2): пустой и частично
+/// прогретый индекс отвечает честной ошибкой «index is not built» в
+/// обеих секциях; после полного прогрева поиск работает.
+#[tokio::test]
+async fn cold_and_partial_index_answer_honestly_unavailable() {
+    let Some(pg) = pg_test("cold-window").await else {
+        return;
+    };
+    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
+        docs: HashMap::from([
+            (
+                "Experience/platform/Холодное окно A".to_string(),
+                (
+                    "# A\n\nRailway деплой монолита.".to_string(),
+                    "sha-a".to_string(),
+                ),
+            ),
+            (
+                "Experience/platform/Холодное окно B".to_string(),
+                (
+                    "# B\n\nВторой док про деплой.".to_string(),
+                    "sha-b".to_string(),
+                ),
+            ),
+        ]),
+    });
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
+        .await
+        .expect("open");
+
+    // Пустой индекс: обе секции — честная недоступность, не пустой список.
+    let ft = backend.fulltext(&["railway".to_string()], 5).await;
+    assert!(
+        ft.as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("index is not built"),
+        "пустой индекс fulltext: {ft:?}"
+    );
+    let vs = backend.search("деплой", 5).await;
+    assert!(
+        vs.as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("index is not built"),
+        "пустой индекс search: {vs:?}"
+    );
+
+    // Частичный прогрев (бюджет тика 1 из 2): по-прежнему холодно.
+    assert_eq!(backend.sync_index(1).await.expect("тик 1"), 1);
+    let ft = backend.fulltext(&["railway".to_string()], 5).await;
+    assert!(
+        ft.as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("warmup in progress"),
+        "частичный прогрев fulltext: {ft:?}"
+    );
+
+    // Полный прогрев: обе секции работают.
+    assert_eq!(backend.sync_index(10).await.expect("тик 2"), 1);
+    let hits = backend
+        .fulltext(&["railway".to_string()], 5)
+        .await
+        .expect("прогретый fulltext");
+    assert!(!hits.is_empty(), "прогретый индекс находит доки");
+    let hits = backend.search("деплой", 5).await.expect("прогретый search");
+    assert!(!hits.is_empty(), "прогретый индекс находит доки");
+    pg.cleanup().await;
+}
