@@ -14,6 +14,7 @@ ALWAYS RESPOND IN RUSSIAN.
 - Before complicating a solution for a hypothetical race or unlikely security scenario, explain the problem, probability and cost, get consent. Do not expand scope for theoretical robustness.
 - Statuses for the owner — concise: a table, bullets or a list, not a long report.
 - Инструмент ищется `command -v <tool>` и листингом известных bin-каталогов; дотфайлы (`.bashrc`, `.profile`, `.config/*`) в сессии не читаются — там креды; имя переменной — `grep -o -E 'export [A-Z_]+' <файл>`. Значения секретов в сессию не печатаются ни из какого источника (`railway variables`, `env`, конфиги, `opencode.db`: `credential`, `account`) — только имена ключей и длина или форма записи.
+- Команда с непредсказуемо большим выводом (`qlty --all`, `strings`/`grep` по бинарникам и `node_modules`, логи, дампы) запускается с редиректом в файл до запуска (`> <файл> 2>&1`); в контекст возвращается только сводка по файлу (`tail`, `grep`), не вывод целиком. Для фонового прогона (`background: true`) редирект обязателен без исключений. Для узкого вопроса без файла сначала `grep -c` (число совпадений), затем окно по ширине совпадения (`grep -oE` в сотни знаков или `cut -c1-300`): `head` режет число строк, не длину строки. Потолок `tool_output` (1 МиБ) автоусечением не считается, полагаться на него нельзя.
 
 ## MCP uwuwu
 
