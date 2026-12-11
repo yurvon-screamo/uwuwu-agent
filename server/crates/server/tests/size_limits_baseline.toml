@@ -7,7 +7,7 @@
 "server/crates/domain/src/question.rs" = 354
 "server/crates/domain/src/task.rs" = 1613
 "server/crates/server/src/api/collision_tests.rs" = 337
-"server/crates/server/src/api/http.rs" = 460
+"server/crates/server/src/api/http.rs" = 465
 "server/crates/server/src/api/mcp.rs" = 859
 "server/crates/server/src/api/oauth/support.rs" = 484
 "server/crates/server/src/api/oauth/tests_flow.rs" = 717
@@ -17,7 +17,10 @@
 "server/crates/server/src/api/tools.rs" = 3009
 "server/crates/server/src/api/tools_pins_tests.rs" = 4262
 "server/crates/server/src/api/tools_tests.rs" = 5963
+"server/crates/server/src/api/ui.rs" = 221
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
+"server/crates/server/src/board/fields.rs" = 523
+"server/crates/server/src/board/repo.rs" = 634
 "server/crates/server/src/bots/runner.rs" = 364
 "server/crates/server/src/bots/runner_tests.rs" = 3491
 "server/crates/server/src/bots/supervisor.rs" = 640
@@ -35,7 +38,7 @@
 "server/crates/server/src/github/hub_snapshot_tests.rs" = 221
 "server/crates/server/src/github/prgate.rs" = 471
 "server/crates/server/src/github/pv2.rs" = 525
-"server/crates/server/src/main.rs" = 1588
+"server/crates/server/src/main.rs" = 1688
 "server/crates/server/src/mockhub.rs" = 2162
 "server/crates/server/src/prgate.rs" = 323
 "server/crates/server/src/quota_tests.rs" = 270
@@ -73,7 +76,7 @@
 "server/crates/server/tests/toml_port_bind.rs" = 343
 "server/crates/server/tests/wakeup_model_stand_e2e.rs" = 380
 "server/crates/server/tests/wiki_pg_contract.rs" = 351
-"server/crates/server/tests/wiki_route_pg.rs" = 217
+"server/crates/server/tests/wiki_route_pg.rs" = 228
 "server/crates/usecase/src/attachment_guard.rs" = 474
 "server/crates/usecase/src/blobs.rs" = 243
 "server/crates/usecase/src/blobs_tests.rs" = 359
@@ -157,6 +160,12 @@ ordinal = 1
 lines = 540
 
 [[functions]]
+file = "server/crates/server/src/board/fields.rs"
+name = "store"
+ordinal = 1
+lines = 139
+
+[[functions]]
 file = "server/crates/server/src/bots/supervisor.rs"
 name = "compact_pass"
 ordinal = 1
@@ -178,7 +187,7 @@ lines = 112
 file = "server/crates/server/src/main.rs"
 name = "run"
 ordinal = 1
-lines = 672
+lines = 771
 
 [[functions]]
 file = "server/crates/server/src/main.rs"

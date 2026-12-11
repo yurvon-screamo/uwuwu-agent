@@ -383,10 +383,12 @@ impl TaskBoardRepo for PostgresBoard {
         task.apply_fields(fields_of(&client, number).await?);
         let body: String = row.get("body");
         let comments = self.comments_of(number).await?;
+        let comments_total = comments.len();
         Ok(IssueView {
             task,
             body,
             comments,
+            comments_total: Some(comments_total),
         })
     }
 
