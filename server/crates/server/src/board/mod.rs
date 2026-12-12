@@ -10,6 +10,7 @@ pub mod repo_read;
 pub mod repo_repair;
 pub mod repo_write;
 pub mod repo_write2;
+pub mod wakeup;
 
 use crate::db;
 use deadpool_postgres::Pool;
@@ -39,11 +40,17 @@ pub struct PostgresBoard {
     pool: Pool,
     /// (project, board) из конфига: board — имя доски, project — ключ строк.
     boards: Vec<(String, String)>,
+    /// Wakeup тиклупа (#2348): общий инстанс ставит main через with_wakeup.
+    pub(crate) wake: wakeup::TickWakeup,
 }
 
 impl PostgresBoard {
     pub fn new(pool: Pool, boards: Vec<(String, String)>) -> Self {
-        Self { pool, boards }
+        Self {
+            pool,
+            boards,
+            wake: wakeup::TickWakeup::new(),
+        }
     }
 
     pub fn pool(&self) -> &Pool {
