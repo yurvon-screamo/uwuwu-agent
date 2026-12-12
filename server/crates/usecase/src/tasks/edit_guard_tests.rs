@@ -2321,3 +2321,106 @@ async fn review_entry_refused_on_testing_review_edge() {
     );
     assert!(board.writes().is_empty(), "до записи: {:?}", board.writes());
 }
+
+/// Тестер #2352: составной патч одним вызовом с включением automerge —
+/// effective-значение из патча сильнее носителя off: ветка без PR под
+/// вновь включённым automerge в Review не пускается (таблица случаев).
+#[tokio::test]
+async fn review_entry_composite_patch_enabling_automerge_refused() {
+    let board = testing_board();
+    let patch = TaskPatch {
+        automerge: Some(true),
+        ..review_patch()
+    };
+    let err = edit_patch_with(&board, branch_no_pr_fields("off"), patch)
+        .await
+        .expect_err("включение automerge тем же вызовом не открывает петлю демона");
+    assert!(
+        err.to_string().contains("#2352"),
+        "отказ именует строку: {err}"
+    );
+    assert!(board.writes().is_empty(), "до записи: {:?}", board.writes());
+}
+
+/// Тестер #2352: carrier automerge отсутствует — судится как off
+/// (обогащение демона читает отсутствие так же), переход проходит.
+#[tokio::test]
+async fn review_entry_passes_when_carrier_automerge_absent() {
+    let board = testing_board();
+    let fields: Arc<RawFields> = Arc::new(RawFields::new(&[("Branch", "work/task-2352")]));
+    edit_patch_with(&board, fields, review_patch())
+        .await
+        .expect("без ключа automerge строка вне ядра #2352 проходит");
+    assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
+}
+
+/// Тестер #2352: артефакт без ветки (PR-ячейка с wiki-URL, ветки нет) —
+/// демон не кандидат (Vcs::Artifact, гейт PR-формы #1155/#1286), гард
+/// пропускает под включённым automerge.
+#[tokio::test]
+async fn review_entry_passes_for_artifact_without_branch() {
+    let board = testing_board();
+    let fields: Arc<RawFields> = Arc::new(RawFields::new(&[
+        ("PR", "https://github.com/o/r/wiki/a"),
+        (crate::naming::F_AUTOMERGE, "on"),
+    ]));
+    edit_patch_with(&board, fields, review_patch())
+        .await
+        .expect("artifact-носитель демоном не пробуется — переход проходит");
+    assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
+}
+
+/// Тестер #2352: возврат из Needs attention в Review по owner_answer
+/// идёт свежим путём канона — гард судит то же ядро с тем же рецептом
+/// (актор не различается, особого пути владельцу нет).
+#[tokio::test]
+async fn review_entry_needs_attention_edge_refused_with_owner_answer() {
+    let board = board(
+        Status::NeedsAttention,
+        Status::NeedsAttention,
+        Some(Status::NeedsAttention),
+        false,
+    );
+    let patch = TaskPatch {
+        owner_answer: Some("владелец: ок".to_string()),
+        ..review_patch()
+    };
+    let err = edit_patch_with(&board, branch_no_pr_fields("on"), patch)
+        .await
+        .expect_err("возврат из Needs attention в Review тем же ядром отказывается");
+    assert!(
+        err.to_string().contains("#2352"),
+        "отказ именует строку: {err}"
+    );
+    assert!(board.writes().is_empty(), "до записи: {:?}", board.writes());
+}
+
+/// Тестер #2352: короткое ребро ReviewResult → Review с verdict approve
+/// судит карту полей carrier_classes (depth lite + ветка без PR) —
+/// гард отказывает тем же рецептом, reuse-карта не теряет ветку/automerge.
+#[tokio::test]
+async fn review_entry_short_edge_refused_for_branch_without_pr() {
+    let board = board(
+        Status::ReviewResult,
+        Status::ReviewResult,
+        Some(Status::ReviewResult),
+        false,
+    );
+    let fields: Arc<RawFields> = Arc::new(RawFields::new(&[
+        ("Branch", "work/task-2352"),
+        (crate::naming::F_AUTOMERGE, "on"),
+        (crate::naming::F_DEPTH, "lite"),
+    ]));
+    let patch = TaskPatch {
+        verdict: Some(ReviewVerdict::Approve),
+        ..review_patch()
+    };
+    let err = edit_patch_with(&board, fields, patch)
+        .await
+        .expect_err("короткое ребро с approve тем же ядром отказывается");
+    assert!(
+        err.to_string().contains("#2352"),
+        "отказ именует строку: {err}"
+    );
+    assert!(board.writes().is_empty(), "до записи: {:?}", board.writes());
+}
