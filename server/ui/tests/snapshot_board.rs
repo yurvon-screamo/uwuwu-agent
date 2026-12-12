@@ -1,6 +1,6 @@
 //! Снапшоты доски (#1531, матрица #2371): десктоп и мобильная ширина.
 mod common;
-use common::{board_rows, run_snapshot, seed_for_screen, DESKTOP, MOBILE};
+use common::{board_rows, run_snapshot, seed_for_screen, task_card, DESKTOP, MOBILE};
 
 #[test]
 fn board_empty_state_snapshot() {
@@ -20,5 +20,27 @@ fn board_mobile_snapshot() {
         MOBILE,
         |app| seed_for_screen(app, "board-mobile"),
         "board-mobile",
+    );
+}
+
+/// Карточка задачи (#2373): итог слева от параметров двумя столбцами,
+/// постановка ниже — без дублей и пустоты.
+#[test]
+fn board_card_snapshot() {
+    run_snapshot(
+        DESKTOP,
+        |app| {
+            let mut card = task_card(
+                2359,
+                "env-gc: окружения закрытых строк с untracked-грязью молча копятся до ENOSPC хоста",
+            );
+            card.status = "Needs attention".into();
+            card.kind = Some("infrastructure".into());
+            card.priority = "high".into();
+            card.statement = "## Постановка\n\nПолный текст постановки задачи здесь.".into();
+            card.result = "Итог коротко: причина найдена, фикс описан.".into();
+            app.debug_seed_card(card);
+        },
+        "board-card",
     );
 }
