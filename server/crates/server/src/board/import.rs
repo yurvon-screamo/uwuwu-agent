@@ -55,6 +55,20 @@ pub async fn import_hub(
     for (project, board) in boards {
         let rows = hub.read_board(board).await?;
         for task in &rows {
+            // Тёзка чужого репозитория с тем же номером (#2349): глобальный
+            // номер PG схлопнул бы две задачи в одну — пропускаем чужую.
+            let namesakes = hub.rows_with_number(board, task.number()).await?;
+            if super::import_namesake::foreign_namesake(task.title(), &namesakes, hub_repo) {
+                tracing::warn!(
+                    event = "hub.import.foreign_skipped",
+                    project,
+                    board,
+                    number = task.number(),
+                    title = task.title(),
+                    "Импорт хаба: строка-тёзка чужого репозитория пропущена"
+                );
+                continue;
+            }
             super::import_task::import_task(
                 &pool,
                 hub,
