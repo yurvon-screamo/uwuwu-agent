@@ -265,6 +265,11 @@ fn rest_gate_without_or_past_reset_uses_backoff() {
         GhFail::Core {
             reset_epoch: Some(epoch_now - 10),
         },
+        // абсурдный reset из заголовка (ревью #2345 Low): ни паники
+        // переполнения Instant, ни гейта «навсегда» — backoff
+        GhFail::Core {
+            reset_epoch: Some(i64::MAX / 2),
+        },
     ] {
         let gate = RestDeferGate::new();
         assert!(gate.arm(&fail, t0, epoch_now, StdDuration::from_secs(300)));

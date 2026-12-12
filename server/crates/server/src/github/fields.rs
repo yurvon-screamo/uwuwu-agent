@@ -128,7 +128,19 @@ pub struct IssueFields {
 }
 
 impl IssueFields {
+    /// Конструктор с собственным гейтом: только тесты (прод-проводка —
+    /// `new_with_gate` из GitHubHub::new с общим Arc, #2345).
+    #[cfg(test)]
     pub fn new(repo: String, token: String) -> Self {
+        Self::build(repo, token, Arc::new(RestDeferGate::new()))
+    }
+
+    /// Конструктор с общим гейтом хаба (#2345): проводка GitHubHub::new.
+    pub fn new_with_gate(repo: String, token: String, gate: Arc<RestDeferGate>) -> Self {
+        Self::build(repo, token, gate)
+    }
+
+    fn build(repo: String, token: String, gate: Arc<RestDeferGate>) -> Self {
         Self {
             repo,
             token,
@@ -138,15 +150,8 @@ impl IssueFields {
                 .build()
                 .expect("reqwest client"),
             catalog: Mutex::new(None),
-            gate: Arc::new(RestDeferGate::new()),
+            gate,
         }
-    }
-
-    /// Конструктор с общим гейтом хаба (#2345): проводка GitHubHub::new.
-    pub fn new_with_gate(repo: String, token: String, gate: Arc<RestDeferGate>) -> Self {
-        let mut fields = Self::new(repo, token);
-        fields.gate = gate;
-        fields
     }
 
     async fn rest(

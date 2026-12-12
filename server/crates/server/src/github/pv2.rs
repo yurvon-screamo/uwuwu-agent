@@ -117,7 +117,19 @@ pub(crate) fn status_ttl() -> std::time::Duration {
 }
 
 impl Pv2Rest {
+    /// Конструктор с собственным гейтом: только тесты (прод-проводка —
+    /// `new_with_gate` из GitHubHub::new с общим Arc, #2345).
+    #[cfg(test)]
     pub(crate) fn new(repo: String, token: String) -> Self {
+        Self::build(repo, token, Arc::new(RestDeferGate::new()))
+    }
+
+    /// Конструктор с общим гейтом хаба (#2345): проводка GitHubHub::new.
+    pub(crate) fn new_with_gate(repo: String, token: String, gate: Arc<RestDeferGate>) -> Self {
+        Self::build(repo, token, gate)
+    }
+
+    fn build(repo: String, token: String, gate: Arc<RestDeferGate>) -> Self {
         Self {
             repo,
             token,
@@ -131,15 +143,8 @@ impl Pv2Rest {
             )),
             items: TtlCache::new(items_ttl()),
             status_wt: TtlCache::new(status_ttl()),
-            gate: Arc::new(RestDeferGate::new()),
+            gate,
         }
-    }
-
-    /// Конструктор с общим гейтом хаба (#2345): проводка GitHubHub::new.
-    pub(crate) fn new_with_gate(repo: String, token: String, gate: Arc<RestDeferGate>) -> Self {
-        let mut rest = Self::new(repo, token);
-        rest.gate = gate;
-        rest
     }
 
     fn owner(&self) -> UsecaseResult<&str> {
