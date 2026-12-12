@@ -21,7 +21,7 @@
 "server/crates/server/src/api/ui_crons.rs" = 273
 "server/crates/server/src/api/ui_repair.rs" = 228
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
-"server/crates/server/src/board/mod.rs" = 309
+"server/crates/server/src/board/mod.rs" = 316
 "server/crates/server/src/board/repo_repair.rs" = 217
 "server/crates/server/src/board/repo_write.rs" = 215
 "server/crates/server/src/board/repo_write2.rs" = 218
@@ -34,7 +34,7 @@
 "server/crates/server/src/gitea_tests.rs" = 271
 "server/crates/server/src/github/prgate.rs" = 436
 "server/crates/server/src/github/prgate_tests.rs" = 466
-"server/crates/server/src/main.rs" = 1457
+"server/crates/server/src/main.rs" = 1491
 "server/crates/server/src/mockhub.rs" = 2028
 "server/crates/server/src/prgate.rs" = 323
 "server/crates/server/src/quota_tests.rs" = 270
@@ -47,7 +47,7 @@
 "server/crates/server/src/task_env_sh_tests.rs" = 520
 "server/crates/server/src/wiki/postgres_wiki.rs" = 301
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 268
-"server/crates/server/tests/board_pg_contract.rs" = 298
+"server/crates/server/tests/board_pg_contract.rs" = 432
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 284
 "server/crates/server/tests/common/mod.rs" = 201
 "server/crates/server/tests/common/stand.rs" = 710
@@ -171,13 +171,13 @@ lines = 255
 file = "server/crates/server/src/main.rs"
 name = "run"
 ordinal = 1
-lines = 261
+lines = 263
 
 [[functions]]
 file = "server/crates/server/src/main.rs"
 name = "tick_loop"
 ordinal = 1
-lines = 106
+lines = 129
 
 [[functions]]
 file = "server/crates/usecase/src/crons.rs"

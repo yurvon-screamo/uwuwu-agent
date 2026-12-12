@@ -56,7 +56,7 @@ impl PostgresBoard {
             &format!("{{\"comment\":{id}}}"),
         )
         .await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(PostedComment {
             node_id,
             database_id: Some(id as u64),
@@ -107,7 +107,7 @@ impl PostgresBoard {
             &format!("{{\"status\":\"{name}\"}}"),
         )
         .await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(Repair::Done)
     }
 
@@ -129,7 +129,7 @@ impl PostgresBoard {
         .await
         .map_err(db::map_err)?;
         event_as(&tx, Some(number as i64), actor_kind, None, "reopen", "{}").await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(Repair::Done)
     }
 
@@ -163,7 +163,7 @@ impl PostgresBoard {
             "{}",
         )
         .await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(Repair::Done)
     }
 
@@ -185,7 +185,7 @@ impl PostgresBoard {
         .await
         .map_err(db::map_err)?;
         event_as(&tx, Some(number as i64), actor_kind, None, "restore", "{}").await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(Repair::Done)
     }
 }
@@ -211,7 +211,7 @@ impl PostgresBoard {
             return Err(not_found(number));
         }
         event(&tx, Some(number as i64), op, "{}").await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(())
     }
 }

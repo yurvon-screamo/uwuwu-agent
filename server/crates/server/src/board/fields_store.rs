@@ -146,7 +146,7 @@ impl PostgresBoard {
             }
         }
         event(&tx, Some(number as i64), "edit_fields", "{}").await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(())
     }
 }

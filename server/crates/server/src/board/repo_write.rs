@@ -72,7 +72,7 @@ impl PostgresBoard {
             .map_err(db::map_err)?;
         }
         event(&tx, Some(number as i64), "edit_fields", "{}").await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(())
     }
 
@@ -96,7 +96,7 @@ impl PostgresBoard {
         .await
         .map_err(db::map_err)?;
         event(&tx, Some(number as i64), "clear_session", "{}").await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(())
     }
 
@@ -130,7 +130,7 @@ impl PostgresBoard {
             &format!("{{\"comment\":{}}}", id),
         )
         .await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(PostedComment {
             node_id,
             database_id: Some(id as u64),
@@ -179,7 +179,7 @@ impl PostgresBoard {
         .await
         .map_err(db::map_err)?;
         event(&tx, Some(number as i64), "claim", "{}").await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(())
     }
 

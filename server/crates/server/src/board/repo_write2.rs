@@ -58,7 +58,7 @@ impl PostgresBoard {
         .await
         .map_err(db::map_err)?;
         event(&tx, Some(number), "create", "{}").await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(number as u64)
     }
 
@@ -124,7 +124,7 @@ impl PostgresBoard {
             return Err(not_found(number));
         }
         event(&tx, Some(number as i64), "close", "{}").await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(())
     }
 
@@ -169,7 +169,7 @@ impl PostgresBoard {
         .await
         .map_err(db::map_err)?;
         event(&tx, Some(number as i64), "body_replace", "{}").await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(())
     }
 
