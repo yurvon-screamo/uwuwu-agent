@@ -1,6 +1,6 @@
 {
-  "name": "uwuwu — задачи",
-  "short_name": "uwuwu",
+  "name": "Uwuwu.Agent",
+  "short_name": "Uwuwu.Agent",
   "description": "Доска задач, цели и расписание uwuwu",
   "start_url": "/",
   "scope": "/",
