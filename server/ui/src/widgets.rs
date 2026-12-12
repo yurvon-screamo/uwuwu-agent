@@ -205,6 +205,7 @@ pub fn plural(n: usize, one: &str, few: &str, many: &str) -> String {
 // --- Дата/время из unix-ms (без chrono: wasm — локальная зона JS Date,
 // native-тесты — UTC по алгоритму civil_from_days) ---
 
+#[cfg(not(target_arch = "wasm32"))]
 fn civil_from_days(z_in: i64) -> (i64, u32, u32) {
     let z = z_in + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -229,13 +230,13 @@ fn dt_parts(ms: i64) -> (i64, u32, u32, u32, u32) {
 
 #[cfg(target_arch = "wasm32")]
 fn dt_parts(ms: i64) -> (i64, u32, u32, u32, u32) {
-    let d = js_sys::Date::new(&js_sys::JsValue::from(ms as f64));
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from(ms as f64));
     (
         d.get_full_year() as i64,
-        (d.get_month() + 1) as u32,
-        d.get_date() as u32,
-        d.get_hours() as u32,
-        d.get_minutes() as u32,
+        d.get_month() + 1,
+        d.get_date(),
+        d.get_hours(),
+        d.get_minutes(),
     )
 }
 
