@@ -11,7 +11,7 @@
 mod common;
 
 use common::stand::{
-    e2e_enabled, log_tail, mcp_call_full, mcp_raw, spawn_stand, DirGuard, StandOptions,
+    e2e_enabled, log_tail, mcp_call_full, mcp_raw, spawn_stand, stand_dir, StandOptions,
 };
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
@@ -36,10 +36,7 @@ async fn comments_window_over_the_wire() {
         println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
         return;
     }
-    let dir =
-        std::env::temp_dir().join(format!("comments-window-2331-stand-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let _dir_guard = DirGuard(dir.clone());
+    let dir = stand_dir("comments-window-2331-stand");
     let stand = spawn_stand(
         &dir,
         StandOptions {

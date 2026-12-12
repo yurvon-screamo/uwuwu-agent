@@ -55,6 +55,64 @@ impl Drop for Stand {
         let _ = self.mock.kill();
         let _ = self.server.wait();
         let _ = self.mock.wait();
+        // Владелец каталога — Stand (#2273): зелёный путь убирает, а
+        // падение потока или UWUWU_KEEP_STAND=1 оставляют улику с логами
+        // и называют путь в stderr — иначе красный стенд разбирают вслепую.
+        if stand_dir_kept() {
+            eprintln!("stand dir kept: {}", self.dir.display());
+        } else {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+/// Каталог стенда удержать, а не убрать: поток падает (unwind) или
+/// оператор попросил улику env-переменной (образец — `KEEP=1` в
+/// `server/ops/stand/e2e.sh`).
+fn stand_dir_kept() -> bool {
+    std::thread::panicking() || std::env::var("UWUWU_KEEP_STAND").ok().as_deref() == Some("1")
+}
+
+/// Каталог стенда: `<temp>/<tag>-<pid>`, пре-вайп и создание внутри.
+/// Инвариант тега (#2273): тег обязан различать тесты внутри одного
+/// бинаря — pid общий на бинарь, параллельные тесты одного файла несут
+/// разные теги. Владелец каталога после спавна — `Stand` (Drop убирает
+/// или удерживает с названным путём).
+pub fn stand_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("stand dir");
+    dir
+}
+
+/// Падение спавна до рождения `Stand` (#2273): при unwind называет
+/// каталог той же строкой, что Drop у Stand. Снимается (disarm) сразу
+/// после конструкции Stand — дальше владение у него.
+struct DirKeepOnPanic {
+    dir: PathBuf,
+    armed: bool,
+}
+
+impl Drop for DirKeepOnPanic {
+    fn drop(&mut self) {
+        if self.armed && std::thread::panicking() {
+            eprintln!("stand dir kept: {}", self.dir.display());
+        }
+    }
+}
+
+/// Дочь, уже заспавненная до конструкции `Stand`: при unwind убивается
+/// и убирается, а не становится сиротой. Снимается при переносе в Stand.
+struct KillOnDrop {
+    child: Option<Child>,
+}
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -237,6 +295,13 @@ pub async fn spawn_stand_tweaked(
     opts: StandOptions<'_>,
     tweak: &dyn Fn(&mut String),
 ) -> Stand {
+    // Гард каталога — первой строкой: любое падение спавна ниже (порт,
+    // прокси, замыкание, конфиг, логи, exe, дети, health, OAuth) идёт
+    // через unwind при живом каталоге (#2273).
+    let mut keep_guard = DirKeepOnPanic {
+        dir: dir.to_path_buf(),
+        armed: true,
+    };
     let server_port = free_port();
     let mock_port = free_port();
     // config_extra — до первой секции: верхнеуровневые ключи (sweep_days,
@@ -306,6 +371,12 @@ pub async fn spawn_stand_tweaked(
         .stderr(Stdio::from(server_log))
         .spawn()
         .expect("spawn uwuwu-server");
+    // Сервер уже жив, Stand ещё нет: падение health/OAuth ниже обязано
+    // убить его при unwind (порядок дропов: сначала дети, потом
+    // сообщение о каталоге — keep_guard объявлен раньше).
+    let mut server_guard = KillOnDrop {
+        child: Some(server),
+    };
 
     let http = reqwest::Client::new();
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -341,10 +412,12 @@ pub async fn spawn_stand_tweaked(
         .spawn()
         .expect("spawn mock_opencode");
 
+    // Дальше владение у Stand: гарды снимаются, дети переезжают в него.
+    keep_guard.armed = false;
     Stand {
         dir: dir.to_path_buf(),
         mock,
-        server,
+        server: server_guard.child.take().expect("server ещё под гардом"),
         port: server_port,
         mock_port,
         token,
@@ -373,16 +446,6 @@ async fn health(http: &reqwest::Client, port: u16, deadline: Instant) -> bool {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     false
-}
-
-/// Каталог стенда убирается и при панике теста (Drop-гард тестера):
-/// иначе упавший прогон оставляет временный каталог с процессами.
-pub struct DirGuard(pub std::path::PathBuf);
-
-impl Drop for DirGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 /// Сырой JSON-RPC вызов по проводу стенда (#2331): нужен тестам,

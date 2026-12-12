@@ -16,7 +16,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, stand_dir, StandOptions};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -27,7 +27,7 @@ async fn cron_fire_machine_accounting_without_journal() {
         return;
     }
 
-    let dir = std::env::temp_dir().join(format!("cron-stand-e2e-{}", std::process::id()));
+    let dir = stand_dir("cron-stand-e2e");
 
     let masters = json!({
         "cron/e2e-zayavitel/README": "---\ntitle: E2E заявитель\nschedule: 1m\nproject: stand\n---\n\nЗаявитель: находка → заявка. Журнала нет.\n",
@@ -162,7 +162,6 @@ async fn cron_fire_machine_accounting_without_journal() {
     );
 
     drop(stand);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -176,7 +175,7 @@ async fn corrupt_state_restart_anchors_without_catchup() {
         return;
     }
 
-    let dir = std::env::temp_dir().join(format!("cron-stand-e2e-corrupt-{}", std::process::id()));
+    let dir = stand_dir("cron-stand-e2e-corrupt");
     let masters = json!({
         "cron/e2e-zayavitel/README": "---\ntitle: E2E заявитель\nschedule: 1m\nproject: stand\n---\n\nЗаявитель: находка → заявка.\n",
         "cron/e2e-isp/README": "---\ntitle: E2E исполнитель\nschedule: 1m\nproject: stand\n---\n\nИсполнитель: тихий тик.\n"
@@ -270,5 +269,4 @@ async fn corrupt_state_restart_anchors_without_catchup() {
     );
 
     drop(stand);
-    let _ = std::fs::remove_dir_all(&dir);
 }

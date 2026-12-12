@@ -34,9 +34,16 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    phase 2: auto-coverage, cover the change with tests so a regression cannot pass unnoticed.
    These are phases, not a choice. In both: the main scenario first, edge cases after it.
 4. **Other quality checks**: CI green — use the single CI watcher form of the general canon:
-   one foreground `gh pr checks --watch`; a watcher past the shell timeout moves to the
-   background — wait for its completion notification, no second watcher and no polling (see Phase 1);
-   the report in the body matches the checklist
+   one foreground `gh pr checks <URL> --required --watch`; a watcher past the shell timeout moves to the
+   background — wait for its completion notification, no second watcher and no polling (see Phase 1).
+   Only required checks (the merge gate, e.g. `CI Gate`) decide the verdict: a red non-required check
+   such as CodeQL goes into the report, not into a `fail`. If the gate has not been reported yet
+   (`no required checks reported` or `no checks reported on the '<branch>' branch`),
+   first confirm a CI run exists for the head commit
+   (`gh run list --commit <sha> --workflow <workflow>`): no run means CI never started — report it,
+   do not watch a nonexistent run; with a run present, wait for it (`gh run watch <ci-run-id>`) and
+   repeat the required watcher. When the repository has no required checks at all, use the plain
+   watcher (`gh pr checks <URL> --watch`) once that CI run finishes. The report in the body matches the checklist
    canon (`~/uwuwu-agent/TASK-TEMPLATE.md` — the agent's master-checkout file, not in the wiki);
    the project docs were not left lying: topology/commands/statuses from
    the change are reflected in the Stack/Runbooks, if they should be.
@@ -133,9 +140,10 @@ and do everything they would do.
 
 **Long runs and their progress.** A capture or `gh run watch` — start it with the shell tool's
 background flag and keep working; the tool notifies you when it ends. The CI watcher follows the
-general canon: one foreground `gh pr checks --watch`; a watcher past the shell timeout moves to
-the background — wait for its completion notification, no second watcher and no polling. Read
-progress from the run's artifacts: frame timestamps (for example `/tmp/opencode/<task>/shots/<label>`),
+general canon: one foreground `gh pr checks <URL> --required --watch`; a watcher past the shell
+timeout moves to the background — wait for its completion notification, no second watcher and no
+polling. Non-required checks (CodeQL and friends) are not watched for the verdict. Read
+progress from the run's artifacts: frame timestamps (for example `<env>/scratch/shots/<label>`),
 fresh `test-results/*/error-context.md`. A `| tail -80` log stays empty until the run ends — it is
 not progress. A `while kill -0 <pid>; do sleep 15; done` guard that never checks artifacts is not
 waiting.

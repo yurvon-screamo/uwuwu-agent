@@ -21,31 +21,11 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, stand_dir};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
-
-struct ComplexityTempDirGuard(PathBuf);
-
-impl ComplexityTempDirGuard {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "complexity-e2e-{}-{}",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("test")
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        Self(path)
-    }
-}
-
-impl Drop for ComplexityTempDirGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// Явная карта: три разных raw, чтобы сдвиг был виден как смена уровня алиаса.
 const CONFIG_EXTRA: &str = "[executor.model_aliases]\n\
@@ -184,9 +164,12 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
         return;
     }
 
-    let dir = ComplexityTempDirGuard::new();
+    let dir = stand_dir(&format!(
+        "complexity-e2e-{}",
+        std::thread::current().name().unwrap_or("test")
+    ));
     let stand = spawn_stand(
-        &dir.0,
+        &dir,
         common::stand::StandOptions {
             mock_env: &[],
             config_extra: CONFIG_EXTRA,
@@ -330,23 +313,23 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     // проверяемый ревью-спавн; поле снимается строго нужной стадии.
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
-        let captured = captured_models(&dir.0);
+        let captured = captured_models(&dir);
         if captured.contains_key(&(high, "developer".to_string()))
             && captured.contains_key(&(low, "code-quality-reviewer".to_string()))
-            && spawn_fields(&dir.0, high, "Dev").is_some()
-            && spawn_fields(&dir.0, low, "ResultReview").is_some()
+            && spawn_fields(&dir, high, "Dev").is_some()
+            && spawn_fields(&dir, low, "ResultReview").is_some()
         {
             break;
         }
         assert!(
             Instant::now() < deadline,
             "спавны/поля не дошли: capture={captured:?}\nserver: {}",
-            log_tail(&dir.0.join("server.log"))
+            log_tail(&dir.join("server.log"))
         );
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
-    let captured = captured_models(&dir.0);
+    let captured = captured_models(&dir);
     assert_eq!(
         captured
             .get(&(high, "developer".to_string()))
@@ -362,12 +345,12 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
         "low: ревьювер едет на common, базовый smart не просочился"
     );
 
-    let high_fields = spawn_fields(&dir.0, high, "Dev").expect("поля high-спавна");
+    let high_fields = spawn_fields(&dir, high, "Dev").expect("поля high-спавна");
     assert_eq!(high_fields["complexity"], "high");
     assert_eq!(high_fields["shift"], 1);
     assert_eq!(high_fields["alias"], "common");
     assert_eq!(high_fields["model"], COMMON_LOG);
-    let low_fields = spawn_fields(&dir.0, low, "ResultReview").expect("поля low-спавна");
+    let low_fields = spawn_fields(&dir, low, "ResultReview").expect("поля low-спавна");
     assert_eq!(low_fields["complexity"], "low");
     assert_eq!(low_fields["shift"], -1);
     assert_eq!(low_fields["alias"], "common");

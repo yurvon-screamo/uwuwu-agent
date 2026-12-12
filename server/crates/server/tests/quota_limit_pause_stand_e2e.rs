@@ -24,7 +24,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, stand_dir, StandOptions};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -163,8 +163,7 @@ async fn limit_pause_holds_row_then_releases_when_window_drains() {
         return;
     }
 
-    let dir = std::env::temp_dir().join(format!("quota-stand-e2e-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = stand_dir("quota-stand-e2e");
 
     let pct = Arc::new(AtomicU8::new(100)); // окно исчерпано
     let bad = Arc::new(AtomicU8::new(0)); // 401-ответы мока: нарушение контракта
@@ -358,5 +357,4 @@ async fn limit_pause_holds_row_then_releases_when_window_drains() {
     );
 
     drop(stand);
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,6 +1,10 @@
 //! PR-шлюз проекта: GitHub REST (пробы/мерж) — реализация PrGateway.
 
 use super::http_timeout;
+use super::prgate_checks::{
+    analysis_failed, classify_required_checks, decode_response, graphql_contexts,
+    REQUIRED_CHECKS_QUERY,
+};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use uwuwu_usecase::{PrGateway, PrProbe, PrState};
@@ -30,24 +34,76 @@ pub fn parse_pr_url(url: &str) -> Option<(String, String, u64)> {
     Some((owner, repo, number))
 }
 
-/// Чек-раны → вердикт: Some(true) зелёный, Some(false) красный, None —
-/// есть незавершённые раны (pending). Пусто (CI выключен/не настроен) —
-/// зелёный: мерж-гейт только CI-red. Ран без conclusion (queued/
-/// in_progress) — pending, не зелёный (#1232: прежний `unwrap_or(true)`
-/// пропускал мерж при бегущих чеках).
-fn classify_check_runs(runs: &[Value]) -> Option<bool> {
-    if runs.is_empty() {
-        return Some(true);
+/// GraphQL node id PR лежит в `node_id`, а не в числовом `id`
+/// (проверено на живом `GET /pulls/{n}`: `id` — число, `node_id` — строка).
+fn pr_node_id(pr: &Value) -> UsecaseResult<&str> {
+    pr["node_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| UsecaseError::Pr("probe pulls: нет node_id PR".into()))
+}
+
+/// `mergeable_state` — собственный вердикт GitHub о готовности PR к мержу
+/// (с учётом ruleset и code quality). `unstable` означает, что required
+/// satisfied, а красные чеки не-required — мерж разрешён. Остальные
+/// состояния (`blocked`, `behind`, `dirty`, `unknown`) — не зелёный:
+/// адаптер ждёт следующий тик, а не получает 405 от merge API.
+fn merge_state_allows(state: &str) -> bool {
+    matches!(state, "clean" | "unstable")
+}
+
+/// Чистая композиция ответа адаптера: `mergeable` из REST,
+/// `mergeable_state` GitHub, вердикт required-чеков, свежесть базы
+/// (#2189) и терминальный провал анализа. Конфликт остаётся открытым
+/// PR — его bounce делает потребитель по `mergeable: false`.
+///
+/// Терминальные состояния, которые сами не рассосутся, не уходят в
+/// молчаливое ожидание: упавший анализ при зелёном required и
+/// удерживающем GitHub PR — красный вердикт (bounce потребителя), а
+/// `behind` при strict-политике — зелёный с несвежей базой (bounce
+/// «обнови ветку» того же потребителя). Явные исключения, остающиеся
+/// в ожидании: блок по алерту при успешно завершённом анализе (гейт
+/// ruleset выше порога) и прочие правила refs (деплойменты и т.п.) —
+/// причина видна в merge-боксе PR, строка ждёт в Review фикса на ветке.
+fn compose_pr_state(
+    mergeable: bool,
+    merge_state: &str,
+    verdict: Option<bool>,
+    base_fresh: bool,
+    analysis_failed: bool,
+) -> PrState {
+    if !mergeable {
+        return PrState::Open {
+            mergeable: false,
+            ci_green: verdict.unwrap_or(false),
+            base_fresh,
+        };
     }
-    let mut any_red = false;
-    for r in runs {
-        match r["conclusion"].as_str() {
-            Some("success") | Some("skipped") | Some("neutral") => {}
-            Some(_) => any_red = true,
-            None => return None,
-        }
+    match verdict {
+        Some(false) => PrState::Open {
+            mergeable: true,
+            ci_green: false,
+            base_fresh,
+        },
+        Some(true) if merge_state_allows(merge_state) => PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            base_fresh,
+        },
+        // GitHub держит PR, а анализ уже упал: ждать нечего — красный.
+        Some(true) if analysis_failed && !merge_state_allows(merge_state) => PrState::Open {
+            mergeable: true,
+            ci_green: false,
+            base_fresh: true,
+        },
+        // Strict-база ушла: потребитель скажет «обнови ветку» по свежести.
+        Some(true) if merge_state == "behind" => PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            base_fresh: false,
+        },
+        _ => PrState::Pending,
     }
-    Some(!any_red)
 }
 
 /// Свежесть базы (#2189): зелёный чек — снимок merge-рефа на момент рана.
@@ -101,31 +157,72 @@ impl GhPrGateway {
             .text()
             .await
             .map_err(|e| UsecaseError::Pr(format!("body {path}: {e}")))?;
-        if let Some(fail) = crate::gherr::classify(status, &headers) {
-            return Err(UsecaseError::Pr(format!("pr gate {path}: {fail}")));
-        }
-        let value = if text.trim().is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_str(&text).unwrap_or(Value::Null)
-        };
+        let value = decode_response(status, headers, text, &format!("pr gate {path}"))?;
         Ok((status, value))
     }
 
-    /// CI-вердикт по чек-ранам head-коммита: Some(true) — зелёный,
-    /// Some(false) — красный, None — есть незавершённые раны (pending).
-    async fn ci_verdict(&self, owner: &str, repo: &str, sha: &str) -> UsecaseResult<Option<bool>> {
-        let (status, body) = self
-            .get(&format!("/repos/{owner}/{repo}/commits/{sha}/check-runs"))
-            .await?;
+    async fn graphql(&self, query: &str, variables: Value) -> UsecaseResult<Value> {
+        let resp = self
+            .http
+            .post("https://api.github.com/graphql")
+            .bearer_auth(&self.token)
+            .header("Accept", "application/vnd.github+json")
+            .json(&json!({ "query": query, "variables": variables }))
+            .send()
+            .await
+            .map_err(|e| UsecaseError::Pr(format!("graphql transport: {e}")))?;
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| UsecaseError::Pr(format!("graphql body: {e}")))?;
+        let body = decode_response(status, headers, text, "pr gate graphql")?;
         if !status.is_success() {
-            // 403 сюда не доходит — gherr::classify выше отдаёт громкий Err
-            // (rate limit/permission); ветка осмысленна для 404 и прочих
-            // не-success: нет чеков — считаем зелёным (мерж-гейт только CI-ред)
-            return Ok(Some(true));
+            return Err(UsecaseError::Pr(format!("pr gate graphql: HTTP {status}")));
         }
-        let runs = body["check_runs"].as_array().cloned().unwrap_or_default();
-        Ok(classify_check_runs(&runs))
+        if let Some(fail) = crate::gherr::classify_gql_errors(&body) {
+            return Err(UsecaseError::Pr(format!("pr gate graphql: {fail}")));
+        }
+        if let Some(errors) = body["errors"].as_array().filter(|e| !e.is_empty()) {
+            return Err(UsecaseError::Pr(format!(
+                "pr gate graphql errors: {}",
+                errors[0]["message"].as_str().unwrap_or("unknown")
+            )));
+        }
+        if !body.is_object() || body.get("data").is_none() {
+            return Err(UsecaseError::Pr("pr gate graphql: не-JSON ответ".into()));
+        }
+        Ok(body)
+    }
+
+    /// CI-вердикт по required-чекам PR: Some(true) — зелёный,
+    /// Some(false) — красный, None — required ещё в работе (pending).
+    /// Не-required чеки в вердикт не входят; разрешение мержа адаптер
+    /// берёт из `mergeable_state`, а не из догадок о правилах репозитория.
+    async fn ci_verdict(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u64,
+        pr_node_id: &str,
+    ) -> UsecaseResult<(Option<bool>, bool)> {
+        let body = self
+            .graphql(
+                REQUIRED_CHECKS_QUERY,
+                json!({
+                    "owner": owner,
+                    "repo": repo,
+                    "number": number,
+                    "prId": pr_node_id,
+                }),
+            )
+            .await?;
+        let Some(nodes) = graphql_contexts(&body)? else {
+            // больше страницы чеков — вердикт неполный, лучше pending
+            return Ok((None, false));
+        };
+        Ok((classify_required_checks(&nodes), analysis_failed(&nodes)))
     }
 
     /// Свежесть базы по снимку рана против текущего конца ветки (#2189):
@@ -195,22 +292,24 @@ impl GhPrGateway {
         let Some(mergeable) = pr["mergeable"].as_bool() else {
             return Ok(Some(PrState::Pending));
         };
-        let sha = pr["head"]["sha"].as_str().unwrap_or_default().to_string();
-        let Some(ci_green) = self.ci_verdict(owner, repo, &sha).await? else {
-            return Ok(Some(PrState::Pending));
-        };
-        // Свежесть базы проверяем только при «мерж напрашивается»: конфликт
-        // и красный CI и так закрывают вердикт, лишние GET не нужны.
-        let base_fresh = if mergeable && ci_green {
+        let pr_node_id = pr_node_id(&pr)?;
+        // `mergeable_state` — verdict GitHub; required-чеки адаптера дают
+        // красный/pending, но зелёный ветки не должен оборачиваться в
+        // 405 и bounce, пока GitHub держит PR (gate ещё не отрепорчен,
+        // ruleset code_scanning, устаревшая база).
+        let state = pr["mergeable_state"].as_str().unwrap_or("unknown");
+        let (verdict, failed) = self.ci_verdict(owner, repo, number, pr_node_id).await?;
+        // Свежесть базы проверяем только при «мерж напрашивается»
+        // (#2189): конфликт и красный/ожидающий CI закрывают вердикт без GET.
+        let imminent = mergeable && verdict == Some(true) && merge_state_allows(state);
+        let base_fresh = if imminent {
             self.base_fresh(owner, repo, &pr).await?
         } else {
             true
         };
-        Ok(Some(PrState::Open {
-            mergeable,
-            ci_green,
-            base_fresh,
-        }))
+        Ok(Some(compose_pr_state(
+            mergeable, state, verdict, base_fresh, failed,
+        )))
     }
 
     async fn probe_by_branch(
@@ -333,139 +432,5 @@ impl PrGateway for GhPrGateway {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pick_branch_pr_prefers_open_over_closed() {
-        // #1519, ревью Common: state=all — открытый PR предпочтительнее
-        // закрытых/смерженных предшественников той же ветки
-        assert_eq!(pick_branch_pr(&[(7, false), (9, true)]), Some(9));
-        assert_eq!(pick_branch_pr(&[(9, true), (7, false)]), Some(9));
-        // открытых нет — первый из списка (свежайший смерженный/закрытый)
-        assert_eq!(pick_branch_pr(&[(7, false)]), Some(7));
-        assert_eq!(pick_branch_pr(&[]), None);
-    }
-
-    #[test]
-    fn parses_pr_urls() {
-        assert_eq!(
-            parse_pr_url("https://github.com/yurvon-screamo/uwuwu-agent/pull/293"),
-            Some(("yurvon-screamo".into(), "uwuwu-agent".into(), 293))
-        );
-        assert_eq!(parse_pr_url("https://github.com/a/b/pull/x"), None);
-        assert_eq!(parse_pr_url("мусор"), None);
-    }
-
-    #[test]
-    fn classify_check_runs_empty_is_green() {
-        // CI выключен/не настроен — мерж-гейт только CI-red (#1232,
-        // биллинг Actions снят: чеков нет, автомерж не молчит)
-        assert_eq!(classify_check_runs(&[]), Some(true));
-    }
-
-    #[test]
-    fn classify_check_runs_success_skipped_neutral_is_green() {
-        let runs = vec![
-            json!({ "conclusion": "success" }),
-            json!({ "conclusion": "skipped" }),
-            json!({ "conclusion": "neutral" }),
-        ];
-        assert_eq!(classify_check_runs(&runs), Some(true));
-    }
-
-    #[test]
-    fn classify_check_runs_failure_is_red() {
-        let runs = vec![
-            json!({ "conclusion": "success" }),
-            json!({ "conclusion": "failure" }),
-        ];
-        assert_eq!(classify_check_runs(&runs), Some(false));
-    }
-
-    #[test]
-    fn classify_check_runs_unfinished_is_pending() {
-        // queued/in_progress — ран без conclusion: вердикт следующего
-        // прогона, не зелёный (баг #1232: unwrap_or(true) пропускал мерж)
-        let runs = vec![
-            json!({ "conclusion": "success" }),
-            json!({ "status": "in_progress" }),
-        ];
-        assert_eq!(classify_check_runs(&runs), None);
-        let queued = vec![json!({ "status": "queued", "conclusion": null })];
-        assert_eq!(classify_check_runs(&queued), None);
-    }
-
-    #[test]
-    fn base_fresh_when_test_merge_parent_is_current_tip() {
-        // merge_commit_sha — test-мерж: его первый родитель — база на момент
-        // сборки merge-рефа; совпадает с концом ветки — сочетание проверено
-        let pr = json!({ "merge_commit_sha": "test-merge", "base": { "sha": "old-base" } });
-        assert!(classify_base_fresh(&pr, Some("base-now"), Some("base-now")));
-    }
-
-    #[test]
-    fn base_stale_when_test_merge_parent_lags_current_tip() {
-        // #2189: инцидент origa#1067 — master ушёл после рана, текстового
-        // конфликта нет; первый родитель позади конца ветки — не мержим
-        let pr = json!({ "merge_commit_sha": "test-merge", "base": { "sha": "old-base" } });
-        assert!(!classify_base_fresh(
-            &pr,
-            Some("base-at-run"),
-            Some("base-now")
-        ));
-    }
-
-    #[test]
-    fn base_fallback_is_snapshot_not_freshness_proof() {
-        // Ревью #2189: при merge_commit_sha=null base.sha — снимок на момент
-        // последнего расчёта мержабельности, не живой конец ветки. Пиним
-        // поведение честно: расхождение — false (fail-closed), совпадение
-        // допускается как консервативный фолбэк, а не доказательство свежести
-        let pr = json!({ "merge_commit_sha": null, "base": { "sha": "base-now" } });
-        assert!(classify_base_fresh(&pr, None, Some("base-now")));
-        let stale = json!({ "merge_commit_sha": null, "base": { "sha": "base-at-open" } });
-        assert!(!classify_base_fresh(&stale, None, Some("base-now")));
-    }
-
-    #[test]
-    fn base_fresh_fail_closed_on_missing_data() {
-        // Недочитанный родитель/конец ветки — свежесть не доказана; при
-        // наличии test-мержа не подменяем его устаревшим base.sha
-        let pr = json!({ "merge_commit_sha": "test-merge", "base": { "sha": "base-now" } });
-        assert!(!classify_base_fresh(&pr, None, Some("base-now")));
-        assert!(!classify_base_fresh(&pr, Some("base-now"), None));
-        let empty = json!({});
-        assert!(!classify_base_fresh(&empty, None, Some("base-now")));
-    }
-
-    #[test]
-    fn rejects_non_pull_urls() {
-        // #1155: артефакт/чужие сущности не пробуются как PR
-        assert_eq!(
-            parse_pr_url("https://github.com/a/b/issues/52"),
-            None,
-            "issue-URL — не PR"
-        );
-        assert_eq!(
-            parse_pr_url("https://github.com/a/b/blob/main/docs/x.md"),
-            None,
-            "вики-артефакт"
-        );
-        assert_eq!(
-            parse_pr_url("https://github.com/a/b/blob/123/x"),
-            None,
-            "число в пути без pull больше не парсится"
-        );
-        assert_eq!(
-            parse_pr_url("https://git.saas.example/a/b/pulls/9"),
-            None,
-            "чужой вендор"
-        );
-        assert_eq!(
-            parse_pr_url("https://github.com/a/b/pull/293/files"),
-            None,
-            "хвост за номером — не canonical"
-        );
-    }
-}
+#[path = "prgate_tests.rs"]
+mod tests;

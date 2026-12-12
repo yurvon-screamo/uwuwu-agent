@@ -4,6 +4,7 @@
 mod fields;
 mod hub;
 mod prgate;
+mod prgate_checks;
 mod pv2;
 mod pv2_parse;
 #[cfg(test)]

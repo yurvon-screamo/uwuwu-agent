@@ -19,7 +19,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, stand_dir, StandOptions};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -118,8 +118,7 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
         return;
     }
 
-    let dir = std::env::temp_dir().join(format!("wakeup-model-stand-e2e-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = stand_dir("wakeup-model-stand-e2e");
     let stand = spawn_stand(
         &dir,
         StandOptions {
@@ -279,7 +278,6 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
     );
 
     drop(stand);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Карта без варианта: живой opencode отдаёт `"variant":"default"`, поэтому
@@ -292,9 +290,7 @@ async fn wakeup_without_variant_does_not_loop_model_switch() {
         return;
     }
 
-    let dir =
-        std::env::temp_dir().join(format!("wakeup-novariant-stand-e2e-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = stand_dir("wakeup-novariant-stand-e2e");
     let stand = spawn_stand(
         &dir,
         StandOptions {
@@ -376,5 +372,4 @@ async fn wakeup_without_variant_does_not_loop_model_switch() {
     );
 
     drop(stand);
-    let _ = std::fs::remove_dir_all(&dir);
 }
