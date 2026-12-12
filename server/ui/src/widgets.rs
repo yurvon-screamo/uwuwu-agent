@@ -1,0 +1,373 @@
+//! Общие виджеты макета Stitch (#2370): пилюли, кнопки, eyebrow-строки,
+//! счётчики, модальное окно (дим-подложка + шапка с × + футер).
+//! Геометрия — только нативные примитивы egui (Frame/horizontal/Grid),
+//! ручной раскладки по пикселям здесь нет, кроме самого окна модалки.
+
+use crate::theme::{self, Pill};
+use egui::{
+    Align2, Area, Color32, CornerRadius, Id, Label, Layout, Margin, Pos2, Rect, RichText, Sense,
+    Stroke,
+};
+
+/// Пилюля свойства (rounded-full): фон/рамка/текст из `theme::Pill`.
+pub fn pill(ui: &mut egui::Ui, text: &str, p: &Pill) -> egui::Response {
+    egui::Frame::new()
+        .fill(p.bg)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(255))
+        .inner_margin(Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            // Extend: пилюля берёт естественную ширину текста, иначе в
+            // horizontal_wrapped подпись ломается по буквам (#2370).
+            ui.add(
+                egui::Label::new(RichText::new(text).size(12.0).color(p.fg))
+                    .wrap_mode(egui::TextWrapMode::Extend),
+            );
+        })
+        .response
+}
+
+/// Ряд пилюль с ручной упаковкой по измеренной ширине текста:
+/// `horizontal_wrapped` внутри Frame+ScrollArea не переносит строки
+/// (доступная ширина там не ограничена), а пилюли обязаны влезать
+/// в карточку целиком (макет, #2370).
+pub fn pill_pack(ui: &mut egui::Ui, max_w: f32, items: Vec<(String, Pill)>) {
+    let text_w = |t: &str| {
+        ui.ctx().fonts_mut(|f| {
+            f.layout_no_wrap(
+                t.to_string(),
+                egui::FontId::proportional(12.0),
+                Color32::WHITE,
+            )
+            .size()
+            .x
+        }) + 18.0 // поля пилюли 8px×2 + рамка
+    };
+    let mut rows: Vec<Vec<(String, Pill)>> = vec![Vec::new()];
+    let mut row_w = 0.0f32;
+    for (t, p) in items {
+        let w = text_w(&t);
+        if row_w > 0.0 && row_w + 6.0 + w > max_w {
+            rows.push(Vec::new());
+            row_w = 0.0;
+        }
+        if row_w > 0.0 {
+            row_w += 6.0;
+        }
+        row_w += w;
+        rows.last_mut().expect("rows seeded").push((t, p));
+    }
+    for (i, row) in rows.iter().enumerate() {
+        if i > 0 {
+            ui.add_space(6.0);
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for (t, p) in row {
+                pill(ui, t, p);
+            }
+        });
+    }
+}
+
+/// Квадратный счётчик макета (рамка, моноширинная цифра).
+pub fn count_chip(ui: &mut egui::Ui, text: &str, fg: Color32) {
+    egui::Frame::new()
+        .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+        .stroke(Stroke::new(1.0, theme::BORDER))
+        .corner_radius(CornerRadius::ZERO)
+        .inner_margin(Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).monospace().size(12.0).color(fg));
+        });
+}
+
+/// Первичная кнопка: сплошной mint, тёмный текст, острые углы.
+pub fn primary_button(ui: &mut egui::Ui, text: &str) -> bool {
+    ui.add(
+        egui::Button::new(RichText::new(text).color(theme::ON_MINT))
+            .fill(theme::MINT)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::ZERO),
+    )
+    .clicked()
+}
+
+/// Первичная кнопка с условием доступности (форма не заполнена и т.п.).
+pub fn primary_button_enabled(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(RichText::new(text).color(theme::ON_MINT))
+            .fill(theme::MINT)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::ZERO),
+    )
+    .clicked()
+}
+
+/// Опасное действие: красная рамка, красная заливка-тинт, красный текст.
+pub fn danger_button(ui: &mut egui::Ui, text: &str) -> bool {
+    ui.add(
+        egui::Button::new(RichText::new(text).color(theme::ERROR))
+            .fill(theme::alpha(theme::ERROR, 24))
+            .stroke(Stroke::new(1.0, theme::alpha(theme::ERROR, 180)))
+            .corner_radius(CornerRadius::ZERO),
+    )
+    .clicked()
+}
+
+/// Вторичная кнопка футера: рамка + обычный текст.
+pub fn ghost_button(ui: &mut egui::Ui, text: &str) -> bool {
+    ui.add(
+        egui::Button::new(text)
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::new(1.0, theme::BORDER))
+            .corner_radius(CornerRadius::ZERO),
+    )
+    .clicked()
+}
+
+/// Текстовая кнопка без рамки (назад, ответить, иконки строк).
+pub fn text_button(ui: &mut egui::Ui, text: RichText) -> bool {
+    ui.add(
+        egui::Button::new(text)
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::NONE),
+    )
+    .clicked()
+}
+
+/// Моноширинная eyebrow-строка макета: глиф-акцент + текст + глиф.
+pub fn eyebrow(ui: &mut egui::Ui, glyph: &str, text: &str) {
+    let mut job = egui::text::LayoutJob::default();
+    use egui::text::LayoutSection;
+    job.sections.push(LayoutSection {
+        leading_space: 0.0,
+        byte_range: egui::text::ByteIndex(0)..egui::text::ByteIndex(glyph.len() + 1),
+        format: egui::TextFormat {
+            font_id: egui::FontId::monospace(12.0),
+            color: theme::MINT,
+            ..Default::default()
+        },
+    });
+    job.text = format!("{glyph} ");
+    let start = job.text.len();
+    job.text.push_str(text);
+    job.sections.push(LayoutSection {
+        leading_space: 0.0,
+        byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(start + text.len()),
+        format: egui::TextFormat {
+            font_id: egui::FontId::monospace(12.0),
+            color: theme::TEXT_DIM,
+            ..Default::default()
+        },
+    });
+    let tail = " ◈";
+    let tstart = job.text.len();
+    job.text.push_str(tail);
+    job.sections.push(LayoutSection {
+        leading_space: 0.0,
+        byte_range: egui::text::ByteIndex(tstart)..egui::text::ByteIndex(tstart + tail.len()),
+        format: egui::TextFormat {
+            font_id: egui::FontId::monospace(12.0),
+            color: theme::SKY,
+            ..Default::default()
+        },
+    });
+    ui.add(Label::new(job));
+}
+
+/// Подпись поля модалки: верхний регистр, приглушённый моноширинный.
+pub fn field_label(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        RichText::new(text.to_uppercase())
+            .monospace()
+            .size(11.0)
+            .color(theme::TEXT_DIM),
+    );
+}
+
+/// Русская плюрализация счётчика страницы («2 цели», «8 задач»).
+pub fn plural(n: usize, one: &str, few: &str, many: &str) -> String {
+    let (m10, m100) = (n % 10, n % 100);
+    let word = if (11..=14).contains(&m100) {
+        many
+    } else if m10 == 1 {
+        one
+    } else if (2..=4).contains(&m10) {
+        few
+    } else {
+        many
+    };
+    format!("{n} {word}")
+}
+
+// --- Дата/время из unix-ms (без chrono: wasm — локальная зона JS Date,
+// native-тесты — UTC по алгоритму civil_from_days) ---
+
+#[cfg(not(target_arch = "wasm32"))]
+fn civil_from_days(z_in: i64) -> (i64, u32, u32) {
+    let z = z_in + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn dt_parts(ms: i64) -> (i64, u32, u32, u32, u32) {
+    let secs = ms.div_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (y, mo, d) = civil_from_days(days);
+    (y, mo, d, (rem / 3600) as u32, ((rem % 3600) / 60) as u32)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn dt_parts(ms: i64) -> (i64, u32, u32, u32, u32) {
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from(ms as f64));
+    (
+        d.get_full_year() as i64,
+        d.get_month() + 1,
+        d.get_date(),
+        d.get_hours(),
+        d.get_minutes(),
+    )
+}
+
+/// «2026-12-01 13:34» — формат штампов комментариев макета.
+pub fn fmt_dt(ms: i64) -> String {
+    let (y, mo, d, h, mi) = dt_parts(ms);
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}")
+}
+
+/// «01.12 13:34» — короткий формат расписания; None → «никогда».
+pub fn fmt_dt_short(ms: Option<i64>) -> String {
+    match ms {
+        None => "никогда".to_string(),
+        Some(v) => {
+            let (_y, mo, d, h, mi) = dt_parts(v);
+            format!("{d:02}.{mo:02} {h:02}:{mi:02}")
+        }
+    }
+}
+
+// --- Модальное окно ---
+
+#[derive(Default)]
+pub struct ModalOutcome {
+    pub primary: bool,
+    pub cancel: bool,
+}
+
+/// Шапка окна: заголовок слева, × справа (закрытие = отмена).
+fn modal_header(ui: &mut egui::Ui, title: &str, outcome: &mut ModalOutcome) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).size(19.0).strong());
+        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+            if text_button(ui, RichText::new("×").size(20.0).color(theme::TEXT_DIM)) {
+                outcome.cancel = true;
+            }
+        });
+    });
+}
+
+/// Футер модалки: слева — своя зона вызывающего (опасная кнопка),
+/// справа — Отмена и первичная кнопка подтверждения.
+pub fn modal_footer(
+    ui: &mut egui::Ui,
+    outcome: &mut ModalOutcome,
+    primary_text: &str,
+    primary_enabled: bool,
+    left: impl FnOnce(&mut egui::Ui),
+) {
+    ui.separator();
+    ui.horizontal(|ui| {
+        left(ui);
+        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+            if primary_button_enabled(ui, primary_text, primary_enabled) {
+                outcome.primary = true;
+            }
+            if ghost_button(ui, "Отмена") {
+                outcome.cancel = true;
+            }
+        });
+    });
+}
+
+/// Модалка макета: затемнение-подложка на весь экран + окно по центру
+/// (заголовок с ×, тело, футер ставит вызывающий через `modal_footer`).
+/// Первичное действие окно не закрывает само: закрытие — по ответу
+/// сервера (`save_pending`, #2368); отмена/×/Escape закрывают сразу.
+pub fn modal_window(
+    ctx: &egui::Context,
+    title: &str,
+    open: &mut bool,
+    width: f32,
+    body: impl FnOnce(&mut egui::Ui, &mut ModalOutcome),
+) -> ModalOutcome {
+    let mut outcome = ModalOutcome::default();
+    if !*open {
+        return outcome;
+    }
+    let screen = ctx.viewport_rect();
+    Area::new(Id::unique(("modal_dim", title)))
+        // Слой ниже окон (Foreground): подложка затемняет приложение,
+        // но не само окно модалки.
+        .order(egui::Order::Middle)
+        .fixed_pos(Pos2::ZERO)
+        .show(ctx, |ui| {
+            let rect = Rect::from_min_size(Pos2::ZERO, screen.size());
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(0, 0, 0, 188),
+            );
+            // Клик уходит в подложку, а не в приложение под модалкой.
+            ui.allocate_rect(rect, Sense::click_and_drag());
+        });
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        *open = false;
+        outcome.cancel = true;
+        return outcome;
+    }
+    let frame = egui::Frame::new()
+        .fill(theme::alpha(theme::SURFACE, 252))
+        .stroke(Stroke::new(1.0, theme::BORDER))
+        .corner_radius(CornerRadius::ZERO)
+        .inner_margin(Margin::ZERO)
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 10],
+            blur: 24,
+            spread: 0,
+            color: Color32::from_rgba_unmultiplied(0, 0, 0, 170),
+        });
+    egui::Window::new(title)
+        .title_bar(false)
+        .resizable(false)
+        .collapsible(false)
+        .anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(frame)
+        .default_width(width)
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.vertical(|ui| {
+                egui::Frame::new()
+                    .inner_margin(Margin::symmetric(24, 14))
+                    .show(ui, |ui| modal_header(ui, title, &mut outcome));
+                ui.separator();
+                egui::Frame::new()
+                    .inner_margin(Margin::symmetric(24, 16))
+                    .show(ui, |ui| body(ui, &mut outcome));
+            });
+        });
+    if outcome.cancel {
+        *open = false;
+    }
+    outcome
+}
