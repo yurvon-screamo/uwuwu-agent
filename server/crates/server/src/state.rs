@@ -89,7 +89,7 @@ struct MasterRow {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct StateFile {
+pub(crate) struct StateFile {
     /// «board:number» → состояние строки.
     #[serde(default)]
     rows: BTreeMap<String, RowState>,
@@ -225,71 +225,96 @@ impl From<CronRowState> for CronRow {
     }
 }
 
-pub struct JsonStateStore {
-    path: PathBuf,
-    state: std::sync::Mutex<StateFile>,
+/// Носитель персиста состояния (#2347): JSON-файл (memory-стенды) или
+/// PostgreSQL server_state (прод). Порты и in-memory StateFile общие.
+pub(crate) enum StateBackend {
+    Json,
+    Pg(crate::state_pg::PgHandle),
+}
+
+pub struct StateStore {
+    pub(crate) path: PathBuf,
+    pub(crate) state: std::sync::Mutex<StateFile>,
     /// Сериализация записи файла: конкурентные save сайдкаров писали общий tmp с truncate — интерливинг двух
     /// записей портил state.json, следующий старт брал тихий сброс
     /// (класс масс-догона кронов, #1517).
-    save_lock: std::sync::Mutex<()>,
+    pub(crate) save_lock: std::sync::Mutex<()>,
     /// Штамп времени возрастного GC реестра серверных постов.
-    clock: Arc<dyn Clock>,
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) backend: StateBackend,
+    /// PG-режим: реестр серверных постов кэшем в памяти (секция
+    /// own_comments в server_state не живёт — бут наполняет из
+    /// task_comments по actor_kind, mark дополняет вживую, #2347).
+    pub(crate) pg_own: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// PG-режим: последний персистнутый снимок секций (дифф записи).
+    pub(crate) pg_persisted: std::sync::Mutex<Option<crate::state_pg::PgSnapshot>>,
 }
 
-impl JsonStateStore {
-    pub fn load(path: PathBuf, clock: Arc<dyn Clock>) -> Self {
-        // Чтение в bytes: невалидный UTF-8 доходит до парсера и ловится
-        // как коррупция (громко + улика), а не тихим InvalidData чтения.
-        let mut state: StateFile = match std::fs::read(&path) {
-            // Файла нет — первый старт: тихо.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => StateFile::default(),
-            // Иная ошибка чтения (права, сбой тома) — громко: тихий сброс
-            // учёта кронов невидим оператору (#1517). Улика — попыткой
-            // rename: ему нужны права на каталог, не на чтение файла.
+/// Парсинг state.json с прежней громкой семантикой (#1517): нет файла —
+/// None тихо; нечитаем/не парсится — error-лог плюс улика rename'ом и
+/// None. Общий путь файлового старта и boot-миграции в PG (#2347).
+pub(crate) fn parse_state_file(path: &std::path::Path, clock: &dyn Clock) -> Option<StateFile> {
+    // Чтение в bytes: невалидный UTF-8 доходит до парсера и ловится
+    // как коррупция (громко + улика), а не тихим InvalidData чтения.
+    let mut state: StateFile = match std::fs::read(path) {
+        // Файла нет — первый старт: тихо.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        // Иная ошибка чтения (права, сбой тома) — громко: тихий сброс
+        // учёта кронов невидим оператору (#1517). Улика — попыткой
+        // rename: ему нужны права на каталог, не на чтение файла.
+        Err(e) => {
+            tracing::error!(
+                event = "state.load_unreadable",
+                path = %path.display(),
+                error = %e,
+                "state.json не читается — старт с пустым state, улика сохраняется rename'ом (сброс учёта кронов: окна тишины UC-02 обнулены, файры возобновятся с ближайших плановых минут)"
+            );
+            preserve_corrupt_state(path, clock.now_ms());
+            return None;
+        }
+        Ok(raw) => match serde_json::from_slice(&raw) {
+            Ok(state) => state,
+            // Битый файл — громко: класс инцидента #1517 (тихий сброс
+            // раньше давал масс-догон, ныне — якоря и тишину до
+            // плановых минут; оператору важно знать о сбросе учёта).
+            // Улика сохраняется рядом (одна последняя), старт
+            // продолжается.
             Err(e) => {
                 tracing::error!(
-                    event = "state.load_unreadable",
+                    event = "state.load_corrupt",
                     path = %path.display(),
                     error = %e,
-                    "state.json не читается — старт с пустым state, улика сохраняется rename'ом (сброс учёта кронов: окна тишины UC-02 обнулены, файры возобновятся с ближайших плановых минут)"
+                    "state.json не парсится — старт с пустым state, битый файл сохранён рядом (сброс учёта кронов: окна тишины UC-02 обнулены, файры возобновятся с ближайших плановых минут)"
                 );
-                preserve_corrupt_state(&path, clock.now_ms());
-                StateFile::default()
+                preserve_corrupt_state(path, clock.now_ms());
+                return None;
             }
-            Ok(raw) => match serde_json::from_slice(&raw) {
-                Ok(state) => state,
-                // Битый файл — громко: класс инцидента #1517 (тихий сброс
-                // раньше давал масс-догон, ныне — якоря и тишину до
-                // плановых минут; оператору важно знать о сбросе учёта).
-                // Улика сохраняется рядом (одна последняя), старт
-                // продолжается.
-                Err(e) => {
-                    tracing::error!(
-                        event = "state.load_corrupt",
-                        path = %path.display(),
-                        error = %e,
-                        "state.json не парсится — старт с пустым state, битый файл сохранён рядом (сброс учёта кронов: окна тишины UC-02 обнулены, файры возобновятся с ближайших плановых минут)"
-                    );
-                    preserve_corrupt_state(&path, clock.now_ms());
-                    StateFile::default()
-                }
-            },
-        };
-        // Миграция legacy вечных маркеров (#1306): все когорты — включая
-        // бывшие бот-сессии (механика ботов снесена #2318, реестра больше
-        // нет) — помечаются UpTo(момент загрузки): revival'ы после деплоя
-        // дообрабатываются, старые сессии молчат (шторм исключён).
-        if !state.legacy_dreamer_done.is_empty() {
-            let boot = clock.now_ms();
-            for id in state.legacy_dreamer_done.drain(..) {
-                state.dreamer.entry(id).or_insert(DreamerMark::UpTo(boot));
-            }
+        },
+    };
+    // Миграция legacy вечных маркеров (#1306): все когорты — включая
+    // бывшие бот-сессии (механика ботов снесена #2318, реестра больше
+    // нет) — помечаются UpTo(момент загрузки): revival'ы после деплоя
+    // дообрабатываются, старые сессии молчат (шторм исключён).
+    if !state.legacy_dreamer_done.is_empty() {
+        let boot = clock.now_ms();
+        for id in state.legacy_dreamer_done.drain(..) {
+            state.dreamer.entry(id).or_insert(DreamerMark::UpTo(boot));
         }
+    }
+    Some(state)
+}
+
+impl StateStore {
+    pub fn load(path: PathBuf, clock: Arc<dyn Clock>) -> Self {
+        let state = parse_state_file(&path, clock.as_ref()).unwrap_or_default();
         Self {
             path,
             state: std::sync::Mutex::new(state),
             save_lock: std::sync::Mutex::default(),
             clock,
+            backend: StateBackend::Json,
+            pg_own: std::sync::Mutex::default(),
+            pg_persisted: std::sync::Mutex::new(None),
         }
     }
 
@@ -304,6 +329,15 @@ impl JsonStateStore {
     /// более свежий файл).
     fn save_now(&self) -> UsecaseResult<()> {
         let _writer = self.save_lock.lock().expect("save lock");
+        self.gc_locked();
+        match &self.backend {
+            StateBackend::Json => self.write_file_now(),
+            StateBackend::Pg(_) => self.save_pg_now(),
+        }
+    }
+
+    /// Кап- и возрастной GC памяти состояния перед персистом (общий у обоих бэкендов).
+    fn gc_locked(&self) {
         {
             let mut guard = self.state.lock().expect("state lock");
             if guard.spawns.len() > uwuwu_usecase::runtime_values::state_cap() {
@@ -370,6 +404,10 @@ impl JsonStateStore {
                 }
             }
         }
+    }
+
+    /// Атомарная запись state.json (только файловый бэкенд; save_lock держит вызывающий).
+    fn write_file_now(&self) -> UsecaseResult<()> {
         let raw = {
             let guard = self.state.lock().expect("state lock");
             serde_json::to_vec_pretty(&*guard)
@@ -402,6 +440,131 @@ impl JsonStateStore {
     }
 }
 
+impl StateFile {
+    /// Число записей реестра серверных постов (диагностика boot-миграции).
+    pub(crate) fn own_comments_len(&self) -> usize {
+        self.own_comments.len()
+    }
+
+    /// Снимок секций для server_state (#2347): (section, [(key, json)]),
+    /// json нормализован через Value (порядок ключей стабилен для диффа).
+    /// own_comments и legacy_dreamer_done не едут: реестр постов — кэш из
+    /// task_comments, legacy разобран в dreamer ещё при парсинге файла.
+    pub(crate) fn sections_snapshot(&self) -> Result<crate::state_pg::PgSnapshot, String> {
+        fn enc<T: serde::Serialize>(v: &T) -> Result<String, String> {
+            let value = serde_json::to_value(v).map_err(|e| e.to_string())?;
+            serde_json::to_string(&value).map_err(|e| e.to_string())
+        }
+        fn enc_map<T: serde::Serialize>(
+            section: &str,
+            map: &BTreeMap<String, T>,
+            out: &mut crate::state_pg::PgSnapshot,
+        ) -> Result<(), String> {
+            let mut rows = Vec::new();
+            for (k, v) in map {
+                rows.push((k.clone(), enc(v)?));
+            }
+            out.push((section.to_string(), rows));
+            Ok(())
+        }
+        let mut out: crate::state_pg::PgSnapshot = Vec::new();
+        enc_map("rows", &self.rows, &mut out)?;
+        enc_map("dreamer", &self.dreamer, &mut out)?;
+        enc_map("dreamer_links", &self.dreamer_links, &mut out)?;
+        out.push((
+            "dreamer_tasks".to_string(),
+            vec![(String::new(), enc(&self.dreamer_tasks)?)],
+        ));
+        enc_map("spawns", &self.spawns, &mut out)?;
+        enc_map("spawn_loops", &self.spawn_loops, &mut out)?;
+        enc_map("review_rounds", &self.review_rounds, &mut out)?;
+        enc_map("review_verdicts", &self.review_verdicts, &mut out)?;
+        enc_map("analys_loops", &self.analys_loops, &mut out)?;
+        enc_map("crons", &self.crons, &mut out)?;
+        enc_map("seen", &self.seen, &mut out)?;
+        enc_map("master", &self.master, &mut out)?;
+        enc_map("questions", &self.questions, &mut out)?;
+        enc_map("question_caps", &self.question_caps, &mut out)?;
+        enc_map("question_seq", &self.question_seq, &mut out)?;
+        enc_map("addressed", &self.addressed, &mut out)?;
+        if self.dreamer_sessions_seeded {
+            out.push((
+                "dreamer_sessions_seeded".to_string(),
+                vec![(String::new(), "true".to_string())],
+            ));
+        }
+        Ok(out)
+    }
+
+    /// Восстановление StateFile из строк server_state. Битые строки и
+    /// неизвестные секции — warn и пропуск (старт продолжается).
+    pub(crate) fn from_sections(sections: &crate::state_pg::PgSnapshot) -> StateFile {
+        fn dec_map<T: serde::de::DeserializeOwned>(
+            section: &str,
+            rows: &[(String, String)],
+        ) -> BTreeMap<String, T> {
+            let mut m = BTreeMap::new();
+            for (k, json) in rows {
+                match serde_json::from_str(json) {
+                    Ok(v) => {
+                        m.insert(k.clone(), v);
+                    }
+                    Err(e) => tracing::warn!(
+                        event = "state_pg.row_bad",
+                        section,
+                        key = %k,
+                        error = %e,
+                        "server_state: строка секции не парсится — пропущена"
+                    ),
+                }
+            }
+            m
+        }
+        let mut state = StateFile::default();
+        for (section, rows) in sections {
+            match section.as_str() {
+                "rows" => state.rows = dec_map(section, rows),
+                "dreamer" => state.dreamer = dec_map(section, rows),
+                "dreamer_links" => state.dreamer_links = dec_map(section, rows),
+                "dreamer_tasks" => {
+                    if let Some((_, json)) = rows.first() {
+                        match serde_json::from_str(json) {
+                            Ok(v) => state.dreamer_tasks = v,
+                            Err(e) => tracing::warn!(
+                                event = "state_pg.row_bad",
+                                section,
+                                error = %e,
+                                "server_state: dreamer_tasks не парсится — пропущена"
+                            ),
+                        }
+                    }
+                }
+                "spawns" => state.spawns = dec_map(section, rows),
+                "spawn_loops" => state.spawn_loops = dec_map(section, rows),
+                "review_rounds" => state.review_rounds = dec_map(section, rows),
+                "review_verdicts" => state.review_verdicts = dec_map(section, rows),
+                "analys_loops" => state.analys_loops = dec_map(section, rows),
+                "crons" => state.crons = dec_map(section, rows),
+                "seen" => state.seen = dec_map(section, rows),
+                "master" => state.master = dec_map(section, rows),
+                "questions" => state.questions = dec_map(section, rows),
+                "question_caps" => state.question_caps = dec_map(section, rows),
+                "question_seq" => state.question_seq = dec_map(section, rows),
+                "addressed" => state.addressed = dec_map(section, rows),
+                "dreamer_sessions_seeded" => {
+                    state.dreamer_sessions_seeded = rows.iter().any(|(_, j)| j == "true");
+                }
+                other => tracing::warn!(
+                    event = "state_pg.section_unknown",
+                    section = %other,
+                    "server_state: неизвестная секция — пропущена"
+                ),
+            }
+        }
+        state
+    }
+}
+
 /// Улика битого state: переименовать в `<имя>.corrupt-<unix сек>`,
 /// предыдущие копии снести (удержание одной последней). Отказ сохранения
 /// — warn, старт продолжается (громкий error уже отдан).
@@ -431,7 +594,7 @@ fn preserve_corrupt_state(path: &std::path::Path, now_ms: u64) {
     }
 }
 
-impl TickStateStore for JsonStateStore {
+impl TickStateStore for StateStore {
     fn last_seen_status(&self, board: &str, number: u64) -> Option<Status> {
         let guard = self.state.lock().expect("state lock");
         guard
@@ -931,19 +1094,34 @@ impl TickStateStore for JsonStateStore {
     }
 
     fn own_comment(&self, id: &str) -> bool {
-        self.state
-            .lock()
-            .expect("state lock")
-            .own_comments
-            .contains_key(id)
+        match &self.backend {
+            StateBackend::Json => self
+                .state
+                .lock()
+                .expect("state lock")
+                .own_comments
+                .contains_key(id),
+            // PG: реестр кэшем из task_comments(actor agent) + живые метки (#2347).
+            StateBackend::Pg(_) => self.pg_own.lock().expect("pg own lock").contains(id),
+        }
     }
 
     fn mark_own_comment(&self, id: &str, posted_ms: u64) {
-        self.state
-            .lock()
-            .expect("state lock")
-            .own_comments
-            .insert(id.to_string(), posted_ms);
+        match &self.backend {
+            StateBackend::Json => {
+                self.state
+                    .lock()
+                    .expect("state lock")
+                    .own_comments
+                    .insert(id.to_string(), posted_ms);
+            }
+            StateBackend::Pg(_) => {
+                self.pg_own
+                    .lock()
+                    .expect("pg own lock")
+                    .insert(id.to_string());
+            }
+        }
     }
 
     fn questions(&self, board: &str, number: u64) -> Vec<QuestionRecord> {
@@ -1251,7 +1429,7 @@ struct TaskDreams {
     rows: BTreeMap<String, TaskDreamRow>,
 }
 
-impl TaskDreamerStore for JsonStateStore {
+impl TaskDreamerStore for StateStore {
     fn seeded(&self) -> bool {
         self.state.lock().expect("state lock").dreamer_tasks.seeded
     }
@@ -1293,7 +1471,7 @@ impl TaskDreamerStore for JsonStateStore {
     }
 }
 
-impl CronStateStore for JsonStateStore {
+impl CronStateStore for StateStore {
     fn cron_row(&self, name: &str) -> CronRow {
         self.state
             .lock()
@@ -1337,12 +1515,12 @@ mod tests {
         }
     }
 
-    fn store(path: PathBuf) -> JsonStateStore {
-        JsonStateStore::load(path, Arc::new(SystemClock))
+    fn store(path: PathBuf) -> StateStore {
+        StateStore::load(path, Arc::new(SystemClock))
     }
 
-    fn store_at(path: PathBuf, now_ms: u64) -> JsonStateStore {
-        JsonStateStore::load(path, Arc::new(FixedTestClock(now_ms)))
+    fn store_at(path: PathBuf, now_ms: u64) -> StateStore {
+        StateStore::load(path, Arc::new(FixedTestClock(now_ms)))
     }
 
     #[test]
@@ -2283,7 +2461,7 @@ mod tests {
 
     /// Закрыть вопрос через мутатор store — тот же путь, что у `task_answer`
     /// (прямая правка `state.lock()` обходила бы контракт перехода).
-    fn close_question(s: &JsonStateStore, board: &str, number: u64, qid: &str) {
+    fn close_question(s: &StateStore, board: &str, number: u64, qid: &str) {
         let closed = s.mutate_question(
             board,
             number,
