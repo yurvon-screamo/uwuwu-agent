@@ -317,7 +317,7 @@ impl App {
 
     /// Строка статуса в «Параметры»: комбо + PATCH без оптимизма.
     fn params_status(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        ui.label("Статус");
+        let label = ui.label("Статус");
         let mut st = card.status.clone();
         egui::ComboBox::from_id_salt("status_combo")
             .selected_text(status_label(&st).to_string())
@@ -325,7 +325,9 @@ impl App {
                 for s in STATUSES {
                     ui.selectable_value(&mut st, s.to_string(), status_label(s));
                 }
-            });
+            })
+            .response
+            .labelled_by(label.id);
         if st != card.status {
             if card.status == "Needs attention" {
                 // Выход из Needs attention требует слова владельца (#2372):
@@ -371,9 +373,9 @@ impl App {
         field: &str,
         opts: &[(&str, &str)],
     ) {
-        ui.label(label);
+        let label_resp = ui.label(label);
         let mut v = current.clone();
-        enum_combo(ui, id, &mut v, opts);
+        enum_combo(ui, id, &mut v, opts, Some(label_resp.id));
         if v != current {
             self.params_patch(card, serde_json::json!({ field: v }));
         }
@@ -438,9 +440,10 @@ impl App {
                 ui.label("Direct");
                 ui.label(if card.direct { "да" } else { "нет" });
                 ui.end_row();
-                ui.label("Автомерж");
                 let mut automerge = card.automerge;
-                if ui.checkbox(&mut automerge, "").changed() {
+                // Текст чекбокса — его доступное имя (#2371); отдельная
+                // строка-подпись рядом дублировала бы имя в дереве.
+                if ui.checkbox(&mut automerge, "Автомерж").changed() {
                     self.params_patch(card, serde_json::json!({ "automerge": automerge }));
                 }
                 ui.end_row();
@@ -504,7 +507,8 @@ impl App {
                 }
             });
         }
-        ui.text_edit_multiline(&mut self.comment_text);
+        ui.text_edit_multiline(&mut self.comment_text)
+            .accessible_name("Новый комментарий");
         if ui.button("Отправить").clicked() && !self.comment_text.trim().is_empty() {
             let text = self.comment_text.clone();
             let mut payload = serde_json::json!({ "text": text });
