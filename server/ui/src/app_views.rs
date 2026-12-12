@@ -1,6 +1,9 @@
 //! Цели, расписание и модалки (#1531 С7).
 
-use super::app::{App, CronModal, GoalModal, SaveKind};
+use super::app::{
+    enum_combo, App, CronModal, GoalModal, SaveKind, COMPLEXITY_OPTIONS, DEPTH_OPTIONS,
+    KIND_OPTIONS, PRIORITY_OPTIONS,
+};
 use crate::api::{CronRow, GoalRow};
 use crate::theme;
 use egui::{RichText, ScrollArea};
@@ -9,50 +12,6 @@ enum RowAction {
     None,
     Edit,
     Delete,
-}
-
-const KIND_OPTIONS: [(&str, &str); 8] = [
-    ("feature", "Функция"),
-    ("bug", "Баг"),
-    ("spike", "Исследование"),
-    ("docs", "Документация"),
-    ("other", "Прочее"),
-    ("refactoring", "Рефакторинг"),
-    ("qa", "Тесты"),
-    ("infrastructure", "Инфраструктура"),
-];
-const PRIORITY_OPTIONS: [(&str, &str); 3] = [
-    ("high", "Высокий"),
-    ("medium", "Средний"),
-    ("low", "Низкий"),
-];
-const COMPLEXITY_OPTIONS: [(&str, &str); 3] = [
-    ("regular", "Обычная"),
-    ("high", "Высокая"),
-    ("low", "Низкая"),
-];
-const DEPTH_OPTIONS: [(&str, &str); 3] = [
-    ("full", "Полный"),
-    ("lite", "Упрощённый"),
-    ("fast", "Быстрый"),
-];
-
-/// Выпадашка enum-поля (#2368): в закрытом виде — та же подпись, что в списке.
-fn enum_combo(ui: &mut egui::Ui, id: &str, value: &mut String, opts: &[(&str, &str)]) {
-    let selected = opts
-        .iter()
-        .find(|(v, _)| *v == value.as_str())
-        .map(|(_, l)| *l)
-        .unwrap_or(value.as_str())
-        .to_string();
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(selected)
-        .width(260.0)
-        .show_ui(ui, |ui| {
-            for (v, label) in opts {
-                ui.selectable_value(value, (*v).to_string(), *label);
-            }
-        });
 }
 
 fn fmt_ms(ms: Option<i64>) -> String {
@@ -260,8 +219,21 @@ impl App {
                         &COMPLEXITY_OPTIONS,
                     );
                     ui.add_space(8.0);
+                    ui.checkbox(&mut self.new_task.direct, "Прямая задача (сразу в работе)");
+                    ui.checkbox(
+                        &mut self.new_task.draft,
+                        "Черновик (вне пайплайна до подъёма владельцем)",
+                    );
+                    ui.add_space(8.0);
                     ui.label("Глубина");
-                    enum_combo(ui, "new_task_depth", &mut self.new_task.depth, &DEPTH_OPTIONS);
+                    // direct/draft несовместимы с не-полной глубиной (#2372).
+                    if self.new_task.direct || self.new_task.draft {
+                        self.new_task.depth = "full".into();
+                    }
+                    let depth_on = !(self.new_task.direct || self.new_task.draft);
+                    ui.add_enabled_ui(depth_on, |ui| {
+                        enum_combo(ui, "new_task_depth", &mut self.new_task.depth, &DEPTH_OPTIONS);
+                    });
                     ui.add_space(8.0);
                     ui.checkbox(&mut self.new_task.automerge, "Автомерж");
                     ui.add_space(8.0);
@@ -279,7 +251,7 @@ impl App {
                     {
                         self.save_pending = Some(SaveKind::NewTask);
                         self.api.spawn_send(self.tx(), "POST".into(), format!("/api/projects/{}/tasks", self.project),
-                            serde_json::json!({ "title": self.new_task.title, "body": self.new_task.body, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge }));
+                            serde_json::json!({ "title": self.new_task.title, "body": self.new_task.body, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge, "direct": self.new_task.direct, "draft": self.new_task.draft }));
                     }
                 });
             self.new_task.open = open_new_task;
@@ -340,8 +312,8 @@ impl App {
     fn reason_modal(&mut self, ctx: &egui::Context) {
         if self.reason_modal.open {
             let title = match self.reason_modal.action.as_str() {
-                "close" => "Причина закрытия",
                 "delete" => "Удалить задачу?",
+                a if a.starts_with("status:") => "Причина выхода из Needs attention",
                 _ => "Причина возврата в работу",
             };
             let mut open_reason_modal = self.reason_modal.open;
@@ -352,7 +324,18 @@ impl App {
                     ui.text_edit_multiline(&mut self.reason_modal.reason);
                     if ui.button("Подтвердить").clicked() {
                         self.save_pending = Some(SaveKind::Reason);
-                        if self.reason_modal.action == "delete" {
+                        if let Some(target) = self.reason_modal.action.strip_prefix("status:") {
+                            let target = target.to_string();
+                            self.api.spawn_send(
+                                self.tx(),
+                                "PATCH".into(),
+                                format!("/api/tasks/{}", self.reason_modal.number),
+                                serde_json::json!({
+                                    "status": target,
+                                    "owner_answer": self.reason_modal.reason,
+                                }),
+                            );
+                        } else if self.reason_modal.action == "delete" {
                             self.api.spawn_send(
                                 self.tx(),
                                 "DELETE".into(),

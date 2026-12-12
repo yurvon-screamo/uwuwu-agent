@@ -172,6 +172,8 @@ pub(crate) struct CreateTaskBody {
     complexity: Option<String>,
     depth: Option<String>,
     automerge: Option<bool>,
+    direct: Option<bool>,
+    draft: Option<bool>,
 }
 
 async fn create_task(
@@ -207,9 +209,9 @@ async fn create_task(
         priority: b.priority.unwrap_or_default(),
         complexity: b.complexity.unwrap_or_default(),
         automerge: b.automerge.unwrap_or(true),
-        direct: false,
+        direct: b.direct.unwrap_or(false),
         depth,
-        draft: false,
+        draft: b.draft.unwrap_or(false),
     };
     match crate::board::scoped_actor("owner", ui.writer.create(&p, spec)).await {
         Ok(r) => ok(json!({ "number": r.number, "status": "Analys" })),

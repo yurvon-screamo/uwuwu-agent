@@ -66,6 +66,8 @@ pub(crate) struct NewTaskModal {
     pub(crate) priority: String,
     pub(crate) complexity: String,
     pub(crate) automerge: bool,
+    pub(crate) direct: bool,
+    pub(crate) draft: bool,
 }
 
 pub(crate) struct GoalModal {
@@ -163,6 +165,8 @@ impl App {
                 priority: "medium".into(),
                 complexity: "regular".into(),
                 automerge: true,
+                direct: false,
+                draft: false,
             },
             goal_modal: GoalModal {
                 open: false,
@@ -267,6 +271,50 @@ impl App {
             }
         }
     }
+}
+
+pub(crate) const KIND_OPTIONS: [(&str, &str); 8] = [
+    ("feature", "Функция"),
+    ("bug", "Баг"),
+    ("spike", "Исследование"),
+    ("docs", "Документация"),
+    ("other", "Прочее"),
+    ("refactoring", "Рефакторинг"),
+    ("qa", "Тесты"),
+    ("infrastructure", "Инфраструктура"),
+];
+pub(crate) const PRIORITY_OPTIONS: [(&str, &str); 3] = [
+    ("high", "Высокий"),
+    ("medium", "Средний"),
+    ("low", "Низкий"),
+];
+pub(crate) const COMPLEXITY_OPTIONS: [(&str, &str); 3] = [
+    ("regular", "Обычная"),
+    ("high", "Высокая"),
+    ("low", "Низкая"),
+];
+pub(crate) const DEPTH_OPTIONS: [(&str, &str); 3] = [
+    ("full", "Полный"),
+    ("lite", "Упрощённый"),
+    ("fast", "Быстрый"),
+];
+
+/// Выпадашка enum-поля (#2368): в закрытом виде — та же подпись, что в списке.
+pub(crate) fn enum_combo(ui: &mut egui::Ui, id: &str, value: &mut String, opts: &[(&str, &str)]) {
+    let selected = opts
+        .iter()
+        .find(|(v, _)| *v == value.as_str())
+        .map(|(_, l)| *l)
+        .unwrap_or(value.as_str())
+        .to_string();
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(selected)
+        .width(260.0)
+        .show_ui(ui, |ui| {
+            for (v, label) in opts {
+                ui.selectable_value(value, (*v).to_string(), *label);
+            }
+        });
 }
 
 pub(crate) fn stage_label(slot: &str) -> &str {

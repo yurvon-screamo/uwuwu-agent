@@ -1,6 +1,9 @@
 //! Доска и карточка задачи (#1531 С7): рендер колонок и карточки.
 
-use super::app::{actor_label, group_of, stage_label, App, ReasonModal, GROUPS, STATUSES};
+use super::app::{
+    actor_label, enum_combo, group_of, stage_label, App, ReasonModal, COMPLEXITY_OPTIONS,
+    DEPTH_OPTIONS, GROUPS, KIND_OPTIONS, PRIORITY_OPTIONS, STATUSES,
+};
 use crate::api::TaskRow;
 use crate::theme;
 use egui::{RichText, ScrollArea};
@@ -291,60 +294,122 @@ impl App {
                 }
             });
         if st != card.status {
-            let over = card.status == "Done" || card.status == "Deleted";
-            let body = if over {
-                serde_json::json!({ "status": st, "override_status": true })
+            if card.status == "Needs attention" {
+                // Выход из Needs attention требует слова владельца (#2372):
+                // спрашиваем причиной через модалку, шлём owner_answer.
+                self.reason_modal = ReasonModal {
+                    open: true,
+                    action: format!("status:{st}"),
+                    number: card.number,
+                    reason: String::new(),
+                };
             } else {
-                serde_json::json!({ "status": st })
-            };
-            self.api.spawn_send(
-                self.tx(),
-                "PATCH".into(),
-                format!("/api/tasks/{}", card.number),
-                body,
-            );
+                let over = card.status == "Done" || card.status == "Deleted";
+                let body = if over {
+                    serde_json::json!({ "status": st, "override_status": true })
+                } else {
+                    serde_json::json!({ "status": st })
+                };
+                self.params_patch(card, body);
+            }
             // без оптимизма: карточку обновит ответ сервера (poll)
         }
         ui.end_row();
     }
 
-    /// Таблица «Параметры» карточки (fm-набор, без новых полей).
+    fn params_patch(&self, card: &crate::api::TaskCard, body: serde_json::Value) {
+        self.api.spawn_send(
+            self.tx(),
+            "PATCH".into(),
+            format!("/api/tasks/{}", card.number),
+            body,
+        );
+    }
+
+    /// Enum-строка «Параметров»: комбо + PATCH при смене (#2372).
+    #[allow(clippy::too_many_arguments)]
+    fn params_enum(
+        &self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+        label: &str,
+        id: &str,
+        current: String,
+        field: &str,
+        opts: &[(&str, &str)],
+    ) {
+        ui.label(label);
+        let mut v = current.clone();
+        enum_combo(ui, id, &mut v, opts);
+        if v != current {
+            self.params_patch(card, serde_json::json!({ field: v }));
+        }
+        ui.end_row();
+    }
+
+    /// Таблица «Параметры» карточки: статус и enum-поля редактируемы (#2372),
+    /// пустое показывает дефолт создания; ветка/PR/direct — показ фабрики.
     fn card_params(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         ui.vertical(|ui| {
             ui.label(RichText::new("Параметры").strong().color(theme::MINT));
             egui::Grid::new("params").num_columns(2).show(ui, |ui| {
                 self.params_status(ui, card);
-                ui.end_row();
-                // Пустое поле показывает дефолт создания (#2368), а не прочерк.
-                ui.label("Тип");
-                ui.label(card.kind.clone().unwrap_or_else(|| "feature".into()));
-                ui.end_row();
-                ui.label("Приоритет");
-                ui.label(if card.priority.is_empty() {
-                    "medium".into()
-                } else {
-                    card.priority.clone()
-                });
-                ui.end_row();
-                ui.label("Сложность");
-                ui.label(if card.complexity.is_empty() {
-                    "regular"
-                } else {
-                    &card.complexity
-                });
-                ui.end_row();
-                ui.label("Глубина");
-                ui.label(if card.depth.is_empty() {
-                    "full"
-                } else {
-                    &card.depth
-                });
-                ui.end_row();
+                self.params_enum(
+                    ui,
+                    card,
+                    "Тип",
+                    "param_kind",
+                    card.kind.clone().unwrap_or_else(|| "feature".into()),
+                    "kind",
+                    &KIND_OPTIONS,
+                );
+                self.params_enum(
+                    ui,
+                    card,
+                    "Приоритет",
+                    "param_priority",
+                    if card.priority.is_empty() {
+                        "medium".into()
+                    } else {
+                        card.priority.clone()
+                    },
+                    "priority",
+                    &PRIORITY_OPTIONS,
+                );
+                self.params_enum(
+                    ui,
+                    card,
+                    "Сложность",
+                    "param_complexity",
+                    if card.complexity.is_empty() {
+                        "regular".into()
+                    } else {
+                        card.complexity.clone()
+                    },
+                    "complexity",
+                    &COMPLEXITY_OPTIONS,
+                );
+                self.params_enum(
+                    ui,
+                    card,
+                    "Глубина",
+                    "param_depth",
+                    if card.depth.is_empty() {
+                        "full".into()
+                    } else {
+                        card.depth.clone()
+                    },
+                    "depth",
+                    &DEPTH_OPTIONS,
+                );
                 ui.label("Direct");
                 ui.label(if card.direct { "да" } else { "нет" });
                 ui.end_row();
                 ui.label("Автомерж");
-                ui.label(if card.automerge { "вкл" } else { "выкл" });
+                let mut automerge = card.automerge;
+                if ui.checkbox(&mut automerge, "").changed() {
+                    self.params_patch(card, serde_json::json!({ "automerge": automerge }));
+                }
                 ui.end_row();
                 ui.label("Ветка");
                 ui.label(card.branch.clone().unwrap_or_else(|| "—".into()));

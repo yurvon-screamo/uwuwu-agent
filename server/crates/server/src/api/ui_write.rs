@@ -48,6 +48,8 @@ pub(crate) struct PatchTaskBody {
     kind: Option<String>,
     branch: Option<String>,
     pr: Option<String>,
+    direct: Option<bool>,
+    owner_answer: Option<String>,
     override_status: Option<bool>,
 }
 
@@ -116,9 +118,9 @@ pub(crate) async fn patch_task(
         title: b.title,
         automerge: b.automerge,
         depth,
-        direct: None,
+        direct: b.direct,
         kind,
-        owner_answer: None,
+        owner_answer: b.owner_answer,
         verdict: None,
     };
     match crate::board::scoped_actor("owner", ui.writer.edit(&project, n as u64, patch)).await {
