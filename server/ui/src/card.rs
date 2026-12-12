@@ -2,7 +2,7 @@
 //! Комментарии живут в `comments` (выделено по объёму в ревью #2370).
 
 use super::app::{
-    App, ReasonModal, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS, PRIORITY_OPTIONS, STATUSES,
+    App, ReasonModal, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS, PRIORITY_OPTIONS,
 };
 use crate::app_board::status_label;
 use crate::theme;
@@ -90,9 +90,9 @@ impl App {
             let name = status_name(to);
             let label = status_label(name);
             let clicked = if first {
-                crate::widgets::primary_button(ui, &label)
+                crate::widgets::primary_button(ui, label)
             } else {
-                crate::widgets::ghost_button(ui, &label)
+                crate::widgets::ghost_button(ui, label)
             };
             first = false;
             if clicked {
@@ -108,7 +108,8 @@ impl App {
                 }
             }
         }
-        if card.status == "Done" && crate::widgets::primary_button(ui, "▷  Вернуть в работу") {
+        if card.status == "Done" && crate::widgets::primary_button(ui, "▷  Вернуть в работу")
+        {
             self.reopen_modal(card);
         }
         matches!(
@@ -117,45 +118,11 @@ impl App {
         )
     }
 
-    /// Комбо статуса в «Параметры»: пилюля цвета статуса + PATCH без оптимизма.
-    fn params_status(
-        &mut self,
-        ui: &mut egui::Ui,
-        card: &crate::api::TaskCard,
-        label_id: egui::Id,
-    ) {
-        let mut st = card.status.clone();
+    /// Статус в «Параметрах» — только показ пилюлей (#2373): переходы
+    /// живут кнопками в шапке карточки, комбо удалено по слову владельца.
+    fn params_status(&self, ui: &mut egui::Ui, card: &crate::api::TaskCard, _label_id: egui::Id) {
         let accent = theme::status_accent(&card.status);
-        egui::ComboBox::from_id_salt("status_combo")
-            .selected_text(RichText::new(status_label(&st)).color(accent))
-            .show_ui(ui, |ui| {
-                for s in STATUSES {
-                    ui.selectable_value(&mut st, s.to_string(), status_label(s));
-                }
-            })
-            .response
-            .labelled_by(label_id);
-        if st != card.status {
-            if card.status == "Needs attention" {
-                // Выход из Needs attention требует слова владельца (#2372):
-                // спрашиваем причиной через модалку, шлём owner_answer.
-                self.reason_modal = ReasonModal {
-                    open: true,
-                    action: format!("status:{st}"),
-                    number: card.number,
-                    reason: String::new(),
-                };
-            } else {
-                let over = card.status == "Done" || card.status == "Deleted";
-                let body = if over {
-                    serde_json::json!({ "status": st, "override_status": true })
-                } else {
-                    serde_json::json!({ "status": st })
-                };
-                self.params_patch(card, body);
-            }
-            // без оптимизма: карточку обновит ответ сервера (poll)
-        }
+        crate::widgets::pill(ui, status_label(&card.status), &theme::pill(accent));
     }
 
     fn params_patch(&self, card: &crate::api::TaskCard, body: serde_json::Value) {
@@ -533,4 +500,3 @@ fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> 
         })
         .collect()
 }
-
