@@ -3,7 +3,7 @@
 use super::PostgresBoard;
 use crate::db;
 use async_trait::async_trait;
-use uwuwu_usecase::{Goal, IssueDigest, IssueIndexSource, UsecaseResult};
+use uwuwu_usecase::{Goal, IssueCommentDigest, IssueDigest, IssueIndexSource, UsecaseResult};
 
 #[async_trait]
 impl uwuwu_usecase::GoalsRepo for PostgresBoard {
@@ -50,6 +50,38 @@ impl IssueIndexSource for PostgresBoard {
                     &r.get::<_, String>("statement"),
                     &r.get::<_, String>("result"),
                 ),
+            })
+            .collect())
+    }
+
+    /// Непроиндексированные комментарии (uwuwu#2367): слага
+    /// task-<номер>-c<id> ещё нет в search_meta той же БД; новейшие
+    /// первыми — свежий комментарий дотягивается первым тиком,
+    /// хвост корпуса добирается следующими. Фильтра по проекту/статусу
+    /// нет (паритет с recent_issues).
+    async fn pending_issue_comments(&self, limit: usize) -> UsecaseResult<Vec<IssueCommentDigest>> {
+        let client = self.pool().get().await.map_err(db::map_err)?;
+        let rows = client
+            .query(
+                "SELECT c.id, c.number, c.actor_kind, c.actor_ref, \
+                 to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, c.body \
+                 FROM task_comments c \
+                 WHERE NOT EXISTS (SELECT 1 FROM search_meta m \
+                   WHERE m.slug = 'task-' || c.number::text || '-c' || c.id::text) \
+                 ORDER BY c.id DESC LIMIT $1",
+                &[&(limit as i64)],
+            )
+            .await
+            .map_err(db::map_err)?;
+        Ok(rows
+            .iter()
+            .map(|r| IssueCommentDigest {
+                comment_id: r.get::<_, i64>("id"),
+                number: r.get::<_, i64>("number") as u64,
+                actor_kind: r.get("actor_kind"),
+                actor_ref: r.get("actor_ref"),
+                created_day: r.get("day"),
+                body: r.get("body"),
             })
             .collect())
     }

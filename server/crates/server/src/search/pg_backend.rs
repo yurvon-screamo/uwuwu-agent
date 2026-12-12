@@ -180,7 +180,8 @@ impl PgSemanticBackend {
 
     /// Вычистка удалённых доков: слаги search_meta, которых больше нет
     /// в вики, удаляются из индекса (чанки и мета). Дайджесты задач
-    /// (task-<номер>) щадятся: их слагов в вики нет по построению.
+    /// (task-<номер>) и комментарии (task-<номер>-c<id>, uwuwu#2367)
+    /// щадятся: их слагов в вики нет по построению.
     async fn prune_deleted(
         &self,
         wiki_slugs: &std::collections::HashSet<String>,
@@ -188,7 +189,7 @@ impl PgSemanticBackend {
         let known = self.known_hashes().await?;
         let stale: Vec<String> = known
             .keys()
-            .filter(|slug| !wiki_slugs.contains(*slug) && !is_task_digest_slug(slug))
+            .filter(|slug| !wiki_slugs.contains(*slug) && !is_task_index_slug(slug))
             .cloned()
             .collect();
         if stale.is_empty() {
@@ -210,6 +211,52 @@ impl PgSemanticBackend {
             "deleted docs pruned from search index"
         );
         Ok(stale.len())
+    }
+
+    async fn sync_issue_comment(
+        &self,
+        comment: &uwuwu_usecase::IssueCommentDigest,
+        known: &HashMap<String, String>,
+    ) -> UsecaseResult<DocSyncOutcome> {
+        let slug = comment_slug(comment.number, comment.comment_id);
+        let text = comment_text(comment);
+        let hash = db::doc_hash(&text);
+        if known.get(&slug).map(String::as_str) == Some(hash.as_str()) {
+            return Ok(DocSyncOutcome::Unchanged);
+        }
+        let texts = chunk_text(&text);
+        self.reindex(&slug, texts, &hash).await?;
+        Ok(DocSyncOutcome::Reindexed)
+    }
+
+    /// Комментарии задач в тот же бюджет тика (uwuwu#2367): остаток
+    /// бюджета — limit источника, гард changed >= budget зеркалит
+    /// sync_issues (prune мог нарастить changed сверх бюджета), limit
+    /// считается saturating-вычитанием — андерфлоу невозможен.
+    async fn sync_comments(
+        &self,
+        budget: usize,
+        changed: usize,
+        known: &HashMap<String, String>,
+    ) -> UsecaseResult<usize> {
+        let Some(issues) = &self.issues else {
+            return Ok(changed);
+        };
+        let limit = budget.saturating_sub(changed);
+        if limit == 0 {
+            return Ok(changed);
+        }
+        let mut changed = changed;
+        for comment in issues.pending_issue_comments(limit).await? {
+            if changed >= budget {
+                break;
+            }
+            match self.sync_issue_comment(&comment, known).await? {
+                DocSyncOutcome::Reindexed => changed += 1,
+                DocSyncOutcome::Unchanged => {}
+            }
+        }
+        Ok(changed)
     }
 
     async fn sync_issues(
@@ -237,11 +284,12 @@ impl PgSemanticBackend {
         Ok(changed)
     }
 
-    /// Числа индекса из SQL для события semantic.index_state.
-    async fn index_state(&self) -> (Option<i64>, Option<i64>) {
+    /// Числа индекса из SQL для события semantic.index_state;
+    /// comments — прогресс бэкфилла комментариев (uwuwu#2367).
+    async fn index_state(&self) -> (Option<i64>, Option<i64>, Option<i64>) {
         let client = match self.pool.get().await {
             Ok(c) => c,
-            Err(_) => return (None, None),
+            Err(_) => return (None, None, None),
         };
         let docs = client
             .query_one("SELECT count(*) FROM search_meta", &[])
@@ -253,7 +301,15 @@ impl PgSemanticBackend {
             .await
             .ok()
             .map(|r| r.get::<_, i64>(0));
-        (docs, chunks)
+        let comments = client
+            .query_one(
+                "SELECT count(*) FROM search_meta WHERE slug ~ '^task-[0-9]+-c[0-9]+$'",
+                &[],
+            )
+            .await
+            .ok()
+            .map(|r| r.get::<_, i64>(0));
+        (docs, chunks, comments)
     }
 }
 
@@ -292,10 +348,42 @@ impl PgSemanticBackend {
     }
 }
 
-/// Слаг дайджеста задачи в индексе: task-<номер> (sync_issue_digest).
-fn is_task_digest_slug(slug: &str) -> bool {
-    slug.strip_prefix("task-")
-        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+fn all_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Слаг задачи в индексе: дайджест task-<номер> или комментарий
+/// task-<номер>-c<id> (uwuwu#2367). Формы task-, task-1-c, task-1-x1
+/// не щадятся prune-проходом.
+fn is_task_index_slug(slug: &str) -> bool {
+    let Some(rest) = slug.strip_prefix("task-") else {
+        return false;
+    };
+    match rest.split_once("-c") {
+        None => all_digits(rest),
+        Some((number, comment_id)) => all_digits(number) && all_digits(comment_id),
+    }
+}
+
+/// Слаг комментария: пара (номер задачи, id комментария) уникальна
+/// по построению (tasks.number — PK, task_comments.id — bigserial).
+fn comment_slug(number: u64, comment_id: i64) -> String {
+    format!("task-{number}-c{comment_id}")
+}
+
+/// Текст комментария для индекса (uwuwu#2367): шапка «номер ·
+/// комментарий id · actor_kind[/actor_ref] · день в UTC», пустая
+/// строка, тело целиком без обрезки. Шапка — только в начале текста,
+/// дальше её несёт chunk_text (паритет с заголовком дайджеста).
+fn comment_text(comment: &uwuwu_usecase::IssueCommentDigest) -> String {
+    let author = match comment.actor_ref.as_deref() {
+        Some(r) if !r.is_empty() => format!("{}/{}", comment.actor_kind, r),
+        _ => comment.actor_kind.clone(),
+    };
+    format!(
+        "#{} · комментарий {} · {} · {}\n\n{}",
+        comment.number, comment.comment_id, author, comment.created_day, comment.body
+    )
 }
 
 #[async_trait]
@@ -400,11 +488,13 @@ impl SemanticBackend for PgSemanticBackend {
         let pruned = self.prune_deleted(&wiki_slugs).await?;
         let changed = changed + pruned;
         let changed = self.sync_issues(budget, changed, &known).await?;
-        let (docs, chunks) = self.index_state().await;
+        let changed = self.sync_comments(budget, changed, &known).await?;
+        let (docs, chunks, comments) = self.index_state().await;
         tracing::info!(
             event = "semantic.index_state",
             docs,
             chunks,
+            comments,
             dim = search_dims(),
             "PG index state"
         );
@@ -420,5 +510,67 @@ impl SemanticBackend for PgSemanticBackend {
             }
         }
         Ok(changed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uwuwu_usecase::IssueCommentDigest;
+
+    fn sample(actor_ref: Option<&str>) -> IssueCommentDigest {
+        IssueCommentDigest {
+            comment_id: 4168,
+            number: 2367,
+            actor_kind: "owner".to_string(),
+            actor_ref: actor_ref.map(str::to_string),
+            created_day: "2026-12-12".to_string(),
+            body: "Решение: индексировать комментарии.".to_string(),
+        }
+    }
+
+    #[test]
+    fn comment_text_header_without_actor_ref() {
+        assert_eq!(
+            comment_text(&sample(None)),
+            "#2367 · комментарий 4168 · owner · 2026-12-12\n\nРешение: индексировать комментарии."
+        );
+        assert_eq!(
+            comment_text(&sample(Some(""))),
+            "#2367 · комментарий 4168 · owner · 2026-12-12\n\nРешение: индексировать комментарии."
+        );
+    }
+
+    #[test]
+    fn comment_text_header_with_actor_ref() {
+        assert_eq!(
+            comment_text(&sample(Some("ses_x"))),
+            "#2367 · комментарий 4168 · owner/ses_x · 2026-12-12\n\nРешение: индексировать комментарии."
+        );
+    }
+
+    #[test]
+    fn comment_slug_carries_number_and_id() {
+        assert_eq!(comment_slug(2367, 4168), "task-2367-c4168");
+    }
+
+    #[test]
+    fn index_slug_predicate_accepts_task_and_comment_forms() {
+        assert!(is_task_index_slug("task-2367"));
+        assert!(is_task_index_slug("task-2367-c4168"));
+    }
+
+    #[test]
+    fn index_slug_predicate_rejects_malformed_forms() {
+        for slug in [
+            "task-",
+            "task-1-c",
+            "task-1-x1",
+            "task-1-c2x",
+            "task--1",
+            "wiki/task-1",
+        ] {
+            assert!(!is_task_index_slug(slug), "{slug} не щадится prune");
+        }
     }
 }

@@ -9,7 +9,7 @@ mod board;
 mod db;
 
 use uwuwu_domain::{Depth, Slot, Status};
-use uwuwu_usecase::{GoalsRepo, IssueFieldStore, TaskBoardRepo};
+use uwuwu_usecase::{GoalsRepo, IssueFieldStore, IssueIndexSource, TaskBoardRepo};
 
 use board::{cleanup, pg_board};
 
@@ -427,6 +427,83 @@ async fn board_mutations_wake_tick_but_goals_and_tick_actor_do_not() {
         .await
         .expect("post_comment_as");
     assert_eq!(wake.wait(zero).await, TickWait::Woken, "post_comment_as");
+
+    cleanup(pool, dbname, admin).await;
+}
+
+/// Пин источника pending-комментариев (uwuwu#2367): только без слага
+/// в search_meta, новейшие первыми, limit соблюдён, поля шапки мапятся.
+#[tokio::test]
+async fn pending_issue_comments_only_unindexed_newest_first() {
+    let Some((board, pool, dbname, admin)) = pg_board("pending-comments").await else {
+        return;
+    };
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Задача для pending",
+            "Тело.",
+            Some("Feature"),
+        )
+        .await
+        .expect("create");
+    let first = board.post_comment(n, "Первый").await.expect("c1");
+    let second = board.post_comment(n, "Второй").await.expect("c2");
+    let (id1, id2) = (
+        first.database_id.expect("id1") as i64,
+        second.database_id.expect("id2") as i64,
+    );
+
+    let pending = board.pending_issue_comments(10).await.expect("pending all");
+    let ids: Vec<i64> = pending.iter().map(|c| c.comment_id).collect();
+    assert_eq!(ids, vec![id2, id1], "новейшие первыми");
+    assert_eq!(pending[0].number, n);
+    assert_eq!(pending[0].actor_kind, "agent");
+    assert_eq!(pending[0].actor_ref, None);
+    assert!(!pending[0].created_day.is_empty(), "день UTC заполнен");
+    // Формат дня пинится точно (Low ревью кода): YYYY-MM-DD из UTC-конверсии.
+    let client = pool.get().await.expect("client");
+    let day: String = client
+        .query_one(
+            "SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM task_comments WHERE id = $1",
+            &[&id2],
+        )
+        .await
+        .expect("sql day")
+        .get(0);
+    assert_eq!(
+        pending[0].created_day, day,
+        "created_day == SQL to_char в UTC"
+    );
+    assert_eq!(day.len(), 10, "шаблон YYYY-MM-DD: {day}");
+    assert!(
+        day.as_bytes()[4] == b'-' && day.as_bytes()[7] == b'-',
+        "разделители: {day}"
+    );
+
+    let one = board
+        .pending_issue_comments(1)
+        .await
+        .expect("pending limit");
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].comment_id, id2);
+
+    // Слаг новейшего в search_meta — он выпадает из pending.
+    let client = pool.get().await.expect("client");
+    client
+        .execute(
+            "INSERT INTO search_meta (slug, doc_hash) VALUES ($1, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')",
+            &[&format!("task-{n}-c{id2}")],
+        )
+        .await
+        .expect("meta");
+    let rest = board
+        .pending_issue_comments(10)
+        .await
+        .expect("pending rest");
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0].comment_id, id1);
 
     cleanup(pool, dbname, admin).await;
 }
