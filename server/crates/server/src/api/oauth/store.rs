@@ -6,13 +6,15 @@
 //! отказ старта, а не тихий сброс.
 
 use super::file::{read_clients, save_clients};
+use super::redb_tokens::TokenPersist;
 use oauth_as::{store::MemoryStorage, ClientId, Storage, StorageError};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Хранилище регистраций: клиенты — файл, коды/токены — память.
+/// Хранилище регистраций: клиенты — файл, токены — redb поверх памяти.
 pub struct FileClientStore {
     pub(crate) inner: MemoryStorage,
+    pub(crate) tokens: Arc<TokenPersist>,
     pub(crate) path: PathBuf,
     pub(crate) scope_fill: Vec<String>,
     pub(crate) ttl_ms: u64,
@@ -35,16 +37,19 @@ impl FileClientStore {
         ttl_days: u64,
         cap: usize,
         clock: Arc<dyn uwuwu_usecase::Clock>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, StorageError> {
+        let tokens_path = path.with_file_name("oauth-tokens.redb");
+        let tokens = Arc::new(TokenPersist::open(&tokens_path)?);
+        Ok(Self {
             inner: MemoryStorage::new(),
+            tokens,
             path,
             scope_fill,
             ttl_ms: ttl_days.saturating_mul(24 * 60 * 60 * 1000),
             cap,
             clock,
             write_lock: tokio::sync::Mutex::new(()),
-        }
+        })
     }
 
     /// Стартовая загрузка: файл → память, затем свип. Битый файл —

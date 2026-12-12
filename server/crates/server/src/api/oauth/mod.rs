@@ -1,18 +1,21 @@
 //! OAuth 2.1 для MCP-клиентов (#1814): authorization server на
 //! `oauth-as` в том же бинарнике. DCR с allowlist-политикой «всё или
 //! ничего», вход владельца по паролю, согласие с one-shot одобрением.
-//! Клиенты — файл, коды/токены — память; рестарт токены инвалидирует.
+//! Клиенты — файл, токены — redb поверх памяти (#2350); коды — память,
+//! рестарт их инвалидирует.
 
 mod file;
 mod gate;
 mod limit;
 mod pages;
 mod policy;
+mod redb_tokens;
 mod routes;
 mod service;
 mod sessions;
 mod store;
 mod store_impl;
+mod token_mirror;
 
 pub use gate::{verdict_label, OauthGate, OauthVerdict};
 pub use store::FileClientStore;
@@ -31,6 +34,8 @@ mod tests_flow;
 mod tests_register;
 #[cfg(test)]
 mod tests_store;
+#[cfg(test)]
+mod tests_tokens;
 
 use limit::IpLimiter;
 use oauth_as::{AuthorizationServer, GrantType, RegistrationConfig, ScopeSet, ServerConfig};
@@ -76,7 +81,8 @@ pub async fn build_oauth(
         cfg.client_ttl_days,
         crate::config::OAUTH_CLIENT_CAP,
         clock.clone(),
-    );
+    )
+    .map_err(|e| format!("oauth store open: {e}"))?;
     store
         .bootstrap()
         .await

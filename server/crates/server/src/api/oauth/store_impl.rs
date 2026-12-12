@@ -5,7 +5,7 @@
 
 use super::file::{read_clients, save_clients, ClientRow};
 use super::store::{logged, FileClientStore};
-use oauth_as::{Client, ClientId, Storage, StorageError};
+use oauth_as::{Client, ClientId, IssuedToken, RefreshTokenRecord, Storage, StorageError};
 use std::sync::Arc;
 
 impl Storage for FileClientStore {
@@ -13,13 +13,69 @@ impl Storage for FileClientStore {
         to inner;
         put_device_grant, get_device_grant, find_device_grant_by_user_code, take_device_grant,
         compare_and_swap_device_grant, put_authorization_code, compare_and_swap_authorization_code,
-        take_authorization_code, put_token, get_token, delete_token, put_refresh_token,
-        get_refresh_token, rotate_refresh_token, take_refresh_token, revoke_token_family,
-        sweep_expired,
+        take_authorization_code, sweep_expired,
     }
 
     async fn get_client(&self, client_id: &ClientId) -> Result<Option<Arc<Client>>, StorageError> {
         self.inner.get_client(client_id).await
+    }
+
+    async fn put_token(
+        &self,
+        token: IssuedToken,
+    ) -> Result<oauth_as::store::WriteOutcome, StorageError> {
+        self.mirror_put_token(token).await
+    }
+
+    async fn get_token(
+        &self,
+        access_token: &str,
+    ) -> Result<Option<Arc<IssuedToken>>, StorageError> {
+        self.cached_token(access_token).await
+    }
+
+    async fn delete_token(&self, access_token: &str) -> Result<(), StorageError> {
+        self.inner.delete_token(access_token).await?;
+        self.tokens.delete_token(access_token)
+    }
+
+    async fn put_refresh_token(
+        &self,
+        record: RefreshTokenRecord,
+    ) -> Result<oauth_as::store::WriteOutcome, StorageError> {
+        self.mirror_put_refresh(record).await
+    }
+
+    async fn get_refresh_token(
+        &self,
+        refresh_token: &str,
+    ) -> Result<Option<Arc<RefreshTokenRecord>>, StorageError> {
+        self.cached_refresh(refresh_token).await
+    }
+
+    async fn rotate_refresh_token(
+        &self,
+        expected: &RefreshTokenRecord,
+        spent: &RefreshTokenRecord,
+        access: &IssuedToken,
+        next: Option<&RefreshTokenRecord>,
+    ) -> Result<bool, StorageError> {
+        self.mirror_rotate(expected, spent, access, next).await
+    }
+
+    async fn take_refresh_token(
+        &self,
+        refresh_token: &str,
+    ) -> Result<Option<RefreshTokenRecord>, StorageError> {
+        self.mirror_take_refresh(refresh_token).await
+    }
+
+    async fn revoke_token_family(
+        &self,
+        family_id: &str,
+        window: oauth_as::store::RevocationWindow,
+    ) -> Result<u64, StorageError> {
+        self.mirror_revoke_family(family_id, window).await
     }
 
     async fn put_client(&self, client: Client) -> Result<(), StorageError> {
@@ -92,6 +148,9 @@ impl Storage for FileClientStore {
             .delete_client(client_id, window)
             .await
             .map_err(logged)?;
+        if let Err(e) = self.tokens.purge_client(client_id.as_str()) {
+            let _ = logged(e);
+        }
         let mut file = read_clients(&self.path).map_err(logged)?;
         if file.clients.remove(client_id.as_str()).is_some() {
             save_clients(&self.path, &file).map_err(logged)?;
