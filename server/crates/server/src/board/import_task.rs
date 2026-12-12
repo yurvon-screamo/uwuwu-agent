@@ -8,7 +8,8 @@ use uwuwu_usecase::{TaskBoardRepo, UsecaseResult};
 
 /// Санитизация текста под PostgreSQL: NUL-байт в живых данных хаба
 /// (доска origa, дефект тестера раунда fail-цикла) валит вставку целиком.
-/// Режем NUL из всех импортируемых текстов; прочие байты PG-текст держит.
+/// Режем NUL из всех свободных текстовых параметров импорта (проза, ветка,
+/// PR-URL, id сессий, проект цели); enum-имена NUL нести не могут по построению.
 pub fn pg_text(s: &str) -> String {
     s.chars().filter(|c| *c != '\0').collect()
 }
@@ -100,8 +101,8 @@ pub async fn import_task(
             &task.automerge(),
             &task.direct(),
             &uwuwu_usecase::depth_name(task.depth()).to_string(),
-            &fields.branch().map(|b| b.as_str().to_string()),
-            &fields.pr().map(|p| p.as_str().to_string()),
+            &fields.branch().map(|b| pg_text(b.as_str())),
+            &fields.pr().map(|p| pg_text(p.as_str())),
             &closed_at,
             &pg_text(&view.body),
         ],
@@ -127,7 +128,7 @@ pub async fn import_task(
                     "INSERT INTO task_sessions (number, slot, session_id) \
                      SELECT $1,$2,$3 WHERE NOT EXISTS \
                      (SELECT 1 FROM task_sessions WHERE number=$1 AND slot=$2 AND session_id=$3 AND cleared_at IS NULL)",
-                    &[&(number as i64), &key, &s.as_str().to_string()],
+                    &[&(number as i64), &key, &pg_text(s.as_str())],
                 )
                 .await
                 .map_err(db::map_err)?;
@@ -142,7 +143,7 @@ pub async fn import_task(
             .filter_map(|slot| {
                 fields
                     .session(slot)
-                    .map(|s| format!("{}={}", uwuwu_usecase::slot_key(slot), s.as_str()))
+                    .map(|s| format!("{}={}", uwuwu_usecase::slot_key(slot), pg_text(s.as_str())))
             })
             .collect();
         tx.execute(

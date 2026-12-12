@@ -102,7 +102,7 @@ pub async fn import_hub(
                  body=EXCLUDED.body, status=EXCLUDED.status, updated_at=now()",
                 &[
                     &g.number,
-                    &proj,
+                    &super::import_task::pg_text(&proj),
                     &title,
                     &super::import_task::pg_text(&g.body),
                     &if g.closed { "closed" } else { "open" },
