@@ -92,10 +92,7 @@ fn state_path() -> PathBuf {
 
 fn fixture(memory: Arc<MemoryHub>, alive: Vec<&'static str>) -> QuestionsUseCase {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let state = Arc::new(crate::state::JsonStateStore::load(
-        state_path(),
-        clock.clone(),
-    ));
+    let state = Arc::new(crate::state::StateStore::load(state_path(), clock.clone()));
     let writer = Arc::new(TaskWriteUseCase {
         board: memory.clone(),
         fields: memory.clone(),

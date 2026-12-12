@@ -11,7 +11,7 @@
 "server/crates/server/src/api/mcp.rs" = 903
 "server/crates/server/src/api/oauth/support.rs" = 484
 "server/crates/server/src/api/oauth/tests_flow.rs" = 714
-"server/crates/server/src/api/questions_tests.rs" = 466
+"server/crates/server/src/api/questions_tests.rs" = 463
 "server/crates/server/src/api/secrets_tests.rs" = 344
 "server/crates/server/src/api/test_support.rs" = 829
 "server/crates/server/src/api/tools.rs" = 3009
@@ -40,7 +40,7 @@
 "server/crates/server/src/github/prgate.rs" = 436
 "server/crates/server/src/github/prgate_tests.rs" = 466
 "server/crates/server/src/github/pv2.rs" = 548
-"server/crates/server/src/main.rs" = 1816
+"server/crates/server/src/main.rs" = 1826
 "server/crates/server/src/mockhub.rs" = 2162
 "server/crates/server/src/prgate.rs" = 323
 "server/crates/server/src/quota_tests.rs" = 270
@@ -48,7 +48,8 @@
 "server/crates/server/src/search/pg_backend.rs" = 424
 "server/crates/server/src/search/semantic.rs" = 425
 "server/crates/server/src/secrets.rs" = 308
-"server/crates/server/src/state.rs" = 2374
+"server/crates/server/src/state.rs" = 2552
+"server/crates/server/src/state_pg.rs" = 237
 "server/crates/server/src/task_env_sh_tests.rs" = 520
 "server/crates/server/src/wiki/archive.rs" = 650
 "server/crates/server/src/wiki/bootstrap.rs" = 285
@@ -75,6 +76,7 @@
 "server/crates/server/tests/semantic_live_probe.rs" = 379
 "server/crates/server/tests/size_limits.rs" = 618
 "server/crates/server/tests/stand_harness_contract.rs" = 337
+"server/crates/server/tests/state_pg_contract.rs" = 289
 "server/crates/server/tests/toml_port_bind.rs" = 323
 "server/crates/server/tests/wakeup_model_stand_e2e.rs" = 375
 "server/crates/server/tests/wiki_pg_contract.rs" = 351
@@ -199,19 +201,13 @@ lines = 313
 file = "server/crates/server/src/main.rs"
 name = "run"
 ordinal = 1
-lines = 322
+lines = 330
 
 [[functions]]
 file = "server/crates/server/src/main.rs"
 name = "tick_loop"
 ordinal = 1
 lines = 118
-
-[[functions]]
-file = "server/crates/server/src/state.rs"
-name = "save_now"
-ordinal = 1
-lines = 103
 
 [[functions]]
 file = "server/crates/server/src/wiki/bootstrap.rs"

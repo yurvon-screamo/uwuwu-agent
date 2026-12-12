@@ -37,6 +37,8 @@ mod secrets;
 #[cfg(test)]
 mod sidecar_timeout_tests;
 mod state;
+mod state_pg;
+mod state_pg_worker;
 #[cfg(test)]
 mod task_env_sh_tests;
 mod tg;
@@ -593,7 +595,7 @@ struct SidecarDeps {
     clock: Arc<dyn uwuwu_usecase::Clock>,
     spawn_models: Arc<uwuwu_usecase::SpawnModels>,
     plan: Arc<uwuwu_usecase::TickPlan>,
-    state: Arc<state::JsonStateStore>,
+    state: Arc<state::StateStore>,
     notify: Option<(Arc<dyn uwuwu_usecase::TelegramGateway>, i64)>,
     board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
     usecase: Arc<uwuwu_usecase::TickUseCase>,
@@ -944,7 +946,15 @@ async fn run(
         gitea::GiteaPrGateway::new(secrets.gitea_tokens.clone()),
     ));
     let state_path = cfg.state_path(&config_path);
-    let state = Arc::new(state::JsonStateStore::load(state_path, clock.clone()));
+    // Бэкенд состояния (#2347 С4): прод (database_url задан) — PostgreSQL
+    // server_state с boot-миграцией файла; memory-стенды — прежний JSON.
+    let state_store = if secrets.database_url.is_empty() {
+        state::StateStore::load(state_path, clock.clone())
+    } else {
+        state::StateStore::load_pg(&secrets.database_url, state_path, clock.clone())
+            .map_err(|e| format!("state pg load: {e}"))?
+    };
+    let state = Arc::new(state_store);
     // undo-журнал чистки (#1158): файл рядом со state.json на volume
     let clean_journals = Arc::new(clean_journal::JsonCleanJournals::load(
         cfg.state_path(&config_path).with_file_name("undo.json"),
@@ -1253,7 +1263,7 @@ struct EnvGcLoopArgs {
     poll_sec: u64,
     pipeline: config::PipelineCfg,
     /// Метки задачного дримера: снос env ждёт пост-обработку Done-строки.
-    task_dreams: Arc<state::JsonStateStore>,
+    task_dreams: Arc<state::StateStore>,
 }
 
 /// env-gc (#1431): периодический снос env терминальных строк по доскам

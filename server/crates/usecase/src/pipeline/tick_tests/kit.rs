@@ -936,7 +936,7 @@ impl MemState {
 }
 impl TickStateStore for MemState {
     fn last_comment_id_for(&self, _b: &str, n: u64, slot: Slot, session: &str) -> Option<String> {
-        // Как и в JsonStateStore: только парная запись. Row-wide курсор
+        // Как и в StateStore: только парная запись. Row-wide курсор
         // не подменяет держателя — сцены обязаны задавать слот и сессию.
         let g = self.0.lock().unwrap();
         if g.seen.iter().any(|(num, s, _, _)| *num == n && *s == slot) {
