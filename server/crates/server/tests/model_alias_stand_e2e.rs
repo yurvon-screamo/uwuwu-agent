@@ -16,30 +16,12 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, spawn_stand, StandOptions};
+use common::stand::{e2e_enabled, log_tail, spawn_stand, stand_dir, StandOptions};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-/// Каталог стенда убирается и при красном прогоне (мутации/паника) —
-/// хвост в системном temp не остаётся.
-struct AliasTempDirGuard(PathBuf);
-
-impl AliasTempDirGuard {
-    fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("alias-e2e-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        Self(path)
-    }
-}
-
-impl Drop for AliasTempDirGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 const ALIASES_V2: &str = "[executor.model_aliases]\n\
     flash = \"p/flash-v2#high\"\n\
@@ -207,12 +189,12 @@ async fn alias_layers_reach_live_spawns_and_one_edit_moves_whole_group() {
     ];
     let config_v2 = format!("{ALIASES_V2}{ASSIGNMENTS}");
     let config_v3 = format!("{ALIASES_V3}{ASSIGNMENTS}");
-    let dir_v2 = AliasTempDirGuard::new("v2");
-    let dir_v3 = AliasTempDirGuard::new("v3");
+    let dir_v2 = stand_dir("alias-e2e-v2");
+    let dir_v3 = stand_dir("alias-e2e-v3");
 
     // 1. Раскладка алиасов и неканоническое назначение доезжают до спавнов.
     let stand_v2 = spawn_stand(
-        &dir_v2.0,
+        &dir_v2,
         StandOptions {
             mock_env: &[],
             config_extra: &config_v2,
@@ -222,7 +204,7 @@ async fn alias_layers_reach_live_spawns_and_one_edit_moves_whole_group() {
         },
     )
     .await;
-    let v2 = wait_models(&dir_v2.0, &want_agents).await;
+    let v2 = wait_models(&dir_v2, &want_agents).await;
     for agent in ["default", "developer", "analyst"] {
         assert_eq!(
             v2.get(agent).map(String::as_str),
@@ -253,7 +235,7 @@ async fn alias_layers_reach_live_spawns_and_one_edit_moves_whole_group() {
     // 2. Одна правка raw у алиаса flash: группа едет на новой модели,
     //    назначения агентов и остальные алиасы не тронуты.
     let stand_v3 = spawn_stand(
-        &dir_v3.0,
+        &dir_v3,
         StandOptions {
             mock_env: &[],
             config_extra: &config_v3,
@@ -263,7 +245,7 @@ async fn alias_layers_reach_live_spawns_and_one_edit_moves_whole_group() {
         },
     )
     .await;
-    let v3 = wait_models(&dir_v3.0, &want_agents).await;
+    let v3 = wait_models(&dir_v3, &want_agents).await;
     for agent in ["default", "developer", "analyst"] {
         assert_eq!(
             v3.get(agent).map(String::as_str),
@@ -299,19 +281,19 @@ async fn bot_doc_alias_reaches_live_session() {
         return;
     }
 
-    let dir = AliasTempDirGuard::new("bots");
+    let dir = stand_dir("alias-e2e-bots");
     let tg_port = tg_stub().await;
     let tg_api = format!("http://127.0.0.1:{tg_port}");
     let docs = json!({
         "bot/Помощник/README": format!(
             "---\ntitle: помощник\nmodel: smart\ntoken_env: UWUWU_E2E_BOT_TOKEN_ALIAS\n\
              owner: operator\nworkspace: {}\ngreeting: привет\n---\nтело",
-            dir.0.join("checkout").display()
+            dir.join("checkout").display()
         )
     })
     .to_string();
     let stand = spawn_stand(
-        &dir.0,
+        &dir,
         StandOptions {
             mock_env: &[],
             config_extra: &format!("{ALIASES_V2}{ASSIGNMENTS}"),
@@ -329,7 +311,7 @@ async fn bot_doc_alias_reaches_live_session() {
 
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
-        let models = captured_session_models(&dir.0);
+        let models = captured_session_models(&dir);
         if models.iter().any(|m| m == SMART_V2) {
             break;
         }
@@ -337,7 +319,7 @@ async fn bot_doc_alias_reaches_live_session() {
             Instant::now() < deadline,
             "сессия бота не получила raw алиаса smart: {:?}\nserver: {}",
             models,
-            log_tail(&dir.0.join("server.log"))
+            log_tail(&dir.join("server.log"))
         );
         tokio::time::sleep(Duration::from_millis(500)).await;
     }

@@ -14,10 +14,9 @@
 mod common;
 
 use base64::Engine as _;
-use common::stand::{e2e_enabled, mcp_call, spawn_stand, StandOptions};
+use common::stand::{e2e_enabled, mcp_call, spawn_stand, stand_dir, StandOptions};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
 use std::time::Duration;
 
 const PASSWORD_ENV: &str = "UWUWU_OAUTH_LOGIN_PASSWORD";
@@ -38,25 +37,6 @@ fn config_extra() -> String {
      resource = \"http://127.0.0.1:{port}/mcp\"\n\
      password_env = \"UWUWU_OAUTH_LOGIN_PASSWORD\"\n"
         .to_string()
-}
-
-/// Каталог стенда убирается и при красном прогоне — хвост в системном
-/// temp не остаётся (конвенция соседних e2e).
-struct StandTempDir(PathBuf);
-
-impl StandTempDir {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("oauth-e2e-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("tmp dir");
-        Self(path)
-    }
-}
-
-impl Drop for StandTempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 /// PKCE-пара — вектор RFC 7636 App. B: верификатор детерминирован,
@@ -123,10 +103,10 @@ async fn oauth_client_connects_and_static_bearer_rejected() {
         println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
         return;
     }
-    let dir = StandTempDir::new();
+    let dir = stand_dir("oauth-e2e");
     let server_env = [(PASSWORD_ENV, PASSWORD)];
     let stand = spawn_stand(
-        &dir.0,
+        &dir,
         StandOptions {
             mock_env: &[],
             config_extra: &config_extra(),

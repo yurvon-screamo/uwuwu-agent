@@ -21,7 +21,7 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, StandOptions};
+use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, stand_dir, StandOptions};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -84,8 +84,7 @@ async fn compaction_running_holds_row_then_releases_when_marker_clears() {
         return;
     }
 
-    let dir = std::env::temp_dir().join(format!("compaction-stand-e2e-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = stand_dir("compaction-stand-e2e");
 
     let stand = spawn_stand(
         &dir,
@@ -232,5 +231,4 @@ async fn compaction_running_holds_row_then_releases_when_marker_clears() {
     );
 
     drop(stand);
-    let _ = std::fs::remove_dir_all(&dir);
 }
