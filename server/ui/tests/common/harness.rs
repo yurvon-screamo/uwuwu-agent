@@ -1,4 +1,3 @@
-use super::factories::*;
 use super::inventory::{seed_for_screen, DocScreen};
 use egui_kittest::{kittest::Queryable, Harness, SnapshotOptions};
 use std::sync::mpsc::{channel, Sender};

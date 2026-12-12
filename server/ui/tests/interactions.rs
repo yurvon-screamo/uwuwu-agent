@@ -1,7 +1,7 @@
 //! Интеракции кликами по доступным именам (#2371, UC-2). Только
 //! логический режим: без рендера и снапшота тесты гоняются в CI.
 mod common;
-use common::{board_rows, seed_for_screen, task_card, UiTest, DESKTOP};
+use common::{board_rows, task_card, UiTest, DESKTOP};
 use uwuwu_ui::api::Msg;
 
 #[test]
