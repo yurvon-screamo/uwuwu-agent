@@ -5,7 +5,10 @@ use uwuwu_domain::{Depth, ReviewVerdict, Status, TaskType};
 #[derive(Debug, Clone, Default)]
 pub struct NewTask {
     pub title: String,
-    pub body_md: String,
+    /// Постановка (#2373): вход и ход работы — весь текст задачи минус итог.
+    pub statement: String,
+    /// Итог (#2373): результат; пусто — секция ещё не написана.
+    pub result: String,
     /// Тип задачи; None — дефолт feature (канон).
     pub kind: Option<TaskType>,
     pub priority: String,

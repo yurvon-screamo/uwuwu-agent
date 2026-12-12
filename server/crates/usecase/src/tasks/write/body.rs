@@ -153,13 +153,14 @@ pub(crate) fn render_create_body(spec: &NewTask) -> UsecaseResult<String> {
         .chars()
         .take(crate::runtime_values::title_max_chars())
         .collect();
-    let content = if spec.body_md.is_empty() {
+    let composed = uwuwu_domain::compose_body(&spec.statement, &spec.result);
+    let content = if composed.is_empty() {
         safe_title
     } else {
         // Тот же детектор, что в set_body (#2270, п. 6): fm-шапка и
         // дисплей-шапка task_get срезаются на границе (#1151, #1331),
         // композит карточки в середине — отказ ДО create_issue.
-        embedded_card::clean_labeled(&spec.body_md, "new task body")?
+        embedded_card::clean_labeled(&composed, "new task body")?
     };
     // тело уже в канон-форме (агенты шлют «## Постановка…») — не дублируем
     // H2 (инцидент #1149: скелет prepend'ался к готовому телу)

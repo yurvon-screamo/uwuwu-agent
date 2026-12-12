@@ -165,12 +165,16 @@ impl PostgresBoard {
         let mut task = row_to_task(&row);
         let client = self.pool.get().await.map_err(db::map_err)?;
         task.apply_fields(fields_of(&client, number).await?);
-        let body: String = row.get("body");
+        let statement: String = row.get("statement");
+        let result: String = row.get("result");
+        let body = uwuwu_domain::compose_body(&statement, &result);
         let comments = self.comments_of(number).await?;
         let comments_total = comments.len();
         Ok(IssueView {
             task,
             body,
+            statement,
+            result,
             comments,
             comments_total: Some(comments_total),
         })

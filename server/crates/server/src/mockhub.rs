@@ -768,9 +768,12 @@ impl TaskBoardRepo for MemoryHub {
             let body = state.bodies.get(&number).cloned().unwrap_or_default();
             let comments = state.comments.get(&number).cloned().unwrap_or_default();
             let comments_total = comments.len();
+            let (statement, result) = uwuwu_domain::split_body(&body);
             Ok(IssueView {
                 task,
                 body,
+                statement,
+                result,
                 comments,
                 comments_total: Some(comments_total),
             })

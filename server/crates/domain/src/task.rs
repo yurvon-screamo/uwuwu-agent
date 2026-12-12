@@ -870,6 +870,47 @@ impl Task {
     }
 }
 
+/// Расщепление компонованного markdown-тела на (постановка, итог) (#2373):
+/// секция `## Итог` (до следующего заголовка H2 или конца) становится
+/// полем result, остальное — постановкой. Без секции итог равен пустоте,
+/// постановка — исходный текст как есть.
+pub fn split_body(md: &str) -> (String, String) {
+    let lines: Vec<&str> = md.lines().collect();
+    let Some(start) = lines.iter().position(|l| l.trim_end() == "## Итог") else {
+        return (md.to_string(), String::new());
+    };
+    let mut end = lines.len();
+    for (i, l) in lines.iter().enumerate().skip(start + 1) {
+        if l.starts_with("## ") {
+            end = i;
+            break;
+        }
+    }
+    let result = lines[start + 1..end].join("\n").trim().to_string();
+    let mut rest: Vec<&str> = Vec::with_capacity(lines.len());
+    rest.extend_from_slice(&lines[..start]);
+    rest.extend_from_slice(&lines[end..]);
+    let mut statement = rest.join("\n");
+    if md.ends_with('\n') && !statement.is_empty() {
+        statement.push('\n');
+    }
+    (statement.trim_start_matches('\n').to_string(), result)
+}
+
+/// Компоновка тела из полей (#2373): итог первой секцией (канон), затем
+/// постановка. Пустой итог — тело как есть; пустая постановка — только итог.
+pub fn compose_body(statement: &str, result: &str) -> String {
+    let result = result.trim();
+    if result.is_empty() {
+        return statement.to_string();
+    }
+    let rest = statement.trim_start_matches('\n');
+    if rest.trim().is_empty() {
+        return format!("## Итог\n\n{result}\n");
+    }
+    format!("## Итог\n\n{result}\n\n{rest}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1662,5 +1703,30 @@ mod tests {
         let mut soft = task(Status::Deleted);
         soft.set_closed_at(old);
         assert!(soft.is_env_gc_candidate(now, 1));
+    }
+
+    #[test]
+    fn split_body_extracts_itog_section() {
+        let md = "## Итог\n\nГотово.\n\n## Постановка\n\nТекст.\n";
+        let (statement, result) = split_body(md);
+        assert_eq!(result, "Готово.");
+        assert_eq!(statement, "## Постановка\n\nТекст.\n");
+    }
+
+    #[test]
+    fn split_body_without_itog_keeps_text() {
+        let md = "## Постановка\n\nТолько постановка.\n";
+        let (statement, result) = split_body(md);
+        assert_eq!(statement, md);
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn compose_body_roundtrips_split() {
+        let md = "## Итог\n\nИтог строки.\n\n## Постановка\n\nШаг.\n\n## План\n\nПлан.\n";
+        let (statement, result) = split_body(md);
+        assert_eq!(compose_body(&statement, &result), md);
+        assert_eq!(compose_body("только постановка", ""), "только постановка");
+        assert_eq!(compose_body("", "только итог"), "## Итог\n\nтолько итог\n");
     }
 }

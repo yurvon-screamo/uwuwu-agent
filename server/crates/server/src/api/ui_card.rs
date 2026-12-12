@@ -25,7 +25,7 @@ pub(crate) async fn task_card(
     let row = match client
         .query_opt(
             "SELECT number, project, title, status, kind, priority, complexity, depth, \
-             automerge, direct, branch, pr_url, prev_status, body, \
+             automerge, direct, branch, pr_url, prev_status, statement, result, \
              (extract(epoch from closed_at)*1000)::bigint AS closed_ms \
              FROM tasks WHERE number = $1",
             &[&n],
@@ -76,7 +76,8 @@ pub(crate) async fn task_card(
         "pr": r.get::<_, Option<String>>("pr_url"),
         "prev_status": r.get::<_, Option<String>>("prev_status"),
         "closed_ms": r.get::<_, Option<i64>>("closed_ms"),
-        "body": r.get::<_, String>("body"),
+        "statement": r.get::<_, String>("statement"),
+        "result": r.get::<_, String>("result"),
         "comments": comments.iter().map(|c| json!({
             "id": c.get::<_, i64>("id"),
             "actor_kind": c.get::<_, String>("actor_kind"),

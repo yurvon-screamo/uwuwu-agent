@@ -130,6 +130,8 @@ impl TaskBoardRepo for GateBoard {
         Ok(IssueView {
             task,
             body: String::new(),
+            statement: String::new(),
+            result: String::new(),
             comments: vec![],
             comments_total: None,
         })

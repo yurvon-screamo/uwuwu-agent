@@ -488,3 +488,56 @@ async fn pending_issue_comments_only_unindexed_newest_first() {
 
     cleanup(pool, dbname, admin).await;
 }
+
+#[tokio::test]
+async fn body_split_into_postanovka_and_itog_columns() {
+    let Some((board, pool, dbname, admin)) = pg_board("split").await else {
+        return;
+    };
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Сплит тела",
+            "## Итог\n\nГотовый результат.\n\n## Постановка\n\nВходной текст.\n",
+            None,
+        )
+        .await
+        .expect("create");
+    let client = pool.get().await.expect("client");
+    let row = client
+        .query_one(
+            "SELECT statement, result FROM tasks WHERE number = $1",
+            &[&(n as i64)],
+        )
+        .await
+        .expect("row");
+    let statement: String = row.get("statement");
+    let result: String = row.get("result");
+    assert_eq!(result.trim(), "Готовый результат.");
+    assert!(
+        statement.contains("Входной текст.") && !statement.contains("## Итог"),
+        "statement={statement:?}"
+    );
+    let view = board.read_issue("Задачи uwuwu", n).await.expect("view");
+    assert_eq!(view.result.trim(), "Готовый результат.");
+    assert!(view.statement.contains("Входной текст."));
+    assert!(
+        view.body.starts_with("## Итог"),
+        "composed body: {}",
+        view.body
+    );
+
+    board
+        .replace_body(
+            n,
+            "## Постановка\n\nНовый вход.\n\n## Итог\n\nНовый результат.\n",
+        )
+        .await
+        .expect("replace");
+    let view = board.read_issue("Задачи uwuwu", n).await.expect("view2");
+    assert_eq!(view.result.trim(), "Новый результат.");
+    assert!(view.statement.contains("Новый вход."));
+
+    cleanup(pool, dbname, admin).await;
+}

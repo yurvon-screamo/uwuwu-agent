@@ -292,7 +292,13 @@ impl RowRef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueView {
     pub task: Task,
+    /// Компонованное тело (совместимость MCP-формата, #2373): итог
+    /// первой секцией, затем постановка. Каноничные поля — ниже.
     pub body: String,
+    /// Постановка (#2373): тело минус секция «Итог».
+    pub statement: String,
+    /// Итог (#2373): результат; пусто — секция ещё не написана.
+    pub result: String,
     pub comments: Vec<CommentRef>,
     /// Полное число комментариев на носителе (поле `comments` issue),
     /// когда носитель его несёт; None — носитель не заявил, потребитель

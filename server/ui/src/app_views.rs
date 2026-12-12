@@ -240,7 +240,14 @@ impl App {
                     ui.label("Постановка");
                     ui.add_sized(
                         [ui.available_width(), 180.0],
-                        egui::TextEdit::multiline(&mut self.new_task.body)
+                        egui::TextEdit::multiline(&mut self.new_task.statement)
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.add_space(8.0);
+                    ui.label("Итог");
+                    ui.add_sized(
+                        [ui.available_width(), 120.0],
+                        egui::TextEdit::multiline(&mut self.new_task.result)
                             .desired_width(f32::INFINITY),
                     );
                     ui.add_space(12.0);
@@ -251,7 +258,7 @@ impl App {
                     {
                         self.save_pending = Some(SaveKind::NewTask);
                         self.api.spawn_send(self.tx(), "POST".into(), format!("/api/projects/{}/tasks", self.project),
-                            serde_json::json!({ "title": self.new_task.title, "body": self.new_task.body, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge, "direct": self.new_task.direct, "draft": self.new_task.draft }));
+                            serde_json::json!({ "title": self.new_task.title, "statement": self.new_task.statement, "result": self.new_task.result, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge, "direct": self.new_task.direct, "draft": self.new_task.draft }));
                     }
                 });
             self.new_task.open = open_new_task;

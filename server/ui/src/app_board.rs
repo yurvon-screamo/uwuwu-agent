@@ -8,6 +8,35 @@ use crate::api::TaskRow;
 use crate::theme;
 use egui::{RichText, ScrollArea};
 
+/// Человеческая подпись статуса (#2373): сырые имена канона — машине.
+fn status_label(s: &str) -> &str {
+    match s {
+        "Draft" => "Черновик",
+        "Analys" => "Аналитика",
+        "Review Analys" => "Ревью аналитики",
+        "Todo" => "К выполнению",
+        "Design" => "Дизайн",
+        "Plan review" => "Ревью плана",
+        "In Progress" => "В работе",
+        "Result review" => "Ревью кода",
+        "Testing" => "Тестирование",
+        "Testing review" => "Ревью тестов",
+        "Review" => "Проверка владельцем",
+        "Done" => "Готово",
+        "Needs attention" => "Требуется внимание",
+        "Wait" => "Пауза",
+        "Deleted" => "Удалена",
+        _ => s,
+    }
+}
+
+fn option_label<'a>(v: &'a str, opts: &'a [(&str, &str)]) -> &'a str {
+    opts.iter()
+        .find(|(k, _)| *k == v)
+        .map(|(_, l)| *l)
+        .unwrap_or(v)
+}
+
 fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
     let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     egui::Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
@@ -123,22 +152,26 @@ impl App {
                         egui::Label::new(RichText::new(&t.title).strong())
                             .wrap_mode(egui::TextWrapMode::Wrap),
                     );
-                    if let Some(stage) = &t.stage_slot {
-                        ui.label(RichText::new(stage_label(stage)).color(theme::MINT).small());
-                    }
+                    // Одна мета-строка без дубля (#2373): этап (или статус)
+                    // человеческим словом, тип и приоритет — тоже.
+                    let stage = t
+                        .stage_slot
+                        .as_deref()
+                        .map(stage_label)
+                        .unwrap_or_else(|| status_label(&t.status));
+                    let kind = option_label(t.kind.as_deref().unwrap_or("feature"), &KIND_OPTIONS);
+                    let priority = option_label(
+                        if t.priority.is_empty() {
+                            "medium"
+                        } else {
+                            &t.priority
+                        },
+                        &PRIORITY_OPTIONS,
+                    );
                     ui.label(
-                        RichText::new(format!(
-                            "{} · {} · {}",
-                            t.status,
-                            t.kind.as_deref().unwrap_or("—"),
-                            if t.priority.is_empty() {
-                                "—".into()
-                            } else {
-                                t.priority.clone()
-                            }
-                        ))
-                        .color(theme::TEXT_DIM)
-                        .small(),
+                        RichText::new(format!("{stage} · {kind} · {priority}"))
+                            .color(theme::TEXT_DIM)
+                            .small(),
                     );
                 });
             })
@@ -287,10 +320,10 @@ impl App {
         ui.label("Статус");
         let mut st = card.status.clone();
         egui::ComboBox::from_id_salt("status_combo")
-            .selected_text(st.clone())
+            .selected_text(status_label(&st).to_string())
             .show_ui(ui, |ui| {
                 for s in STATUSES {
-                    ui.selectable_value(&mut st, s.to_string(), s);
+                    ui.selectable_value(&mut st, s.to_string(), status_label(s));
                 }
             });
         if st != card.status {
@@ -504,11 +537,24 @@ impl App {
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // Постановка и итог — явные поля карточки (#2373), не секции тела.
+                ui.label(RichText::new("Постановка").strong().color(theme::MINT));
                 egui_commonmark::CommonMarkViewer::new().show(
                     ui,
                     &mut self.commonmark,
-                    &card.body.clone(),
+                    &card.statement.clone(),
                 );
+                ui.separator();
+                ui.label(RichText::new("Итог").strong().color(theme::MINT));
+                if card.result.trim().is_empty() {
+                    ui.label(RichText::new("Итога ещё нет.").color(theme::TEXT_DIM));
+                } else {
+                    egui_commonmark::CommonMarkViewer::new().show(
+                        ui,
+                        &mut self.commonmark,
+                        &card.result.clone(),
+                    );
+                }
                 self.card_comments(ui, &card);
             });
     }

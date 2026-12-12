@@ -5,7 +5,7 @@
 "server/crates/domain/src/guard.rs" = 285
 "server/crates/domain/src/pipeline.rs" = 917
 "server/crates/domain/src/question.rs" = 354
-"server/crates/domain/src/task.rs" = 1666
+"server/crates/domain/src/task.rs" = 1732
 "server/crates/server/src/api/collision_tests.rs" = 344
 "server/crates/server/src/api/http.rs" = 414
 "server/crates/server/src/api/mcp.rs" = 903
@@ -14,18 +14,18 @@
 "server/crates/server/src/api/questions_tests.rs" = 463
 "server/crates/server/src/api/secrets_tests.rs" = 340
 "server/crates/server/src/api/test_support.rs" = 746
-"server/crates/server/src/api/tools.rs" = 2725
+"server/crates/server/src/api/tools.rs" = 2739
 "server/crates/server/src/api/tools_pins_tests.rs" = 4206
 "server/crates/server/src/api/tools_tests.rs" = 5852
-"server/crates/server/src/api/ui.rs" = 229
+"server/crates/server/src/api/ui.rs" = 235
 "server/crates/server/src/api/ui_crons.rs" = 273
 "server/crates/server/src/api/ui_repair.rs" = 228
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
-"server/crates/server/src/board/fields_goals.rs" = 207
+"server/crates/server/src/board/fields_goals.rs" = 210
 "server/crates/server/src/board/mod.rs" = 316
 "server/crates/server/src/board/repo_repair.rs" = 217
 "server/crates/server/src/board/repo_write.rs" = 215
-"server/crates/server/src/board/repo_write2.rs" = 218
+"server/crates/server/src/board/repo_write2.rs" = 220
 "server/crates/server/src/config.rs" = 2288
 "server/crates/server/src/diag.rs" = 204
 "server/crates/server/src/executor/budget.rs" = 323
@@ -36,7 +36,7 @@
 "server/crates/server/src/github/prgate.rs" = 436
 "server/crates/server/src/github/prgate_tests.rs" = 466
 "server/crates/server/src/main.rs" = 1492
-"server/crates/server/src/mockhub.rs" = 2028
+"server/crates/server/src/mockhub.rs" = 2031
 "server/crates/server/src/prgate.rs" = 323
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 500
@@ -48,7 +48,7 @@
 "server/crates/server/src/task_env_sh_tests.rs" = 520
 "server/crates/server/src/wiki/postgres_wiki.rs" = 301
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 268
-"server/crates/server/tests/board_pg_contract.rs" = 490
+"server/crates/server/tests/board_pg_contract.rs" = 543
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 284
 "server/crates/server/tests/common/mod.rs" = 201
 "server/crates/server/tests/common/stand.rs" = 710
@@ -108,8 +108,8 @@
 "server/crates/usecase/src/pipeline/tick_tests/cup.rs" = 1246
 "server/crates/usecase/src/pipeline/tick_tests/dev_boundary.rs" = 1790
 "server/crates/usecase/src/pipeline/tick_tests/fixtures.rs" = 386
-"server/crates/usecase/src/pipeline/tick_tests/harness.rs" = 484
-"server/crates/usecase/src/pipeline/tick_tests/kit.rs" = 1638
+"server/crates/usecase/src/pipeline/tick_tests/harness.rs" = 486
+"server/crates/usecase/src/pipeline/tick_tests/kit.rs" = 1640
 "server/crates/usecase/src/pipeline/tick_tests/limit.rs" = 201
 "server/crates/usecase/src/pipeline/tick_tests/lost.rs" = 1005
 "server/crates/usecase/src/pipeline/tick_tests/pass_analyst.rs" = 907
@@ -120,35 +120,35 @@
 "server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1591
 "server/crates/usecase/src/pipeline/tick_tests/questions.rs" = 938
 "server/crates/usecase/src/pipeline/tick_tests/reentry.rs" = 1026
-"server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1122
+"server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1124
 "server/crates/usecase/src/pipeline/tick_tests/rounds.rs" = 1081
 "server/crates/usecase/src/pipeline/tick_tests/run.rs" = 631
 "server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 800
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1309
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1231
-"server/crates/usecase/src/ports.rs" = 1202
+"server/crates/usecase/src/ports.rs" = 1208
 "server/crates/usecase/src/router.rs" = 241
 "server/crates/usecase/src/router_tests.rs" = 214
 "server/crates/usecase/src/runtime_values_tests.rs" = 246
 "server/crates/usecase/src/secrets.rs" = 327
-"server/crates/usecase/src/spawn_model_tests.rs" = 591
+"server/crates/usecase/src/spawn_model_tests.rs" = 593
 "server/crates/usecase/src/spawn_models.rs" = 221
-"server/crates/usecase/src/tasks/analys_exit_gate_tests.rs" = 464
-"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2426
+"server/crates/usecase/src/tasks/analys_exit_gate_tests.rs" = 466
+"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2428
 "server/crates/usecase/src/tasks/md_section.rs" = 556
 "server/crates/usecase/src/tasks/md_section_tests.rs" = 979
 "server/crates/usecase/src/tasks/questions.rs" = 743
 "server/crates/usecase/src/tasks/views.rs" = 416
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
 "server/crates/usecase/src/tasks/write/canon.rs" = 324
-"server/crates/usecase/src/tasks/write_tests.rs" = 2646
+"server/crates/usecase/src/tasks/write_tests.rs" = 2650
 
 [[functions]]
 file = "server/crates/server/src/api/tools.rs"
 name = "tool_descriptors"
 ordinal = 1
-lines = 484
+lines = 486
 
 [[functions]]
 file = "server/crates/server/src/board/fields_store.rs"
