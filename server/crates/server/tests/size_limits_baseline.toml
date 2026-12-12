@@ -136,13 +136,13 @@
 "server/crates/usecase/src/tasks/board_status.rs" = 577
 "server/crates/usecase/src/tasks/board_status/board_status_tests.rs" = 556
 "server/crates/usecase/src/tasks/clean.rs" = 1095
-"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 1946
+"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2246
 "server/crates/usecase/src/tasks/md_section.rs" = 556
 "server/crates/usecase/src/tasks/md_section_tests.rs" = 979
 "server/crates/usecase/src/tasks/questions.rs" = 743
 "server/crates/usecase/src/tasks/views.rs" = 416
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
-"server/crates/usecase/src/tasks/write/canon.rs" = 224
+"server/crates/usecase/src/tasks/write/canon.rs" = 324
 "server/crates/usecase/src/tasks/write_tests.rs" = 2646
 
 [[functions]]
@@ -305,7 +305,7 @@ lines = 207
 file = "server/crates/usecase/src/tasks/write/canon.rs"
 name = "guard_canon"
 ordinal = 1
-lines = 112
+lines = 118
 
 [[functions]]
 file = "server/crates/usecase/src/tasks/write/comment.rs"

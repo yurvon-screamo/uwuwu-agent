@@ -12,7 +12,11 @@ impl TaskWriteUseCase {
         number: u64,
         current: Status,
         to: Status,
-    ) -> (bool, Depth) {
+    ) -> (
+        bool,
+        Depth,
+        Option<std::collections::HashMap<String, String>>,
+    ) {
         use Status as S;
         let relevant = matches!(
             (current, to),
@@ -22,22 +26,25 @@ impl TaskWriteUseCase {
                 | (S::ReviewResult, S::Testing)
         );
         if !relevant {
-            return (false, Depth::Full);
+            return (false, Depth::Full, None);
         }
         match self.fields.load(number).await {
-            Ok(fields) => (
-                fields
+            Ok(fields) => {
+                let direct = fields
                     .get(naming::F_DIRECT)
                     .map(|v| v == "on")
-                    .unwrap_or(false),
+                    .unwrap_or(false);
                 // Глубина: правило чтения одно на все сайты
                 // (`naming::depth_from_carrier`), тот же источник, что у тика.
-                naming::depth_from_carrier(
+                let depth = naming::depth_from_carrier(
                     fields.get(naming::F_DEPTH).map(String::as_str),
                     fields.get(naming::F_FACT_TRACK).map(String::as_str),
                     number,
-                ),
-            ),
+                );
+                // Карта полей возвращается гарду перехода в Review
+                // (#2352): одно чтение на вызов вместо второго рида.
+                (direct, depth, Some(fields))
+            }
             // чтение полей упало — классы неизвестны: классовые рёбра
             // закрыты (консервативно), отказ громкий на следующем
             // гарде канона
@@ -48,7 +55,7 @@ impl TaskWriteUseCase {
                     error = %e,
                     "Классы строки не прочитаны — классовые рёбра закрыты"
                 );
-                (false, Depth::Full)
+                (false, Depth::Full, None)
             }
         }
     }
