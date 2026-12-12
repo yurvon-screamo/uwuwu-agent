@@ -565,28 +565,53 @@ fn parse_daily_once(s: &str) -> Option<(JstTime, Option<JstDate>)> {
     }
 }
 
-fn parse_cron_field(raw: &str, max: u32) -> Option<CronField> {
+fn parse_cron_field(raw: &str, min: u32, max: u32) -> Option<CronField> {
     let raw = raw.trim();
     if raw == "*" {
         return Some(CronField::Any);
     }
     let mut out = Vec::new();
     for part in raw.split(',') {
-        if let Some((a, b)) = part.split_once('-') {
+        // Шаг отделяется от базы до разбора `*`/диапазона (#2342): база
+        // шага — диапазон; `*/n` стартует с минимума поля.
+        let (base, step) = split_cron_step(part)?;
+        let (lo, hi) = if base == "*" {
+            // Голый `*` элементом списка не разворачивается (как раньше).
+            step.is_some().then_some((min, max))?
+        } else if let Some((a, b)) = base.split_once('-') {
             let (a, b): (u32, u32) = (a.parse().ok()?, b.parse().ok()?);
             if a > b || b > max {
                 return None;
             }
-            out.extend(a..=b);
+            (a, b)
         } else {
-            let n: u32 = part.parse().ok()?;
-            if n > max {
+            let n: u32 = base.parse().ok()?;
+            // Форма `N/n` не принимается: нет в POSIX cron, семантика
+            // между движками расходится (#2342).
+            if step.is_some() || n > max {
                 return None;
             }
             out.push(n);
+            continue;
+        };
+        match step {
+            Some(s) => out.extend((lo..=hi).step_by(s as usize)),
+            None => out.extend(lo..=hi),
         }
     }
     (!out.is_empty()).then(|| CronField::list(out))
+}
+
+/// Элемент поля → (база, шаг): шаг 0 запрещён до любого обхода
+/// (`step_by(0)` паникует), шаг не числом — отказ (#2342).
+fn split_cron_step(part: &str) -> Option<(&str, Option<u32>)> {
+    match part.split_once('/') {
+        Some((b, s)) => {
+            let s: u32 = s.parse().ok()?;
+            (s != 0).then_some((b, Some(s)))
+        }
+        None => Some((part, None)),
+    }
 }
 
 /// 5 полей cron-expr → CronSchedule (min hour dom month dow; JST).
@@ -596,11 +621,11 @@ fn parse_cron_expr(raw: &str) -> Option<CronSchedule> {
         return None;
     }
     Some(CronSchedule::new(
-        parse_cron_field(parts[0], 59)?,
-        parse_cron_field(parts[1], 23)?,
-        parse_cron_field(parts[2], 31)?,
-        parse_cron_field(parts[3], 12)?,
-        parse_cron_field(parts[4], 7)?,
+        parse_cron_field(parts[0], 0, 59)?,
+        parse_cron_field(parts[1], 0, 23)?,
+        parse_cron_field(parts[2], 1, 31)?,
+        parse_cron_field(parts[3], 1, 12)?,
+        parse_cron_field(parts[4], 0, 7)?,
     ))
 }
 
@@ -856,6 +881,142 @@ mod tests {
             "апрель — 30 дней"
         );
         assert!(parse_schedule_text("* * *").is_none());
+    }
+
+    /// #2342: шаги `*/n` и `A-B/n` разворачиваются парсером в явный список
+    /// значений; старт `*/n` — минимум поля (dom/month с 1); отказы по
+    /// таблице грамматики поля — None.
+    #[test]
+    fn cron_field_steps() {
+        let rendered = |raw: &str| parse_cron_expr(raw).map(|c| c.to_string());
+        assert_eq!(
+            rendered("*/5 * * * *").as_deref(),
+            Some("0,5,10,15,20,25,30,35,40,45,50,55 * * * *")
+        );
+        assert_eq!(
+            rendered("0-30/5 * * * *").as_deref(),
+            Some("0,5,10,15,20,25,30 * * * *")
+        );
+        assert_eq!(
+            rendered("0 0 */5 * *").as_deref(),
+            Some("0 0 1,6,11,16,21,26,31 * *")
+        );
+        assert_eq!(rendered("0 0 1 */6 *").as_deref(), Some("0 0 1 1,7 *"));
+        assert_eq!(rendered("0 0 * * */2").as_deref(), Some("0 0 * * 0,2,4,6"));
+        // Шаг шире базы — только старт; `*/1` — полный явный список.
+        assert_eq!(rendered("*/100 * * * *").as_deref(), Some("0 * * * *"));
+        let full: Vec<String> = (0..=59).map(|n| n.to_string()).collect();
+        assert_eq!(
+            rendered("*/1 * * * *").as_deref(),
+            Some(format!("{} * * * *", full.join(","))).as_deref()
+        );
+        // Списки с шагами — поэлементно, в порядке элементов.
+        assert_eq!(
+            rendered("0,10-20/5,*/15 * * * *").as_deref(),
+            Some("0,10,15,20,0,15,30,45 * * * *")
+        );
+        for raw in [
+            "*/0 * * * *",
+            "0-30/0 * * * *",
+            "30-5/2 * * * *",
+            "5/2 * * * *",
+            "*/2/3 * * * *",
+            "*/ * * * *",
+            "*,5 * * * *",
+            "0-99/5 * * * *",
+        ] {
+            assert!(parse_cron_expr(raw).is_none(), "отказ: {raw}");
+        }
+    }
+
+    /// #2342 (tester): края шага, не вошедшие в таблицу разработчика, —
+    /// час `*/n` со стартом 0, невыровненный конец диапазона (шаг не
+    /// обязан попадать в конец), шаг шире диапазона, точка-диапазон.
+    #[test]
+    fn cron_field_step_edges() {
+        let rendered = |raw: &str| parse_cron_expr(raw).map(|c| c.to_string());
+        assert_eq!(
+            rendered("0 */6 * * *").as_deref(),
+            Some("0 0,6,12,18 * * *")
+        );
+        assert_eq!(
+            rendered("0-30/7 * * * *").as_deref(),
+            Some("0,7,14,21,28 * * * *")
+        );
+        assert_eq!(rendered("10-20/100 * * * *").as_deref(), Some("10 * * * *"));
+        assert_eq!(rendered("5-5/2 * * * *").as_deref(), Some("5 * * * *"));
+    }
+
+    /// #2342 (tester): мусорный шаг и пустая база шага — отказ (None),
+    /// а не молчаливый список или паника.
+    #[test]
+    fn cron_field_step_rejections() {
+        for raw in [
+            "*/x * * * *",
+            "0-30/x * * * *",
+            "/5 * * * *",
+            "5/ * * * *",
+            "*/-1 * * * *",
+            "*-5/2 * * * *",
+            "0-30/5/ * * * *",
+        ] {
+            assert!(parse_cron_expr(raw).is_none(), "отказ: {raw}");
+        }
+    }
+
+    /// #2342 (tester): шаг файрит по развёрнутому списку, а не только
+    /// печатается им, — путь fm-граматики → `Schedule::is_due`.
+    /// Времена JST; `ms` — поля UTC (ноябрь 2026, день 20771 = 14.11).
+    #[test]
+    fn cron_step_schedule_fires_on_stepped_minutes() {
+        let ms = |day: i64, hour: i64, minute: i64| -> u64 {
+            ((day * 86400 + hour * 3600 + minute * 60) * 1000) as u64
+        };
+        let day_ms = 86_400_000u64;
+        let late = 24 * 3_600_000;
+        // `*/5` в минутах: файр в 01:05 и 01:10 JST, тишина в 01:04/01:09.
+        let s = parse_schedule_text("*/5 * * * *").expect("шаг принят");
+        let at_0100 = ms(20771, 16, 0); // 01:00 JST
+        let at_0105 = ms(20771, 16, 5);
+        assert!(
+            s.is_due(at_0105, Some(at_0100), late),
+            "01:05 — шаговая минута"
+        );
+        assert!(
+            !s.is_due(ms(20771, 16, 4), Some(at_0100), late),
+            "01:04 — не шаг"
+        );
+        assert!(
+            !s.is_due(ms(20771, 16, 9), Some(at_0105), late),
+            "01:09 — не шаг"
+        );
+        assert!(
+            s.is_due(ms(20771, 16, 10), Some(at_0105), late),
+            "01:10 — следующая шаговая минута"
+        );
+        // `0-30/5`: после конца диапазона (01:35) файра нет.
+        let bounded = parse_schedule_text("0-30/5 * * * *").expect("шаг принят");
+        let at_0130 = ms(20771, 16, 30);
+        let at_0125 = ms(20771, 16, 25);
+        assert!(
+            bounded.is_due(at_0130, Some(at_0125), late),
+            "01:30 — конец базы"
+        );
+        assert!(
+            !bounded.is_due(ms(20771, 16, 35), Some(at_0130), late),
+            "01:35 — за базой"
+        );
+        // `*/5` в dom стартует с 1: файр 16-го числа, не 15-го.
+        let by_day = parse_schedule_text("0 0 */5 * *").expect("шаг принят");
+        let nov15 = ms(20771, 15, 0); // 00:00 JST 15.11
+        assert!(
+            !by_day.is_due(nov15, Some(nov15 - day_ms), late),
+            "15-е число — не стартовая сетка dom"
+        );
+        assert!(
+            by_day.is_due(nov15 + day_ms, Some(nov15), late),
+            "16-е число — шаговая сетка dom"
+        );
     }
 
     #[test]
