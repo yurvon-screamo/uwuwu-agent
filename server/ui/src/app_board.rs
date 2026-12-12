@@ -899,19 +899,11 @@ impl App {
             card.result.clone()
         };
         if ui.available_width() >= 1000.0 {
-            let total = ui.available_width();
-            let left_w = (total * 0.66).floor();
-            let right_w = total - left_w - 16.0;
-            ui.horizontal_top(|ui| {
-                ui.scope(|ui| {
-                    ui.set_width(left_w);
-                    self.section_panel(ui, "Итог", &result_md);
-                });
-                ui.add_space(16.0);
-                ui.scope(|ui| {
-                    ui.set_width(right_w);
-                    self.card_params(ui, &card);
-                });
+            // Две равные колонки (#2373): пропорциональную раскладку
+            // egui не умеет — scope с set_width ширину не держит.
+            ui.columns(2, |cols| {
+                self.section_panel(&mut cols[0], "Итог", &result_md);
+                self.card_params(&mut cols[1], &card);
             });
         } else {
             self.section_panel(ui, "Итог", &result_md);
