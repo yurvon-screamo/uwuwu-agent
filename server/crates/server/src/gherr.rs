@@ -97,6 +97,90 @@ pub fn classify_gql_errors(body: &serde_json::Value) -> Option<GhFail> {
     limited.then_some(GhFail::Core { reset_epoch: None })
 }
 
+/// Общий defer-гейт hub-owned REST (#2345): первый Core-отказ взводит
+/// дедлайн до reset окна, повторные запросы любого транспорта хаба до
+/// дедлайна отвечают локально тегом `gh rest [RATE_LIMITED]` без сети.
+/// Образец — `gql_block` хаба (#1243), но бакет REST core — другой.
+#[derive(Debug, Default)]
+pub struct RestDeferGate {
+    blocked_until: std::sync::RwLock<Option<std::time::Instant>>,
+}
+
+impl RestDeferGate {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Дедлайн, если гейт ещё активен в момент `now`.
+    pub fn blocked_until(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        self.blocked_until
+            .read()
+            .expect("rest defer gate lock")
+            .filter(|until| *until > now)
+    }
+
+    /// Взведение гейта: только Core. Дедлайн — reset в будущем
+    /// (`now + (reset - epoch_now)`), иначе `now + backoff`; прошлый
+    /// reset трактуем как отсутствие. Повторный arm действующий
+    /// дедлайн не укорачивает. Возвращает true, если дедлайн установлен
+    /// или продлён (повод для единственного warn вызывающего).
+    pub fn arm(
+        &self,
+        fail: &GhFail,
+        now: std::time::Instant,
+        epoch_now: i64,
+        backoff: std::time::Duration,
+    ) -> bool {
+        let GhFail::Core { reset_epoch } = fail else {
+            return false;
+        };
+        let candidate = match reset_epoch {
+            Some(reset) if *reset > epoch_now => {
+                now + std::time::Duration::from_secs((*reset - epoch_now) as u64)
+            }
+            _ => now + backoff,
+        };
+        let mut guard = self.blocked_until.write().expect("rest defer gate lock");
+        match *guard {
+            Some(until) if until >= candidate => false,
+            _ => {
+                *guard = Some(candidate);
+                true
+            }
+        }
+    }
+
+    /// Взведение по живому отказу транспорта: epoch берём с часов,
+    /// warn — только при фактическом взведении/продлении, чтобы спам
+    /// тика не сменил форму. Бэкофф передаёт вызывающий из runtime.
+    pub fn arm_with_warn(&self, fail: &GhFail, backoff: std::time::Duration) -> bool {
+        let now = std::time::Instant::now();
+        let epoch_now = chrono::Utc::now().timestamp();
+        if self.arm(fail, now, epoch_now, backoff) {
+            tracing::warn!(
+                event = "rest.rate_limited",
+                fail = %fail,
+                backoff_secs = backoff.as_secs(),
+                "REST core rate limit: общий defer-гейт хаба взведён (#2345)"
+            );
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Текст локального отказа взведённого гейта: тег-контракт
+    /// `is_rate_limited`, путь и остаток дедлайна (форма gql-ветки).
+    pub fn blocked_refusal(&self, path: &str, now: std::time::Instant) -> Option<String> {
+        self.blocked_until(now).map(|until| {
+            format!(
+                "gh rest [RATE_LIMITED]: {path}: core quota exhausted, backoff for another {:?}",
+                until.duration_since(now)
+            )
+        })
+    }
+}
+
 /// Reset-время для текста ошибки: абсолют UTC + относительное «через ~N мин».
 pub fn format_reset(reset_epoch: i64, now: chrono::DateTime<chrono::Utc>) -> String {
     let reset = chrono::DateTime::from_timestamp(reset_epoch, 0);

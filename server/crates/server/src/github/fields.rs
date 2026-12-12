@@ -5,10 +5,11 @@
 //! очистка — DELETE (404 = no-op). Живые пробы: старый cli (#1092).
 
 use super::http_timeout;
+use crate::gherr::RestDeferGate;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use uwuwu_usecase::IssueFieldStore;
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
@@ -121,6 +122,9 @@ pub struct IssueFields {
     token: String,
     http: reqwest::Client,
     catalog: Mutex<Option<HashMap<String, u64>>>,
+    /// Общий REST defer-гейт хаба (#2345): Core-отказ любого транспорта
+    /// блокирует остальные локально, без похода в сеть.
+    gate: Arc<RestDeferGate>,
 }
 
 impl IssueFields {
@@ -134,7 +138,15 @@ impl IssueFields {
                 .build()
                 .expect("reqwest client"),
             catalog: Mutex::new(None),
+            gate: Arc::new(RestDeferGate::new()),
         }
+    }
+
+    /// Конструктор с общим гейтом хаба (#2345): проводка GitHubHub::new.
+    pub fn new_with_gate(repo: String, token: String, gate: Arc<RestDeferGate>) -> Self {
+        let mut fields = Self::new(repo, token);
+        fields.gate = gate;
+        fields
     }
 
     async fn rest(
@@ -143,6 +155,9 @@ impl IssueFields {
         path: &str,
         body: Option<Value>,
     ) -> UsecaseResult<(reqwest::StatusCode, Value)> {
+        if let Some(refusal) = self.gate.blocked_refusal(path, std::time::Instant::now()) {
+            return Err(UsecaseError::Board(refusal));
+        }
         let mut req = self
             .http
             .request(method, format!("https://api.github.com{path}"))
@@ -162,6 +177,10 @@ impl IssueFields {
             .await
             .map_err(|e| UsecaseError::Board(format!("fields body {path}: {e}")))?;
         if let Some(fail) = crate::gherr::classify(status, &headers) {
+            self.gate.arm_with_warn(
+                &fail,
+                std::time::Duration::from_secs(uwuwu_usecase::runtime_values::gql_backoff_secs()),
+            );
             return Err(UsecaseError::Board(format!("fields {path}: {fail}")));
         }
         let value = if text.trim().is_empty() {
