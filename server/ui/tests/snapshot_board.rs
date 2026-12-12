@@ -13,7 +13,7 @@ fn board_empty_state_snapshot() {
             .allow_missing_glyphs()
             .with_size(egui::vec2(1440.0, 900.0))
             .build_eframe(move |cc| {
-                let api = Api::new("http://127.0.0.1:1".into(), "test".into());
+                let api = Api::new("http://127.0.0.1:1".into());
                 App::new(api, tx, rx, cc)
             });
         harness.state_mut().debug_seed_board(vec![

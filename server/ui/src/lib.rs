@@ -34,11 +34,17 @@ mod web {
             let origin = web_sys::window()
                 .and_then(|w| w.location().origin().ok())
                 .unwrap_or_else(|| "http://127.0.0.1:8090".into());
-            let api = api::Api::new(origin, String::new());
+            let api = api::Api::new(origin);
+            // Glow, не Wgpu: на Wgpu веб-канвас мажет кадры (прецедент
+            // «Фоилкапа» — та же поломка чинилась сменой GPU-рендера).
+            let options = eframe::WebOptions {
+                renderer: eframe::Renderer::Glow,
+                ..Default::default()
+            };
             self.runner
                 .start(
                     canvas,
-                    eframe::WebOptions::default(),
+                    options,
                     Box::new(move |cc| Ok(Box::new(app::App::new(api, tx, rx, cc)))),
                 )
                 .await

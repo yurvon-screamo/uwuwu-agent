@@ -1,20 +1,18 @@
-//! REST-клиент интерфейса (#1531 С7, wasm — #2362): натив — blocking
-//! reqwest в фоновом потоке; wasm32 — fetch через web-sys (spawn_local).
-//! Ответы в обоих случаях — каналом в egui-цикл.
+//! REST-клиент интерфейса (#1531 С7, wasm в сервере — #2362): транспорт
+//! один — wasm fetch через web-sys (`web_transport`), ответы каналом
+//! в egui-цикл. Десктопный нативный клиент вырезан (#2363): под native
+//! target остались заглушки spawn_* для тестов либы.
 
 use serde::Deserialize;
-#[cfg(not(target_arch = "wasm32"))]
-use serde_json::json;
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::Sender;
 
 #[derive(Clone)]
 pub struct Api {
+    // Читает только wasm-транспорт; натив (тесты) адрес не использует.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) base: String,
-    // wasm-транспорт токен не читает: кука едет из браузера сама.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub(crate) token: String,
 }
 
 pub enum Msg {
@@ -95,159 +93,48 @@ pub struct CronRow {
 }
 
 impl Api {
-    pub fn new(base: String, token: String) -> Self {
-        Self { base, token }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn client(&self) -> reqwest::blocking::Client {
-        reqwest::blocking::Client::builder()
-            .build()
-            .expect("reqwest client")
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn auth_header(
-        &self,
-        req: reqwest::blocking::RequestBuilder,
-    ) -> reqwest::blocking::RequestBuilder {
-        // #2318 в мастере: статичный bearer снесён — нативный клиент ходит
-        // только кукой oc_gate из env UWUWU_UI_URL/UI_TOKEN (oc_gate=<hash>).
-        req.header("Cookie", &self.token)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn get_json(&self, path: &str) -> Result<Value, String> {
-        let url = format!("{}{path}", self.base.trim_end_matches('/'));
-        let resp = self
-            .auth_header(self.client().get(&url))
-            .send()
-            .map_err(|e| e.to_string())?;
-        let status = resp.status();
-        let text = resp.text().map_err(|e| e.to_string())?;
-        if !status.is_success() {
-            return Err(format!("HTTP {status}: {text}"));
-        }
-        serde_json::from_str(&text).map_err(|e| e.to_string())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn send_json(&self, method: &str, path: &str, body: Value) -> Result<Value, String> {
-        let url = format!("{}{path}", self.base.trim_end_matches('/'));
-        let req = match method {
-            "POST" => self.client().post(&url),
-            "PATCH" => self.client().patch(&url),
-            "DELETE" => self.client().delete(&url),
-            _ => self.client().get(&url),
-        };
-        let resp = self
-            .auth_header(req)
-            .json(&body)
-            .send()
-            .map_err(|e| e.to_string())?;
-        let status = resp.status();
-        let text = resp.text().map_err(|e| e.to_string())?;
-        if !status.is_success() {
-            return Err(format!("HTTP {status}: {text}"));
-        }
-        if text.is_empty() {
-            return Ok(json!({}));
-        }
-        serde_json::from_str(&text).map_err(|e| e.to_string())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn spawn_projects(&self, tx: Sender<Msg>) {
-        self.run(tx, |api, tx| {
-            let _ = tx.send(match api.fetch_projects() {
-                Ok(list) => Msg::Projects(list),
-                Err(e) => Msg::Done(Err(e)),
-            });
-        });
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn fetch_projects(&self) -> Result<Vec<String>, String> {
-        Ok(parse_projects(&self.get_json("/api/projects")?))
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn spawn_board(&self, tx: Sender<Msg>, project: String) {
-        self.run(tx, move |api, tx| {
-            let _ = tx.send(match api.fetch_board(&project) {
-                Ok(rows) => Msg::Board(rows),
-                Err(e) => Msg::Done(Err(e)),
-            });
-        });
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn fetch_board(&self, project: &str) -> Result<Vec<TaskRow>, String> {
-        parse_board(&self.get_json(&format!("/api/projects/{project}/board"))?)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn spawn_card(&self, tx: Sender<Msg>, number: i64) {
-        self.run(tx, move |api, tx| {
-            let _ = tx.send(match api.get_json(&format!("/api/tasks/{number}")) {
-                Ok(v) => match parse_card(&v) {
-                    Ok(card) => Msg::Card(Box::new(card)),
-                    Err(e) => Msg::Done(Err(e)),
-                },
-                Err(e) => Msg::Done(Err(e)),
-            });
-        });
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn spawn_goals(&self, tx: Sender<Msg>, project: String) {
-        self.run(tx, move |api, tx| {
-            let _ = tx.send(
-                match api.get_json(&format!("/api/projects/{project}/goals")) {
-                    Ok(v) => match parse_goals(&v) {
-                        Ok(rows) => Msg::Goals(rows),
-                        Err(e) => Msg::Done(Err(e)),
-                    },
-                    Err(e) => Msg::Done(Err(e)),
-                },
-            );
-        });
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn spawn_crons(&self, tx: Sender<Msg>) {
-        self.run(tx, |api, tx| {
-            let _ = tx.send(match api.get_json("/api/crons") {
-                Ok(v) => match parse_crons(&v) {
-                    Ok(rows) => Msg::Crons(rows),
-                    Err(e) => Msg::Done(Err(e)),
-                },
-                Err(e) => Msg::Done(Err(e)),
-            });
-        });
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn spawn_send(&self, tx: Sender<Msg>, method: String, path: String, body: Value) {
-        self.run(tx, move |api, tx| {
-            let _ = tx.send(Msg::Done(api.send_json(&method, &path, body)));
-        });
-    }
-
-    /// Запуск работы транспорта (#2362): натив — поток. Wasm-версия —
-    /// `crate::web_transport::run`, вызываемая из тех же spawn_*.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn run<F>(&self, tx: Sender<Msg>, f: F)
-    where
-        F: FnOnce(Api, Sender<Msg>) + Send + 'static,
-    {
-        let api = self.clone();
-        std::thread::spawn(move || f(api, tx));
+    pub fn new(base: String) -> Self {
+        Self { base }
     }
 }
 
-/// Разборы ответов REST (#2362): одни на оба транспорта — нативный
-/// blocking и wasm fetch-house.
+/// Native-заглушки (#2363): десктопного транспорта нет, UI живёт только
+/// в браузере. Под native target либа нужна тестам (снапшот доски) —
+/// spawn_* честно отвечают ошибкой в канал, как недоступный сервер.
+#[cfg(not(target_arch = "wasm32"))]
+impl Api {
+    fn stub(tx: Sender<Msg>) {
+        let _ = tx.send(Msg::Done(Err(
+            "native transport removed (#2363): интерфейс работает только в браузере".into(),
+        )));
+    }
+
+    pub fn spawn_projects(&self, tx: Sender<Msg>) {
+        Self::stub(tx);
+    }
+
+    pub fn spawn_board(&self, tx: Sender<Msg>, _project: String) {
+        Self::stub(tx);
+    }
+
+    pub fn spawn_card(&self, tx: Sender<Msg>, _number: i64) {
+        Self::stub(tx);
+    }
+
+    pub fn spawn_goals(&self, tx: Sender<Msg>, _project: String) {
+        Self::stub(tx);
+    }
+
+    pub fn spawn_crons(&self, tx: Sender<Msg>) {
+        Self::stub(tx);
+    }
+
+    pub fn spawn_send(&self, tx: Sender<Msg>, _method: String, _path: String, _body: Value) {
+        Self::stub(tx);
+    }
+}
+
+/// Разборы ответов REST: единственный потребитель — wasm-транспорт.
 pub fn parse_projects(v: &Value) -> Vec<String> {
     v["projects"]
         .as_array()
