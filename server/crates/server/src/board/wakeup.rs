@@ -120,9 +120,11 @@ mod tests {
         assert_eq!(wake.wait(Duration::ZERO).await, TickWait::Timeout);
     }
 
-    /// Порядок хвоста tick_loop (run → wait → сайдкары только на Timeout):
-    /// запись сайдкара после wait оставляет pending ровно на один
-    /// внеочередной проход без сайдкаров, далее wait уходит в Timeout.
+    /// Пин последствия семантики TickWakeup для хвоста tick_loop
+    /// (run → wait → сайдкары только на Timeout): запись сайдкара после
+    /// wait оставляет pending ровно на один внеочередной проход без
+    /// сайдкаров, далее Timeout. Проводка в main.rs этим пином не
+    /// исполняется и не защищена — сверяется чтением tick_loop.
     #[tokio::test]
     async fn sidecar_write_yields_one_woken_pass_then_timeout() {
         let wake = TickWakeup::new();
