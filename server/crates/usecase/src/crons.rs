@@ -565,28 +565,53 @@ fn parse_daily_once(s: &str) -> Option<(JstTime, Option<JstDate>)> {
     }
 }
 
-fn parse_cron_field(raw: &str, max: u32) -> Option<CronField> {
+fn parse_cron_field(raw: &str, min: u32, max: u32) -> Option<CronField> {
     let raw = raw.trim();
     if raw == "*" {
         return Some(CronField::Any);
     }
     let mut out = Vec::new();
     for part in raw.split(',') {
-        if let Some((a, b)) = part.split_once('-') {
+        // Шаг отделяется от базы до разбора `*`/диапазона (#2342): база
+        // шага — диапазон; `*/n` стартует с минимума поля.
+        let (base, step) = split_cron_step(part)?;
+        let (lo, hi) = if base == "*" {
+            // Голый `*` элементом списка не разворачивается (как раньше).
+            step.is_some().then_some((min, max))?
+        } else if let Some((a, b)) = base.split_once('-') {
             let (a, b): (u32, u32) = (a.parse().ok()?, b.parse().ok()?);
             if a > b || b > max {
                 return None;
             }
-            out.extend(a..=b);
+            (a, b)
         } else {
-            let n: u32 = part.parse().ok()?;
-            if n > max {
+            let n: u32 = base.parse().ok()?;
+            // Форма `N/n` не принимается: нет в POSIX cron, семантика
+            // между движками расходится (#2342).
+            if step.is_some() || n > max {
                 return None;
             }
             out.push(n);
+            continue;
+        };
+        match step {
+            Some(s) => out.extend((lo..=hi).step_by(s as usize)),
+            None => out.extend(lo..=hi),
         }
     }
     (!out.is_empty()).then(|| CronField::list(out))
+}
+
+/// Элемент поля → (база, шаг): шаг 0 запрещён до любого обхода
+/// (`step_by(0)` паникует), шаг не числом — отказ (#2342).
+fn split_cron_step(part: &str) -> Option<(&str, Option<u32>)> {
+    match part.split_once('/') {
+        Some((b, s)) => {
+            let s: u32 = s.parse().ok()?;
+            (s != 0).then_some((b, Some(s)))
+        }
+        None => Some((part, None)),
+    }
 }
 
 /// 5 полей cron-expr → CronSchedule (min hour dom month dow; JST).
@@ -596,11 +621,11 @@ fn parse_cron_expr(raw: &str) -> Option<CronSchedule> {
         return None;
     }
     Some(CronSchedule::new(
-        parse_cron_field(parts[0], 59)?,
-        parse_cron_field(parts[1], 23)?,
-        parse_cron_field(parts[2], 31)?,
-        parse_cron_field(parts[3], 12)?,
-        parse_cron_field(parts[4], 7)?,
+        parse_cron_field(parts[0], 0, 59)?,
+        parse_cron_field(parts[1], 0, 23)?,
+        parse_cron_field(parts[2], 1, 31)?,
+        parse_cron_field(parts[3], 1, 12)?,
+        parse_cron_field(parts[4], 0, 7)?,
     ))
 }
 
@@ -856,6 +881,52 @@ mod tests {
             "апрель — 30 дней"
         );
         assert!(parse_schedule_text("* * *").is_none());
+    }
+
+    /// #2342: шаги `*/n` и `A-B/n` разворачиваются парсером в явный список
+    /// значений; старт `*/n` — минимум поля (dom/month с 1); отказы по
+    /// таблице грамматики поля — None.
+    #[test]
+    fn cron_field_steps() {
+        let rendered = |raw: &str| parse_cron_expr(raw).map(|c| c.to_string());
+        assert_eq!(
+            rendered("*/5 * * * *").as_deref(),
+            Some("0,5,10,15,20,25,30,35,40,45,50,55 * * * *")
+        );
+        assert_eq!(
+            rendered("0-30/5 * * * *").as_deref(),
+            Some("0,5,10,15,20,25,30 * * * *")
+        );
+        assert_eq!(
+            rendered("0 0 */5 * *").as_deref(),
+            Some("0 0 1,6,11,16,21,26,31 * *")
+        );
+        assert_eq!(rendered("0 0 1 */6 *").as_deref(), Some("0 0 1 1,7 *"));
+        assert_eq!(rendered("0 0 * * */2").as_deref(), Some("0 0 * * 0,2,4,6"));
+        // Шаг шире базы — только старт; `*/1` — полный явный список.
+        assert_eq!(rendered("*/100 * * * *").as_deref(), Some("0 * * * *"));
+        let full: Vec<String> = (0..=59).map(|n| n.to_string()).collect();
+        assert_eq!(
+            rendered("*/1 * * * *").as_deref(),
+            Some(format!("{} * * * *", full.join(","))).as_deref()
+        );
+        // Списки с шагами — поэлементно, в порядке элементов.
+        assert_eq!(
+            rendered("0,10-20/5,*/15 * * * *").as_deref(),
+            Some("0,10,15,20,0,15,30,45 * * * *")
+        );
+        for raw in [
+            "*/0 * * * *",
+            "0-30/0 * * * *",
+            "30-5/2 * * * *",
+            "5/2 * * * *",
+            "*/2/3 * * * *",
+            "*/ * * * *",
+            "*,5 * * * *",
+            "0-99/5 * * * *",
+        ] {
+            assert!(parse_cron_expr(raw).is_none(), "отказ: {raw}");
+        }
     }
 
     #[test]

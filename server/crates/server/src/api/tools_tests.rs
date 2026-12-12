@@ -4151,6 +4151,29 @@ async fn cron_list_renders_canonical_range_expression_in_all_fields() {
     assert!(!out.contains("cron-expr (JST)"), "{out}");
 }
 
+#[tokio::test]
+async fn cron_list_renders_canonical_step_expression() {
+    // #2342: шаги `*/n` и `A-B/n` проходят fm → парсер → подпись
+    // инвентаря; в выдаче каноническая форма (шаги развёрнуты в явные
+    // значения), плейсхолдера нет ни у одной строки.
+    let wiki = Arc::new(crate::mockhub::MemoryHub::from_env());
+    wiki.write_doc(
+        "cron/шаг/README",
+        "---\ntitle: Шаг\nschedule: */5 0-20/5 * * *\nproject: uwuwu\n---\nТело",
+        "test step master",
+    )
+    .await
+    .unwrap();
+    let (tools, _memory) = tool_hub(wiki, blob_usecase(), Arc::new(StubCronState::default()));
+    let out = call(&tools, "cron_list", json!({})).await.unwrap();
+    assert!(out.contains("Шаг [uwuwu]"), "{out}");
+    assert!(
+        out.contains("`0,5,10,15,20,25,30,35,40,45,50,55 0,5,10,15,20 * * * (JST)`"),
+        "{out}"
+    );
+    assert!(!out.contains("cron-expr (JST)"), "{out}");
+}
+
 // ==== #1572: гард пустой записи и чужих параметров на write-path тел ====
 
 /// Тело с крупной секцией в ещё более крупном теле — дыра гарда сжатия
