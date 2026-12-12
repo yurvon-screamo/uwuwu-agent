@@ -175,7 +175,7 @@ lines = 131
 file = "server/crates/server/src/board/import_task.rs"
 name = "import_task"
 ordinal = 1
-lines = 118
+lines = 120
 
 [[functions]]
 file = "server/crates/server/src/config.rs"
