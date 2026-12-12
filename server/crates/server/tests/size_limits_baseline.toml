@@ -5,7 +5,7 @@
 "server/crates/domain/src/guard.rs" = 285
 "server/crates/domain/src/pipeline.rs" = 917
 "server/crates/domain/src/question.rs" = 354
-"server/crates/domain/src/task.rs" = 1613
+"server/crates/domain/src/task.rs" = 1666
 "server/crates/server/src/api/collision_tests.rs" = 344
 "server/crates/server/src/api/http.rs" = 408
 "server/crates/server/src/api/mcp.rs" = 903
@@ -134,13 +134,13 @@
 "server/crates/usecase/src/spawn_model_tests.rs" = 591
 "server/crates/usecase/src/spawn_models.rs" = 221
 "server/crates/usecase/src/tasks/analys_exit_gate_tests.rs" = 464
-"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 1946
+"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2426
 "server/crates/usecase/src/tasks/md_section.rs" = 556
 "server/crates/usecase/src/tasks/md_section_tests.rs" = 979
 "server/crates/usecase/src/tasks/questions.rs" = 743
 "server/crates/usecase/src/tasks/views.rs" = 416
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
-"server/crates/usecase/src/tasks/write/canon.rs" = 224
+"server/crates/usecase/src/tasks/write/canon.rs" = 324
 "server/crates/usecase/src/tasks/write_tests.rs" = 2646
 
 [[functions]]
@@ -297,7 +297,7 @@ lines = 207
 file = "server/crates/usecase/src/tasks/write/canon.rs"
 name = "guard_canon"
 ordinal = 1
-lines = 112
+lines = 118
 
 [[functions]]
 file = "server/crates/usecase/src/tasks/write/comment.rs"

@@ -12,7 +12,9 @@ use crate::ports::{
 use crate::tasks::write::{EditReceipt, TaskPatch, TaskWriteUseCase, TaskWriter};
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
-use uwuwu_domain::{BranchName, Depth, ReviewVerdict, Slot, Status, Task, TaskFields, UtcMinute};
+use uwuwu_domain::{
+    BranchName, Depth, PrUrl, ReviewVerdict, Slot, Status, Task, TaskFields, UtcMinute,
+};
 
 /// Фейк с расщеплённой правдой: снапшот (read_board) против носителя
 /// (row_status/set_status) — воспроизведение составного бага #1235.
@@ -133,8 +135,17 @@ impl TaskBoardRepo for StaleBoard {
     }
 
     async fn read_issue(&self, _b: &str, n: u64) -> UsecaseResult<IssueView> {
+        // #2352: контрольное чтение (#1331) видит носитель — носитель
+        // фейка обязан нести пост-записные значения составных пинов
+        // гарда Review; пустой носитель — прежняя фабрика Todo.
+        let task = self
+            .carrier
+            .iter()
+            .find(|t| t.number() == n)
+            .cloned()
+            .unwrap_or_else(|| Self::task(n, Status::Todo));
         Ok(IssueView {
-            task: Self::task(n, Status::Todo),
+            task,
             body: String::new(),
             comments: vec![],
             comments_total: None,
@@ -1943,4 +1954,473 @@ async fn direct_flag_edit_refused_on_fact_track_row() {
         "отказ называет причину: {err}"
     );
     assert!(board.writes().is_empty(), "до гарда мутаций нет");
+}
+
+// ── Гард перехода в Review для no-PR строк (#2352) ──
+
+/// Сырые значения носителя без нормализации mockhub (она отдаёт только
+/// on/off и разрыв легаси-значения `true` не поймает, Common раунда
+/// ревью плана #2352).
+struct RawFields {
+    entries: Vec<(String, String)>,
+    fail: bool,
+}
+
+impl RawFields {
+    fn new(entries: &[(&str, &str)]) -> Self {
+        Self {
+            entries: entries
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect(),
+            fail: false,
+        }
+    }
+
+    fn failing() -> Self {
+        Self {
+            entries: vec![],
+            fail: true,
+        }
+    }
+}
+
+#[async_trait]
+impl IssueFieldStore for RawFields {
+    async fn load(&self, n: u64) -> UsecaseResult<std::collections::HashMap<String, String>> {
+        if self.fail {
+            return Err(crate::error::UsecaseError::Board(format!(
+                "fields load #{n}: HTTP 500 (fixture transport)"
+            )));
+        }
+        Ok(self.entries.iter().cloned().collect())
+    }
+
+    async fn store(&self, _: u64, _: &[(&str, Option<String>)]) -> UsecaseResult<()> {
+        Ok(())
+    }
+}
+
+fn testing_board() -> Arc<StaleBoard> {
+    board(
+        Status::Testing,
+        Status::Testing,
+        Some(Status::Testing),
+        false,
+    )
+}
+
+fn branch_no_pr_fields(automerge: &str) -> Arc<RawFields> {
+    Arc::new(RawFields::new(&[
+        ("Branch", "work/task-2352"),
+        (crate::naming::F_AUTOMERGE, automerge),
+    ]))
+}
+
+async fn edit_patch_with(
+    board: &Arc<StaleBoard>,
+    fields: Arc<dyn IssueFieldStore>,
+    patch: TaskPatch,
+) -> UsecaseResult<EditReceipt> {
+    writer_with(board.clone(), fields)
+        .edit("uwuwu", 11, patch)
+        .await
+}
+
+fn review_patch() -> TaskPatch {
+    TaskPatch {
+        status: Some(Status::UserReview),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn review_entry_refused_for_branch_without_pr_under_automerge() {
+    // Ядро #2352: ветка есть, PR по постановке нет, automerge включён —
+    // переход в Review отказывается с рецептом до любой записи; легаси-
+    // значение carrier `true` судится как `on` (зеркало hub.rs:1076).
+    for carrier_automerge in ["on", "true"] {
+        let board = testing_board();
+        let err = edit_patch_with(
+            &board,
+            branch_no_pr_fields(carrier_automerge),
+            review_patch(),
+        )
+        .await
+        .expect_err("no-PR строка под automerge в Review не пускается");
+        let text = err.to_string();
+        assert!(text.contains("#2352"), "отказ именует строку: {text}");
+        assert!(
+            text.contains("automerge: false"),
+            "отказ несёт рецепт automerge: {text}"
+        );
+        assert!(
+            text.contains("PR cell"),
+            "отказ несёт рецепт PR-ячейки: {text}"
+        );
+        assert!(
+            text.contains("wiki"),
+            "отказ несёт рецепт docs-only wiki-URL: {text}"
+        );
+        assert!(
+            board.writes().is_empty(),
+            "отказ атомарен — ни статус, ни поля не записаны: {:?}",
+            board.writes()
+        );
+    }
+}
+
+#[tokio::test]
+async fn review_entry_allowed_configurations_pass() {
+    // Обратная сторона таблицы #2352: демон такие строки не пробует —
+    // гард обязан пропускать (automerge off; PR-форма; wiki-URL;
+    // ветки нет при включённом automerge).
+    let cases: Vec<Arc<RawFields>> = vec![
+        branch_no_pr_fields("off"),
+        Arc::new(RawFields::new(&[
+            ("Branch", "work/task-2352"),
+            ("PR", "https://github.com/o/r/pull/7"),
+            (crate::naming::F_AUTOMERGE, "on"),
+        ])),
+        Arc::new(RawFields::new(&[
+            ("Branch", "work/task-2352"),
+            ("PR", "https://github.com/o/r/wiki/a"),
+            (crate::naming::F_AUTOMERGE, "on"),
+        ])),
+        Arc::new(RawFields::new(&[(crate::naming::F_AUTOMERGE, "on")])),
+    ];
+    for fields in cases {
+        let board = testing_board();
+        edit_patch_with(&board, fields, review_patch())
+            .await
+            .expect("конфигурация вне ядра #2352 в Review проходит");
+        assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
+    }
+}
+
+#[tokio::test]
+async fn review_entry_composite_patch_disabling_automerge_passes() {
+    // Составной патч одним вызовом судится по effective-значениям:
+    // осознанное `automerge: false` в том же вызове — легальный выход.
+    let board = testing_board();
+    let patch = TaskPatch {
+        automerge: Some(false),
+        ..review_patch()
+    };
+    edit_patch_with(&board, branch_no_pr_fields("on"), patch)
+        .await
+        .expect("составное отключение automerge пропускает переход");
+    assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
+}
+
+#[tokio::test]
+async fn review_entry_composite_patch_filling_pr_passes() {
+    // Составной патч с PR-URL в том же вызове закрывает ядро #2352.
+    // Носитель фейка предсодержит пост-записный PR — контрольное
+    // чтение верификации (#1331) видит его через read_issue.
+    let url = "https://github.com/o/r/pull/7";
+    let mut carrier_task = StaleBoard::task(11, Status::Testing);
+    let mut fields = TaskFields::default();
+    fields.set_branch(BranchName::parse("work/task-2352").unwrap());
+    fields.open_pr(PrUrl::parse(url).unwrap()).unwrap();
+    carrier_task.apply_fields(fields);
+    carrier_task.set_automerge(true);
+    let plain = StaleBoard::task(11, Status::Testing);
+    let board = Arc::new(StaleBoard {
+        snapshot: vec![plain.clone()],
+        carrier: vec![carrier_task],
+        cached: vec![plain],
+        writes: Mutex::new(vec![]),
+        fresh_reads: Mutex::new(0),
+        fresh_err: false,
+    });
+    let patch = TaskPatch {
+        pr: Some(url.to_string()),
+        ..review_patch()
+    };
+    edit_patch_with(&board, branch_no_pr_fields("on"), patch)
+        .await
+        .expect("составное заполнение PR-ячейки пропускает переход");
+    assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
+}
+
+#[tokio::test]
+async fn review_entry_composite_patch_adding_branch_refused() {
+    // Effective-ветка из патча при пустой PR-ячейке и automerge on —
+    // тот же отказ, ни статус, ни поля не записаны.
+    let board = testing_board();
+    let fields: Arc<RawFields> = Arc::new(RawFields::new(&[(crate::naming::F_AUTOMERGE, "on")]));
+    let patch = TaskPatch {
+        branch: Some("work/task-2352".to_string()),
+        ..review_patch()
+    };
+    let err = edit_patch_with(&board, fields, patch)
+        .await
+        .expect_err("effective-ветка без PR под automerge отказываются");
+    assert!(
+        err.to_string().contains("#2352"),
+        "отказ именует строку: {err}"
+    );
+    assert!(
+        board.writes().is_empty(),
+        "отказ атомарен: {:?}",
+        board.writes()
+    );
+}
+
+#[tokio::test]
+async fn review_entry_idempotent_reinstall_not_judged() {
+    // Строка уже стоит в Review — переустановка не переход, гард не
+    // судит (легаси-остаток виден демону, не финишному гейту).
+    let board = board(
+        Status::UserReview,
+        Status::UserReview,
+        Some(Status::UserReview),
+        false,
+    );
+    edit_patch_with(&board, branch_no_pr_fields("on"), review_patch())
+        .await
+        .expect("идемпотентное Review → Review не судится");
+    assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
+}
+
+#[tokio::test]
+async fn review_entry_invalid_patch_pr_refused_with_field_phase_text() {
+    // Непарсящийся патч-PR на переходе в Review — отказ формулировкой
+    // полевой фазы («not an http(s) URL»), до записи статуса.
+    let board = testing_board();
+    let patch = TaskPatch {
+        pr: Some("ftp://github.com/o/r/pull/7".to_string()),
+        ..review_patch()
+    };
+    let err = edit_patch_with(&board, branch_no_pr_fields("on"), patch)
+        .await
+        .expect_err("мусорный PR патча отказываются на переходе в Review");
+    let text = err.to_string();
+    assert!(
+        text.contains("is not an http(s) URL"),
+        "текст полевой фазы: {text}"
+    );
+    assert!(board.writes().is_empty(), "до записи: {:?}", board.writes());
+}
+
+#[tokio::test]
+async fn review_entry_unreadable_carrier_fields_fails_closed() {
+    // Чтение носителя упало — fail-closed явной ошибкой чтения носителя,
+    // НЕ рецептом про PR и не тихим пропуском.
+    let board = testing_board();
+    let err = edit_patch_with(&board, Arc::new(RawFields::failing()), review_patch())
+        .await
+        .expect_err("нечитаемый носитель — fail-closed отказ");
+    let text = err.to_string();
+    assert!(
+        text.contains("review-entry fields unreadable"),
+        "ошибка чтения названа честно: {text}"
+    );
+    assert!(
+        !text.contains("#2352"),
+        "транспорт не маскируется рецептом PR: {text}"
+    );
+    assert!(board.writes().is_empty(), "до записи: {:?}", board.writes());
+}
+
+#[tokio::test]
+async fn review_entry_direct_edge_refused_for_branch_without_pr() {
+    // Ребро direct (In Progress → Review): carrier_classes уже читал
+    // поля — гард судит ту же карту, ветка без PR под automerge
+    // отказываются и на этом ребре (#1357-конфигурация).
+    let board = in_progress_board();
+    let fields: Arc<RawFields> = Arc::new(RawFields::new(&[
+        ("Branch", "work/task-2352"),
+        (crate::naming::F_AUTOMERGE, "on"),
+        (crate::naming::F_DIRECT, "on"),
+    ]));
+    let err = edit_patch_with(&board, fields, review_patch())
+        .await
+        .expect_err("direct-финиш no-PR строки под automerge отказывается");
+    assert!(
+        err.to_string().contains("#2352"),
+        "отказ именует строку: {err}"
+    );
+    assert!(board.writes().is_empty(), "до записи: {:?}", board.writes());
+}
+
+#[tokio::test]
+async fn review_entry_passes_when_carrier_branch_is_unparseable() {
+    // Low ревью результата #2352: мусорная ветка носителя трактуется как
+    // отсутствие ветки — ровно как обогащение демона (map_task_fields:
+    // непарсящаяся ветка → None). Гард и демон на мусоре не расходятся.
+    let board = testing_board();
+    let fields: Arc<RawFields> = Arc::new(RawFields::new(&[
+        ("Branch", "not a branch!!"),
+        (crate::naming::F_AUTOMERGE, "on"),
+    ]));
+    edit_patch_with(&board, fields, review_patch())
+        .await
+        .expect("непарсящаяся ветка носителя = ветки нет — переход проходит");
+    assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
+}
+
+#[tokio::test]
+async fn review_entry_refused_when_carrier_pr_is_unparseable() {
+    // Low ревью результата #2352: мусорный PR носителя при валидной
+    // ветке трактуется как пустой PR — демон такого кандидата пробует
+    // веточной пробой, гард обязан отказать тем же рецептом.
+    let board = testing_board();
+    let fields: Arc<RawFields> = Arc::new(RawFields::new(&[
+        ("Branch", "work/task-2352"),
+        ("PR", "ftp://github.com/o/r/pull/7"),
+        (crate::naming::F_AUTOMERGE, "on"),
+    ]));
+    let err = edit_patch_with(&board, fields, review_patch())
+        .await
+        .expect_err("непарсящийся PR носителя = пустой PR — отказ ядра");
+    assert!(
+        err.to_string().contains("#2352"),
+        "отказ именует строку: {err}"
+    );
+    assert!(board.writes().is_empty(), "до записи: {:?}", board.writes());
+}
+
+#[tokio::test]
+async fn review_entry_invalid_patch_branch_refused_with_field_phase_text() {
+    // Low ревью результата #2352: непарсящийся патч ветки на переходе в
+    // Review — отказ формулировкой полевой фазы, симметрично патчу PR.
+    let board = testing_board();
+    let patch = TaskPatch {
+        branch: Some("bad branch".to_string()),
+        ..review_patch()
+    };
+    let err = edit_patch_with(&board, branch_no_pr_fields("on"), patch)
+        .await
+        .expect_err("мусорная ветка патча отказывается на переходе в Review");
+    let text = err.to_string();
+    assert!(
+        text.contains("branch «bad branch» is invalid (spaces/glob characters)"),
+        "текст полевой фазы: {text}"
+    );
+    assert!(board.writes().is_empty(), "до записи: {:?}", board.writes());
+}
+
+#[tokio::test]
+async fn review_entry_refused_on_testing_review_edge() {
+    // Ребро ReviewTesting → Review идёт тем же свежим путём канона —
+    // пин Low ревью результата #2352 на второй финишной кромке.
+    let board = board(
+        Status::ReviewTesting,
+        Status::ReviewTesting,
+        Some(Status::ReviewTesting),
+        false,
+    );
+    let err = edit_patch_with(&board, branch_no_pr_fields("on"), review_patch())
+        .await
+        .expect_err("no-PR строка под automerge с ReviewTesting отказывается");
+    assert!(
+        err.to_string().contains("#2352"),
+        "отказ именует строку: {err}"
+    );
+    assert!(board.writes().is_empty(), "до записи: {:?}", board.writes());
+}
+
+/// Тестер #2352: составной патч одним вызовом с включением automerge —
+/// effective-значение из патча сильнее носителя off: ветка без PR под
+/// вновь включённым automerge в Review не пускается (таблица случаев).
+#[tokio::test]
+async fn review_entry_composite_patch_enabling_automerge_refused() {
+    let board = testing_board();
+    let patch = TaskPatch {
+        automerge: Some(true),
+        ..review_patch()
+    };
+    let err = edit_patch_with(&board, branch_no_pr_fields("off"), patch)
+        .await
+        .expect_err("включение automerge тем же вызовом не открывает петлю демона");
+    assert!(
+        err.to_string().contains("#2352"),
+        "отказ именует строку: {err}"
+    );
+    assert!(board.writes().is_empty(), "до записи: {:?}", board.writes());
+}
+
+/// Тестер #2352: carrier automerge отсутствует — судится как off
+/// (обогащение демона читает отсутствие так же), переход проходит.
+#[tokio::test]
+async fn review_entry_passes_when_carrier_automerge_absent() {
+    let board = testing_board();
+    let fields: Arc<RawFields> = Arc::new(RawFields::new(&[("Branch", "work/task-2352")]));
+    edit_patch_with(&board, fields, review_patch())
+        .await
+        .expect("без ключа automerge строка вне ядра #2352 проходит");
+    assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
+}
+
+/// Тестер #2352: артефакт без ветки (PR-ячейка с wiki-URL, ветки нет) —
+/// демон не кандидат (Vcs::Artifact, гейт PR-формы #1155/#1286), гард
+/// пропускает под включённым automerge.
+#[tokio::test]
+async fn review_entry_passes_for_artifact_without_branch() {
+    let board = testing_board();
+    let fields: Arc<RawFields> = Arc::new(RawFields::new(&[
+        ("PR", "https://github.com/o/r/wiki/a"),
+        (crate::naming::F_AUTOMERGE, "on"),
+    ]));
+    edit_patch_with(&board, fields, review_patch())
+        .await
+        .expect("artifact-носитель демоном не пробуется — переход проходит");
+    assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
+}
+
+/// Тестер #2352: возврат из Needs attention в Review по owner_answer
+/// идёт свежим путём канона — гард судит то же ядро с тем же рецептом
+/// (актор не различается, особого пути владельцу нет).
+#[tokio::test]
+async fn review_entry_needs_attention_edge_refused_with_owner_answer() {
+    let board = board(
+        Status::NeedsAttention,
+        Status::NeedsAttention,
+        Some(Status::NeedsAttention),
+        false,
+    );
+    let patch = TaskPatch {
+        owner_answer: Some("владелец: ок".to_string()),
+        ..review_patch()
+    };
+    let err = edit_patch_with(&board, branch_no_pr_fields("on"), patch)
+        .await
+        .expect_err("возврат из Needs attention в Review тем же ядром отказывается");
+    assert!(
+        err.to_string().contains("#2352"),
+        "отказ именует строку: {err}"
+    );
+    assert!(board.writes().is_empty(), "до записи: {:?}", board.writes());
+}
+
+/// Тестер #2352: короткое ребро ReviewResult → Review с verdict approve
+/// судит карту полей carrier_classes (depth lite + ветка без PR) —
+/// гард отказывает тем же рецептом, reuse-карта не теряет ветку/automerge.
+#[tokio::test]
+async fn review_entry_short_edge_refused_for_branch_without_pr() {
+    let board = board(
+        Status::ReviewResult,
+        Status::ReviewResult,
+        Some(Status::ReviewResult),
+        false,
+    );
+    let fields: Arc<RawFields> = Arc::new(RawFields::new(&[
+        ("Branch", "work/task-2352"),
+        (crate::naming::F_AUTOMERGE, "on"),
+        (crate::naming::F_DEPTH, "lite"),
+    ]));
+    let patch = TaskPatch {
+        verdict: Some(ReviewVerdict::Approve),
+        ..review_patch()
+    };
+    let err = edit_patch_with(&board, fields, patch)
+        .await
+        .expect_err("короткое ребро с approve тем же ядром отказывается");
+    assert!(
+        err.to_string().contains("#2352"),
+        "отказ именует строку: {err}"
+    );
+    assert!(board.writes().is_empty(), "до записи: {:?}", board.writes());
 }

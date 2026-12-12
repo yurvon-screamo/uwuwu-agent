@@ -473,6 +473,17 @@ impl TaskFields {
         }
     }
 
+    /// Автомерж-кандидат без статуса (#2352): включённый automerge +
+    /// кодовый носитель (ветка/PR) + PR пуст или PR-формы. Одно условие
+    /// на обе стороны — пробу демона (`automerge_ready`) и гард финишного
+    /// перехода в Review: расхождение «демон пробует»/«гард пускает»
+    /// исключено по построению.
+    pub fn automerge_candidate(&self, automerge: bool) -> bool {
+        automerge
+            && matches!(self.vcs, Vcs::Branch(_) | Vcs::PullRequest { .. })
+            && self.pr().map(PrUrl::is_pull).unwrap_or(true)
+    }
+
     /// Мутатор: заявка сессии в слот (инфра-маппинг полей и спавны).
     pub fn set_session(&mut self, slot: Slot, session: SessionRef) {
         self.assignments.insert(slot, session);
@@ -855,10 +866,7 @@ impl Task {
     /// есть; без URL (ветка одна) кандидат остаётся — веточная проба,
     /// авторемонт UC-01 (PR ещё не создан).
     pub fn automerge_ready(&self) -> bool {
-        self.status == Status::UserReview
-            && self.automerge
-            && matches!(self.fields.vcs(), Vcs::Branch(_) | Vcs::PullRequest { .. })
-            && self.fields.pr().map(PrUrl::is_pull).unwrap_or(true)
+        self.status == Status::UserReview && self.fields.automerge_candidate(self.automerge)
     }
 }
 
@@ -1060,6 +1068,51 @@ mod tests {
         f.set_artifact(PrUrl::parse("https://x/1").unwrap());
         f.set_artifact(PrUrl::parse("https://x/2").unwrap());
         assert_eq!(f.pr().map(|u| u.as_str()), Some("https://x/2"));
+    }
+
+    #[test]
+    fn automerge_candidate_without_status_matches_ready_condition() {
+        // #2352 срез 1: кандидат демона без статуса — одно условие на
+        // обе стороны (демон пробует ⇔ гард финиша видит тот же состав).
+        let branch_only = {
+            let mut f = TaskFields::default();
+            f.set_branch(BranchName::parse("work/task-1").unwrap());
+            f
+        };
+        let pull_request = {
+            let mut f = branch_only.clone();
+            f.open_pr(PrUrl::parse("https://github.com/o/r/pull/7").unwrap())
+                .unwrap();
+            f
+        };
+        let branch_wiki_url = {
+            let mut f = branch_only.clone();
+            f.open_pr(PrUrl::parse("https://github.com/o/r/wiki/a").unwrap())
+                .unwrap();
+            f
+        };
+        let artifact = {
+            let mut f = TaskFields::default();
+            f.set_artifact(PrUrl::parse("https://github.com/o/r/wiki/a").unwrap());
+            f
+        };
+        // веточная проба без PR — кандидат (UC-01), гейт PR-формы (#1286)
+        // режет не-PR URL, безветочный носитель не кандидат
+        assert!(branch_only.automerge_candidate(true));
+        assert!(!branch_only.automerge_candidate(false));
+        assert!(pull_request.automerge_candidate(true));
+        assert!(!branch_wiki_url.automerge_candidate(true));
+        assert!(!artifact.automerge_candidate(true));
+        assert!(!TaskFields::default().automerge_candidate(true));
+        // automerge_ready — тот же предикат плюс статус Review
+        let mut ready = task(Status::UserReview);
+        ready.set_automerge(true);
+        ready.apply_fields(branch_only.clone());
+        assert!(ready.automerge_ready());
+        let mut not_review = task(Status::Testing);
+        not_review.set_automerge(true);
+        not_review.apply_fields(branch_only);
+        assert!(!not_review.automerge_ready());
     }
 
     #[test]

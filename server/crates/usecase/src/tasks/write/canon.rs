@@ -51,7 +51,7 @@ impl TaskWriteUseCase {
             // Свежий носитель уже оплачен (рид #1437/нечитаемый кеш-вид):
             // повторной fresh-сверки нет — канон-проверка по нему
             GuardView::Fresh(current) => {
-                let (carrier_direct, carrier_depth) =
+                let (carrier_direct, carrier_depth, carrier_fields) =
                     self.carrier_classes(number, current, status).await;
                 let direct = patch.direct.unwrap_or(carrier_direct);
                 let depth = patch.depth.unwrap_or(carrier_depth);
@@ -61,6 +61,8 @@ impl TaskWriteUseCase {
                     {
                         return Err(err);
                     }
+                    self.review_entry_guard(number, current, status, patch, carrier_fields)
+                        .await?;
                     return Ok((current, used));
                 }
                 // отказ: кеш-вида как источника здесь нет (рид был свежим
@@ -84,7 +86,7 @@ impl TaskWriteUseCase {
                 // блоком ниже; быстрый путь без свежего рида сохраняется для
                 // прочих целей без ответа и для отказной сверки по кешу.
                 if !owner_word_fresh_trigger(status, owner_answer) {
-                    let (carrier_direct, carrier_depth) =
+                    let (carrier_direct, carrier_depth, carrier_fields) =
                         self.carrier_classes(number, cached, status).await;
                     let direct = patch.direct.unwrap_or(carrier_direct);
                     let depth = patch.depth.unwrap_or(carrier_depth);
@@ -94,6 +96,8 @@ impl TaskWriteUseCase {
                         {
                             return Err(err);
                         }
+                        self.review_entry_guard(number, cached, status, patch, carrier_fields)
+                            .await?;
                         return Ok((cached, used));
                     }
                 }
@@ -102,7 +106,7 @@ impl TaskWriteUseCase {
                     number,
                     self.board.fresh_row_status(board, number).await?,
                 )?;
-                let (carrier_direct, carrier_depth) =
+                let (carrier_direct, carrier_depth, carrier_fields) =
                     self.carrier_classes(number, fresh, status).await;
                 let direct = patch.direct.unwrap_or(carrier_direct);
                 let depth = patch.depth.unwrap_or(carrier_depth);
@@ -122,6 +126,8 @@ impl TaskWriteUseCase {
                 {
                     return Err(err);
                 }
+                self.review_entry_guard(number, fresh, status, patch, carrier_fields)
+                    .await?;
                 warn_guard_stale_cache(number, cached, fresh);
                 Ok((fresh, answer_used))
             }
@@ -155,6 +161,100 @@ impl TaskWriteUseCase {
         } else {
             None
         }
+    }
+
+    /// Гард перехода в Review для no-PR строк (#2352): строка с веткой,
+    /// пустой PR-ячейкой и включённым automerge в Review не пускается —
+    /// веточная проба демона заведомо даст Missing и отскочит строку в
+    /// работу («branch set, PR not found», инстансы origa#2334/#2298).
+    /// Судятся effective-значения (патч сильнее носителя, составной
+    /// вызов «статус + automerge:false/PR» легален); носитель непарсящихся
+    /// ветки/PR трактуется как отсутствие значения — ровно как обогащение
+    /// демона, условие берётся из общего доменного предиката
+    /// `automerge_candidate`. Отказ до записи = атомарность вызова
+    /// (статусная фаза раньше полевой). Идемпотентная переустановка
+    /// Review → Review не судится. Карту полей на direct/short рёбрах
+    /// даёт `carrier_classes` (одно чтение); иначе — одно своё чтение,
+    /// его отказ fail-closed явной ошибкой, не рецептом про PR.
+    async fn review_entry_guard(
+        &self,
+        number: u64,
+        current: Status,
+        to: Status,
+        patch: &TaskPatch,
+        carrier: Option<std::collections::HashMap<String, String>>,
+    ) -> UsecaseResult<()> {
+        if to != Status::UserReview || current == Status::UserReview {
+            return Ok(());
+        }
+        // Непарсящийся патч — отказ формулировкой полевой фазы (edit.rs),
+        // а не рецепт: значение всё равно не ляжет на носитель.
+        let patch_branch = match patch.branch.as_deref() {
+            Some(b) => Some(uwuwu_domain::BranchName::parse(b).ok_or_else(|| {
+                UsecaseError::Board(format!("branch «{b}» is invalid (spaces/glob characters)"))
+            })?),
+            None => None,
+        };
+        let patch_pr =
+            match patch.pr.as_deref() {
+                Some(p) => Some(uwuwu_domain::PrUrl::parse(p).ok_or_else(|| {
+                    UsecaseError::Board(format!("PR «{p}» is not an http(s) URL"))
+                })?),
+                None => None,
+            };
+        let need_carrier =
+            patch.branch.is_none() || patch.pr.is_none() || patch.automerge.is_none();
+        let carrier = match carrier {
+            Some(fields) => fields,
+            None if !need_carrier => std::collections::HashMap::new(),
+            None => self.fields.load(number).await.map_err(|e| {
+                UsecaseError::Board(format!(
+                    "edit #{number}: review-entry fields unreadable — {e}"
+                ))
+            })?,
+        };
+        let branch = patch_branch.or_else(|| {
+            carrier
+                .get("Branch")
+                .and_then(|v| uwuwu_domain::BranchName::parse(v))
+        });
+        let pr = patch_pr.or_else(|| {
+            carrier
+                .get("PR")
+                .and_then(|v| uwuwu_domain::PrUrl::parse(v))
+        });
+        // Carrier automerge включён ⇔ значение под F_AUTOMERGE равно
+        // `on` или `true` — зеркало обогащения демона (hub.rs:1076,
+        // :1453-1457); только `on` (прецедент direct) пропускало бы
+        // легаси-когорту `true` в петлю демона.
+        let automerge = patch.automerge.unwrap_or_else(|| {
+            carrier
+                .get(naming::F_AUTOMERGE)
+                .is_some_and(|v| v == "on" || v == "true")
+        });
+        let vcs = match (branch, pr) {
+            (Some(branch), Some(url)) => uwuwu_domain::Vcs::PullRequest { branch, url },
+            (Some(branch), None) => uwuwu_domain::Vcs::Branch(branch),
+            (None, Some(url)) => uwuwu_domain::Vcs::Artifact { url },
+            (None, None) => uwuwu_domain::Vcs::Local,
+        };
+        let fields = uwuwu_domain::TaskFields::new(
+            std::collections::BTreeMap::new(),
+            vcs,
+            uwuwu_domain::Priority::Empty,
+            false,
+        );
+        if fields.automerge_candidate(automerge) && fields.pr().is_none() {
+            return Err(UsecaseError::Board(format!(
+                "transition {:?} → {:?} refused (#2352): branch is set, the PR cell is empty \
+                 and automerge is on — the automerge daemon would bounce this row \
+                 («branch set, PR not found»); fill the PR cell, or consciously set \
+                 automerge: false (in this call or separately), or for a docs-only row put \
+                 the wiki artifact URL in the PR cell",
+                current, to
+            )));
+        }
+        Ok(())
     }
 
     /// Честный отказ канона: текст по свежему значению носителя, а не по
