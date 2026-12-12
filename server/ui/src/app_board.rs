@@ -2,7 +2,7 @@
 
 use super::app::{
     actor_label, enum_combo, group_of, stage_label, App, ReasonModal, COMPLEXITY_OPTIONS,
-    DEPTH_OPTIONS, GROUPS, KIND_OPTIONS, PRIORITY_OPTIONS, STATUSES,
+    DEPTH_OPTIONS, GROUPS, KIND_OPTIONS, PRIORITY_OPTIONS,
 };
 use crate::api::TaskRow;
 use crate::theme;
@@ -35,6 +35,83 @@ fn option_label<'a>(v: &'a str, opts: &'a [(&str, &str)]) -> &'a str {
         .find(|(k, _)| *k == v)
         .map(|(_, l)| *l)
         .unwrap_or(v)
+}
+
+/// Канонические имена статусов ↔ домен (#2373): кнопки карточки строятся
+/// по `can_transition_with` домена, имена — локальная таблица UI.
+const STATUS_PAIRS: [(uwuwu_domain::Status, &str); 15] = [
+    (uwuwu_domain::Status::Draft, "Draft"),
+    (uwuwu_domain::Status::Analys, "Analys"),
+    (uwuwu_domain::Status::ReviewAnalys, "Review Analys"),
+    (uwuwu_domain::Status::Todo, "Todo"),
+    (uwuwu_domain::Status::Design, "Design"),
+    (uwuwu_domain::Status::ReviewPlan, "Plan review"),
+    (uwuwu_domain::Status::InProgress, "In Progress"),
+    (uwuwu_domain::Status::ReviewResult, "Result review"),
+    (uwuwu_domain::Status::Testing, "Testing"),
+    (uwuwu_domain::Status::ReviewTesting, "Testing review"),
+    (uwuwu_domain::Status::UserReview, "Review"),
+    (uwuwu_domain::Status::Done, "Done"),
+    (uwuwu_domain::Status::NeedsAttention, "Needs attention"),
+    (uwuwu_domain::Status::Wait, "Wait"),
+    (uwuwu_domain::Status::Deleted, "Deleted"),
+];
+
+fn status_of(raw: &str) -> Option<uwuwu_domain::Status> {
+    STATUS_PAIRS
+        .iter()
+        .find(|(_, name)| *name == raw)
+        .map(|(s, _)| *s)
+}
+
+fn status_name(s: uwuwu_domain::Status) -> &'static str {
+    STATUS_PAIRS
+        .iter()
+        .find(|(st, _)| *st == s)
+        .map(|(_, name)| *name)
+        .unwrap_or("—")
+}
+
+/// Легальные цели перехода из текущего статуса (#2373): канон домена
+/// (`can_transition_with` с direct/depth строки), минус вход в Needs
+/// attention (агентский вопрос, не кнопка владельца) и минус Deleted
+/// (её ведёт «Удалить» с подтверждением). Из Needs attention — только
+/// стадия-источник (сервер форсит то же); без prev — resume-набор.
+fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> {
+    use uwuwu_domain::Status as S;
+    let Some(current) = status_of(&card.status) else {
+        return Vec::new();
+    };
+    if current == S::NeedsAttention {
+        if let Some(prev) = card
+            .prev_status
+            .as_deref()
+            .and_then(status_of)
+            .filter(|p| *p != S::NeedsAttention)
+        {
+            return vec![prev];
+        }
+        return STATUS_PAIRS
+            .iter()
+            .map(|(s, _)| *s)
+            .filter(|s| S::can_resume_after_answer(*s))
+            .collect();
+    }
+    let depth = match card.depth.as_str() {
+        "lite" => uwuwu_domain::Depth::Lite,
+        "fast" => uwuwu_domain::Depth::Fast,
+        _ => uwuwu_domain::Depth::Full,
+    };
+    STATUS_PAIRS
+        .iter()
+        .map(|(s, _)| *s)
+        .filter(|to| {
+            *to != current
+                && *to != S::NeedsAttention
+                && *to != S::Deleted
+                && S::can_transition_with(current, *to, card.direct, depth)
+        })
+        .collect()
 }
 
 fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
@@ -291,10 +368,10 @@ impl App {
         };
     }
 
-    /// Шапка карточки: номер и действия владельца по статусу (#2373, слово
-    /// владельца): Todo/Wait — в работу и закрыть; аналитика и работа —
-    /// ничего; Needs attention — в работу (через причину) и закрыть;
-    /// Review — вернуть в работу и закрыть; Done — только вернуть в работу.
+    /// Шапка карточки: номер и кнопки переходов по канону (#2373, слово
+    /// владельца): каждая легальная следующая стадия — кнопка, невозможных
+    /// кнопок нет; «Закрыть» — у Todo/Wait/Needs attention/Review по списку
+    /// владельца; Done — возврат через reopen, Deleted — восстановление.
     fn card_header(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         ui.horizontal(|ui| {
             ui.label(
@@ -302,42 +379,32 @@ impl App {
                     .monospace()
                     .color(theme::TEXT_DIM),
             );
-            let show_close = match card.status.as_str() {
-                "Todo" | "Wait" => {
-                    if ui.button("В работу").clicked() {
-                        self.params_patch(card, serde_json::json!({ "status": "In Progress" }));
-                    }
-                    true
-                }
-                "Needs attention" => {
-                    if ui.button("В работу").clicked() {
-                        // Сервер форсит возврат в стадию-источник (#2373):
-                        // шлём именно её; легаси без prev — In Progress.
-                        let target = card.prev_status.as_deref().unwrap_or("In Progress");
+            // Кнопки переходов по канону домена (#2373, слово владельца):
+            // каждая легальная следующая стадия — кнопка; невозможных
+            // кнопок нет. Из Needs attention — только в стадию-источник
+            // и только через причину (owner_answer).
+            for to in transition_targets(card) {
+                let name = status_name(to);
+                if ui.button(status_label(name)).clicked() {
+                    if card.status == "Needs attention" {
                         self.reason_modal = ReasonModal {
                             open: true,
-                            action: format!("status:{target}"),
+                            action: format!("status:{name}"),
                             number: card.number,
                             reason: String::new(),
                         };
+                    } else {
+                        self.params_patch(card, serde_json::json!({ "status": name }));
                     }
-                    true
                 }
-                "Review" => {
-                    if ui.button("Вернуть в работу").clicked() {
-                        self.params_patch(card, serde_json::json!({ "status": "In Progress" }));
-                    }
-                    true
-                }
-                "Done" => {
-                    if ui.button("Вернуть в работу").clicked() {
-                        self.reopen_modal(card);
-                    }
-                    false
-                }
-                _ => false,
-            };
-            if show_close {
+            }
+            if card.status == "Done" && ui.button("Вернуть в работу").clicked() {
+                self.reopen_modal(card);
+            }
+            if matches!(
+                card.status.as_str(),
+                "Todo" | "Wait" | "Needs attention" | "Review"
+            ) {
                 self.close_button(ui, card);
             }
             if card.status != "Deleted" && ui.button("Удалить").clicked() {
@@ -360,39 +427,11 @@ impl App {
     }
 
     /// Строка статуса в «Параметры»: комбо + PATCH без оптимизма.
-    fn params_status(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        let label = ui.label("Статус");
-        let mut st = card.status.clone();
-        egui::ComboBox::from_id_salt("status_combo")
-            .selected_text(status_label(&st).to_string())
-            .show_ui(ui, |ui| {
-                for s in STATUSES {
-                    ui.selectable_value(&mut st, s.to_string(), status_label(s));
-                }
-            })
-            .response
-            .labelled_by(label.id);
-        if st != card.status {
-            if card.status == "Needs attention" {
-                // Выход из Needs attention требует слова владельца (#2372):
-                // спрашиваем причиной через модалку, шлём owner_answer.
-                self.reason_modal = ReasonModal {
-                    open: true,
-                    action: format!("status:{st}"),
-                    number: card.number,
-                    reason: String::new(),
-                };
-            } else {
-                let over = card.status == "Done" || card.status == "Deleted";
-                let body = if over {
-                    serde_json::json!({ "status": st, "override_status": true })
-                } else {
-                    serde_json::json!({ "status": st })
-                };
-                self.params_patch(card, body);
-            }
-            // без оптимизма: карточку обновит ответ сервера (poll)
-        }
+    /// Статус в «Параметрах» — только показ (#2373): переходы живут
+    /// кнопками в шапке карточки, комбо удалено по слову владельца.
+    fn params_status(&self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        ui.label("Статус");
+        ui.label(status_label(&card.status));
         ui.end_row();
     }
 

@@ -3981,6 +3981,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "uwuwu-domain"
+version = "0.1.0"
+
+[[package]]
 name = "uwuwu-ui"
 version = "0.1.0"
 dependencies = [
@@ -3995,6 +3999,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml 0.8.23",
+ "uwuwu-domain",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
