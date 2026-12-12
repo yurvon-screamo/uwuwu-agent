@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>uwuwu</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0d0e; }
+      #uwuwu-canvas { width: 100%; height: 100%; display: block; }
+      #uwuwu-error { color: #f87171; font-family: monospace; padding: 16px; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <canvas id="uwuwu-canvas"></canvas>
+    <div id="uwuwu-error"></div>
+    <script type="module">
+      import init, { WebHandle } from "./uwuwu_ui.js";
+      const canvas = document.getElementById("uwuwu-canvas");
+      const err = document.getElementById("uwuwu-error");
+      try {
+        await init();
+        const handle = new WebHandle();
+        await handle.start(canvas);
+        if (handle.has_panicked()) {
+          err.textContent = "Приложение упало: " + (handle.panic_message() ?? "");
+        }
+      } catch (e) {
+        err.textContent = "Не удалось запустить UI: " + e;
+        console.error(e);
+      }
+    </script>
+  </body>
+</html>

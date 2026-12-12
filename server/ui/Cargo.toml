@@ -3,6 +3,10 @@ name = "uwuwu-ui"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+# cdylib — вход wasm-сборки (wasm-bindgen забирает .wasm); rlib — нативный бин и тесты
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = [
     "default_fonts",
@@ -17,7 +21,24 @@ egui_extras = { version = "0.37" }
 egui_commonmark = { version = "0.26", default-features = false, features = ["better_syntax_highlighting"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+log = "0.4"
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Response",
+    "Request",
+    "RequestInit",
+    "RequestMode",
+    "Headers",
+    "HtmlCanvasElement",
+    "Location",
+] }
+js-sys = "0.3"
 
 [dev-dependencies]
 egui_kittest = { version = "0.37", features = ["eframe", "snapshot", "wgpu"] }
