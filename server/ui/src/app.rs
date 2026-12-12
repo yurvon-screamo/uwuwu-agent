@@ -378,20 +378,33 @@ pub(crate) const DEPTH_OPTIONS: [(&str, &str); 3] = [
 /// подпись, что в списке. `label_id` — видимая подпись поля рядом:
 /// комбобокс получает доступное имя через `labelled_by`; без подписи
 /// имя даёт сам id. Явная ширина — у `enum_combo_w` (колонки модалок).
+/// Параметры выпадашки: id соли, ширина и доступное имя через подпись.
+pub(crate) struct ComboCfg<'a> {
+    pub id: &'a str,
+    pub width: f32,
+    pub label_id: Option<egui::Id>,
+}
+
 pub(crate) fn enum_combo_w(
     ui: &mut egui::Ui,
-    id: &str,
+    cfg: ComboCfg,
     value: &mut String,
     opts: &[(&str, &str)],
-    width: f32,
-    label_id: Option<egui::Id>,
 ) {
+    let ComboCfg {
+        id,
+        width,
+        label_id,
+    } = cfg;
     let selected = opts
         .iter()
         .find(|(v, _)| *v == value.as_str())
         .map(|(_, l)| *l)
         .unwrap_or(value.as_str())
         .to_string();
+    // Ширина не больше доступной: колонки модалок уже́ заданной ширины
+    // на узком экране не должны вылезать за окно (ревью #2370).
+    let width = width.min(ui.available_width());
     let resp = egui::ComboBox::from_id_salt(id)
         .selected_text(selected)
         .width(width)
@@ -535,7 +548,7 @@ impl App {
                 ui.painter().rect_filled(
                     ui.max_rect(),
                     egui::CornerRadius::ZERO,
-                    theme::alpha(theme::SURFACE_LOW, 205),
+                    theme::alpha(theme::SURFACE_LOW, 175),
                 );
                 let bottom = egui::pos2(ui.max_rect().right(), ui.max_rect().bottom() - 0.5);
                 ui.painter().line_segment(

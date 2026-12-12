@@ -47,10 +47,48 @@ pub fn pill_pack(ui: &mut egui::Ui, max_w: f32, items: Vec<(String, Pill)>) {
             .x
         }) + 18.0 // поля пилюли 8px×2 + рамка
     };
-    let mut rows: Vec<Vec<(String, Pill)>> = vec![Vec::new()];
+    let rows = pill_rows(items, max_w, &text_w);
+    for (i, row) in rows.iter().enumerate() {
+        if row.is_empty() {
+            continue;
+        }
+        if i > 0 {
+            ui.add_space(6.0);
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for (t, p, oversize) in row {
+                if *oversize {
+                    pill_wrapped(ui, t, p, max_w);
+                } else {
+                    pill(ui, t, p);
+                }
+            }
+        });
+    }
+}
+
+/// Упаковка пилюль в строки по измеренной ширине; длинная пилюля
+/// шире строки — в собственную строку с флагом переноса текста.
+fn pill_rows(
+    items: Vec<(String, Pill)>,
+    max_w: f32,
+    text_w: &dyn Fn(&str) -> f32,
+) -> Vec<Vec<(String, Pill, bool)>> {
+    let mut rows: Vec<Vec<(String, Pill, bool)>> = vec![Vec::new()];
     let mut row_w = 0.0f32;
     for (t, p) in items {
         let w = text_w(&t);
+        let oversize = w > max_w;
+        if oversize {
+            if row_w > 0.0 {
+                rows.push(Vec::new());
+            }
+            rows.last_mut().expect("rows seeded").push((t, p, true));
+            rows.push(Vec::new());
+            row_w = 0.0;
+            continue;
+        }
         if row_w > 0.0 && row_w + 6.0 + w > max_w {
             rows.push(Vec::new());
             row_w = 0.0;
@@ -59,19 +97,26 @@ pub fn pill_pack(ui: &mut egui::Ui, max_w: f32, items: Vec<(String, Pill)>) {
             row_w += 6.0;
         }
         row_w += w;
-        rows.last_mut().expect("rows seeded").push((t, p));
+        rows.last_mut().expect("rows seeded").push((t, p, false));
     }
-    for (i, row) in rows.iter().enumerate() {
-        if i > 0 {
-            ui.add_space(6.0);
-        }
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for (t, p) in row {
-                pill(ui, t, p);
-            }
+    rows
+}
+
+/// Пилюля, ограниченная шириной строки: текст переносится внутри неё.
+fn pill_wrapped(ui: &mut egui::Ui, text: &str, p: &Pill, max_w: f32) {
+    egui::Frame::new()
+        .fill(p.bg)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(255))
+        .inner_margin(Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            ui.set_width((max_w - 18.0).max(40.0));
+            let resp = ui.add(
+                egui::Label::new(RichText::new(text).size(12.0).color(p.fg))
+                    .wrap_mode(egui::TextWrapMode::Wrap),
+            );
+            resp.accessible_name(format!("Свойство: {text}"));
         });
-    }
 }
 
 /// Квадратный счётчик макета (рамка, моноширинная цифра).
@@ -317,21 +362,26 @@ fn modal_header(ui: &mut egui::Ui, title: &str, outcome: &mut ModalOutcome) {
     });
 }
 
+/// Параметры футера модалки: текст и доступное имя главного действия.
+pub struct FooterCfg<'a> {
+    pub primary_text: &'a str,
+    pub primary_name: Option<&'a str>,
+    pub primary_enabled: bool,
+}
+
 /// Футер модалки: слева — своя зона вызывающего (опасная кнопка),
 /// справа — Отмена и первичная кнопка подтверждения.
 pub fn modal_footer(
     ui: &mut egui::Ui,
     outcome: &mut ModalOutcome,
-    primary_text: &str,
-    primary_name: Option<&str>,
-    primary_enabled: bool,
+    cfg: FooterCfg,
     left: impl FnOnce(&mut egui::Ui),
 ) {
     ui.separator();
     ui.horizontal(|ui| {
         left(ui);
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-            if primary_button_enabled(ui, primary_text, primary_enabled, primary_name) {
+            if primary_button_enabled(ui, cfg.primary_text, cfg.primary_enabled, cfg.primary_name) {
                 outcome.primary = true;
             }
             if ghost_button(ui, "Отмена") {
@@ -388,6 +438,9 @@ pub fn modal_window(
             spread: 0,
             color: Color32::from_rgba_unmultiplied(0, 0, 0, 170),
         });
+    // Кламп к viewport (#2370): на узком экране окно не шире экрана
+    // минус поля — иначе кнопки уезжают за край без возможности двинуть.
+    let width = width.min((screen.width() - 24.0).max(280.0));
     egui::Window::new(title)
         .title_bar(false)
         .resizable(false)

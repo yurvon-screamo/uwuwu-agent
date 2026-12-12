@@ -1,0 +1,536 @@
+//! Карточка задачи (#2370): действия по статусу, параметры, панели тела.
+//! Комментарии живут в `comments` (выделено по объёму в ревью #2370).
+
+use super::app::{
+    App, ReasonModal, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS, PRIORITY_OPTIONS, STATUSES,
+};
+use crate::app_board::status_label;
+use crate::theme;
+use egui::{RichText, ScrollArea};
+
+/// Параметры enum-строки «Параметров» (подпись, соль, поле PATCH, опции).
+struct EnumParamCfg<'a> {
+    label_id: egui::Id,
+    id: &'a str,
+    field: &'a str,
+    opts: &'a [(&'a str, &'a str)],
+}
+
+impl App {
+    fn close_button(&self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        // «Закрыть» — сразу, без вопроса о причине (#2373).
+        if crate::widgets::danger_button(ui, "◎  Закрыть", Some("Закрыть")) {
+            self.api.spawn_send(
+                self.tx(),
+                "POST".into(),
+                format!("/api/tasks/{}/close", card.number),
+                serde_json::json!({ "reason": "" }),
+            );
+        }
+    }
+
+    fn reopen_modal(&mut self, card: &crate::api::TaskCard) {
+        self.reason_modal = ReasonModal {
+            open: true,
+            action: "reopen".into(),
+            number: card.number,
+            reason: String::new(),
+        };
+    }
+
+    /// Шапка карточки: действия владельца по статусу (#2373, слово владельца):
+    /// Todo/Wait — в работу и закрыть; аналитика и работа — ничего;
+    /// Needs attention — в работу (через причину) и закрыть; Review —
+    /// вернуть в работу и закрыть; Done — только вернуть в работу.
+    /// Стиль кнопок — макет (#2370); удаление — тихой текстовой справа.
+    fn card_header(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        ui.horizontal(|ui| {
+            let show_close = self.status_primary(ui, card);
+            if show_close {
+                self.close_button(ui, card);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if card.status != "Deleted"
+                    && crate::widgets::text_button(
+                        ui,
+                        RichText::new("Удалить").color(theme::alpha(theme::ERROR, 200)),
+                    )
+                {
+                    self.reason_modal = ReasonModal {
+                        open: true,
+                        action: "delete".into(),
+                        number: card.number,
+                        reason: String::new(),
+                    };
+                }
+                if card.status == "Deleted"
+                    && crate::widgets::text_button(
+                        ui,
+                        RichText::new("Восстановить").color(theme::MINT),
+                    )
+                {
+                    self.api.spawn_send(
+                        self.tx(),
+                        "POST".into(),
+                        format!("/api/tasks/{}/restore", card.number),
+                        serde_json::json!({}),
+                    );
+                }
+            });
+        });
+    }
+
+    /// Статусное главное действие шапки (#2373, канон домена): каждая
+    /// легальная следующая стадия — кнопка; невозможных кнопок нет.
+    /// Из Needs attention — только в стадию-источник и через причину.
+    /// Возвращает true — показать «Закрыть» (список владельца).
+    fn status_primary(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> bool {
+        let mut first = true;
+        for to in transition_targets(card) {
+            let name = status_name(to);
+            let label = status_label(name);
+            let clicked = if first {
+                crate::widgets::primary_button(ui, &label)
+            } else {
+                crate::widgets::ghost_button(ui, &label)
+            };
+            first = false;
+            if clicked {
+                if card.status == "Needs attention" {
+                    self.reason_modal = ReasonModal {
+                        open: true,
+                        action: format!("status:{name}"),
+                        number: card.number,
+                        reason: String::new(),
+                    };
+                } else {
+                    self.params_patch(card, serde_json::json!({ "status": name }));
+                }
+            }
+        }
+        if card.status == "Done" && crate::widgets::primary_button(ui, "▷  Вернуть в работу") {
+            self.reopen_modal(card);
+        }
+        matches!(
+            card.status.as_str(),
+            "Todo" | "Wait" | "Needs attention" | "Review"
+        )
+    }
+
+    /// Комбо статуса в «Параметры»: пилюля цвета статуса + PATCH без оптимизма.
+    fn params_status(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+        label_id: egui::Id,
+    ) {
+        let mut st = card.status.clone();
+        let accent = theme::status_accent(&card.status);
+        egui::ComboBox::from_id_salt("status_combo")
+            .selected_text(RichText::new(status_label(&st)).color(accent))
+            .show_ui(ui, |ui| {
+                for s in STATUSES {
+                    ui.selectable_value(&mut st, s.to_string(), status_label(s));
+                }
+            })
+            .response
+            .labelled_by(label_id);
+        if st != card.status {
+            if card.status == "Needs attention" {
+                // Выход из Needs attention требует слова владельца (#2372):
+                // спрашиваем причиной через модалку, шлём owner_answer.
+                self.reason_modal = ReasonModal {
+                    open: true,
+                    action: format!("status:{st}"),
+                    number: card.number,
+                    reason: String::new(),
+                };
+            } else {
+                let over = card.status == "Done" || card.status == "Deleted";
+                let body = if over {
+                    serde_json::json!({ "status": st, "override_status": true })
+                } else {
+                    serde_json::json!({ "status": st })
+                };
+                self.params_patch(card, body);
+            }
+            // без оптимизма: карточку обновит ответ сервера (poll)
+        }
+    }
+
+    fn params_patch(&self, card: &crate::api::TaskCard, body: serde_json::Value) {
+        self.api.spawn_send(
+            self.tx(),
+            "PATCH".into(),
+            format!("/api/tasks/{}", card.number),
+            body,
+        );
+    }
+
+    /// Enum-значение «Параметров»: комбо + PATCH при смене (#2372);
+    /// подпись строки рисует param_row вызывающего.
+    fn params_enum(
+        &self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+        cfg: EnumParamCfg,
+        current: String,
+    ) {
+        let mut v = current.clone();
+        // Компактное цветное комбо в духе пилюли макета: текст значения
+        // тонирован цветом поля (тип/приоритет), ширина — пилюльная.
+        let selected = cfg
+            .opts
+            .iter()
+            .find(|(val, _)| *val == v.as_str())
+            .map(|(_, l)| *l)
+            .unwrap_or(&v)
+            .to_string();
+        let color = match cfg.field {
+            "kind" => theme::kind_pill(&v).1.fg,
+            "priority" => theme::priority_pill(&v).1.fg,
+            _ => theme::TEXT,
+        };
+        let resp = egui::ComboBox::from_id_salt(cfg.id)
+            .selected_text(RichText::new(selected).color(color))
+            .width(170.0)
+            .show_ui(ui, |ui| {
+                for (val, label) in cfg.opts {
+                    ui.selectable_value(&mut v, (*val).to_string(), *label);
+                }
+            })
+            .response;
+        resp.labelled_by(cfg.label_id);
+        if v != current {
+            self.params_patch(card, serde_json::json!({ (cfg.field): v }));
+        }
+    }
+
+    /// Строка панели параметров: подпись слева (её id — доступное имя
+    /// значения, #2371), значение справа.
+    fn param_row(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui, egui::Id)) {
+        ui.horizontal(|ui| {
+            let lab = ui.label(RichText::new(label).color(theme::TEXT_DIM));
+            let lab_id = lab.id;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                value(ui, lab_id);
+            });
+        });
+        ui.add_space(7.0);
+    }
+
+    /// Панель «Параметры» макета (#2370): статус и enum-поля редактируемы
+    /// (#2372), пустое показывает дефолт создания; ветка/PR/direct — показ.
+    fn card_params(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> egui::Rect {
+        let resp = egui::Frame::new()
+            .fill(theme::alpha(theme::SURFACE_LOW, 190))
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .corner_radius(egui::CornerRadius::ZERO)
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("ПАРАМЕТРЫ")
+                            .monospace()
+                            .size(12.0)
+                            .color(theme::TEXT_DIM),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("ЗАДАЧА-{}", card.number))
+                                .monospace()
+                                .size(12.0)
+                                .color(theme::MINT),
+                        );
+                    });
+                });
+                ui.separator();
+                ui.add_space(6.0);
+                Self::param_row(ui, "Статус", |ui, lab| {
+                    self.params_status(ui, card, lab)
+                });
+                Self::param_row(ui, "Тип", |ui, lab| {
+                    self.params_enum(
+                        ui,
+                        card,
+                        EnumParamCfg {
+                            label_id: lab,
+                            id: "param_kind",
+                            field: "kind",
+                            opts: &KIND_OPTIONS,
+                        },
+                        card.kind.clone().unwrap_or_else(|| "feature".into()),
+                    );
+                });
+                let prio = if card.priority.is_empty() {
+                    "medium".to_string()
+                } else {
+                    card.priority.clone()
+                };
+                Self::param_row(ui, "Приоритет", |ui, lab| {
+                    self.params_enum(
+                        ui,
+                        card,
+                        EnumParamCfg {
+                            label_id: lab,
+                            id: "param_priority",
+                            field: "priority",
+                            opts: &PRIORITY_OPTIONS,
+                        },
+                        prio,
+                    );
+                });
+                Self::param_row(ui, "Ветка", |ui, _lab| {
+                    ui.label(
+                        RichText::new(card.branch.clone().unwrap_or_else(|| "—".into()))
+                            .monospace()
+                            .color(theme::SKY),
+                    );
+                });
+                Self::param_row(ui, "PR", |ui, _lab| match &card.pr {
+                    Some(pr) => {
+                        ui.hyperlink(pr.clone());
+                    }
+                    None => {
+                        ui.label(RichText::new("—").color(theme::TEXT_DIM));
+                    }
+                });
+                Self::param_row(ui, "Автомерж", |ui, lab| {
+                    let mut am = card.automerge;
+                    if ui.checkbox(&mut am, "").labelled_by(lab).changed() {
+                        self.params_patch(card, serde_json::json!({ "automerge": am }));
+                    }
+                });
+                let cx = if card.complexity.is_empty() {
+                    "regular".to_string()
+                } else {
+                    card.complexity.clone()
+                };
+                Self::param_row(ui, "Сложность", |ui, lab| {
+                    self.params_enum(
+                        ui,
+                        card,
+                        EnumParamCfg {
+                            label_id: lab,
+                            id: "param_complexity",
+                            field: "complexity",
+                            opts: &COMPLEXITY_OPTIONS,
+                        },
+                        cx,
+                    );
+                });
+                let depth = if card.depth.is_empty() {
+                    "full".to_string()
+                } else {
+                    card.depth.clone()
+                };
+                Self::param_row(ui, "Глубина", |ui, lab| {
+                    self.params_enum(
+                        ui,
+                        card,
+                        EnumParamCfg {
+                            label_id: lab,
+                            id: "param_depth",
+                            field: "depth",
+                            opts: &DEPTH_OPTIONS,
+                        },
+                        depth,
+                    );
+                });
+                Self::param_row(ui, "Direct", |ui, _lab| {
+                    if card.direct {
+                        crate::widgets::pill(ui, "да", &theme::pill(theme::MINT));
+                    } else {
+                        crate::widgets::pill(ui, "нет", &theme::pill_dim());
+                    }
+                });
+            });
+        resp.response.rect
+    }
+
+    /// Панель секции тела (#2370): моноширинный заголовок в цвете
+    /// секции (Итог — mint, Постановка — sky) + hairline + markdown.
+    fn section_panel(&mut self, ui: &mut egui::Ui, title: &str, md: &str) -> egui::Rect {
+        let resp = egui::Frame::new()
+            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .corner_radius(egui::CornerRadius::ZERO)
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                if !title.is_empty() {
+                    let color = if title.eq_ignore_ascii_case("Итог") {
+                        theme::MINT
+                    } else if title.eq_ignore_ascii_case("Постановка") {
+                        theme::SKY
+                    } else {
+                        theme::TEXT_DIM
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("◈").monospace().color(color));
+                        ui.label(
+                            RichText::new(title.to_uppercase())
+                                .monospace()
+                                .size(12.0)
+                                .color(color),
+                        );
+                    });
+                    ui.separator();
+                }
+                egui_commonmark::CommonMarkViewer::new().show(ui, &mut self.commonmark, md);
+            });
+        let rect = resp.response.rect;
+        ui.add_space(12.0);
+        rect
+    }
+
+    pub(crate) fn card_view(&mut self, ui: &mut egui::Ui) {
+        let Some(card) = self.card.clone() else {
+            return;
+        };
+        if crate::widgets::text_button_named(
+            ui,
+            RichText::new("←  Доска").color(theme::TEXT_DIM),
+            "К доске",
+        ) {
+            self.card = None;
+            return;
+        }
+        ui.add_space(10.0);
+        crate::widgets::eyebrow(ui, "◈", &format!("TASK  //  ЗАДАЧА-{}", card.number));
+        ui.add_space(6.0);
+        ui.scope(|ui| {
+            ui.set_width(ui.available_width().min(980.0));
+            ui.add(
+                egui::Label::new(RichText::new(&card.title).size(26.0).strong())
+                    .wrap_mode(egui::TextWrapMode::Wrap),
+            );
+        });
+        ui.add_space(10.0);
+        self.card_header(ui, &card);
+        ui.add_space(14.0);
+        // Итог и Параметры — две колонки над постановкой (#2373, слово
+        // владельца); узкий экран складывает вертикально. Панели — макет (#2370).
+        let result_md = if card.result.trim().is_empty() {
+            "Итога ещё нет.".to_string()
+        } else {
+            card.result.clone()
+        };
+        if ui.available_width() >= 1000.0 {
+            // Две равные колонки (#2373): пропорциональную раскладку
+            // egui не умеет — scope с set_width ширину не держит.
+            // Панель «Итог» растягиваем до высоты «Параметров» (макет).
+            let mut itog_rect = egui::Rect::NOTHING;
+            let mut params_rect = egui::Rect::NOTHING;
+            ui.columns(2, |cols| {
+                itog_rect = self.section_panel(&mut cols[0], "Итог", &result_md);
+                params_rect = self.card_params(&mut cols[1], &card);
+            });
+            if params_rect.height() > itog_rect.height() && itog_rect.is_finite() {
+                let ext = egui::Rect::from_min_max(
+                    egui::pos2(itog_rect.left(), itog_rect.bottom()),
+                    egui::pos2(itog_rect.right(), params_rect.bottom()),
+                );
+                let painter = ui.painter();
+                painter.rect_filled(
+                    ext,
+                    egui::CornerRadius::ZERO,
+                    theme::alpha(theme::SURFACE_LOW, 175),
+                );
+                let side = egui::Stroke::new(1.0, theme::BORDER);
+                painter.line_segment([ext.left_top(), ext.left_bottom()], side);
+                painter.line_segment([ext.right_top(), ext.right_bottom()], side);
+                painter.line_segment([ext.left_bottom(), ext.right_bottom()], side);
+            }
+        } else {
+            self.section_panel(ui, "Итог", &result_md);
+            ui.add_space(4.0);
+            self.card_params(ui, &card);
+        }
+        ui.add_space(12.0);
+        ScrollArea::vertical()
+            .id_salt("card-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                self.section_panel(ui, "Постановка", &card.statement.clone());
+                self.card_comments(ui, &card);
+            });
+    }
+}
+
+/// Канонические имена статусов ↔ домен (#2373): кнопки карточки строятся
+/// по `can_transition_with` домена, имена — локальная таблица UI.
+const STATUS_PAIRS: [(uwuwu_domain::Status, &str); 15] = [
+    (uwuwu_domain::Status::Draft, "Draft"),
+    (uwuwu_domain::Status::Analys, "Analys"),
+    (uwuwu_domain::Status::ReviewAnalys, "Review Analys"),
+    (uwuwu_domain::Status::Todo, "Todo"),
+    (uwuwu_domain::Status::Design, "Design"),
+    (uwuwu_domain::Status::ReviewPlan, "Plan review"),
+    (uwuwu_domain::Status::InProgress, "In Progress"),
+    (uwuwu_domain::Status::ReviewResult, "Result review"),
+    (uwuwu_domain::Status::Testing, "Testing"),
+    (uwuwu_domain::Status::ReviewTesting, "Testing review"),
+    (uwuwu_domain::Status::UserReview, "Review"),
+    (uwuwu_domain::Status::Done, "Done"),
+    (uwuwu_domain::Status::NeedsAttention, "Needs attention"),
+    (uwuwu_domain::Status::Wait, "Wait"),
+    (uwuwu_domain::Status::Deleted, "Deleted"),
+];
+
+fn status_of(raw: &str) -> Option<uwuwu_domain::Status> {
+    STATUS_PAIRS
+        .iter()
+        .find(|(_, name)| *name == raw)
+        .map(|(s, _)| *s)
+}
+
+fn status_name(s: uwuwu_domain::Status) -> &'static str {
+    STATUS_PAIRS
+        .iter()
+        .find(|(st, _)| *st == s)
+        .map(|(_, name)| *name)
+        .unwrap_or("—")
+}
+
+/// Легальные цели перехода из текущего статуса (#2373): канон домена
+/// (`can_transition_with` с direct/depth строки), минус вход в Needs
+/// attention (агентский вопрос, не кнопка владельца) и минус Deleted
+/// (её ведёт «Удалить» с подтверждением). Из Needs attention — только
+/// стадия-источник (сервер форсит то же); без prev — resume-набор.
+fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> {
+    use uwuwu_domain::Status as S;
+    let Some(current) = status_of(&card.status) else {
+        return Vec::new();
+    };
+    if current == S::NeedsAttention {
+        if let Some(prev) = card
+            .prev_status
+            .as_deref()
+            .and_then(status_of)
+            .filter(|p| *p != S::NeedsAttention)
+        {
+            return vec![prev];
+        }
+        return STATUS_PAIRS
+            .iter()
+            .map(|(s, _)| *s)
+            .filter(|s| S::can_resume_after_answer(*s))
+            .collect();
+    }
+    let depth = match card.depth.as_str() {
+        "lite" => uwuwu_domain::Depth::Lite,
+        "fast" => uwuwu_domain::Depth::Fast,
+        _ => uwuwu_domain::Depth::Full,
+    };
+    STATUS_PAIRS
+        .iter()
+        .map(|(s, _)| *s)
+        .filter(|to| {
+            *to != current
+                && *to != S::NeedsAttention
+                && *to != S::Deleted
+                && S::can_transition_with(current, *to, card.direct, depth)
+        })
+        .collect()
+}
+

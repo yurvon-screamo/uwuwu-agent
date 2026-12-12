@@ -3,6 +3,9 @@ pub mod app;
 pub mod app_board;
 pub mod app_views;
 pub mod backdrop;
+pub mod card;
+pub mod comments;
+pub mod modals;
 pub mod theme;
 #[cfg(target_arch = "wasm32")]
 pub mod web_transport;

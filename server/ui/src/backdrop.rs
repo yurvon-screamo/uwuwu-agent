@@ -10,33 +10,52 @@ use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke};
 
 const DOT_STEP: f32 = 24.0;
 
-/// Радиальное свечение концентрическими кругами: 16 слоёв с малой
-/// альфой дают гладкую ступеньку, к центру суммарно около 8% акцента.
+/// Радиальное свечение одним mesh-веером: пиковая альфа 64/255 (около
+/// 25%) в центре, линейный спад к нулю на радиусе — без ступенчатых колец.
+/// Уровень макета: пятна свечения читаются на доске, но не спорят с текстом.
 fn glow(painter: &Painter, center: Pos2, radius: f32, color: Color32) {
-    const LAYERS: usize = 16;
-    for i in (0..LAYERS).rev() {
-        let t = i as f32 / LAYERS as f32;
-        let r = radius * (0.25 + 0.75 * t);
-        painter.circle_filled(center, r, theme::alpha(color, 3));
+    const SEG: usize = 40;
+    const PEAK: u8 = 64;
+    let mut mesh = egui::epaint::Mesh::default();
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        color: theme::alpha(color, PEAK),
+        uv: Pos2::ZERO,
+    });
+    for i in 0..SEG {
+        let a = i as f32 / SEG as f32 * std::f32::consts::TAU;
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: center + egui::vec2(a.cos() * radius, a.sin() * radius),
+            color: theme::alpha(color, 0),
+            uv: Pos2::ZERO,
+        });
     }
+    for i in 0..SEG {
+        let a = (1 + i) as u32;
+        let b = (1 + (i + 1) % SEG) as u32;
+        mesh.indices.extend([0, a, b]);
+    }
+    painter.add(mesh);
 }
 
 pub fn paint(painter: &Painter, rect: Rect) {
     painter.rect_filled(rect, CornerRadius::ZERO, theme::BG);
+    // Центры у верхних углов экрана (как пятна в макете): верх доски
+    // в зоне заметного свечения, спад — к середине экрана.
     let tl = Pos2::new(
-        rect.left() + rect.width() * 0.12,
-        rect.top() - rect.height() * 0.25,
+        rect.left() + rect.width() * 0.10,
+        rect.top() + rect.height() * 0.04,
     );
     let tr = Pos2::new(
-        rect.right() - rect.width() * 0.10,
-        rect.top() - rect.height() * 0.30,
+        rect.right() - rect.width() * 0.08,
+        rect.top() + rect.height() * 0.02,
     );
-    glow(painter, tl, rect.width() * 0.55, theme::MINT);
-    glow(painter, tr, rect.width() * 0.50, theme::SKY);
+    glow(painter, tl, rect.width() * 0.52, theme::MINT);
+    glow(painter, tr, rect.width() * 0.48, theme::SKY);
 
     // Dot-matrix: точки 1px каждые 24px, полупрозрачно — видны сквозь
     // полупрозрачные панели, как в макете.
-    let dot = theme::alpha(theme::BORDER, 130);
+    let dot = theme::alpha(theme::BORDER, 165);
     let mut y = rect.top() + DOT_STEP * 0.5;
     while y < rect.bottom() {
         let mut x = rect.left() + DOT_STEP * 0.5;
@@ -49,7 +68,7 @@ pub fn paint(painter: &Painter, rect: Rect) {
 
     // Scanlines: горизонтальная волосная линия каждые 3px, почти
     // прозрачная — фактура плёнки из DESIGN.md (`bg-scanlines`).
-    let line = theme::alpha(Color32::WHITE, 5);
+    let line = theme::alpha(Color32::WHITE, 9);
     let mut y = rect.top() + 1.5;
     while y < rect.bottom() {
         painter.line_segment(
