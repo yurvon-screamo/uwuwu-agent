@@ -8,6 +8,7 @@
 //! из кеш-политик без отдельной причины изменения.
 
 use super::http_timeout;
+use crate::gherr::RestDeferGate;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -97,6 +98,8 @@ pub(crate) struct Pv2Rest {
     /// масштаба (проба среза 0) — повторный гард edit() в TTL-окне
     /// читает собственную запись, а не стэйл носителя.
     status_wt: TtlCache<String>,
+    /// Общий REST defer-гейт хаба (#2345): см. IssueFields::gate.
+    gate: Arc<RestDeferGate>,
 }
 
 // TTL items-индекса и write-through статусов строк — [github]
@@ -114,7 +117,19 @@ pub(crate) fn status_ttl() -> std::time::Duration {
 }
 
 impl Pv2Rest {
+    /// Конструктор с собственным гейтом: только тесты (прод-проводка —
+    /// `new_with_gate` из GitHubHub::new с общим Arc, #2345).
+    #[cfg(test)]
     pub(crate) fn new(repo: String, token: String) -> Self {
+        Self::build(repo, token, Arc::new(RestDeferGate::new()))
+    }
+
+    /// Конструктор с общим гейтом хаба (#2345): проводка GitHubHub::new.
+    pub(crate) fn new_with_gate(repo: String, token: String, gate: Arc<RestDeferGate>) -> Self {
+        Self::build(repo, token, gate)
+    }
+
+    fn build(repo: String, token: String, gate: Arc<RestDeferGate>) -> Self {
         Self {
             repo,
             token,
@@ -128,6 +143,7 @@ impl Pv2Rest {
             )),
             items: TtlCache::new(items_ttl()),
             status_wt: TtlCache::new(status_ttl()),
+            gate,
         }
     }
 
@@ -144,6 +160,9 @@ impl Pv2Rest {
         path: &str,
         body: Option<Value>,
     ) -> UsecaseResult<RestResponse> {
+        if let Some(refusal) = self.gate.blocked_refusal(path, std::time::Instant::now()) {
+            return Err(UsecaseError::Board(refusal));
+        }
         let mut req = self
             .http
             .request(method, format!("https://api.github.com{path}"))
@@ -168,6 +187,10 @@ impl Pv2Rest {
             .await
             .map_err(|e| UsecaseError::Board(format!("pv2 rest body {path}: {e}")))?;
         if let Some(fail) = crate::gherr::classify(status, &headers) {
+            self.gate.arm_with_warn(
+                &fail,
+                std::time::Duration::from_secs(uwuwu_usecase::runtime_values::gql_backoff_secs()),
+            );
             let kind = match fail {
                 crate::gherr::GhFail::Permission => "PERMISSION",
                 crate::gherr::GhFail::Core { .. } | crate::gherr::GhFail::Secondary { .. } => {
