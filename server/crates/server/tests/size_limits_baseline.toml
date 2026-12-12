@@ -48,7 +48,7 @@
 "server/crates/server/src/task_env_sh_tests.rs" = 520
 "server/crates/server/src/wiki/postgres_wiki.rs" = 301
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 268
-"server/crates/server/tests/board_pg_contract.rs" = 543
+"server/crates/server/tests/board_pg_contract.rs" = 562
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 284
 "server/crates/server/tests/common/mod.rs" = 201
 "server/crates/server/tests/common/stand.rs" = 710
@@ -65,6 +65,7 @@
 "server/crates/server/tests/oauth_stand_e2e.rs" = 438
 "server/crates/server/tests/question_stand_e2e.rs" = 527
 "server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 360
+"server/crates/server/tests/semantic_comments.rs" = 224
 "server/crates/server/tests/semantic_contract.rs" = 706
 "server/crates/server/tests/semantic_live_probe.rs" = 379
 "server/crates/server/tests/size_limits.rs" = 618

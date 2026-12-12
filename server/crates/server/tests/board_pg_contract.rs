@@ -462,6 +462,25 @@ async fn pending_issue_comments_only_unindexed_newest_first() {
     assert_eq!(pending[0].actor_kind, "agent");
     assert_eq!(pending[0].actor_ref, None);
     assert!(!pending[0].created_day.is_empty(), "день UTC заполнен");
+    // Формат дня пинится точно (Low ревью кода): YYYY-MM-DD из UTC-конверсии.
+    let client = pool.get().await.expect("client");
+    let day: String = client
+        .query_one(
+            "SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM task_comments WHERE id = $1",
+            &[&id2],
+        )
+        .await
+        .expect("sql day")
+        .get(0);
+    assert_eq!(
+        pending[0].created_day, day,
+        "created_day == SQL to_char в UTC"
+    );
+    assert_eq!(day.len(), 10, "шаблон YYYY-MM-DD: {day}");
+    assert!(
+        day.as_bytes()[4] == b'-' && day.as_bytes()[7] == b'-',
+        "разделители: {day}"
+    );
 
     let one = board
         .pending_issue_comments(1)

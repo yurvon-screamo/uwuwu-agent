@@ -82,6 +82,17 @@ async fn comments_indexed_findable_and_idempotent() {
         vec!["task-777-c11".to_string()],
         "находится сам комментарий"
     );
+    // Semantic-секция тем же слагом (Low ревью кода): чанки комментария
+    // идут общим reindex, но регресс именно в semantic-выдаче комментариев
+    // обязан ловиться здесь, а не только на вики-слагах.
+    let semantic = b
+        .search("зефиркрипт принят в работу", 5)
+        .await
+        .expect("semantic search");
+    assert!(
+        semantic.iter().any(|(_, slug)| slug == "task-777-c11"),
+        "semantic находит слаг комментария: {semantic:?}"
+    );
     let client = pg.pool.get().await.expect("client");
     let text: String = client
         .query_one(
@@ -96,6 +107,42 @@ async fn comments_indexed_findable_and_idempotent() {
         "шапка в первом чанке: {text:?}"
     );
     assert_eq!(b.sync_index(10).await.expect("тик 2"), 0, "идемпотентность");
+    // Пин поля comments события semantic.index_state (Low ревью кода):
+    // SQL-регулярка подсчёта обязана совпадать с ручным предикатом
+    // слага по всем слагим search_meta — иначе пост-деплойная проба
+    // добора корпуса ослепнет молча (ошибка подсчёта глотается в None).
+    let sql_comments: i64 = client
+        .query_one(
+            "SELECT count(*) FROM search_meta WHERE slug ~ '^task-[0-9]+-c[0-9]+$'",
+            &[],
+        )
+        .await
+        .expect("sql comments count")
+        .get(0);
+    let rows = client
+        .query("SELECT slug FROM search_meta", &[])
+        .await
+        .expect("all slugs");
+    let manual = rows
+        .iter()
+        .filter(|r| {
+            let slug: String = r.get(0);
+            let digits = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
+            slug.strip_prefix("task-")
+                .is_some_and(|rest| match rest.split_once("-c") {
+                    None => false,
+                    Some((num, cid)) => digits(num) && digits(cid),
+                })
+        })
+        .count() as i64;
+    assert_eq!(
+        sql_comments, 2,
+        "поле comments после индексации двух комментариев"
+    );
+    assert_eq!(
+        sql_comments, manual,
+        "SQL-регулярка == ручной предикат слага"
+    );
     pg.cleanup().await;
 }
 
