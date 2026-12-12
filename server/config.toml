@@ -43,7 +43,7 @@ list_limit = 10
 # решение владельца 11.12): flash/common — #high, smart — #max;
 # провайдеры opencode-go и opencode убраны из-за рейт-лимитов.
 # GLM из раскладки убран целиком: пик-окно провайдера zai-coding-plan
-# никого больше не держит (#1680 оставлен как мертвая настройка).
+# никого больше не держит (#1680 оставлен как мёртвая настройка).
 [executor.model_aliases]
 flash = "meta/muse-ember-1.1#high"
 common = "meta/muse-ember-1.1#high"
