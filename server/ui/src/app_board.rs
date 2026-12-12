@@ -67,29 +67,45 @@ impl App {
 
     /// Карточка строки доски: рамка + мета; возвращает клик.
     fn board_card(ui: &mut egui::Ui, t: &TaskRow) -> bool {
+        // Ширина карточки = ширина колонки/стека минус рамка и поля (#2368):
+        // без явного ограничения Frame растягивается по самому длинному
+        // слову заголовка и уезжает за край на узком экране.
+        let max_w = (ui.available_width() - 18.0).max(40.0);
         let resp = egui::Frame::new()
             .fill(theme::SURFACE)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
-                ui.label(RichText::new(format!("#{}  {}", t.number, t.title)).strong());
-                if let Some(stage) = &t.stage_slot {
-                    ui.label(RichText::new(stage_label(stage)).color(theme::MINT).small());
-                }
-                ui.label(
-                    RichText::new(format!(
-                        "{} · {} · {}",
-                        t.status,
-                        t.kind.as_deref().unwrap_or("—"),
-                        if t.priority.is_empty() {
-                            "—".into()
-                        } else {
-                            t.priority.clone()
-                        }
-                    ))
-                    .color(theme::TEXT_DIM)
-                    .small(),
-                );
+                // Frame по умолчанию top_down_justified: Label наследует
+                // justify=true и растягивает строки на всю ширину (#2368).
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(max_w);
+                    // Явный Wrap (#2368): в вертикальном стеке Frame иначе не
+                    // ограничивает ширину лейбла и заголовок уезжает за край.
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("#{}  {}", t.number, t.title)).strong(),
+                        )
+                        .wrap_mode(egui::TextWrapMode::Wrap),
+                    );
+                    if let Some(stage) = &t.stage_slot {
+                        ui.label(RichText::new(stage_label(stage)).color(theme::MINT).small());
+                    }
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · {} · {}",
+                            t.status,
+                            t.kind.as_deref().unwrap_or("—"),
+                            if t.priority.is_empty() {
+                                "—".into()
+                            } else {
+                                t.priority.clone()
+                            }
+                        ))
+                        .color(theme::TEXT_DIM)
+                        .small(),
+                    );
+                });
             })
             .response;
         resp.clicked()
@@ -122,6 +138,30 @@ impl App {
     ) -> (Option<i64>, bool) {
         let mut clicked: Option<i64> = None;
         let mut toggle_collapse = false;
+        // Узкий экран (#2368): шесть колонок сжимаются до букв на строку —
+        // группы идут вертикальным стеком на всю ширину.
+        if ui.available_width() < 900.0 {
+            ScrollArea::vertical()
+                .id_salt("board-stack")
+                .show(ui, |ui| {
+                    for (gi, (name, _statuses)) in GROUPS.iter().enumerate() {
+                        let rows = &columns_data[gi];
+                        if Self::column_header(ui, name, rows.len(), collapsed) {
+                            toggle_collapse = true;
+                        }
+                        ui.separator();
+                        if !(collapsed && *name == "В работе") {
+                            for t in rows {
+                                if Self::board_card(ui, t) {
+                                    clicked = Some(t.number);
+                                }
+                            }
+                        }
+                        ui.add_space(12.0);
+                    }
+                });
+            return (clicked, toggle_collapse);
+        }
         ui.columns(6, |cols| {
             for (gi, (name, _statuses)) in GROUPS.iter().enumerate() {
                 let col = &mut cols[gi];

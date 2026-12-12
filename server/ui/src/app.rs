@@ -279,52 +279,79 @@ pub(crate) fn itog_section(body: &str) -> Option<String> {
 }
 
 impl App {
+    fn project_combo(&mut self, ui: &mut egui::Ui) {
+        let current = self.project.clone();
+        egui::ComboBox::from_label("Проект")
+            .selected_text(current.clone())
+            .width(160.0)
+            .show_ui(ui, |ui| {
+                for p in self.projects.clone() {
+                    if ui.selectable_label(p == current, &p).clicked() {
+                        self.project = p;
+                        self.card = None;
+                        self.refresh_board();
+                        self.refresh_goals();
+                    }
+                }
+            });
+    }
+
+    fn tabs_row(&mut self, ui: &mut egui::Ui) {
+        for (tab, name) in [
+            (Tab::Board, "Доска"),
+            (Tab::Goals, "Цели"),
+            (Tab::Schedule, "Расписание"),
+        ] {
+            if ui.selectable_label(self.tab == tab, name).clicked() {
+                self.tab = tab;
+                match tab {
+                    Tab::Board => self.refresh_board(),
+                    Tab::Goals => self.refresh_goals(),
+                    Tab::Schedule => self.refresh_crons(),
+                }
+            }
+        }
+    }
+
+    fn new_task_button(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .button(RichText::new("＋ Новая задача").color(theme::MINT))
+            .clicked()
+        {
+            self.new_task.open = true;
+        }
+        if !self.status_line.is_empty() {
+            ui.label(RichText::new(&self.status_line).color(theme::TEXT_DIM));
+        }
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top")
             .frame(egui::Frame::new().fill(theme::SURFACE_LOW))
             .show(ui, |ui| {
+                // Узкий экран (#2368): две строки вместо одной переполненной.
+                if ui.available_width() < 900.0 {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("◈ uwuwu").color(theme::MINT).strong());
+                        ui.separator();
+                        self.project_combo(ui);
+                    });
+                    ui.horizontal(|ui| {
+                        self.tabs_row(ui);
+                    });
+                    ui.horizontal(|ui| {
+                        self.new_task_button(ui);
+                    });
+                    return;
+                }
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("◈ uwuwu").color(theme::MINT).strong());
                     ui.separator();
-                    let current = self.project.clone();
-                    egui::ComboBox::from_label("Проект")
-                        .selected_text(current.clone())
-                        .width(160.0)
-                        .show_ui(ui, |ui| {
-                            for p in self.projects.clone() {
-                                if ui.selectable_label(p == current, &p).clicked() {
-                                    self.project = p;
-                                    self.card = None;
-                                    self.refresh_board();
-                                    self.refresh_goals();
-                                }
-                            }
-                        });
+                    self.project_combo(ui);
                     ui.separator();
-                    for (tab, name) in [
-                        (Tab::Board, "Доска"),
-                        (Tab::Goals, "Цели"),
-                        (Tab::Schedule, "Расписание"),
-                    ] {
-                        if ui.selectable_label(self.tab == tab, name).clicked() {
-                            self.tab = tab;
-                            match tab {
-                                Tab::Board => self.refresh_board(),
-                                Tab::Goals => self.refresh_goals(),
-                                Tab::Schedule => self.refresh_crons(),
-                            }
-                        }
-                    }
+                    self.tabs_row(ui);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button(RichText::new("＋ Новая задача").color(theme::MINT))
-                            .clicked()
-                        {
-                            self.new_task.open = true;
-                        }
-                        if !self.status_line.is_empty() {
-                            ui.label(RichText::new(&self.status_line).color(theme::TEXT_DIM));
-                        }
+                        self.new_task_button(ui);
                     });
                 });
             });

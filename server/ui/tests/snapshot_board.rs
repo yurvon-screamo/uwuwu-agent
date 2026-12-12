@@ -1,45 +1,36 @@
 use egui_kittest::Harness;
-use uwuwu_ui::{api::Api, app::App};
+use uwuwu_ui::{api::Api, api::TaskRow, app::App};
 
-#[test]
-fn board_empty_state_snapshot() {
-    // CI-раннеры без GPU: wgpu не находит адаптер („No adapter found") —
-    // снапшот там не снять в принципе; честный скип с пояснением вместо
-    // красного теста (#2362, падение job ui на Actions).
+fn row(number: i64, title: &str, status: &str) -> TaskRow {
+    TaskRow {
+        number,
+        title: title.into(),
+        status: status.into(),
+        stage_slot: None,
+        kind: Some("feature".into()),
+        priority: "medium".into(),
+        complexity: "regular".into(),
+        depth: "full".into(),
+    }
+}
+
+/// CI-раннеры без GPU: wgpu не находит адаптер („No adapter found") —
+/// снапшот там не снять в принципе; честный скип с пояснением вместо
+/// красного теста (#2362, падение job ui на Actions).
+fn run_snapshot(size: egui::Vec2, rows: Vec<TaskRow>, name: &str) {
+    let name = name.to_string();
     let run = std::panic::AssertUnwindSafe(|| {
-        // API смотрит в никуда: проекты/доска пусты — проверяем empty-состояние и тему.
         let (tx, rx) = std::sync::mpsc::channel();
         let mut harness = Harness::builder()
             .allow_missing_glyphs()
-            .with_size(egui::vec2(1440.0, 900.0))
+            .with_size(size)
             .build_eframe(move |cc| {
                 let api = Api::new("http://127.0.0.1:1".into());
                 App::new(api, tx, rx, cc)
             });
-        harness.state_mut().debug_seed_board(vec![
-            uwuwu_ui::api::TaskRow {
-                number: 1531,
-                title: "Уход с GitHub-хаба: своя БД".into(),
-                status: "In Progress".into(),
-                stage_slot: Some("dev".into()),
-                kind: Some("feature".into()),
-                priority: "medium".into(),
-                complexity: "high".into(),
-                depth: "full".into(),
-            },
-            uwuwu_ui::api::TaskRow {
-                number: 42,
-                title: "Починить импорт вики".into(),
-                status: "Analys".into(),
-                stage_slot: None,
-                kind: Some("bug".into()),
-                priority: "high".into(),
-                complexity: "regular".into(),
-                depth: "full".into(),
-            },
-        ]);
+        harness.state_mut().debug_seed_board(rows);
         harness.run_steps(3);
-        harness.snapshot("board-empty");
+        harness.snapshot(&name);
     });
     match std::panic::catch_unwind(run) {
         Ok(()) => {}
@@ -56,4 +47,44 @@ fn board_empty_state_snapshot() {
             }
         }
     }
+}
+
+#[test]
+fn board_empty_state_snapshot() {
+    run_snapshot(
+        egui::vec2(1440.0, 900.0),
+        vec![
+            row(1531, "Уход с GitHub-хаба: своя БД", "In Progress"),
+            row(42, "Починить импорт вики", "Analys"),
+        ],
+        "board-empty",
+    );
+}
+
+/// Мобильная ширина (#2368): группы стеком, карточки читаемы.
+/// Размер 461x998 — kittest zoom по умолчанию ≠1: логические 390pt
+/// на холсте 390px снапшот кропит справа, 461 даёт честную картину.
+#[test]
+fn board_mobile_snapshot() {
+    run_snapshot(
+        egui::vec2(461.0, 998.0),
+        vec![
+            row(
+                1606,
+                "Будильник фабрики: повторная доставка при умершем ходе + событийное направление (MCP Events)",
+                "Analys",
+            ),
+            row(
+                1695,
+                "Постмержная проба алиасов моделей #1684: свежие сессии и каталог redmi",
+                "Todo",
+            ),
+            row(
+                2359,
+                "env-gc: окружения закрытых строк с untracked-грязью молча копятся до ENOSPC хоста (инстанс #2355) — эскалация DIRTY/FOREIGN-остатков и страж диска",
+                "Needs attention",
+            ),
+        ],
+        "board-mobile",
+    );
 }
