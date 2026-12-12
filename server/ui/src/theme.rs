@@ -118,7 +118,8 @@ pub fn apply(ctx: &egui::Context) {
     v.panel_fill = BG;
     v.window_fill = alpha(SURFACE, 250);
     v.faint_bg_color = SURFACE_LOW;
-    v.extreme_bg_color = SURFACE_HIGHEST;
+    // Поля ввода макета — почти чёрные с волосной рамкой, не светло-серые.
+    v.extreme_bg_color = Color32::from_rgb(0x0d, 0x10, 0x13);
     v.override_text_color = Some(TEXT);
     v.selection.bg_fill = MINT;
     v.selection.stroke = Stroke::new(1.0, ON_MINT);

@@ -10,7 +10,17 @@
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <title>Uwuwu.Agent</title>
     <style>
-      html, body { margin: 0; height: 100%; background: #0b0d0e; }
+      html, body {
+        margin: 0; height: 100%;
+        /* Атмосфера Precision Dark до загрузки wasm (#2370): те же слои,
+           что рисует канвас, — свечения, dot-grid; канвас ляжет поверх. */
+        background-color: #0b0d0e;
+        background-image:
+          radial-gradient(720px 520px at 12% -18%, rgba(143, 209, 181, 0.10), transparent 70%),
+          radial-gradient(660px 480px at 90% -22%, rgba(126, 182, 247, 0.08), transparent 70%),
+          radial-gradient(circle, rgba(38, 43, 48, 0.55) 1px, transparent 1px);
+        background-size: auto, auto, 24px 24px;
+      }
       #uwuwu-canvas { width: 100%; height: 100%; display: block; }
       #uwuwu-error { color: #f87171; font-family: monospace; padding: 16px; white-space: pre-wrap; }
     </style>

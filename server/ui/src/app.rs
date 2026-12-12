@@ -612,7 +612,7 @@ impl App {
         self.card = None;
     }
 
-    /// Сид открытой карточки задачи (#2371).
+    /// Сид открытой карточки задачи (#2371/#2370).
     pub fn debug_seed_card(&mut self, card: TaskCard) {
         self.projects = vec!["uwuwu".to_string()];
         self.tab = Tab::Board;
@@ -648,6 +648,32 @@ impl App {
         self.projects = vec!["uwuwu".to_string()];
         self.new_task.open = true;
         self.new_task.title = title.to_string();
+    }
+
+    pub fn debug_seed_crons(&mut self, crons: Vec<CronRow>) {
+        self.crons = crons;
+        self.tab = Tab::Schedule;
+        self.projects = vec!["uwuwu".to_string()];
+    }
+
+    pub fn debug_seed_card(&mut self, card: TaskCard) {
+        self.card = Some(card);
+        self.tab = Tab::Board;
+        self.projects = vec!["uwuwu".to_string()];
+    }
+
+    pub fn debug_open_new_task(&mut self) {
+        self.new_task.open = true;
+        self.projects = vec!["uwuwu".to_string()];
+    }
+
+    pub fn debug_open_reason_reopen(&mut self, number: i64) {
+        self.reason_modal = ReasonModal {
+            open: true,
+            action: "reopen".into(),
+            number,
+            reason: "МCP-сервер перезапущен, токен обновлён.".into(),
+        };
     }
 }
 
