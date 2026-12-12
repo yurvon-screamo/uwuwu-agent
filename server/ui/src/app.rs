@@ -378,16 +378,6 @@ pub(crate) const DEPTH_OPTIONS: [(&str, &str); 3] = [
 /// подпись, что в списке. `label_id` — видимая подпись поля рядом:
 /// комбобокс получает доступное имя через `labelled_by`; без подписи
 /// имя даёт сам id. Явная ширина — у `enum_combo_w` (колонки модалок).
-pub(crate) fn enum_combo(
-    ui: &mut egui::Ui,
-    id: &str,
-    value: &mut String,
-    opts: &[(&str, &str)],
-    label_id: Option<egui::Id>,
-) {
-    enum_combo_w(ui, id, value, opts, 260.0, label_id);
-}
-
 pub(crate) fn enum_combo_w(
     ui: &mut egui::Ui,
     id: &str,
@@ -648,23 +638,6 @@ impl App {
         self.projects = vec!["uwuwu".to_string()];
         self.new_task.open = true;
         self.new_task.title = title.to_string();
-    }
-
-    pub fn debug_seed_crons(&mut self, crons: Vec<CronRow>) {
-        self.crons = crons;
-        self.tab = Tab::Schedule;
-        self.projects = vec!["uwuwu".to_string()];
-    }
-
-    pub fn debug_seed_card(&mut self, card: TaskCard) {
-        self.card = Some(card);
-        self.tab = Tab::Board;
-        self.projects = vec!["uwuwu".to_string()];
-    }
-
-    pub fn debug_open_new_task(&mut self) {
-        self.new_task.open = true;
-        self.projects = vec!["uwuwu".to_string()];
     }
 
     pub fn debug_open_reason_reopen(&mut self, number: i64) {

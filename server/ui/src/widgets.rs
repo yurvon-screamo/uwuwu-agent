@@ -19,10 +19,14 @@ pub fn pill(ui: &mut egui::Ui, text: &str, p: &Pill) -> egui::Response {
         .show(ui, |ui| {
             // Extend: пилюля берёт естественную ширину текста, иначе в
             // horizontal_wrapped подпись ломается по буквам (#2370).
-            ui.add(
+            // Доступное имя с префиксом: текст пилюли совпадает с
+            // заголовками колонок («Аналитика») — дерево не должно
+            // путать свойство карточки с заголовком группы.
+            let resp = ui.add(
                 egui::Label::new(RichText::new(text).size(12.0).color(p.fg))
                     .wrap_mode(egui::TextWrapMode::Extend),
             );
+            resp.accessible_name(format!("Свойство: {text}"));
         })
         .response
 }
@@ -101,39 +105,43 @@ pub fn primary_button_enabled(
     enabled: bool,
     name: Option<&str>,
 ) -> bool {
-    let mut btn = egui::Button::new(RichText::new(text).color(theme::ON_MINT))
+    let btn = egui::Button::new(RichText::new(text).color(theme::ON_MINT))
         .fill(theme::MINT)
         .stroke(Stroke::NONE)
         .corner_radius(CornerRadius::ZERO);
-    if let Some(n) = name {
-        btn = btn.accessible_name(n);
-    }
-    ui.add_enabled(enabled, btn).clicked()
+    let resp = ui.add_enabled(enabled, btn);
+    let resp = match name {
+        Some(n) => resp.accessible_name(n),
+        None => resp,
+    };
+    resp.clicked()
 }
 
 /// Первичная кнопка с явным доступным именем (видимый текст — макетный).
 pub fn primary_button_named(ui: &mut egui::Ui, text: &str, name: &str) -> bool {
-    ui.add(
+    let resp = ui.add(
         egui::Button::new(RichText::new(text).color(theme::ON_MINT))
             .fill(theme::MINT)
             .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::ZERO)
-            .accessible_name(name),
-    )
-    .clicked()
+            .corner_radius(CornerRadius::ZERO),
+    );
+    let resp = resp.accessible_name(name);
+    resp.clicked()
 }
 
 /// Опасное действие: красная рамка, красная заливка-тинт, красный текст;
 /// `name` — доступное имя, если видимый текст длиннее канонического (#2371).
 pub fn danger_button(ui: &mut egui::Ui, text: &str, name: Option<&str>) -> bool {
-    let mut btn = egui::Button::new(RichText::new(text).color(theme::ERROR))
+    let btn = egui::Button::new(RichText::new(text).color(theme::ERROR))
         .fill(theme::alpha(theme::ERROR, 24))
         .stroke(Stroke::new(1.0, theme::alpha(theme::ERROR, 180)))
         .corner_radius(CornerRadius::ZERO);
-    if let Some(n) = name {
-        btn = btn.accessible_name(n);
-    }
-    ui.add(btn).clicked()
+    let resp = ui.add(btn);
+    let resp = match name {
+        Some(n) => resp.accessible_name(n),
+        None => resp,
+    };
+    resp.clicked()
 }
 
 /// Вторичная кнопка футера: рамка + обычный текст.
@@ -159,13 +167,13 @@ pub fn text_button(ui: &mut egui::Ui, text: RichText) -> bool {
 
 /// Текстовая кнопка с явным доступным именем (видимый текст — макетный).
 pub fn text_button_named(ui: &mut egui::Ui, text: RichText, name: &str) -> bool {
-    ui.add(
+    let resp = ui.add(
         egui::Button::new(text)
             .fill(Color32::TRANSPARENT)
-            .stroke(Stroke::NONE)
-            .accessible_name(name),
-    )
-    .clicked()
+            .stroke(Stroke::NONE),
+    );
+    let resp = resp.accessible_name(name);
+    resp.clicked()
 }
 
 /// Моноширинная eyebrow-строка макета: глиф-акцент + текст + глиф.

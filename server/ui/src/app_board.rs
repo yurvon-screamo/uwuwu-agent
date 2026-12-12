@@ -216,7 +216,7 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         let num = ui.add(
                             egui::Label::new(
-                                RichText::new(format!("#{} ", t.number)).color(theme::TEXT_DIM),
+                                RichText::new(format!("#{}", t.number)).color(theme::TEXT_DIM),
                             )
                             .sense(egui::Sense::click()),
                         );
@@ -259,26 +259,21 @@ impl App {
                     } else {
                         &t.complexity
                     };
-                    let stage_item = match &t.stage_slot {
-                        Some(s) => (stage_label(s).to_string(), theme::pill(theme::SKY)),
-                        None => (
-                            status_label(&t.status).to_string(),
-                            theme::pill(theme::status_accent(&t.status)),
+                    // Пилюля стадии — только когда слот есть (макет):
+                    // статус без слота не дублируем пилюлей (колонка
+                    // и так показывает группу).
+                    let mut items = vec![
+                        (option_label(prio_raw, &PRIORITY_OPTIONS).to_string(), ppill),
+                        (option_label(kind_raw, &KIND_OPTIONS).to_string(), kpill),
+                        (
+                            option_label(cx_raw, &COMPLEXITY_OPTIONS).to_string(),
+                            theme::pill_dim(),
                         ),
-                    };
-                    crate::widgets::pill_pack(
-                        ui,
-                        max_w,
-                        vec![
-                            (option_label(prio_raw, &PRIORITY_OPTIONS).to_string(), ppill),
-                            (option_label(kind_raw, &KIND_OPTIONS).to_string(), kpill),
-                            (
-                                option_label(cx_raw, &COMPLEXITY_OPTIONS).to_string(),
-                                theme::pill_dim(),
-                            ),
-                            stage_item,
-                        ],
-                    );
+                    ];
+                    if let Some(s) = &t.stage_slot {
+                        items.push((stage_label(s).to_string(), theme::pill(theme::SKY)));
+                    }
+                    crate::widgets::pill_pack(ui, max_w, items);
                 });
             })
             .response;
@@ -355,7 +350,13 @@ impl App {
                         .fill(theme::alpha(theme::SURFACE_HIGH, 150))
                         .stroke(egui::Stroke::new(1.0, theme::BORDER))
                         .corner_radius(egui::CornerRadius::ZERO);
-                    toggled = col.add(btn).clicked();
+                    let resp = col.add(btn);
+                    let resp = resp.accessible_name(if detail {
+                        "Свернуть"
+                    } else {
+                        "Развернуть"
+                    });
+                    toggled = resp.clicked();
                 }
             });
         });
@@ -474,7 +475,7 @@ impl App {
 
     fn close_button(&self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         // «Закрыть» — сразу, без вопроса о причине (#2373).
-        if crate::widgets::danger_button(ui, "◎  Закрыть") {
+        if crate::widgets::danger_button(ui, "◎  Закрыть", Some("Закрыть")) {
             self.api.spawn_send(
                 self.tx(),
                 "POST".into(),
@@ -609,11 +610,7 @@ impl App {
 
     /// Строка панели параметров: подпись слева (её id — доступное имя
     /// значения, #2371), значение справа.
-    fn param_row(
-        ui: &mut egui::Ui,
-        label: &str,
-        value: impl FnOnce(&mut egui::Ui, egui::Id),
-    ) {
+    fn param_row(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui, egui::Id)) {
         ui.horizontal(|ui| {
             let lab = ui.label(RichText::new(label).color(theme::TEXT_DIM));
             let lab_id = lab.id;
@@ -651,7 +648,9 @@ impl App {
                 });
                 ui.separator();
                 ui.add_space(6.0);
-                Self::param_row(ui, "Статус", |ui, lab| self.params_status(ui, card, lab));
+                Self::param_row(ui, "Статус", |ui, lab| {
+                    self.params_status(ui, card, lab)
+                });
                 Self::param_row(ui, "Тип", |ui, lab| {
                     self.params_enum(
                         ui,
@@ -722,15 +721,7 @@ impl App {
                     card.depth.clone()
                 };
                 Self::param_row(ui, "Глубина", |ui, lab| {
-                    self.params_enum(
-                        ui,
-                        card,
-                        lab,
-                        "param_depth",
-                        depth,
-                        "depth",
-                        &DEPTH_OPTIONS,
-                    );
+                    self.params_enum(ui, card, lab, "param_depth", depth, "depth", &DEPTH_OPTIONS);
                 });
                 Self::param_row(ui, "Direct", |ui, _lab| {
                     if card.direct {
@@ -873,13 +864,14 @@ impl App {
                 ui.add(
                     egui::TextEdit::multiline(&mut self.comment_text)
                         .hint_text("Написать комментарий...")
-                        .accessible_name("Новый комментарий")
                         .desired_width(f32::INFINITY),
-                );
+                )
+                .accessible_name("Новый комментарий");
                 ui.add_space(8.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let can = !self.comment_text.trim().is_empty();
-                    if crate::widgets::primary_button_enabled(ui, "▷  Отправить", can) {
+                    if crate::widgets::primary_button_enabled(ui, "▷  Отправить", can, None)
+                    {
                         let text = self.comment_text.clone();
                         let mut payload = serde_json::json!({ "text": text });
                         if let Some(rid) = self.reply_to {
@@ -944,8 +936,11 @@ impl App {
         let Some(card) = self.card.clone() else {
             return;
         };
-        if crate::widgets::text_button(ui, RichText::new("←  Доска").color(theme::TEXT_DIM))
-        {
+        if crate::widgets::text_button_named(
+            ui,
+            RichText::new("←  Доска").color(theme::TEXT_DIM),
+            "К доске",
+        ) {
             self.card = None;
             return;
         }

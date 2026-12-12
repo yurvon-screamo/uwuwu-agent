@@ -36,6 +36,7 @@ struct PageHead<'a> {
     title: &'a str,
     count_text: String,
     button_text: &'a str,
+    button_name: &'a str,
 }
 
 fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
@@ -46,7 +47,7 @@ fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
         ui.label(RichText::new(h.title).size(26.0).strong());
         widgets::count_chip(ui, &h.count_text, theme::SKY);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            clicked = widgets::primary_button(ui, h.button_text);
+            clicked = widgets::primary_button_named(ui, h.button_text, h.button_name);
         });
     });
     ui.add_space(10.0);
@@ -56,16 +57,23 @@ fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
 }
 
 /// Действия строки списка справа. Пиктограммы макета (карандаш/корзина)
-/// в шрифтах egui не гарантированы — приглушённые текстовые кнопки.
-fn row_icons(ui: &mut egui::Ui) -> RowAction {
+/// в шрифтах egui не гарантированы — приглушённые текстовые кнопки;
+/// доступные имена уникальны по строке (#2371).
+fn row_icons(ui: &mut egui::Ui, edit_name: &str, del_name: &str) -> RowAction {
     let mut action = RowAction::None;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if widgets::text_button(ui, RichText::new("Удалить").small().color(theme::TEXT_DIM))
-        {
+        if widgets::text_button_named(
+            ui,
+            RichText::new("Удалить").small().color(theme::TEXT_DIM),
+            del_name,
+        ) {
             action = RowAction::Delete;
         }
-        if widgets::text_button(ui, RichText::new("Изменить").small().color(theme::TEXT_DIM))
-        {
+        if widgets::text_button_named(
+            ui,
+            RichText::new("Изменить").small().color(theme::TEXT_DIM),
+            edit_name,
+        ) {
             action = RowAction::Edit;
         }
     });
@@ -80,11 +88,13 @@ fn panel_frame(fill: egui::Color32, stroke: egui::Stroke) -> egui::Frame {
         .inner_margin(egui::Margin::same(16))
 }
 
-/// Поле модалки одним блоком: подпись сверху, ввод — от вызывающего.
-fn field(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui)) {
-    widgets::field_label(ui, label);
+/// Поле модалки одним блоком: подпись сверху, ввод — от вызывающего;
+/// id подписи пробрасывается в контрол (`labelled_by`, #2371).
+fn field(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui, egui::Id)) {
+    let lab = widgets::field_label(ui, label);
     ui.add_space(4.0);
-    value(ui);
+    let lab_id = lab.id;
+    value(ui, lab_id);
     ui.add_space(12.0);
 }
 
@@ -104,6 +114,7 @@ impl App {
                             title: "Цели",
                             count_text,
                             button_text: "+  Новая цель",
+                            button_name: "＋ Цель",
                         },
                     ) {
                         self.goal_modal = GoalModal {
@@ -168,7 +179,11 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("◈").color(theme::MINT));
                 widgets::pill(ui, label, &pill);
-                action = row_icons(ui);
+                action = row_icons(
+                    ui,
+                    &format!("Редактировать цель: {}", g.title),
+                    &format!("Удалить цель: {}", g.title),
+                );
             });
             ui.add_space(8.0);
             ui.label(RichText::new(&g.title).size(17.0).strong());
@@ -191,7 +206,11 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("◈").color(theme::MINT));
                 ui.label(RichText::new(&c.title).strong());
-                action = row_icons(ui);
+                action = row_icons(
+                    ui,
+                    &format!("Редактировать расписание: {}", c.title),
+                    &format!("Удалить расписание: {}", c.title),
+                );
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -243,6 +262,7 @@ impl App {
                             title: "Расписание",
                             count_text,
                             button_text: "+  Добавить",
+                            button_name: "＋ Расписание",
                         },
                     ) {
                         self.cron_modal = CronModal {
@@ -321,23 +341,25 @@ impl App {
             &mut self.new_task.open,
             640.0,
             |ui, out| {
-                field(ui, "Название", |ui| {
+                field(ui, "Название", |ui, lab| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.new_task.title)
                             .desired_width(f32::INFINITY),
-                    );
+                    )
+                    .labelled_by(lab);
                 });
                 ui.columns(2, |cols| {
-                    field(&mut cols[0], "Тип", |ui| {
+                    field(&mut cols[0], "Тип", |ui, lab| {
                         enum_combo_w(
                             ui,
                             "new_task_kind",
                             &mut self.new_task.kind,
                             &KIND_OPTIONS,
                             280.0,
+                            Some(lab),
                         );
                     });
-                    field(&mut cols[1], "Глубина", |ui| {
+                    field(&mut cols[1], "Глубина", |ui, lab| {
                         ui.add_enabled_ui(depth_on, |ui| {
                             enum_combo_w(
                                 ui,
@@ -345,30 +367,33 @@ impl App {
                                 &mut self.new_task.depth,
                                 &DEPTH_OPTIONS,
                                 280.0,
+                                Some(lab),
                             );
                         });
                     });
                 });
                 ui.columns(3, |cols| {
-                    field(&mut cols[0], "Приоритет", |ui| {
+                    field(&mut cols[0], "Приоритет", |ui, lab| {
                         enum_combo_w(
                             ui,
                             "new_task_priority",
                             &mut self.new_task.priority,
                             &PRIORITY_OPTIONS,
                             180.0,
+                            Some(lab),
                         );
                     });
-                    field(&mut cols[1], "Сложность", |ui| {
+                    field(&mut cols[1], "Сложность", |ui, lab| {
                         enum_combo_w(
                             ui,
                             "new_task_complexity",
                             &mut self.new_task.complexity,
                             &COMPLEXITY_OPTIONS,
                             180.0,
+                            Some(lab),
                         );
                     });
-                    field(&mut cols[2], "Автомерж", |ui| {
+                    field(&mut cols[2], "Автомерж", |ui, lab| {
                         let mut am = if self.new_task.automerge {
                             "да"
                         } else {
@@ -381,6 +406,7 @@ impl App {
                             &mut am,
                             &[("да", "да"), ("нет", "нет")],
                             180.0,
+                            Some(lab),
                         );
                         self.new_task.automerge = am == "да";
                     });
@@ -391,22 +417,31 @@ impl App {
                     "Черновик (вне пайплайна до подъёма владельцем)",
                 );
                 ui.add_space(12.0);
-                field(ui, "Постановка", |ui| {
+                field(ui, "Постановка", |ui, lab| {
                     ui.add_sized(
                         [ui.available_width(), 180.0],
                         egui::TextEdit::multiline(&mut self.new_task.statement)
                             .font(egui::FontId::monospace(13.0))
                             .desired_width(f32::INFINITY),
-                    );
+                    )
+                    .labelled_by(lab);
                 });
-                field(ui, "Итог", |ui| {
+                field(ui, "Итог", |ui, lab| {
                     ui.add_sized(
                         [ui.available_width(), 90.0],
                         egui::TextEdit::multiline(&mut self.new_task.result)
                             .desired_width(f32::INFINITY),
-                    );
+                    )
+                    .labelled_by(lab);
                 });
-                widgets::modal_footer(ui, out, "Создать задачу", can_create, |_| {});
+                widgets::modal_footer(
+                    ui,
+                    out,
+                    "Создать задачу",
+                    Some("Создать"),
+                    can_create,
+                    |_| {},
+                );
             },
         );
         if outcome.primary && can_create {
@@ -429,31 +464,34 @@ impl App {
         let mut delete_clicked = false;
         let outcome =
             widgets::modal_window(ctx, title, &mut self.goal_modal.open, 640.0, |ui, out| {
-                field(ui, "Статус", |ui| {
+                field(ui, "Статус", |ui, lab| {
                     enum_combo_w(
                         ui,
                         "goal_status",
                         &mut self.goal_modal.status,
                         &[("open", "В работе"), ("closed", "Достигнута")],
                         592.0,
+                        Some(lab),
                     );
                 });
-                field(ui, "Название", |ui| {
+                field(ui, "Название", |ui, lab| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.goal_modal.title)
                             .desired_width(f32::INFINITY),
-                    );
+                    )
+                    .labelled_by(lab);
                 });
-                field(ui, "Описание", |ui| {
+                field(ui, "Описание", |ui, lab| {
                     ui.add_sized(
                         [ui.available_width(), 120.0],
                         egui::TextEdit::multiline(&mut self.goal_modal.body)
                             .desired_width(f32::INFINITY),
-                    );
+                    )
+                    .labelled_by(lab);
                 });
                 let id = self.goal_modal.id;
-                widgets::modal_footer(ui, out, "Сохранить", true, |ui| {
-                    if id.is_some() && widgets::danger_button(ui, "Удалить цель") {
+                widgets::modal_footer(ui, out, "Сохранить", None, true, |ui| {
+                    if id.is_some() && widgets::danger_button(ui, "Удалить цель", None) {
                         delete_clicked = true;
                     }
                 });
@@ -492,51 +530,57 @@ impl App {
         let mut delete_clicked = false;
         let outcome =
             widgets::modal_window(ctx, title, &mut self.cron_modal.open, 640.0, |ui, out| {
-                field(ui, "Название", |ui| {
+                field(ui, "Название", |ui, lab| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.cron_modal.title)
                             .desired_width(f32::INFINITY),
-                    );
+                    )
+                    .labelled_by(lab);
                 });
-                field(ui, "Крон", |ui| {
+                field(ui, "Крон", |ui, lab| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.cron_modal.schedule)
                             .font(egui::FontId::monospace(13.0))
                             .hint_text("cron-expr, интервал 30m, daily 09:00")
                             .desired_width(f32::INFINITY),
-                    );
+                    )
+                    .labelled_by(lab);
                 });
                 if !self.cron_modal.editing {
-                    field(ui, "Имя", |ui| {
+                    field(ui, "Имя", |ui, lab| {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.cron_modal.name)
                                 .desired_width(f32::INFINITY),
-                        );
+                        )
+                        .labelled_by(lab);
                     });
                 }
                 ui.columns(2, |cols| {
-                    field(&mut cols[0], "Проект", |ui| {
+                    field(&mut cols[0], "Проект", |ui, lab| {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.cron_modal.project)
                                 .desired_width(f32::INFINITY),
-                        );
+                        )
+                        .labelled_by(lab);
                     });
-                    field(&mut cols[1], "Агент", |ui| {
+                    field(&mut cols[1], "Агент", |ui, lab| {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.cron_modal.agent)
                                 .desired_width(f32::INFINITY),
-                        );
+                        )
+                        .labelled_by(lab);
                     });
                 });
-                field(ui, "Инструкция", |ui| {
+                field(ui, "Инструкция", |ui, lab| {
                     ui.add_sized(
                         [ui.available_width(), 120.0],
                         egui::TextEdit::multiline(&mut self.cron_modal.body)
                             .desired_width(f32::INFINITY),
-                    );
+                    )
+                    .labelled_by(lab);
                 });
-                widgets::modal_footer(ui, out, "Сохранить", true, |ui| {
-                    if editing && widgets::danger_button(ui, "Удалить") {
+                widgets::modal_footer(ui, out, "Сохранить", None, true, |ui| {
+                    if editing && widgets::danger_button(ui, "Удалить", None) {
                         delete_clicked = true;
                     }
                 });
@@ -577,14 +621,15 @@ impl App {
         };
         let outcome =
             widgets::modal_window(ctx, title, &mut self.reason_modal.open, 560.0, |ui, out| {
-                field(ui, "Укажите причину", |ui| {
+                field(ui, "Укажите причину", |ui, _lab| {
                     ui.add_sized(
                         [ui.available_width(), 110.0],
                         egui::TextEdit::multiline(&mut self.reason_modal.reason)
                             .desired_width(f32::INFINITY),
-                    );
+                    )
+                    .accessible_name("Причина");
                 });
-                widgets::modal_footer(ui, out, "Подтвердить", true, |_| {});
+                widgets::modal_footer(ui, out, "Подтвердить", None, true, |_| {});
             });
         if outcome.primary {
             self.save_pending = Some(SaveKind::Reason);
