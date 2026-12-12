@@ -83,6 +83,10 @@ impl UiTest {
         self.harness.query_all_by_role(role).next().is_some()
     }
 
+    pub fn has_value(&self, value: &str) -> bool {
+        self.harness.query_all_by_value(value).next().is_some()
+    }
+
     pub fn rect_label(&self, label: &str) -> egui::Rect {
         self.harness.get_by_label(label).rect()
     }
