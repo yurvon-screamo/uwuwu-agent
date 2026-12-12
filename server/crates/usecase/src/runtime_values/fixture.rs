@@ -23,7 +23,6 @@ pub fn test_values() -> RuntimeValues {
         session_page_limit: 1000,
         session_max_pages: 100,
         gate_http_timeout_secs: 20,
-        tg_http_timeout_secs: 35,
         semantic_sync_budget: 512,
         embed_model: "embeddinggemma-2:740m".to_string(),
         embed_dims: 768,

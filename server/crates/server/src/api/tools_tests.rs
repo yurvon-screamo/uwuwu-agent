@@ -741,7 +741,6 @@ async fn fast_track_from_draft_and_todo() {
             Default::default(),
             7,
             Arc::new(StubCronState::default()),
-            None,
         )),
     });
     call(

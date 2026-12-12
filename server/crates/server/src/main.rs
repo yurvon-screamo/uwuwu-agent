@@ -16,8 +16,6 @@ mod diag;
 #[cfg(test)]
 mod direct_tick_tests;
 mod executor;
-#[cfg(test)]
-mod executor_signal_tests;
 mod gherr;
 #[cfg(test)]
 mod gherr_tests;
@@ -41,7 +39,6 @@ mod state_pg;
 mod state_pg_worker;
 #[cfg(test)]
 mod task_env_sh_tests;
-mod tg;
 mod wiki;
 
 use config::{Config, ConfigError, ENV_CONFIG};
@@ -438,7 +435,6 @@ fn build_tool_hub(
         cup,
         state.clone(),
         // MCP-инстанс учёт читает, сбоев не сигналит
-        None,
     ));
     let tool_hub = Arc::new(api::ToolHub {
         blobs: blobs_usecase,
@@ -497,7 +493,6 @@ struct SidecarDeps {
     spawn_models: Arc<uwuwu_usecase::SpawnModels>,
     plan: Arc<uwuwu_usecase::TickPlan>,
     state: Arc<state::StateStore>,
-    notify: Option<(Arc<dyn uwuwu_usecase::TelegramGateway>, i64)>,
     board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
     usecase: Arc<uwuwu_usecase::TickUseCase>,
     semantic_backend: Option<Arc<dyn uwuwu_usecase::SemanticBackend>>,
@@ -516,7 +511,6 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
         spawn_models,
         plan,
         state,
-        notify,
         board,
         usecase,
         semantic_backend,
@@ -545,7 +539,7 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
         // Кроны: один глобальный sidecar — раскладка /cron (#1214):
         // мастера cron/<имя>/README.md несут fm project, связка с
         // [[project]] (роутинг executor + checkout) — карта из конфига;
-        // учёт ранов — state-секция crons, сбои — ТГ через [notify] (#1480)
+        // учёт ранов — state-секция crons, сбои — в лог (#2349)
         let projects_map: std::collections::HashMap<String, String> = boards_info
             .iter()
             .map(|(project, _, checkout)| (project.clone(), checkout.clone()))
@@ -558,7 +552,6 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
             projects_map,
             plan.policy.cup,
             state.clone(),
-            notify.clone(),
         ));
 
         sidecars.push(Sidecar {
@@ -812,7 +805,7 @@ async fn run(
         &cfg.pipeline.peak_provider,
     )?);
     // Проба квоты подписки провайдера (#1477): opt-in владельца ([quota]).
-    // Секция без ключа-env — громкий старт-отказ (прецедент [notify]:
+    // Секция без ключа-env — громкий старт-отказ (прецедент по секции):
     // включённая секция молча без ключа — «док врёт»).
     let quota: Option<Arc<dyn uwuwu_usecase::QuotaProbe>> = match cfg.quota.as_ref() {
         Some(q) => {
@@ -992,21 +985,6 @@ async fn run(
     });
     let app = app.merge(api::mcp_router(mcp_state));
 
-    // ТГ-сигнализация инцидентов и кроновых сбоев (#1281, UC-02): строится
-    // до сайдкаров — крон-сайдкар несёт notify в CronUseCase (#1480).
-    let notify = cfg
-        .tg_notify()
-        // run() возвращает String; префикс «конфиг:» сохраняем из Display
-        // ConfigError (BootError-конверсия — вне скоупа #1281)
-        .map_err(|e| format!("конфиг: {e}"))?
-        .map(|(token, chat)| {
-            (
-                Arc::new(tg::TelegramClient::new(token))
-                    as Arc<dyn uwuwu_usecase::tg::TelegramGateway>,
-                chat,
-            )
-        });
-
     // Сателлиты конвейера: кроны (вики-носитель), триаж черновиков, дример
     let boards_info: Vec<(String, String, String)> = plan
         .boards
@@ -1021,7 +999,6 @@ async fn run(
         spawn_models: spawn_models.clone(),
         plan: plan.clone(),
         state: state.clone(),
-        notify: notify.clone(),
         board: board.clone(),
         usecase: usecase.clone(),
         semantic_backend: semantic_backend.clone(),
@@ -1038,7 +1015,6 @@ async fn run(
         usecase,
         board: board.clone(),
         sidecars: Arc::new(sidecars),
-        notify,
         clock,
     }));
 
@@ -1259,19 +1235,13 @@ struct TickLoopArgs {
     /// Коммент на строку при потере работы (#1980): один на эпизод.
     board: Arc<dyn TaskBoardRepo>,
     sidecars: Arc<Vec<Sidecar>>,
-    /// ТГ-сигнализация инцидентов сталл-детекта (#1281); None — off.
-    notify: Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     clock: Arc<dyn uwuwu_usecase::Clock>,
 }
 
 /// Один инцидент-сигнал (#1281): регистрирует эскалацию в скользящем окне;
 /// при превышении порога и истёкшем cooldown — один ТГ-сигнал владельцу
-/// (канон «строка сбоя + ТГ» UC-02). [notify] не настроен — громкий лог.
-async fn incident_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
-    loudness: &mut IncidentLoudness,
-    now_ms: u64,
-) {
+/// (сигнал только в лог после сноса [notify], #2349).
+async fn incident_signal(loudness: &mut IncidentLoudness, now_ms: u64) {
     if !loudness.register(now_ms) {
         return;
     }
@@ -1282,36 +1252,18 @@ async fn incident_signal(
         loudness.escalations_in_window(),
         uwuwu_usecase::runtime_values::incident_window_ms() / 60_000,
     );
-    match notify {
-        Some((tg, chat)) => match tg.send_message(*chat, &text).await {
-            Ok(()) => tracing::warn!(
-                event = "stall.incident_signal",
-                escalations = loudness.escalations_in_window(),
-                "Инцидент-сигнал владельцу отправлен"
-            ),
-            Err(e) => tracing::error!(
-                event = "stall.incident_signal_failed",
-                error = %e,
-                "Инцидент-сигнал не отправлен"
-            ),
-        },
-        None => tracing::warn!(
-            event = "stall.incident_unnotified",
-            escalations = loudness.escalations_in_window(),
-            "Инцидент сталл-детекта: [notify] не настроен — сигнала нет"
-        ),
-    }
+    tracing::warn!(
+        event = "stall.incident_unnotified",
+        escalations = loudness.escalations_in_window(),
+        text = %text,
+        "Инцидент сталл-детекта: сигнал только в лог после сноса [notify] (#2349)"
+    );
 }
 
 /// Сигнал лимитного окна (#1477): паузы — не инцидент сбоя, а норма
 /// контура; владельцу нужен факт начала окна — один ТГ на окно
-/// (порог и кулдаун из [pipeline]). [notify] не настроен — громкий лог.
-async fn limit_pause_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
-    loudness: &mut IncidentLoudness,
-    now_ms: u64,
-    rows_paused: usize,
-) {
+/// (порог и кулдаун из [pipeline]). Сигнал только в лог (#2349).
+async fn limit_pause_signal(loudness: &mut IncidentLoudness, now_ms: u64, rows_paused: usize) {
     if !loudness.register(now_ms) {
         return;
     }
@@ -1320,32 +1272,18 @@ async fn limit_pause_signal(
          паузе (сталл-детект держит без эскалаций, конвейер продолжит сам \
          после спада процента). Разбор — не нужен."
     );
-    match notify {
-        Some((tg, chat)) => match tg.send_message(*chat, &text).await {
-            Ok(()) => tracing::warn!(
-                event = "quota.limit_signal",
-                rows = rows_paused,
-                "Лимитный сигнал владельцу отправлен"
-            ),
-            Err(e) => tracing::error!(
-                event = "quota.limit_signal_failed",
-                error = %e,
-                "Лимитный сигнал не отправлен"
-            ),
-        },
-        None => tracing::warn!(
-            event = "quota.limit_unnotified",
-            rows = rows_paused,
-            "Лимитное окно: [notify] не настроен — сигнала нет"
-        ),
-    }
+    tracing::warn!(
+        event = "quota.limit_unnotified",
+        rows = rows_paused,
+        text = %text,
+        "Лимитное окно: сигнал только в лог после сноса [notify] (#2349)"
+    );
 }
 
 /// Транспортная деградация executor'а (#1312): отказы union-скана за
 /// скользящее окно — один ТГ-сигнал владельцу per-executor через тот же
-/// инцидент-контур #1281. [notify] не настроен — громкий лог.
+/// инцидент-контур #1281. Сигнал только в лог (#2349).
 async fn executor_unavailable_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     incidents: &mut ExecutorLoudness,
     executor: &str,
     now_ms: u64,
@@ -1360,35 +1298,18 @@ async fn executor_unavailable_signal(
         incident.failures_in_window,
         uwuwu_usecase::runtime_values::executor_unavailable_window_ms() / 60_000,
     );
-    match notify {
-        Some((tg, chat)) => match tg.send_message(*chat, &text).await {
-            Ok(()) => tracing::warn!(
-                event = "executor.unavailable",
-                executor = %incident.executor,
-                failures = incident.failures_in_window,
-                "Executor-сигнал владельцу отправлен"
-            ),
-            Err(e) => tracing::error!(
-                event = "executor.unavailable_failed",
-                executor = %incident.executor,
-                error = %e,
-                "Executor-сигнал не отправлен"
-            ),
-        },
-        None => tracing::warn!(
-            event = "executor.unavailable_unnotified",
-            executor = %incident.executor,
-            failures = incident.failures_in_window,
-            "Executor недоступен: [notify] не настроен — сигнала нет"
-        ),
-    }
+    tracing::warn!(
+        event = "executor.unavailable_unnotified",
+        executor = %incident.executor,
+        failures = incident.failures_in_window,
+        text = %text,
+        "Executor недоступен: сигнал только в лог после сноса [notify] (#2349)"
+    );
 }
 
 /// Потеря работы конвейера (#1980): транспортный отказ действия, который
-/// дошёл до `action.failed`. Один сигнал на эпизод; `[notify]` не настроен —
-/// честная строка `loss.unnotified`, не «доставлено».
+/// дошёл до `action.failed`. Один сигнал на эпизод — только в лог (#2349).
 async fn transport_loss_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     loudness: &mut IncidentLoudness,
     now_ms: u64,
     losses: usize,
@@ -1402,33 +1323,15 @@ async fn transport_loss_signal(
          в этом тике (строки {rows:?}). Действие конвейера не выполнено; разбор — \
          в логе `action.failed` и `executor.transport_failed`.",
     );
-    match notify {
-        Some((tg, chat)) => match tg.send_message(*chat, &text).await {
-            Ok(()) => tracing::warn!(
-                event = "loss.signal_sent",
-                source = "action",
-                count = losses,
-                numbers = ?rows,
-                "Сигнал потери работы отправлен владельцу"
-            ),
-            Err(e) => tracing::error!(
-                event = "loss.signal_failed",
-                source = "action",
-                count = losses,
-                numbers = ?rows,
-                error = %e,
-                "Сигнал потери работы не отправлен"
-            ),
-        },
-        None => tracing::warn!(
-            event = "loss.unnotified",
-            source = "action",
-            count = losses,
-            numbers = ?rows,
-            losses_in_window = loudness.escalations_in_window(),
-            "Потеря работы: [notify] не настроен — сигнала нет"
-        ),
-    }
+    tracing::warn!(
+        event = "loss.unnotified",
+        source = "action",
+        count = losses,
+        numbers = ?rows,
+        losses_in_window = loudness.escalations_in_window(),
+        text = %text,
+        "Потеря работы: сигнал только в лог после сноса [notify] (#2349)"
+    );
     true
 }
 
@@ -1461,13 +1364,8 @@ async fn post_transport_loss_comments(
 /// Давка CUP (#1412): серия гашений low/empty-жертв за скользящее окно —
 /// один ТГ-сигнал владельцу через тот же инцидент-контур #1281. Гашение
 /// перестало быть «смертью» для луп-гварда (#1412), серия гашений —
-/// сигнал ёмкости: очереди кандидатов гасят волной. [notify] не настроен
-/// — громкий лог.
-async fn preempt_pressure_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
-    loudness: &mut IncidentLoudness,
-    now_ms: u64,
-) {
+/// сигнал ёмкости: очереди кандидатов гасят волной. Только в лог (#2349).
+async fn preempt_pressure_signal(loudness: &mut IncidentLoudness, now_ms: u64) {
     if !loudness.register(now_ms) {
         return;
     }
@@ -1478,25 +1376,12 @@ async fn preempt_pressure_signal(
         loudness.escalations_in_window(),
         uwuwu_usecase::runtime_values::incident_window_ms() / 60_000,
     );
-    match notify {
-        Some((tg, chat)) => match tg.send_message(*chat, &text).await {
-            Ok(()) => tracing::warn!(
-                event = "cup.preempt_incident_signal",
-                escalations = loudness.escalations_in_window(),
-                "Сигнал давки CUP отправлен владельцу"
-            ),
-            Err(e) => tracing::error!(
-                event = "cup.preempt_incident_failed",
-                error = %e,
-                "Сигнал давки CUP не отправлен"
-            ),
-        },
-        None => tracing::warn!(
-            event = "cup.preempt_unnotified",
-            escalations = loudness.escalations_in_window(),
-            "Давка CUP: [notify] не настроен — сигнала нет"
-        ),
-    }
+    tracing::warn!(
+        event = "cup.preempt_unnotified",
+        escalations = loudness.escalations_in_window(),
+        text = %text,
+        "Давка CUP: сигнал только в лог после сноса [notify] (#2349)"
+    );
 }
 
 async fn tick_loop(args: TickLoopArgs) {
@@ -1506,7 +1391,6 @@ async fn tick_loop(args: TickLoopArgs) {
         usecase,
         board,
         sidecars,
-        notify,
         clock,
     } = args;
     // Инцидент-громкость (#1281): N+ сталл-эскалаций за скользящее окно —
@@ -1557,32 +1441,21 @@ async fn tick_loop(args: TickLoopArgs) {
         match usecase.run(&plan).await {
             Ok(outcome) => {
                 for _ in 0..outcome.stall_flagged {
-                    incident_signal(&notify, &mut loudness, clock.now_ms()).await;
+                    incident_signal(&mut loudness, clock.now_ms()).await;
                 }
                 for _ in 0..outcome.preempts {
-                    preempt_pressure_signal(&notify, &mut preempt_loudness, clock.now_ms()).await;
+                    preempt_pressure_signal(&mut preempt_loudness, clock.now_ms()).await;
                 }
                 for executor in &outcome.executors_failed {
-                    executor_unavailable_signal(
-                        &notify,
-                        &mut executor_incidents,
-                        executor,
-                        clock.now_ms(),
-                    )
-                    .await;
+                    executor_unavailable_signal(&mut executor_incidents, executor, clock.now_ms())
+                        .await;
                 }
                 if outcome.limit_paused > 0 {
-                    limit_pause_signal(
-                        &notify,
-                        &mut limit_loudness,
-                        clock.now_ms(),
-                        outcome.limit_paused,
-                    )
-                    .await;
+                    limit_pause_signal(&mut limit_loudness, clock.now_ms(), outcome.limit_paused)
+                        .await;
                 }
                 if outcome.transport_losses > 0 {
                     if transport_loss_signal(
-                        &notify,
                         &mut loss_loudness,
                         clock.now_ms(),
                         outcome.transport_losses,

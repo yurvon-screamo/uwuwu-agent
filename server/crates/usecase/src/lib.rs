@@ -38,7 +38,6 @@ mod slug_guard_tests;
 mod spawn_model_tests;
 pub mod spawn_models;
 mod tasks;
-pub mod tg;
 
 pub use blobs::{
     BlobLimits, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase,
@@ -105,4 +104,3 @@ pub use tasks::write::{
     SectionWrite, TaskPatch, TaskWriteUseCase, TaskWriter,
 };
 pub use tasks::{atx_heading_level, body_hash};
-pub use tg::TelegramGateway;

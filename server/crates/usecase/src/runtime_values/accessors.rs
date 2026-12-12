@@ -32,7 +32,6 @@ value!(gql_budget_low, u64);
 value!(session_page_limit, usize);
 value!(session_max_pages, usize);
 value!(gate_http_timeout_secs, u64);
-value!(tg_http_timeout_secs, u64);
 value!(semantic_sync_budget, usize);
 value!(embed_model, String);
 value!(embed_dims, usize);

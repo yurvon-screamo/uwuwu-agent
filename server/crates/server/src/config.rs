@@ -122,29 +122,6 @@ pub struct PolicyCfg {
     pub peak: PeakCfg,
 }
 
-/// Инцидент-сигнализация сталл-детекта (#1281): массовость эскалаций за
-/// окно — один ТГ-сигнал владельцу. Секция отсутствует — off (safe default).
-#[derive(Debug, Clone, Deserialize)]
-pub struct NotifyCfg {
-    /// Имя env-переменной с токеном ТГ-бота (само значение — env, не конфиг).
-    pub tg_token_env: String,
-    /// Chat id получателя сигналов.
-    pub tg_chat_id: i64,
-    /// Таймаут HTTP-клиента ТГ (#2318 S1: переехал из [bots] — клиент
-    /// сигнализации его единственный потребитель). Дефолт — продовая
-    /// величина 35с; секции [notify] нет — сигнализация off, значение
-    /// снапшота берётся из DEFAULT_TG_HTTP_TIMEOUT_SECS.
-    #[serde(default = "default_tg_http_timeout_secs")]
-    pub tg_http_timeout_secs: u64,
-}
-
-/// Продовая величина таймаута ТГ-клиента (была [bots] tg_http_timeout_secs).
-pub const DEFAULT_TG_HTTP_TIMEOUT_SECS: u64 = 35;
-
-fn default_tg_http_timeout_secs() -> u64 {
-    DEFAULT_TG_HTTP_TIMEOUT_SECS
-}
-
 /// Проба квоты подписки провайдера моделей (#1477): гейт лимитной тишины
 /// сталл-детекта. Секция отсутствует — off (safe default). Привязка к
 /// провайдеру — только конфигом (требование владельца 23.11.2026:
@@ -304,9 +281,6 @@ pub struct Config {
     pub executors: Vec<NamedExecutorCfg>,
     pub policy: PolicyCfg,
     pub project: Vec<ProjectCfg>,
-    /// ТГ-сигнализация инцидентов сталл-детекта (#1281); нет секции — off.
-    #[serde(default)]
-    pub notify: Option<NotifyCfg>,
     /// Автокомпакт вечных сессий ботов (#1221); нет секции — off.
     #[serde(default)]
     pub compact: Option<CompactCfg>,
@@ -592,10 +566,6 @@ impl Config {
             session_page_limit: self.executor.session_page_limit,
             session_max_pages: self.executor.session_max_pages,
             gate_http_timeout_secs: self.executor.gate_http_timeout_secs,
-            tg_http_timeout_secs: self
-                .notify
-                .as_ref()
-                .map_or(DEFAULT_TG_HTTP_TIMEOUT_SECS, |n| n.tg_http_timeout_secs),
             semantic_sync_budget: self.search.semantic_sync_budget,
             embed_model: self.search.embed_model.clone(),
             embed_dims: self.search.embed_dims,
@@ -686,7 +656,6 @@ impl Config {
         self.validate_api()?;
         self.validate_github()?;
         self.validate_blob()?;
-        self.validate_notify()?;
         Ok(())
     }
 
@@ -1000,19 +969,6 @@ impl Config {
         Ok(())
     }
 
-    /// Старт-проверки секции [notify] (#2318 S1): включённая секция с
-    /// нулевым таймаутом ТГ-клиента — опечатка, а не «без таймаута».
-    fn validate_notify(&self) -> Result<(), ConfigError> {
-        if let Some(n) = &self.notify {
-            if n.tg_http_timeout_secs == 0 {
-                return Err(ConfigError::Validation(
-                    "[notify] tg_http_timeout_secs должен быть > 0".into(),
-                ));
-            }
-        }
-        Ok(())
-    }
-
     /// Старт-проверки секции [blob] (uwuwu#1798).
     fn validate_blob(&self) -> Result<(), ConfigError> {
         let b = &self.blob;
@@ -1266,22 +1222,6 @@ impl Config {
             oauth_login_password,
             database_url,
         })
-    }
-
-    /// ТГ-сигнализация инцидентов конвейера: сталл-детект (#1281),
-    /// деградация executor'а (#1312). Секция не задана — off; задана,
-    /// а env пуст — честная ошибка старта (канон секретов).
-    pub fn tg_notify(&self) -> Result<Option<(String, i64)>, ConfigError> {
-        match &self.notify {
-            None => Ok(None),
-            Some(n) => match non_empty_env(&n.tg_token_env) {
-                Some(token) => Ok(Some((token, n.tg_chat_id))),
-                None => Err(ConfigError::Validation(format!(
-                    "{} обязателен (инцидент-сигнализация ТГ)",
-                    n.tg_token_env
-                ))),
-            },
-        }
     }
 
     /// Путь state-файла: env > рядом с конфигом.
@@ -1654,8 +1594,7 @@ pub(crate) mod tests {
     }
 
     fn minimal() -> String {
-        // минимально валидный конфиг для notify-кейсов (tg_notify не ходит
-        // в проекты/исполнителей — каркас только под serde/validate)
+        // минимально валидный конфиг для кейсов загрузки
         r#"
 mode = "observe"
 [executor]
@@ -1671,32 +1610,6 @@ checkout = "/tmp/co"
 env_root = "/tmp/env"
 "#
         .to_string()
-    }
-
-    /// Срез 5 #1281: секция [notify] не задана — сигнализация off.
-    #[test]
-    fn notify_absent_section_is_off() {
-        let cfg = parse_test_config(&minimal()).expect("toml парсится");
-        let notify = cfg.tg_notify().expect("off-вариант не ошибка старта");
-        assert!(notify.is_none(), "нет [notify] — сигнализация off");
-    }
-
-    /// Секция задана, а env пуст — честная ошибка старта (канон секретов).
-    #[test]
-    fn notify_section_without_env_fails_startup() {
-        let raw = format!(
-            "{}\n[notify]\ntg_token_env = \"UWUWU_TEST_NOTIFY_ABSENT\"\ntg_chat_id = 42\n",
-            minimal()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        let err = cfg
-            .tg_notify()
-            .expect_err("секция без env должна валить старт");
-        assert!(
-            err.to_string().contains("UWUWU_TEST_NOTIFY_ABSENT"),
-            "имя env в тексте ошибки: {err}"
-        );
-        assert!(err.to_string().contains("конфиг:"), "каноничный префикс");
     }
 
     /// Шов [oauth] (#1814): секция есть, env пуст — громкая ошибка старта.
@@ -1747,22 +1660,6 @@ env_root = "/tmp/env"
             err.to_string().contains(KEY),
             "имя env в тексте ошибки: {err}"
         );
-    }
-
-    /// Секция + env — пара (токен, chat) для TelegramClient.
-    #[test]
-    fn notify_section_with_env_returns_token_and_chat() {
-        // env — глобал процесса: ключ уникален тестам модуля, чистим в конце
-        const KEY: &str = "UWUWU_TEST_NOTIFY_PRESENT";
-        std::env::set_var(KEY, "tok-123");
-        let raw = format!(
-            "{}\n[notify]\ntg_token_env = \"{KEY}\"\ntg_chat_id = 42\n",
-            minimal()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        let notify = cfg.tg_notify().expect("env задан — пара читается");
-        assert_eq!(notify, Some(("tok-123".to_string(), 42)));
-        std::env::remove_var(KEY);
     }
 
     /// #1273: TOML-ключ `port` задаёт порт HTTP-сервера. PORT — глобал
@@ -2165,20 +2062,6 @@ env_root = "/tmp/env"
             assert!(err.to_string().contains(key), "{key}: {err}");
             assert!(err.to_string().contains(section), "{section}: {err}");
         }
-    }
-
-    /// #2318 S1: нулевой таймаут ТГ-клиента в [notify] — отказ с именем
-    /// ключа (секции [notify] в носителе может не быть — отдельный путь,
-    /// не через load_with_override).
-    #[test]
-    fn zero_tg_http_timeout_in_notify_is_rejected_on_load() {
-        let src = format!(
-            "{}\n[notify]\ntg_token_env = \"UWUWU_TEST_NOTIFY_ABSENT\"\ntg_chat_id = 42\ntg_http_timeout_secs = 0\n",
-            committed_config()
-        );
-        let err = load_text(&src).expect_err("нуль tg_http_timeout_secs отклонён");
-        assert!(err.to_string().contains("tg_http_timeout_secs"), "{err}");
-        assert!(err.to_string().contains("notify"), "{err}");
     }
 
     /// uwuwu#1726: пустой слаг персоны ломает person_show — отказ на загрузке.

@@ -96,7 +96,6 @@ fn every_snapshot_field_follows_override() {
     check_field!(session_page_limit);
     check_field!(session_max_pages);
     check_field!(gate_http_timeout_secs);
-    check_field!(tg_http_timeout_secs);
     check_field!(semantic_sync_budget);
     check_field!(embed_model);
     check_field!(embed_dims);

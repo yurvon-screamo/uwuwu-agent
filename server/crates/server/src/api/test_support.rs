@@ -436,7 +436,6 @@ pub(crate) fn tool_hub_on_boards(
             Default::default(),
             7,
             crons_state,
-            None,
         )),
     });
     (tools, aux)

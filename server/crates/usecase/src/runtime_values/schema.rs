@@ -18,7 +18,6 @@ pub struct RuntimeValues {
     pub session_page_limit: usize,
     pub session_max_pages: usize,
     pub gate_http_timeout_secs: u64,
-    pub tg_http_timeout_secs: u64,
     pub semantic_sync_budget: usize,
     pub embed_model: String,
     pub embed_dims: usize,
