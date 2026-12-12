@@ -267,7 +267,34 @@ impl App {
         (clicked, toggle_detail)
     }
 
-    /// Шапка карточки: номер и действия владельца.
+    fn close_button(&self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        // «Закрыть» — сразу, без вопроса о причине (#2373).
+        if ui
+            .button(RichText::new("Закрыть").color(theme::ERROR))
+            .clicked()
+        {
+            self.api.spawn_send(
+                self.tx(),
+                "POST".into(),
+                format!("/api/tasks/{}/close", card.number),
+                serde_json::json!({ "reason": "" }),
+            );
+        }
+    }
+
+    fn reopen_modal(&mut self, card: &crate::api::TaskCard) {
+        self.reason_modal = ReasonModal {
+            open: true,
+            action: "reopen".into(),
+            number: card.number,
+            reason: String::new(),
+        };
+    }
+
+    /// Шапка карточки: номер и действия владельца по статусу (#2373, слово
+    /// владельца): Todo/Wait — в работу и закрыть; аналитика и работа —
+    /// ничего; Needs attention — в работу (через причину) и закрыть;
+    /// Review — вернуть в работу и закрыть; Done — только вернуть в работу.
     fn card_header(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         ui.horizontal(|ui| {
             ui.label(
@@ -275,28 +302,42 @@ impl App {
                     .monospace()
                     .color(theme::TEXT_DIM),
             );
-            if ui.button("Вернуть в работу").clicked() {
-                self.reason_modal = ReasonModal {
-                    open: true,
-                    action: "reopen".into(),
-                    number: card.number,
-                    reason: String::new(),
-                };
+            let show_close = match card.status.as_str() {
+                "Todo" | "Wait" => {
+                    if ui.button("В работу").clicked() {
+                        self.params_patch(card, serde_json::json!({ "status": "In Progress" }));
+                    }
+                    true
+                }
+                "Needs attention" => {
+                    if ui.button("В работу").clicked() {
+                        self.reason_modal = ReasonModal {
+                            open: true,
+                            action: "status:In Progress".into(),
+                            number: card.number,
+                            reason: String::new(),
+                        };
+                    }
+                    true
+                }
+                "Review" => {
+                    if ui.button("Вернуть в работу").clicked() {
+                        self.params_patch(card, serde_json::json!({ "status": "In Progress" }));
+                    }
+                    true
+                }
+                "Done" => {
+                    if ui.button("Вернуть в работу").clicked() {
+                        self.reopen_modal(card);
+                    }
+                    false
+                }
+                _ => false,
+            };
+            if show_close {
+                self.close_button(ui, card);
             }
-            // «Закрыть» — сразу, без вопроса о причине (#2368): модалка
-            // причины нужна возврату в работу и удалению, не закрытию.
-            if ui
-                .button(RichText::new("Закрыть").color(theme::ERROR))
-                .clicked()
-            {
-                self.api.spawn_send(
-                    self.tx(),
-                    "POST".into(),
-                    format!("/api/tasks/{}/close", card.number),
-                    serde_json::json!({ "reason": "" }),
-                );
-            }
-            if ui.button("Удалить").clicked() {
+            if card.status != "Deleted" && ui.button("Удалить").clicked() {
                 self.reason_modal = ReasonModal {
                     open: true,
                     action: "delete".into(),
