@@ -28,12 +28,6 @@ impl std::fmt::Debug for UiWorld {
 }
 
 impl UiWorld {
-    pub fn build(&mut self, seed: impl FnOnce(&mut uwuwu_ui::app::App)) {
-        let mut ui = UiTest::new(self.viewport);
-        ui.seed(seed);
-        self.ui = Some(ui);
-    }
-
     pub fn ui(&mut self) -> &mut UiTest {
         self.ui.as_mut().expect("Given-шаг должен собрать харнесс")
     }
