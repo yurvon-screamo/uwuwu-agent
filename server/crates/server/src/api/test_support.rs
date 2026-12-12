@@ -444,11 +444,11 @@ pub(crate) fn tool_hub_on_boards(
 
 /// Вызов инструмента через настоящий MCP-провод (POST /mcp, JSON-RPC
 /// tools/call) — общий хелпер для пинов уровня провода (#1256, третья
-/// копия развязана в #1576). Роутер и bearer отдаёт тест: фикстура не
+/// копия развязана в #1576). Роутер и токен отдаёт тест: фикстура не
 /// навязывает контур.
 pub(crate) async fn mcp_call(
     app: &axum::Router,
-    bearer: &str,
+    token: &str,
     name: &str,
     args: serde_json::Value,
 ) -> serde_json::Value {
@@ -469,7 +469,7 @@ pub(crate) async fn mcp_call(
             Request::builder()
                 .method("POST")
                 .uri("/mcp")
-                .header("authorization", format!("Bearer {bearer}"))
+                .header("authorization", format!("Bearer {token}"))
                 .header("content-type", "application/json")
                 .body(Body::from(payload.to_string()))
                 .expect("request ok"),

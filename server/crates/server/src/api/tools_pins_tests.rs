@@ -128,6 +128,287 @@ async fn docs_append_separates_heading_from_previous_body() {
     assert_eq!(stored, format!("{with_stamp}\n## Новый раздел\n"));
 }
 
+/// #2332: многострочный блок одним вызовом пишется дословно — fence и
+/// внутренние пустые строки без изменений, квитанция считает строки
+/// результата, разделитель действует только на стыке.
+#[tokio::test]
+async fn docs_append_multiline_block_with_fence_is_verbatim() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Блок fence (#2332)";
+    let seeded = "# Журнал\n\n- пункт\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+    let block = "## Новый раздел\n\nабзац\n\n```rust\nfn x() {}\n\n- внутри fence\n```";
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": block }),
+    )
+    .await
+    .expect("append block");
+    assert!(
+        answer.contains("lines in the doc: 13"),
+        "квитанция без числа строк блока: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(
+        stored,
+        "# Журнал\n\n- пункт\n\n## Новый раздел\n\nабзац\n\n```rust\nfn x() {}\n\n- внутри fence\n```\n"
+    );
+}
+
+/// #2332: пустой и пробельный блок — громкий отказ append-empty без
+/// записи: содержимое дока байт-в-байт прежнее, включая буквальный
+/// fm-штамп lastmod сида.
+#[tokio::test]
+async fn docs_append_refuses_empty_block_without_writing() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Пустой блок (#2332)";
+    let seeded = "---\ntitle: Журнал\nlastmod: 2026-11-16T04:00:00+09:00\n---\n\n# Журнал\n\nпервая запись\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+    for line in ["", "  \n\t \n"] {
+        let err = call(&tools, "docs_append", json!({ "slug": slug, "line": line }))
+            .await
+            .expect_err("отказ пустого блока");
+        assert_eq!(
+            err,
+            "refused: append-empty — line is empty or whitespace-only; nothing was written"
+        );
+        let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+            .await
+            .expect("read");
+        assert_eq!(stored, seeded, "док изменён отказом пустого блока");
+        assert_eq!(
+            lastmod_value(&stored),
+            Some("2026-11-16T04:00:00+09:00"),
+            "fm-штамп lastmod тронут отказом пустого блока"
+        );
+    }
+}
+
+/// #2332 (Low-1 ревью результата): slug пустой строкой проверяется
+/// раньше гарда append-empty при любом line и получает
+/// empty_slug_error; отсутствующий ключ slug — прежний combined
+/// текст (пин пустого вызова выше).
+#[tokio::test]
+async fn docs_append_empty_slug_string_precedes_append_empty_guard() {
+    let tools = hub();
+    for line in ["", "строка"] {
+        let err = call(&tools, "docs_append", json!({ "slug": "", "line": line }))
+            .await
+            .expect_err("отказ пустого slug");
+        assert_eq!(err, "slug is required (nothing left after sanitization)");
+    }
+}
+
+/// #2332: пустой блок проверяется до писателя — по отсутствующему slug
+/// ответ append-empty, а не append-nonexistent; гард стоит также до
+/// cron-гарда снесённого журнала. Файл при этом не создаётся.
+#[tokio::test]
+async fn docs_append_empty_block_precedes_missing_and_cron_refusals() {
+    let tools = hub();
+    let slug = "Experience/platform/нет-дока-2332";
+    let err = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "   " }),
+    )
+    .await
+    .expect_err("отказ пустого блока");
+    assert_eq!(
+        err,
+        "refused: append-empty — line is empty or whitespace-only; nothing was written"
+    );
+    assert!(
+        call(&tools, "docs_read", json!({ "slug": slug }))
+            .await
+            .is_err(),
+        "пустой append создал файл"
+    );
+    let cron_err = call(
+        &tools,
+        "docs_append",
+        json!({
+            "slug": "cron/Loop-надёжность-конвейера/Журнал",
+            "line": ""
+        }),
+    )
+    .await
+    .expect_err("отказ пустого блока на cron-slug");
+    assert_eq!(
+        cron_err,
+        "refused: append-empty — line is empty or whitespace-only; nothing was written"
+    );
+}
+
+/// #2332 (тестировщик): блок с завершающим переносом на тул-слое стоит
+/// дословно — после него завершающая пустая строка, квитанция считает
+/// строки результата как есть (нормализация хвоста запрещена планом).
+#[tokio::test]
+async fn docs_append_block_with_trailing_newline_is_verbatim_at_tool_layer() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Блок с хвостом (#2332)";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, "# Журнал\n", "seed")
+        .await
+        .expect("seed verbatim");
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "строка B\nстрока C\n" }),
+    )
+    .await
+    .expect("append block");
+    assert!(
+        answer.contains("lines in the doc: 4"),
+        "квитанция без числа строк результата: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, "# Журнал\nстрока B\nстрока C\n\n");
+}
+
+/// #2332 (тестировщик): CRLF внутри блока и на его хвосте не
+/// нормализуются на тул-слое; хвост — CRLF плюс добавленный LF.
+#[tokio::test]
+async fn docs_append_crlf_block_is_verbatim_at_tool_layer() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Блок CRLF (#2332)";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, "# Журнал\n", "seed")
+        .await
+        .expect("seed verbatim");
+    let answer = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "строка B\r\nстрока C\r\n" }),
+    )
+    .await
+    .expect("append block");
+    assert!(
+        answer.contains("lines in the doc: 4"),
+        "квитанция без числа строк результата: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, "# Журнал\nстрока B\r\nстрока C\r\n\n");
+}
+
+/// #2332 (тестировщик): многострочный блок без ведущего заголовка
+/// остаётся смежным с предыдущей строкой дока (пункт списка не
+/// разрывается пустой строкой), внутренние строки дословны.
+#[tokio::test]
+async fn docs_append_multiline_block_without_heading_stays_adjacent() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Блок смежно (#2332)";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, "# Журнал\n\n- пункт\n", "seed")
+        .await
+        .expect("seed verbatim");
+    call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "абзац\n- второй" }),
+    )
+    .await
+    .expect("append block");
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, "# Журнал\n\n- пункт\nабзац\n- второй\n");
+}
+
+/// #2332 (тестировщик): отсутствующий ключ line, нестроковый line
+/// (число, null) и отсутствующий slug получают прежний combined
+/// отказ присутствия — не append-empty и не молчаливую запись;
+/// док при этом неизменен.
+#[tokio::test]
+async fn docs_append_missing_or_nonstring_line_keys_are_refused_without_writing() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Кривые аргументы (#2332)";
+    let seeded = "# Журнал\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+    for args in [
+        json!({ "slug": slug }),
+        json!({ "slug": slug, "line": 123 }),
+        json!({ "slug": slug, "line": null }),
+        json!({ "line": "строка" }),
+    ] {
+        let err = call(&tools, "docs_append", args)
+            .await
+            .expect_err("отказ кривого аргумента");
+        assert_eq!(err, "slug and line are required");
+    }
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, seeded, "док изменён отказом кривого аргумента");
+}
+
+/// #2332 (тестировщик): блок, начинающийся с пробельной строки, но
+/// несущий содержимое, гард не режет: ведущие пробелы и пустая
+/// строка внутри блока стоят дословно.
+#[tokio::test]
+async fn docs_append_block_with_leading_whitespace_line_and_content_is_verbatim() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Блок с отступом (#2332)";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, "# Журнал\n", "seed")
+        .await
+        .expect("seed verbatim");
+    call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "  \nреальный текст" }),
+    )
+    .await
+    .expect("append block");
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, "# Журнал\n  \nреальный текст\n");
+}
+
 /// #2154 — третья ветка записи дока: `docs_append` освежает `lastmod`
 /// моментом записи, остальные ключи fm и тело — байт в байт.
 #[tokio::test]
@@ -3269,6 +3550,17 @@ fn return_form_trap_hints_present() {
         ("blob_get", &["receipt with a fresh URL", "not an object"]),
         ("task_list", &["rows", "null"]),
         (
+            "docs_append",
+            &[
+                "multiline block",
+                "written verbatim",
+                "only at the junction",
+                "trailing blank line",
+                "append-empty",
+                "append-nonexistent",
+            ],
+        ),
+        (
             "docs_grep",
             &[
                 "not an object",
@@ -3394,7 +3686,7 @@ async fn docs_grep_prefix_miss_is_zero_not_a_refusal() {
 }
 
 /// Пин тестировщика uwuwu#2053: главный путь тула по проводу MCP.
-/// Диспетчерные пины выше не покрывают JSON-RPC-конверт и bearer —
+/// Диспетчерные пины выше не покрывают JSON-RPC-конверт и OAuth-гейт —
 /// агент видит именно их, а не результат прямого `tools.call`.
 #[tokio::test]
 async fn docs_grep_over_mcp_wire_returns_string_header_and_parseable_hits() {
@@ -3738,4 +4030,227 @@ async fn docs_grep_accepts_256_scalar_pattern_in_both_alphabets() {
             "{slug}: {out}"
         );
     }
+}
+
+/// #2331 (тест-контур): листание ленты окнами по 7 разбивает её без
+/// дублей и пропусков; повтор первого окна после прочих даёт то же.
+#[tokio::test]
+async fn task_get_comments_windows_partition_feed_2331_tester() {
+    // Arrange
+    let tools = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "title": "пин разбиения ленты 2331", "body": "## Постановка\n\nx\n" }),
+    )
+    .await
+    .expect("create");
+    let number = serde_json::from_str::<Value>(&created).expect("квитанция")["number"]
+        .as_u64()
+        .expect("number");
+    for i in 0..23u32 {
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": format!("пин2331-{i:02}") }),
+        )
+        .await
+        .expect("comment");
+    }
+    let markers = |card: &str| -> Vec<u32> {
+        let mut found: Vec<(usize, u32)> = Vec::new();
+        for i in 0..23u32 {
+            if let Some(at) = card.find(&format!("пин2331-{i:02}")) {
+                found.push((at, i));
+            }
+        }
+        found.sort_by_key(|(at, _)| *at);
+        found.into_iter().map(|(_, i)| i).collect()
+    };
+
+    // Act + Assert: окна от свежего края, внутри — возрастание.
+    let mut seen: Vec<u32> = Vec::new();
+    let mut first_card = String::new();
+    for (offset, want) in [
+        (0usize, (16..23).collect::<Vec<u32>>()),
+        (7, (9..16).collect::<Vec<u32>>()),
+        (14, (2..9).collect::<Vec<u32>>()),
+        (21, vec![0, 1]),
+    ] {
+        let card = call(
+            &tools,
+            "task_get",
+            json!({ "number": number, "comments_offset": offset, "comments_limit": 7 }),
+        )
+        .await
+        .expect("окно");
+        if offset == 0 {
+            first_card = card.clone();
+        }
+        assert_eq!(markers(&card), want, "offset {offset}: {card}");
+        seen.extend(markers(&card));
+    }
+    seen.sort_unstable();
+    assert_eq!(seen, (0..23).collect::<Vec<u32>>(), "разбиение без дублей");
+    let again = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_offset": 0, "comments_limit": 7 }),
+    )
+    .await
+    .expect("повтор");
+    assert_eq!(again, first_card, "повтор первого окна идентичен");
+}
+
+/// #2331 (тест-контур): края окна — пустая лента без секции, точный
+/// конец 500 допустим, нецелые значения и строка — громкие отказы,
+/// null трактуется как отсутствие аргумента (прецедент history).
+#[tokio::test]
+async fn task_get_comments_window_edges_2331_tester() {
+    // Arrange
+    let tools = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "title": "пин краёв окна 2331", "body": "## Постановка\n\nx\n" }),
+    )
+    .await
+    .expect("create");
+    let number = serde_json::from_str::<Value>(&created).expect("квитанция")["number"]
+        .as_u64()
+        .expect("number");
+
+    // Пустая лента: сдвинутое окно — как прежде, без секции.
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_offset": 5, "comments_limit": 3 }),
+    )
+    .await
+    .expect("окно пустой ленты");
+    assert!(!card.contains("--- comments"), "секции нет: {card}");
+
+    for i in 0..3u32 {
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": format!("край2331-{i}") }),
+        )
+        .await
+        .expect("comment");
+    }
+    // Конец окна ровно 500 — допустим (пустое окно называет total).
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_offset": 490, "comments_limit": 10 }),
+    )
+    .await
+    .expect("конец окна 500");
+    assert!(
+        card.contains("--- comments (shown 0 of 3; offset 490) ---"),
+        "границы у капа: {card}"
+    );
+    // Нецелые и строковые значения — отказы с именем аргумента.
+    for args in [
+        json!({ "comments_limit": 2.5 }),
+        json!({ "comments_limit": "10" }),
+        json!({ "comments_offset": 1.5 }),
+    ] {
+        let mut full = json!({ "number": number });
+        full.as_object_mut()
+            .expect("object")
+            .extend(args.as_object().expect("object").clone());
+        let err = call(&tools, "task_get", full.clone())
+            .await
+            .expect_err("нецелое значение окна");
+        assert!(
+            err.contains("comments_"),
+            "отказ называет аргумент: {args} -> {err}"
+        );
+    }
+    // Null = аргумента нет: дефолтная карточка со всеми тремя.
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_offset": null, "comments_limit": null }),
+    )
+    .await
+    .expect("null-окно");
+    assert!(card.contains("край2331-2"), "новейший показан: {card}");
+    assert!(card.contains("of 3"), "честный total: {card}");
+    // Несуществующая строка с оконными аргументами — отказ, не пустота.
+    let err = call(
+        &tools,
+        "task_get",
+        json!({ "number": 987654321u64, "comments_offset": 1 }),
+    )
+    .await
+    .expect_err("нет задачи");
+    assert!(!err.is_empty(), "отказ непуст");
+}
+
+/// #2331 (контракт п. 7): окно комментариев независимо от окна
+/// истории — `limit` истории не режет ленту, окно ленты не трогает историю.
+#[tokio::test]
+async fn task_get_comments_window_independent_of_history_2331_tester() {
+    // Arrange: три версии тела и пять комментариев.
+    let tools = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "title": "пин окна и истории 2331", "body": "## Постановка\n\nпервая\n" }),
+    )
+    .await
+    .expect("create");
+    let number = serde_json::from_str::<Value>(&created).expect("квитанция")["number"]
+        .as_u64()
+        .expect("number");
+    for body in ["## Постановка\n\nвторая\n", "## Постановка\n\nтретья\n"]
+    {
+        call(
+            &tools,
+            "task_body",
+            json!({ "number": number, "body": body }),
+        )
+        .await
+        .expect("body");
+    }
+    for i in 0..5u32 {
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": format!("гист2331-{i}") }),
+        )
+        .await
+        .expect("comment");
+    }
+
+    // Act: история урезана до 1, окно ленты — старые два.
+    let card = call(
+        &tools,
+        "task_get",
+        json!({
+            "number": number, "history": true, "limit": 1,
+            "comments_offset": 3, "comments_limit": 2
+        }),
+    )
+    .await
+    .expect("get с обоими окнами");
+    assert!(
+        card.contains("history: shown 1 of 3 edits"),
+        "история урезана своим лимитом: {card}"
+    );
+    assert!(
+        card.contains("--- comments (shown 2 of 5; offset 3) ---"),
+        "окно ленты своим заголовком: {card}"
+    );
+    assert!(
+        card.contains("гист2331-0") && card.contains("гист2331-1"),
+        "старейшие окна показаны: {card}"
+    );
+    assert!(
+        !card.contains("гист2331-4"),
+        "новейшие пропущены окном ленты: {card}"
+    );
 }

@@ -779,15 +779,16 @@ impl GitHubHub {
         }
     }
 
-    /// Комменты задачи: свежий хвост (direction=desc, последние 100),
-    /// возврат по возрастанию. GitHub без direction отдаёт старейшие —
-    /// wakeup был слеп к свежим комментам при длинных тредах (раунд 3).
-    async fn all_comments(&self, number: u64) -> UsecaseResult<Vec<CommentRef>> {
+    /// Одна страница комментов REST (direction=desc, страница `page`):
+    /// порядок выдачи носителя — свежие первыми. GitHub без direction
+    /// отдаёт старейшие — wakeup был слеп к свежим комментам при длинных
+    /// тредах (раунд 3).
+    async fn comments_page(&self, number: u64, page: u32) -> UsecaseResult<Vec<CommentRef>> {
         let (status, body) = self
             .rest(
                 reqwest::Method::GET,
                 &format!(
-                    "/repos/{}/issues/{number}/comments?per_page={}&direction=desc",
+                    "/repos/{}/issues/{number}/comments?per_page={}&direction=desc&page={page}",
                     self.repo,
                     uwuwu_usecase::runtime_values::rest_per_page()
                 ),
@@ -799,7 +800,7 @@ impl GitHubHub {
                 "comments #{number}: HTTP {status}"
             )));
         }
-        let mut out: Vec<CommentRef> = body
+        Ok(body
             .as_array()
             .map(|list| {
                 list.iter()
@@ -815,7 +816,13 @@ impl GitHubHub {
                     })
                     .collect()
             })
-            .unwrap_or_default();
+            .unwrap_or_default())
+    }
+
+    /// Комменты задачи: свежий хвост (direction=desc, последние 100),
+    /// возврат по возрастанию.
+    async fn all_comments(&self, number: u64) -> UsecaseResult<Vec<CommentRef>> {
+        let mut out = self.comments_page(number, 1).await?;
         out.sort_by_key(|c| c.created_ms);
         Ok(out)
     }
@@ -1437,10 +1444,13 @@ impl TaskBoardRepo for GitHubHub {
             issue["type"]["name"].as_str().unwrap_or_default(),
         ));
         let comments = self.all_comments(number).await?;
+        // Честный total ленты (#2331): поле issue, не размер страницы.
+        let comments_total = issue["comments"].as_u64().map(|n| n as usize);
         Ok(IssueView {
             task,
             body,
             comments,
+            comments_total,
         })
     }
 
@@ -1666,6 +1676,63 @@ impl TaskBoardRepo for GitHubHub {
 
     async fn latest_comments(&self, number: u64) -> UsecaseResult<Vec<CommentRef>> {
         self.all_comments(number).await
+    }
+
+    /// Окно ленты (#2331): страницы REST от свежего края, пока не
+    /// наберётся конец окна (offset+limit) или лента не исчерпается;
+    /// total — поле `comments` issue. Кап конца окна (500) держит
+    /// валидация тул-слоя; здесь — защитный предел скана тем же числом:
+    /// глубже — громкий отказ, не молчаливая обрезка.
+    async fn comments_window(
+        &self,
+        number: u64,
+        offset: usize,
+        limit: usize,
+    ) -> UsecaseResult<uwuwu_usecase::CommentsWindow> {
+        let need_end = offset.saturating_add(limit);
+        if need_end > uwuwu_usecase::COMMENTS_WINDOW_CAP {
+            return Err(UsecaseError::Board(format!(
+                "comments window #{number}: end {need_end} (offset {offset} + limit {limit}) \
+                 exceeds the scan cap {} — narrow the window and page in steps within the cap",
+                uwuwu_usecase::COMMENTS_WINDOW_CAP
+            )));
+        }
+        let (_, issue) = self
+            .rest(
+                reqwest::Method::GET,
+                &format!("/repos/{}/issues/{number}", self.repo),
+                None,
+            )
+            .await?;
+        // Согласованно с read_issue: отсутствие поля — не ноль ленты;
+        // фолбэк ниже подставляет число прочитанного скана.
+        let total_known = issue["comments"].as_u64().map(|n| n as usize);
+        let per_page = uwuwu_usecase::runtime_values::rest_per_page();
+        let mut collected_desc: Vec<CommentRef> = Vec::new();
+        let mut page = 1u32;
+        loop {
+            let items = self.comments_page(number, page).await?;
+            if items.is_empty() {
+                break;
+            }
+            let exhausted = items.len() < per_page;
+            collected_desc.extend(items);
+            if collected_desc.len() >= need_end || exhausted {
+                break;
+            }
+            page += 1;
+        }
+        let scanned = collected_desc.len();
+        let comments = collected_desc
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .rev()
+            .collect();
+        Ok(uwuwu_usecase::CommentsWindow {
+            comments,
+            total: total_known.unwrap_or(scanned),
+        })
     }
 
     /// История тела (#2270): GraphQL `Issue.userContentEdits`, новейшие

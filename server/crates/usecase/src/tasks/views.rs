@@ -6,13 +6,21 @@ use crate::ports::{IssueView, RowRef, TaskBoardRepo, WikiRepo};
 use std::sync::Arc;
 use uwuwu_domain::Task;
 
-/// Карточка task_get (#1604): носитель + `comments_fetched` — сколько
-/// комментов прочитано с носителя до среза хвоста (страница фетча, ≤100;
-/// честная пагинация — отдельное решение, вне #1604). Заголовок хвоста
-/// «latest shown of total» рендерится из пары этих чисел.
+/// Границы окна комментариев (#2331): размер окна за один вызов —
+/// 1..=50 по образцу окна истории (#2270), конец окна от свежего края
+/// (offset+limit) — не глубже 500 комментариев: скан носителя громче
+/// капа отказывается, а не обрезает ленту молча.
+pub const COMMENTS_LIMIT_MAX: usize = 50;
+pub const COMMENTS_WINDOW_CAP: usize = 500;
+
+/// Карточка task_get (#1604): носитель + окно ленты (#2331).
+/// Заголовок хвоста «shown of total» рендерится из `comments_total` —
+/// честного числа носителя, а не размера страницы фетча;
+/// `comments_offset` называет сдвиг показанного окна от свежего края.
 pub struct CardView {
     pub issue: IssueView,
-    pub comments_fetched: usize,
+    pub comments_total: usize,
+    pub comments_offset: usize,
 }
 
 pub struct TaskView {
@@ -83,6 +91,24 @@ impl TaskView {
     /// tools.rs task_get, поэтому обёртка здесь, а не поле в порте
     /// (ревью #1604: без риппла по конструкторам IssueView).
     pub async fn card(&self, project: &str, number: u64) -> Result<CardView, ViewError> {
+        self.card_window(project, number, 0, crate::runtime_values::card_comments())
+            .await
+    }
+
+    /// Карточка с окном комментариев (#2331): окно адресуется от
+    /// свежего края — `offset` новейших пропускается, берутся ещё
+    /// `limit`; внутри окна порядок хронологический, как прежде.
+    /// Дефолт (offset 0, limit = card_comments) — прежняя карточка.
+    /// Окно за пределами первой страницы фетча дочитывает порт
+    /// `comments_window` носителя; короткая первая страница означает,
+    /// что лента исчерпана, и срез делается локально.
+    pub async fn card_window(
+        &self,
+        project: &str,
+        number: u64,
+        offset: usize,
+        limit: usize,
+    ) -> Result<CardView, ViewError> {
         let board = self.board_of(project).ok_or_else(|| {
             ViewError::NotFound(format!("project «{project}» is not in the config"))
         })?;
@@ -91,16 +117,38 @@ impl TaskView {
             return Err(ViewError::NotFound(format!("task #{number}")));
         }
         let comments_fetched = view.comments.len();
-        let comments = view
-            .comments
-            .into_iter()
-            .rev()
-            .take(crate::runtime_values::card_comments())
-            .rev()
-            .collect();
+        let fetched_total = view.comments_total;
+        let need_end = offset.saturating_add(limit);
+        // Маршрутизация окна (#2331, ревью): при известном total носителя
+        // порт зовётся ровно когда окно уходит за прочитанное при ленте
+        // длиннее прочитанного; прокси «страница полна» — только фолбэк
+        // для носителей без total.
+        let carrier_needed = match fetched_total {
+            Some(total) => need_end > comments_fetched && total > comments_fetched,
+            None => {
+                need_end > comments_fetched
+                    && comments_fetched >= crate::runtime_values::rest_per_page()
+            }
+        };
+        let (comments, comments_total) = if !carrier_needed {
+            let total = fetched_total.unwrap_or(comments_fetched);
+            let window = view
+                .comments
+                .into_iter()
+                .rev()
+                .skip(offset)
+                .take(limit)
+                .rev()
+                .collect();
+            (window, total)
+        } else {
+            let window = self.board.comments_window(number, offset, limit).await?;
+            (window.comments, window.total)
+        };
         Ok(CardView {
             issue: IssueView { comments, ..view },
-            comments_fetched,
+            comments_total,
+            comments_offset: offset,
         })
     }
 

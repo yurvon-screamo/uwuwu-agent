@@ -1,0 +1,176 @@
+// ci-changes-areas-logic.test.ts — исполнительная проверка логики шага
+// «Diff → области» из .github/workflows/ci.yml (задача uwuwu#2314).
+// Пин ci-contract.test.ts защищает текст воркфлоу; этот тест защищает
+// поведение: shell-скрипт шага извлекается из ci.yml и исполняется
+// в git-песочнице на реальных диффах. Пин поймает удаление блока,
+// этот тест — сломанную логику внутри (кривой case-паттерн, потерянная
+// ветка фильтра). Сети нет: только локальный git + bash.
+import { describe, expect, test } from "bun:test"
+import { spawnSync } from "node:child_process"
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+const CI_PATH = join(import.meta.dir, "..", ".github", "workflows", "ci.yml")
+
+/** Тело run-блока шага «Diff → области» (единственного с id: areas). */
+function areasScript(src: string): string {
+  const nameIdx = src.indexOf("- name: Diff → области")
+  if (nameIdx === -1) return ""
+  const runIdx = src.indexOf("run: |", nameIdx)
+  if (runIdx === -1) return ""
+  const lines = src.slice(runIdx + "run: |".length).split("\n")
+  const body: string[] = []
+  for (const line of lines.slice(1)) {
+    if (line.trim() === "") {
+      body.push("")
+      continue
+    }
+    if (/^ {10,}/.test(line)) body.push(line.slice(10))
+    else break
+  }
+  return body.join("\n")
+}
+
+const src = readFileSync(CI_PATH, "utf8")
+const script = areasScript(src)
+
+const BASE_FILES = [
+  "server/crates/demo/src/lib.rs",
+  "server/ops/stand/demo.sh",
+  "lib/demo.ts",
+  "AGENTS.md",
+  "agents/developer.md",
+  "TASK-TEMPLATE.md",
+  "opencode.json",
+  "skills/rules-qlty/SKILL.md",
+  "skills/rules-test-rule/SKILL.md",
+  ".github/workflows/ci.yml",
+  "README.md",
+]
+
+/** Git-песочница: репо с базовым коммитом и origin/master-указателем на него. */
+function sandbox(): string {
+  const dir = mkdtempSync(join(tmpdir(), "ci-areas-logic-"))
+  const git = (args: string[]): string => {
+    const r = spawnSync("git", args, { cwd: dir, stdio: "pipe" })
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`)
+    return r.stdout.toString()
+  }
+  git(["init", "-b", "master"])
+  git(["config", "user.email", "test@test"])
+  git(["config", "user.name", "test"])
+  for (const p of BASE_FILES) {
+    mkdirSync(join(dir, p, ".."), { recursive: true })
+    writeFileSync(join(dir, p), "base\n")
+  }
+  git(["add", "-A"])
+  git(["commit", "-m", "base"])
+  git(["update-ref", "refs/remotes/origin/master", "HEAD"])
+  return dir
+}
+
+/** Коммит одной правки поверх HEAD. */
+function commit(dir: string, path: string, content: string): void {
+  const p = join(dir, path)
+  mkdirSync(p.slice(0, p.lastIndexOf("/")), { recursive: true })
+  writeFileSync(p, content)
+  const add = spawnSync("git", ["add", "-A"], { cwd: dir, stdio: "pipe" })
+  if (add.status !== 0) throw new Error(`git add: ${add.stderr.toString()}`)
+  const c = spawnSync("git", ["commit", "-m", `touch ${path}`], { cwd: dir, stdio: "pipe" })
+  if (c.status !== 0) throw new Error(`git commit: ${c.stderr.toString()}`)
+}
+
+/** Прогон скрипта шага с заданным событием; возвращает outputs (GITHUB_OUTPUT). */
+function runStep(dir: string, eventName: string): Record<string, string> {
+  const outFile = join(dir, "github_output")
+  writeFileSync(outFile, "")
+  const r = spawnSync("bash", ["-c", script], {
+    cwd: dir,
+    env: { ...process.env, GITHUB_EVENT_NAME: eventName, GITHUB_OUTPUT: outFile },
+    stdio: "pipe",
+  })
+  if (r.status !== 0) throw new Error(`step failed: ${r.stderr.toString()}`)
+  const outputs: Record<string, string> = {}
+  for (const line of readFileSync(outFile, "utf8").split("\n")) {
+    const m = line.match(/^(.+)=(.*)$/)
+    if (m) outputs[m[1]] = m[2]
+  }
+  return outputs
+}
+
+function withSandbox(fn: (dir: string) => void): void {
+  const dir = sandbox()
+  try {
+    fn(dir)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+describe("ci.yml changes — логика областей исполняется (git-песочница)", () => {
+  test("шаг «Diff → области» извлекается из ci.yml — носитель логики жив, server_deploy нет", () => {
+    expect(script).toContain('GITHUB_EVENT_NAME" = "push"')
+    expect(script).not.toContain("server_deploy")
+    expect(Object.keys(runOne("README.md", "changed\n", "pull_request")).sort()).toEqual([
+      "plugins",
+      "rust",
+      "scripts",
+      "stand",
+    ])
+  })
+
+  test("pull_request: правка server/crates/** → rust=true, остальное false", () => {
+    const out = runOne("server/crates/demo/src/lib.rs", "changed\n", "pull_request")
+    expect(out).toEqual({ rust: "true", plugins: "false", stand: "false", scripts: "false" })
+  })
+
+  test("pull_request: доки-носители пинов prompt_carrier → rust=true", () => {
+    for (const path of ["agents/developer.md", "AGENTS.md", "TASK-TEMPLATE.md", "opencode.json"]) {
+      const out = runOne(path, "changed\n", "pull_request")
+      expect(out.rust).toBe("true")
+    }
+  })
+
+  test("pull_request: skills/rules-qlty → rust=true и scripts=true", () => {
+    const out = runOne("skills/rules-qlty/SKILL.md", "changed\n", "pull_request")
+    expect(out.rust).toBe("true")
+    expect(out.scripts).toBe("true")
+  })
+
+  test("pull_request: прочие скиллы → только scripts", () => {
+    const out = runOne("skills/rules-test-rule/SKILL.md", "changed\n", "pull_request")
+    expect(out.scripts).toBe("true")
+    expect(out.rust).toBe("false")
+  })
+
+  test("pull_request: lib/** → plugins; README → все false", () => {
+    expect(runOne("lib/demo.ts", "changed\n", "pull_request").plugins).toBe("true")
+    expect(runOne("README.md", "changed\n", "pull_request")).toEqual({
+      rust: "false",
+      plugins: "false",
+      stand: "false",
+      scripts: "false",
+    })
+  })
+
+  test("pull_request: правка самого ci.yml → run_all", () => {
+    const out = runOne(".github/workflows/ci.yml", "changed\n", "pull_request")
+    expect(out).toEqual({ rust: "true", plugins: "true", stand: "true", scripts: "true" })
+  })
+
+  test("push: run_all независимо от диффа", () => {
+    const out = runOne("README.md", "changed\n", "push")
+    expect(out).toEqual({ rust: "true", plugins: "true", stand: "true", scripts: "true" })
+  })
+})
+
+/** Один прогон: свежая песочница, одна правка, outputs шага. */
+function runOne(path: string, content: string, eventName: string): Record<string, string> {
+  let out: Record<string, string> = {}
+  withSandbox((dir) => {
+    commit(dir, path, content)
+    out = runStep(dir, eventName)
+  })
+  return out
+}

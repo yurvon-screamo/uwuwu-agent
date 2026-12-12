@@ -722,10 +722,12 @@ impl TaskBoardRepo for MemoryHub {
             }
             let body = state.bodies.get(&number).cloned().unwrap_or_default();
             let comments = state.comments.get(&number).cloned().unwrap_or_default();
+            let comments_total = comments.len();
             Ok(IssueView {
                 task,
                 body,
                 comments,
+                comments_total: Some(comments_total),
             })
         })
     }
@@ -856,6 +858,29 @@ impl TaskBoardRepo for MemoryHub {
 
     async fn latest_comments(&self, number: u64) -> UsecaseResult<Vec<CommentRef>> {
         self.with_state(|state| Ok(state.comments.get(&number).cloned().unwrap_or_default()))
+    }
+
+    /// Окно ленты стенда (#2331): та же адресация от свежего края,
+    /// что у живого носителя, поверх записанных комментариев.
+    async fn comments_window(
+        &self,
+        number: u64,
+        offset: usize,
+        limit: usize,
+    ) -> UsecaseResult<uwuwu_usecase::CommentsWindow> {
+        self.with_state(|state| {
+            let mut all = state.comments.get(&number).cloned().unwrap_or_default();
+            all.sort_by_key(|c| c.created_ms);
+            let total = all.len();
+            let comments = all
+                .into_iter()
+                .rev()
+                .skip(offset)
+                .take(limit)
+                .rev()
+                .collect();
+            Ok(uwuwu_usecase::CommentsWindow { comments, total })
+        })
     }
 
     /// История тела стенда (#2270): та же семантика окна, что у живого

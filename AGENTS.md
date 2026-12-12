@@ -19,7 +19,7 @@ ALWAYS RESPOND IN RUSSIAN.
 ## MCP uwuwu
 
 - Tool contracts — the uwuwu MCP server's tools/list, not memory or this doc; absent tools do not exist — a discrepancy is a server task.
-- Return forms (hint — the contract is tools/list): `task_get`/`docs_read`/`docs_ls`/`person_show`/`search` and all mutations return strings — slice with `String(r).slice(...)`, never `Object.keys` or `JSON.stringify` on a card; exceptions (#2270): `task_list` returns a parsed array, `task_create` returns a JSON object `{number, status, project, url, kind, text}` and `session_export` returns a JSON object `{info, messages}` (no `data` envelope); a mutation receipt is a confirmation string (number, `body_hash`), not a new object — verify the result with `task_get`.
+- Return forms (hint — the contract is tools/list): `task_get`/`docs_read`/`docs_ls`/`person_show`/`search` and all mutations return strings — slice with `String(r).slice(...)`, never `Object.keys` or `JSON.stringify` on a card; older comments than the shown window — the next `task_get` window via `comments_offset`/`comments_limit` (#2331), not `gh api`; exceptions (#2270): `task_list` returns a parsed array, `task_create` returns a JSON object `{number, status, project, url, kind, text}` and `session_export` returns a JSON object `{info, messages}` (no `data` envelope); a mutation receipt is a confirmation string (number, `body_hash`), not a new object — verify the result with `task_get`.
 - Mutations (task_*/docs_*) return the final state or an explicit error. ECONNRESET is not a broken tool: reads — retry 2–3 times with no delay, batches — per element; a lost response means unknown outcome: read the carrier back, retry only if absent.
 - `uwuwu_task_*` — rows: Title/Status/Branch/PR/Type; body = issue body, comments = issue comments; titles unique; `number` = row-id, no fuzzy resolution.
 - Doc addressing: `uwuwu_docs_read(slug)`, `uwuwu_docs_ls(path)`; a notebook prefix resolves into its root's children.
@@ -67,6 +67,7 @@ Take a task to the end; the body is a living document.
 - Stack — the allow-list of the spec's «Стек» section; a new library outside it — owner agreement only. Audit: code behavior without a record in the spec or the task body → flag the owner; a withdrawn/suspended requirement with live behavior → a removal task.
 - Architecture changed → Design Spec + LikeC4 DSL if present (`likec4 validate`); new env/service/secret → Deployment (placeholders, keys with owner); procedure → Runbook; accepted decision → dreamer's ADR post-factum, new decision retires old. Rich HTML docs — no full replace.
 - Quote a wiki/persona fact → open the source in the same session; a number is not evidence; a contradiction → fix the record (persona — flag the owner). Fix stale docs at once or open a task. Canon — `Experience/platform/ops-mechanics`.
+- **Catalog rule (uwuwu#2317)**: a wiki doc and its row in the domain catalog (`*-индекс` / `Experience/_index`) are one write — `docs_write` does not know about the catalog, so the same edit adds/removes the catalog row and re-checks that the normalized link resolves. Normalization: strip `<>`, cut the literal `#` fragment before percent-decoding, drop the `.md` suffix, resolve `./`/`../` from the catalog file; a literal `#` in a filename is percent-encoded as `%23` in the target.
 
 ## Testing rounds
 

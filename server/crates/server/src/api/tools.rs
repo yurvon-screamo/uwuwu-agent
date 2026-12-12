@@ -240,7 +240,12 @@ pub fn tool_descriptors() -> Value {
              line and before the comments marker. A number addresses an \
              issue only in the hub repo: a board row from another repo with \
              the same number makes the call REFUSED as ambiguous, with or \
-             without an explicit project. With history: true an extra \
+             without an explicit project. Comments window (#2331): \
+             comments_offset skips that many newest comments and \
+             comments_limit caps the shown window — the next window \
+             reaches older comments (with database_id) without \
+             duplicates and without leaving MCP; without the new \
+             arguments the card is unchanged. With history: true an extra \
              «--- body history ---» block is appended after the comments tail \
              (slicing of the body is unchanged): shown X of Y header plus \
              per-edit UTC time, editor login and a line-by-line diff between \
@@ -249,7 +254,9 @@ pub fn tool_descriptors() -> Value {
                          "project": string("project; default uwuwu"),
                          "history": json!({"type":"boolean","description":"true — append the body-edit history block (#2270); default false"}),
                          "after": string("RFC3339 editedAt boundary, exclusive (strictly later edits); only with history: true; empty — whole history"),
-                         "limit": json!({"type":"integer","description":"max shown edits, newest window; default 20, range 1..=50 (outside — refused)"}) }))
+                         "limit": json!({"type":"integer","description":"max shown edits, newest window; default 20, range 1..=50 (outside — refused)"}),
+                         "comments_offset": json!({"type":"integer","description":"comments window (#2331): skip that many newest comments before the shown window; default 0, >= 0 (outside — refused)"}),
+                         "comments_limit": json!({"type":"integer","description":"comments window (#2331): max shown comments; default card_comments from config, range 1..=50; offset+limit <= 500 (outside — refused loudly, the feed is never silently truncated)"}) }))
         ),
         tool(
             "docs_ls",
@@ -499,16 +506,24 @@ pub fn tool_descriptors() -> Value {
         tool(
             "docs_append",
             "Returns a string: receipt with the slug, the resulting line \
-             count and the fm branch; not the doc. Append a line to the end of an \
+             count and the fm branch; not the doc. Append a block to the end of an \
              EXISTING wiki doc (experience articles, doc appendices; versioned append). \
-             The fm `lastmod` is refreshed at append when the header is readable; \
-             without fm the header is not invented, and an unreadable fm block is \
-             reported without blocking the line. Never creates a file: a missing doc \
-             is refused append-nonexistent with suffix candidates and the hint to \
-             create via docs_write",
+             The `line` value may be a multiline block: it is written verbatim, \
+             inner newlines (including fence contents) are kept as passed, and the \
+             blank-line separator acts only at the junction with the previous doc \
+             line (a leading ATX heading is separated by one blank line, the rest \
+             stays adjacent). One trailing newline is always added after the \
+             block: a block ending with a newline leaves a trailing blank line. \
+             An empty or whitespace-only block is refused append-empty without \
+             writing. The fm `lastmod` is refreshed at append when the header is \
+             readable; without fm the header is not invented, and an unreadable \
+             fm block is reported without blocking the block. Never creates a \
+             file: a missing doc is refused append-nonexistent with suffix \
+             candidates and the hint to create via docs_write",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
-                "line": string("the whole line (markdown)"),
+                "line": string("the block to append (markdown; may be multiline — \
+                               inner newlines kept verbatim)"),
                 "message": string("revision message; default append")
             }))
         ),
@@ -848,7 +863,12 @@ impl ToolHub {
     async fn task_get(&self, project: &str, args: &Value) -> Result<Value, String> {
         let number = need_number(args)?;
         let (history, after_ms, limit) = parse_history_args(args)?;
-        let card = self.tasks.card(project, number).await.map_err(view_err)?;
+        let (comments_offset, comments_limit) = parse_comments_args(args)?;
+        let card = self
+            .tasks
+            .card_window(project, number, comments_offset, comments_limit)
+            .await
+            .map_err(view_err)?;
         let view = card.issue;
         let mut out = format!(
             "#{} {} — {}\n\n--- fm ---\nbranch: {}\npr: {}\nautomerge: {}\ndirect: {}\ndepth: {}\ncomplexity: {}\ntype: {}\nbody_hash: {}\nbody_bytes: {}\n\n",
@@ -874,12 +894,25 @@ impl ToolHub {
             view.body.len(),
         );
         out.push_str(&view.body);
-        if !view.comments.is_empty() {
-            out.push_str(&format!(
-                "\n\n--- comments (latest {} of {}) ---\n",
-                view.comments.len(),
-                card.comments_fetched
-            ));
+        if !view.comments.is_empty() || card.comments_total > 0 {
+            // Заголовок окна (#2331): дефолтное окно — прежний
+            // «latest shown of total» с честным total носителя; сдвинутое
+            // окно называет offset, пустое окно за концом ленты —
+            // «shown 0 of total», а не молчаливое отсутствие секции.
+            if card.comments_offset == 0 {
+                out.push_str(&format!(
+                    "\n\n--- comments (latest {} of {}) ---\n",
+                    view.comments.len(),
+                    card.comments_total
+                ));
+            } else {
+                out.push_str(&format!(
+                    "\n\n--- comments (shown {} of {}; offset {}) ---\n",
+                    view.comments.len(),
+                    card.comments_total,
+                    card.comments_offset
+                ));
+            }
             for c in &view.comments {
                 // database_id рядом с датой (#2270): reply_to по номеру
                 // цитирует этот комментарий без обхода хаба.
@@ -958,10 +991,29 @@ impl ToolHub {
     }
 
     async fn docs_append(&self, args: &Value) -> Result<Value, String> {
-        require_args(args, &["slug", "line"])?;
+        // #2332: require_args не годится для `line` — пустая строка обязана
+        // получить доменный отказ append-empty ниже, а не «required».
+        // Требуем присутствие ключей прежним текстом отказа.
+        if args.get("slug").and_then(Value::as_str).is_none()
+            || args.get("line").and_then(Value::as_str).is_none()
+        {
+            return Err("slug and line are required".to_string());
+        }
         let slug = sanitize_slug(&arg_str(args, "slug"));
         if slug.is_empty() {
             return Err(empty_slug_error());
+        }
+        // #2332: пустой или пробельный блок — отказ после проверки slug,
+        // до писателя и до cron-гарда (порядок с проверкой существования
+        // пинит тест: пустой блок по отсутствующему slug получает
+        // append-empty, а не append-nonexistent). Образец — отказ пустых
+        // blob-объектов.
+        let line = arg_str(args, "line");
+        if line.trim().is_empty() {
+            return Err(
+                "refused: append-empty — line is empty or whitespace-only; nothing was written"
+                    .to_string(),
+            );
         }
         // #1576: create-on-missing (#1353) не должен воскрешать снесённый
         // журнал крона — отказ до записи, без мутации носителя. Нормализация
@@ -975,11 +1027,7 @@ impl ToolHub {
         // доменный отказ писателя; кандидаты суффикса — best-effort из
         // дерева (сбой дерева → отказ без кандидатов, факт от дерева
         // не зависит: писатель читает авторитетно)
-        match self
-            .wiki
-            .append_doc(&slug, &arg_str(args, "line"), &message, &now)
-            .await
-        {
+        match self.wiki.append_doc(&slug, &line, &message, &now).await {
             Ok(outcome) => {
                 let mut fact =
                     format!("appended to «{slug}» — lines in the doc: {}", outcome.lines);
@@ -2331,6 +2379,62 @@ fn parse_history_args(args: &Value) -> Result<(bool, u64, usize), String> {
         }
     };
     Ok((true, after_ms, limit))
+}
+
+/// Разбор окна комментариев task_get (#2331): comments_offset —
+/// сколько новейших пропустить от свежего края (дефолт 0);
+/// comments_limit — размер показанного окна (дефолт card_comments,
+/// диапазон 1..=50 по образцу окна истории). Конец окна
+/// (offset+limit) глубже COMMENTS_WINDOW_CAP — громкий отказ с
+/// границами: молчаливая обрезка ленты запрещена (NFT-1).
+fn parse_comments_args(args: &Value) -> Result<(usize, usize), String> {
+    let offset = match args.get("comments_offset") {
+        None | Some(Value::Null) => 0usize,
+        Some(v) => {
+            let raw = v
+                .as_i64()
+                .ok_or_else(|| format!("comments_offset: expecting integer >= 0, got {v}"))?;
+            if raw < 0 {
+                return Err(format!(
+                    "comments_offset: {raw} is outside >= 0 — the window counts \
+                     newest-first from the fresh edge"
+                ));
+            }
+            raw as usize
+        }
+    };
+    let limit = match args.get("comments_limit") {
+        None | Some(Value::Null) => uwuwu_usecase::runtime_values::card_comments(),
+        Some(v) => {
+            let raw = v.as_i64().ok_or_else(|| {
+                format!(
+                    "comments_limit: expecting integer 1..={}, got {v}",
+                    uwuwu_usecase::COMMENTS_LIMIT_MAX
+                )
+            })?;
+            if !(1..=uwuwu_usecase::COMMENTS_LIMIT_MAX as i64).contains(&raw) {
+                return Err(format!(
+                    "comments_limit: {raw} is outside 1..={} — page the window in steps \
+                     of at most {} comments",
+                    uwuwu_usecase::COMMENTS_LIMIT_MAX,
+                    uwuwu_usecase::COMMENTS_LIMIT_MAX
+                ));
+            }
+            raw as usize
+        }
+    };
+    let end = offset.saturating_add(limit);
+    if end > uwuwu_usecase::COMMENTS_WINDOW_CAP {
+        return Err(format!(
+            "comments window end {end} (comments_offset {offset} + comments_limit \
+             {limit}) is outside the scan cap {} — page in steps keeping \
+             offset+limit <= {}; older comments beyond the cap are refused \
+             loudly, never silently truncated",
+            uwuwu_usecase::COMMENTS_WINDOW_CAP,
+            uwuwu_usecase::COMMENTS_WINDOW_CAP
+        ));
+    }
+    Ok((offset, limit))
 }
 
 /// Компакт-проекция экспорта (#2270, п. 3): reasoning выбрасывается,

@@ -66,6 +66,18 @@ fn short_depth_scope_growth_clause_is_present_in_agents_md() {
     );
 }
 
+/// uwuwu#2317: правило строки каталога — канон `AGENTS.md` держит его
+/// целиком (док и строка каталога одной записью, нормализация резолва).
+#[test]
+fn catalog_row_rule_clause_is_present_in_agents_md_2317() {
+    let canon = repo_file("AGENTS.md");
+    assert_clauses(
+        &canon,
+        "AGENTS.md",
+        &["**Catalog rule (uwuwu#2317)**: a wiki doc and its row in the domain catalog (`*-индекс` / `Experience/_index`) are one write — `docs_write` does not know about the catalog, so the same edit adds/removes the catalog row and re-checks that the normalized link resolves. Normalization: strip `<>`, cut the literal `#` fragment before percent-decoding, drop the `.md` suffix, resolve `./`/`../` from the catalog file; a literal `#` in a filename is percent-encoded as `%23` in the target."],
+    );
+}
+
 /// #2163 (UC-1): маршрут по глубине — канон `AGENTS.md` держит его в четырёх
 /// точках: буллет Fast-track (глубина правится `task_edit`, route lite/fast,
 /// закрытый тест-контур), строка таблицы ролей (approve ревьюера результата),
@@ -292,6 +304,37 @@ fn direct_entry_on_live_row_clause_is_present_in_agents_md() {
         &[
             "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft with full depth, then `task_claim` and the direct-row finish (Review + PR cell); the flag cannot be set — a question to the owner before the first factory status.",
         ],
+    );
+}
+
+/// #2318 S0/S2: tracked `opencode.json` — сервер uwuwu в OAuth-режиме:
+/// нет `oauth: false` (иначе `opencode mcp auth` флоу не запускает), нет
+/// заголовка Authorization со статичным токеном (после сноса bearer
+/// каждый запрос ловил бы 401), URL канонический — переезд на railway-
+/// домен ронял бинарь сверкой покрытия resource.
+#[test]
+fn opencode_json_uwuwu_server_is_oauth_mode_2318() {
+    let config = repo_file("opencode.json");
+    let v: serde_json::Value =
+        serde_json::from_str(&config).expect("opencode.json — валидный JSON");
+    let srv = &v["mcp"]["servers"]["uwuwu"];
+    assert_eq!(srv["url"], "https://mcp.agent.uwuwu.net/mcp", "{srv}");
+    assert_ne!(
+        srv.get("oauth"),
+        Some(&serde_json::Value::Bool(false)),
+        "oauth: false отключает OAuth-флоу клиента: {srv}"
+    );
+    // Поиск ключа без учёта регистра: HTTP-заголовок регистронезависим,
+    // строчный `authorization` пина обязан ловить так же, как канон.
+    let auth_header = srv.get("headers").and_then(|h| {
+        h.as_object().and_then(|m| {
+            m.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("Authorization"))
+        })
+    });
+    assert!(
+        auth_header.is_none(),
+        "статичный Authorization в tracked-конфиге мёртв после #2318: {srv}"
     );
 }
 
