@@ -6,23 +6,12 @@
 #   live    — полный конвейер: спавны, будильники, автодон
 mode = "observe"
 poll_sec = 180
-# клин холодного ящика (#1293): терминальные строки (Done/Deleted) старше
 # N суток уходят в архив Projects v2; 0 = выключен
-sweep_days = 7
 # env-gc (#1431): снос env терминальных строк, чей issue закрыт строго
-# старше N часов; обязан быть меньше sweep_days × 24 (старт-валидация).
 # 0 = выключен; observe = true — кандидаты в лог, команд нет
 env_gc_hours = 0
 env_gc_observe = true
 port = 8090
-
-[hub]
-repo = "yurvon-screamo/uwuwu-hub"
-# драйвер носителя задач: "github" (дефолт) | "postgres" (своя БД #1531, нужен DATABASE_URL) | "memory" (стенд)
-driver = "github"
-# токен: env GH_TOKEN
-# Gitea-инстансы PR-гейта: env GITEA_TOKENS («host=token,host=token», #1269);
-# нет/пусто — Gitea-PR ждут владельца в Review (Foreign), деплой не ломается
 
 [executor]
 name = "node-a"
@@ -117,7 +106,6 @@ peak = { enabled = true, start_min = 360, end_min = 600 }
 
 [[project]]
 name = "uwuwu"
-board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
 # мастер-чекаут проекта на исполнителе (cwd bootstrap-сессии)
 checkout = "/home/operator/uwuwu-agent"
@@ -130,21 +118,18 @@ env_root = "/home/operator/agents-env"
 # см. их Деплоймент в вики).
 [[project]]
 name = "demo-project"
-board = "Задачи demo-project"
 repo = "yurvon-screamo/demo-project"
 checkout = "/home/operator/demo-project"
 env_root = "/home/operator/agents-env"
 
 [[project]]
 name = "saas-project"
-board = "Задачи saas-project"
 repo = "yurvon-screamo/saas-project"
 checkout = "/home/operator/saas-project"
 env_root = "/home/operator/agents-env"
 
 [[project]]
 name = "tool-project"
-board = "Задачи tool-project"
 repo = "yurvon-screamo/tool-project"
 checkout = "/home/operator/tool-project"
 env_root = "/home/operator/agents-env"
@@ -186,7 +171,6 @@ lock_timeout_secs = 30
 
 [pipeline]
 peak_provider = "zai-coding-plan"
-sweep_batch_cap = 50
 budget_floor = 500
 env_gc_batch_cap = 20
 env_gc_verdict_deadline_ms = 900000
@@ -222,7 +206,6 @@ executor_unavailable_window_ms = 3600000
 executor_unavailable_cooldown_ms = 3600000
 task_env_command_budget_ms = 20000
 verify_attempts = 3
-verify_pause_ms = 1000
 state_cap = 5000
 spawns_max_per_hour = 10
 # Вопросы агентов роли задачи (#2007): выключатель прохода доставки.

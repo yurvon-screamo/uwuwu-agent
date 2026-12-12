@@ -180,7 +180,7 @@ async fn limit_pause_holds_row_then_releases_when_window_drains() {
             pre_state: None,
             server_env: &[
                 (KEY_ENV_STR, E2E_QUOTA_KEY),
-                ("UWUWU_MOCK_SEED", "stand:903:In Progress"),
+                ("UWUWU_MOCK_SEED", "Задачи stand:903:In Progress"),
             ],
             capture_sessions: false,
         },

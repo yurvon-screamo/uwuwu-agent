@@ -18,14 +18,12 @@ pub(crate) enum Delivery<T> {
     Blind,
 }
 
-/// До `[api] verify_attempts` попыток чтения носителя с паузой
-/// `[api] verify_pause_ms` между ними (прецедент verify_status): пауза
-/// смягчает ложные Stale-отказы на секундном лаге видимости носителя —
-/// минутные аномальные окна инцидента #1331 не покрываются ни паузой,
-/// ни ретраями, но и не осложняются ими. Последняя попытка решает исход:
+/// До `[api] verify_attempts` попыток чтения носителя (прецедент
+/// verify_status): минутные аномальные окна инцидента #1331 не
+/// покрываются ретраями, но и не осложняются ими. Последняя попытка решает исход:
 /// Ok-мимо — Stale, Err — Blind.
 pub(crate) async fn verify_carrier<T, Fut, F, M>(
-    clock: &dyn Clock,
+    _clock: &dyn Clock,
     mut read: F,
     matches: M,
 ) -> Delivery<T>
@@ -36,11 +34,8 @@ where
 {
     let mut stale = false;
     let attempts = crate::runtime_values::verify_attempts();
-    let pause_ms = crate::runtime_values::verify_pause_ms();
     for attempt in 0..attempts {
-        if attempt > 0 {
-            clock.sleep_ms(pause_ms);
-        }
+        let _ = attempt;
         match read().await {
             Ok(v) if matches(&v) => return Delivery::Verified(v),
             Ok(_) => stale = true,

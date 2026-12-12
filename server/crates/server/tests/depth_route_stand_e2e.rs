@@ -18,7 +18,7 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 
 /// 910 — укороченная глубина lite, 911 — полная строка (контроль тика).
-const SEED: &str = "stand:910:In Progress:high:0:classes=lite;stand:911:In Progress:high:0";
+const SEED: &str = "Задачи stand:910:In Progress:high:0:classes=lite;stand:911:In Progress:high:0";
 
 /// Статус из первой строки карточки: «#910 тайтл — Result review».
 fn status_of(card: &str) -> String {

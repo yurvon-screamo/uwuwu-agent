@@ -25,16 +25,20 @@ pub enum ModeCfg {
     Live,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct HubCfg {
-    pub repo: String,
-    /// "github" (деф.) | "memory" — мок-хаб для E2E-стенда без GitHub.
-    #[serde(default = "default_hub_driver")]
-    pub driver: String,
-}
+/// Драйвер хаба: прод всегда PostgreSQL; memory — только стенды через env.
+pub const ENV_HUB_DRIVER: &str = "UWUWU_HUB_DRIVER";
 
-fn default_hub_driver() -> String {
-    "github".into()
+/// Memory-хаб запрошен явно env UWUWU_HUB_DRIVER=memory (стенды); иное
+/// непустое значение, кроме postgres, — отказ старта.
+pub fn hub_memory_env() -> Result<bool, ConfigError> {
+    match std::env::var(ENV_HUB_DRIVER) {
+        Ok(v) if v == "memory" => Ok(true),
+        Ok(v) if v.is_empty() || v == "postgres" => Ok(false),
+        Ok(v) => Err(ConfigError::Validation(format!(
+            "{ENV_HUB_DRIVER}={v:?}: допустимы только memory/postgres"
+        ))),
+        Err(_) => Ok(false),
+    }
 }
 
 fn default_session_page_limit() -> usize {
@@ -259,11 +263,10 @@ fn default_compact_cooldown_min() -> u64 {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ProjectCfg {
     pub name: String,
-    /// Доска/репозиторий/чекаут/env — все четыре либо заданы (проект
+    /// Репозиторий/чекаут/env — все три либо заданы (проект
     /// конвейера), либо все пусты (запись-владелец бакета секретов без
     /// доски и спавнов, #1892 NFT-4); смешанный набор — отказ старта.
-    #[serde(default)]
-    pub board: Option<String>,
+    /// Доска (BoardPlan.board) выводится из имени проекта в коде (#2349).
     #[serde(default)]
     pub repo: Option<String>,
     /// Мастер-чекаут проекта на исполнителе (cwd bootstrap-сессии).
@@ -282,12 +285,6 @@ pub struct Config {
     pub mode: ModeCfg,
     #[serde(default = "default_poll")]
     pub poll_sec: u64,
-    /// Клин холодного ящика (#1293): терминальные строки, закрытые
-    /// строго старше этого числа суток, архивируются sidecar-тиком.
-    /// 0 = клин выключен (дефолт кода; боевой конфиг — санкция владельца
-    /// «старше недели»).
-    #[serde(default)]
-    pub sweep_days: u32,
     /// env-gc (#1431): снос env терминальных строк, чей issue закрыт
     /// строго старше этого числа часов (боевой 1 = «строго больше 1 ч»).
     /// 0 = выключен (дефолт кода — kill-switch).
@@ -300,7 +297,6 @@ pub struct Config {
     pub env_gc_observe: bool,
     #[serde(default = "default_port")]
     port: u16,
-    pub hub: HubCfg,
     pub executor: ExecutorCfg,
     /// Дополнительные именованные исполнители (#1203); пусто — один
     /// дефолтный исполнитель, как раньше.
@@ -380,7 +376,6 @@ pub struct SearchCfg {
 #[serde(deny_unknown_fields)]
 pub struct PipelineCfg {
     pub peak_provider: String,
-    pub sweep_batch_cap: usize,
     pub budget_floor: u64,
     pub env_gc_batch_cap: usize,
     pub env_gc_verdict_deadline_ms: u64,
@@ -416,7 +411,6 @@ pub struct PipelineCfg {
     pub executor_unavailable_cooldown_ms: u64,
     pub task_env_command_budget_ms: u64,
     pub verify_attempts: usize,
-    pub verify_pause_ms: u64,
     pub state_cap: usize,
     pub spawns_max_per_hour: usize,
     pub spawn_budget_window_ms: u64,
@@ -584,7 +578,6 @@ impl Config {
         uwuwu_usecase::RuntimeValues {
             poll_sec: self.poll_sec,
             verify_attempts: self.pipeline.verify_attempts,
-            verify_pause_ms: self.pipeline.verify_pause_ms,
             clean_cap: self.pipeline.clean_batch_cap,
             spawns_max_per_hour: self.pipeline.spawns_max_per_hour,
             sidecar_timeout_ms: self.pipeline.sidecar_timeout_ms,
@@ -829,7 +822,6 @@ impl Config {
             ("memory_snapshot_period_ms", p.memory_snapshot_period_ms > 0),
             ("sidecar_timeout_ms", p.sidecar_timeout_ms > 0),
             ("budget_floor", p.budget_floor > 0),
-            ("sweep_batch_cap", p.sweep_batch_cap > 0),
             ("env_gc_batch_cap", p.env_gc_batch_cap > 0),
             (
                 "env_gc_verdict_deadline_ms",
@@ -841,7 +833,6 @@ impl Config {
             ),
             ("clean_batch_cap", p.clean_batch_cap > 0),
             ("verify_attempts", p.verify_attempts > 0),
-            ("verify_pause_ms", p.verify_pause_ms > 0),
             (
                 "session_lost_escalate_after",
                 p.session_lost_escalate_after > 0,
@@ -1071,18 +1062,6 @@ impl Config {
             }
         }
         self.validate_oauth()?;
-        // env-gc (#1431): снос обязан успевать до архивации строки в
-        // холодный ящик — иначе env уходит в сироты вне досягаемости
-        // доски. sweep_days = 0 (клин выключен) — инвариант не применим.
-        if self.env_gc_hours > 0
-            && self.sweep_days > 0
-            && u64::from(self.env_gc_hours) >= u64::from(self.sweep_days) * 24
-        {
-            return Err(ConfigError::Validation(format!(
-                "env_gc_hours ({}) обязан быть меньше sweep_days ({}) × 24: снос env должен успеть до архивации строки",
-                self.env_gc_hours, self.sweep_days
-            )));
-        }
         if !self.executor.url.starts_with("http") {
             return Err(ConfigError::Validation("executor.url не http(s)".into()));
         }
@@ -1109,20 +1088,20 @@ impl Config {
         for p in &self.project {
             if p.name.is_empty() {
                 return Err(ConfigError::Validation(
-                    "проект без имени: {name,board,repo}".into(),
+                    "проект без имени: {name,repo}".into(),
                 ));
             }
-            // #1892 NFT-5: запись-«владелец бакета» (board/repo/checkout/
+            // #1892 NFT-5: запись-«владелец бакета» (repo/checkout/
             // env_root все пусты) легальна; смешанный набор — отказ старта:
             // полупроект конвейера не должен тихо терять спавны.
-            let fields = [&p.board, &p.repo, &p.checkout, &p.env_root];
+            let fields = [&p.repo, &p.checkout, &p.env_root];
             let present = fields
                 .iter()
                 .filter(|f| f.as_deref().is_some_and(|v| !v.trim().is_empty()))
                 .count();
-            if present != 0 && present != 4 {
+            if present != 0 && present != 3 {
                 return Err(ConfigError::Validation(format!(
-                    "проект «{}»: поля {{board,repo,checkout,env_root}} либо все заданы, либо все пусты (запись-владелец бакета, #1892)",
+                    "проект «{}»: поля {{repo,checkout,env_root}} либо все заданы, либо все пусты (запись-владелец бакета, #1892)",
                     p.name
                 )));
             }
@@ -1270,7 +1249,7 @@ impl Config {
         };
         // PostgreSQL вики (uwuwu#2216): вне memory-стенда DATABASE_URL
         // обязателен — тихого ухода на GitHub-вики больше нет.
-        let database_url = if self.hub.driver == "memory" {
+        let database_url = if hub_memory_env()? {
             non_empty_env(ENV_DATABASE_URL).unwrap_or_default()
         } else {
             non_empty_env(ENV_DATABASE_URL).ok_or_else(|| {
@@ -1325,9 +1304,9 @@ impl Config {
             if !names.insert(name.to_string()) {
                 return Err(format!("проект «{name}» уже в конфиге"));
             }
-            // #1892 NFT-5: запись-владелец бакета (все четыре поля пусты)
+            // #1892 NFT-5: запись-владелец бакета (все три поля пусты)
             // в план тика не попадает — доски и спавнов у неё нет.
-            let full = [&p.board, &p.repo, &p.checkout, &p.env_root]
+            let full = [&p.repo, &p.checkout, &p.env_root]
                 .iter()
                 .all(|f| f.as_deref().is_some_and(|v| !v.trim().is_empty()));
             if !full {
@@ -1358,12 +1337,14 @@ impl Config {
                 .iter()
                 .filter_map(|p| {
                     // Записи-владельцы бакетов (#1892) в план тика не попадают.
-                    let full = [&p.board, &p.repo, &p.checkout, &p.env_root]
+                    let full = [&p.repo, &p.checkout, &p.env_root]
                         .iter()
                         .all(|f| f.as_deref().is_some_and(|v| !v.trim().is_empty()));
                     full.then(|| BoardPlan {
                         project: p.name.trim().to_string(),
-                        board: p.board.as_deref().unwrap_or_default().trim().to_string(),
+                        // Доска выводится из имени (#2349): строки-ключи
+                        // состояния server_state не меняются.
+                        board: format!("Задачи {}", p.name.trim()),
                         repo: p.repo.as_deref().unwrap_or_default().trim().to_string(),
                         checkout: p.checkout.as_deref().unwrap_or_default().trim().to_string(),
                         env_root: p.env_root.as_deref().unwrap_or_default().trim().to_string(),
@@ -1532,8 +1513,6 @@ pub(crate) mod tests {
     fn rejects_empty_projects() {
         let raw = r#"
             mode = "observe"
-            [hub]
-            repo = "a/b"
             [executor]
             name = "node-a"
             url = "http://127.0.0.1:1"
@@ -1550,8 +1529,6 @@ pub(crate) mod tests {
         // repo без owner/ — домен отклоняет при сборке плана (не в рантайме)
         let raw = r#"
             mode = "observe"
-            [hub]
-            repo = "a/b"
             [executor]
             name = "node-a"
             url = "http://127.0.0.1:1"
@@ -1560,7 +1537,6 @@ pub(crate) mod tests {
             peak = { enabled = false, start_min = 0, end_min = 0 }
             [[project]]
             name = "p"
-            board = "B"
             repo = "просто-имя"
             checkout = "/c"
             env_root = "/e"
@@ -1573,8 +1549,6 @@ pub(crate) mod tests {
     fn base_two_projects() -> String {
         r#"
             mode = "observe"
-            [hub]
-            repo = "a/b"
             [executor]
             name = "node-a"
             url = "http://127.0.0.1:1"
@@ -1583,7 +1557,6 @@ pub(crate) mod tests {
             peak = { enabled = false, start_min = 0, end_min = 0 }
             [[project]]
             name = "uwuwu"
-            board = "B1"
             repo = "o/r"
             checkout = "/c1"
             env_root = "/e"
@@ -1685,8 +1658,6 @@ pub(crate) mod tests {
         // в проекты/исполнителей — каркас только под serde/validate)
         r#"
 mode = "observe"
-[hub]
-repo = "a/b"
 [executor]
 name = "node-a"
 url = "http://127.0.0.1:1"
@@ -1695,7 +1666,6 @@ cup = 7
 peak = { enabled = false, start_min = 0, end_min = 0 }
 [[project]]
 name = "p"
-board = "B"
 repo = "a/c"
 checkout = "/tmp/co"
 env_root = "/tmp/env"
@@ -1842,46 +1812,6 @@ env_root = "/tmp/env"
         assert_eq!(cfg.env_gc_hours, 0, "дефолт кода — выключен");
         assert!(cfg.env_gc_observe, "дефолт кода — observe");
         cfg.validate().expect("дефолты валидны");
-    }
-
-    #[test]
-    fn rejects_env_gc_hours_not_older_than_sweep_days() {
-        // Инвариант порядка «снос через час ≪ архивация 7 суток» (#1431):
-        // env_gc_hours ≥ sweep_days × 24 при живом клине — громкий старт.
-        // Голые ключи — строго до base (после [[project]] они легли бы
-        // в таблицу проекта)
-        let raw = format!(
-            "sweep_days = 1\nenv_gc_hours = 24\n{}\n",
-            base_two_projects()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        let err = cfg.validate().expect_err("инвариант порядка обязан падать");
-        assert!(err.to_string().contains("env_gc_hours"), "{err}");
-    }
-
-    #[test]
-    fn env_gc_hours_below_sweep_window_is_valid() {
-        // Часовой порог укладывается в суточное окно архивации:
-        // 23 ч < 1 сут × 24 — старт разрешён.
-        let raw = format!(
-            "sweep_days = 1\nenv_gc_hours = 23\n{}\n",
-            base_two_projects()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        cfg.validate().expect("порог меньше окна архивации");
-    }
-
-    #[test]
-    fn env_gc_hours_valid_when_sweep_disabled() {
-        // sweep_days = 0 (клин выключен): строки не уходят в архив,
-        // сирот не бывает — инвариант порядка не применим
-        let raw = format!(
-            "sweep_days = 0\nenv_gc_hours = 1\n{}\n",
-            base_two_projects()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        cfg.validate()
-            .expect("клин выключен — инвариант не применим");
     }
 
     // ——— носители кода конвейера (#1333) ———
@@ -2151,8 +2081,6 @@ env_root = "/tmp/env"
             ("env_gc_batch_cap", "pipeline"),
             ("max_bytes", "blob"),
             ("put_sign_ttl_secs", "blob"),
-            ("sweep_batch_cap", "pipeline"),
-            ("verify_pause_ms", "pipeline"),
             ("analyst_cycle_limit", "pipeline"),
             ("analyst_review_cooldown_ms", "pipeline"),
             ("analyst_wave_cooldown_ms", "pipeline"),
@@ -2231,7 +2159,6 @@ env_root = "/tmp/env"
             ("verify_attempts", "pipeline"),
             ("verify_gql_attempts", "github"),
             ("verify_gql_pause_ms", "github"),
-            ("verify_pause_ms", "pipeline"),
         ] {
             let err = load_with_override(key, section, toml::Value::Integer(0))
                 .expect_err("нуль ключа отклонён на загрузке");
@@ -2459,7 +2386,7 @@ env_root = "/tmp/env"
         );
 
         let mixed = format!(
-            "{}\n[[project]]\nname = \"mixed\"\nboard = \"Задачи mixed\"\n",
+            "{}\n[[project]]\nname = \"mixed\"\nrepo = \"o/mixed\"\n",
             committed_config()
         );
         let cfg = parse_test_config(&mixed).expect("конфиг парсится");

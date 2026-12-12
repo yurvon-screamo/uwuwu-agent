@@ -35,10 +35,6 @@ fn spawn_server(port: u16) -> (Child, PathBuf, PathBuf) {
 poll_sec = 3600
 port = {port}
 
-[hub]
-repo = "a/b"
-driver = "memory"
-
 [executor]
 name = "node-a"
 url = "http://127.0.0.1:1"
@@ -65,7 +61,6 @@ peak = {{ enabled = false, start_min = 0, end_min = 0 }}
 
 [[project]]
 name = "p"
-board = "B"
 repo = "a/c"
 checkout = "/tmp/co"
 env_root = "/tmp/env"
@@ -91,7 +86,6 @@ lock_timeout_secs = 30
 
 [pipeline]
 peak_provider = "zai-coding-plan"
-sweep_batch_cap = 50
 budget_floor = 500
 env_gc_batch_cap = 20
 env_gc_verdict_deadline_ms = 900000
@@ -127,7 +121,6 @@ executor_unavailable_window_ms = 3600000
 executor_unavailable_cooldown_ms = 3600000
 task_env_command_budget_ms = 20000
 verify_attempts = 3
-verify_pause_ms = 1000
 state_cap = 5000
 spawns_max_per_hour = 10
 questions_enabled = false
@@ -182,6 +175,7 @@ asset_name_max_bytes = 120
         .env_remove("PORT")
         .env("UWUWU_SERVER_CONFIG", &cfg)
         .env("GH_TOKEN", "test")
+        .env("UWUWU_HUB_DRIVER", "memory")
         .env("UWUWU_OPENCODE_PASSWORD", "mockpass")
         .stdout(Stdio::from(
             std::fs::File::create(&log).expect("лог открыт"),
@@ -289,6 +283,7 @@ fn missing_required_section_fails_startup_with_section_name() {
         .env("UWUWU_SERVER_CONFIG", &cfg)
         .env("UWUWU_SERVER_STATE", dir.join("state.json"))
         .env("GH_TOKEN", "test")
+        .env("UWUWU_HUB_DRIVER", "memory")
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr_file))
         .spawn()

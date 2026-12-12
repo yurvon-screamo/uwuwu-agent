@@ -431,11 +431,6 @@ impl BoardStatusRenameUseCase {
         let mut lagged = false;
         let attempts = verify_attempts();
         for attempt in 0..attempts {
-            if attempt > 0 {
-                // пауза между контрольными чтениями — [pipeline] verify_pause_ms
-                self.clock
-                    .sleep_ms(crate::runtime_values::verify_pause_ms());
-            }
             // контрольное чтение после УЖЕ применённой мутации: транспортный
             // отказ не «ничего не произошло» — рамка журнала обязательна
             // (ревью #1447 раунд 2 Low-1)

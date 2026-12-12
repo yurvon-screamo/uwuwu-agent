@@ -1,5 +1,5 @@
 //! Мок-hub: доска/issues/поля в памяти (E2E-стенд без GitHub и rate-limit).
-//! Включается конфигом [hub] driver = "memory". Совместим с остальным
+//! Включается env UWUWU_HUB_DRIVER=memory. Совместим с остальным
 //! контуром: тик, MCP-инструменты, мок-агенты — всё через порты.
 
 use async_trait::async_trait;
@@ -9,6 +9,51 @@ use uwuwu_domain::{Depth, PrUrl, Priority, Slot, Status, Task, TaskFields};
 use uwuwu_usecase::{CommentRef, IssueView, RowRef};
 use uwuwu_usecase::{IssueFieldStore, TaskBoardRepo};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
+
+/// Имена полей сессий стенда (бывший github/fields, снесён с хабом #2349):
+/// мок несёт fm-карту полей для контура тика.
+pub const F_DEV_SESSION: &str = "Сессия dev";
+pub const F_REVIEW_SESSION: &str = "Сессия ревью";
+pub const F_PLAN_REVIEW_SESSION: &str = "Сессия план-ревью";
+pub const F_RESULT_REVIEW_SESSION: &str = "Сессия ревью кода";
+pub const F_TEST_REVIEW_SESSION: &str = "Сессия ревью тестов";
+pub const F_TEST_SESSION: &str = "Сессия тест";
+
+/// Канонические владельцы полей сессий. Design делит поле Dev.
+pub const SESSION_FIELD_SLOTS: [Slot; 5] = [
+    Slot::Dev,
+    Slot::PlanReview,
+    Slot::ResultReview,
+    Slot::TestReview,
+    Slot::Test,
+];
+
+/// Legacy-поле: имя для прогона, слот для мока.
+pub struct LegacyReviewSession {
+    pub field: &'static str,
+    pub slot: Slot,
+}
+
+pub const LEGACY_REVIEW_SESSION: LegacyReviewSession = LegacyReviewSession {
+    field: F_REVIEW_SESSION,
+    slot: Slot::PlanReview,
+};
+
+pub fn session_field_slot(field: &str) -> Option<Slot> {
+    SESSION_FIELD_SLOTS
+        .into_iter()
+        .find(|&slot| review_session_field(slot) == field)
+}
+
+pub fn review_session_field(slot: Slot) -> &'static str {
+    match slot {
+        Slot::Dev | Slot::Design => F_DEV_SESSION,
+        Slot::PlanReview => F_PLAN_REVIEW_SESSION,
+        Slot::ResultReview => F_RESULT_REVIEW_SESSION,
+        Slot::TestReview => F_TEST_REVIEW_SESSION,
+        Slot::Test => F_TEST_SESSION,
+    }
+}
 
 /// Состояние мок-хаба: строки «доски» (все имена досок → один стенд).
 #[derive(Default)]
@@ -1220,14 +1265,14 @@ impl IssueFieldStore for MemoryHub {
         self.with_state(|state| {
             let mut out = HashMap::new();
             if let Some(f) = state.fields.get(&number) {
-                for slot in crate::github::SESSION_FIELD_SLOTS {
-                    let name = crate::github::review_session_field(slot);
+                for slot in SESSION_FIELD_SLOTS {
+                    let name = review_session_field(slot);
                     if let Some(s) = f.session(slot) {
                         out.insert(name.into(), s.as_str().to_string());
                     }
                 }
                 // Legacy-когорта #1710: алиас план-слота остаётся на чтении.
-                let legacy = crate::github::LEGACY_REVIEW_SESSION;
+                let legacy = LEGACY_REVIEW_SESSION;
                 if let Some(s) = f.session(legacy.slot) {
                     out.insert(legacy.field.into(), s.as_str().to_string());
                 }
@@ -1293,8 +1338,8 @@ impl IssueFieldStore for MemoryHub {
             }
             let f = state.fields.entry(number).or_default();
             for (name, value) in patch {
-                let legacy = crate::github::LEGACY_REVIEW_SESSION;
-                let slot = crate::github::session_field_slot(name)
+                let legacy = LEGACY_REVIEW_SESSION;
+                let slot = session_field_slot(name)
                     .or_else(|| (*name == legacy.field).then_some(legacy.slot));
                 if let (Some(slot), Some(v)) = (slot, value) {
                     if let Some(s) = uwuwu_domain::SessionRef::parse(v) {
@@ -1913,7 +1958,7 @@ mod tests {
             .await
             .expect("поля");
         assert_eq!(
-            fields.get(crate::github::F_DEV_SESSION).map(String::as_str),
+            fields.get(F_DEV_SESSION).map(String::as_str),
             Some("ses_design1"),
             "Design-спавн виден как «Сессия dev»"
         );
@@ -2009,17 +2054,13 @@ mod tests {
         let hub = MemoryHub::with_seed(Some((10, Status::ReviewTesting)));
         hub.read_board("B").await.expect("сид");
         // Act
-        IssueFieldStore::store(
-            &hub,
-            10,
-            &[(crate::github::F_DEV_SESSION, Some("ses_dev".into()))],
-        )
-        .await
-        .expect("запись дев-поля");
+        IssueFieldStore::store(&hub, 10, &[(F_DEV_SESSION, Some("ses_dev".into()))])
+            .await
+            .expect("запись дев-поля");
         // Assert
         let fields = IssueFieldStore::load(&hub, 10).await.expect("поля");
         assert_eq!(
-            fields.get(crate::github::F_DEV_SESSION).map(String::as_str),
+            fields.get(F_DEV_SESSION).map(String::as_str),
             Some("ses_dev")
         );
         let task = hub.issue_fields(10).await.expect("issue_fields");
@@ -2036,7 +2077,7 @@ mod tests {
         // Arrange
         let hub = MemoryHub::with_seed(Some((12, Status::ReviewTesting)));
         hub.read_board("B").await.expect("сид");
-        let legacy = crate::github::LEGACY_REVIEW_SESSION;
+        let legacy = LEGACY_REVIEW_SESSION;
         // Act
         IssueFieldStore::store(&hub, 12, &[(legacy.field, Some("ses_plan".into()))])
             .await
@@ -2060,8 +2101,6 @@ mod tests {
     /// Перебор идёт по контракту — новый владелец попадает в пин сам.
     #[tokio::test]
     async fn every_canonical_session_field_roundtrips_to_its_owner() {
-        use crate::github::{review_session_field, SESSION_FIELD_SLOTS};
-
         // Arrange
         let hub = MemoryHub::with_seed(Some((13, Status::ReviewTesting)));
         hub.read_board("B").await.expect("сид");
@@ -2118,21 +2157,15 @@ mod tests {
         let fields = IssueFieldStore::load(&hub, 11).await.expect("поля");
         // Assert
         assert_eq!(
-            fields
-                .get(crate::github::F_PLAN_REVIEW_SESSION)
-                .map(String::as_str),
+            fields.get(F_PLAN_REVIEW_SESSION).map(String::as_str),
             Some("ses_plan")
         );
         assert_eq!(
-            fields
-                .get(crate::github::F_RESULT_REVIEW_SESSION)
-                .map(String::as_str),
+            fields.get(F_RESULT_REVIEW_SESSION).map(String::as_str),
             Some("ses_result")
         );
         assert_eq!(
-            fields
-                .get(crate::github::F_TEST_REVIEW_SESSION)
-                .map(String::as_str),
+            fields.get(F_TEST_REVIEW_SESSION).map(String::as_str),
             Some("ses_test")
         );
         // Act: снимаем только среднюю стадию
@@ -2142,20 +2175,16 @@ mod tests {
         let after = IssueFieldStore::load(&hub, 11).await.expect("поля после");
         // Assert
         assert_eq!(
-            after
-                .get(crate::github::F_PLAN_REVIEW_SESSION)
-                .map(String::as_str),
+            after.get(F_PLAN_REVIEW_SESSION).map(String::as_str),
             Some("ses_plan")
         );
         assert_eq!(
-            after.get(crate::github::F_RESULT_REVIEW_SESSION),
+            after.get(F_RESULT_REVIEW_SESSION),
             None,
             "result-поле снято"
         );
         assert_eq!(
-            after
-                .get(crate::github::F_TEST_REVIEW_SESSION)
-                .map(String::as_str),
+            after.get(F_TEST_REVIEW_SESSION).map(String::as_str),
             Some("ses_test")
         );
     }

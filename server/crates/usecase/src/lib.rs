@@ -65,7 +65,6 @@ pub use naming::{
     F_DIRECT, F_FACT_TRACK, F_PRIORITY, TASK_TYPES,
 };
 pub use pipeline::env_gc;
-pub use pipeline::sweeper;
 pub use pipeline::{
     executor::ExecutorLoudness, incident::IncidentLoudness, AnalystBoard, AnalystReviewUseCase,
     AnalystUseCase, BoardPlan, DreamerBoard, DreamerUseCase, Mode, TaskDreamerDeps, TickOutcome,

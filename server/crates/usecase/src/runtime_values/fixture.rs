@@ -9,7 +9,6 @@ pub fn test_values() -> RuntimeValues {
     RuntimeValues {
         poll_sec: 180,
         verify_attempts: 3,
-        verify_pause_ms: 1000,
         clean_cap: 50,
         spawns_max_per_hour: 10,
         sidecar_timeout_ms: 120_000,

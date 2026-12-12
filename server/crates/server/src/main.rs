@@ -91,30 +91,6 @@ fn main() -> Result<(), BootError> {
         }
     }
     let secrets = cfg.secrets()?;
-    // Одноразовый режим wiki-import (uwuwu#2216, S4/S5): миграции и импорт
-    // архива хаба в БД из DATABASE_URL, затем выход. Репетиция переключения
-    // и тесты импорта; полный сервер не поднимается.
-    if std::env::args().any(|a| a == "wiki-import") {
-        let pool =
-            db::open_pool(&secrets.database_url).map_err(|e| BootError::Runtime(e.to_string()))?;
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| BootError::Runtime(e.to_string()))?;
-        return rt
-            .block_on(async {
-                db::migrations::migrate(&secrets.database_url).await?;
-                wiki::bootstrap::ensure_imported(
-                    &pool,
-                    &cfg.hub.repo,
-                    "main",
-                    &secrets.gh_token,
-                    true,
-                )
-                .await
-            })
-            .map_err(|e| BootError::Runtime(e.to_string()));
-    }
     let plan = Arc::new(cfg.to_tick_plan().map_err(BootError::Runtime)?);
     tracing::info!(
         event = "server.started",
@@ -332,76 +308,28 @@ fn build_secrets_usecase(
     }
 }
 
-/// Одноразовый импорт хаба (#1531 С8): UWUWU_IMPORT_HUB=1 — импорт и выход.
-/// Вынесено из run() под гейт размеров (ревью раунд 2, Common-2).
-async fn run_import_if_requested(
-    cfg: &Config,
-    secrets: &config::Secrets,
-    plan: &uwuwu_usecase::TickPlan,
-) -> Result<bool, String> {
-    // Одноразовый импорт хаба (#1531 С8): UWUWU_IMPORT_HUB=1 — импорт и выход.
-    if std::env::var("UWUWU_IMPORT_HUB").is_ok_and(|v| v == "1") {
-        let delta = std::env::var("UWUWU_IMPORT_DELTA").is_ok_and(|v| v == "1");
-        let boards: Vec<(String, String)> = plan
-            .boards
-            .iter()
-            .map(|b| (b.project.clone(), b.board.clone()))
-            .collect();
-        let source_hub = github::GitHubHub::new(cfg.hub.repo.clone(), secrets.gh_token.clone());
-        let report = board::import::import_hub(
-            &secrets.database_url,
-            &cfg.hub.repo,
-            &secrets.gh_token,
-            &boards,
-            delta,
-            &source_hub,
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-        tracing::info!(
-            event = "hub.import.done",
-            tasks = report.tasks,
-            comments = report.comments,
-            sessions = report.sessions,
-            goals = report.goals,
-            delta,
-            "Импорт хаба в PostgreSQL завершён"
-        );
-        println!(
-            "import done: tasks={} comments={} sessions={} goals={} delta={}",
-            report.tasks, report.comments, report.sessions, report.goals, delta
-        );
-        return Ok(true);
-    }
-    Ok(false)
-}
-
-/// Проводка носителя задач: memory | postgres | github хабы и пул.
+/// Проводка носителя задач: memory (стенд) | postgres (прод) и пул.
 struct BoardWiring {
     board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
     field_store: Arc<dyn uwuwu_usecase::IssueFieldStore>,
     memory_hub: Option<Arc<mockhub::MemoryHub>>,
-    github_hub: Option<Arc<github::GitHubHub>>,
     pg_hub: Option<Arc<board::PostgresBoard>>,
     pg_pool: Option<deadpool_postgres::Pool>,
 }
 
 /// Сборка доски и пула PostgreSQL (вынесено из run(), гейт размеров).
 async fn build_board_wiring(
-    cfg: &Config,
     secrets: &config::Secrets,
     plan: &uwuwu_usecase::TickPlan,
 ) -> Result<BoardWiring, String> {
-    let use_memory_hub = cfg.hub.driver == "memory";
+    let use_memory_hub = config::hub_memory_env().map_err(|e| e.to_string())?;
     let memory_hub: Option<Arc<mockhub::MemoryHub>> = if use_memory_hub {
         Some(Arc::new(mockhub::MemoryHub::from_env()))
     } else {
         None
     };
-    let mut github_hub: Option<Arc<github::GitHubHub>> = None;
-    let use_pg_hub = cfg.hub.driver == "postgres";
-    // Пул PostgreSQL для драйверов postgres/github собирается до доски:
-    // postgres-доска (#1531) и вики делят один инстанс и пул.
+    // Пул PostgreSQL собирается до доски: доска задач (#1531) и вики
+    // делят один инстанс и пул.
     let pg_pool: Option<deadpool_postgres::Pool> = if memory_hub.is_some() {
         None
     } else {
@@ -423,7 +351,7 @@ async fn build_board_wiring(
                 mem.clone() as Arc<dyn uwuwu_usecase::IssueFieldStore>,
             )
         }
-        None if use_pg_hub => {
+        None => {
             let pool = pg_pool.clone().expect("pg pool собран вне memory-режима");
             let boards_cfg: Vec<(String, String)> = plan
                 .boards
@@ -438,23 +366,11 @@ async fn build_board_wiring(
                 pg as Arc<dyn uwuwu_usecase::IssueFieldStore>,
             )
         }
-        None => {
-            let gh = Arc::new(github::GitHubHub::new(
-                cfg.hub.repo.clone(),
-                secrets.gh_token.clone(),
-            ));
-            github_hub = Some(gh.clone());
-            (
-                gh.clone() as Arc<dyn uwuwu_usecase::TaskBoardRepo>,
-                gh.fields() as Arc<dyn uwuwu_usecase::IssueFieldStore>,
-            )
-        }
     };
     Ok(BoardWiring {
         board,
         field_store,
         memory_hub,
-        github_hub,
         pg_hub,
         pg_pool,
     })
@@ -476,7 +392,6 @@ struct ToolHubParts {
     rename_preimages: Arc<rename_journal::JsonStatusPreImages>,
     memory_hub: Option<Arc<mockhub::MemoryHub>>,
     pg_hub: Option<Arc<board::PostgresBoard>>,
-    github_hub: Option<Arc<github::GitHubHub>>,
     spawn_models: Arc<uwuwu_usecase::SpawnModels>,
     projects_checkout: std::collections::HashMap<String, String>,
     cup: usize,
@@ -508,7 +423,6 @@ fn build_tool_hub(
         rename_preimages,
         memory_hub,
         pg_hub,
-        github_hub,
         spawn_models,
         projects_checkout,
         cup,
@@ -540,14 +454,8 @@ fn build_tool_hub(
             // driver-независимо: gh-хаб и memory-хаб несут CleanBoardRepo
             clean: match &memory_hub {
                 Some(mem) => mem.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
-                None => {
-                    if let Some(pg) = &pg_hub {
-                        pg.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>
-                    } else {
-                        github_hub.clone().expect("gh-хаб собран при driver=github")
-                            as Arc<dyn uwuwu_usecase::CleanBoardRepo>
-                    }
-                }
+                None => pg_hub.clone().expect("pg-хаб собран вне memory-режима")
+                    as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
             },
             journals: clean_journals,
             boards: boards_cfg.clone(),
@@ -557,14 +465,8 @@ fn build_tool_hub(
             // rename статуса канбана (#1447): driver-независимо, как clean
             repo: match &memory_hub {
                 Some(mem) => mem.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
-                None => {
-                    if let Some(pg) = &pg_hub {
-                        pg.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>
-                    } else {
-                        github_hub.clone().expect("gh-хаб собран при driver=github")
-                            as Arc<dyn uwuwu_usecase::BoardStatusRepo>
-                    }
-                }
+                None => pg_hub.clone().expect("pg-хаб собран вне memory-режима")
+                    as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
             },
             journal: rename_preimages,
             boards: boards_cfg.clone(),
@@ -581,7 +483,6 @@ fn build_tool_hub(
 /// Сборка сайдкаров тика (вынесено из run() под гейт сложности, раунд 4).
 /// Поля конфига, читаемые сборкой сайдкаров (вид cfg из run()).
 struct SidecarCfgView {
-    sweep_days: u32,
     env_gc_hours: u32,
     env_gc_observe: bool,
     pipeline: config::PipelineCfg,
@@ -600,7 +501,6 @@ struct SidecarDeps {
     board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
     usecase: Arc<uwuwu_usecase::TickUseCase>,
     semantic_backend: Option<Arc<dyn uwuwu_usecase::SemanticBackend>>,
-    sweep_days: u32,
     env_gc_hours: u32,
     env_gc_observe: bool,
     pipeline: config::PipelineCfg,
@@ -620,14 +520,12 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
         board,
         usecase,
         semantic_backend,
-        sweep_days,
         env_gc_hours,
         env_gc_observe,
         pipeline,
         compact,
     } = deps;
     let cfg = SidecarCfgView {
-        sweep_days,
         env_gc_hours,
         env_gc_observe,
         pipeline,
@@ -798,60 +696,6 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
             }),
         });
     }
-    {
-        // клин холодного ящика (#1293): терминальные строки старше
-        // sweep_days суток уходят в архив Projects v2 — снапшот несёт
-        // активный контур. sweep_days = 0 — kill-switch: sidecar вообще
-        // не создаётся (дефолт serde 0 = выкл; боевой конфиг — 7).
-        // Обратите внимание: observe-гейт здесь **внутренний**
-        // (sweep_board логирует кандидатов и не мутирует), не общий
-        // no-op `if is_observe { return }` — observe-фаза обязана
-        // показывать кандидатов
-        if cfg.sweep_days > 0 {
-            let sweep_board_repo = board.clone();
-            let sweep_boards = plan.boards.clone();
-            let sweep_clock = clock.clone();
-            sidecars.push(Sidecar {
-                name: "sweeper".into(),
-                timeout: Some(sidecar_timeout()),
-                tick: Box::new(move || {
-                    let board = sweep_board_repo.clone();
-                    let boards = sweep_boards.clone();
-                    let clock = sweep_clock.clone();
-                    Box::pin(async move {
-                        let now_ms = clock.now_ms();
-                        // Дебаг-гейт одной строки (как у тика): UWUWU_ONLY_TASK
-                        // — клин действует только по ней; живая проба против
-                        // реального репо не запускает сотенную первую волну
-                        let only = std::env::var("UWUWU_ONLY_TASK")
-                            .ok()
-                            .and_then(|v| v.trim().parse::<u64>().ok());
-                        for b in &boards {
-                            let mut tasks = board.read_board(&b.board).await?;
-                            if let Some(n) = only {
-                                tasks.retain(|t| t.number() == n);
-                            }
-                            uwuwu_usecase::sweeper::sweep_board(
-                                board.as_ref(),
-                                &b.board,
-                                &tasks,
-                                uwuwu_usecase::sweeper::SweepPolicy {
-                                    now_ms,
-                                    age_days: cfg.sweep_days,
-                                    observe: is_observe,
-                                    batch_cap: cfg.pipeline.sweep_batch_cap,
-                                    budget_floor: cfg.pipeline.budget_floor,
-                                },
-                            )
-                            .await?;
-                        }
-                        Ok(())
-                    })
-                }),
-            });
-        }
-    }
-
     // env-gc (#1431): снос env терминальных строк по доскам конфига.
     // Отдельная tokio-задача, не Sidecar: rm мульти-ГБ каталогов идёт
     // за 120-секундным капом сайдкар-тика. env_gc_hours = 0 — kill-switch:
@@ -927,14 +771,10 @@ async fn run(
     plan: Arc<uwuwu_usecase::TickPlan>,
     config_path: PathBuf,
 ) -> Result<(), String> {
-    if run_import_if_requested(&cfg, &secrets, &plan).await? {
-        return Ok(());
-    }
-    let wiring = build_board_wiring(&cfg, &secrets, &plan).await?;
+    let wiring = build_board_wiring(&secrets, &plan).await?;
     let board = wiring.board;
     let field_store = wiring.field_store;
     let memory_hub = wiring.memory_hub;
-    let github_hub = wiring.github_hub;
     let pg_hub = wiring.pg_hub;
     let pg_pool = wiring.pg_pool;
     // Исполнители и роутер «проект → executor» (#1203)
@@ -1010,52 +850,25 @@ async fn run(
     let task_view = Arc::new(uwuwu_usecase::TaskView::new(
         board.clone(),
         boards_cfg.clone(),
-        cfg.hub.repo.clone(),
+        String::new(),
     ));
-    // Реестр целей (#1216): milestones hub-репо, префикс [проект] в
-    // тайтле; memory-стенд отвечает «не заведены» (GoalsRepo мок-реализация).
+    // Реестр целей: PG goals-таблица; memory-стенд отвечает «не заведены»
+    // (GoalsRepo мок-реализация).
     let goals_repo: Arc<dyn uwuwu_usecase::GoalsRepo> = match &memory_hub {
         Some(mem) => mem.clone(),
-        None => {
-            if let Some(pg) = &pg_hub {
-                pg.clone()
-            } else {
-                github_hub
-                    .clone()
-                    .expect("github hub построен вне memory-режима")
-            }
-        }
+        None => pg_hub.clone().expect("pg-хаб собран вне memory-режима"),
     };
     let goals_view = Arc::new(uwuwu_usecase::GoalsView::new(
         goals_repo,
         boards_cfg.iter().map(|(p, _)| p.clone()).collect(),
-        if pg_hub.is_some() {
-            String::new()
-        } else {
-            format!("https://github.com/{}/milestones", cfg.hub.repo)
-        },
+        String::new(),
     ));
     // PostgreSQL вики и поиска (uwuwu#2216): пул и миграции до адаптеров,
     // одноразовый импорт на буте по метке db_meta (флаг env только до
     // переключения). Вне memory-драйвера DATABASE_URL обязателен (secrets).
     let wiki_pool: Option<deadpool_postgres::Pool> = match memory_hub {
         Some(_) => None,
-        None => {
-            let pool = pg_pool.clone().expect("pg pool собран выше");
-            let bootstrap_flag = std::env::var("UWUWU_WIKI_BOOTSTRAP")
-                .map(|v| v == "1")
-                .unwrap_or(false);
-            wiki::bootstrap::ensure_imported(
-                &pool,
-                &cfg.hub.repo,
-                "main",
-                &secrets.gh_token,
-                bootstrap_flag,
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-            Some(pool)
-        }
+        None => Some(pg_pool.clone().expect("pg pool собран выше")),
     };
     let wiki: Arc<dyn uwuwu_usecase::WikiRepo> = match &memory_hub {
         Some(mem) => mem.clone(),
@@ -1073,15 +886,10 @@ async fn run(
         Some(url) => {
             let embed: Arc<dyn search::Embedder> =
                 Arc::new(search::OllamaEmbeddings::new(url, search::embed_model()));
-            // github-хаб индексирует и задачи (юзер-стори «по вики/задачам»)
-            let issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>> = github_hub
+            // PG-хаб индексирует и задачи (юзер-стори «по вики/задачам»)
+            let issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>> = pg_hub
                 .clone()
-                .map(|gh| gh as Arc<dyn uwuwu_usecase::IssueIndexSource>)
-                .or_else(|| {
-                    pg_hub
-                        .clone()
-                        .map(|pg| pg as Arc<dyn uwuwu_usecase::IssueIndexSource>)
-                });
+                .map(|pg| pg as Arc<dyn uwuwu_usecase::IssueIndexSource>);
             let pool = wiki_pool
                 .clone()
                 .ok_or_else(|| "semantic: PostgreSQL-пул недоступен в memory-режиме".to_string())?;
@@ -1136,7 +944,6 @@ async fn run(
         rename_preimages,
         memory_hub: memory_hub.clone(),
         pg_hub: pg_hub.clone(),
-        github_hub: github_hub.clone(),
         spawn_models: spawn_models.clone(),
         projects_checkout: plan
             .boards
@@ -1218,7 +1025,6 @@ async fn run(
         board: board.clone(),
         usecase: usecase.clone(),
         semantic_backend: semantic_backend.clone(),
-        sweep_days: cfg.sweep_days,
         env_gc_hours: cfg.env_gc_hours,
         env_gc_observe: cfg.env_gc_observe,
         pipeline: cfg.pipeline.clone(),

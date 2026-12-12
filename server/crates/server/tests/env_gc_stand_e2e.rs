@@ -55,7 +55,7 @@ async fn gone_marks_survive_passes_and_tail_reaches_the_script() {
     // 21 строка закрыта 3 суток назад (кандидаты при env_gc_hours = 1;
     // батч-кап 20), 21-я — за капом первого прохода
     let seed: String = (3001..=3021u32)
-        .map(|n| format!("stand:{n}:Done:low:3"))
+        .map(|n| format!("Задачи stand:{n}:Done:low:3"))
         .collect::<Vec<_>>()
         .join(";");
     let stand = spawn_stand(

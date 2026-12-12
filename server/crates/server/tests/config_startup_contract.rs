@@ -165,8 +165,8 @@ fn extra_key_in_required_section_refuses_start_naming_the_key() {
         "extra",
         |src| {
             src.replace(
-                "sweep_batch_cap = 50",
-                "sweep_batch_cap = 50\nuwuwu_tester_extra = 1",
+                "env_gc_batch_cap = 20",
+                "env_gc_batch_cap = 20\nuwuwu_tester_extra = 1",
             )
         },
         "uwuwu_tester_extra",

@@ -18,7 +18,6 @@ macro_rules! value {
 
 value!(poll_sec, u64);
 value!(verify_attempts, usize);
-value!(verify_pause_ms, u64);
 value!(clean_cap, usize);
 value!(spawns_max_per_hour, usize);
 value!(sidecar_timeout_ms, u64);
