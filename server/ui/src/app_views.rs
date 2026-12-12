@@ -1,11 +1,12 @@
-//! Цели, расписание и модалки (#1531 С7).
+//! Цели, расписание и модалки (#1531 С7; визуал — макет Stitch, #2370).
 
 use super::app::{
-    enum_combo, App, CronModal, GoalModal, SaveKind, COMPLEXITY_OPTIONS, DEPTH_OPTIONS,
+    enum_combo_w, App, CronModal, GoalModal, SaveKind, COMPLEXITY_OPTIONS, DEPTH_OPTIONS,
     KIND_OPTIONS, PRIORITY_OPTIONS,
 };
 use crate::api::{CronRow, GoalRow};
 use crate::theme;
+use crate::widgets;
 use egui::{RichText, ScrollArea};
 
 enum RowAction {
@@ -14,11 +15,73 @@ enum RowAction {
     Delete,
 }
 
-fn fmt_ms(ms: Option<i64>) -> String {
-    match ms {
-        None => "—".to_string(),
-        Some(v) => format!("{v}"),
-    }
+/// Центрированная колонка страниц «Цели»/«Расписание» (max-w-5xl макета).
+fn page_column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let w = ui.available_width().min(1024.0);
+    let side = ((ui.available_width() - w) / 2.0).max(0.0);
+    ui.horizontal_top(|ui| {
+        ui.add_space(side);
+        ui.allocate_ui_with_layout(
+            egui::vec2(w, ui.available_height()),
+            egui::Layout::top_down(egui::Align::Min),
+            add,
+        );
+    });
+}
+
+/// Шапка страницы списка: eyebrow, заголовок со счётчиком, первичная кнопка.
+fn page_header(
+    ui: &mut egui::Ui,
+    glyph: &str,
+    eyebrow: &str,
+    title: &str,
+    count_text: String,
+    button_text: &str,
+) -> bool {
+    widgets::eyebrow(ui, glyph, eyebrow);
+    ui.add_space(6.0);
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).size(26.0).strong());
+        widgets::count_chip(ui, &count_text, theme::SKY);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            clicked = widgets::primary_button(ui, button_text);
+        });
+    });
+    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(4.0);
+    clicked
+}
+
+/// Иконки действий строки списка (карандаш/крест макета), приглушённые.
+fn row_icons(ui: &mut egui::Ui) -> RowAction {
+    let mut action = RowAction::None;
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if widgets::text_button(ui, RichText::new("✕").color(theme::TEXT_DIM)) {
+            action = RowAction::Delete;
+        }
+        if widgets::text_button(ui, RichText::new("✎").color(theme::TEXT_DIM)) {
+            action = RowAction::Edit;
+        }
+    });
+    action
+}
+
+fn panel_frame(fill: egui::Color32, stroke: egui::Stroke) -> egui::Frame {
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(egui::CornerRadius::ZERO)
+        .inner_margin(egui::Margin::same(16))
+}
+
+/// Поле модалки одним блоком: подпись сверху, ввод — от вызывающего.
+fn field(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui)) {
+    widgets::field_label(ui, label);
+    ui.add_space(4.0);
+    value(ui);
+    ui.add_space(12.0);
 }
 
 impl App {
@@ -26,8 +89,17 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("＋ Цель").clicked() {
+                crate::backdrop::paint(ui.painter(), ui.max_rect());
+                page_column(ui, |ui| {
+                    let count_text = widgets::plural(self.goals.len(), "цель", "цели", "целей");
+                    if page_header(
+                        ui,
+                        "✦",
+                        "OBJECTIVES  //  ВЕКТОРЫ РАЗВИТИЯ",
+                        "Цели",
+                        count_text,
+                        "+  Новая цель",
+                    ) {
                         self.goal_modal = GoalModal {
                             open: true,
                             id: None,
@@ -36,90 +108,117 @@ impl App {
                             status: "open".into(),
                         };
                     }
-                });
-                ScrollArea::vertical()
-                    .id_salt("goals-scroll")
-                    .show(ui, |ui| {
-                        let mut edit: Option<GoalRow> = None;
-                        let mut del: Option<i64> = None;
-                        for g in self.goals.clone() {
-                            match self.goal_row(ui, &g) {
-                                RowAction::Edit => edit = Some(g.clone()),
-                                RowAction::Delete => del = Some(g.id),
-                                RowAction::None => {}
+                    ScrollArea::vertical()
+                        .id_salt("goals-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if self.goals.is_empty() {
+                                ui.add_space(48.0);
+                                ui.label(RichText::new("пусто").color(theme::TEXT_DIM));
                             }
-                        }
-                        if let Some(g) = edit {
-                            self.goal_modal = GoalModal {
-                                open: true,
-                                id: Some(g.id),
-                                title: g.title,
-                                body: g.body,
-                                status: g.status,
-                            };
-                        }
-                        if let Some(id) = del {
-                            self.api.spawn_send(
-                                self.tx(),
-                                "DELETE".into(),
-                                format!("/api/projects/{}/goals/{id}", self.project),
-                                serde_json::json!({}),
-                            );
-                        }
-                    });
+                            let mut edit: Option<GoalRow> = None;
+                            let mut del: Option<i64> = None;
+                            for g in self.goals.clone() {
+                                match self.goal_row(ui, &g) {
+                                    RowAction::Edit => edit = Some(g.clone()),
+                                    RowAction::Delete => del = Some(g.id),
+                                    RowAction::None => {}
+                                }
+                            }
+                            if let Some(g) = edit {
+                                self.goal_modal = GoalModal {
+                                    open: true,
+                                    id: Some(g.id),
+                                    title: g.title,
+                                    body: g.body,
+                                    status: g.status,
+                                };
+                            }
+                            if let Some(id) = del {
+                                self.api.spawn_send(
+                                    self.tx(),
+                                    "DELETE".into(),
+                                    format!("/api/projects/{}/goals/{id}", self.project),
+                                    serde_json::json!({}),
+                                );
+                            }
+                        });
+                });
             });
     }
 
     fn goal_row(&mut self, ui: &mut egui::Ui, g: &GoalRow) -> RowAction {
-        let label = if g.status == "closed" {
-            "Достигнута"
+        let (label, pill) = if g.status == "closed" {
+            ("Достигнута", theme::pill(theme::SUCCESS))
         } else {
-            "В работе"
+            ("В работе", theme::pill(theme::MINT))
         };
         let mut action = RowAction::None;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("#{} {}", g.id, g.title)).strong());
-            ui.label(RichText::new(label).color(theme::TEXT_DIM));
-            if ui.button("✎").clicked() {
-                action = RowAction::Edit;
-            }
-            if ui.button("🗑").clicked() {
-                action = RowAction::Delete;
+        panel_frame(
+            theme::alpha(theme::SURFACE_LOW, 205),
+            egui::Stroke::new(1.0, theme::BORDER),
+        )
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("✦").color(theme::MINT));
+                widgets::pill(ui, label, &pill);
+                action = row_icons(ui);
+            });
+            ui.add_space(8.0);
+            ui.label(RichText::new(&g.title).size(17.0).strong());
+            if !g.body.is_empty() {
+                ui.add_space(4.0);
+                ui.label(RichText::new(&g.body).color(theme::TEXT_DIM));
             }
         });
-        if !g.body.is_empty() {
-            ui.label(&g.body);
-        }
-        ui.separator();
+        ui.add_space(12.0);
         action
     }
 
     fn cron_row(&mut self, ui: &mut egui::Ui, c: &CronRow) -> RowAction {
         let mut action = RowAction::None;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(&c.title).strong());
-            ui.label(
-                RichText::new(format!("{} · {}", c.schedule, c.project))
-                    .color(theme::TEXT_DIM)
-                    .monospace(),
-            );
-            if ui.button("✎").clicked() {
-                action = RowAction::Edit;
-            }
-            if ui.button("🗑").clicked() {
-                action = RowAction::Delete;
-            }
+        panel_frame(
+            theme::alpha(theme::SURFACE_LOW, 205),
+            egui::Stroke::new(1.0, theme::BORDER),
+        )
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("◈").color(theme::MINT));
+                ui.label(RichText::new(&c.title).strong());
+                action = row_icons(ui);
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                egui::Frame::new()
+                    .fill(theme::alpha(theme::SURFACE_HIGHEST, 140))
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::ZERO)
+                    .inner_margin(egui::Margin::symmetric(8, 2))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(&c.schedule)
+                                .monospace()
+                                .size(12.0)
+                                .color(theme::MINT),
+                        );
+                    });
+                ui.add_space(6.0);
+                ui.label(RichText::new("Прошлый:").color(theme::TEXT_DIM));
+                ui.label(
+                    RichText::new(widgets::fmt_dt_short(c.last_fire_ms))
+                        .monospace()
+                        .color(theme::TEXT),
+                );
+                ui.add_space(10.0);
+                ui.label(RichText::new("Следующий:").color(theme::TEXT_DIM));
+                ui.label(
+                    RichText::new(widgets::fmt_dt_short(c.next_fire_ms))
+                        .monospace()
+                        .color(theme::TEXT),
+                );
+            });
         });
-        ui.label(
-            RichText::new(format!(
-                "последний: {} · следующий: {}",
-                fmt_ms(c.last_fire_ms),
-                fmt_ms(c.next_fire_ms)
-            ))
-            .color(theme::TEXT_DIM)
-            .small(),
-        );
-        ui.separator();
+        ui.add_space(10.0);
         action
     }
 
@@ -127,51 +226,67 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
             .show(ui, |ui| {
-                if ui.button("＋ Расписание").clicked() {
-                    self.cron_modal = CronModal {
-                        open: true,
-                        name: String::new(),
-                        editing: false,
-                        title: String::new(),
-                        schedule: String::new(),
-                        project: self.project.clone(),
-                        agent: "developer".into(),
-                        body: String::new(),
-                    };
-                }
-                ScrollArea::vertical()
-                    .id_salt("crons-scroll")
-                    .show(ui, |ui| {
-                        let mut edit: Option<CronRow> = None;
-                        let mut del: Option<String> = None;
-                        for c in self.crons.clone() {
-                            match self.cron_row(ui, &c) {
-                                RowAction::Edit => edit = Some(c.clone()),
-                                RowAction::Delete => del = Some(c.name.clone()),
-                                RowAction::None => {}
+                crate::backdrop::paint(ui.painter(), ui.max_rect());
+                page_column(ui, |ui| {
+                    let count_text = widgets::plural(self.crons.len(), "задача", "задачи", "задач");
+                    if page_header(
+                        ui,
+                        "⌘",
+                        "CRON  //  ПЛАНИРОВЩИК ЗАДАЧ",
+                        "Расписание",
+                        count_text,
+                        "+  Добавить",
+                    ) {
+                        self.cron_modal = CronModal {
+                            open: true,
+                            name: String::new(),
+                            editing: false,
+                            title: String::new(),
+                            schedule: String::new(),
+                            project: self.project.clone(),
+                            agent: "developer".into(),
+                            body: String::new(),
+                        };
+                    }
+                    ScrollArea::vertical()
+                        .id_salt("crons-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if self.crons.is_empty() {
+                                ui.add_space(48.0);
+                                ui.label(RichText::new("пусто").color(theme::TEXT_DIM));
                             }
-                        }
-                        if let Some(c) = edit {
-                            self.cron_modal = CronModal {
-                                open: true,
-                                name: c.name,
-                                editing: true,
-                                title: c.title,
-                                schedule: c.schedule,
-                                project: c.project,
-                                agent: c.agent.clone().unwrap_or_else(|| "developer".into()),
-                                body: c.body,
-                            };
-                        }
-                        if let Some(name) = del {
-                            self.api.spawn_send(
-                                self.tx(),
-                                "DELETE".into(),
-                                format!("/api/crons/{name}"),
-                                serde_json::json!({}),
-                            );
-                        }
-                    });
+                            let mut edit: Option<CronRow> = None;
+                            let mut del: Option<String> = None;
+                            for c in self.crons.clone() {
+                                match self.cron_row(ui, &c) {
+                                    RowAction::Edit => edit = Some(c.clone()),
+                                    RowAction::Delete => del = Some(c.name.clone()),
+                                    RowAction::None => {}
+                                }
+                            }
+                            if let Some(c) = edit {
+                                self.cron_modal = CronModal {
+                                    open: true,
+                                    name: c.name,
+                                    editing: true,
+                                    title: c.title,
+                                    schedule: c.schedule,
+                                    project: c.project,
+                                    agent: c.agent.clone().unwrap_or_else(|| "developer".into()),
+                                    body: c.body,
+                                };
+                            }
+                            if let Some(name) = del {
+                                self.api.spawn_send(
+                                    self.tx(),
+                                    "DELETE".into(),
+                                    format!("/api/crons/{name}"),
+                                    serde_json::json!({}),
+                                );
+                            }
+                        });
+                });
             });
     }
 
@@ -183,187 +298,318 @@ impl App {
     }
 
     fn new_task_modal(&mut self, ctx: &egui::Context) {
-        if self.new_task.open {
-            let mut open_new_task = self.new_task.open;
-            // Большое окно без сворачивания (#2368): поля — выпадашки,
-            // значения строго типизированы на сервере.
-            egui::Window::new("Новая задача")
-                .open(&mut open_new_task)
-                .collapsible(false)
-                .default_width(560.0)
-                .default_height(640.0)
-                .show(ctx, |ui| {
-                    ui.set_max_width(560.0);
-                    ui.label("Название");
+        if !self.new_task.open {
+            return;
+        }
+        // direct/draft несовместимы с не-полной глубиной (#2372).
+        if self.new_task.direct || self.new_task.draft {
+            self.new_task.depth = "full".into();
+        }
+        let depth_on = !(self.new_task.direct || self.new_task.draft);
+        let can_create = !self.new_task.title.trim().is_empty();
+        let outcome = widgets::modal_window(
+            ctx,
+            "Новая задача",
+            &mut self.new_task.open,
+            640.0,
+            |ui, out| {
+                field(ui, "Название", |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.new_task.title)
                             .desired_width(f32::INFINITY),
                     );
-                    ui.add_space(8.0);
-                    ui.label("Тип");
-                    enum_combo(ui, "new_task_kind", &mut self.new_task.kind, &KIND_OPTIONS);
-                    ui.add_space(8.0);
-                    ui.label("Приоритет");
-                    enum_combo(
-                        ui,
-                        "new_task_priority",
-                        &mut self.new_task.priority,
-                        &PRIORITY_OPTIONS,
-                    );
-                    ui.add_space(8.0);
-                    ui.label("Сложность");
-                    enum_combo(
-                        ui,
-                        "new_task_complexity",
-                        &mut self.new_task.complexity,
-                        &COMPLEXITY_OPTIONS,
-                    );
-                    ui.add_space(8.0);
-                    ui.checkbox(&mut self.new_task.direct, "Прямая задача (сразу в работе)");
-                    ui.checkbox(
-                        &mut self.new_task.draft,
-                        "Черновик (вне пайплайна до подъёма владельцем)",
-                    );
-                    ui.add_space(8.0);
-                    ui.label("Глубина");
-                    // direct/draft несовместимы с не-полной глубиной (#2372).
-                    if self.new_task.direct || self.new_task.draft {
-                        self.new_task.depth = "full".into();
-                    }
-                    let depth_on = !(self.new_task.direct || self.new_task.draft);
-                    ui.add_enabled_ui(depth_on, |ui| {
-                        enum_combo(ui, "new_task_depth", &mut self.new_task.depth, &DEPTH_OPTIONS);
+                });
+                ui.columns(2, |cols| {
+                    field(&mut cols[0], "Тип", |ui| {
+                        enum_combo_w(
+                            ui,
+                            "new_task_kind",
+                            &mut self.new_task.kind,
+                            &KIND_OPTIONS,
+                            280.0,
+                        );
                     });
-                    ui.add_space(8.0);
-                    ui.checkbox(&mut self.new_task.automerge, "Автомерж");
-                    ui.add_space(8.0);
-                    ui.label("Постановка");
+                    field(&mut cols[1], "Глубина", |ui| {
+                        ui.add_enabled_ui(depth_on, |ui| {
+                            enum_combo_w(
+                                ui,
+                                "new_task_depth",
+                                &mut self.new_task.depth,
+                                &DEPTH_OPTIONS,
+                                280.0,
+                            );
+                        });
+                    });
+                });
+                ui.columns(3, |cols| {
+                    field(&mut cols[0], "Приоритет", |ui| {
+                        enum_combo_w(
+                            ui,
+                            "new_task_priority",
+                            &mut self.new_task.priority,
+                            &PRIORITY_OPTIONS,
+                            180.0,
+                        );
+                    });
+                    field(&mut cols[1], "Сложность", |ui| {
+                        enum_combo_w(
+                            ui,
+                            "new_task_complexity",
+                            &mut self.new_task.complexity,
+                            &COMPLEXITY_OPTIONS,
+                            180.0,
+                        );
+                    });
+                    field(&mut cols[2], "Автомерж", |ui| {
+                        let mut am = if self.new_task.automerge {
+                            "да"
+                        } else {
+                            "нет"
+                        }
+                        .to_string();
+                        enum_combo_w(
+                            ui,
+                            "new_task_automerge",
+                            &mut am,
+                            &[("да", "да"), ("нет", "нет")],
+                            180.0,
+                        );
+                        self.new_task.automerge = am == "да";
+                    });
+                });
+                ui.checkbox(&mut self.new_task.direct, "Прямая задача (сразу в работе)");
+                ui.checkbox(
+                    &mut self.new_task.draft,
+                    "Черновик (вне пайплайна до подъёма владельцем)",
+                );
+                ui.add_space(12.0);
+                field(ui, "Постановка", |ui| {
                     ui.add_sized(
                         [ui.available_width(), 180.0],
                         egui::TextEdit::multiline(&mut self.new_task.statement)
+                            .font(egui::FontId::monospace(13.0))
                             .desired_width(f32::INFINITY),
                     );
-                    ui.add_space(8.0);
-                    ui.label("Итог");
+                });
+                field(ui, "Итог", |ui| {
                     ui.add_sized(
-                        [ui.available_width(), 120.0],
+                        [ui.available_width(), 90.0],
                         egui::TextEdit::multiline(&mut self.new_task.result)
                             .desired_width(f32::INFINITY),
                     );
-                    ui.add_space(12.0);
-                    let can_create = !self.new_task.title.trim().is_empty();
-                    if ui
-                        .add_enabled(can_create, egui::Button::new("Создать"))
-                        .clicked()
-                    {
-                        self.save_pending = Some(SaveKind::NewTask);
-                        self.api.spawn_send(self.tx(), "POST".into(), format!("/api/projects/{}/tasks", self.project),
-                            serde_json::json!({ "title": self.new_task.title, "statement": self.new_task.statement, "result": self.new_task.result, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge, "direct": self.new_task.direct, "draft": self.new_task.draft }));
-                    }
                 });
-            self.new_task.open = open_new_task;
+                widgets::modal_footer(ui, out, "Создать задачу", can_create, |_| {});
+            },
+        );
+        if outcome.primary && can_create {
+            self.save_pending = Some(SaveKind::NewTask);
+            self.api.spawn_send(self.tx(), "POST".into(), format!("/api/projects/{}/tasks", self.project),
+                serde_json::json!({ "title": self.new_task.title, "statement": self.new_task.statement, "result": self.new_task.result, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge, "direct": self.new_task.direct, "draft": self.new_task.draft }));
         }
     }
 
     fn goal_modal(&mut self, ctx: &egui::Context) {
-        if self.goal_modal.open {
-            let mut open_goal_modal = self.goal_modal.open;
-            egui::Window::new("Цель").open(&mut open_goal_modal).collapsible(false).show(ctx, |ui| {
-                    ui.label("Название"); ui.text_edit_singleline(&mut self.goal_modal.title);
-                    ui.label("Описание"); ui.text_edit_multiline(&mut self.goal_modal.body);
-                    ui.label("Статус");
-                    egui::ComboBox::from_id_salt("goal_status").selected_text(self.goal_modal.status.clone()).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.goal_modal.status, "open".to_string(), "В работе");
-                        ui.selectable_value(&mut self.goal_modal.status, "closed".to_string(), "Достигнута");
-                    });
-                    if ui.button("Сохранить").clicked() {
-                        self.save_pending = Some(SaveKind::Goal);
-                        match self.goal_modal.id {
-                            Some(id) => self.api.spawn_send(self.tx(), "PATCH".into(), format!("/api/projects/{}/goals/{id}", self.project),
-                                serde_json::json!({ "title": self.goal_modal.title, "body": self.goal_modal.body, "status": self.goal_modal.status })),
-                            None => self.api.spawn_send(self.tx(), "POST".into(), format!("/api/projects/{}/goals", self.project),
-                                serde_json::json!({ "title": self.goal_modal.title, "body": self.goal_modal.body, "status": self.goal_modal.status })),
-                        }
+        if !self.goal_modal.open {
+            return;
+        }
+        let editing = self.goal_modal.id.is_some();
+        let title = if editing {
+            "Редактировать цель"
+        } else {
+            "Новая цель"
+        };
+        let mut delete_clicked = false;
+        let outcome =
+            widgets::modal_window(ctx, title, &mut self.goal_modal.open, 640.0, |ui, out| {
+                field(ui, "Статус", |ui| {
+                    enum_combo_w(
+                        ui,
+                        "goal_status",
+                        &mut self.goal_modal.status,
+                        &[("open", "В работе"), ("closed", "Достигнута")],
+                        592.0,
+                    );
+                });
+                field(ui, "Название", |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.goal_modal.title)
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+                field(ui, "Описание", |ui| {
+                    ui.add_sized(
+                        [ui.available_width(), 120.0],
+                        egui::TextEdit::multiline(&mut self.goal_modal.body)
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+                let id = self.goal_modal.id;
+                widgets::modal_footer(ui, out, "Сохранить", true, |ui| {
+                    if id.is_some() && widgets::danger_button(ui, "Удалить цель") {
+                        delete_clicked = true;
                     }
                 });
-            self.goal_modal.open = open_goal_modal;
+            });
+        if delete_clicked {
+            if let Some(id) = self.goal_modal.id {
+                self.api.spawn_send(
+                    self.tx(),
+                    "DELETE".into(),
+                    format!("/api/projects/{}/goals/{id}", self.project),
+                    serde_json::json!({}),
+                );
+            }
+            self.goal_modal.open = false;
+        } else if outcome.primary {
+            self.save_pending = Some(SaveKind::Goal);
+            match self.goal_modal.id {
+                Some(id) => self.api.spawn_send(self.tx(), "PATCH".into(), format!("/api/projects/{}/goals/{id}", self.project),
+                    serde_json::json!({ "title": self.goal_modal.title, "body": self.goal_modal.body, "status": self.goal_modal.status })),
+                None => self.api.spawn_send(self.tx(), "POST".into(), format!("/api/projects/{}/goals", self.project),
+                    serde_json::json!({ "title": self.goal_modal.title, "body": self.goal_modal.body, "status": self.goal_modal.status })),
+            }
         }
     }
 
     fn cron_modal(&mut self, ctx: &egui::Context) {
-        if self.cron_modal.open {
-            let mut open_cron_modal = self.cron_modal.open;
-            egui::Window::new("Расписание").open(&mut open_cron_modal).collapsible(false).show(ctx, |ui| {
-                    if !self.cron_modal.editing {
-                        ui.label("Имя"); ui.text_edit_singleline(&mut self.cron_modal.name);
-                    }
-                    ui.label("Название"); ui.text_edit_singleline(&mut self.cron_modal.title);
-                    ui.label("Расписание (cron-expr, интервал 30m, daily 09:00)"); ui.text_edit_singleline(&mut self.cron_modal.schedule);
-                    ui.label("Проект"); ui.text_edit_singleline(&mut self.cron_modal.project);
-                    ui.label("Агент"); ui.text_edit_singleline(&mut self.cron_modal.agent);
-                    ui.label("Инструкция"); ui.text_edit_multiline(&mut self.cron_modal.body);
-                    if ui.button("Сохранить").clicked() {
-                        self.save_pending = Some(SaveKind::Cron);
-                        let body = serde_json::json!({ "name": self.cron_modal.name, "title": self.cron_modal.title, "schedule": self.cron_modal.schedule, "project": self.cron_modal.project, "agent": self.cron_modal.agent, "body": self.cron_modal.body });
-                        if self.cron_modal.editing {
-                            self.api.spawn_send(self.tx(), "PATCH".into(), format!("/api/crons/{}", self.cron_modal.name), body);
-                        } else {
-                            self.api.spawn_send(self.tx(), "POST".into(), "/api/crons".into(), body);
-                        }
+        if !self.cron_modal.open {
+            return;
+        }
+        let editing = self.cron_modal.editing;
+        let title = if editing {
+            "Редактировать задачу"
+        } else {
+            "Новая задача расписания"
+        };
+        let mut delete_clicked = false;
+        let outcome =
+            widgets::modal_window(ctx, title, &mut self.cron_modal.open, 640.0, |ui, out| {
+                field(ui, "Название", |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.cron_modal.title)
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+                field(ui, "Крон", |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.cron_modal.schedule)
+                            .font(egui::FontId::monospace(13.0))
+                            .hint_text("cron-expr, интервал 30m, daily 09:00")
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+                if !self.cron_modal.editing {
+                    field(ui, "Имя", |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.cron_modal.name)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                }
+                ui.columns(2, |cols| {
+                    field(&mut cols[0], "Проект", |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.cron_modal.project)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                    field(&mut cols[1], "Агент", |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.cron_modal.agent)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                });
+                field(ui, "Инструкция", |ui| {
+                    ui.add_sized(
+                        [ui.available_width(), 120.0],
+                        egui::TextEdit::multiline(&mut self.cron_modal.body)
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+                widgets::modal_footer(ui, out, "Сохранить", true, |ui| {
+                    if editing && widgets::danger_button(ui, "Удалить") {
+                        delete_clicked = true;
                     }
                 });
-            self.cron_modal.open = open_cron_modal;
+            });
+        if delete_clicked {
+            self.api.spawn_send(
+                self.tx(),
+                "DELETE".into(),
+                format!("/api/crons/{}", self.cron_modal.name),
+                serde_json::json!({}),
+            );
+            self.cron_modal.open = false;
+        } else if outcome.primary {
+            self.save_pending = Some(SaveKind::Cron);
+            let body = serde_json::json!({ "name": self.cron_modal.name, "title": self.cron_modal.title, "schedule": self.cron_modal.schedule, "project": self.cron_modal.project, "agent": self.cron_modal.agent, "body": self.cron_modal.body });
+            if self.cron_modal.editing {
+                self.api.spawn_send(
+                    self.tx(),
+                    "PATCH".into(),
+                    format!("/api/crons/{}", self.cron_modal.name),
+                    body,
+                );
+            } else {
+                self.api
+                    .spawn_send(self.tx(), "POST".into(), "/api/crons".into(), body);
+            }
         }
     }
 
     fn reason_modal(&mut self, ctx: &egui::Context) {
-        if self.reason_modal.open {
-            let title = match self.reason_modal.action.as_str() {
-                "delete" => "Удалить задачу?",
-                a if a.starts_with("status:") => "Причина выхода из Needs attention",
-                _ => "Причина возврата в работу",
-            };
-            let mut open_reason_modal = self.reason_modal.open;
-            egui::Window::new(title)
-                .open(&mut open_reason_modal)
-                .collapsible(false)
-                .show(ctx, |ui| {
-                    ui.text_edit_multiline(&mut self.reason_modal.reason);
-                    if ui.button("Подтвердить").clicked() {
-                        self.save_pending = Some(SaveKind::Reason);
-                        if let Some(target) = self.reason_modal.action.strip_prefix("status:") {
-                            let target = target.to_string();
-                            self.api.spawn_send(
-                                self.tx(),
-                                "PATCH".into(),
-                                format!("/api/tasks/{}", self.reason_modal.number),
-                                serde_json::json!({
-                                    "status": target,
-                                    "owner_answer": self.reason_modal.reason,
-                                }),
-                            );
-                        } else if self.reason_modal.action == "delete" {
-                            self.api.spawn_send(
-                                self.tx(),
-                                "DELETE".into(),
-                                format!("/api/tasks/{}", self.reason_modal.number),
-                                serde_json::json!({}),
-                            );
-                        } else {
-                            let path = format!(
-                                "/api/tasks/{}/{}",
-                                self.reason_modal.number, self.reason_modal.action
-                            );
-                            self.api.spawn_send(
-                                self.tx(),
-                                "POST".into(),
-                                path,
-                                serde_json::json!({ "reason": self.reason_modal.reason }),
-                            );
-                        }
-                    }
+        if !self.reason_modal.open {
+            return;
+        }
+        let title = match self.reason_modal.action.as_str() {
+            "delete" => "Удалить задачу?",
+            a if a.starts_with("status:") => "Причина выхода из Needs attention",
+            _ => "Вернуть в работу",
+        };
+        let outcome =
+            widgets::modal_window(ctx, title, &mut self.reason_modal.open, 560.0, |ui, out| {
+                field(ui, "Укажите причину", |ui| {
+                    ui.add_sized(
+                        [ui.available_width(), 110.0],
+                        egui::TextEdit::multiline(&mut self.reason_modal.reason)
+                            .desired_width(f32::INFINITY),
+                    );
                 });
-            self.reason_modal.open = open_reason_modal;
+                widgets::modal_footer(ui, out, "Подтвердить", true, |_| {});
+            });
+        if outcome.primary {
+            self.save_pending = Some(SaveKind::Reason);
+            if let Some(target) = self.reason_modal.action.strip_prefix("status:") {
+                let target = target.to_string();
+                self.api.spawn_send(
+                    self.tx(),
+                    "PATCH".into(),
+                    format!("/api/tasks/{}", self.reason_modal.number),
+                    serde_json::json!({
+                        "status": target,
+                        "owner_answer": self.reason_modal.reason,
+                    }),
+                );
+            } else if self.reason_modal.action == "delete" {
+                self.api.spawn_send(
+                    self.tx(),
+                    "DELETE".into(),
+                    format!("/api/tasks/{}", self.reason_modal.number),
+                    serde_json::json!({}),
+                );
+            } else {
+                let path = format!(
+                    "/api/tasks/{}/{}",
+                    self.reason_modal.number, self.reason_modal.action
+                );
+                self.api.spawn_send(
+                    self.tx(),
+                    "POST".into(),
+                    path,
+                    serde_json::json!({ "reason": self.reason_modal.reason }),
+                );
+            }
         }
     }
 }

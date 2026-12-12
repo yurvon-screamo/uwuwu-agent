@@ -305,6 +305,17 @@ pub(crate) const DEPTH_OPTIONS: [(&str, &str); 3] = [
 
 /// Выпадашка enum-поля (#2368): в закрытом виде — та же подпись, что в списке.
 pub(crate) fn enum_combo(ui: &mut egui::Ui, id: &str, value: &mut String, opts: &[(&str, &str)]) {
+    enum_combo_w(ui, id, value, opts, 260.0);
+}
+
+/// Та же выпадашка с явной шириной (колонки модалок макета, #2370).
+pub(crate) fn enum_combo_w(
+    ui: &mut egui::Ui,
+    id: &str,
+    value: &mut String,
+    opts: &[(&str, &str)],
+    width: f32,
+) {
     let selected = opts
         .iter()
         .find(|(v, _)| *v == value.as_str())
@@ -313,7 +324,7 @@ pub(crate) fn enum_combo(ui: &mut egui::Ui, id: &str, value: &mut String, opts: 
         .to_string();
     egui::ComboBox::from_id_salt(id)
         .selected_text(selected)
-        .width(260.0)
+        .width(width)
         .show_ui(ui, |ui| {
             for (v, label) in opts {
                 ui.selectable_value(value, (*v).to_string(), *label);
