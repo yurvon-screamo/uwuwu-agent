@@ -53,6 +53,7 @@ pub(crate) struct NewTaskModal {
     pub(crate) open: bool,
     pub(crate) title: String,
     pub(crate) body: String,
+    pub(crate) kind: String,
     pub(crate) priority: String,
     pub(crate) complexity: String,
     pub(crate) automerge: bool,
@@ -84,6 +85,14 @@ pub(crate) struct ReasonModal {
     pub(crate) reason: String,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SaveKind {
+    NewTask,
+    Goal,
+    Cron,
+    Reason,
+}
+
 pub struct App {
     pub(crate) api: Api,
     pub(crate) tx_clone: Sender<Msg>,
@@ -94,12 +103,14 @@ pub struct App {
     pub(crate) board: Vec<TaskRow>,
     pub(crate) card: Option<TaskCard>,
     pub(crate) goals: Vec<GoalRow>,
-    pub(crate) show_closed_goals: bool,
     pub(crate) crons: Vec<CronRow>,
     pub(crate) comment_text: String,
     pub(crate) comment_filter: String,
     pub(crate) reply_to: Option<i64>,
     pub(crate) awaiting_comment: bool,
+    /// Модалка, ждущая ответа сохранения (#2368): закрывается только
+    /// по Done(Ok); Done(Err) оставляет её открытой с вводом целым.
+    pub(crate) save_pending: Option<SaveKind>,
     pub(crate) status_line: String,
     pub(crate) new_task: NewTaskModal,
     pub(crate) goal_modal: GoalModal,
@@ -127,17 +138,18 @@ impl App {
             board: Vec::new(),
             card: None,
             goals: Vec::new(),
-            show_closed_goals: false,
             crons: Vec::new(),
             comment_text: String::new(),
             comment_filter: "Все".into(),
             reply_to: None,
             awaiting_comment: false,
+            save_pending: None,
             status_line: String::new(),
             new_task: NewTaskModal {
                 open: false,
                 title: String::new(),
                 body: String::new(),
+                kind: "feature".into(),
                 priority: "medium".into(),
                 complexity: "regular".into(),
                 automerge: true,
@@ -211,7 +223,24 @@ impl App {
                         self.reply_to = None;
                         self.awaiting_comment = false;
                     }
+                    // Модалка сохранения закрывается только по успеху (#2368).
+                    match self.save_pending.take() {
+                        Some(SaveKind::NewTask) => self.new_task.open = false,
+                        Some(SaveKind::Goal) => self.goal_modal.open = false,
+                        Some(SaveKind::Cron) => self.cron_modal.open = false,
+                        Some(SaveKind::Reason) => {
+                            if self.reason_modal.action == "delete" {
+                                self.card = None;
+                            }
+                            self.reason_modal.open = false;
+                        }
+                        None => {}
+                    }
+                    // После любой мутации перечитываем все списки (#2368):
+                    // иначе цели/кроны обновлялись только перезагрузкой.
                     self.refresh_board();
+                    self.refresh_goals();
+                    self.refresh_crons();
                     if let Some(card) = &self.card {
                         let n = card.number;
                         self.api.spawn_card(self.tx(), n);
@@ -219,6 +248,7 @@ impl App {
                 }
                 Msg::Done(Err(e)) => {
                     self.awaiting_comment = false;
+                    self.save_pending = None;
                     self.status_line = format!("Ошибка: {e}");
                 }
             }
