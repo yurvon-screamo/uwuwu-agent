@@ -25,4 +25,6 @@ mkdir -p dist
 wasm-bindgen --target web --out-dir dist --out-name uwuwu_ui --no-typescript \
   target/wasm32-unknown-unknown/release/uwuwu_ui.wasm
 cp index.html dist/index.html
+cp manifest.webmanifest sw.js dist/
+cp icons/icon-192.png icons/icon-512.png icons/icon-maskable-512.png dist/
 ls -lh dist
