@@ -36,7 +36,7 @@ impl IssueIndexSource for PostgresBoard {
         let client = self.pool().get().await.map_err(db::map_err)?;
         let rows = client
             .query(
-                "SELECT number, title, body FROM tasks ORDER BY number DESC LIMIT $1",
+                "SELECT number, title, postanovka, itog FROM tasks ORDER BY number DESC LIMIT $1",
                 &[&(limit as i64)],
             )
             .await
@@ -46,7 +46,10 @@ impl IssueIndexSource for PostgresBoard {
             .map(|r| IssueDigest {
                 number: r.get::<_, i64>("number") as u64,
                 title: r.get("title"),
-                body: r.get("body"),
+                body: uwuwu_domain::compose_body(
+                    &r.get::<_, String>("postanovka"),
+                    &r.get::<_, String>("itog"),
+                ),
             })
             .collect())
     }

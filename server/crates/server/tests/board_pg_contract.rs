@@ -430,3 +430,52 @@ async fn board_mutations_wake_tick_but_goals_and_tick_actor_do_not() {
 
     cleanup(pool, dbname, admin).await;
 }
+
+#[tokio::test]
+async fn body_split_into_postanovka_and_itog_columns() {
+    let Some((board, pool, dbname, admin)) = pg_board("split").await else {
+        return;
+    };
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Сплит тела",
+            "## Итог\n\nГотовый результат.\n\n## Постановка\n\nВходной текст.\n",
+            None,
+        )
+        .await
+        .expect("create");
+    let client = pool.get().await.expect("client");
+    let row = client
+        .query_one(
+            "SELECT postanovka, itog FROM tasks WHERE number = $1",
+            &[&(n as i64)],
+        )
+        .await
+        .expect("row");
+    let postanovka: String = row.get("postanovka");
+    let itog: String = row.get("itog");
+    assert_eq!(itog.trim(), "Готовый результат.");
+    assert!(
+        postanovka.contains("Входной текст.") && !postanovka.contains("## Итог"),
+        "postanovka={postanovka:?}"
+    );
+    let view = board.read_issue("Задачи uwuwu", n).await.expect("view");
+    assert_eq!(view.itog.trim(), "Готовый результат.");
+    assert!(view.postanovka.contains("Входной текст."));
+    assert!(view.body.starts_with("## Итог"), "composed body: {}", view.body);
+
+    board
+        .replace_body(
+            n,
+            "## Постановка\n\nНовый вход.\n\n## Итог\n\nНовый результат.\n",
+        )
+        .await
+        .expect("replace");
+    let view = board.read_issue("Задачи uwuwu", n).await.expect("view2");
+    assert_eq!(view.itog.trim(), "Новый результат.");
+    assert!(view.postanovka.contains("Новый вход."));
+
+    cleanup(pool, dbname, admin).await;
+}

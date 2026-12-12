@@ -29,7 +29,7 @@ impl TaskWriteUseCase {
         }
         // #2114: заявленное вложение без URL — отказ до чтения доски и
         // create_issue (строки нет, рецепт в тексте отказа).
-        crate::attachment_guard::guard(&spec.body_md)?;
+        crate::attachment_guard::guard(&uwuwu_domain::compose_body(&spec.postanovka, &spec.itog))?;
         // #2270 (п. 6): рендер тела — до любой сети; карточка в середине
         // тела отказывает здесь, а не уходит в create_issue.
         let rendered_body = render_create_body(spec)?;

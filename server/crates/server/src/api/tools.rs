@@ -323,7 +323,9 @@ pub fn tool_descriptors() -> Value {
             object(json!({
                 "title": string("title (unique on the board)"),
                 "project": string("project; default uwuwu"),
-                "body": string("markdown body (problem statement); a copied task_get header and comments tail are stripped"),
+                "body": string("markdown body (problem statement); a copied task_get header and comments tail are stripped; legacy composed input — split into postanovka/itog by section"),
+                "postanovka": string("explicit statement field (#2373): wins over the body split; omit to split body"),
+                "itog": string("explicit result field (#2373): wins over the body split; omit to split body"),
                 "type": string(&type_enum_list()),
                 "priority": string("high|medium|low; default medium"),
                 "complexity": string("regular|high|low; default regular; shifts the model tier by 0/+1/-1"),
@@ -805,7 +807,7 @@ impl ToolHub {
             .map_err(view_err)?;
         let view = card.issue;
         let mut out = format!(
-            "#{} {} — {}\n\n--- fm ---\nbranch: {}\npr: {}\nautomerge: {}\ndirect: {}\ndepth: {}\ncomplexity: {}\ntype: {}\nbody_hash: {}\nbody_bytes: {}\n\n",
+            "#{} {} — {}\n\n--- fm ---\nbranch: {}\npr: {}\nautomerge: {}\ndirect: {}\ndepth: {}\ncomplexity: {}\ntype: {}\nbody_hash: {}\nbody_bytes: {}\npostanovka_bytes: {}\nitog_bytes: {}\n\n",
             view.task.number(),
             view.task.title(),
             uwuwu_usecase::status_name(view.task.status()),
@@ -826,6 +828,8 @@ impl ToolHub {
             // комментов; потребитель сверяет TextEncoder'ом — байты UTF-8,
             // те же единицы, что в квитанциях write-path
             view.body.len(),
+            view.postanovka.len(),
+            view.itog.len(),
         );
         out.push_str(&view.body);
         if !view.comments.is_empty() || card.comments_total > 0 {
@@ -1354,9 +1358,19 @@ impl ToolHub {
             }
             _ => !direct,
         };
+        let (split_postanovka, split_itog) = uwuwu_domain::split_body(&arg_str(args, "body"));
         let spec = uwuwu_usecase::NewTask {
             title: arg_str(args, "title"),
-            body_md: arg_str(args, "body"),
+            postanovka: if args.get("postanovka").is_some() {
+                arg_str(args, "postanovka")
+            } else {
+                split_postanovka
+            },
+            itog: if args.get("itog").is_some() {
+                arg_str(args, "itog")
+            } else {
+                split_itog
+            },
             kind,
             priority: arg_str(args, "priority"),
             complexity: parse_complexity_arg(args)?.unwrap_or_default(),

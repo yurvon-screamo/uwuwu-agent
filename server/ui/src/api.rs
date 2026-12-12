@@ -67,7 +67,8 @@ pub struct TaskCard {
     pub branch: Option<String>,
     pub pr: Option<String>,
     pub prev_status: Option<String>,
-    pub body: String,
+    pub postanovka: String,
+    pub itog: String,
     pub comments: Vec<CommentRow>,
     pub sessions: Vec<SessionRow>,
 }

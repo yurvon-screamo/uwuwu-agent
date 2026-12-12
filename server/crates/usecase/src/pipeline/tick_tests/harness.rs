@@ -266,6 +266,8 @@ impl TaskBoardRepo for CommentBoard {
         Ok(crate::ports::IssueView {
             task: Task::new(n, String::new(), Status::Empty),
             body: String::new(),
+            postanovka: String::new(),
+            itog: String::new(),
             comments: vec![],
             comments_total: None,
         })

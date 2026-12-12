@@ -469,6 +469,8 @@ impl TaskBoardRepo for FakeMultiBoard {
         Ok(crate::ports::IssueView {
             task,
             body: String::new(),
+            postanovka: String::new(),
+            itog: String::new(),
             comments: vec![],
             comments_total: None,
         })

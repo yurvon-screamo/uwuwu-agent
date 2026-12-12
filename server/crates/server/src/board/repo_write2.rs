@@ -44,10 +44,11 @@ impl PostgresBoard {
         let kind = kind_name
             .and_then(uwuwu_usecase::parse_task_type)
             .map(|k| uwuwu_usecase::task_type_name(k).to_string());
+        let (postanovka, itog) = uwuwu_domain::split_body(body);
         tx.execute(
-            "INSERT INTO tasks (number, project, title, status, kind, body) \
-         VALUES ($1, $2, $3, 'Analys', $4, $5)",
-            &[&number, &project_name, &title, &kind, &body],
+            "INSERT INTO tasks (number, project, title, status, kind, postanovka, itog) \
+         VALUES ($1, $2, $3, 'Analys', $4, $5, $6)",
+            &[&number, &project_name, &title, &kind, &postanovka, &itog],
         )
         .await
         .map_err(db::map_err)?;
@@ -152,10 +153,11 @@ impl PostgresBoard {
         let mut client = self.pool.get().await.map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
+        let (postanovka, itog) = uwuwu_domain::split_body(body_md);
         let n = tx
             .execute(
-                "UPDATE tasks SET body = $1, updated_at = now() WHERE number = $2",
-                &[&body_md, &(number as i64)],
+                "UPDATE tasks SET postanovka = $1, itog = $2, updated_at = now() WHERE number = $3",
+                &[&postanovka, &itog, &(number as i64)],
             )
             .await
             .map_err(db::map_err)?;

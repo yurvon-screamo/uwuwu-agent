@@ -40,8 +40,8 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
         return;
     };
     let (tables, version) = tables_and_version(&pg.pool).await;
-    assert_eq!(tables, 12, "V1-V5 применились на пустой БД");
-    assert_eq!(version, 5, "версия схемы V5");
+    assert_eq!(tables, 12, "V1-V6 применились на пустой БД");
+    assert_eq!(version, 6, "версия схемы V6 (split_body, #2373)");
 
     db::migrations::migrate(&pg.url)
         .await
@@ -145,6 +145,6 @@ async fn parallel_migrations_converge() {
     b.expect("второй прогон под тем же lock");
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(tables, 12);
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
     pg.cleanup().await;
 }

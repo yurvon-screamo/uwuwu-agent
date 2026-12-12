@@ -4,9 +4,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 fn spec(body: &str) -> NewTask {
+    let (postanovka, itog) = uwuwu_domain::split_body(body);
     NewTask {
         title: "t".into(),
-        body_md: body.into(),
+        postanovka,
+        itog,
         kind: None,
         priority: String::new(),
         complexity: String::new(),
@@ -124,6 +126,8 @@ impl Carrier {
         IssueView {
             task,
             body: self.body.clone(),
+            postanovka: uwuwu_domain::split_body(&self.body).0,
+            itog: uwuwu_domain::split_body(&self.body).1,
             comments: self.comments.clone(),
             comments_total: None,
         }

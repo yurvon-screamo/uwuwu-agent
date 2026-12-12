@@ -504,11 +504,24 @@ impl App {
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // Постановка и итог — явные поля карточки (#2373), не секции тела.
+                ui.label(RichText::new("Постановка").strong().color(theme::MINT));
                 egui_commonmark::CommonMarkViewer::new().show(
                     ui,
                     &mut self.commonmark,
-                    &card.body.clone(),
+                    &card.postanovka.clone(),
                 );
+                ui.separator();
+                ui.label(RichText::new("Итог").strong().color(theme::MINT));
+                if card.itog.trim().is_empty() {
+                    ui.label(RichText::new("Итога ещё нет.").color(theme::TEXT_DIM));
+                } else {
+                    egui_commonmark::CommonMarkViewer::new().show(
+                        ui,
+                        &mut self.commonmark,
+                        &card.itog.clone(),
+                    );
+                }
                 self.card_comments(ui, &card);
             });
     }
