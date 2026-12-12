@@ -11,6 +11,50 @@ enum RowAction {
     Delete,
 }
 
+const KIND_OPTIONS: [(&str, &str); 8] = [
+    ("feature", "Функция"),
+    ("bug", "Баг"),
+    ("spike", "Исследование"),
+    ("docs", "Документация"),
+    ("other", "Прочее"),
+    ("refactoring", "Рефакторинг"),
+    ("qa", "Тесты"),
+    ("infrastructure", "Инфраструктура"),
+];
+const PRIORITY_OPTIONS: [(&str, &str); 3] = [
+    ("high", "Высокий"),
+    ("medium", "Средний"),
+    ("low", "Низкий"),
+];
+const COMPLEXITY_OPTIONS: [(&str, &str); 3] = [
+    ("regular", "Обычная"),
+    ("high", "Высокая"),
+    ("low", "Низкая"),
+];
+const DEPTH_OPTIONS: [(&str, &str); 3] = [
+    ("full", "Полный"),
+    ("lite", "Упрощённый"),
+    ("fast", "Быстрый"),
+];
+
+/// Выпадашка enum-поля (#2368): в закрытом виде — та же подпись, что в списке.
+fn enum_combo(ui: &mut egui::Ui, id: &str, value: &mut String, opts: &[(&str, &str)]) {
+    let selected = opts
+        .iter()
+        .find(|(v, _)| *v == value.as_str())
+        .map(|(_, l)| *l)
+        .unwrap_or(value.as_str())
+        .to_string();
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(selected)
+        .width(260.0)
+        .show_ui(ui, |ui| {
+            for (v, label) in opts {
+                ui.selectable_value(value, (*v).to_string(), *label);
+            }
+        });
+}
+
 fn fmt_ms(ms: Option<i64>) -> String {
     match ms {
         None => "—".to_string(),
@@ -198,57 +242,26 @@ impl App {
                     );
                     ui.add_space(8.0);
                     ui.label("Тип");
-                    egui::ComboBox::from_id_salt("new_task_kind")
-                        .selected_text(self.new_task.kind.clone())
-                        .width(260.0)
-                        .show_ui(ui, |ui| {
-                            for (v, label) in [
-                                ("feature", "Функция"),
-                                ("bug", "Баг"),
-                                ("spike", "Исследование"),
-                                ("docs", "Документация"),
-                                ("other", "Прочее"),
-                                ("refactoring", "Рефакторинг"),
-                                ("qa", "Тесты"),
-                                ("infrastructure", "Инфраструктура"),
-                            ] {
-                                ui.selectable_value(&mut self.new_task.kind, v.to_string(), label);
-                            }
-                        });
+                    enum_combo(ui, "new_task_kind", &mut self.new_task.kind, &KIND_OPTIONS);
                     ui.add_space(8.0);
                     ui.label("Приоритет");
-                    egui::ComboBox::from_id_salt("new_task_priority")
-                        .selected_text(self.new_task.priority.clone())
-                        .width(260.0)
-                        .show_ui(ui, |ui| {
-                            for (v, label) in
-                                [("high", "Высокий"), ("medium", "Средний"), ("low", "Низкий")]
-                            {
-                                ui.selectable_value(
-                                    &mut self.new_task.priority,
-                                    v.to_string(),
-                                    label,
-                                );
-                            }
-                        });
+                    enum_combo(
+                        ui,
+                        "new_task_priority",
+                        &mut self.new_task.priority,
+                        &PRIORITY_OPTIONS,
+                    );
                     ui.add_space(8.0);
                     ui.label("Сложность");
-                    egui::ComboBox::from_id_salt("new_task_complexity")
-                        .selected_text(self.new_task.complexity.clone())
-                        .width(260.0)
-                        .show_ui(ui, |ui| {
-                            for (v, label) in [
-                                ("regular", "Обычная"),
-                                ("high", "Высокая"),
-                                ("low", "Низкая"),
-                            ] {
-                                ui.selectable_value(
-                                    &mut self.new_task.complexity,
-                                    v.to_string(),
-                                    label,
-                                );
-                            }
-                        });
+                    enum_combo(
+                        ui,
+                        "new_task_complexity",
+                        &mut self.new_task.complexity,
+                        &COMPLEXITY_OPTIONS,
+                    );
+                    ui.add_space(8.0);
+                    ui.label("Глубина");
+                    enum_combo(ui, "new_task_depth", &mut self.new_task.depth, &DEPTH_OPTIONS);
                     ui.add_space(8.0);
                     ui.checkbox(&mut self.new_task.automerge, "Автомерж");
                     ui.add_space(8.0);
@@ -266,7 +279,7 @@ impl App {
                     {
                         self.save_pending = Some(SaveKind::NewTask);
                         self.api.spawn_send(self.tx(), "POST".into(), format!("/api/projects/{}/tasks", self.project),
-                            serde_json::json!({ "title": self.new_task.title, "body": self.new_task.body, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "automerge": self.new_task.automerge }));
+                            serde_json::json!({ "title": self.new_task.title, "body": self.new_task.body, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge }));
                     }
                 });
             self.new_task.open = open_new_task;

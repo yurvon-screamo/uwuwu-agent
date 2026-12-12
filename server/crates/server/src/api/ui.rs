@@ -170,6 +170,7 @@ pub(crate) struct CreateTaskBody {
     kind: Option<String>,
     priority: Option<String>,
     complexity: Option<String>,
+    depth: Option<String>,
     automerge: Option<bool>,
 }
 
@@ -192,6 +193,13 @@ async fn create_task(
         },
         _ => None,
     };
+    let depth = match b.depth.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => match uwuwu_usecase::parse_depth_strict(raw) {
+            Ok(d) => Some(d),
+            Err(e) => return err(StatusCode::BAD_REQUEST, &e),
+        },
+        _ => None,
+    };
     let spec = NewTask {
         title: b.title,
         body_md: b.body.unwrap_or_default(),
@@ -200,7 +208,7 @@ async fn create_task(
         complexity: b.complexity.unwrap_or_default(),
         automerge: b.automerge.unwrap_or(true),
         direct: false,
-        depth: None,
+        depth,
         draft: false,
     };
     match crate::board::scoped_actor("owner", ui.writer.create(&p, spec)).await {

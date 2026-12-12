@@ -5,6 +5,11 @@ use crate::api::TaskRow;
 use crate::theme;
 use egui::{RichText, ScrollArea};
 
+fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
+    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    egui::Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
+}
+
 /// Колонки доски (#2368): обычный вид — шесть групп; детальный вид
 /// раскрывает «В работе» в подколонки по статусам (задачи не прячутся).
 fn board_columns_data(board: &[TaskRow], detail: bool) -> Vec<(String, Vec<TaskRow>)> {
@@ -61,6 +66,8 @@ impl App {
             self.detail_work = !self.detail_work;
         }
         if let Some(n) = clicked {
+            // Видимый отклик на клик до ответа сервера (#2368).
+            self.status_line = "Загружаем задачу…".into();
             self.api.spawn_card(self.tx(), n);
         }
     }
@@ -96,6 +103,19 @@ impl App {
                     if num.clicked() {
                         num_clicked = true;
                     }
+                    // Подчёркивание номера при наведении (#2368): без него
+                    // кликабельность не видна вообще.
+                    if num.hovered() {
+                        let r = num.rect;
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(r.left(), r.bottom() + 1.0),
+                                egui::pos2(r.right(), r.bottom() + 1.0),
+                            ],
+                            egui::Stroke::new(1.0, theme::MINT),
+                        );
+                    }
+                    num.on_hover_cursor(egui::CursorIcon::PointingHand);
                     ui.add(
                         egui::Label::new(RichText::new(&t.title).strong())
                             .wrap_mode(egui::TextWrapMode::Wrap),
@@ -120,7 +140,24 @@ impl App {
                 });
             })
             .response;
-        num_clicked || resp.clicked()
+        // Hover-подсветка карточки с анимацией (#2368): рамка плавно
+        // уходит в мятную, карточка чуть светлеет; курсор — рука.
+        let hover_t = ui
+            .ctx()
+            .animate_bool_with_time(resp.id, resp.hovered(), 0.15);
+        if hover_t > 0.01 {
+            let stroke = egui::Stroke::new(1.0, lerp_color(theme::BORDER, theme::MINT, hover_t));
+            ui.painter().rect(
+                resp.rect,
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(30, 35, 39, (28.0 * hover_t) as u8),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        let frame_clicked = resp.clicked();
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        num_clicked || frame_clicked
     }
 
     /// Заголовок колонки доски: имя, счётчик; на «В работе» (а в детальном

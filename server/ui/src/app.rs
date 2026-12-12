@@ -54,6 +54,7 @@ pub(crate) struct NewTaskModal {
     pub(crate) title: String,
     pub(crate) body: String,
     pub(crate) kind: String,
+    pub(crate) depth: String,
     pub(crate) priority: String,
     pub(crate) complexity: String,
     pub(crate) automerge: bool,
@@ -150,6 +151,7 @@ impl App {
                 title: String::new(),
                 body: String::new(),
                 kind: "feature".into(),
+                depth: "full".into(),
                 priority: "medium".into(),
                 complexity: "regular".into(),
                 automerge: true,
@@ -213,7 +215,10 @@ impl App {
                     }
                 }
                 Msg::Board(rows) => self.board = rows,
-                Msg::Card(card) => self.card = Some(*card),
+                Msg::Card(card) => {
+                    self.card = Some(*card);
+                    self.status_line.clear();
+                }
                 Msg::Goals(g) => self.goals = g,
                 Msg::Crons(c) => self.crons = c,
                 Msg::Done(Ok(_)) => {

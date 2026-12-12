@@ -54,6 +54,7 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, MINT);
     v.widgets.hovered.corner_radius = CornerRadius::ZERO;
     v.widgets.active.bg_fill = SURFACE_HIGHEST;
+    v.widgets.active.bg_stroke = Stroke::new(1.0, MINT);
     v.widgets.active.corner_radius = CornerRadius::ZERO;
     v.window_corner_radius = CornerRadius::ZERO;
     v.menu_corner_radius = CornerRadius::ZERO;
