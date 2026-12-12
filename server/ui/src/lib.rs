@@ -2,9 +2,11 @@ pub mod api;
 pub mod app;
 pub mod app_board;
 pub mod app_views;
+pub mod backdrop;
 pub mod theme;
 #[cfg(target_arch = "wasm32")]
 pub mod web_transport;
+pub mod widgets;
 
 /// Веб-точка входа (#2362): сервер раздаёт эту сборку с корня, API —
 /// same-origin, кука oc_gate едет сама (гейт сервера #2318).
