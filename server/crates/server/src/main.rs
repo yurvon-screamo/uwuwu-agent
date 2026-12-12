@@ -920,6 +920,7 @@ async fn run(
         mode: mode_label,
         wiki_db: wiki_pool.clone(),
         gate_cookie: secrets.opencode_gate_cookie.clone().map(Arc::new),
+        login_password: secrets.opencode_password.clone().map(Arc::new),
         ui: ui_state,
     });
     // OAuth 2.1 для MCP-клиентов (#1814): единственный гейт /mcp

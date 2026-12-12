@@ -18,6 +18,9 @@ pub struct AppState {
     /// Кука гейта опенкода целиком (oc_gate=<hash>) — единственный
     /// гейт артефакта вики (#2318: bearer-ветка снесена).
     pub gate_cookie: Option<Arc<String>>,
+    /// Пароль формы логина веб-UI (#2366): env UWUWU_OPENCODE_PASSWORD;
+    /// None — логин отключён (честный 503 на POST /login).
+    pub login_password: Option<Arc<String>>,
     /// REST UI (#1531); None — memory-стенд.
     pub ui: Option<Arc<super::ui::UiState>>,
 }
@@ -28,6 +31,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/wiki/{*slug}", get(wiki_artifact))
         .merge(super::ui::router(state.clone()))
         .merge(super::web_ui::router(state.clone()))
+        .merge(super::login::router(state.clone()))
         .with_state(state)
 }
 
@@ -317,6 +321,7 @@ mod tests {
             mode: "observe",
             wiki_db: None,
             gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
+            login_password: None,
             ui: None,
         });
         router(state)

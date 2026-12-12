@@ -1,6 +1,9 @@
 //! HTTP/MCP-presentation: health/статус, JSON-RPC streamable HTTP, инструменты.
 
 mod http;
+pub(crate) mod login;
+#[cfg(test)]
+mod login_tests;
 mod mcp;
 pub(crate) mod oauth;
 mod text_input;

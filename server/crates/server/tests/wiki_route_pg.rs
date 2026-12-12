@@ -24,6 +24,15 @@ mod web_ui {
         axum::Router::new()
     }
 }
+/// Заглушка зеркала login-роутов (#2366): тесты маршрута вики UI не трогают.
+#[allow(dead_code)]
+mod login {
+    pub fn router(
+        _state: std::sync::Arc<super::http_api::AppState>,
+    ) -> axum::Router<std::sync::Arc<super::http_api::AppState>> {
+        axum::Router::new()
+    }
+}
 #[allow(dead_code)]
 #[path = "../src/api/http.rs"]
 mod http_api;
@@ -74,6 +83,7 @@ async fn seeded_app() -> Option<(axum::Router, search::support::PgTest)> {
         mode: "observe",
         wiki_db: Some(pg.pool.clone()),
         gate_cookie: Some(Arc::new("oc_gate=xyz".into())),
+        login_password: None,
         ui: None,
     });
     Some((http_api::router(state), pg))
