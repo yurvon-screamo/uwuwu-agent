@@ -310,6 +310,9 @@ struct BoardWiring {
     memory_hub: Option<Arc<mockhub::MemoryHub>>,
     pg_hub: Option<Arc<board::PostgresBoard>>,
     pg_pool: Option<deadpool_postgres::Pool>,
+    /// Wakeup тиклупа (#2348): у PG-доски общий с тиком, у остальных —
+    /// никем не держимый инстанс (чистый таймер прежнего поведения).
+    wake: board::wakeup::TickWakeup,
 }
 
 /// Сборка доски и пула PostgreSQL (вынесено из run(), гейт размеров).
@@ -335,6 +338,7 @@ async fn build_board_wiring(
         Some(pool)
     };
     let mut pg_hub: Option<Arc<board::PostgresBoard>> = None;
+    let wake = board::wakeup::TickWakeup::new();
     let (board, field_store): (
         Arc<dyn uwuwu_usecase::TaskBoardRepo>,
         Arc<dyn uwuwu_usecase::IssueFieldStore>,
@@ -353,7 +357,8 @@ async fn build_board_wiring(
                 .iter()
                 .map(|b| (b.project.clone(), b.board.clone()))
                 .collect();
-            let pg = Arc::new(board::PostgresBoard::new(pool, boards_cfg));
+            let pg =
+                Arc::new(board::PostgresBoard::new(pool, boards_cfg).with_wakeup(wake.clone()));
             pg_hub = Some(pg.clone());
             tracing::info!(event = "hub.postgres", "Хаб: postgres (#1531)");
             (
@@ -368,6 +373,7 @@ async fn build_board_wiring(
         memory_hub,
         pg_hub,
         pg_pool,
+        wake,
     })
 }
 
@@ -736,6 +742,7 @@ async fn run(
     let memory_hub = wiring.memory_hub;
     let pg_hub = wiring.pg_hub;
     let pg_pool = wiring.pg_pool;
+    let wake = wiring.wake;
     // Исполнители и роутер «проект → executor» (#1203)
     let clock = Arc::new(clock::SystemClock);
     let sessions = build_sessions(&cfg, &secrets, clock.clone())?;
@@ -968,6 +975,7 @@ async fn run(
         board: board.clone(),
         sidecars: Arc::new(sidecars),
         clock,
+        wake,
     }));
 
     // Срез B' #1294: разводка «куча vs cgroup-учёт» — первая точка сразу
@@ -1188,6 +1196,9 @@ struct TickLoopArgs {
     board: Arc<dyn TaskBoardRepo>,
     sidecars: Arc<Vec<Sidecar>>,
     clock: Arc<dyn uwuwu_usecase::Clock>,
+    /// Wakeup мутаций доски (#2348): ожидание вместо сна; сайдкары —
+    /// только на таймерном исходе (NFT-1 плана #1531).
+    wake: board::wakeup::TickWakeup,
 }
 
 /// Один инцидент-сигнал (#1281): регистрирует эскалацию в скользящем окне;
@@ -1344,6 +1355,7 @@ async fn tick_loop(args: TickLoopArgs) {
         board,
         sidecars,
         clock,
+        wake,
     } = args;
     // Инцидент-громкость (#1281): N+ сталл-эскалаций за скользящее окно —
     // один ТГ-сигнал владельцу вместо N тихих парковок. Окно неперсистентно
@@ -1390,56 +1402,70 @@ async fn tick_loop(args: TickLoopArgs) {
     let mut loss_commented: std::collections::HashSet<u64> = std::collections::HashSet::new();
     loop {
         let started = std::time::Instant::now();
-        match usecase.run(&plan).await {
-            Ok(outcome) => {
-                for _ in 0..outcome.stall_flagged {
-                    incident_signal(&mut loudness, clock.now_ms()).await;
-                }
-                for _ in 0..outcome.preempts {
-                    preempt_pressure_signal(&mut preempt_loudness, clock.now_ms()).await;
-                }
-                for executor in &outcome.executors_failed {
-                    executor_unavailable_signal(&mut executor_incidents, executor, clock.now_ms())
-                        .await;
-                }
-                if outcome.limit_paused > 0 {
-                    limit_pause_signal(&mut limit_loudness, clock.now_ms(), outcome.limit_paused)
-                        .await;
-                }
-                if outcome.transport_losses > 0 {
-                    if transport_loss_signal(
-                        &mut loss_loudness,
-                        clock.now_ms(),
-                        outcome.transport_losses,
-                        &outcome.transport_loss_rows,
-                    )
-                    .await
-                    {
-                        // Новый эпизод — счёт комментариев начинается заново.
-                        loss_commented.clear();
+        // #2348: проход и пост-обработка outcome — под актором tick:
+        // собственные мутации доски wakeup не ставят (см. board::wakeup).
+        crate::board::scoped_actor("tick", async {
+            match usecase.run(&plan).await {
+                Ok(outcome) => {
+                    for _ in 0..outcome.stall_flagged {
+                        incident_signal(&mut loudness, clock.now_ms()).await;
                     }
-                    post_transport_loss_comments(
-                        &board,
-                        &outcome.transport_loss_rows,
-                        &mut loss_commented,
-                    )
-                    .await;
+                    for _ in 0..outcome.preempts {
+                        preempt_pressure_signal(&mut preempt_loudness, clock.now_ms()).await;
+                    }
+                    for executor in &outcome.executors_failed {
+                        executor_unavailable_signal(&mut executor_incidents, executor, clock.now_ms())
+                            .await;
+                    }
+                    if outcome.limit_paused > 0 {
+                        limit_pause_signal(&mut limit_loudness, clock.now_ms(), outcome.limit_paused)
+                            .await;
+                    }
+                    if outcome.transport_losses > 0 {
+                        if transport_loss_signal(
+                            &mut loss_loudness,
+                            clock.now_ms(),
+                            outcome.transport_losses,
+                            &outcome.transport_loss_rows,
+                        )
+                        .await
+                        {
+                            // Новый эпизод — счёт комментариев начинается заново.
+                            loss_commented.clear();
+                        }
+                        post_transport_loss_comments(
+                            &board,
+                            &outcome.transport_loss_rows,
+                            &mut loss_commented,
+                        )
+                        .await;
+                    }
+                }
+                Err(e) => {
+                    // тик не роняет сервер: следующий проход через poll_sec
+                    tracing::error!(
+                        event = "tick.failed",
+                        error = %e,
+                        elapsed_ms = started.elapsed().as_millis() as u64,
+                        "Tick failed"
+                    );
                 }
             }
-            Err(e) => {
-                // тик не роняет сервер: следующий проход через poll_sec
-                tracing::error!(
-                    event = "tick.failed",
-                    error = %e,
-                    elapsed_ms = started.elapsed().as_millis() as u64,
-                    "Tick failed"
-                );
+        })
+        .await;
+        let waited = wake.wait(std::time::Duration::from_secs(poll_sec)).await;
+        let sidecars_ran = waited == crate::board::wakeup::TickWait::Timeout;
+        if sidecars_ran {
+            if let Err(e) = sidecar_ticks(&sidecars).await {
+                tracing::error!(event = "sidecar.failed", error = %e, "Sidecar tick failed");
             }
         }
-        if let Err(e) = sidecar_ticks(&sidecars).await {
-            tracing::error!(event = "sidecar.failed", error = %e, "Sidecar tick failed");
-        }
-        tokio::time::sleep(std::time::Duration::from_secs(poll_sec)).await;
+        tracing::info!(
+            event = "tick.wait",
+            outcome = ?waited,
+            sidecars_ran,
+            "Tick wait finished"
+        );
     }
 }
 
