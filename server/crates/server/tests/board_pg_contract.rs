@@ -313,3 +313,71 @@ async fn empty_comment_rejected_by_both_adapter_entries() {
     drop(client);
     cleanup(pool, dbname, admin).await;
 }
+
+/// Пин тестера (#1531 delta): импорт закрытой задачи с комментарием —
+/// обе параметрические ветки импорта (момент закрытия и метка комментария)
+/// обязаны писаться без ошибки типов. Красный до фикса типов в import_task
+/// (WrongType Float8, живой прогон тестера раунда fail-цикла).
+#[tokio::test]
+async fn import_closed_task_with_comment_writes_closed_at() {
+    let Some((board, pool, dbname, admin)) = pg_board("import-closed").await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Импортируемая закрытая задача",
+            "Тело импорта.",
+            Some("Feature"),
+        )
+        .await
+        .expect("create");
+    board
+        .post_comment_as(n, "Исторический комментарий", "agent", None)
+        .await
+        .expect("seed comment");
+
+    let mut task =
+        uwuwu_domain::Task::new(n, "Импортируемая закрытая задача".to_string(), Status::Done);
+    task.set_closed_at(1_797_000_000_000);
+    let (mut rt, mut rc, mut rs) = (0usize, 0usize, 0usize);
+    board::inner::import_task::import_task(
+        &pool,
+        &board,
+        "uwuwu",
+        "Задачи uwuwu",
+        &task,
+        false,
+        &mut rt,
+        &mut rc,
+        &mut rs,
+    )
+    .await
+    .expect("import closed task");
+
+    let row = client
+        .query_one(
+            "SELECT closed_at IS NOT NULL FROM tasks WHERE number = $1",
+            &[&(n as i64)],
+        )
+        .await
+        .expect("task row");
+    assert!(
+        row.get::<_, bool>(0),
+        "closed_at обязан записаться импортом"
+    );
+    let comments = client
+        .query_one(
+            "SELECT count(*) FROM task_comments WHERE number = $1",
+            &[&(n as i64)],
+        )
+        .await
+        .expect("comments")
+        .get::<_, i64>(0);
+    assert!(comments >= 1, "комментарий задачи обязан импортироваться");
+
+    drop(client);
+    cleanup(pool, dbname, admin).await;
+}
