@@ -1,4 +1,7 @@
 //! Токены «uwuwu Precision Dark» (DESIGN.md v2.3.0) в тему egui.
+//! Макет Stitch (#2370) читается через полупрозрачные поверхности поверх
+//! фоновой атмосферы (`backdrop`): dot-grid, radial glows, scanlines —
+//! те же слои, что `bg-cyber-grid` / `bg-scanlines` в CSS-оригинале.
 
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
 
@@ -11,9 +14,83 @@ pub const BORDER: Color32 = Color32::from_rgb(0x26, 0x2b, 0x30);
 pub const TEXT: Color32 = Color32::from_rgb(0xed, 0xf0, 0xf3);
 pub const TEXT_DIM: Color32 = Color32::from_rgb(0x9c, 0xa5, 0xaf);
 pub const MINT: Color32 = Color32::from_rgb(0x8f, 0xd1, 0xb5);
+pub const ON_MINT: Color32 = Color32::from_rgb(0x08, 0x24, 0x19);
 pub const SKY: Color32 = Color32::from_rgb(0x7e, 0xb6, 0xf7);
 pub const LAVENDER: Color32 = Color32::from_rgb(0xc4, 0xa5, 0xf5);
 pub const ERROR: Color32 = Color32::from_rgb(0xf8, 0x71, 0x71);
+pub const SUCCESS: Color32 = Color32::from_rgb(0x4a, 0xde, 0x80);
+
+/// Тот же цвет с заданной альфой (полупрозрачные слои макета).
+pub fn alpha(c: Color32, a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+}
+
+/// Пилюля макета: тёмный тонированный фон + рамка в цвет акцента,
+/// текст тем же акцентом (rounded-full — только пилюли, DESIGN.md).
+#[derive(Clone, Copy)]
+pub struct Pill {
+    pub fg: Color32,
+    pub bg: Color32,
+    pub border: Color32,
+}
+
+pub fn pill(fg: Color32) -> Pill {
+    Pill {
+        fg,
+        bg: alpha(fg, 26),
+        border: alpha(fg, 150),
+    }
+}
+
+/// Пилюля нейтрального ауры (сложность, счётчики): серый текст/рамка.
+pub fn pill_dim() -> Pill {
+    Pill {
+        fg: TEXT_DIM,
+        bg: alpha(SURFACE_HIGHEST, 120),
+        border: alpha(BORDER, 255),
+    }
+}
+
+pub fn priority_pill(priority: &str) -> (&'static str, Pill) {
+    match priority {
+        "high" => ("высокий", pill(ERROR)),
+        "low" => ("низкий", pill(SKY)),
+        _ => ("средний", pill_dim()),
+    }
+}
+
+pub fn kind_pill(kind: &str) -> (String, Pill) {
+    let (label, p): (&str, Pill) = match kind {
+        "feature" => ("фича", pill(MINT)),
+        "bug" => ("баг", pill(ERROR)),
+        "infrastructure" => ("инфра", pill(LAVENDER)),
+        "docs" => ("док", pill(SKY)),
+        "refactoring" => ("рефакторинг", pill(LAVENDER)),
+        "spike" => ("спайк", pill(SKY)),
+        "qa" => ("тесты", pill(MINT)),
+        _ => ("прочее", pill_dim()),
+    };
+    (label.to_string(), p)
+}
+
+pub fn complexity_pill(c: &str) -> (&'static str, Pill) {
+    match c {
+        "high" => ("сложная", pill_dim()),
+        "low" => ("простая", pill_dim()),
+        _ => ("обычная", pill_dim()),
+    }
+}
+
+/// Акцент статуса для пилюли/строки «Статус» в параметрах карточки.
+pub fn status_accent(status: &str) -> Color32 {
+    match status {
+        "Needs attention" => ERROR,
+        "Done" | "Review" => MINT,
+        "In Progress" | "Testing" | "Testing review" | "Result review" => SKY,
+        "Design" | "Plan review" => LAVENDER,
+        _ => TEXT_DIM,
+    }
+}
 
 pub fn apply(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
@@ -39,15 +116,15 @@ pub fn apply(ctx: &egui::Context) {
 
     let mut v = Visuals::dark();
     v.panel_fill = BG;
-    v.window_fill = SURFACE;
+    v.window_fill = alpha(SURFACE, 250);
     v.faint_bg_color = SURFACE_LOW;
     v.extreme_bg_color = SURFACE_HIGHEST;
     v.override_text_color = Some(TEXT);
     v.selection.bg_fill = MINT;
-    v.selection.stroke = Stroke::new(1.0, Color32::from_rgb(0x08, 0x24, 0x19));
-    v.widgets.noninteractive.bg_fill = SURFACE_LOW;
+    v.selection.stroke = Stroke::new(1.0, ON_MINT);
+    v.widgets.noninteractive.bg_fill = alpha(SURFACE_LOW, 215);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    v.widgets.inactive.bg_fill = SURFACE;
+    v.widgets.inactive.bg_fill = alpha(SURFACE, 235);
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
     v.widgets.inactive.corner_radius = CornerRadius::ZERO;
     v.widgets.hovered.bg_fill = SURFACE_HIGH;

@@ -347,12 +347,36 @@ pub(crate) fn actor_label(kind: &str) -> &str {
     }
 }
 
+/// Текст переключателя проектов макета: ◈ + ИМЯ ПРОЕКТА (mint) + шеврон.
+fn project_label(name: &str) -> egui::text::LayoutJob {
+    use egui::text::{ByteIndex, LayoutSection};
+    let fmt = |color| egui::TextFormat {
+        font_id: egui::FontId::monospace(13.0),
+        color,
+        ..Default::default()
+    };
+    let mut job = egui::text::LayoutJob::default();
+    let push = |job: &mut egui::text::LayoutJob, text: &str, color| {
+        let start = job.text.len();
+        job.text.push_str(text);
+        job.sections.push(LayoutSection {
+            leading_space: 0.0,
+            byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
+            format: fmt(color),
+        });
+    };
+    push(&mut job, "◈ ", theme::MINT);
+    push(&mut job, &name.to_uppercase(), theme::MINT);
+    push(&mut job, "  ⌄", theme::TEXT_DIM);
+    job
+}
+
 impl App {
     fn project_combo(&mut self, ui: &mut egui::Ui) {
         let current = self.project.clone();
         egui::ComboBox::from_id_salt("project_combo")
-            .selected_text(current.clone())
-            .width(160.0)
+            .selected_text(project_label(&current))
+            .width(156.0)
             .show_ui(ui, |ui| {
                 for p in self.projects.clone() {
                     if ui.selectable_label(p == current, &p).clicked() {
@@ -371,7 +395,18 @@ impl App {
             (Tab::Goals, "Цели"),
             (Tab::Schedule, "Расписание"),
         ] {
-            if ui.selectable_label(self.tab == tab, name).clicked() {
+            let active = self.tab == tab;
+            let text =
+                RichText::new(name).color(if active { theme::TEXT } else { theme::TEXT_DIM });
+            let btn = egui::Button::new(text)
+                .fill(if active {
+                    theme::SURFACE_HIGHEST
+                } else {
+                    egui::Color32::TRANSPARENT
+                })
+                .stroke(egui::Stroke::NONE)
+                .corner_radius(egui::CornerRadius::ZERO);
+            if ui.add(btn).clicked() {
                 self.tab = tab;
                 match tab {
                     Tab::Board => self.refresh_board(),
@@ -383,10 +418,7 @@ impl App {
     }
 
     fn new_task_button(&mut self, ui: &mut egui::Ui) {
-        if ui
-            .button(RichText::new("＋ Новая задача").color(theme::MINT))
-            .clicked()
-        {
+        if crate::widgets::primary_button(ui, "+  Новая задача") {
             self.new_task.open = true;
         }
         if !self.status_line.is_empty() {
@@ -396,8 +428,28 @@ impl App {
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top")
-            .frame(egui::Frame::new().fill(theme::SURFACE_LOW))
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::alpha(theme::SURFACE_LOW, 217))
+                    .inner_margin(egui::Margin::symmetric(16, 10)),
+            )
             .show(ui, |ui| {
+                // Полупрозрачная подложка поверх фоновой атмосферы:
+                // точки и свечения просвечивают сквозь панель (#2370).
+                crate::backdrop::paint(ui.painter(), ui.max_rect());
+                ui.painter().rect_filled(
+                    ui.max_rect(),
+                    egui::CornerRadius::ZERO,
+                    theme::alpha(theme::SURFACE_LOW, 205),
+                );
+                let bottom = egui::pos2(ui.max_rect().right(), ui.max_rect().bottom() - 0.5);
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(ui.max_rect().left(), ui.max_rect().bottom() - 0.5),
+                        bottom,
+                    ],
+                    egui::Stroke::new(1.0, theme::BORDER),
+                );
                 // Узкий экран (#2368): две строки вместо одной переполненной.
                 if ui.available_width() < 900.0 {
                     ui.horizontal(|ui| {

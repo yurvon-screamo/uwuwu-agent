@@ -72,8 +72,9 @@ impl App {
     pub(crate) fn board_view(&mut self, ui: &mut egui::Ui) {
         if self.card.is_some() {
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(theme::BG))
+                .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
                 .show(ui, |ui| {
+                    crate::backdrop::paint(ui.painter(), ui.max_rect());
                     if ui.button("← К доске").clicked() {
                         self.card = None;
                     }
@@ -88,8 +89,9 @@ impl App {
         let mut clicked: Option<i64> = None;
         let mut toggle_detail = false;
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::BG))
+            .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
             .show(ui, |ui| {
+                crate::backdrop::paint(ui.painter(), ui.max_rect());
                 let (c, t) = self.board_columns(ui, &columns_data, detail);
                 clicked = c;
                 toggle_detail = t;

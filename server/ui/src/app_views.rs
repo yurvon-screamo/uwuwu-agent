@@ -24,7 +24,7 @@ fn fmt_ms(ms: Option<i64>) -> String {
 impl App {
     pub(crate) fn goals_view(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::BG))
+            .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if ui.button("＋ Цель").clicked() {
@@ -125,7 +125,7 @@ impl App {
 
     pub(crate) fn schedule_view(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::BG))
+            .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
             .show(ui, |ui| {
                 if ui.button("＋ Расписание").clicked() {
                     self.cron_modal = CronModal {
