@@ -45,27 +45,47 @@ pub fn primary_button(ui: &mut egui::Ui, text: &str) -> bool {
     .clicked()
 }
 
-/// Первичная кнопка с условием доступности (форма не заполнена и т.п.).
-pub fn primary_button_enabled(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
-    ui.add_enabled(
-        enabled,
+/// Первичная кнопка с условием доступности (форма не заполнена и т.п.);
+/// `name` — доступное имя, если видимый текст длиннее канонического (#2371).
+pub fn primary_button_enabled(
+    ui: &mut egui::Ui,
+    text: &str,
+    enabled: bool,
+    name: Option<&str>,
+) -> bool {
+    let mut btn = egui::Button::new(RichText::new(text).color(theme::ON_MINT))
+        .fill(theme::MINT)
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::ZERO);
+    if let Some(n) = name {
+        btn = btn.accessible_name(n);
+    }
+    ui.add_enabled(enabled, btn).clicked()
+}
+
+/// Первичная кнопка с явным доступным именем (видимый текст — макетный).
+pub fn primary_button_named(ui: &mut egui::Ui, text: &str, name: &str) -> bool {
+    ui.add(
         egui::Button::new(RichText::new(text).color(theme::ON_MINT))
             .fill(theme::MINT)
             .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::ZERO),
+            .corner_radius(CornerRadius::ZERO)
+            .accessible_name(name),
     )
     .clicked()
 }
 
-/// Опасное действие: красная рамка, красная заливка-тинт, красный текст.
-pub fn danger_button(ui: &mut egui::Ui, text: &str) -> bool {
-    ui.add(
-        egui::Button::new(RichText::new(text).color(theme::ERROR))
-            .fill(theme::alpha(theme::ERROR, 24))
-            .stroke(Stroke::new(1.0, theme::alpha(theme::ERROR, 180)))
-            .corner_radius(CornerRadius::ZERO),
-    )
-    .clicked()
+/// Опасное действие: красная рамка, красная заливка-тинт, красный текст;
+/// `name` — доступное имя, если видимый текст длиннее канонического (#2371).
+pub fn danger_button(ui: &mut egui::Ui, text: &str, name: Option<&str>) -> bool {
+    let mut btn = egui::Button::new(RichText::new(text).color(theme::ERROR))
+        .fill(theme::alpha(theme::ERROR, 24))
+        .stroke(Stroke::new(1.0, theme::alpha(theme::ERROR, 180)))
+        .corner_radius(CornerRadius::ZERO);
+    if let Some(n) = name {
+        btn = btn.accessible_name(n);
+    }
+    ui.add(btn).clicked()
 }
 
 /// Вторичная кнопка футера: рамка + обычный текст.
@@ -85,6 +105,17 @@ pub fn text_button(ui: &mut egui::Ui, text: RichText) -> bool {
         egui::Button::new(text)
             .fill(Color32::TRANSPARENT)
             .stroke(Stroke::NONE),
+    )
+    .clicked()
+}
+
+/// Текстовая кнопка с явным доступным именем (видимый текст — макетный).
+pub fn text_button_named(ui: &mut egui::Ui, text: RichText, name: &str) -> bool {
+    ui.add(
+        egui::Button::new(text)
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::NONE)
+            .accessible_name(name),
     )
     .clicked()
 }
@@ -129,14 +160,15 @@ pub fn eyebrow(ui: &mut egui::Ui, glyph: &str, text: &str) {
     ui.add(Label::new(job));
 }
 
-/// Подпись поля модалки: верхний регистр, приглушённый моноширинный.
-pub fn field_label(ui: &mut egui::Ui, text: &str) {
+/// Подпись поля модалки: верхний регистр, приглушённый моноширинный;
+/// ответ — для `labelled_by` контрола поля (#2371).
+pub fn field_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.label(
         RichText::new(text.to_uppercase())
             .monospace()
             .size(11.0)
             .color(theme::TEXT_DIM),
-    );
+    )
 }
 
 /// Русская плюрализация счётчика страницы («2 цели», «8 задач»).
@@ -234,6 +266,7 @@ pub fn modal_footer(
     ui: &mut egui::Ui,
     outcome: &mut ModalOutcome,
     primary_text: &str,
+    primary_name: Option<&str>,
     primary_enabled: bool,
     left: impl FnOnce(&mut egui::Ui),
 ) {
@@ -241,7 +274,7 @@ pub fn modal_footer(
     ui.horizontal(|ui| {
         left(ui);
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-            if primary_button_enabled(ui, primary_text, primary_enabled) {
+            if primary_button_enabled(ui, primary_text, primary_enabled, primary_name) {
                 outcome.primary = true;
             }
             if ghost_button(ui, "Отмена") {

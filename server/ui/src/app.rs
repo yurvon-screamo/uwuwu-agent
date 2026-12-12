@@ -374,14 +374,26 @@ pub(crate) const DEPTH_OPTIONS: [(&str, &str); 3] = [
     ("fast", "Быстрый"),
 ];
 
-/// Выпадашка enum-поля (#2368): в закрытом виде — та же подпись, что в списке.
-/// `label_id` — видимая подпись поля рядом (#2371): комбобокс получает
-/// доступное имя через `labelled_by`; без подписи имя даёт сам id.
+/// Выпадашка enum-поля (#2368/#2370/#2371): в закрытом виде — та же
+/// подпись, что в списке. `label_id` — видимая подпись поля рядом:
+/// комбобокс получает доступное имя через `labelled_by`; без подписи
+/// имя даёт сам id. Явная ширина — у `enum_combo_w` (колонки модалок).
 pub(crate) fn enum_combo(
     ui: &mut egui::Ui,
     id: &str,
     value: &mut String,
     opts: &[(&str, &str)],
+    label_id: Option<egui::Id>,
+) {
+    enum_combo_w(ui, id, value, opts, 260.0, label_id);
+}
+
+pub(crate) fn enum_combo_w(
+    ui: &mut egui::Ui,
+    id: &str,
+    value: &mut String,
+    opts: &[(&str, &str)],
+    width: f32,
     label_id: Option<egui::Id>,
 ) {
     let selected = opts
@@ -392,7 +404,7 @@ pub(crate) fn enum_combo(
         .to_string();
     let resp = egui::ComboBox::from_id_salt(id)
         .selected_text(selected)
-        .width(260.0)
+        .width(width)
         .show_ui(ui, |ui| {
             for (v, label) in opts {
                 ui.selectable_value(value, (*v).to_string(), *label);
