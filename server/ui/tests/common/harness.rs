@@ -66,16 +66,21 @@ impl UiTest {
         self.settle();
     }
 
+    // query_by_* у kittest паникует при нескольких совпадениях —
+    // запросы наличия идут через query_all и берут только первое.
     pub fn has_label(&self, label: &str) -> bool {
-        self.harness.query_by_label(label).is_some()
+        self.harness.query_all_by_label(label).next().is_some()
     }
 
     pub fn has_label_contains(&self, label: &str) -> bool {
-        self.harness.query_by_label_contains(label).is_some()
+        self.harness
+            .query_all_by_label_contains(label)
+            .next()
+            .is_some()
     }
 
     pub fn has_role(&self, role: egui::accesskit::Role) -> bool {
-        self.harness.query_by_role(role).is_some()
+        self.harness.query_all_by_role(role).next().is_some()
     }
 
     pub fn rect_label(&self, label: &str) -> egui::Rect {
