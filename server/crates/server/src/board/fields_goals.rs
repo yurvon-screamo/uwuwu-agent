@@ -3,9 +3,7 @@
 use super::PostgresBoard;
 use crate::db;
 use async_trait::async_trait;
-use uwuwu_usecase::{
-    Goal, IssueCommentDigest, IssueDigest, IssueIndexSource, UsecaseResult,
-};
+use uwuwu_usecase::{Goal, IssueCommentDigest, IssueDigest, IssueIndexSource, UsecaseResult};
 
 #[async_trait]
 impl uwuwu_usecase::GoalsRepo for PostgresBoard {
@@ -58,10 +56,7 @@ impl IssueIndexSource for PostgresBoard {
     /// первыми — свежий комментарий дотягивается первым тиком,
     /// хвост корпуса добирается следующими. Фильтра по проекту/статусу
     /// нет (паритет с recent_issues).
-    async fn pending_issue_comments(
-        &self,
-        limit: usize,
-    ) -> UsecaseResult<Vec<IssueCommentDigest>> {
+    async fn pending_issue_comments(&self, limit: usize) -> UsecaseResult<Vec<IssueCommentDigest>> {
         let client = self.pool().get().await.map_err(db::map_err)?;
         let rows = client
             .query(
