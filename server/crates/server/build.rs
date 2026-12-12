@@ -23,6 +23,6 @@ fn main() {
         "/* placeholder: UI не собран */\n",
     )
     .expect("placeholder js");
-    std::fs::write(dist.join("uwuwu_ui_bg.wasm"), []).expect("placeholder wasm");
+    std::fs::write(dist.join("uwuwu_ui_bg.wasm"), b"placeholder\n").expect("placeholder wasm");
     println!("cargo:rustc-env=UWUWU_UI_DIST={}", dist.display());
 }
