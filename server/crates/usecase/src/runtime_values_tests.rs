@@ -82,7 +82,6 @@ macro_rules! check_field {
 fn every_snapshot_field_follows_override() {
     check_field!(poll_sec);
     check_field!(verify_attempts);
-    check_field!(clean_cap);
     check_field!(spawns_max_per_hour);
     check_field!(sidecar_timeout_ms);
     check_field!(default_project);
@@ -114,7 +113,6 @@ fn every_snapshot_field_follows_override() {
     check_field!(db_lock_timeout_secs);
     check_field!(slot_session_live_ms);
     check_field!(review_round_cap);
-    check_field!(clean_journal_cap);
     check_field!(spawn_cooldown_ms);
     check_field!(stall_silence_ms);
     check_field!(stall_ping_every_ms);

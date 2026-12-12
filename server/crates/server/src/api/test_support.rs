@@ -374,7 +374,6 @@ pub(crate) fn tool_hub_on_boards(
     boards: Vec<(String, String)>,
 ) -> (Arc<ToolHub>, Arc<MemoryHub>) {
     let fields: Arc<dyn uwuwu_usecase::IssueFieldStore> = aux.clone();
-    let clean_repo: Arc<dyn uwuwu_usecase::CleanBoardRepo> = aux.clone();
     let sessions_router = Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
         StubSessions,
     )));
@@ -408,18 +407,6 @@ pub(crate) fn tool_hub_on_boards(
             state: tick_state,
             clock: Arc::new(SystemClock),
             writer,
-        }),
-        clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
-            clean: clean_repo,
-            journals: Arc::new(StubJournals::default()),
-            boards: boards.clone(),
-            clock: Arc::new(SystemClock),
-        }),
-        status: Arc::new(uwuwu_usecase::BoardStatusRenameUseCase {
-            repo: aux.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
-            journal: Arc::new(StubPreImages),
-            boards,
-            clock: Arc::new(SystemClock),
         }),
         wiki: wiki.clone(),
         sessions: sessions_router,
@@ -533,75 +520,6 @@ impl WikiRepo for StubWiki {
             lines: 0,
             fm: uwuwu_usecase::fm_guard::AppendFm::NoHeader,
         })
-    }
-}
-
-/// Undo-журналы в армах диспетчера: память на время пробы, персистентность
-/// не проверяется (юзкейс-пины clean.rs покрывают контракт журнала).
-pub(crate) struct StubJournals {
-    entries: std::sync::Mutex<std::collections::BTreeMap<String, uwuwu_usecase::CleanJournal>>,
-}
-
-/// Pre-image журнал rename (#1447) в армах диспетчера: память на время
-/// пробы; персистентность `JsonStatusPreImages` пинится офлайн-юнитами
-/// в `rename_journal_tests.rs` (этот no-op контракт файла не проверяет).
-pub(crate) struct StubPreImages;
-
-impl uwuwu_usecase::StatusPreImageStore for StubPreImages {
-    fn put(&self, _image: &uwuwu_usecase::StatusPreImage) -> UsecaseResult<()> {
-        Ok(())
-    }
-    fn path_hint(&self) -> String {
-        "/memory/rename-pre-image.json".into()
-    }
-}
-
-impl Default for StubJournals {
-    fn default() -> Self {
-        Self {
-            entries: std::sync::Mutex::new(std::collections::BTreeMap::new()),
-        }
-    }
-}
-
-impl uwuwu_usecase::CleanJournalStore for StubJournals {
-    fn put(&self, journal: &uwuwu_usecase::CleanJournal) -> UsecaseResult<()> {
-        self.entries
-            .lock()
-            .expect("stub journals")
-            .insert(journal.id.clone(), journal.clone());
-        Ok(())
-    }
-    fn get(
-        &self,
-        project: &str,
-        id: Option<&str>,
-    ) -> UsecaseResult<Option<uwuwu_usecase::CleanJournal>> {
-        let guard = self.entries.lock().expect("stub journals");
-        match id {
-            Some(id) => Ok(guard.get(id).filter(|j| j.project == project).cloned()),
-            None => Ok(guard
-                .values()
-                .filter(|j| j.project == project)
-                .max_by(|a, b| {
-                    a.created_ms
-                        .cmp(&b.created_ms)
-                        .then_with(|| a.id.cmp(&b.id))
-                })
-                .cloned()),
-        }
-    }
-    fn ids(&self, project: &str) -> UsecaseResult<Vec<String>> {
-        let mut by_age: Vec<(u64, String)> = self
-            .entries
-            .lock()
-            .expect("stub journals")
-            .values()
-            .filter(|j| j.project == project)
-            .map(|j| (j.created_ms, j.id.clone()))
-            .collect();
-        by_age.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-        Ok(by_age.into_iter().map(|(_, id)| id).collect())
     }
 }
 

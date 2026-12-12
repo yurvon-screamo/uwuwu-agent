@@ -2056,8 +2056,6 @@ async fn session_export_compact_drops_reasoning_and_marks_truncation() {
         docs: base.docs.clone(),
         person: base.person.clone(),
         writer: base.writer.clone(),
-        clean: base.clean.clone(),
-        status: base.status.clone(),
         wiki: base.wiki.clone(),
         sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
             ExportStubSessions {
@@ -2371,106 +2369,6 @@ async fn task_edit_descriptor_carries_wait_canon() {
         .expect("status description");
     assert!(status.contains("/Wait"), "канон в описании тула: {status}");
     assert!(!status.contains("Вейт"), "старое имя не в контракте тула");
-}
-
-/// Пины rename статуса канбана (#1447): happy-path на MemoryHub-носителе
-/// (строка Done не задета — распределение живо), отказы до мутации —
-/// точные тексты (агент по ним различает ветки повтора/коллизии/no-op).
-#[tokio::test]
-async fn board_status_rename_happy_reports_journal_and_histogram() {
-    let tools = hub();
-    let answer = call(
-        &tools,
-        "board_status_rename",
-        json!({ "from": "Deleted", "to": "Trash" }),
-    )
-    .await
-    .expect("rename");
-    assert!(
-        answer.contains("Renamed \"Deleted\" → \"Trash\""),
-        "{answer}"
-    );
-    assert!(answer.contains("option id kept: mopt-deleted"), "{answer}");
-    assert!(
-        answer.contains("Pre-image journal: /memory/rename-pre-image.json"),
-        "{answer}"
-    );
-    assert!(answer.contains("Histogram before"), "{answer}");
-    // не-каноническое имя — warn, не отказ (стоп-краны не заводим)
-    assert!(
-        answer.contains("WARNING: new name \"Trash\" is not a canonical"),
-        "{answer}"
-    );
-}
-
-#[tokio::test]
-async fn board_status_rename_unknown_from_is_loud_and_hints_retry() {
-    let tools = hub();
-    let err = call(
-        &tools,
-        "board_status_rename",
-        json!({ "from": "Несуществующий", "to": "Trash" }),
-    )
-    .await
-    .expect_err("отказ");
-    assert!(err.contains("not found"), "{err}");
-    assert!(
-        err.contains("already renamed"),
-        "подсказка про повтор: {err}"
-    );
-    assert!(err.contains("pre-image journal"), "{err}");
-}
-
-#[tokio::test]
-async fn board_status_rename_to_equals_from_refuses() {
-    let tools = hub();
-    let err = call(
-        &tools,
-        "board_status_rename",
-        json!({ "from": "Draft", "to": "Draft" }),
-    )
-    .await
-    .expect_err("отказ");
-    assert!(err.contains("no-op"), "{err}");
-}
-
-#[tokio::test]
-async fn board_status_rename_collision_refuses() {
-    let tools = hub();
-    let err = call(
-        &tools,
-        "board_status_rename",
-        json!({ "from": "Draft", "to": "Done" }),
-    )
-    .await
-    .expect_err("отказ");
-    assert!(err.contains("collision"), "{err}");
-}
-
-#[tokio::test]
-async fn board_status_rename_missing_args_keep_exact_text() {
-    let tools = hub();
-    let err = call(&tools, "board_status_rename", json!({}))
-        .await
-        .expect_err("отказ");
-    assert_eq!(err, "from is required (current option name)");
-    let err = call(&tools, "board_status_rename", json!({ "from": "Draft" }))
-        .await
-        .expect_err("отказ");
-    assert_eq!(err, "to is required (new option name)");
-}
-
-#[tokio::test]
-async fn board_status_rename_project_outside_config_refuses() {
-    let tools = hub();
-    let err = call(
-        &tools,
-        "board_status_rename",
-        json!({ "from": "Draft", "to": "Trash", "project": "demo-project" }),
-    )
-    .await
-    .expect_err("отказ");
-    assert!(err.contains("not in config"), "{err}");
 }
 
 // ---- Форма квитанции Unverified на поверхности MCP (тест-ревью C2 #1437) ----
@@ -3005,7 +2903,62 @@ async fn docs_delete_success_is_not_error_over_mcp_wire() {
 
 // --- #1697: явная деградация слаг-гарда на четырёх сайтах -----------------
 
-use crate::rename_journal::test_support::{assert_event, trap_events};
+/// Ловушка tracing-событий: thread-local dispatcher (перенесено из
+/// снесённого rename_journal test_support, #2349).
+struct EventTrap(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+struct TrapFields(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl tracing::field::Visit for TrapFields {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if field.name() == "event" {
+            self.0.lock().expect("trap lock").push(value.to_string());
+        }
+    }
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "event" {
+            let name = format!("{value:?}");
+            self.0
+                .lock()
+                .expect("trap lock")
+                .push(name.trim_matches('"').to_string());
+        }
+    }
+}
+
+impl tracing::Subscriber for EventTrap {
+    fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool {
+        matches!(*meta.level(), tracing::Level::WARN | tracing::Level::ERROR)
+    }
+    fn new_span(&self, _attrs: &tracing::span::Attributes<'_>) -> tracing::Id {
+        tracing::Id::from_u64(1)
+    }
+    fn record(&self, _span: &tracing::Id, _values: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _follows: &tracing::Id, _span: &tracing::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        event.record(&mut TrapFields(std::sync::Arc::clone(&self.0)));
+    }
+    fn enter(&self, _span: &tracing::Id) {}
+    fn exit(&self, _span: &tracing::Id) {}
+}
+
+fn trap_events() -> (
+    tracing::dispatcher::DefaultGuard,
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+) {
+    let records = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let guard = tracing::dispatcher::set_default(&tracing::Dispatch::new(EventTrap(
+        std::sync::Arc::clone(&records),
+    )));
+    (guard, records)
+}
+
+fn assert_event(records: &[String], name: &str) {
+    assert!(
+        records.iter().any(|r| r == name),
+        "нет события {name}: {records:?}"
+    );
+}
 
 /// Ловушка событий — thread-local dispatcher; при параллельном прогоне
 /// соседние тесты оставляют на том же потоке чужой dispatcher. Сериализуем
@@ -3485,8 +3438,6 @@ fn return_form_every_descriptor_declares_form() {
         ("task_ask", "Returns a string:"),
         ("task_answer", "Returns a string:"),
         ("task_close", "Returns a string:"),
-        ("task_clean", "Returns a string:"),
-        ("task_undo", "Returns a string:"),
         ("board_status_rename", "Returns a string:"),
         ("docs_append", "Returns a string:"),
         ("docs_write", "Returns a string:"),

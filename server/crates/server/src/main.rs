@@ -6,7 +6,6 @@
 
 mod api;
 mod board;
-mod clean_journal;
 mod clock;
 #[cfg(test)]
 mod committed_configs_tests;
@@ -28,7 +27,6 @@ mod prgate;
 mod quota;
 #[cfg(test)]
 mod quota_tests;
-mod rename_journal;
 mod s3;
 mod search;
 mod secrets;
@@ -381,14 +379,9 @@ struct ToolHubParts {
     goals_view: Arc<uwuwu_usecase::GoalsView>,
     wiki: Arc<dyn uwuwu_usecase::WikiRepo>,
     questions: Arc<uwuwu_usecase::QuestionsUseCase>,
-    boards_cfg: Vec<(String, String)>,
     clock: Arc<dyn uwuwu_usecase::Clock>,
     sessions: Arc<uwuwu_usecase::SessionRouter>,
     search_usecase: Arc<uwuwu_usecase::SearchUseCase>,
-    clean_journals: Arc<clean_journal::JsonCleanJournals>,
-    rename_preimages: Arc<rename_journal::JsonStatusPreImages>,
-    memory_hub: Option<Arc<mockhub::MemoryHub>>,
-    pg_hub: Option<Arc<board::PostgresBoard>>,
     spawn_models: Arc<uwuwu_usecase::SpawnModels>,
     projects_checkout: std::collections::HashMap<String, String>,
     cup: usize,
@@ -412,14 +405,9 @@ fn build_tool_hub(
         goals_view,
         wiki,
         questions,
-        boards_cfg,
         clock,
         sessions,
         search_usecase,
-        clean_journals,
-        rename_preimages,
-        memory_hub,
-        pg_hub,
         spawn_models,
         projects_checkout,
         cup,
@@ -446,28 +434,6 @@ fn build_tool_hub(
         person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
         writer: task_writer,
         questions,
-        clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
-            // driver-независимо: gh-хаб и memory-хаб несут CleanBoardRepo
-            clean: match &memory_hub {
-                Some(mem) => mem.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
-                None => pg_hub.clone().expect("pg-хаб собран вне memory-режима")
-                    as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
-            },
-            journals: clean_journals,
-            boards: boards_cfg.clone(),
-            clock: clock.clone(),
-        }),
-        status: Arc::new(uwuwu_usecase::BoardStatusRenameUseCase {
-            // rename статуса канбана (#1447): driver-независимо, как clean
-            repo: match &memory_hub {
-                Some(mem) => mem.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
-                None => pg_hub.clone().expect("pg-хаб собран вне memory-режима")
-                    as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
-            },
-            journal: rename_preimages,
-            boards: boards_cfg.clone(),
-            clock: clock.clone(),
-        }),
         wiki: wiki.clone(),
         sessions: sessions.clone(),
         search: search_usecase.clone(),
@@ -788,15 +754,6 @@ async fn run(
             .map_err(|e| format!("state pg load: {e}"))?
     };
     let state = Arc::new(state_store);
-    // undo-журнал чистки (#1158): файл рядом со state.json на volume
-    let clean_journals = Arc::new(clean_journal::JsonCleanJournals::load(
-        cfg.state_path(&config_path).with_file_name("undo.json"),
-    ));
-    // write-ahead pre-image журнал rename статуса (#1447): рядом со state.json
-    let rename_preimages = Arc::new(rename_journal::JsonStatusPreImages::load(
-        cfg.state_path(&config_path)
-            .with_file_name("rename-pre-image.json"),
-    ));
     // Два слоя карты моделей (#1684): алиасы несут raw, агенты ссылаются
     // на алиас. Ошибка любого слоя — отказ старта, не тихий фоллбэк.
     let spawn_models = Arc::new(uwuwu_usecase::SpawnModels::from_config(
@@ -929,14 +886,9 @@ async fn run(
         goals_view,
         wiki: wiki.clone(),
         questions,
-        boards_cfg: boards_cfg.clone(),
         clock: clock.clone(),
         sessions: sessions.clone(),
         search_usecase: search_usecase.clone(),
-        clean_journals,
-        rename_preimages,
-        memory_hub: memory_hub.clone(),
-        pg_hub: pg_hub.clone(),
         spawn_models: spawn_models.clone(),
         projects_checkout: plan
             .boards

@@ -9,7 +9,6 @@ pub fn test_values() -> RuntimeValues {
     RuntimeValues {
         poll_sec: 180,
         verify_attempts: 3,
-        clean_cap: 50,
         spawns_max_per_hour: 10,
         sidecar_timeout_ms: 120_000,
         default_project: "uwuwu".to_string(),
@@ -41,7 +40,6 @@ pub fn test_values() -> RuntimeValues {
         db_lock_timeout_secs: 30,
         slot_session_live_ms: 2 * 60 * 60_000,
         review_round_cap: 7,
-        clean_journal_cap: 100,
         spawn_cooldown_ms: 15 * 60_000,
         stall_silence_ms: 60 * 60_000,
         stall_ping_every_ms: 2 * 60 * 60_000,

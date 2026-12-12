@@ -4,7 +4,6 @@
 pub struct RuntimeValues {
     pub poll_sec: u64,
     pub verify_attempts: usize,
-    pub clean_cap: usize,
     pub spawns_max_per_hour: usize,
     pub sidecar_timeout_ms: u64,
     pub default_project: String,
@@ -37,7 +36,6 @@ pub struct RuntimeValues {
     pub db_lock_timeout_secs: u64,
     pub slot_session_live_ms: u64,
     pub review_round_cap: u32,
-    pub clean_journal_cap: usize,
     pub spawn_cooldown_ms: u64,
     pub stall_silence_ms: u64,
     pub stall_ping_every_ms: u64,

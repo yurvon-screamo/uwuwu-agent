@@ -82,15 +82,6 @@ pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
 pub use secrets::{redact_values, SecretStore, SecretsUseCase};
 pub use spawn_models::SpawnModels;
-pub use tasks::board_status::{
-    verify_attempts, BoardStatusRenameUseCase, BoardStatusRepo, RenameReport, StatusFieldImage,
-    StatusOption, StatusPreImage, StatusPreImageStore,
-};
-pub use tasks::clean::{
-    clean_batch_cap, CleanBoardRepo, CleanExecReport, CleanJournal, CleanJournalStore, CleanRow,
-    CleanRowReport, CleanVerdict, IssueProbe, RowBinding, TaskCleanUseCase, UndoOutcome,
-    UndoReport,
-};
 pub use tasks::questions::{
     AnswerRequest, AskRequest, QuestionRecord, QuestionStateWire, QuestionsUseCase,
     UnansweredReasonWire,

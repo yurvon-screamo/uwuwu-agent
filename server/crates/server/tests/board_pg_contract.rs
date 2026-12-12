@@ -9,7 +9,7 @@ mod board;
 mod db;
 
 use uwuwu_domain::{Depth, Slot, Status};
-use uwuwu_usecase::{CleanBoardRepo, GoalsRepo, IssueFieldStore, TaskBoardRepo};
+use uwuwu_usecase::{GoalsRepo, IssueFieldStore, TaskBoardRepo};
 
 use board::{cleanup, pg_board};
 
@@ -126,23 +126,6 @@ async fn board_crud_sessions_comments_body_goals() {
     assert_eq!(
         board.row_status("Задачи uwuwu", n).await.expect("status"),
         Some(Status::Done)
-    );
-
-    // clean: soft-delete сохраняет prev_status, restore возвращает
-    let idx = board.fresh_index("Задачи uwuwu").await.expect("index");
-    assert!(idx.contains_key(&n));
-    board
-        .remove_row("Задачи uwuwu", n, n)
-        .await
-        .expect("remove");
-    board
-        .restore_row("Задачи uwuwu", n, None)
-        .await
-        .expect("restore");
-    assert_eq!(
-        board.row_status("Задачи uwuwu", n).await.expect("status"),
-        Some(Status::Done),
-        "restore в prev_status"
     );
 
     // цели: открытая видна, закрытая — нет
