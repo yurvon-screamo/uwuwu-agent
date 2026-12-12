@@ -73,7 +73,8 @@ pub use pipeline::{
 pub use ports::{
     AgentSessionGateway, AppendOutcome, AssistantReply, BodyEdit, BodyEdits, Clock, CommentRef,
     CommentsWindow, CronRow, CronRunTrack, CronStateStore, DocDeleteCommit, DocSnapshot,
-    DreamerMark, FmMutator, IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness,
+    DreamerMark, FmMutator, IssueCommentDigest, IssueDigest, IssueFieldStore, IssueIndexSource,
+    IssueView, Liveness,
     PostCheck, PostedComment, PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe,
     QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream,
     TaskDreamerStore, TickStateStore, WikiRepo,
