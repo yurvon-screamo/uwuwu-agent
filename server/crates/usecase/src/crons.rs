@@ -929,6 +929,96 @@ mod tests {
         }
     }
 
+    /// #2342 (tester): края шага, не вошедшие в таблицу разработчика, —
+    /// час `*/n` со стартом 0, невыровненный конец диапазона (шаг не
+    /// обязан попадать в конец), шаг шире диапазона, точка-диапазон.
+    #[test]
+    fn cron_field_step_edges() {
+        let rendered = |raw: &str| parse_cron_expr(raw).map(|c| c.to_string());
+        assert_eq!(
+            rendered("0 */6 * * *").as_deref(),
+            Some("0 0,6,12,18 * * *")
+        );
+        assert_eq!(
+            rendered("0-30/7 * * * *").as_deref(),
+            Some("0,7,14,21,28 * * * *")
+        );
+        assert_eq!(rendered("10-20/100 * * * *").as_deref(), Some("10 * * * *"));
+        assert_eq!(rendered("5-5/2 * * * *").as_deref(), Some("5 * * * *"));
+    }
+
+    /// #2342 (tester): мусорный шаг и пустая база шага — отказ (None),
+    /// а не молчаливый список или паника.
+    #[test]
+    fn cron_field_step_rejections() {
+        for raw in [
+            "*/x * * * *",
+            "0-30/x * * * *",
+            "/5 * * * *",
+            "5/ * * * *",
+            "*/-1 * * * *",
+            "*-5/2 * * * *",
+            "0-30/5/ * * * *",
+        ] {
+            assert!(parse_cron_expr(raw).is_none(), "отказ: {raw}");
+        }
+    }
+
+    /// #2342 (tester): шаг файрит по развёрнутому списку, а не только
+    /// печатается им, — путь fm-граматики → `Schedule::is_due`.
+    /// Времена JST; `ms` — поля UTC (ноябрь 2026, день 20771 = 14.11).
+    #[test]
+    fn cron_step_schedule_fires_on_stepped_minutes() {
+        let ms = |day: i64, hour: i64, minute: i64| -> u64 {
+            ((day * 86400 + hour * 3600 + minute * 60) * 1000) as u64
+        };
+        let day_ms = 86_400_000u64;
+        let late = 24 * 3_600_000;
+        // `*/5` в минутах: файр в 01:05 и 01:10 JST, тишина в 01:04/01:09.
+        let s = parse_schedule_text("*/5 * * * *").expect("шаг принят");
+        let at_0100 = ms(20771, 16, 0); // 01:00 JST
+        let at_0105 = ms(20771, 16, 5);
+        assert!(
+            s.is_due(at_0105, Some(at_0100), late),
+            "01:05 — шаговая минута"
+        );
+        assert!(
+            !s.is_due(ms(20771, 16, 4), Some(at_0100), late),
+            "01:04 — не шаг"
+        );
+        assert!(
+            !s.is_due(ms(20771, 16, 9), Some(at_0105), late),
+            "01:09 — не шаг"
+        );
+        assert!(
+            s.is_due(ms(20771, 16, 10), Some(at_0105), late),
+            "01:10 — следующая шаговая минута"
+        );
+        // `0-30/5`: после конца диапазона (01:35) файра нет.
+        let bounded = parse_schedule_text("0-30/5 * * * *").expect("шаг принят");
+        let at_0130 = ms(20771, 16, 30);
+        let at_0125 = ms(20771, 16, 25);
+        assert!(
+            bounded.is_due(at_0130, Some(at_0125), late),
+            "01:30 — конец базы"
+        );
+        assert!(
+            !bounded.is_due(ms(20771, 16, 35), Some(at_0130), late),
+            "01:35 — за базой"
+        );
+        // `*/5` в dom стартует с 1: файр 16-го числа, не 15-го.
+        let by_day = parse_schedule_text("0 0 */5 * *").expect("шаг принят");
+        let nov15 = ms(20771, 15, 0); // 00:00 JST 15.11
+        assert!(
+            !by_day.is_due(nov15, Some(nov15 - day_ms), late),
+            "15-е число — не стартовая сетка dom"
+        );
+        assert!(
+            by_day.is_due(nov15 + day_ms, Some(nov15), late),
+            "16-е число — шаговая сетка dom"
+        );
+    }
+
     #[test]
     fn jst_stamp_iso() {
         let ms = {
