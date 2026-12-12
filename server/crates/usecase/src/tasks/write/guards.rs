@@ -156,13 +156,29 @@ impl TaskWriteUseCase {
 /// Вердикт канона по верифицированному current: Some(answer_used) —
 /// переход легален (answer_used — ответ владельца понадобился для
 /// ребра), None — запрещён.
+///
+/// Needs attention (#2373): выход форсится в стадию-источник (`prev`) —
+/// базовые рёбра NA→In Progress/Analys без ответа писателем не
+/// пропускаются вовсе, с ответом цель обязана совпасть с prev; prev
+/// неизвестен (легаси-строки до трекинга) — прежний resume-набор.
 pub(super) fn canon_verdict(
     current: Status,
     to: Status,
     direct: bool,
     depth: Depth,
     owner_answer: Option<&str>,
+    prev: Option<Status>,
 ) -> Option<bool> {
+    if current == Status::NeedsAttention {
+        let answered = owner_answer.is_some_and(|a| !a.trim().is_empty());
+        if !answered {
+            return None;
+        }
+        return match prev {
+            Some(source) => (to == source && Status::can_resume_after_answer(to)).then_some(true),
+            None => Status::can_resume_after_answer(to).then_some(true),
+        };
+    }
     if uwuwu_domain::Status::can_transition_with(current, to, direct, depth) {
         Some(false)
     } else if uwuwu_domain::Status::can_transition_with_answer(
@@ -175,5 +191,51 @@ pub(super) fn canon_verdict(
         Some(true)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uwuwu_domain::Status as S;
+
+    /// #2373: выход из Needs attention форсится в стадию-источник —
+    /// с ответом только в prev, без ответа не открывается вовсе,
+    /// легаси без prev — прежний resume-набор.
+    #[test]
+    fn needs_attention_resumes_only_to_source_stage() {
+        let full = Depth::Full;
+        let answer = Some("владелец: продолжай");
+        assert_eq!(
+            canon_verdict(S::NeedsAttention, S::Testing, false, full, answer, Some(S::Testing)),
+            Some(true)
+        );
+        assert_eq!(
+            canon_verdict(
+                S::NeedsAttention,
+                S::InProgress,
+                false,
+                full,
+                answer,
+                Some(S::Testing)
+            ),
+            None,
+            "чужая стадия при известном источнике запрещена"
+        );
+        assert_eq!(
+            canon_verdict(S::NeedsAttention, S::Testing, false, full, None, Some(S::Testing)),
+            None,
+            "без ответа даже в источник закрыто"
+        );
+        assert_eq!(
+            canon_verdict(S::NeedsAttention, S::InProgress, false, full, None, None),
+            None,
+            "базовое ребро NA→InProgress без ответа больше не пропускается"
+        );
+        assert_eq!(
+            canon_verdict(S::NeedsAttention, S::Testing, false, full, answer, None),
+            Some(true),
+            "легаси без prev: resume-набор как раньше"
+        );
     }
 }

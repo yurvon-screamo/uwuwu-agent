@@ -529,6 +529,22 @@ impl TaskBoardRepo for MemoryHub {
             // ответом владельца (#1619), базовым `transition` не проходит.
             // Носитель стенда — как прод: фиксирует принятую запись, а не
             // молча игнорирует её и не выдаёт ложный «Confirmed» (#1619-pinned).
+            // prev_status зеркалит прод (#2373): вход в NA запоминает
+            // источник, выход из NA его сжигает.
+            let current = task.status();
+            if status == Status::NeedsAttention {
+                state
+                    .fields
+                    .entry(number)
+                    .or_default()
+                    .set_prev_status(Some(current));
+            } else if current == Status::NeedsAttention {
+                state
+                    .fields
+                    .entry(number)
+                    .or_default()
+                    .set_prev_status(None);
+            }
             task.override_status(status);
             Ok(())
         })?;

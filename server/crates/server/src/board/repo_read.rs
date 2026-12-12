@@ -6,7 +6,7 @@ use crate::db;
 use uwuwu_domain::{Status, Task, TaskFields};
 use uwuwu_usecase::{CommentRef, IssueView, RowRef, StatusDelivery, TaskBoardRepo, UsecaseResult};
 
-const COLS: &str = "number, project, title, status, kind, priority, complexity, automerge, direct, depth, (extract(epoch from closed_at)*1000)::bigint AS closed_ms, branch, pr_url";
+const COLS: &str = "number, project, title, status, kind, priority, complexity, automerge, direct, depth, (extract(epoch from closed_at)*1000)::bigint AS closed_ms, branch, pr_url, prev_status";
 
 impl PostgresBoard {
     pub(crate) async fn w_read_board(&self, board: &str) -> UsecaseResult<Vec<Task>> {
@@ -87,7 +87,7 @@ impl PostgresBoard {
         let updated = match &project {
             Some(p) => tx
                 .execute(
-                    "UPDATE tasks SET status = $1, updated_at = now() \
+                    "UPDATE tasks SET status = $1, prev_status = CASE WHEN $1 = 'Needs attention' THEN status WHEN status = 'Needs attention' THEN NULL ELSE prev_status END, updated_at = now() \
                  WHERE number = $2 AND project = $3",
                     &[&name, &(number as i64), p],
                 )
@@ -95,7 +95,7 @@ impl PostgresBoard {
                 .map_err(db::map_err)?,
             None => tx
                 .execute(
-                    "UPDATE tasks SET status = $1, updated_at = now() WHERE number = $2",
+                    "UPDATE tasks SET status = $1, prev_status = CASE WHEN $1 = 'Needs attention' THEN status WHEN status = 'Needs attention' THEN NULL ELSE prev_status END, updated_at = now() WHERE number = $2",
                     &[&name, &(number as i64)],
                 )
                 .await
