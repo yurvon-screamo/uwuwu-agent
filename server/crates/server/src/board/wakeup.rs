@@ -120,6 +120,21 @@ mod tests {
         assert_eq!(wake.wait(Duration::ZERO).await, TickWait::Timeout);
     }
 
+    /// Порядок хвоста tick_loop (run → wait → сайдкары только на Timeout):
+    /// запись сайдкара после wait оставляет pending ровно на один
+    /// внеочередной проход без сайдкаров, далее wait уходит в Timeout.
+    #[tokio::test]
+    async fn sidecar_write_yields_one_woken_pass_then_timeout() {
+        let wake = TickWakeup::new();
+        // Проход с таймерным исходом: tick_loop выполнил бы sidecar_ticks.
+        assert_eq!(wake.wait(Duration::ZERO).await, TickWait::Timeout);
+        wake.signal();
+        // Ровно один внеочередной проход без круга сайдкаров.
+        assert_eq!(wake.wait(Duration::ZERO).await, TickWait::Woken);
+        // Далее тишина до таймера: горячего цикла нет.
+        assert_eq!(wake.wait(Duration::ZERO).await, TickWait::Timeout);
+    }
+
     #[tokio::test]
     async fn long_wait_returns_woken_after_delayed_signal() {
         let wake = TickWakeup::new();
