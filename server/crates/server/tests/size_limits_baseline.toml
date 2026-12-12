@@ -30,7 +30,8 @@
 "server/crates/server/src/github/fields.rs" = 737
 "server/crates/server/src/github/hub.rs" = 4673
 "server/crates/server/src/github/hub_snapshot_tests.rs" = 221
-"server/crates/server/src/github/prgate.rs" = 471
+"server/crates/server/src/github/prgate.rs" = 436
+"server/crates/server/src/github/prgate_tests.rs" = 466
 "server/crates/server/src/github/pv2.rs" = 525
 "server/crates/server/src/main.rs" = 1517
 "server/crates/server/src/mockhub.rs" = 2162
