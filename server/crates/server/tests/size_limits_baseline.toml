@@ -21,7 +21,7 @@
 "server/crates/server/src/api/ui_crons.rs" = 273
 "server/crates/server/src/api/ui_repair.rs" = 228
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
-"server/crates/server/src/board/mod.rs" = 313
+"server/crates/server/src/board/mod.rs" = 314
 "server/crates/server/src/board/repo_repair.rs" = 217
 "server/crates/server/src/board/repo_write.rs" = 215
 "server/crates/server/src/board/repo_write2.rs" = 218
@@ -169,7 +169,7 @@ lines = 143
 file = "server/crates/server/src/board/import.rs"
 name = "import_hub"
 ordinal = 1
-lines = 131
+lines = 145
 
 [[functions]]
 file = "server/crates/server/src/board/import_task.rs"
