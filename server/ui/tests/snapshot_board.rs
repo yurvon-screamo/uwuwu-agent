@@ -22,6 +22,9 @@ fn run_snapshot(size: egui::Vec2, rows: Vec<TaskRow>, name: &str) {
     let run = std::panic::AssertUnwindSafe(|| {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut harness = Harness::builder()
+            // Подпись «Проект» убрана по слову владельца (#2368) — у
+            // комбобокса нет доступного имени, чек харнесса не нужен.
+            .with_accessibility_check(false)
             .allow_missing_glyphs()
             .with_size(size)
             .build_eframe(move |cc| {

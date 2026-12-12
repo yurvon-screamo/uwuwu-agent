@@ -117,7 +117,7 @@ pub struct App {
     pub(crate) cron_modal: CronModal,
     pub(crate) reason_modal: ReasonModal,
     pub(crate) commonmark: egui_commonmark::CommonMarkCache,
-    pub(crate) collapsed_work: bool,
+    pub(crate) detail_work: bool,
 }
 
 impl App {
@@ -178,7 +178,7 @@ impl App {
                 reason: String::new(),
             },
             commonmark: egui_commonmark::CommonMarkCache::default(),
-            collapsed_work: false,
+            detail_work: false,
         };
         app.refresh_projects();
         app
@@ -282,34 +282,10 @@ pub(crate) fn actor_label(kind: &str) -> &str {
     }
 }
 
-pub(crate) fn itog_section(body: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut inside = false;
-    for line in body.lines() {
-        let t = line.trim();
-        if t == "## Итог" {
-            inside = true;
-            continue;
-        }
-        if inside && t.starts_with("## ") {
-            break;
-        }
-        if inside {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    if out.trim().is_empty() {
-        None
-    } else {
-        Some(out)
-    }
-}
-
 impl App {
     fn project_combo(&mut self, ui: &mut egui::Ui) {
         let current = self.project.clone();
-        egui::ComboBox::from_label("Проект")
+        egui::ComboBox::from_id_salt("project_combo")
             .selected_text(current.clone())
             .width(160.0)
             .show_ui(ui, |ui| {
@@ -360,8 +336,6 @@ impl App {
                 // Узкий экран (#2368): две строки вместо одной переполненной.
                 if ui.available_width() < 900.0 {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("◈ uwuwu").color(theme::MINT).strong());
-                        ui.separator();
                         self.project_combo(ui);
                     });
                     ui.horizontal(|ui| {
@@ -373,8 +347,6 @@ impl App {
                     return;
                 }
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("◈ uwuwu").color(theme::MINT).strong());
-                    ui.separator();
                     self.project_combo(ui);
                     ui.separator();
                     self.tabs_row(ui);
@@ -424,12 +396,5 @@ mod tests {
         }
         assert_eq!(group_of("Review"), 5);
         assert_eq!(group_of("Needs attention"), 4);
-    }
-
-    #[test]
-    fn itog_extracted_until_next_section() {
-        let body = "## Итог\n\nГотово.\n\n## Постановка\n\nТекст.";
-        assert_eq!(itog_section(body).unwrap().trim(), "Готово.");
-        assert!(itog_section("## Постановка\n\nТекст.").is_none());
     }
 }

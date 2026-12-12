@@ -1,11 +1,35 @@
 //! Доска и карточка задачи (#1531 С7): рендер колонок и карточки.
 
-use super::app::{
-    actor_label, group_of, itog_section, stage_label, App, ReasonModal, GROUPS, STATUSES,
-};
+use super::app::{actor_label, group_of, stage_label, App, ReasonModal, GROUPS, STATUSES};
 use crate::api::TaskRow;
 use crate::theme;
 use egui::{RichText, ScrollArea};
+
+/// Колонки доски (#2368): обычный вид — шесть групп; детальный вид
+/// раскрывает «В работе» в подколонки по статусам (задачи не прячутся).
+fn board_columns_data(board: &[TaskRow], detail: bool) -> Vec<(String, Vec<TaskRow>)> {
+    let mut out = Vec::new();
+    for (gi, (name, statuses)) in GROUPS.iter().enumerate() {
+        if detail && *name == "В работе" {
+            for st in *statuses {
+                out.push((
+                    (*st).to_string(),
+                    board.iter().filter(|t| t.status == *st).cloned().collect(),
+                ));
+            }
+        } else {
+            out.push((
+                (*name).to_string(),
+                board
+                    .iter()
+                    .filter(|t| group_of(&t.status) == gi)
+                    .cloned()
+                    .collect(),
+            ));
+        }
+    }
+    out
+}
 
 impl App {
     pub(crate) fn board_view(&mut self, ui: &mut egui::Ui) {
@@ -22,29 +46,19 @@ impl App {
                 });
             return;
         }
-        let columns_data: Vec<Vec<TaskRow>> = GROUPS
-            .iter()
-            .enumerate()
-            .map(|(gi, _)| {
-                self.board
-                    .iter()
-                    .filter(|t| group_of(&t.status) == gi)
-                    .cloned()
-                    .collect()
-            })
-            .collect();
-        let collapsed = self.collapsed_work;
+        let detail = self.detail_work;
+        let columns_data = board_columns_data(&self.board, detail);
         let mut clicked: Option<i64> = None;
-        let mut toggle_collapse = false;
+        let mut toggle_detail = false;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::BG))
             .show(ui, |ui| {
-                let (c, t) = self.board_columns(ui, &columns_data, collapsed);
+                let (c, t) = self.board_columns(ui, &columns_data, detail);
                 clicked = c;
-                toggle_collapse = t;
+                toggle_detail = t;
             });
-        if toggle_collapse {
-            self.collapsed_work = !self.collapsed_work;
+        if toggle_detail {
+            self.detail_work = !self.detail_work;
         }
         if let Some(n) = clicked {
             self.api.spawn_card(self.tx(), n);
@@ -109,70 +123,65 @@ impl App {
         num_clicked || resp.clicked()
     }
 
-    /// Заголовок колонки доски: имя, счётчик, кнопка сворачивания «В работе».
-    fn column_header(col: &mut egui::Ui, name: &str, count: usize, collapsed: bool) -> bool {
+    /// Заголовок колонки доски: имя, счётчик; на «В работе» (а в детальном
+    /// виде — на первой её подколонке) кнопка группировки (#2368).
+    fn column_header(col: &mut egui::Ui, name: &str, count: usize, detail: bool) -> bool {
         let danger = name == "Требуется внимания";
         col.label(
             RichText::new(format!("{name} · {count}"))
                 .strong()
                 .color(if danger { theme::ERROR } else { theme::TEXT }),
         );
-        name == "В работе"
+        let toggle_point = name == "В работе" || (detail && name == "In Progress");
+        toggle_point
             && col
-                .button(if collapsed {
-                    "Развернуть"
-                } else {
+                .button(if detail {
                     "Свернуть"
+                } else {
+                    "Развернуть"
                 })
                 .clicked()
     }
 
-    /// Колонки доски: заголовки групп и карточки; возвращает (кликнутую, тоггл сворачивания).
+    /// Колонки доски: заголовки и карточки; возвращает (кликнутую, тоггл детализации).
     fn board_columns(
         &mut self,
         ui: &mut egui::Ui,
-        columns_data: &[Vec<TaskRow>],
-        collapsed: bool,
+        columns_data: &[(String, Vec<TaskRow>)],
+        detail: bool,
     ) -> (Option<i64>, bool) {
         let mut clicked: Option<i64> = None;
-        let mut toggle_collapse = false;
-        // Узкий экран (#2368): шесть колонок сжимаются до букв на строку —
+        let mut toggle_detail = false;
+        // Узкий экран (#2368): колонки сжимаются до букв на строку —
         // группы идут вертикальным стеком на всю ширину.
         if ui.available_width() < 900.0 {
             ScrollArea::vertical()
                 .id_salt("board-stack")
                 .show(ui, |ui| {
-                    for (gi, (name, _statuses)) in GROUPS.iter().enumerate() {
-                        let rows = &columns_data[gi];
-                        if Self::column_header(ui, name, rows.len(), collapsed) {
-                            toggle_collapse = true;
+                    for (name, rows) in columns_data {
+                        if Self::column_header(ui, name, rows.len(), detail) {
+                            toggle_detail = true;
                         }
                         ui.separator();
-                        if !(collapsed && *name == "В работе") {
-                            for t in rows {
-                                if Self::board_card(ui, t) {
-                                    clicked = Some(t.number);
-                                }
+                        for t in rows {
+                            if Self::board_card(ui, t) {
+                                clicked = Some(t.number);
                             }
                         }
                         ui.add_space(12.0);
                     }
                 });
-            return (clicked, toggle_collapse);
+            return (clicked, toggle_detail);
         }
-        ui.columns(6, |cols| {
-            for (gi, (name, _statuses)) in GROUPS.iter().enumerate() {
-                let col = &mut cols[gi];
-                let rows = &columns_data[gi];
-                if Self::column_header(col, name, rows.len(), collapsed) {
-                    toggle_collapse = true;
+        ui.columns(columns_data.len(), |cols| {
+            for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                let col = &mut cols[ci];
+                if Self::column_header(col, name, rows.len(), detail) {
+                    toggle_detail = true;
                 }
                 col.separator();
-                if collapsed && *name == "В работе" {
-                    continue;
-                }
                 ScrollArea::vertical()
-                    .id_salt(format!("board-col-{gi}"))
+                    .id_salt(format!("board-col-{ci}"))
                     .show(col, |ui| {
                         for t in rows {
                             if Self::board_card(ui, t) {
@@ -182,7 +191,7 @@ impl App {
                     });
             }
         });
-        (clicked, toggle_collapse)
+        (clicked, toggle_detail)
     }
 
     /// Шапка карточки: номер и действия владельца.
@@ -201,16 +210,18 @@ impl App {
                     reason: String::new(),
                 };
             }
+            // «Закрыть» — сразу, без вопроса о причине (#2368): модалка
+            // причины нужна возврату в работу и удалению, не закрытию.
             if ui
                 .button(RichText::new("Закрыть").color(theme::ERROR))
                 .clicked()
             {
-                self.reason_modal = ReasonModal {
-                    open: true,
-                    action: "close".into(),
-                    number: card.number,
-                    reason: String::new(),
-                };
+                self.api.spawn_send(
+                    self.tx(),
+                    "POST".into(),
+                    format!("/api/tasks/{}/close", card.number),
+                    serde_json::json!({ "reason": "" }),
+                );
             }
             if ui.button("Удалить").clicked() {
                 self.reason_modal = ReasonModal {
@@ -267,21 +278,30 @@ impl App {
             egui::Grid::new("params").num_columns(2).show(ui, |ui| {
                 self.params_status(ui, card);
                 ui.end_row();
+                // Пустое поле показывает дефолт создания (#2368), а не прочерк.
                 ui.label("Тип");
-                ui.label(card.kind.clone().unwrap_or_else(|| "—".into()));
+                ui.label(card.kind.clone().unwrap_or_else(|| "feature".into()));
                 ui.end_row();
                 ui.label("Приоритет");
                 ui.label(if card.priority.is_empty() {
-                    "—".into()
+                    "medium".into()
                 } else {
                     card.priority.clone()
                 });
                 ui.end_row();
                 ui.label("Сложность");
-                ui.label(&card.complexity);
+                ui.label(if card.complexity.is_empty() {
+                    "regular"
+                } else {
+                    &card.complexity
+                });
                 ui.end_row();
                 ui.label("Глубина");
-                ui.label(&card.depth);
+                ui.label(if card.depth.is_empty() {
+                    "full"
+                } else {
+                    &card.depth
+                });
                 ui.end_row();
                 ui.label("Direct");
                 ui.label(if card.direct { "да" } else { "нет" });
@@ -373,30 +393,11 @@ impl App {
         self.card_header(ui, &card);
         ui.label(RichText::new(&card.title).size(22.0).strong());
         ui.separator();
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new("Итог").strong().color(theme::MINT));
-                ScrollArea::vertical()
-                    .id_salt("card-itog")
-                    .max_height(180.0)
-                    .show(ui, |ui| match itog_section(&card.body) {
-                        Some(itog) => {
-                            egui_commonmark::CommonMarkViewer::new().show(
-                                ui,
-                                &mut self.commonmark,
-                                &itog,
-                            );
-                        }
-                        None => {
-                            ui.label(
-                                RichText::new("Секции «Итог» в теле нет.").color(theme::TEXT_DIM),
-                            );
-                        }
-                    });
-            });
-            ui.separator();
-            self.card_params(ui, &card);
-        });
+        // Параметры — на всю ширину под заголовком (#2368): прежняя
+        // горизонтальная пара «Итог-превью | Параметры» выталкивала
+        // параметры за край (ScrollArea забирает ширину строки) и
+        // дублировала «Итог», который и так есть в теле ниже.
+        self.card_params(ui, &card);
         ui.separator();
         ScrollArea::vertical()
             .auto_shrink([false, false])
