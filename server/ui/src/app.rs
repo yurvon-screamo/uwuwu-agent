@@ -322,13 +322,14 @@ pub(crate) fn enum_combo(ui: &mut egui::Ui, id: &str, value: &mut String, opts: 
 }
 
 pub(crate) fn stage_label(slot: &str) -> &str {
+    // Подписи стадий — как на пилюлях макета (#2370).
     match slot {
-        "design" => "Дизайн",
+        "design" => "Проработка плана",
         "dev" => "Разработка",
-        "plan-review" => "Ревью плана",
-        "result-review" => "Ревью кода",
+        "plan-review" => "Проверка плана",
+        "result-review" => "Проверка кода",
         "test" => "Тестирование",
-        "test-review" => "Ревью тестов",
+        "test-review" => "Проверка тестов",
         _ => slot,
     }
 }

@@ -113,10 +113,21 @@ impl App {
         // слову заголовка и уезжает за край на узком экране.
         let max_w = (ui.available_width() - 18.0).max(40.0);
         let mut num_clicked = false;
+        // Карточка макета (#2370): полупрозрачная поверхность поверх
+        // атмосферы; в «Требует внимания» — красноватые тон и рамка.
+        let danger = t.status == "Needs attention";
+        let (fill, stroke_c) = if danger {
+            (
+                egui::Color32::from_rgba_unmultiplied(44, 24, 27, 238),
+                theme::alpha(theme::ERROR, 170),
+            )
+        } else {
+            (theme::alpha(theme::SURFACE, 238), theme::BORDER)
+        };
         let resp = egui::Frame::new()
-            .fill(theme::SURFACE)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .inner_margin(egui::Margin::same(8))
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0, stroke_c))
+            .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
                 // Frame по умолчанию top_down_justified: Label наследует
                 // justify=true и растягивает строки на всю ширину (#2368).
@@ -126,55 +137,80 @@ impl App {
                     // ограничивает ширину лейбла и заголовок уезжает за край.
                     // Номер — кликабельная ссылка на карточку (#2368, поле
                     // поиска по номеру удалено по слову владельца).
-                    let num = ui.add(
-                        egui::Label::new(
-                            RichText::new(format!("#{}", t.number))
-                                .strong()
-                                .color(theme::MINT),
-                        )
-                        .sense(egui::Sense::click()),
-                    );
-                    if num.clicked() {
-                        num_clicked = true;
-                    }
-                    // Подчёркивание номера при наведении (#2368): без него
-                    // кликабельность не видна вообще.
-                    if num.hovered() {
-                        let r = num.rect;
-                        ui.painter().line_segment(
-                            [
-                                egui::pos2(r.left(), r.bottom() + 1.0),
-                                egui::pos2(r.right(), r.bottom() + 1.0),
-                            ],
-                            egui::Stroke::new(1.0, theme::MINT),
+                    // Номер и заголовок одним абзацем (#2370): номер —
+                    // кликабельная ссылка (#2368), заголовок обтекает.
+                    ui.horizontal_wrapped(|ui| {
+                        let num = ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("#{} ", t.number)).color(theme::TEXT_DIM),
+                            )
+                            .sense(egui::Sense::click()),
                         );
-                    }
-                    num.on_hover_cursor(egui::CursorIcon::PointingHand);
-                    ui.add(
-                        egui::Label::new(RichText::new(&t.title).strong())
-                            .wrap_mode(egui::TextWrapMode::Wrap),
-                    );
-                    // Одна мета-строка без дубля (#2373): этап (или статус)
-                    // человеческим словом, тип и приоритет — тоже.
-                    let stage = t
-                        .stage_slot
-                        .as_deref()
-                        .map(stage_label)
-                        .unwrap_or_else(|| status_label(&t.status));
-                    let kind = option_label(t.kind.as_deref().unwrap_or("feature"), &KIND_OPTIONS);
-                    let priority = option_label(
-                        if t.priority.is_empty() {
+                        if num.clicked() {
+                            num_clicked = true;
+                        }
+                        // Подчёркивание номера при наведении (#2368): без него
+                        // кликабельность не видна вообще.
+                        if num.hovered() {
+                            let r = num.rect;
+                            ui.painter().line_segment(
+                                [
+                                    egui::pos2(r.left(), r.bottom() + 1.0),
+                                    egui::pos2(r.right(), r.bottom() + 1.0),
+                                ],
+                                egui::Stroke::new(1.0, theme::MINT),
+                            );
+                        }
+                        num.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        ui.add(
+                            egui::Label::new(RichText::new(&t.title))
+                                .wrap_mode(egui::TextWrapMode::Wrap),
+                        );
+                    });
+                    ui.add_space(4.0);
+                    // Пилюли свойств (#2370 + #2373): приоритет, тип, сложность —
+                    // подписи из канонических опций, цвета макета; стадия или
+                    // человеческий статус — пилюля следом.
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let prio_raw = if t.priority.is_empty() {
                             "medium"
                         } else {
                             &t.priority
-                        },
-                        &PRIORITY_OPTIONS,
-                    );
-                    ui.label(
-                        RichText::new(format!("{stage} · {kind} · {priority}"))
-                            .color(theme::TEXT_DIM)
-                            .small(),
-                    );
+                        };
+                        let (_, ppill) = theme::priority_pill(prio_raw);
+                        crate::widgets::pill(
+                            ui,
+                            option_label(prio_raw, &PRIORITY_OPTIONS),
+                            &ppill,
+                        );
+                        let kind_raw = t.kind.as_deref().unwrap_or("feature");
+                        let (_, kpill) = theme::kind_pill(kind_raw);
+                        crate::widgets::pill(ui, option_label(kind_raw, &KIND_OPTIONS), &kpill);
+                        let cx_raw = if t.complexity.is_empty() {
+                            "regular"
+                        } else {
+                            &t.complexity
+                        };
+                        crate::widgets::pill(
+                            ui,
+                            option_label(cx_raw, &COMPLEXITY_OPTIONS),
+                            &theme::pill_dim(),
+                        );
+                        if let Some(stage) = &t.stage_slot {
+                            crate::widgets::pill(
+                                ui,
+                                stage_label(stage),
+                                &theme::pill(theme::SKY),
+                            );
+                        } else {
+                            crate::widgets::pill(
+                                ui,
+                                status_label(&t.status),
+                                &theme::pill(theme::status_accent(&t.status)),
+                            );
+                        }
+                    });
                 });
             })
             .response;
@@ -192,6 +228,23 @@ impl App {
                 stroke,
                 egui::StrokeKind::Inside,
             );
+            // Кинетическая рельса макета (DESIGN.md): вертикальный
+            // градиент mint→sky у левого края при наведении.
+            let r = resp.rect;
+            let seg = 10;
+            for i in 0..seg {
+                let y0 = r.top() + r.height() * i as f32 / seg as f32;
+                let y1 = r.top() + r.height() * (i + 1) as f32 / seg as f32;
+                let c = lerp_color(theme::MINT, theme::SKY, i as f32 / (seg - 1) as f32);
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(r.left() + 1.0, y0),
+                        egui::pos2(r.left() + 4.0, y1),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    theme::alpha(c, (220.0 * hover_t) as u8),
+                );
+            }
         }
         let frame_clicked = resp.clicked();
         resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -202,20 +255,94 @@ impl App {
     /// виде — на первой её подколонке) кнопка группировки (#2368).
     fn column_header(col: &mut egui::Ui, name: &str, count: usize, detail: bool) -> bool {
         let danger = name == "Требуется внимания";
-        col.label(
-            RichText::new(format!("{name} · {count}"))
+        let toggle_point = name == "В работе" || (detail && name == "Design");
+        let mut toggled = false;
+        col.horizontal(|col| {
+            col.label(
+                RichText::new(if danger {
+                    format!("● {name}")
+                } else {
+                    name.to_string()
+                })
                 .strong()
                 .color(if danger { theme::ERROR } else { theme::TEXT }),
-        );
-        let toggle_point = name == "В работе" || (detail && name == "Design");
-        toggle_point
-            && col
-                .button(if detail {
-                    "Свернуть"
-                } else {
-                    "Развернуть"
-                })
-                .clicked()
+            );
+            col.with_layout(egui::Layout::right_to_left(egui::Align::Center), |col| {
+                crate::widgets::count_chip(
+                    col,
+                    &count.to_string(),
+                    if danger {
+                        theme::ERROR
+                    } else {
+                        theme::TEXT_DIM
+                    },
+                );
+                if toggle_point {
+                    let label = if detail {
+                        "Свернуть ⌄"
+                    } else {
+                        "Развернуть ↕"
+                    };
+                    let btn = egui::Button::new(RichText::new(label).color(theme::MINT).small())
+                        .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .corner_radius(egui::CornerRadius::ZERO);
+                    toggled = col.add(btn).clicked();
+                }
+            });
+        });
+        toggled
+    }
+
+    /// Рамка колонки макета (#2370): полупрозрачная панель, у красной
+    /// группы — красная рамка; внутри шапка, hairline и скролл карточек.
+    fn column_frame(
+        ui: &mut egui::Ui,
+        name: &str,
+        salt: String,
+        rows: &[TaskRow],
+        detail: bool,
+    ) -> (Option<i64>, bool) {
+        let danger = name == "Требуется внимания";
+        let mut clicked: Option<i64> = None;
+        let mut toggled = false;
+        let (fill, stroke) = if danger {
+            (
+                egui::Color32::from_rgba_unmultiplied(26, 15, 17, 205),
+                theme::alpha(theme::ERROR, 170),
+            )
+        } else {
+            (theme::alpha(theme::SURFACE_LOW, 205), theme::BORDER)
+        };
+        egui::Frame::new()
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0, stroke))
+            .corner_radius(egui::CornerRadius::ZERO)
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                if Self::column_header(ui, name, rows.len(), detail) {
+                    toggled = true;
+                }
+                ui.separator();
+                ScrollArea::vertical()
+                    .id_salt(salt)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if rows.is_empty() {
+                            ui.vertical_centered(|ui| {
+                                ui.add_space((ui.available_height() * 0.35).max(0.0));
+                                ui.label(RichText::new("пусто").color(theme::TEXT_DIM));
+                            });
+                        }
+                        for t in rows {
+                            if Self::board_card(ui, t) {
+                                clicked = Some(t.number);
+                            }
+                            ui.add_space(8.0);
+                        }
+                    });
+            });
+        (clicked, toggled)
     }
 
     /// Колонки доски: заголовки и карточки; возвращает (кликнутую, тоггл детализации).
@@ -233,16 +360,13 @@ impl App {
             ScrollArea::vertical()
                 .id_salt("board-stack")
                 .show(ui, |ui| {
-                    for (name, rows) in columns_data {
-                        if Self::column_header(ui, name, rows.len(), detail) {
-                            toggle_detail = true;
+                    for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                        let (c, t) =
+                            Self::column_frame(ui, name, format!("board-stack-{ci}"), rows, detail);
+                        if let Some(n) = c {
+                            clicked = Some(n);
                         }
-                        ui.separator();
-                        for t in rows {
-                            if Self::board_card(ui, t) {
-                                clicked = Some(t.number);
-                            }
-                        }
+                        toggle_detail |= t;
                         ui.add_space(12.0);
                     }
                 });
@@ -251,19 +375,11 @@ impl App {
         ui.columns(columns_data.len(), |cols| {
             for (ci, (name, rows)) in columns_data.iter().enumerate() {
                 let col = &mut cols[ci];
-                if Self::column_header(col, name, rows.len(), detail) {
-                    toggle_detail = true;
+                let (c, t) = Self::column_frame(col, name, format!("board-col-{ci}"), rows, detail);
+                if let Some(n) = c {
+                    clicked = Some(n);
                 }
-                col.separator();
-                ScrollArea::vertical()
-                    .id_salt(format!("board-col-{ci}"))
-                    .show(col, |ui| {
-                        for t in rows {
-                            if Self::board_card(ui, t) {
-                                clicked = Some(t.number);
-                            }
-                        }
-                    });
+                toggle_detail |= t;
             }
         });
         (clicked, toggle_detail)
