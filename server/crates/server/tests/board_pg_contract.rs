@@ -296,3 +296,137 @@ async fn empty_comment_rejected_by_both_adapter_entries() {
     drop(client);
     cleanup(pool, dbname, admin).await;
 }
+
+/// Пин wakeup (#2348 С5): каждая мутация доски после Ok оставляет готовый
+/// TickWait::Woken на общем TickWakeup; plain-коммиты целей и мутации под
+/// актором tick — Timeout (сигнал не поставлен). Clean-контур
+/// (remove_row/restore_row) снесён кат-овером #2349 — его сайтов здесь нет.
+#[tokio::test]
+async fn board_mutations_wake_tick_but_goals_and_tick_actor_do_not() {
+    let Some((board, pool, dbname, admin)) = pg_board("wakeup").await else {
+        return;
+    };
+    use board::inner::wakeup::{TickWait, TickWakeup};
+    use std::time::Duration;
+    let wake = TickWakeup::new();
+    let board = board.with_wakeup(wake.clone());
+    let zero = Duration::ZERO;
+    assert_eq!(wake.wait(zero).await, TickWait::Timeout, "свежая доска");
+
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Задача wakeup",
+            "## Постановка\n\nТело.",
+            None,
+        )
+        .await
+        .expect("create");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "create_issue");
+
+    board
+        .set_status("Задачи uwuwu", n, Status::InProgress)
+        .await
+        .expect("set_status");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "set_status");
+
+    board
+        .set_session("Задачи uwuwu", n, Slot::Dev, "ses_wake0001")
+        .await
+        .expect("set_session");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "set_session");
+
+    board
+        .clear_session("Задачи uwuwu", n, Slot::Dev)
+        .await
+        .expect("clear_session");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "clear_session");
+
+    board
+        .set_board_cells("Задачи uwuwu", n, Some("high"), None, None, None, None)
+        .await
+        .expect("set_board_cells");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "set_board_cells");
+
+    board
+        .store_impl(n, &[("Сессия dev", Some("ses_wake0002".to_string()))])
+        .await
+        .expect("store_impl");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "store_impl");
+
+    board
+        .post_comment(n, "Комментарий wakeup")
+        .await
+        .expect("comment");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "post_comment");
+
+    let branch = uwuwu_domain::BranchName::parse("feat/wake").expect("branch");
+    board
+        .set_branch("Задачи uwuwu", n, &branch)
+        .await
+        .expect("set_branch");
+    assert_eq!(
+        wake.wait(zero).await,
+        TickWait::Woken,
+        "set_branch (update_col)"
+    );
+
+    board
+        .replace_body(n, "## Постановка\n\nНовое тело.")
+        .await
+        .expect("replace_body");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "replace_body");
+
+    board
+        .create_goal("uwuwu", "Цель wakeup", "", "open")
+        .await
+        .expect("goal");
+    assert_eq!(
+        wake.wait(zero).await,
+        TickWait::Timeout,
+        "цели: plain commit без сигнала"
+    );
+
+    board::inner::scoped_actor("tick", board.set_status("Задачи uwuwu", n, Status::Todo))
+        .await
+        .expect("tick set_status");
+    assert_eq!(
+        wake.wait(zero).await,
+        TickWait::Timeout,
+        "своя мутация тика не будит"
+    );
+
+    board.close_issue_ext(n, false).await.expect("close");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "close_issue_ext");
+
+    board
+        .override_status(n, Status::InProgress, "owner")
+        .await
+        .expect("override");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "override_status");
+
+    board.soft_delete(n, "owner").await.expect("soft_delete");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "soft_delete");
+
+    board
+        .restore_row_repair(n, "owner")
+        .await
+        .expect("restore_row_repair");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "restore_row_repair");
+
+    // Подготовка reopen_row: строка снова Done (сайт close запинен выше,
+    // вызов — только установка состояния, не покрытие).
+    board.close_issue_ext(n, false).await.expect("close 2");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "close_issue_ext 2");
+    board.reopen_row(n, "owner").await.expect("reopen_row");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "reopen_row");
+
+    board
+        .post_comment_as(n, "Комментарий владельца", "owner", None)
+        .await
+        .expect("post_comment_as");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "post_comment_as");
+
+    cleanup(pool, dbname, admin).await;
+}

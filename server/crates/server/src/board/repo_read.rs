@@ -111,7 +111,7 @@ impl PostgresBoard {
             &format!("{{\"status\":{:?}}}", name),
         )
         .await?;
-        tx.commit().await.map_err(db::map_err)?;
+        self.commit_wake(tx).await?;
         Ok(StatusDelivery::Confirmed {
             actual: name.to_string(),
         })
