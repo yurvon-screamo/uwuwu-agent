@@ -3,13 +3,8 @@
 //! Порты прежние; семантика — как у MemoryHub, носитель — SQL.
 
 pub mod fields;
-pub mod fields_clean;
 pub mod fields_goals;
-pub mod fields_status;
 pub mod fields_store;
-pub mod import;
-pub mod import_namesake;
-pub mod import_task;
 pub mod repo;
 pub mod repo_read;
 pub mod repo_repair;

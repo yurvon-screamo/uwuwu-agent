@@ -40,9 +40,6 @@ pub struct CronUseCase {
     /// Машинный учёт ранов (секция `crons` state.json, #1480) — замена
     /// журнального носителя last_run.
     pub state: Arc<dyn CronStateStore>,
-    /// ТГ-сигнализация сбоев («исключения демона — лог + ТГ», UC-02):
-    /// None — громкий лог. MCP-инстанс не сигналит.
-    pub notify: Option<(Arc<dyn crate::tg::TelegramGateway>, i64)>,
     /// Анти-повтор сигналов (сбои кронов долетают раз за cooldown).
     loudness: std::sync::Mutex<IncidentLoudness>,
 }
@@ -79,7 +76,6 @@ impl CronUseCase {
         projects: std::collections::HashMap<String, String>,
         cup: usize,
         state: Arc<dyn CronStateStore>,
-        notify: Option<(Arc<dyn crate::tg::TelegramGateway>, i64)>,
     ) -> Self {
         Self {
             wiki,
@@ -89,7 +85,6 @@ impl CronUseCase {
             projects,
             cup,
             state,
-            notify,
             loudness: std::sync::Mutex::new(IncidentLoudness::new(
                 1,
                 crate::runtime_values::incident_cooldown_ms(),
@@ -272,16 +267,11 @@ impl CronUseCase {
         }
     }
 
-    /// Крон-сбой владельцу: анти-повтор (раз за cooldown на все кроны),
-    /// [notify] не задан — громкий лог (канон UC-02/ADR-103).
+    /// Крон-сбой: анти-повтор (раз за cooldown на все кроны), сигнал
+    /// только в лог после сноса [notify] (#2349, канон UC-02).
     async fn signal(&self, slug: &str, reason: &str) {
         tracing::warn!(event = "cron.signal", cron = %slug, %reason,
             "Крон-сбой — сигнал владельцу");
-        let Some((tg, chat)) = &self.notify else {
-            tracing::warn!(event = "cron.signal_no_notify", cron = %slug,
-                "[notify] не настроен — сигнала нет (лог остаётся)");
-            return;
-        };
         let fire = {
             let mut l = self.loudness.lock().expect("loudness lock");
             l.register(self.clock.now_ms())
@@ -289,11 +279,8 @@ impl CronUseCase {
         if !fire {
             return;
         }
-        let text = format!("⚠︎ uwuwu: крон-сбой — {slug}: {reason}.");
-        if let Err(e) = tg.send_message(*chat, &text).await {
-            tracing::error!(event = "cron.signal_send_failed", cron = %slug, error = %e,
-                "ТГ-сигнал крон-сбоя не доставлен");
-        }
+        tracing::warn!(event = "cron.signal_logged", cron = %slug, %reason,
+            "Крон-сбой: сигнал только в лог после сноса [notify] (#2349)");
     }
 
     /// Контрольное чтение после отказа `create_session` (#1980, NFT-2):
@@ -1236,16 +1223,6 @@ mod tests {
         }
     }
 
-    /// ТГ-фейк: собранные тексты сигналов.
-    struct MemTg(Mutex<Vec<String>>);
-    #[async_trait::async_trait]
-    impl crate::tg::TelegramGateway for MemTg {
-        async fn send_message(&self, _chat: i64, text: &str) -> UsecaseResult<()> {
-            self.0.lock().unwrap().push(text.to_string());
-            Ok(())
-        }
-    }
-
     fn cron_uc(
         wiki: Arc<MemWiki>,
         sessions: Arc<MemSessions>,
@@ -1260,7 +1237,6 @@ mod tests {
             std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
             cup,
             state.clone(),
-            None,
         );
         (u, state)
     }
@@ -1320,7 +1296,6 @@ mod tests {
             std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
             7,
             state.clone(),
-            None,
         );
         let fired = u.tick().await.unwrap();
         assert!(fired.is_empty(), "отказ скана — файр отложен");
@@ -1355,7 +1330,6 @@ mod tests {
             std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
             7,
             state.clone(),
-            None,
         );
         u.tick().await.unwrap();
         clock.set(epoch_ms(20780, 1, 5, 0)); // +5 минут — интервал 5m due
@@ -1420,7 +1394,6 @@ mod tests {
             std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
             cup,
             state,
-            None,
         )
     }
 
@@ -1523,7 +1496,6 @@ mod tests {
             std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
             cup,
             state.clone(),
-            None,
         );
         (u, state)
     }
@@ -1791,25 +1763,18 @@ mod tests {
         });
         let clock = SettableClock::at(epoch_ms(20780, 1, 0, 0));
         let state = MemCronState::new();
-        let mut u = cron_uc_clock(wiki, sessions, 7, clock.clone(), state.clone());
-        let tg = Arc::new(MemTg(Mutex::default()));
-        u.notify = Some((tg.clone() as Arc<dyn crate::tg::TelegramGateway>, 42));
+        let u = cron_uc_clock(wiki, sessions, 7, clock.clone(), state.clone());
         u.tick().await.unwrap(); // якорь первой встречи (#1517)
         clock.set(epoch_ms(20780, 1, 5, 0)); // +5 минут — оба due, спавны падают
         let fired = u.tick().await.unwrap();
         assert!(fired.is_empty(), "спавны не удались");
-        assert_eq!(
-            tg.0.lock().unwrap().len(),
-            1,
-            "один сигнал на эпизод, не шторм"
-        );
         assert_eq!(state.row("тест-1").fails, 1);
         assert_eq!(state.row("тест-2").fails, 1);
     }
 
     #[tokio::test]
-    async fn notify_off_counts_failure_without_send() {
-        // [notify] не задан — громкий лог, счётчик отказов ведётся.
+    async fn cron_failure_counts_without_send() {
+        // Сигнал только в лог (#2349): счётчик отказов ведётся.
         let wiki = master_wiki();
         let sessions = Arc::new(MemSessions {
             busy: 0.into(),
@@ -1823,7 +1788,7 @@ mod tests {
         clock.set(epoch_ms(20780, 1, 5, 0)); // +5 минут — файр, спавн падает
         let fired = u.tick().await.unwrap();
         assert!(fired.is_empty());
-        assert_eq!(state.row("тест").fails, 1, "отказ посчитан без ТГ");
+        assert_eq!(state.row("тест").fails, 1, "отказ посчитан");
     }
 
     #[tokio::test]
@@ -2045,7 +2010,6 @@ mod tests {
             std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
             7,
             state,
-            None,
         )
     }
 
@@ -2063,7 +2027,6 @@ mod tests {
             std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
             7,
             state,
-            None,
         )
     }
 

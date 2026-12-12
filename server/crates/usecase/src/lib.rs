@@ -38,7 +38,6 @@ mod slug_guard_tests;
 mod spawn_model_tests;
 pub mod spawn_models;
 mod tasks;
-pub mod tg;
 
 pub use blobs::{
     BlobLimits, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase,
@@ -65,7 +64,6 @@ pub use naming::{
     F_DIRECT, F_FACT_TRACK, F_PRIORITY, TASK_TYPES,
 };
 pub use pipeline::env_gc;
-pub use pipeline::sweeper;
 pub use pipeline::{
     executor::ExecutorLoudness, incident::IncidentLoudness, AnalystBoard, AnalystReviewUseCase,
     AnalystUseCase, BoardPlan, DreamerBoard, DreamerUseCase, Mode, TaskDreamerDeps, TickOutcome,
@@ -84,15 +82,6 @@ pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
 pub use secrets::{redact_values, SecretStore, SecretsUseCase};
 pub use spawn_models::SpawnModels;
-pub use tasks::board_status::{
-    verify_attempts, BoardStatusRenameUseCase, BoardStatusRepo, RenameReport, StatusFieldImage,
-    StatusOption, StatusPreImage, StatusPreImageStore,
-};
-pub use tasks::clean::{
-    clean_batch_cap, CleanBoardRepo, CleanExecReport, CleanJournal, CleanJournalStore, CleanRow,
-    CleanRowReport, CleanVerdict, IssueProbe, RowBinding, TaskCleanUseCase, UndoOutcome,
-    UndoReport,
-};
 pub use tasks::questions::{
     AnswerRequest, AskRequest, QuestionRecord, QuestionStateWire, QuestionsUseCase,
     UnansweredReasonWire,
@@ -106,4 +95,3 @@ pub use tasks::write::{
     SectionWrite, TaskPatch, TaskWriteUseCase, TaskWriter,
 };
 pub use tasks::{atx_heading_level, body_hash};
-pub use tg::TelegramGateway;

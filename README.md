@@ -8,11 +8,11 @@ The repository contains two parts: `uwuwu-server`, a Rust server that drives the
 
 A coding agent handles a single diff well, but real tasks require clarifying requirements, planning, reviews, testing, and acceptance. Doing all of that manually across separate chats loses context between sessions and turns coordinating agents into a chore.
 
-`uwuwu` ties these steps together on top of GitHub: tasks move across a Kanban board, notes from completed sessions go into a wiki, and recurring work runs on a schedule or through Telegram bots.
+`uwuwu` ties these steps together around its own server: tasks move across a Kanban board, notes from completed sessions go into a wiki, and recurring work runs on a schedule.
 
 ## How it works
 
-All state lives in a private GitHub repository (the hub): Issues track tasks, GitHub Projects act as Kanban boards, and markdown files hold documentation and notes.
+Task state lives in the server's PostgreSQL database: tasks, board statuses, wiki documents, and goals. GitHub remains the code and PR host.
 
 `uwuwu-server` watches the boards and incoming comments. When a task changes stage, the server starts the corresponding opencode agent:
 
@@ -25,11 +25,11 @@ Each new session starts with the owner's context and project docs already loaded
 
 ```mermaid
 flowchart LR
-  O["Owner"] -->|"issues, questions, acceptance"| H["GitHub hub<br>Issues, Projects, wiki"]
+  O["Owner"] -->|"issues, questions, acceptance"| H["PostgreSQL (uwuwu-server)<br>tasks, boards, wiki, goals"]
   S["uwuwu-server"] <-->|"statuses, comments, PRs, docs"| H
   S -->|"session runs"| A["Agents (opencode)<br>one or more machines"]
   A -->|"MCP: tasks, wiki, search, files"| S
-  A -->|"PRs, edits, comments"| H
+  A -->|"PRs, edits (code repos)"| H
 
 ```
 
@@ -39,12 +39,11 @@ Written in Rust and split into three crates: `domain`, `usecase`, and `server`.
 
 * **Task pipeline.** Watches Kanban boards, starts and wakes agents as stages change, auto-merges verified PRs, and caps concurrent sessions based on priorities and peak-hour schedules.
 * **MCP API.** Exposes `uwuwu_*` tools behind bearer-token auth so agents can manage issues, boards, wiki pages, search, and files through one interface.
-* **GitHub wiki.** Stores docs alongside tasks in the same hub repository; agents read and update them via MCP.
+* **Wiki.** Lives in PostgreSQL alongside tasks; agents read and update it via MCP.
 * **Search.** Supports full-text search, heading search, and semantic search with embeddings. Embeddings run on a local model over a tunnel with no external API calls, and a failing search backend returns an explicit error.
-* **Scheduled jobs.** Schedules and prompts live in markdown files. The server triggers cron runs, logs executions, and alerts if a run stalls or produces no output.
-* **Telegram bots.** Each bot's behavior, model, and token environment variable are defined in a markdown file. The server keeps a persistent bot session running, forwards messages, and accepts media from the owner.
+* **Scheduled jobs.** Schedules and prompts live in markdown files. The server triggers cron runs and logs executions and stalls.
 * **Dreamer (`dreamer`).** Reviews finished work and writes useful findings back to the wiki: a task once it reaches Done (one run per task, the task's whole session package), and root sessions outside tasks after they stop (cron runs, the owner's chats — not their child agents): doc updates, architecture decisions, and lessons learned.
-* **Operations.** Connects remote worker machines over a relay tunnel with per-project routing and sends pipeline failure alerts to Telegram.
+* **Operations.** Connects remote worker machines over a relay tunnel with per-project routing and logs pipeline failures.
 
 ## Repository layout
 

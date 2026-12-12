@@ -21,10 +21,6 @@ pub struct ToolHub {
     pub grep: Arc<DocsGrepUseCase>,
     pub person: Arc<PersonView>,
     pub writer: Arc<TaskWriteUseCase>,
-    /// Батч-снос строк доски (#1158): guard-вердикты + write-ahead undo.
-    pub clean: Arc<uwuwu_usecase::TaskCleanUseCase>,
-    /// Rename статуса канбана (#1447): pre-image журнал → мутация → verify.
-    pub status: Arc<uwuwu_usecase::BoardStatusRenameUseCase>,
     pub wiki: Arc<dyn uwuwu_usecase::WikiRepo>,
     /// Роутер «проект → executor»: session_export веером по исполнителям.
     pub sessions: Arc<uwuwu_usecase::SessionRouter>,
@@ -55,11 +51,8 @@ const MUTATION_TOOLS: &[&str] = &[
     "task_claim",
     "task_comment",
     "task_close",
-    "task_clean",
-    "task_undo",
     "task_ask",
     "task_answer",
-    "board_status_rename",
     "task_body",
     "task_body_section",
     "blob_put",
@@ -448,62 +441,6 @@ pub fn tool_descriptors() -> Value {
             }))
         ),
         tool(
-            "task_clean",
-            "Returns a string: verdict report for a dry run, deletion report \
-             for confirm=true; not a structured result. Batch board-row cleanup \
-             with a guard (#1158): dry-run with verdicts \
-             (Live/Dead/DraftSkeleton/NoRow/Divergent) — default, zero mutations; \
-             confirm=true executes. Non-Draft rows (Live/Dead) require the owner's ack \
-             — without it the whole batch is rejected; a write-ahead journal \
-             provides undo (task_undo)",
-            object(json!({
-                "ids": json!({
-                    "description": "row numbers: csv «1,2,3» or an array of integers",
-                    "oneOf": [
-                        { "type": "string" },
-                        { "type": "array", "items": { "type": "integer" } }
-                    ]
-                }),
-                "project": string("project; default uwuwu"),
-                "confirm": json!({"type":"boolean","description":"false/absent — dry-run (verdicts), true — delete"}),
-                "ack": json!({
-                    "description": "non-Draft row numbers (Live/Dead) confirmed \
-                                    by the owner: csv or array of integers",
-                    "oneOf": [
-                        { "type": "string" },
-                        { "type": "array", "items": { "type": "integer" } }
-                    ]
-                })
-            }))
-        ),
-        tool(
-            "task_undo",
-            "Returns a string: receipt with the restored row; not an object. \
-             Undo row deletion from the undo journal (idempotent): recreate item + \
-             restore status; without journal — the project's latest one",
-            object(json!({
-                "project": string("project; default uwuwu"),
-                "journal": string("journal id from task_clean; optional — latest")
-            }))
-        ),
-        tool(
-            "board_status_rename",
-            "Returns a string: receipt with the rename verdict and the journal \
-             path; not an object. Rename a board Status option by option id \
-             (#1447): fresh pre-image \
-             (option set + row distribution) is written to the write-ahead journal, \
-             then the carrier receives the verbatim pre-image set with one name \
-             changed, then fresh post-verify; any divergence is a loud refusal with \
-             the journal path for manual rollback. Non-destructive by id: row values \
-             follow the renamed option. Replacing the whole option set is NOT exposed",
-            object(json!({
-                "from": string("current option name"),
-                "to": string("new option name (canonical board statuses parse; \
-                              non-canonical names get a warning, not a refusal)"),
-                "project": string("проект; дефолт uwuwu")
-            }))
-        ),
-        tool(
             "docs_append",
             "Returns a string: receipt with the slug, the resulting line \
              count and the fm branch; not the doc. Append a block to the end of an \
@@ -819,9 +756,6 @@ impl ToolHub {
             "task_ask" => self.task_ask(&project, args).await,
             "task_answer" => self.task_answer(&project, args).await,
             "task_close" => self.task_close(args).await,
-            "task_clean" => self.task_clean(&project, args).await,
-            "task_undo" => self.task_undo(&project, args).await,
-            "board_status_rename" => self.board_status_rename(&project, args).await,
             "task_body" => self.task_body(&project, args).await,
             "task_body_section" => self.task_body_section(&project, args).await,
             "blob_put" => self.blob_put(&project, args).await,
@@ -1644,56 +1578,6 @@ impl ToolHub {
         ok_text(format!("task #{number} closed"))
     }
 
-    async fn task_clean(&self, project: &str, args: &Value) -> Result<Value, String> {
-        let numbers = arg_numbers(args, "ids")?;
-        let ack = match args.get("ack") {
-            None | Some(Value::Null) => Vec::new(),
-            _ => arg_numbers(args, "ack")?,
-        };
-        let confirm = args
-            .get("confirm")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        if !confirm {
-            let reports = self
-                .clean
-                .plan(project, &numbers)
-                .await
-                .map_err(|e| e.to_string())?;
-            ok_text(render_clean_plan(&reports))
-        } else {
-            let report = self
-                .clean
-                .execute(project, &numbers, &ack)
-                .await
-                .map_err(|e| e.to_string())?;
-            ok_text(render_clean_exec(project, &report))
-        }
-    }
-
-    async fn task_undo(&self, project: &str, args: &Value) -> Result<Value, String> {
-        let journal = str_arg(args, "journal");
-        let report = self
-            .clean
-            .undo(project, journal.as_deref())
-            .await
-            .map_err(|e| e.to_string())?;
-        ok_text(render_undo(&report))
-    }
-
-    /// Rename статуса канбана (#1447): строки тула — английские (#1383),
-    /// ошибки юзкейса проходят как есть.
-    async fn board_status_rename(&self, project: &str, args: &Value) -> Result<Value, String> {
-        let from = str_arg(args, "from").ok_or("from is required (current option name)")?;
-        let to = str_arg(args, "to").ok_or("to is required (new option name)")?;
-        let report = self
-            .status
-            .rename(project, &from, &to)
-            .await
-            .map_err(|e| e.to_string())?;
-        ok_text(render_status_rename(&report))
-    }
-
     async fn task_body(&self, project: &str, args: &Value) -> Result<Value, String> {
         let number = need_number(args)?;
         // «параметр отсутствует» ≠ «явно пустая строка» (#1572): Option-разбор
@@ -2265,35 +2149,6 @@ fn optional_number(args: &Value) -> Result<Option<u64>, String> {
     }
 }
 
-/// Список номеров из аргумента: массив integers или csv-строка «1,2,3».
-/// Пустой/отсутствующий — Err (ids обязателен); ack — unwrap_or_default
-/// на стороне вызова. null и мусорный токен — громкий отказ (не тихий
-/// пропуск: батч не сужается молча, ревью #1158 Low-1).
-fn arg_numbers(args: &Value, key: &str) -> Result<Vec<u64>, String> {
-    let raw: Vec<Value> = match args.get(key) {
-        None | Some(Value::Null) => return Err(format!("{key} is required (row numbers)")),
-        Some(Value::Array(items)) => items.clone(),
-        Some(Value::String(csv)) => csv
-            .split(',')
-            .map(|tok| Value::String(tok.trim().to_string()))
-            .collect(),
-        Some(other) => {
-            return Err(format!(
-                "{key}: an array of integers or a csv string «1,2,3», got: {other}"
-            ))
-        }
-    };
-    raw.iter()
-        .map(|v| {
-            v.as_u64()
-                .or_else(|| v.as_str().map(str::trim).and_then(|s| s.parse().ok()))
-                .ok_or(format!(
-                    "{key}: garbage token «{v}» — expecting a row number"
-                ))
-        })
-        .collect()
-}
-
 /// Квитанция секционной правки для агента: исход + длины было/стало по
 /// телу и по секции (#1409: сверка без второго GET) + новое тело
 /// (хэш/размер). Компактно — полное тело не возвращается (сознательное
@@ -2555,142 +2410,6 @@ fn iso_utc_stamp(ms: u64) -> String {
         .unwrap_or_else(|| "—".into())
 }
 
-/// Dry-run чистки: вердикты и подсказки, ноль мутаций.
-fn render_clean_plan(reports: &[uwuwu_usecase::CleanRowReport]) -> String {
-    use uwuwu_usecase::CleanVerdict;
-    let mut out = String::from("cleanup dry-run (no mutations):\n");
-    for r in reports {
-        match r.verdict {
-            CleanVerdict::NoRow => out.push_str(&format!(
-                "  #{:>6}  NoRow          — no such row\n",
-                r.number
-            )),
-            CleanVerdict::Divergent => out.push_str(&format!(
-                "  #{:>6}  Divergent      — {}; batch not executed\n",
-                r.number,
-                r.note.as_deref().unwrap_or("probe did not complete")
-            )),
-            CleanVerdict::Live => out.push_str(&format!(
-                "  #{:>6}  Live           «{}» — protected (non-Draft: owner's ack required)\n",
-                r.number, r.title
-            )),
-            CleanVerdict::Dead => out.push_str(&format!(
-                "  #{:>6}  Dead           «{}» — terminal (delete with owner's ack)\n",
-                r.number, r.title
-            )),
-            CleanVerdict::DraftSkeleton => out.push_str(&format!(
-                "  #{:>6}  DraftSkeleton  «{}» — empty stub, delete with confirm\n",
-                r.number, r.title
-            )),
-        }
-    }
-    let live_or_dead: Vec<String> = reports
-        .iter()
-        .filter(|r| matches!(r.verdict, CleanVerdict::Live | CleanVerdict::Dead))
-        .map(|r| r.number.to_string())
-        .collect();
-    if !live_or_dead.is_empty() {
-        out.push_str(&format!(
-            "\nnon-Draft rows ({}): owner's confirmation — numbers into ack (confirm=true executes the deletion)\n",
-            live_or_dead.join(", ")
-        ));
-    } else if reports
-        .iter()
-        .any(|r| r.verdict == CleanVerdict::DraftSkeleton)
-    {
-        out.push_str(
-            "\nDraft stubs: confirm=true will delete them (the undo journal is written automatically)\n",
-        );
-    }
-    out
-}
-
-/// Отчёт исполнения сноса.
-fn render_clean_exec(project: &str, report: &uwuwu_usecase::CleanExecReport) -> String {
-    let mut out = String::new();
-    if report.deleted.is_empty() {
-        out.push_str("nothing to delete (no journal written):\n");
-    } else {
-        out.push_str(&format!(
-            "deleted {} rows; undo journal: {} (rollback — task_undo {{project: \"{project}\", journal: \"{}\"}})\n",
-            report.deleted.len(),
-            report.journal_id,
-            report.journal_id
-        ));
-    }
-    for r in &report.deleted {
-        out.push_str(&format!(
-            "  #{:>6}  {}  «{}» — deleted (item {})\n",
-            r.number,
-            r.verdict.label(),
-            r.title,
-            r.item_id
-        ));
-    }
-    for r in &report.skipped {
-        out.push_str(&format!(
-            "  #{:>6}  {}  — skipped (no such row)\n",
-            r.number,
-            r.verdict.label()
-        ));
-    }
-    out
-}
-
-/// Отчёт undo: карта «строка → исход», идемпотентные skip'и видны.
-fn render_undo(report: &uwuwu_usecase::UndoReport) -> String {
-    use uwuwu_usecase::UndoOutcome;
-    let mut out = format!("undo of journal {}:\n", report.journal_id);
-    for (number, title, outcome) in &report.rows {
-        match outcome {
-            UndoOutcome::Restored(item_id) => out.push_str(&format!(
-                "  #{number:>6}  «{title}» — restored (item {item_id})\n"
-            )),
-            UndoOutcome::AlreadyOnBoard => out.push_str(&format!(
-                "  #{number:>6}  «{title}» — already on the board (skip)\n"
-            )),
-            UndoOutcome::Failed(reason) => {
-                out.push_str(&format!("  #{number:>6}  «{title}» — FAILED: {reason}\n"))
-            }
-        }
-    }
-    out
-}
-
-/// Отчёт rename статуса (#1447): английский (#1383) — строки тула ходят
-/// в каждую сессию агентам.
-fn render_status_rename(report: &uwuwu_usecase::RenameReport) -> String {
-    let mut out = format!(
-        "Renamed \"{}\" → \"{}\" on board \"{}\" (option id kept: {})\n\
-         Options: {}; rows seen: {}\n\
-         Histogram before: {}\n\
-         Histogram after: {}\n\
-         Pre-image journal: {}",
-        report.from,
-        report.to,
-        report.board,
-        report.option_id,
-        report.options_total,
-        report.rows_total,
-        fmt_histogram(&report.histogram_before),
-        fmt_histogram(&report.histogram_after),
-        report.journal_path,
-    );
-    for warning in &report.warnings {
-        out.push_str(&format!("\nWARNING: {warning}"));
-    }
-    out
-}
-
-/// «Draft=3, In Progress=12» — детерминированный порядок BTreeMap.
-fn fmt_histogram(histogram: &std::collections::BTreeMap<String, usize>) -> String {
-    histogram
-        .iter()
-        .map(|(name, count)| format!("{name}={count}"))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 fn tool(name: &str, description: &str, input_schema: Value) -> Value {
     json!({ "name": name, "description": description, "inputSchema": input_schema })
 }
@@ -2786,9 +2505,6 @@ mod tests {
             "task_ask",
             "task_answer",
             "task_close",
-            "task_clean",
-            "task_undo",
-            "board_status_rename",
             "task_body",
             "task_body_section",
             "blob_put",
@@ -2808,7 +2524,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 33, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 30, "контракт поверхности: {names:?}");
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -2914,7 +2630,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 33, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 30, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);

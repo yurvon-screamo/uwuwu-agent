@@ -10,10 +10,6 @@ mode = "observe"
 poll_sec = 30
 port = 8090
 
-[hub]
-repo = "yurvon-screamo/uwuwu-hub"
-# токен: env GH_TOKEN
-
 [executor]
 name = "local-mock"
 url = "http://127.0.0.1:8099"
@@ -48,7 +44,6 @@ peak = { enabled = false, start_min = 0, end_min = 0 }
 
 [[project]]
 name = "uwuwu"
-board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/operator/uwuwu-agent"
 env_root = "/home/operator/agents-env"
@@ -74,15 +69,12 @@ lock_timeout_secs = 30
 
 [pipeline]
 peak_provider = "zai-coding-plan"
-sweep_batch_cap = 50
 budget_floor = 500
 env_gc_batch_cap = 20
 env_gc_verdict_deadline_ms = 900000
 env_gc_bootstrap_delete_attempts = 3
-clean_batch_cap = 50
 slot_session_live_ms = 7200000
 review_round_cap = 7
-clean_journal_cap = 100
 spawn_cooldown_ms = 900000
 stall_silence_ms = 3600000
 stall_ping_every_ms = 7200000
@@ -110,7 +102,6 @@ executor_unavailable_window_ms = 3600000
 executor_unavailable_cooldown_ms = 3600000
 task_env_command_budget_ms = 20000
 verify_attempts = 3
-verify_pause_ms = 1000
 state_cap = 5000
 spawns_max_per_hour = 10
 # Вопросы агентов роли задачи (#2007): выключатель прохода доставки.

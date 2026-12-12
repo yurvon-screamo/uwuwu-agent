@@ -6,7 +6,6 @@
 
 mod api;
 mod board;
-mod clean_journal;
 mod clock;
 #[cfg(test)]
 mod committed_configs_tests;
@@ -16,8 +15,6 @@ mod diag;
 #[cfg(test)]
 mod direct_tick_tests;
 mod executor;
-#[cfg(test)]
-mod executor_signal_tests;
 mod gherr;
 #[cfg(test)]
 mod gherr_tests;
@@ -30,7 +27,6 @@ mod prgate;
 mod quota;
 #[cfg(test)]
 mod quota_tests;
-mod rename_journal;
 mod s3;
 mod search;
 mod secrets;
@@ -41,7 +37,6 @@ mod state_pg;
 mod state_pg_worker;
 #[cfg(test)]
 mod task_env_sh_tests;
-mod tg;
 mod wiki;
 
 use config::{Config, ConfigError, ENV_CONFIG};
@@ -91,30 +86,6 @@ fn main() -> Result<(), BootError> {
         }
     }
     let secrets = cfg.secrets()?;
-    // Одноразовый режим wiki-import (uwuwu#2216, S4/S5): миграции и импорт
-    // архива хаба в БД из DATABASE_URL, затем выход. Репетиция переключения
-    // и тесты импорта; полный сервер не поднимается.
-    if std::env::args().any(|a| a == "wiki-import") {
-        let pool =
-            db::open_pool(&secrets.database_url).map_err(|e| BootError::Runtime(e.to_string()))?;
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| BootError::Runtime(e.to_string()))?;
-        return rt
-            .block_on(async {
-                db::migrations::migrate(&secrets.database_url).await?;
-                wiki::bootstrap::ensure_imported(
-                    &pool,
-                    &cfg.hub.repo,
-                    "main",
-                    &secrets.gh_token,
-                    true,
-                )
-                .await
-            })
-            .map_err(|e| BootError::Runtime(e.to_string()));
-    }
     let plan = Arc::new(cfg.to_tick_plan().map_err(BootError::Runtime)?);
     tracing::info!(
         event = "server.started",
@@ -332,76 +303,28 @@ fn build_secrets_usecase(
     }
 }
 
-/// Одноразовый импорт хаба (#1531 С8): UWUWU_IMPORT_HUB=1 — импорт и выход.
-/// Вынесено из run() под гейт размеров (ревью раунд 2, Common-2).
-async fn run_import_if_requested(
-    cfg: &Config,
-    secrets: &config::Secrets,
-    plan: &uwuwu_usecase::TickPlan,
-) -> Result<bool, String> {
-    // Одноразовый импорт хаба (#1531 С8): UWUWU_IMPORT_HUB=1 — импорт и выход.
-    if std::env::var("UWUWU_IMPORT_HUB").is_ok_and(|v| v == "1") {
-        let delta = std::env::var("UWUWU_IMPORT_DELTA").is_ok_and(|v| v == "1");
-        let boards: Vec<(String, String)> = plan
-            .boards
-            .iter()
-            .map(|b| (b.project.clone(), b.board.clone()))
-            .collect();
-        let source_hub = github::GitHubHub::new(cfg.hub.repo.clone(), secrets.gh_token.clone());
-        let report = board::import::import_hub(
-            &secrets.database_url,
-            &cfg.hub.repo,
-            &secrets.gh_token,
-            &boards,
-            delta,
-            &source_hub,
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-        tracing::info!(
-            event = "hub.import.done",
-            tasks = report.tasks,
-            comments = report.comments,
-            sessions = report.sessions,
-            goals = report.goals,
-            delta,
-            "Импорт хаба в PostgreSQL завершён"
-        );
-        println!(
-            "import done: tasks={} comments={} sessions={} goals={} delta={}",
-            report.tasks, report.comments, report.sessions, report.goals, delta
-        );
-        return Ok(true);
-    }
-    Ok(false)
-}
-
-/// Проводка носителя задач: memory | postgres | github хабы и пул.
+/// Проводка носителя задач: memory (стенд) | postgres (прод) и пул.
 struct BoardWiring {
     board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
     field_store: Arc<dyn uwuwu_usecase::IssueFieldStore>,
     memory_hub: Option<Arc<mockhub::MemoryHub>>,
-    github_hub: Option<Arc<github::GitHubHub>>,
     pg_hub: Option<Arc<board::PostgresBoard>>,
     pg_pool: Option<deadpool_postgres::Pool>,
 }
 
 /// Сборка доски и пула PostgreSQL (вынесено из run(), гейт размеров).
 async fn build_board_wiring(
-    cfg: &Config,
     secrets: &config::Secrets,
     plan: &uwuwu_usecase::TickPlan,
 ) -> Result<BoardWiring, String> {
-    let use_memory_hub = cfg.hub.driver == "memory";
+    let use_memory_hub = config::hub_memory_env().map_err(|e| e.to_string())?;
     let memory_hub: Option<Arc<mockhub::MemoryHub>> = if use_memory_hub {
         Some(Arc::new(mockhub::MemoryHub::from_env()))
     } else {
         None
     };
-    let mut github_hub: Option<Arc<github::GitHubHub>> = None;
-    let use_pg_hub = cfg.hub.driver == "postgres";
-    // Пул PostgreSQL для драйверов postgres/github собирается до доски:
-    // postgres-доска (#1531) и вики делят один инстанс и пул.
+    // Пул PostgreSQL собирается до доски: доска задач (#1531) и вики
+    // делят один инстанс и пул.
     let pg_pool: Option<deadpool_postgres::Pool> = if memory_hub.is_some() {
         None
     } else {
@@ -423,7 +346,7 @@ async fn build_board_wiring(
                 mem.clone() as Arc<dyn uwuwu_usecase::IssueFieldStore>,
             )
         }
-        None if use_pg_hub => {
+        None => {
             let pool = pg_pool.clone().expect("pg pool собран вне memory-режима");
             let boards_cfg: Vec<(String, String)> = plan
                 .boards
@@ -438,23 +361,11 @@ async fn build_board_wiring(
                 pg as Arc<dyn uwuwu_usecase::IssueFieldStore>,
             )
         }
-        None => {
-            let gh = Arc::new(github::GitHubHub::new(
-                cfg.hub.repo.clone(),
-                secrets.gh_token.clone(),
-            ));
-            github_hub = Some(gh.clone());
-            (
-                gh.clone() as Arc<dyn uwuwu_usecase::TaskBoardRepo>,
-                gh.fields() as Arc<dyn uwuwu_usecase::IssueFieldStore>,
-            )
-        }
     };
     Ok(BoardWiring {
         board,
         field_store,
         memory_hub,
-        github_hub,
         pg_hub,
         pg_pool,
     })
@@ -468,15 +379,9 @@ struct ToolHubParts {
     goals_view: Arc<uwuwu_usecase::GoalsView>,
     wiki: Arc<dyn uwuwu_usecase::WikiRepo>,
     questions: Arc<uwuwu_usecase::QuestionsUseCase>,
-    boards_cfg: Vec<(String, String)>,
     clock: Arc<dyn uwuwu_usecase::Clock>,
     sessions: Arc<uwuwu_usecase::SessionRouter>,
     search_usecase: Arc<uwuwu_usecase::SearchUseCase>,
-    clean_journals: Arc<clean_journal::JsonCleanJournals>,
-    rename_preimages: Arc<rename_journal::JsonStatusPreImages>,
-    memory_hub: Option<Arc<mockhub::MemoryHub>>,
-    pg_hub: Option<Arc<board::PostgresBoard>>,
-    github_hub: Option<Arc<github::GitHubHub>>,
     spawn_models: Arc<uwuwu_usecase::SpawnModels>,
     projects_checkout: std::collections::HashMap<String, String>,
     cup: usize,
@@ -500,15 +405,9 @@ fn build_tool_hub(
         goals_view,
         wiki,
         questions,
-        boards_cfg,
         clock,
         sessions,
         search_usecase,
-        clean_journals,
-        rename_preimages,
-        memory_hub,
-        pg_hub,
-        github_hub,
         spawn_models,
         projects_checkout,
         cup,
@@ -524,7 +423,6 @@ fn build_tool_hub(
         cup,
         state.clone(),
         // MCP-инстанс учёт читает, сбоев не сигналит
-        None,
     ));
     let tool_hub = Arc::new(api::ToolHub {
         blobs: blobs_usecase,
@@ -536,40 +434,6 @@ fn build_tool_hub(
         person: Arc::new(uwuwu_usecase::PersonView::new(wiki.clone())),
         writer: task_writer,
         questions,
-        clean: Arc::new(uwuwu_usecase::TaskCleanUseCase {
-            // driver-независимо: gh-хаб и memory-хаб несут CleanBoardRepo
-            clean: match &memory_hub {
-                Some(mem) => mem.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>,
-                None => {
-                    if let Some(pg) = &pg_hub {
-                        pg.clone() as Arc<dyn uwuwu_usecase::CleanBoardRepo>
-                    } else {
-                        github_hub.clone().expect("gh-хаб собран при driver=github")
-                            as Arc<dyn uwuwu_usecase::CleanBoardRepo>
-                    }
-                }
-            },
-            journals: clean_journals,
-            boards: boards_cfg.clone(),
-            clock: clock.clone(),
-        }),
-        status: Arc::new(uwuwu_usecase::BoardStatusRenameUseCase {
-            // rename статуса канбана (#1447): driver-независимо, как clean
-            repo: match &memory_hub {
-                Some(mem) => mem.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>,
-                None => {
-                    if let Some(pg) = &pg_hub {
-                        pg.clone() as Arc<dyn uwuwu_usecase::BoardStatusRepo>
-                    } else {
-                        github_hub.clone().expect("gh-хаб собран при driver=github")
-                            as Arc<dyn uwuwu_usecase::BoardStatusRepo>
-                    }
-                }
-            },
-            journal: rename_preimages,
-            boards: boards_cfg.clone(),
-            clock: clock.clone(),
-        }),
         wiki: wiki.clone(),
         sessions: sessions.clone(),
         search: search_usecase.clone(),
@@ -581,7 +445,6 @@ fn build_tool_hub(
 /// Сборка сайдкаров тика (вынесено из run() под гейт сложности, раунд 4).
 /// Поля конфига, читаемые сборкой сайдкаров (вид cfg из run()).
 struct SidecarCfgView {
-    sweep_days: u32,
     env_gc_hours: u32,
     env_gc_observe: bool,
     pipeline: config::PipelineCfg,
@@ -596,11 +459,9 @@ struct SidecarDeps {
     spawn_models: Arc<uwuwu_usecase::SpawnModels>,
     plan: Arc<uwuwu_usecase::TickPlan>,
     state: Arc<state::StateStore>,
-    notify: Option<(Arc<dyn uwuwu_usecase::TelegramGateway>, i64)>,
     board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
     usecase: Arc<uwuwu_usecase::TickUseCase>,
     semantic_backend: Option<Arc<dyn uwuwu_usecase::SemanticBackend>>,
-    sweep_days: u32,
     env_gc_hours: u32,
     env_gc_observe: bool,
     pipeline: config::PipelineCfg,
@@ -616,18 +477,15 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
         spawn_models,
         plan,
         state,
-        notify,
         board,
         usecase,
         semantic_backend,
-        sweep_days,
         env_gc_hours,
         env_gc_observe,
         pipeline,
         compact,
     } = deps;
     let cfg = SidecarCfgView {
-        sweep_days,
         env_gc_hours,
         env_gc_observe,
         pipeline,
@@ -647,7 +505,7 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
         // Кроны: один глобальный sidecar — раскладка /cron (#1214):
         // мастера cron/<имя>/README.md несут fm project, связка с
         // [[project]] (роутинг executor + checkout) — карта из конфига;
-        // учёт ранов — state-секция crons, сбои — ТГ через [notify] (#1480)
+        // учёт ранов — state-секция crons, сбои — в лог (#2349)
         let projects_map: std::collections::HashMap<String, String> = boards_info
             .iter()
             .map(|(project, _, checkout)| (project.clone(), checkout.clone()))
@@ -660,7 +518,6 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
             projects_map,
             plan.policy.cup,
             state.clone(),
-            notify.clone(),
         ));
 
         sidecars.push(Sidecar {
@@ -798,60 +655,6 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
             }),
         });
     }
-    {
-        // клин холодного ящика (#1293): терминальные строки старше
-        // sweep_days суток уходят в архив Projects v2 — снапшот несёт
-        // активный контур. sweep_days = 0 — kill-switch: sidecar вообще
-        // не создаётся (дефолт serde 0 = выкл; боевой конфиг — 7).
-        // Обратите внимание: observe-гейт здесь **внутренний**
-        // (sweep_board логирует кандидатов и не мутирует), не общий
-        // no-op `if is_observe { return }` — observe-фаза обязана
-        // показывать кандидатов
-        if cfg.sweep_days > 0 {
-            let sweep_board_repo = board.clone();
-            let sweep_boards = plan.boards.clone();
-            let sweep_clock = clock.clone();
-            sidecars.push(Sidecar {
-                name: "sweeper".into(),
-                timeout: Some(sidecar_timeout()),
-                tick: Box::new(move || {
-                    let board = sweep_board_repo.clone();
-                    let boards = sweep_boards.clone();
-                    let clock = sweep_clock.clone();
-                    Box::pin(async move {
-                        let now_ms = clock.now_ms();
-                        // Дебаг-гейт одной строки (как у тика): UWUWU_ONLY_TASK
-                        // — клин действует только по ней; живая проба против
-                        // реального репо не запускает сотенную первую волну
-                        let only = std::env::var("UWUWU_ONLY_TASK")
-                            .ok()
-                            .and_then(|v| v.trim().parse::<u64>().ok());
-                        for b in &boards {
-                            let mut tasks = board.read_board(&b.board).await?;
-                            if let Some(n) = only {
-                                tasks.retain(|t| t.number() == n);
-                            }
-                            uwuwu_usecase::sweeper::sweep_board(
-                                board.as_ref(),
-                                &b.board,
-                                &tasks,
-                                uwuwu_usecase::sweeper::SweepPolicy {
-                                    now_ms,
-                                    age_days: cfg.sweep_days,
-                                    observe: is_observe,
-                                    batch_cap: cfg.pipeline.sweep_batch_cap,
-                                    budget_floor: cfg.pipeline.budget_floor,
-                                },
-                            )
-                            .await?;
-                        }
-                        Ok(())
-                    })
-                }),
-            });
-        }
-    }
-
     // env-gc (#1431): снос env терминальных строк по доскам конфига.
     // Отдельная tokio-задача, не Sidecar: rm мульти-ГБ каталогов идёт
     // за 120-секундным капом сайдкар-тика. env_gc_hours = 0 — kill-switch:
@@ -927,14 +730,10 @@ async fn run(
     plan: Arc<uwuwu_usecase::TickPlan>,
     config_path: PathBuf,
 ) -> Result<(), String> {
-    if run_import_if_requested(&cfg, &secrets, &plan).await? {
-        return Ok(());
-    }
-    let wiring = build_board_wiring(&cfg, &secrets, &plan).await?;
+    let wiring = build_board_wiring(&secrets, &plan).await?;
     let board = wiring.board;
     let field_store = wiring.field_store;
     let memory_hub = wiring.memory_hub;
-    let github_hub = wiring.github_hub;
     let pg_hub = wiring.pg_hub;
     let pg_pool = wiring.pg_pool;
     // Исполнители и роутер «проект → executor» (#1203)
@@ -955,15 +754,6 @@ async fn run(
             .map_err(|e| format!("state pg load: {e}"))?
     };
     let state = Arc::new(state_store);
-    // undo-журнал чистки (#1158): файл рядом со state.json на volume
-    let clean_journals = Arc::new(clean_journal::JsonCleanJournals::load(
-        cfg.state_path(&config_path).with_file_name("undo.json"),
-    ));
-    // write-ahead pre-image журнал rename статуса (#1447): рядом со state.json
-    let rename_preimages = Arc::new(rename_journal::JsonStatusPreImages::load(
-        cfg.state_path(&config_path)
-            .with_file_name("rename-pre-image.json"),
-    ));
     // Два слоя карты моделей (#1684): алиасы несут raw, агенты ссылаются
     // на алиас. Ошибка любого слоя — отказ старта, не тихий фоллбэк.
     let spawn_models = Arc::new(uwuwu_usecase::SpawnModels::from_config(
@@ -972,7 +762,7 @@ async fn run(
         &cfg.pipeline.peak_provider,
     )?);
     // Проба квоты подписки провайдера (#1477): opt-in владельца ([quota]).
-    // Секция без ключа-env — громкий старт-отказ (прецедент [notify]:
+    // Секция без ключа-env — громкий старт-отказ (прецедент по секции):
     // включённая секция молча без ключа — «док врёт»).
     let quota: Option<Arc<dyn uwuwu_usecase::QuotaProbe>> = match cfg.quota.as_ref() {
         Some(q) => {
@@ -1010,52 +800,25 @@ async fn run(
     let task_view = Arc::new(uwuwu_usecase::TaskView::new(
         board.clone(),
         boards_cfg.clone(),
-        cfg.hub.repo.clone(),
+        String::new(),
     ));
-    // Реестр целей (#1216): milestones hub-репо, префикс [проект] в
-    // тайтле; memory-стенд отвечает «не заведены» (GoalsRepo мок-реализация).
+    // Реестр целей: PG goals-таблица; memory-стенд отвечает «не заведены»
+    // (GoalsRepo мок-реализация).
     let goals_repo: Arc<dyn uwuwu_usecase::GoalsRepo> = match &memory_hub {
         Some(mem) => mem.clone(),
-        None => {
-            if let Some(pg) = &pg_hub {
-                pg.clone()
-            } else {
-                github_hub
-                    .clone()
-                    .expect("github hub построен вне memory-режима")
-            }
-        }
+        None => pg_hub.clone().expect("pg-хаб собран вне memory-режима"),
     };
     let goals_view = Arc::new(uwuwu_usecase::GoalsView::new(
         goals_repo,
         boards_cfg.iter().map(|(p, _)| p.clone()).collect(),
-        if pg_hub.is_some() {
-            String::new()
-        } else {
-            format!("https://github.com/{}/milestones", cfg.hub.repo)
-        },
+        String::new(),
     ));
     // PostgreSQL вики и поиска (uwuwu#2216): пул и миграции до адаптеров,
     // одноразовый импорт на буте по метке db_meta (флаг env только до
     // переключения). Вне memory-драйвера DATABASE_URL обязателен (secrets).
     let wiki_pool: Option<deadpool_postgres::Pool> = match memory_hub {
         Some(_) => None,
-        None => {
-            let pool = pg_pool.clone().expect("pg pool собран выше");
-            let bootstrap_flag = std::env::var("UWUWU_WIKI_BOOTSTRAP")
-                .map(|v| v == "1")
-                .unwrap_or(false);
-            wiki::bootstrap::ensure_imported(
-                &pool,
-                &cfg.hub.repo,
-                "main",
-                &secrets.gh_token,
-                bootstrap_flag,
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-            Some(pool)
-        }
+        None => Some(pg_pool.clone().expect("pg pool собран выше")),
     };
     let wiki: Arc<dyn uwuwu_usecase::WikiRepo> = match &memory_hub {
         Some(mem) => mem.clone(),
@@ -1073,15 +836,10 @@ async fn run(
         Some(url) => {
             let embed: Arc<dyn search::Embedder> =
                 Arc::new(search::OllamaEmbeddings::new(url, search::embed_model()));
-            // github-хаб индексирует и задачи (юзер-стори «по вики/задачам»)
-            let issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>> = github_hub
+            // PG-хаб индексирует и задачи (юзер-стори «по вики/задачам»)
+            let issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>> = pg_hub
                 .clone()
-                .map(|gh| gh as Arc<dyn uwuwu_usecase::IssueIndexSource>)
-                .or_else(|| {
-                    pg_hub
-                        .clone()
-                        .map(|pg| pg as Arc<dyn uwuwu_usecase::IssueIndexSource>)
-                });
+                .map(|pg| pg as Arc<dyn uwuwu_usecase::IssueIndexSource>);
             let pool = wiki_pool
                 .clone()
                 .ok_or_else(|| "semantic: PostgreSQL-пул недоступен в memory-режиме".to_string())?;
@@ -1128,15 +886,9 @@ async fn run(
         goals_view,
         wiki: wiki.clone(),
         questions,
-        boards_cfg: boards_cfg.clone(),
         clock: clock.clone(),
         sessions: sessions.clone(),
         search_usecase: search_usecase.clone(),
-        clean_journals,
-        rename_preimages,
-        memory_hub: memory_hub.clone(),
-        pg_hub: pg_hub.clone(),
-        github_hub: github_hub.clone(),
         spawn_models: spawn_models.clone(),
         projects_checkout: plan
             .boards
@@ -1185,21 +937,6 @@ async fn run(
     });
     let app = app.merge(api::mcp_router(mcp_state));
 
-    // ТГ-сигнализация инцидентов и кроновых сбоев (#1281, UC-02): строится
-    // до сайдкаров — крон-сайдкар несёт notify в CronUseCase (#1480).
-    let notify = cfg
-        .tg_notify()
-        // run() возвращает String; префикс «конфиг:» сохраняем из Display
-        // ConfigError (BootError-конверсия — вне скоупа #1281)
-        .map_err(|e| format!("конфиг: {e}"))?
-        .map(|(token, chat)| {
-            (
-                Arc::new(tg::TelegramClient::new(token))
-                    as Arc<dyn uwuwu_usecase::tg::TelegramGateway>,
-                chat,
-            )
-        });
-
     // Сателлиты конвейера: кроны (вики-носитель), триаж черновиков, дример
     let boards_info: Vec<(String, String, String)> = plan
         .boards
@@ -1214,11 +951,9 @@ async fn run(
         spawn_models: spawn_models.clone(),
         plan: plan.clone(),
         state: state.clone(),
-        notify: notify.clone(),
         board: board.clone(),
         usecase: usecase.clone(),
         semantic_backend: semantic_backend.clone(),
-        sweep_days: cfg.sweep_days,
         env_gc_hours: cfg.env_gc_hours,
         env_gc_observe: cfg.env_gc_observe,
         pipeline: cfg.pipeline.clone(),
@@ -1232,7 +967,6 @@ async fn run(
         usecase,
         board: board.clone(),
         sidecars: Arc::new(sidecars),
-        notify,
         clock,
     }));
 
@@ -1453,19 +1187,13 @@ struct TickLoopArgs {
     /// Коммент на строку при потере работы (#1980): один на эпизод.
     board: Arc<dyn TaskBoardRepo>,
     sidecars: Arc<Vec<Sidecar>>,
-    /// ТГ-сигнализация инцидентов сталл-детекта (#1281); None — off.
-    notify: Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     clock: Arc<dyn uwuwu_usecase::Clock>,
 }
 
 /// Один инцидент-сигнал (#1281): регистрирует эскалацию в скользящем окне;
 /// при превышении порога и истёкшем cooldown — один ТГ-сигнал владельцу
-/// (канон «строка сбоя + ТГ» UC-02). [notify] не настроен — громкий лог.
-async fn incident_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
-    loudness: &mut IncidentLoudness,
-    now_ms: u64,
-) {
+/// (сигнал только в лог после сноса [notify], #2349).
+async fn incident_signal(loudness: &mut IncidentLoudness, now_ms: u64) {
     if !loudness.register(now_ms) {
         return;
     }
@@ -1476,36 +1204,18 @@ async fn incident_signal(
         loudness.escalations_in_window(),
         uwuwu_usecase::runtime_values::incident_window_ms() / 60_000,
     );
-    match notify {
-        Some((tg, chat)) => match tg.send_message(*chat, &text).await {
-            Ok(()) => tracing::warn!(
-                event = "stall.incident_signal",
-                escalations = loudness.escalations_in_window(),
-                "Инцидент-сигнал владельцу отправлен"
-            ),
-            Err(e) => tracing::error!(
-                event = "stall.incident_signal_failed",
-                error = %e,
-                "Инцидент-сигнал не отправлен"
-            ),
-        },
-        None => tracing::warn!(
-            event = "stall.incident_unnotified",
-            escalations = loudness.escalations_in_window(),
-            "Инцидент сталл-детекта: [notify] не настроен — сигнала нет"
-        ),
-    }
+    tracing::warn!(
+        event = "stall.incident_unnotified",
+        escalations = loudness.escalations_in_window(),
+        text = %text,
+        "Инцидент сталл-детекта: сигнал только в лог после сноса [notify] (#2349)"
+    );
 }
 
 /// Сигнал лимитного окна (#1477): паузы — не инцидент сбоя, а норма
 /// контура; владельцу нужен факт начала окна — один ТГ на окно
-/// (порог и кулдаун из [pipeline]). [notify] не настроен — громкий лог.
-async fn limit_pause_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
-    loudness: &mut IncidentLoudness,
-    now_ms: u64,
-    rows_paused: usize,
-) {
+/// (порог и кулдаун из [pipeline]). Сигнал только в лог (#2349).
+async fn limit_pause_signal(loudness: &mut IncidentLoudness, now_ms: u64, rows_paused: usize) {
     if !loudness.register(now_ms) {
         return;
     }
@@ -1514,32 +1224,18 @@ async fn limit_pause_signal(
          паузе (сталл-детект держит без эскалаций, конвейер продолжит сам \
          после спада процента). Разбор — не нужен."
     );
-    match notify {
-        Some((tg, chat)) => match tg.send_message(*chat, &text).await {
-            Ok(()) => tracing::warn!(
-                event = "quota.limit_signal",
-                rows = rows_paused,
-                "Лимитный сигнал владельцу отправлен"
-            ),
-            Err(e) => tracing::error!(
-                event = "quota.limit_signal_failed",
-                error = %e,
-                "Лимитный сигнал не отправлен"
-            ),
-        },
-        None => tracing::warn!(
-            event = "quota.limit_unnotified",
-            rows = rows_paused,
-            "Лимитное окно: [notify] не настроен — сигнала нет"
-        ),
-    }
+    tracing::warn!(
+        event = "quota.limit_unnotified",
+        rows = rows_paused,
+        text = %text,
+        "Лимитное окно: сигнал только в лог после сноса [notify] (#2349)"
+    );
 }
 
 /// Транспортная деградация executor'а (#1312): отказы union-скана за
 /// скользящее окно — один ТГ-сигнал владельцу per-executor через тот же
-/// инцидент-контур #1281. [notify] не настроен — громкий лог.
+/// инцидент-контур #1281. Сигнал только в лог (#2349).
 async fn executor_unavailable_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     incidents: &mut ExecutorLoudness,
     executor: &str,
     now_ms: u64,
@@ -1554,35 +1250,18 @@ async fn executor_unavailable_signal(
         incident.failures_in_window,
         uwuwu_usecase::runtime_values::executor_unavailable_window_ms() / 60_000,
     );
-    match notify {
-        Some((tg, chat)) => match tg.send_message(*chat, &text).await {
-            Ok(()) => tracing::warn!(
-                event = "executor.unavailable",
-                executor = %incident.executor,
-                failures = incident.failures_in_window,
-                "Executor-сигнал владельцу отправлен"
-            ),
-            Err(e) => tracing::error!(
-                event = "executor.unavailable_failed",
-                executor = %incident.executor,
-                error = %e,
-                "Executor-сигнал не отправлен"
-            ),
-        },
-        None => tracing::warn!(
-            event = "executor.unavailable_unnotified",
-            executor = %incident.executor,
-            failures = incident.failures_in_window,
-            "Executor недоступен: [notify] не настроен — сигнала нет"
-        ),
-    }
+    tracing::warn!(
+        event = "executor.unavailable_unnotified",
+        executor = %incident.executor,
+        failures = incident.failures_in_window,
+        text = %text,
+        "Executor недоступен: сигнал только в лог после сноса [notify] (#2349)"
+    );
 }
 
 /// Потеря работы конвейера (#1980): транспортный отказ действия, который
-/// дошёл до `action.failed`. Один сигнал на эпизод; `[notify]` не настроен —
-/// честная строка `loss.unnotified`, не «доставлено».
+/// дошёл до `action.failed`. Один сигнал на эпизод — только в лог (#2349).
 async fn transport_loss_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
     loudness: &mut IncidentLoudness,
     now_ms: u64,
     losses: usize,
@@ -1596,33 +1275,15 @@ async fn transport_loss_signal(
          в этом тике (строки {rows:?}). Действие конвейера не выполнено; разбор — \
          в логе `action.failed` и `executor.transport_failed`.",
     );
-    match notify {
-        Some((tg, chat)) => match tg.send_message(*chat, &text).await {
-            Ok(()) => tracing::warn!(
-                event = "loss.signal_sent",
-                source = "action",
-                count = losses,
-                numbers = ?rows,
-                "Сигнал потери работы отправлен владельцу"
-            ),
-            Err(e) => tracing::error!(
-                event = "loss.signal_failed",
-                source = "action",
-                count = losses,
-                numbers = ?rows,
-                error = %e,
-                "Сигнал потери работы не отправлен"
-            ),
-        },
-        None => tracing::warn!(
-            event = "loss.unnotified",
-            source = "action",
-            count = losses,
-            numbers = ?rows,
-            losses_in_window = loudness.escalations_in_window(),
-            "Потеря работы: [notify] не настроен — сигнала нет"
-        ),
-    }
+    tracing::warn!(
+        event = "loss.unnotified",
+        source = "action",
+        count = losses,
+        numbers = ?rows,
+        losses_in_window = loudness.escalations_in_window(),
+        text = %text,
+        "Потеря работы: сигнал только в лог после сноса [notify] (#2349)"
+    );
     true
 }
 
@@ -1655,13 +1316,8 @@ async fn post_transport_loss_comments(
 /// Давка CUP (#1412): серия гашений low/empty-жертв за скользящее окно —
 /// один ТГ-сигнал владельцу через тот же инцидент-контур #1281. Гашение
 /// перестало быть «смертью» для луп-гварда (#1412), серия гашений —
-/// сигнал ёмкости: очереди кандидатов гасят волной. [notify] не настроен
-/// — громкий лог.
-async fn preempt_pressure_signal(
-    notify: &Option<(Arc<dyn uwuwu_usecase::tg::TelegramGateway>, i64)>,
-    loudness: &mut IncidentLoudness,
-    now_ms: u64,
-) {
+/// сигнал ёмкости: очереди кандидатов гасят волной. Только в лог (#2349).
+async fn preempt_pressure_signal(loudness: &mut IncidentLoudness, now_ms: u64) {
     if !loudness.register(now_ms) {
         return;
     }
@@ -1672,25 +1328,12 @@ async fn preempt_pressure_signal(
         loudness.escalations_in_window(),
         uwuwu_usecase::runtime_values::incident_window_ms() / 60_000,
     );
-    match notify {
-        Some((tg, chat)) => match tg.send_message(*chat, &text).await {
-            Ok(()) => tracing::warn!(
-                event = "cup.preempt_incident_signal",
-                escalations = loudness.escalations_in_window(),
-                "Сигнал давки CUP отправлен владельцу"
-            ),
-            Err(e) => tracing::error!(
-                event = "cup.preempt_incident_failed",
-                error = %e,
-                "Сигнал давки CUP не отправлен"
-            ),
-        },
-        None => tracing::warn!(
-            event = "cup.preempt_unnotified",
-            escalations = loudness.escalations_in_window(),
-            "Давка CUP: [notify] не настроен — сигнала нет"
-        ),
-    }
+    tracing::warn!(
+        event = "cup.preempt_unnotified",
+        escalations = loudness.escalations_in_window(),
+        text = %text,
+        "Давка CUP: сигнал только в лог после сноса [notify] (#2349)"
+    );
 }
 
 async fn tick_loop(args: TickLoopArgs) {
@@ -1700,7 +1343,6 @@ async fn tick_loop(args: TickLoopArgs) {
         usecase,
         board,
         sidecars,
-        notify,
         clock,
     } = args;
     // Инцидент-громкость (#1281): N+ сталл-эскалаций за скользящее окно —
@@ -1751,32 +1393,21 @@ async fn tick_loop(args: TickLoopArgs) {
         match usecase.run(&plan).await {
             Ok(outcome) => {
                 for _ in 0..outcome.stall_flagged {
-                    incident_signal(&notify, &mut loudness, clock.now_ms()).await;
+                    incident_signal(&mut loudness, clock.now_ms()).await;
                 }
                 for _ in 0..outcome.preempts {
-                    preempt_pressure_signal(&notify, &mut preempt_loudness, clock.now_ms()).await;
+                    preempt_pressure_signal(&mut preempt_loudness, clock.now_ms()).await;
                 }
                 for executor in &outcome.executors_failed {
-                    executor_unavailable_signal(
-                        &notify,
-                        &mut executor_incidents,
-                        executor,
-                        clock.now_ms(),
-                    )
-                    .await;
+                    executor_unavailable_signal(&mut executor_incidents, executor, clock.now_ms())
+                        .await;
                 }
                 if outcome.limit_paused > 0 {
-                    limit_pause_signal(
-                        &notify,
-                        &mut limit_loudness,
-                        clock.now_ms(),
-                        outcome.limit_paused,
-                    )
-                    .await;
+                    limit_pause_signal(&mut limit_loudness, clock.now_ms(), outcome.limit_paused)
+                        .await;
                 }
                 if outcome.transport_losses > 0 {
                     if transport_loss_signal(
-                        &notify,
                         &mut loss_loudness,
                         clock.now_ms(),
                         outcome.transport_losses,

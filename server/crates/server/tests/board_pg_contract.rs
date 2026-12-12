@@ -9,7 +9,7 @@ mod board;
 mod db;
 
 use uwuwu_domain::{Depth, Slot, Status};
-use uwuwu_usecase::{CleanBoardRepo, GoalsRepo, IssueFieldStore, TaskBoardRepo};
+use uwuwu_usecase::{GoalsRepo, IssueFieldStore, TaskBoardRepo};
 
 use board::{cleanup, pg_board};
 
@@ -126,23 +126,6 @@ async fn board_crud_sessions_comments_body_goals() {
     assert_eq!(
         board.row_status("Задачи uwuwu", n).await.expect("status"),
         Some(Status::Done)
-    );
-
-    // clean: soft-delete сохраняет prev_status, restore возвращает
-    let idx = board.fresh_index("Задачи uwuwu").await.expect("index");
-    assert!(idx.contains_key(&n));
-    board
-        .remove_row("Задачи uwuwu", n, n)
-        .await
-        .expect("remove");
-    board
-        .restore_row("Задачи uwuwu", n, None)
-        .await
-        .expect("restore");
-    assert_eq!(
-        board.row_status("Задачи uwuwu", n).await.expect("status"),
-        Some(Status::Done),
-        "restore в prev_status"
     );
 
     // цели: открытая видна, закрытая — нет
@@ -309,122 +292,6 @@ async fn empty_comment_rejected_by_both_adapter_entries() {
         before,
         "отклонённые комментарии не должны писать ни строку комментария, ни событие журнала"
     );
-
-    drop(client);
-    cleanup(pool, dbname, admin).await;
-}
-
-/// Пин тестера (#1531 delta): импорт закрытой задачи с комментарием —
-/// обе параметрические ветки импорта (момент закрытия и метка комментария)
-/// обязаны писаться без ошибки типов. Красный до фикса типов в import_task
-/// (WrongType Float8, живой прогон тестера раунда fail-цикла).
-#[tokio::test]
-async fn import_closed_task_with_comment_writes_closed_at() {
-    let Some((board, pool, dbname, admin)) = pg_board("import-closed").await else {
-        return;
-    };
-    let client = pool.get().await.expect("client");
-    let n = board
-        .create_issue(
-            "Задачи uwuwu",
-            "uwuwu",
-            "Импортируемая закрытая задача",
-            "Тело импорта.",
-            Some("Feature"),
-        )
-        .await
-        .expect("create");
-    board
-        .post_comment_as(n, "Исторический комментарий", "agent", None)
-        .await
-        .expect("seed comment");
-
-    let mut task =
-        uwuwu_domain::Task::new(n, "Импортируемая закрытая задача".to_string(), Status::Done);
-    task.set_closed_at(1_797_000_000_000);
-    let (mut rt, mut rc, mut rs) = (0usize, 0usize, 0usize);
-    board::inner::import_task::import_task(
-        &pool,
-        &board,
-        "uwuwu",
-        "Задачи uwuwu",
-        &task,
-        false,
-        &mut rt,
-        &mut rc,
-        &mut rs,
-    )
-    .await
-    .expect("import closed task");
-
-    let row = client
-        .query_one(
-            "SELECT closed_at IS NOT NULL FROM tasks WHERE number = $1",
-            &[&(n as i64)],
-        )
-        .await
-        .expect("task row");
-    assert!(
-        row.get::<_, bool>(0),
-        "closed_at обязан записаться импортом"
-    );
-    drop(client);
-    cleanup(pool, dbname, admin).await;
-}
-
-/// Пин тестера (#1531, второй fail-цикл): импорт режет нулевой байт из
-/// текстов до вставки в PostgreSQL. До фикса импорт падал целиком на живых
-/// данных хаба (E22021). Фактические швы пина: сама функция pg_text и
-/// заголовок задачи через настоящий import_task (заголовок идёт из объекта
-/// Task, не из PG). Тело, комментарии, ветка, PR-URL и id сессий приходят из
-/// hub-view — PG-фистура нулевой байт не держит, их пути покрывает живой
-/// импорт (отчёт тестера по задаче #1531).
-#[tokio::test]
-async fn import_sanitizes_nul_from_title_and_pg_text() {
-    use board::inner::import_task::pg_text;
-    assert_eq!(pg_text("a\0b\0c"), "abc");
-    assert_eq!(pg_text("обычный текст"), "обычный текст");
-    assert_eq!(pg_text(""), "");
-
-    let Some((board, pool, dbname, admin)) = pg_board("import-nul").await else {
-        return;
-    };
-    let client = pool.get().await.expect("client");
-    let n = board
-        .create_issue(
-            "Задачи uwuwu",
-            "uwuwu",
-            "Чистое имя для сида",
-            "Тело.",
-            Some("Feature"),
-        )
-        .await
-        .expect("create");
-
-    let mut task = uwuwu_domain::Task::new(n, "Заголовок\0с нулём".to_string(), Status::Done);
-    task.set_closed_at(1_797_000_000_000);
-    let (mut rt, mut rc, mut rs) = (0usize, 0usize, 0usize);
-    board::inner::import_task::import_task(
-        &pool,
-        &board,
-        "uwuwu",
-        "Задачи uwuwu",
-        &task,
-        false,
-        &mut rt,
-        &mut rc,
-        &mut rs,
-    )
-    .await
-    .expect("import task with NUL title");
-
-    let row = client
-        .query_one("SELECT title FROM tasks WHERE number = $1", &[&(n as i64)])
-        .await
-        .expect("task row");
-    let title = row.get::<_, String>(0);
-    assert!(!title.contains('\0'), "NUL обязан быть вырезан до вставки");
-    assert_eq!(title, "Заголовокс нулём");
 
     drop(client);
     cleanup(pool, dbname, admin).await;

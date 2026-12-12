@@ -1,4 +1,4 @@
-//! IssueFieldStore, GoalsRepo, CleanBoardRepo и индекс задач поверх
+//! IssueFieldStore, GoalsRepo и индекс задач поверх
 //! PostgreSQL (#1531 С2/С3). Имена полей сессии — те же строки, что
 //! живой носитель (контракт load/store юзкейсов).
 

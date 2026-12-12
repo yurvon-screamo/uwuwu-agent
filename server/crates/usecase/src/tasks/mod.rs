@@ -3,8 +3,6 @@
 
 #[cfg(test)]
 mod analys_exit_gate_tests;
-pub mod board_status;
-pub mod clean;
 #[cfg(test)]
 mod edit_guard_tests;
 mod embedded_card;

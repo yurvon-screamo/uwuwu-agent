@@ -11,8 +11,7 @@ mod gherr;
 
 mod wiki;
 
-use std::time::Instant;
-use uwuwu_usecase::{BulkDoc, UsecaseError, WikiRepo};
+use uwuwu_usecase::{UsecaseError, WikiRepo};
 use wiki::postgres_wiki::PostgresWiki;
 
 // PG-хелпер живёт в search/support зеркала; здесь — минимальный свой,
@@ -239,35 +238,8 @@ async fn revisions_record_post_images_and_import_baseline() {
     let Some((wiki, pool, dbname, admin)) = pg_wiki("revisions").await else {
         return;
     };
-    let docs = vec![
-        BulkDoc {
-            slug: SLUG.to_string(),
-            content: BODY.to_string(),
-        },
-        BulkDoc {
-            slug: "Experience/imported".to_string(),
-            content: "# Импорт\n".to_string(),
-        },
-    ];
-    wiki::bootstrap::import_docs(
-        &pool,
-        "0123456789abcdef0123456789abcdef01234567",
-        &docs,
-        Instant::now(),
-    )
-    .await
-    .expect("import");
-    assert_eq!(
-        wiki::bootstrap::import_marker(&pool)
-            .await
-            .expect("marker")
-            .expect("marker set"),
-        "0123456789abcdef0123456789abcdef01234567"
-    );
-    // Повторный ensure с флагом — пропуск по метке.
-    wiki::bootstrap::ensure_imported(&pool, "o/r", "main", "unused", true)
-        .await
-        .expect("повтор пропускается по метке");
+    // Сид прежнего импортёра заменён прямой записью: ревизии пишет сам стор.
+    wiki.write_doc(SLUG, BODY, "import").await.expect("seed");
 
     wiki.write_doc(SLUG, "# v2\n", "edit").await.expect("write");
     let client = pool.get().await.expect("client");
@@ -280,22 +252,10 @@ async fn revisions_record_post_images_and_import_baseline() {
         .expect("revisions");
     let ops: Vec<(String, Option<String>)> = rows.iter().map(|r| (r.get(0), r.get(1))).collect();
     assert_eq!(ops.len(), 2, "{ops:?}");
-    assert_eq!(ops[0].0, "import");
-    assert_eq!(ops[0].1.as_deref(), Some(BODY), "пост-образ импорта");
+    assert_eq!(ops[0].0, "write");
+    assert_eq!(ops[0].1.as_deref(), Some(BODY), "пост-образ сида");
     assert_eq!(ops[1].0, "write");
     assert_eq!(ops[1].1.as_deref(), Some("# v2\n"));
-    cleanup(pool, dbname, admin).await;
-}
-
-#[tokio::test]
-async fn boot_without_marker_and_flag_is_loud() {
-    let Some((_wiki, pool, dbname, admin)) = pg_wiki("boot").await else {
-        return;
-    };
-    let err = wiki::bootstrap::ensure_imported(&pool, "o/r", "main", "unused", false)
-        .await
-        .expect_err("без метки и флага — громкий отказ");
-    assert!(err.to_string().contains("не импортирована"), "{err}");
     cleanup(pool, dbname, admin).await;
 }
 
