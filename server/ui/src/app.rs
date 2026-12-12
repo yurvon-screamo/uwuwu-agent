@@ -100,7 +100,6 @@ pub struct App {
     pub(crate) comment_filter: String,
     pub(crate) reply_to: Option<i64>,
     pub(crate) awaiting_comment: bool,
-    pub(crate) search_number: String,
     pub(crate) status_line: String,
     pub(crate) new_task: NewTaskModal,
     pub(crate) goal_modal: GoalModal,
@@ -134,7 +133,6 @@ impl App {
             comment_filter: "Все".into(),
             reply_to: None,
             awaiting_comment: false,
-            search_number: String::new(),
             status_line: String::new(),
             new_task: NewTaskModal {
                 open: false,

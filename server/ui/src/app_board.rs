@@ -22,7 +22,6 @@ impl App {
                 });
             return;
         }
-        let mut open_number: Option<i64> = None;
         let columns_data: Vec<Vec<TaskRow>> = GROUPS
             .iter()
             .enumerate()
@@ -40,19 +39,6 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::BG))
             .show(ui, |ui| {
-                // Поиск по номеру: открывает и удалённую карточку (восстановление).
-                ui.horizontal(|ui| {
-                    ui.label("Номер задачи:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.search_number)
-                            .hint_text("номер задачи"),
-                    );
-                    if ui.button("Открыть").clicked() {
-                        if let Ok(n) = self.search_number.trim().parse::<i64>() {
-                            open_number = Some(n);
-                        }
-                    }
-                });
                 let (c, t) = self.board_columns(ui, &columns_data, collapsed);
                 clicked = c;
                 toggle_collapse = t;
@@ -71,6 +57,7 @@ impl App {
         // без явного ограничения Frame растягивается по самому длинному
         // слову заголовка и уезжает за край на узком экране.
         let max_w = (ui.available_width() - 18.0).max(40.0);
+        let mut num_clicked = false;
         let resp = egui::Frame::new()
             .fill(theme::SURFACE)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -82,11 +69,22 @@ impl App {
                     ui.set_width(max_w);
                     // Явный Wrap (#2368): в вертикальном стеке Frame иначе не
                     // ограничивает ширину лейбла и заголовок уезжает за край.
-                    ui.add(
+                    // Номер — кликабельная ссылка на карточку (#2368, поле
+                    // поиска по номеру удалено по слову владельца).
+                    let num = ui.add(
                         egui::Label::new(
-                            RichText::new(format!("#{}  {}", t.number, t.title)).strong(),
+                            RichText::new(format!("#{}", t.number))
+                                .strong()
+                                .color(theme::MINT),
                         )
-                        .wrap_mode(egui::TextWrapMode::Wrap),
+                        .sense(egui::Sense::click()),
+                    );
+                    if num.clicked() {
+                        num_clicked = true;
+                    }
+                    ui.add(
+                        egui::Label::new(RichText::new(&t.title).strong())
+                            .wrap_mode(egui::TextWrapMode::Wrap),
                     );
                     if let Some(stage) = &t.stage_slot {
                         ui.label(RichText::new(stage_label(stage)).color(theme::MINT).small());
@@ -108,7 +106,7 @@ impl App {
                 });
             })
             .response;
-        resp.clicked()
+        num_clicked || resp.clicked()
     }
 
     /// Заголовок колонки доски: имя, счётчик, кнопка сворачивания «В работе».
