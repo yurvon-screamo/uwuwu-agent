@@ -560,3 +560,41 @@ async fn body_split_into_postanovka_and_itog_columns() {
 
     cleanup(pool, dbname, admin).await;
 }
+
+#[tokio::test]
+async fn prev_status_tracks_needs_attention_source() {
+    let Some((board, pool, dbname, admin)) = pg_board("prevsrc").await else {
+        return;
+    };
+    let n = board
+        .create_issue("Задачи uwuwu", "uwuwu", "Источник NA", "текст", None)
+        .await
+        .expect("create");
+    board
+        .set_status("Задачи uwuwu", n, Status::Testing)
+        .await
+        .expect("to testing");
+    board
+        .set_status("Задачи uwuwu", n, Status::NeedsAttention)
+        .await
+        .expect("to na");
+    let client = pool.get().await.expect("client");
+    let prev: Option<String> = client
+        .query_one("SELECT prev_status FROM tasks WHERE number = $1", &[&(n as i64)])
+        .await
+        .expect("row")
+        .get("prev_status");
+    assert_eq!(prev.as_deref(), Some("Testing"), "вход в NA запоминает источник");
+    board
+        .set_status("Задачи uwuwu", n, Status::Testing)
+        .await
+        .expect("back to testing");
+    let client = pool.get().await.expect("client");
+    let prev: Option<String> = client
+        .query_one("SELECT prev_status FROM tasks WHERE number = $1", &[&(n as i64)])
+        .await
+        .expect("row")
+        .get("prev_status");
+    assert_eq!(prev, None, "выход из NA сжигает источник");
+    cleanup(pool, dbname, admin).await;
+}

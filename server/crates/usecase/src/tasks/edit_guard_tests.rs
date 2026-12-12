@@ -1630,16 +1630,17 @@ async fn owner_word_trigger_covers_every_resume_target_and_todo() {
     // #2325 пин тестера (полнота триггера): каждая цель множества
     // `can_resume_after_answer` плюс подъём в Todo платит ровно один
     // свежий рид на расходящемся кеше без ответа, даже когда кеш-вид
-    // пускает ребро. Носитель Needs attention: без ответа открыты
-    // только базовые рёбра в Analys/InProgress, прочие — отказ до
-    // мутации. Мутант «триггер только по Design» красит таблицу
-    // счётчиком ридов (0 вместо 1) и записью по кешу.
+    // пускает ребро. Носитель Needs attention: с #2373 выход из NA
+    // форсится писателем в стадию-источник и только с ответом —
+    // без ответа закрыты все выходы, включая прежние базовые рёбра
+    // в Analys/InProgress. Мутант «триггер только по Design» красит
+    // таблицу счётчиком ридов (0 вместо 1) и записью по кешу.
     let cases: [(Status, Status, bool); 10] = [
-        (Status::Todo, Status::Analys, true),
+        (Status::Todo, Status::Analys, false),
         (Status::Analys, Status::ReviewAnalys, false),
         (Status::Todo, Status::Design, false),
         (Status::Design, Status::ReviewPlan, false),
-        (Status::Todo, Status::InProgress, true),
+        (Status::Todo, Status::InProgress, false),
         (Status::InProgress, Status::ReviewResult, false),
         (Status::InProgress, Status::Testing, false),
         (Status::Testing, Status::ReviewTesting, false),

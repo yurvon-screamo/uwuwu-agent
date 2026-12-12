@@ -197,6 +197,13 @@ pub async fn fields_of_many(
         fields.set_complexity(uwuwu_usecase::parse_complexity(&complexity_raw));
         let depth_raw: String = row.get("depth");
         fields.set_depth(uwuwu_usecase::parse_depth(&depth_raw));
+        let prev_raw: Option<String> = row.try_get("prev_status").ok().flatten();
+        fields.set_prev_status(
+            prev_raw
+                .as_deref()
+                .map(uwuwu_usecase::parse_status)
+                .filter(|s| *s != uwuwu_domain::Status::Empty),
+        );
         out.push(fields);
     }
     Ok(out)
@@ -237,7 +244,7 @@ pub async fn fields_of(
 ) -> UsecaseResult<TaskFields> {
     let row = client
         .query_opt(
-            "SELECT branch, pr_url, priority, direct, complexity, depth, automerge \
+            "SELECT branch, pr_url, priority, direct, complexity, depth, automerge, prev_status \
              FROM tasks WHERE number = $1",
             &[&(number as i64)],
         )
@@ -296,6 +303,13 @@ pub async fn fields_of(
     fields.set_complexity(uwuwu_usecase::parse_complexity(&complexity_raw));
     let depth_raw: String = row.get("depth");
     fields.set_depth(uwuwu_usecase::parse_depth(&depth_raw));
+    let prev_raw: Option<String> = row.get("prev_status");
+    fields.set_prev_status(
+        prev_raw
+            .as_deref()
+            .map(uwuwu_usecase::parse_status)
+            .filter(|s| *s != uwuwu_domain::Status::Empty),
+    );
     Ok(fields)
 }
 

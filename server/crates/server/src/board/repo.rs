@@ -10,7 +10,7 @@ use uwuwu_usecase::{
     BodyEdits, CommentRef, IssueView, PostedComment, RowRef, StatusDelivery, TaskBoardRepo,
     UsecaseResult,
 };
-const COLS: &str = "number, project, title, status, kind, priority, complexity, automerge, direct, depth, (extract(epoch from closed_at)*1000)::bigint AS closed_ms, branch, pr_url";
+const COLS: &str = "number, project, title, status, kind, priority, complexity, automerge, direct, depth, (extract(epoch from closed_at)*1000)::bigint AS closed_ms, branch, pr_url, prev_status";
 
 #[async_trait]
 impl TaskBoardRepo for PostgresBoard {

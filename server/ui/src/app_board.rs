@@ -311,9 +311,12 @@ impl App {
                 }
                 "Needs attention" => {
                     if ui.button("В работу").clicked() {
+                        // Сервер форсит возврат в стадию-источник (#2373):
+                        // шлём именно её; легаси без prev — In Progress.
+                        let target = card.prev_status.as_deref().unwrap_or("In Progress");
                         self.reason_modal = ReasonModal {
                             open: true,
-                            action: "status:In Progress".into(),
+                            action: format!("status:{target}"),
                             number: card.number,
                             reason: String::new(),
                         };

@@ -12,6 +12,8 @@ pub(super) struct CanonReject<'a> {
     /// Глубина строки: укороченная закрывает тест-контур, отказ называет
     /// рецепт ребра.
     pub(super) depth: Depth,
+    /// Стадия-источник ухода в Needs attention (#2373): отказ называет её.
+    pub(super) prev: Option<Status>,
 }
 
 impl TaskWriteUseCase {
@@ -32,6 +34,19 @@ impl TaskWriteUseCase {
     /// Квотная дисциплина ADR-113/#1437: точечный GraphQL-рид только
     /// на редких ветках — отказная, идемпотентная, нечитаемый кеш-вид,
     /// owner-word триггер #2325 (один рид на вызов, без повторов).
+    /// Стадия-источник ухода в Needs attention (#2373): читается только на
+    /// NA-выходах (редкий путь), с носителя через поля задачи.
+    async fn prev_status_of(&self, board: &str, number: u64, current: Status) -> Option<Status> {
+        if current != Status::NeedsAttention {
+            return None;
+        }
+        self.board
+            .read_issue(board, number)
+            .await
+            .ok()
+            .and_then(|view| view.task.prev_status())
+    }
+
     pub(super) async fn guard_canon(
         &self,
         board: &str,
@@ -55,7 +70,10 @@ impl TaskWriteUseCase {
                     self.carrier_classes(number, current, status).await;
                 let direct = patch.direct.unwrap_or(carrier_direct);
                 let depth = patch.depth.unwrap_or(carrier_depth);
-                if let Some(used) = canon_verdict(current, status, direct, depth, owner_answer) {
+                let prev = self.prev_status_of(board, number, current).await;
+                if let Some(used) =
+                    canon_verdict(current, status, direct, depth, owner_answer, prev)
+                {
                     if let Some(err) =
                         Self::short_review_verdict_refusal(current, status, depth, verdict)
                     {
@@ -74,6 +92,7 @@ impl TaskWriteUseCase {
                     to: status,
                     owner_answer,
                     depth,
+                    prev,
                 }))
             }
             GuardView::Cached(cached) => {
@@ -90,7 +109,9 @@ impl TaskWriteUseCase {
                         self.carrier_classes(number, cached, status).await;
                     let direct = patch.direct.unwrap_or(carrier_direct);
                     let depth = patch.depth.unwrap_or(carrier_depth);
-                    if let Some(used) = canon_verdict(cached, status, direct, depth, owner_answer) {
+                    if let Some(used) =
+                        canon_verdict(cached, status, direct, depth, owner_answer, None)
+                    {
                         if let Some(err) =
                             Self::short_review_verdict_refusal(cached, status, depth, verdict)
                         {
@@ -110,7 +131,8 @@ impl TaskWriteUseCase {
                     self.carrier_classes(number, fresh, status).await;
                 let direct = patch.direct.unwrap_or(carrier_direct);
                 let depth = patch.depth.unwrap_or(carrier_depth);
-                let canon_used = canon_verdict(fresh, status, direct, depth, owner_answer);
+                let prev = self.prev_status_of(board, number, fresh).await;
+                let canon_used = canon_verdict(fresh, status, direct, depth, owner_answer, prev);
                 let answer_used = canon_used == Some(true);
                 if canon_used.is_none() {
                     return Err(Self::reject_canon(CanonReject {
@@ -120,6 +142,7 @@ impl TaskWriteUseCase {
                         to: status,
                         owner_answer,
                         depth,
+                        prev,
                     }));
                 }
                 if let Some(err) = Self::short_review_verdict_refusal(fresh, status, depth, verdict)
@@ -269,6 +292,7 @@ impl TaskWriteUseCase {
             to,
             owner_answer,
             depth,
+            prev,
         } = reject;
         match cached {
             Some(cached) => tracing::warn!(
@@ -316,9 +340,21 @@ impl TaskWriteUseCase {
         } else {
             ""
         };
+        let resume_hint = if fresh == Status::NeedsAttention
+            && !no_owner_word
+            && prev.is_some_and(|source| source != to)
+        {
+            format!(
+                "; Needs attention resumes only to its source stage {} — target {:?} rejected",
+                naming::status_name(prev.unwrap()),
+                to
+            )
+        } else {
+            String::new()
+        };
         UsecaseError::Board(format!(
-            "transition {:?} → {:?} outside the pipeline canon{}",
-            fresh, to, hint
+            "transition {:?} → {:?} outside the pipeline canon{}{}",
+            fresh, to, hint, resume_hint
         ))
     }
 }

@@ -24,5 +24,17 @@ fn main() {
     )
     .expect("placeholder js");
     std::fs::write(dist.join("uwuwu_ui_bg.wasm"), b"placeholder\n").expect("placeholder wasm");
+    // PWA-ассеты (#2376): placeholder-биты, чтобы include_bytes собирался.
+    std::fs::write(dist.join("manifest.webmanifest"), "{}\n").expect("placeholder manifest");
+    std::fs::write(dist.join("sw.js"), "/* placeholder: UI не собран */\n")
+        .expect("placeholder sw");
+    const PNG_1PX: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6,
+        0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 96, 96, 96, 96, 0, 0,
+        0, 5, 0, 1, 165, 246, 69, 64, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+    for name in ["icon-192.png", "icon-512.png", "icon-maskable-512.png"] {
+        std::fs::write(dist.join(name), PNG_1PX).expect("placeholder icon");
+    }
     println!("cargo:rustc-env=UWUWU_UI_DIST={}", dist.display());
 }

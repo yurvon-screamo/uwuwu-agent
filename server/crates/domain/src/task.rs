@@ -353,6 +353,10 @@ pub struct TaskFields {
     /// Pv2-скан — проекция того же issue-поля. Конвейер читает глубину
     /// классовой пары строки.
     depth: Depth,
+    /// Стадия-источник при уходе в Needs attention (#2373): возврат по
+    /// ответу владельца обязан вести ровно сюда. None — не в NA или
+    /// легаси-строка до трекинга.
+    prev_status: Option<Status>,
 }
 
 /// VCS-состояние задачи: без ветки → ветка → PR. Кодовый инвариант:
@@ -383,6 +387,7 @@ impl Default for TaskFields {
             complexity: Complexity::Regular,
             direct: false,
             depth: Depth::Full,
+            prev_status: None,
         }
     }
 }
@@ -402,6 +407,7 @@ impl TaskFields {
             complexity: Complexity::Regular,
             direct,
             depth: Depth::Full,
+            prev_status: None,
         }
     }
 
@@ -445,6 +451,16 @@ impl TaskFields {
     /// `new` не растёт, редкое поле ставится отдельно).
     pub fn set_depth(&mut self, depth: Depth) {
         self.depth = depth;
+    }
+
+    /// Стадия-источник ухода в Needs attention (#2373).
+    pub fn prev_status(&self) -> Option<Status> {
+        self.prev_status
+    }
+
+    /// Запись prev_status с носителя.
+    pub fn set_prev_status(&mut self, prev_status: Option<Status>) {
+        self.prev_status = prev_status;
     }
 
     /// Сессия слота (None — слот не назначен: явная пустота карты).
@@ -708,6 +724,11 @@ impl Task {
     /// Глубина пайпа (#2163, правится task_edit): Full / Lite / Fast.
     pub fn depth(&self) -> Depth {
         self.depth
+    }
+
+    /// Стадия-источник ухода в Needs attention из полей носителя (#2373).
+    pub fn prev_status(&self) -> Option<Status> {
+        self.fields.prev_status
     }
 
     /// Тип задачи (нативный issue Type, #1271): None — не задан.
