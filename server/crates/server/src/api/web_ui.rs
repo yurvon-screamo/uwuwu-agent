@@ -15,6 +15,12 @@ use std::sync::Arc;
 const INDEX: &[u8] = include_bytes!(concat!(env!("UWUWU_UI_DIST"), "/index.html"));
 const JS: &[u8] = include_bytes!(concat!(env!("UWUWU_UI_DIST"), "/uwuwu_ui.js"));
 const WASM: &[u8] = include_bytes!(concat!(env!("UWUWU_UI_DIST"), "/uwuwu_ui_bg.wasm"));
+const MANIFEST: &[u8] = include_bytes!(concat!(env!("UWUWU_UI_DIST"), "/manifest.webmanifest"));
+const SW: &[u8] = include_bytes!(concat!(env!("UWUWU_UI_DIST"), "/sw.js"));
+const ICON192: &[u8] = include_bytes!(concat!(env!("UWUWU_UI_DIST"), "/icon-192.png"));
+const ICON512: &[u8] = include_bytes!(concat!(env!("UWUWU_UI_DIST"), "/icon-512.png"));
+const ICON_MASKABLE: &[u8] =
+    include_bytes!(concat!(env!("UWUWU_UI_DIST"), "/icon-maskable-512.png"));
 
 fn serve(bytes: &'static [u8], content_type: &'static str) -> Response {
     let mut headers = HeaderMap::new();
@@ -35,6 +41,12 @@ async fn index(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respon
     serve(INDEX, "text/html; charset=utf-8")
 }
 
+/// Прямая выдача index.html без редиректа (#2376): прекеш service worker
+/// должен получать сам шелл, а не страницу логина.
+async fn index_file() -> Response {
+    serve(INDEX, "text/html; charset=utf-8")
+}
+
 async fn js() -> Response {
     serve(JS, "text/javascript; charset=utf-8")
 }
@@ -43,12 +55,38 @@ async fn wasm() -> Response {
     serve(WASM, "application/wasm")
 }
 
+async fn manifest() -> Response {
+    serve(MANIFEST, "application/manifest+json")
+}
+
+async fn sw() -> Response {
+    serve(SW, "text/javascript; charset=utf-8")
+}
+
+async fn icon192() -> Response {
+    serve(ICON192, "image/png")
+}
+
+async fn icon512() -> Response {
+    serve(ICON512, "image/png")
+}
+
+async fn icon_maskable() -> Response {
+    serve(ICON_MASKABLE, "image/png")
+}
+
 pub fn router(_state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/", get(index))
-        .route("/index.html", get(index))
+        .route("/index.html", get(index_file))
         .route("/uwuwu_ui.js", get(js))
         .route("/uwuwu_ui_bg.wasm", get(wasm))
+        .route("/manifest.webmanifest", get(manifest))
+        .route("/sw.js", get(sw))
+        .route("/icon-192.png", get(icon192))
+        .route("/apple-touch-icon.png", get(icon192))
+        .route("/icon-512.png", get(icon512))
+        .route("/icon-maskable-512.png", get(icon_maskable))
 }
 
 #[cfg(test)]
@@ -77,6 +115,11 @@ mod tests {
             ("/index.html", "text/html"),
             ("/uwuwu_ui.js", "text/javascript"),
             ("/uwuwu_ui_bg.wasm", "application/wasm"),
+            ("/manifest.webmanifest", "application/manifest+json"),
+            ("/sw.js", "text/javascript"),
+            ("/icon-192.png", "image/png"),
+            ("/icon-512.png", "image/png"),
+            ("/icon-maskable-512.png", "image/png"),
         ] {
             let res = app()
                 .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())

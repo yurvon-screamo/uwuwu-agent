@@ -129,8 +129,12 @@ fn modal_save_closes_only_on_success() {
 
 #[test]
 fn close_button_sends_without_reason_modal() {
+    // Статус Todo: шапка показывает «Закрыть» только для части статусов
+    // (status-scoped действия, мастер #2373 после обновления базы ветки).
+    let mut card = task_card(2371, "Тестовая экосистема веб-UI");
+    card.status = "Todo".into();
     let mut t = UiTest::new(DESKTOP);
-    t.seed(|app| seed_for_screen(app, "card"));
+    t.seed(|app| app.debug_seed_card(card));
     t.settle();
     t.clear_requests();
 
