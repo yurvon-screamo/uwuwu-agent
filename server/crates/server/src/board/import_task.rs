@@ -6,6 +6,13 @@ use serde_json::Value;
 use uwuwu_domain::Task;
 use uwuwu_usecase::{TaskBoardRepo, UsecaseResult};
 
+/// Санитизация текста под PostgreSQL: NUL-байт в живых данных хаба
+/// (доска origa, дефект тестера раунда fail-цикла) валит вставку целиком.
+/// Режем NUL из всех импортируемых текстов; прочие байты PG-текст держит.
+pub fn pg_text(s: &str) -> String {
+    s.chars().filter(|c| *c != '\0').collect()
+}
+
 pub struct Milestone {
     pub number: i64,
     pub title: String,
@@ -85,7 +92,7 @@ pub async fn import_task(
         &[
             &(number as i64),
             &project,
-            &task.title().to_string(),
+            &pg_text(task.title()),
             &uwuwu_usecase::status_name(task.status()).to_string(),
             &kind,
             &uwuwu_usecase::priority_name(task.priority()).to_string(),
@@ -96,7 +103,7 @@ pub async fn import_task(
             &fields.branch().map(|b| b.as_str().to_string()),
             &fields.pr().map(|p| p.as_str().to_string()),
             &closed_at,
-            &view.body,
+            &pg_text(&view.body),
         ],
     )
     .await
@@ -104,7 +111,7 @@ pub async fn import_task(
     tx.execute(
         "INSERT INTO task_body_revisions (number, editor, content) SELECT $1, 'import', $2 \
          WHERE NOT EXISTS (SELECT 1 FROM task_body_revisions WHERE number = $1 AND editor = 'import')",
-        &[&(number as i64), &view.body],
+        &[&(number as i64), &pg_text(&view.body)],
     )
     .await
     .map_err(db::map_err)?;
@@ -157,7 +164,12 @@ pub async fn import_task(
                 "INSERT INTO task_comments (node_id, number, actor_kind, body, created_at) \
                  VALUES ($1,$2,'unknown',$3, to_timestamp($4::double precision/1000.0)) \
                  ON CONFLICT (node_id) DO NOTHING",
-                &[&node, &(number as i64), &c.body, &(c.created_ms as f64)],
+                &[
+                    &pg_text(&node),
+                    &(number as i64),
+                    &pg_text(&c.body),
+                    &(c.created_ms as f64),
+                ],
             )
             .await
             .map_err(db::map_err)?;

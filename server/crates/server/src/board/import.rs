@@ -92,7 +92,7 @@ pub async fn import_hub(
     }
     for g in &goals {
         let (proj, title) = match milestones_project_prefix(&g.title) {
-            Some(v) => v,
+            Some((proj, title)) => (proj, super::import_task::pg_text(&title)),
             None => continue,
         };
         let affected = client
@@ -104,7 +104,7 @@ pub async fn import_hub(
                     &g.number,
                     &proj,
                     &title,
-                    &g.body,
+                    &super::import_task::pg_text(&g.body),
                     &if g.closed { "closed" } else { "open" },
                 ],
             )

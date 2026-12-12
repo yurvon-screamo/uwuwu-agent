@@ -54,7 +54,7 @@
 "server/crates/server/src/wiki/bootstrap.rs" = 285
 "server/crates/server/src/wiki/postgres_wiki.rs" = 301
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 268
-"server/crates/server/tests/board_pg_contract.rs" = 315
+"server/crates/server/tests/board_pg_contract.rs" = 383
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 284
 "server/crates/server/tests/common/mod.rs" = 205
 "server/crates/server/tests/common/stand.rs" = 710
@@ -175,7 +175,7 @@ lines = 131
 file = "server/crates/server/src/board/import_task.rs"
 name = "import_task"
 ordinal = 1
-lines = 120
+lines = 125
 
 [[functions]]
 file = "server/crates/server/src/config.rs"
