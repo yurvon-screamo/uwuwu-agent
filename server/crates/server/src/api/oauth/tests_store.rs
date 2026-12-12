@@ -31,6 +31,7 @@ async fn client_survives_store_restart() {
             100,
             as_clock.clone(),
         )
+        .expect("store new")
     };
     mk().bootstrap().await.expect("bootstrap");
     mk().put_client(client("restart-me")).await.expect("put");
@@ -58,7 +59,8 @@ async fn corrupt_file_is_loud_not_silent() {
         30,
         100,
         clock.clone() as std::sync::Arc<dyn uwuwu_usecase::Clock>,
-    );
+    )
+    .expect("store new");
     assert!(
         store.bootstrap().await.is_err(),
         "битый файл — громкий отказ"
@@ -93,7 +95,8 @@ async fn live_corrupt_does_not_quarantine() {
         30,
         100,
         as_clock,
-    );
+    )
+    .expect("store new");
     store.bootstrap().await.expect("чистый старт");
     store.put_client(client("live-old")).await.expect("put");
     // Порча на живом процессе — как ручная правка мимо рестарта.
