@@ -1,6 +1,10 @@
 [workspace]
 resolver = "2"
 members = ["crates/domain", "crates/usecase", "crates/server"]
+# UI-крейт (#2362): отдельный манифест/lock, в workspace сервера не входит —
+# иначе cargo --all-targets сервера тащил бы egui в CI. Живёт под server/,
+# чтобы Railway-образ (root = server/) мог собрать wasm-статику из контекста.
+exclude = ["ui"]
 
 [workspace.package]
 version = "0.1.0"
