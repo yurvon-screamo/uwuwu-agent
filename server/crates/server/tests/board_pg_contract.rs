@@ -355,7 +355,10 @@ async fn board_mutations_wake_tick_but_goals_and_tick_actor_do_not() {
         .expect("store_impl");
     assert_eq!(wake.wait(zero).await, TickWait::Woken, "store_impl");
 
-    board.post_comment(n, "Комментарий wakeup").await.expect("comment");
+    board
+        .post_comment(n, "Комментарий wakeup")
+        .await
+        .expect("comment");
     assert_eq!(wake.wait(zero).await, TickWait::Woken, "post_comment");
 
     let branch = uwuwu_domain::BranchName::parse("feat/wake").expect("branch");
@@ -385,12 +388,9 @@ async fn board_mutations_wake_tick_but_goals_and_tick_actor_do_not() {
         "цели: plain commit без сигнала"
     );
 
-    board::inner::scoped_actor(
-        "tick",
-        board.set_status("Задачи uwuwu", n, Status::Todo),
-    )
-    .await
-    .expect("tick set_status");
+    board::inner::scoped_actor("tick", board.set_status("Задачи uwuwu", n, Status::Todo))
+        .await
+        .expect("tick set_status");
     assert_eq!(
         wake.wait(zero).await,
         TickWait::Timeout,

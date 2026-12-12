@@ -1414,12 +1414,20 @@ async fn tick_loop(args: TickLoopArgs) {
                         preempt_pressure_signal(&mut preempt_loudness, clock.now_ms()).await;
                     }
                     for executor in &outcome.executors_failed {
-                        executor_unavailable_signal(&mut executor_incidents, executor, clock.now_ms())
-                            .await;
+                        executor_unavailable_signal(
+                            &mut executor_incidents,
+                            executor,
+                            clock.now_ms(),
+                        )
+                        .await;
                     }
                     if outcome.limit_paused > 0 {
-                        limit_pause_signal(&mut limit_loudness, clock.now_ms(), outcome.limit_paused)
-                            .await;
+                        limit_pause_signal(
+                            &mut limit_loudness,
+                            clock.now_ms(),
+                            outcome.limit_paused,
+                        )
+                        .await;
                     }
                     if outcome.transport_losses > 0 {
                         if transport_loss_signal(
