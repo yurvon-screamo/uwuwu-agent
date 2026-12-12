@@ -7,6 +7,7 @@ RUN apt-get update \
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY ui ./ui
 COPY ops/thp_off.c ops/thp_off.c
 # uwuwu#1798: config.toml нужен только в финальном образе (/app/config.toml),
 # стадия build от него не зависит — сырой слой чтения удалён.
@@ -17,9 +18,16 @@ COPY ops/thp_off.c ops/thp_off.c
 # argument" — билд 275d5fd5 FAILED 15.11; опыт Railway CLI Operations).
 # Гоча: target под cache mount не попадает в слои — бинарь копируем
 # в обычный слой до конца RUN.
+# uwuwu#2362: сначала wasm-UI (ui/dist), затем сервер с UWUWU_UI_DIST —
+# build.rs сервера встраивает статику в бинарь (web_ui.rs), корень
+# agent.uwuwu.net отдаёт интерфейс. CLI wasm-bindgen — версия из ui/Cargo.lock.
 RUN --mount=type=cache,id=s/a340b061-1816-4db5-a915-0444ec0084fe-/usr/local/cargo/registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=s/a340b061-1816-4db5-a915-0444ec0084fe-/build/target,target=/build/target \
-    cargo build --release --bin uwuwu-server \
+    rustup target add wasm32-unknown-unknown \
+    && wb_ver="$(grep -A1 '^name = "wasm-bindgen"$' ui/Cargo.lock | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)" \
+    && cargo install wasm-bindgen-cli --version "$wb_ver" --locked \
+    && (cd ui && ./build-wasm.sh) \
+    && UWUWU_UI_DIST=/build/ui/dist cargo build --release --bin uwuwu-server \
     && cp /build/target/release/uwuwu-server /build/uwuwu-server \
     && cc -O2 -o /build/thp_off ops/thp_off.c
 

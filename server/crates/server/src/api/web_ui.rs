@@ -82,7 +82,15 @@ mod tests {
                 .unwrap()
                 .to_string();
             assert!(ct.starts_with(mime), "{uri}: {ct}");
-            let _ = res.into_body().collect().await.unwrap();
+            let body = res.into_body().collect().await.unwrap().to_bytes();
+            assert!(!body.is_empty(), "{uri}: пустое тело");
+            if uri == "/" {
+                let text = String::from_utf8_lossy(&body);
+                assert!(
+                    text.contains("uwuwu-canvas") || text.contains("UI не собран"),
+                    "корень — ни наш UI, ни placeholder"
+                );
+            }
         }
     }
 

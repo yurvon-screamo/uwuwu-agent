@@ -37,6 +37,7 @@ jobs:
       plugins: ${{ steps.areas.outputs.plugins }}
       stand: ${{ steps.areas.outputs.stand }}
       scripts: ${{ steps.areas.outputs.scripts }}
+      ui: ${{ steps.areas.outputs.ui }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,12 +57,14 @@ jobs:
             echo "plugins=true" >> "$GITHUB_OUTPUT"
             echo "stand=true" >> "$GITHUB_OUTPUT"
             echo "scripts=true" >> "$GITHUB_OUTPUT"
+            echo "ui=true" >> "$GITHUB_OUTPUT"
           else
             files="$(git diff --name-only origin/master...HEAD)"
             rust=false
             plugins=false
             stand=false
             scripts=false
+            ui=false
             while IFS= read -r f; do
               case "$f" in
                 server/crates/*|server/Cargo.toml|server/Cargo.lock) rust=true ;;
@@ -72,12 +75,14 @@ jobs:
                 plugins/*|lib/*) plugins=true ;;
                 server/ops/stand/*) stand=true ;;
                 scripts/*|skills/*) scripts=true ;;
+                server/ui/*|server/Dockerfile) ui=true ;;
               esac
             done <<< "$files"
             echo "rust=$rust" >> "$GITHUB_OUTPUT"
             echo "plugins=$plugins" >> "$GITHUB_OUTPUT"
             echo "stand=$stand" >> "$GITHUB_OUTPUT"
             echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
+            echo "ui=$ui" >> "$GITHUB_OUTPUT"
           fi
 
   fmt:
@@ -190,6 +195,35 @@ jobs:
       - name: skills frontmatter tests
         run: bash scripts/skills-frontmatter.test.sh
 
+  ui:
+    # egui-крейт (server/ui, #2362): вне workspace сервера, свой lock.
+    # Натив — fmt/clippy/test; wasm — только компиляция либы (полный
+    # wasm-bindgen-проход живёт в Docker-образе сервера).
+    name: ui clippy+test+wasm
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server/ui
+          key: ui-ci-deps
+          cache-on-failure: true
+      - name: cargo fmt --check (ui)
+        run: cd server/ui && cargo fmt --check
+      - name: cargo clippy (ui native)
+        run: cd server/ui && cargo clippy --all-targets -- -D warnings
+      - name: cargo clippy (ui wasm)
+        run: cd server/ui && cargo clippy --target wasm32-unknown-unknown --lib -- -D warnings
+      - name: cargo test (ui)
+        run: cd server/ui && cargo test
+
   qlty:
     # всегда: qlty сам сканирует дифф изменённых строк (нативный upstream),
     # отдельная джоба дешёвая (секунды) и независимо полезна
@@ -217,7 +251,7 @@ jobs:
   # (path-фильтр: область не затронута), сам ничего не исполняет.
   CI:
     name: CI
-    needs: [changes, fmt, rust, plugins, stand-shell, scripts-shell, qlty]
+    needs: [changes, fmt, rust, plugins, stand-shell, scripts-shell, ui, qlty]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
@@ -230,9 +264,10 @@ jobs:
           PLUGINS: ${{ needs.plugins.result }}
           STAND_SHELL: ${{ needs.stand-shell.result }}
           SCRIPTS_SHELL: ${{ needs.scripts-shell.result }}
+          UI: ${{ needs.ui.result }}
           QLTY: ${{ needs.qlty.result }}
         run: |
-          for name in CHANGES FMT RUST PLUGINS STAND_SHELL SCRIPTS_SHELL QLTY; do
+          for name in CHANGES FMT RUST PLUGINS STAND_SHELL SCRIPTS_SHELL UI QLTY; do
             r="${!name}"
             case "$r" in
               success|skipped) ;;
