@@ -136,7 +136,7 @@
 "server/crates/usecase/src/tasks/board_status.rs" = 577
 "server/crates/usecase/src/tasks/board_status/board_status_tests.rs" = 556
 "server/crates/usecase/src/tasks/clean.rs" = 1095
-"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2246
+"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2323
 "server/crates/usecase/src/tasks/md_section.rs" = 556
 "server/crates/usecase/src/tasks/md_section_tests.rs" = 979
 "server/crates/usecase/src/tasks/questions.rs" = 743
