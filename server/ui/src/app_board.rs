@@ -305,7 +305,22 @@ impl App {
             let show_close = match card.status.as_str() {
                 "Todo" | "Wait" => {
                     if ui.button("В работу").clicked() {
-                        self.params_patch(card, serde_json::json!({ "status": "In Progress" }));
+                        // В работу из Todo/Wait — в Design (#2373, слово
+                        // владельца: не In Progress); direct/fast — сразу
+                        // в разработку; с сохранённым источником — в него.
+                        let target = card
+                            .prev_status
+                            .as_deref()
+                            .filter(|p| !p.is_empty())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| {
+                                if card.direct || card.depth == "fast" {
+                                    "In Progress".into()
+                                } else {
+                                    "Design".into()
+                                }
+                            });
+                        self.params_patch(card, serde_json::json!({ "status": target }));
                     }
                     true
                 }
