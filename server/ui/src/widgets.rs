@@ -134,10 +134,11 @@ pub fn count_chip(ui: &mut egui::Ui, text: &str, fg: Color32) {
 /// Первичная кнопка: сплошной mint, тёмный текст, острые углы.
 pub fn primary_button(ui: &mut egui::Ui, text: &str) -> bool {
     ui.add(
-        egui::Button::new(RichText::new(text).color(theme::ON_MINT))
+        egui::Button::new(RichText::new(text).strong().color(theme::ON_MINT))
             .fill(theme::MINT)
             .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::ZERO),
+            .corner_radius(CornerRadius::ZERO)
+            .min_size(egui::vec2(0.0, 34.0)),
     )
     .clicked()
 }
@@ -150,10 +151,11 @@ pub fn primary_button_enabled(
     enabled: bool,
     name: Option<&str>,
 ) -> bool {
-    let btn = egui::Button::new(RichText::new(text).color(theme::ON_MINT))
+    let btn = egui::Button::new(RichText::new(text).strong().color(theme::ON_MINT))
         .fill(theme::MINT)
         .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius::ZERO);
+        .corner_radius(CornerRadius::ZERO)
+        .min_size(egui::vec2(0.0, 34.0));
     let resp = ui.add_enabled(enabled, btn);
     let resp = match name {
         Some(n) => resp.accessible_name(n),
@@ -165,10 +167,11 @@ pub fn primary_button_enabled(
 /// Первичная кнопка с явным доступным именем (видимый текст — макетный).
 pub fn primary_button_named(ui: &mut egui::Ui, text: &str, name: &str) -> bool {
     let resp = ui.add(
-        egui::Button::new(RichText::new(text).color(theme::ON_MINT))
+        egui::Button::new(RichText::new(text).strong().color(theme::ON_MINT))
             .fill(theme::MINT)
             .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::ZERO),
+            .corner_radius(CornerRadius::ZERO)
+            .min_size(egui::vec2(0.0, 34.0)),
     );
     let resp = resp.accessible_name(name);
     resp.clicked()
@@ -177,10 +180,11 @@ pub fn primary_button_named(ui: &mut egui::Ui, text: &str, name: &str) -> bool {
 /// Опасное действие: красная рамка, красная заливка-тинт, красный текст;
 /// `name` — доступное имя, если видимый текст длиннее канонического (#2371).
 pub fn danger_button(ui: &mut egui::Ui, text: &str, name: Option<&str>) -> bool {
-    let btn = egui::Button::new(RichText::new(text).color(theme::ERROR))
+    let btn = egui::Button::new(RichText::new(text).strong().color(theme::ERROR))
         .fill(theme::alpha(theme::ERROR, 24))
         .stroke(Stroke::new(1.0, theme::alpha(theme::ERROR, 180)))
-        .corner_radius(CornerRadius::ZERO);
+        .corner_radius(CornerRadius::ZERO)
+        .min_size(egui::vec2(0.0, 34.0));
     let resp = ui.add(btn);
     let resp = match name {
         Some(n) => resp.accessible_name(n),
@@ -195,7 +199,8 @@ pub fn ghost_button(ui: &mut egui::Ui, text: &str) -> bool {
         egui::Button::new(text)
             .fill(Color32::TRANSPARENT)
             .stroke(Stroke::new(1.0, theme::BORDER))
-            .corner_radius(CornerRadius::ZERO),
+            .corner_radius(CornerRadius::ZERO)
+            .min_size(egui::vec2(0.0, 34.0)),
     )
     .clicked()
 }
