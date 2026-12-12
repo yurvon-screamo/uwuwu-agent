@@ -1,0 +1,289 @@
+#![allow(dead_code)]
+//! PG-контракт состояния сервера (#2347 С4): boot-миграция state.json в
+//! server_state идемпотентна, рестарт не теряет секции, битый файл —
+//! громкий путь с уликой, own_comments не мигрирует (реестр наполняется
+//! из task_comments по actor_kind). Модули зеркалятся по #[path] —
+//! крейт бинарный, как у доски и вики тестов.
+
+#[path = "../src/clock.rs"]
+mod clock;
+#[path = "../src/db/mod.rs"]
+mod db;
+#[path = "../src/state.rs"]
+mod state;
+#[path = "../src/state_pg.rs"]
+mod state_pg;
+#[path = "../src/state_pg_worker.rs"]
+mod state_pg_worker;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use uwuwu_usecase::TickStateStore;
+
+struct FixedClock(u64);
+
+impl uwuwu_usecase::Clock for FixedClock {
+    fn utc_minute(&self) -> uwuwu_domain::UtcMinute {
+        uwuwu_domain::UtcMinute {
+            minute_of_day: 0,
+            weekday: 1,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        self.0
+    }
+}
+
+fn clock() -> Arc<dyn uwuwu_usecase::Clock> {
+    Arc::new(FixedClock(1_700_000_100_000))
+}
+
+fn replace_dbname(url: &str, dbname: &str) -> String {
+    let (base, query) = match url.find('?') {
+        Some(i) => (&url[..i], &url[i..]),
+        None => (url, ""),
+    };
+    match base.rfind('/') {
+        Some(i) => format!("{}/{dbname}{query}", &base[..i]),
+        None => url.to_string(),
+    }
+}
+
+/// Своя БД на тест (паттерн board_pg_contract): (url, dbname, admin_url).
+async fn pg_state_db(label: &str) -> Option<(String, String, String)> {
+    let url = match std::env::var("TEST_DATABASE_URL") {
+        Ok(v) if !v.trim().is_empty() => v,
+        _ => {
+            if std::env::var_os("CI").is_some() {
+                panic!("TEST_DATABASE_URL обязателен под CI (PG-тесты #2347)");
+            }
+            eprintln!("SKIP: TEST_DATABASE_URL не задан — тест состояния «{label}» пропущен");
+            return None;
+        }
+    };
+    assert!(
+        url.contains("localhost") || url.contains("127.0.0.1"),
+        "TEST_DATABASE_URL обязан быть локальным"
+    );
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dbname = format!("uwuwu_s_{label}_{}_{nanos}", std::process::id());
+    let admin = db::open_pool(&url).expect("admin pool");
+    {
+        let client = admin.get().await.expect("admin client");
+        client
+            .execute(&format!("CREATE DATABASE \"{dbname}\""), &[])
+            .await
+            .expect("create test database");
+    }
+    admin.close();
+    let test_url = replace_dbname(&url, &dbname);
+    db::migrations::migrate(&test_url).await.expect("миграции");
+    Some((test_url, dbname, url))
+}
+
+async fn drop_db(dbname: String, admin_url: String) {
+    if let Ok(admin) = db::open_pool(&admin_url) {
+        if let Ok(client) = admin.get().await {
+            let _ = client
+                .execute(
+                    &format!("DROP DATABASE IF EXISTS \"{dbname}\" WITH (FORCE)"),
+                    &[],
+                )
+                .await;
+        }
+        admin.close();
+    }
+}
+
+fn temp_dir(label: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "uwuwu-state-pg-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+fn snapshot_of(store: &state::StateStore) -> String {
+    let guard = store.state.lock().expect("state lock");
+    serde_json::to_string(&guard.sections_snapshot().expect("snapshot")).expect("json")
+}
+
+async fn count_where(url: &str, section: &str) -> i64 {
+    let pool = db::open_pool(url).expect("pool");
+    let client = pool.get().await.expect("client");
+    let n: i64 = client
+        .query_one(
+            "SELECT count(*) FROM server_state WHERE section = $1",
+            &[&section],
+        )
+        .await
+        .expect("count")
+        .get(0);
+    pool.close();
+    n
+}
+
+async fn total_count(url: &str) -> i64 {
+    let pool = db::open_pool(url).expect("pool");
+    let client = pool.get().await.expect("client");
+    let n: i64 = client
+        .query_one("SELECT count(*) FROM server_state", &[])
+        .await
+        .expect("count")
+        .get(0);
+    pool.close();
+    n
+}
+
+#[tokio::test]
+async fn boot_migration_idempotent_and_restart() {
+    let Some((url, dbname, admin)) = pg_state_db("migrate").await else {
+        return;
+    };
+    let dir = temp_dir("migrate");
+    let path = dir.join("state.json");
+    std::fs::write(
+        &path,
+        r#"{"rows":{"Задачи origa:42":{"last_status":"In Progress","stall":["In Progress",100,2]}},"crons":{"loop-x":{"last_fire_ms":555,"fails":2}},"dreamer_sessions_seeded":true,"own_comments":{"gh-own-1":1000}}"#,
+    )
+    .expect("fixture");
+    let store1 = state::StateStore::load_pg(&url, path.clone(), clock()).expect("load_pg 1");
+    // Перенос: секции на месте, own_comments не мигрировал, файл архивирован.
+    assert_eq!(count_where(&url, "rows").await, 1);
+    assert_eq!(count_where(&url, "crons").await, 1);
+    assert_eq!(count_where(&url, "dreamer_sessions_seeded").await, 1);
+    assert_eq!(count_where(&url, "own_comments").await, 0);
+    assert!(!path.exists(), "state.json должен быть архивирован");
+    let migrated: Vec<_> = std::fs::read_dir(&dir)
+        .expect("dir")
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("state.json.migrated-")
+        })
+        .collect();
+    assert_eq!(migrated.len(), 1, "архив миграции рядом ровно один");
+    let snap1 = snapshot_of(&store1);
+    let total1 = total_count(&url).await;
+    assert!(snap1.contains("Задачи origa:42"), "снимок несёт строку");
+    assert!(
+        !snap1.contains("gh-own-1"),
+        "реестр постов в секции не едет"
+    );
+    drop(store1);
+    // Второй бут: идемпотентность (нет повторного переноса), рестарт не теряет.
+    let store2 = state::StateStore::load_pg(&url, path.clone(), clock()).expect("load_pg 2");
+    assert_eq!(snapshot_of(&store2), snap1);
+    assert_eq!(total_count(&url).await, total1);
+    assert_eq!(
+        store2.last_seen_status("Задачи origa", 42),
+        Some(uwuwu_domain::Status::InProgress)
+    );
+    drop(store2);
+    let _ = std::fs::remove_dir_all(&dir);
+    drop_db(dbname, admin).await;
+}
+
+#[tokio::test]
+async fn corrupt_file_loud_path() {
+    let Some((url, dbname, admin)) = pg_state_db("corrupt").await else {
+        return;
+    };
+    let dir = temp_dir("corrupt");
+    let path = dir.join("state.json");
+    std::fs::write(&path, "{broken json").expect("fixture");
+    let store = state::StateStore::load_pg(&url, path.clone(), clock()).expect("load_pg");
+    // Громкий путь сохранён: улика рядом, server_state пуст, старт живой.
+    assert_eq!(total_count(&url).await, 0);
+    assert!(!path.exists(), "битый файл убран rename-уликой");
+    let corrupt: Vec<_> = std::fs::read_dir(&dir)
+        .expect("dir")
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("state.json.corrupt-")
+        })
+        .collect();
+    assert_eq!(corrupt.len(), 1, "улика битого файла сохранена");
+    // Дальше стор пишется в PG как обычно.
+    store.set_review_rounds("Задачи uwuwu", 1, 3);
+    store.save().expect("save");
+    assert_eq!(count_where(&url, "review_rounds").await, 1);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+    drop_db(dbname, admin).await;
+}
+
+#[tokio::test]
+async fn own_registry_from_pg_comments() {
+    let Some((url, dbname, admin)) = pg_state_db("ownreg").await else {
+        return;
+    };
+    let dir = temp_dir("ownreg");
+    let path = dir.join("state.json");
+    let store = state::StateStore::load_pg(&url, path.clone(), clock()).expect("load_pg пустой");
+    // Комментарии-агенты в PG видны реестру только после перезагрузки стора:
+    // вставляем строки PG-доски напрямую, затем «рестарт».
+    drop(store);
+    {
+        let pool = db::open_pool(&url).expect("pool");
+        let client = pool.get().await.expect("client");
+        client
+            .execute(
+                "INSERT INTO tasks (number, project, title, status) VALUES (77,'origa','t','Todo')",
+                &[],
+            )
+            .await
+            .expect("task");
+        client
+            .execute(
+                "INSERT INTO task_comments (node_id, number, actor_kind, body) VALUES ('pg-own-1',77,'agent','привет')",
+                &[],
+            )
+            .await
+            .expect("agent comment");
+        client
+            .execute(
+                "INSERT INTO task_comments (node_id, number, actor_kind, body) VALUES ('pg-other-1',77,'unknown','чужой')",
+                &[],
+            )
+            .await
+            .expect("unknown comment");
+        pool.close();
+    }
+    let store =
+        state::StateStore::load_pg(&url, path.clone(), clock()).expect("load_pg после вставки");
+    assert!(store.own_comment("pg-own-1"), "агент-коммент из PG — свой");
+    assert!(
+        !store.own_comment("pg-other-1"),
+        "unknown-коммент — не свой"
+    );
+    store.mark_own_comment("live-1", 1_700_000_100_000);
+    assert!(
+        store.own_comment("live-1"),
+        "живая метка работает в процессе"
+    );
+    drop(store);
+    let store = state::StateStore::load_pg(&url, path.clone(), clock()).expect("load_pg рестарт");
+    assert!(
+        store.own_comment("pg-own-1"),
+        "реестр из PG переживает рестарт"
+    );
+    assert!(
+        !store.own_comment("live-1"),
+        "живые метки не персистятся (секции нет)"
+    );
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+    drop_db(dbname, admin).await;
+}

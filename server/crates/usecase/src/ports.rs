@@ -759,7 +759,7 @@ pub struct CronRow {
     pub fails: u32,
 }
 
-/// Персистентное состояние кронов — третий делегат JsonStateStore
+/// Персистентное состояние кронов — третий делегат StateStore
 /// (рядом с TickStateStore); md-мастер остаётся чистой
 /// декларацией, runtime-факты — в state (канон ADR-103).
 pub trait CronStateStore: Send + Sync {
@@ -997,7 +997,7 @@ pub trait TickStateStore: Send + Sync {
     fn mark_own_comment(&self, id: &str, posted_ms: u64);
     /// Вопросы агентов роли задачи (#2007): записи строки.
     /// Дефолты — in-memory заглушки тестов без контура вопросов; боевой
-    /// store (JsonStateStore) несёт записи в state.json.
+    /// store (StateStore) несёт записи в state.json.
     fn questions(
         &self,
         _board: &str,

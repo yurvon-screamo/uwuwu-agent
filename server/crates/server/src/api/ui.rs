@@ -1,0 +1,219 @@
+//! REST API интерфейса задач (#1531 С6): доски, карточка, цели,
+//! расписание, ремонтный набор владельца. Гейт — `gate_ok` из http.rs:
+//! только кука oc_gate опенкода (#2318 в мастере: bearer-ветка снесена).
+//! Записи идут юзкейсами писателя задач и методами адаптера с журналом.
+
+use super::http::{gate_ok, AppState};
+use crate::board::PostgresBoard;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::{get, patch, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use uwuwu_usecase::{CronUseCase, NewTask, SessionRouter, TaskWriteUseCase, TaskWriter, WikiRepo};
+
+pub struct UiState {
+    pub pg: Arc<PostgresBoard>,
+    pub writer: Arc<TaskWriteUseCase>,
+    pub sessions: Arc<SessionRouter>,
+    pub wiki: Arc<dyn WikiRepo>,
+    pub crons: Arc<CronUseCase>,
+    /// (project, board)
+    pub boards: Vec<(String, String)>,
+}
+
+pub fn router(_state: Arc<AppState>) -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/api/projects", get(list_projects))
+        .route("/api/projects/{p}/board", get(board_view))
+        .route("/api/projects/{p}/tasks", post(create_task))
+        .route(
+            "/api/tasks/{n}",
+            get(super::ui_card::task_card)
+                .patch(super::ui_write::patch_task)
+                .delete(super::ui_repair::delete_task),
+        )
+        .route(
+            "/api/tasks/{n}/comments",
+            post(super::ui_write::post_comment),
+        )
+        .route("/api/tasks/{n}/close", post(super::ui_repair::close_task))
+        .route("/api/tasks/{n}/reopen", post(super::ui_repair::reopen_task))
+        .route(
+            "/api/tasks/{n}/restore",
+            post(super::ui_repair::restore_task),
+        )
+        .route("/api/tasks/{n}/abort", post(super::ui_repair::abort_task))
+        .route(
+            "/api/tasks/{n}/sessions/{slot}/clear",
+            post(super::ui_repair::clear_session),
+        )
+        .route(
+            "/api/projects/{p}/goals",
+            get(super::ui_goals::list_goals).post(super::ui_goals::create_goal),
+        )
+        .route(
+            "/api/projects/{p}/goals/{id}",
+            patch(super::ui_goals::edit_goal).delete(super::ui_goals::delete_goal),
+        )
+        .route(
+            "/api/crons",
+            get(super::ui_crons::list_crons).post(super::ui_crons::create_cron),
+        )
+        .route(
+            "/api/crons/{name}",
+            patch(super::ui_crons::edit_cron).delete(super::ui_crons::delete_cron),
+        )
+}
+
+pub(crate) fn ui(state: &AppState) -> Option<Arc<UiState>> {
+    state.ui.clone()
+}
+
+pub(crate) fn gate(state: &AppState, headers: &HeaderMap) -> bool {
+    gate_ok(state, headers)
+}
+
+pub(crate) fn err(status: StatusCode, msg: &str) -> axum::response::Response {
+    (status, Json(json!({ "error": msg }))).into_response()
+}
+
+pub(crate) fn ok(v: Value) -> axum::response::Response {
+    (StatusCode::OK, Json(v)).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct BoardQuery {
+    closed: Option<String>,
+}
+
+async fn list_projects(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    if !gate(&state, &headers) {
+        return err(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+    let Some(ui) = ui(&state) else {
+        return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
+    };
+    let projects: Vec<Value> = ui
+        .boards
+        .iter()
+        .map(|(p, _)| json!({ "name": p }))
+        .collect();
+    ok(json!({ "projects": projects }))
+}
+
+async fn board_view(
+    State(state): State<Arc<AppState>>,
+    Path(p): Path<String>,
+    Query(q): Query<BoardQuery>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    if !gate(&state, &headers) {
+        return err(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+    let Some(ui) = ui(&state) else {
+        return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
+    };
+    let client = match ui.pg.pool().get().await {
+        Ok(c) => c,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    };
+    let include_closed = q.closed.as_deref() == Some("1");
+    let rows = client
+        .query(
+            "SELECT number, title, status, kind, priority, complexity, depth, \
+             automerge, direct, branch, pr_url FROM tasks \
+             WHERE project = $1 AND status <> 'Deleted' \
+             AND ($2 OR status <> 'Done') ORDER BY number",
+            &[&p, &include_closed],
+        )
+        .await;
+    match rows {
+        Ok(rows) => {
+            let tasks: Vec<Value> = rows
+                .iter()
+                .map(|r| {
+                    json!({
+                        "number": r.get::<_, i64>("number"),
+                        "title": r.get::<_, String>("title"),
+                        "status": r.get::<_, String>("status"),
+                        "stage_slot": uwuwu_usecase::parse_status(&r.get::<_, String>("status"))
+                            .stage_slot()
+                            .map(uwuwu_usecase::slot_key),
+                        "kind": r.get::<_, Option<String>>("kind"),
+                        "priority": r.get::<_, String>("priority"),
+                        "complexity": r.get::<_, String>("complexity"),
+                        "depth": r.get::<_, String>("depth"),
+                        "automerge": r.get::<_, bool>("automerge"),
+                        "direct": r.get::<_, bool>("direct"),
+                        "branch": r.get::<_, Option<String>>("branch"),
+                        "pr": r.get::<_, Option<String>>("pr_url"),
+                    })
+                })
+                .collect();
+            ok(json!({ "project": p, "tasks": tasks }))
+        }
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct CreateTaskBody {
+    title: String,
+    body: Option<String>,
+    kind: Option<String>,
+    priority: Option<String>,
+    complexity: Option<String>,
+    automerge: Option<bool>,
+}
+
+async fn create_task(
+    State(state): State<Arc<AppState>>,
+    Path(p): Path<String>,
+    headers: HeaderMap,
+    Json(b): Json<CreateTaskBody>,
+) -> axum::response::Response {
+    if !gate(&state, &headers) {
+        return err(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+    let Some(ui) = ui(&state) else {
+        return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
+    };
+    let kind = match b.kind.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => match uwuwu_usecase::parse_task_type(raw) {
+            Some(k) => Some(k),
+            None => return err(StatusCode::BAD_REQUEST, &format!("неизвестный тип «{raw}»")),
+        },
+        _ => None,
+    };
+    let spec = NewTask {
+        title: b.title,
+        body_md: b.body.unwrap_or_default(),
+        kind,
+        priority: b.priority.unwrap_or_default(),
+        complexity: b.complexity.unwrap_or_default(),
+        automerge: b.automerge.unwrap_or(true),
+        direct: false,
+        depth: None,
+        draft: false,
+    };
+    match crate::board::scoped_actor("owner", ui.writer.create(&p, spec)).await {
+        Ok(r) => ok(json!({ "number": r.number, "status": "Analys" })),
+        Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
+pub(crate) async fn project_of(ui: &UiState, number: i64) -> Option<String> {
+    let client = ui.pg.pool().get().await.ok()?;
+    let row = client
+        .query_opt("SELECT project FROM tasks WHERE number = $1", &[&number])
+        .await
+        .ok()??;
+    Some(row.get("project"))
+}

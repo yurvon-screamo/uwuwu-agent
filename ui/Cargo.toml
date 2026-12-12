@@ -1,0 +1,23 @@
+[package]
+name = "uwuwu-ui"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = [
+    "default_fonts",
+    "system_fonts",
+    "glow",
+    "wayland",
+    "x11",
+    "wgpu",
+] }
+egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
+egui_extras = { version = "0.37" }
+egui_commonmark = { version = "0.26", default-features = false, features = ["better_syntax_highlighting"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.37", features = ["eframe", "snapshot", "wgpu"] }
