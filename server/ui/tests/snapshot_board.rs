@@ -1,5 +1,5 @@
 use egui_kittest::Harness;
-use uwuwu_ui::{api::Api, api::TaskRow, app::App};
+use uwuwu_ui::{api::Api, api::TaskCard, api::TaskRow, app::App};
 
 fn row(number: i64, title: &str, status: &str) -> TaskRow {
     TaskRow {
@@ -17,7 +17,7 @@ fn row(number: i64, title: &str, status: &str) -> TaskRow {
 /// CI-раннеры без GPU: wgpu не находит адаптер („No adapter found") —
 /// снапшот там не снять в принципе; честный скип с пояснением вместо
 /// красного теста (#2362, падение job ui на Actions).
-fn run_snapshot(size: egui::Vec2, rows: Vec<TaskRow>, name: &str) {
+fn run_snapshot(size: egui::Vec2, rows: Vec<TaskRow>, name: &str, card: Option<TaskCard>) {
     let name = name.to_string();
     let run = std::panic::AssertUnwindSafe(|| {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -32,6 +32,9 @@ fn run_snapshot(size: egui::Vec2, rows: Vec<TaskRow>, name: &str) {
                 App::new(api, tx, rx, cc)
             });
         harness.state_mut().debug_seed_board(rows);
+        if let Some(card) = card {
+            harness.state_mut().debug_seed_card(card);
+        }
         harness.run_steps(3);
         harness.snapshot(&name);
     });
@@ -61,6 +64,7 @@ fn board_empty_state_snapshot() {
             row(42, "Починить импорт вики", "Analys"),
         ],
         "board-empty",
+        None,
     );
 }
 
@@ -89,5 +93,38 @@ fn board_mobile_snapshot() {
             ),
         ],
         "board-mobile",
+        None,
+    );
+}
+
+/// Карточка задачи (#2373): итог слева от параметров двумя столбцами,
+/// постановка ниже — без дублей и пустоты.
+#[test]
+fn board_card_snapshot() {
+    run_snapshot(
+        egui::vec2(1440.0, 900.0),
+        vec![],
+        "board-card",
+        Some(TaskCard {
+            number: 2359,
+            project: "uwuwu".into(),
+            title:
+                "env-gc: окружения закрытых строк с untracked-грязью молча копятся до ENOSPC хоста"
+                    .into(),
+            status: "Needs attention".into(),
+            kind: Some("infrastructure".into()),
+            priority: "high".into(),
+            complexity: "regular".into(),
+            depth: "full".into(),
+            automerge: true,
+            direct: false,
+            branch: None,
+            pr: None,
+            prev_status: None,
+            statement: "## Постановка\n\nПолный текст постановки задачи здесь.".into(),
+            result: "Итог коротко: причина найдена, фикс описан.".into(),
+            comments: vec![],
+            sessions: vec![],
+        }),
     );
 }

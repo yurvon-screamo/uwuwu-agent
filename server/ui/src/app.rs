@@ -444,6 +444,12 @@ impl App {
         self.board = rows;
         self.projects = vec!["uwuwu".to_string()];
     }
+
+    /// Сид открытой карточки для снапшотов (#2373).
+    pub fn debug_seed_card(&mut self, card: crate::api::TaskCard) {
+        self.card = Some(card);
+        self.projects = vec!["uwuwu".to_string()];
+    }
 }
 
 #[cfg(test)]

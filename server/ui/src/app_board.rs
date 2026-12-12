@@ -267,7 +267,34 @@ impl App {
         (clicked, toggle_detail)
     }
 
-    /// Шапка карточки: номер и действия владельца.
+    fn close_button(&self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        // «Закрыть» — сразу, без вопроса о причине (#2373).
+        if ui
+            .button(RichText::new("Закрыть").color(theme::ERROR))
+            .clicked()
+        {
+            self.api.spawn_send(
+                self.tx(),
+                "POST".into(),
+                format!("/api/tasks/{}/close", card.number),
+                serde_json::json!({ "reason": "" }),
+            );
+        }
+    }
+
+    fn reopen_modal(&mut self, card: &crate::api::TaskCard) {
+        self.reason_modal = ReasonModal {
+            open: true,
+            action: "reopen".into(),
+            number: card.number,
+            reason: String::new(),
+        };
+    }
+
+    /// Шапка карточки: номер и действия владельца по статусу (#2373, слово
+    /// владельца): Todo/Wait — в работу и закрыть; аналитика и работа —
+    /// ничего; Needs attention — в работу (через причину) и закрыть;
+    /// Review — вернуть в работу и закрыть; Done — только вернуть в работу.
     fn card_header(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         ui.horizontal(|ui| {
             ui.label(
@@ -275,28 +302,42 @@ impl App {
                     .monospace()
                     .color(theme::TEXT_DIM),
             );
-            if ui.button("Вернуть в работу").clicked() {
-                self.reason_modal = ReasonModal {
-                    open: true,
-                    action: "reopen".into(),
-                    number: card.number,
-                    reason: String::new(),
-                };
+            let show_close = match card.status.as_str() {
+                "Todo" | "Wait" => {
+                    if ui.button("В работу").clicked() {
+                        self.params_patch(card, serde_json::json!({ "status": "In Progress" }));
+                    }
+                    true
+                }
+                "Needs attention" => {
+                    if ui.button("В работу").clicked() {
+                        self.reason_modal = ReasonModal {
+                            open: true,
+                            action: "status:In Progress".into(),
+                            number: card.number,
+                            reason: String::new(),
+                        };
+                    }
+                    true
+                }
+                "Review" => {
+                    if ui.button("Вернуть в работу").clicked() {
+                        self.params_patch(card, serde_json::json!({ "status": "In Progress" }));
+                    }
+                    true
+                }
+                "Done" => {
+                    if ui.button("Вернуть в работу").clicked() {
+                        self.reopen_modal(card);
+                    }
+                    false
+                }
+                _ => false,
+            };
+            if show_close {
+                self.close_button(ui, card);
             }
-            // «Закрыть» — сразу, без вопроса о причине (#2368): модалка
-            // причины нужна возврату в работу и удалению, не закрытию.
-            if ui
-                .button(RichText::new("Закрыть").color(theme::ERROR))
-                .clicked()
-            {
-                self.api.spawn_send(
-                    self.tx(),
-                    "POST".into(),
-                    format!("/api/tasks/{}/close", card.number),
-                    serde_json::json!({ "reason": "" }),
-                );
-            }
-            if ui.button("Удалить").clicked() {
+            if card.status != "Deleted" && ui.button("Удалить").clicked() {
                 self.reason_modal = ReasonModal {
                     open: true,
                     action: "delete".into(),
@@ -521,6 +562,19 @@ impl App {
         }
     }
 
+    fn itog_block(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        ui.label(RichText::new("Итог").strong().color(theme::MINT));
+        if card.result.trim().is_empty() {
+            ui.label(RichText::new("Итога ещё нет.").color(theme::TEXT_DIM));
+        } else {
+            egui_commonmark::CommonMarkViewer::new().show(
+                ui,
+                &mut self.commonmark,
+                &card.result.clone(),
+            );
+        }
+    }
+
     pub(crate) fn card_view(&mut self, ui: &mut egui::Ui) {
         let Some(card) = self.card.clone() else {
             return;
@@ -528,33 +582,31 @@ impl App {
         self.card_header(ui, &card);
         ui.label(RichText::new(&card.title).size(22.0).strong());
         ui.separator();
-        // Параметры — на всю ширину под заголовком (#2368): прежняя
-        // горизонтальная пара «Итог-превью | Параметры» выталкивала
-        // параметры за край (ScrollArea забирает ширину строки) и
-        // дублировала «Итог», который и так есть в теле ниже.
-        self.card_params(ui, &card);
+        // Итог и Параметры — две колонки над постановкой (#2373); узкий
+        // экран складывает их вертикально. Прежнее превью «Итога» из тела
+        // было дублем — теперь блок берётся из явного поля result.
+        // Итог — сверху слева от «Параметров» двумя столбцами (#2373, слово
+        // владельца): итог виден сразу, постановка — под ними.
+        if ui.available_width() < 900.0 {
+            self.itog_block(ui, &card);
+            ui.separator();
+            self.card_params(ui, &card);
+        } else {
+            ui.columns(2, |cols| {
+                self.itog_block(&mut cols[0], &card);
+                self.card_params(&mut cols[1], &card);
+            });
+        }
         ui.separator();
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // Постановка и итог — явные поля карточки (#2373), не секции тела.
                 ui.label(RichText::new("Постановка").strong().color(theme::MINT));
                 egui_commonmark::CommonMarkViewer::new().show(
                     ui,
                     &mut self.commonmark,
                     &card.statement.clone(),
                 );
-                ui.separator();
-                ui.label(RichText::new("Итог").strong().color(theme::MINT));
-                if card.result.trim().is_empty() {
-                    ui.label(RichText::new("Итога ещё нет.").color(theme::TEXT_DIM));
-                } else {
-                    egui_commonmark::CommonMarkViewer::new().show(
-                        ui,
-                        &mut self.commonmark,
-                        &card.result.clone(),
-                    );
-                }
                 self.card_comments(ui, &card);
             });
     }
