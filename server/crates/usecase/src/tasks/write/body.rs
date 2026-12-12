@@ -153,7 +153,7 @@ pub(crate) fn render_create_body(spec: &NewTask) -> UsecaseResult<String> {
         .chars()
         .take(crate::runtime_values::title_max_chars())
         .collect();
-    let composed = uwuwu_domain::compose_body(&spec.postanovka, &spec.itog);
+    let composed = uwuwu_domain::compose_body(&spec.statement, &spec.result);
     let content = if composed.is_empty() {
         safe_title
     } else {

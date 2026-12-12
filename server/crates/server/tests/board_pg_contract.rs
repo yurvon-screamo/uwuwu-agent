@@ -449,22 +449,26 @@ async fn body_split_into_postanovka_and_itog_columns() {
     let client = pool.get().await.expect("client");
     let row = client
         .query_one(
-            "SELECT postanovka, itog FROM tasks WHERE number = $1",
+            "SELECT statement, result FROM tasks WHERE number = $1",
             &[&(n as i64)],
         )
         .await
         .expect("row");
-    let postanovka: String = row.get("postanovka");
-    let itog: String = row.get("itog");
-    assert_eq!(itog.trim(), "Готовый результат.");
+    let statement: String = row.get("statement");
+    let result: String = row.get("result");
+    assert_eq!(result.trim(), "Готовый результат.");
     assert!(
-        postanovka.contains("Входной текст.") && !postanovka.contains("## Итог"),
-        "postanovka={postanovka:?}"
+        statement.contains("Входной текст.") && !statement.contains("## Итог"),
+        "statement={statement:?}"
     );
     let view = board.read_issue("Задачи uwuwu", n).await.expect("view");
-    assert_eq!(view.itog.trim(), "Готовый результат.");
-    assert!(view.postanovka.contains("Входной текст."));
-    assert!(view.body.starts_with("## Итог"), "composed body: {}", view.body);
+    assert_eq!(view.result.trim(), "Готовый результат.");
+    assert!(view.statement.contains("Входной текст."));
+    assert!(
+        view.body.starts_with("## Итог"),
+        "composed body: {}",
+        view.body
+    );
 
     board
         .replace_body(
@@ -474,8 +478,8 @@ async fn body_split_into_postanovka_and_itog_columns() {
         .await
         .expect("replace");
     let view = board.read_issue("Задачи uwuwu", n).await.expect("view2");
-    assert_eq!(view.itog.trim(), "Новый результат.");
-    assert!(view.postanovka.contains("Новый вход."));
+    assert_eq!(view.result.trim(), "Новый результат.");
+    assert!(view.statement.contains("Новый вход."));
 
     cleanup(pool, dbname, admin).await;
 }

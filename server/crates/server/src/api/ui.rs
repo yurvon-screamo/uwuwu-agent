@@ -174,8 +174,8 @@ pub(crate) struct CreateTaskBody {
     automerge: Option<bool>,
     direct: Option<bool>,
     draft: Option<bool>,
-    postanovka: Option<String>,
-    itog: Option<String>,
+    statement: Option<String>,
+    result: Option<String>,
 }
 
 async fn create_task(
@@ -204,13 +204,13 @@ async fn create_task(
         },
         _ => None,
     };
-    // Явные postanovka/itog побеждают расщепление компонованного body (#2373).
-    let (split_postanovka, split_itog) =
+    // Явные statement/result побеждают расщепление компонованного body (#2373).
+    let (split_statement, split_result) =
         uwuwu_domain::split_body(b.body.as_deref().unwrap_or_default());
     let spec = NewTask {
         title: b.title,
-        postanovka: b.postanovka.unwrap_or(split_postanovka),
-        itog: b.itog.unwrap_or(split_itog),
+        statement: b.statement.unwrap_or(split_statement),
+        result: b.result.unwrap_or(split_result),
         kind,
         priority: b.priority.unwrap_or_default(),
         complexity: b.complexity.unwrap_or_default(),

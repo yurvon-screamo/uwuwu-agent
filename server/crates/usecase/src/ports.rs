@@ -296,9 +296,9 @@ pub struct IssueView {
     /// первой секцией, затем постановка. Каноничные поля — ниже.
     pub body: String,
     /// Постановка (#2373): тело минус секция «Итог».
-    pub postanovka: String,
+    pub statement: String,
     /// Итог (#2373): результат; пусто — секция ещё не написана.
-    pub itog: String,
+    pub result: String,
     pub comments: Vec<CommentRef>,
     /// Полное число комментариев на носителе (поле `comments` issue),
     /// когда носитель его несёт; None — носитель не заявил, потребитель

@@ -6,9 +6,9 @@ use uwuwu_domain::{Depth, ReviewVerdict, Status, TaskType};
 pub struct NewTask {
     pub title: String,
     /// Постановка (#2373): вход и ход работы — весь текст задачи минус итог.
-    pub postanovka: String,
+    pub statement: String,
     /// Итог (#2373): результат; пусто — секция ещё не написана.
-    pub itog: String,
+    pub result: String,
     /// Тип задачи; None — дефолт feature (канон).
     pub kind: Option<TaskType>,
     pub priority: String,

@@ -62,8 +62,8 @@ pub(crate) enum Tab {
 pub(crate) struct NewTaskModal {
     pub(crate) open: bool,
     pub(crate) title: String,
-    pub(crate) postanovka: String,
-    pub(crate) itog: String,
+    pub(crate) statement: String,
+    pub(crate) result: String,
     pub(crate) kind: String,
     pub(crate) depth: String,
     pub(crate) priority: String,
@@ -162,8 +162,8 @@ impl App {
             new_task: NewTaskModal {
                 open: false,
                 title: String::new(),
-                postanovka: String::new(),
-                itog: String::new(),
+                statement: String::new(),
+                result: String::new(),
                 kind: "feature".into(),
                 depth: "full".into(),
                 priority: "medium".into(),

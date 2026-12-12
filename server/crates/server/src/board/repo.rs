@@ -165,7 +165,7 @@ impl PostgresBoard {
         let client = self.pool().get().await.map_err(db::map_err)?;
         client
             .query_opt(
-                &format!("SELECT {COLS}, postanovka, itog FROM tasks WHERE number = $1"),
+                &format!("SELECT {COLS}, statement, result FROM tasks WHERE number = $1"),
                 &[&(number as i64)],
             )
             .await
