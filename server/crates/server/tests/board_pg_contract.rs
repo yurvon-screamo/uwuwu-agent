@@ -221,16 +221,6 @@ async fn board_crud_sessions_comments_body_goals() {
         .post_comment_as(n, "x", "owner", Some(999_999_999))
         .await
         .is_err());
-    // Пин #1531 (tester): пустой и пробельный комментарий не принимаются —
-    // UI блокирует пустоту на клиенте, сервер обязан отклонять сам.
-    assert!(board
-        .post_comment_as(n, "", "owner", None)
-        .await
-        .is_err());
-    assert!(board
-        .post_comment_as(n, "   ", "owner", None)
-        .await
-        .is_err());
 
     // Цели: последовательность не сталкивает проекты (Common-4).
     let g1 = board
@@ -247,6 +237,78 @@ async fn board_crud_sessions_comments_body_goals() {
         .await
         .expect("edit missing"));
     assert!(!board.delete_goal(987654321).await.expect("delete missing"));
+
+    drop(client);
+    cleanup(pool, dbname, admin).await;
+}
+
+/// Пин тестера (#1531, ревью тестов): пустой и пробельный комментарий не
+/// принимаются ни одним входом адаптера — ни `post_comment_as` (REST-путь
+/// владельца), ни `post_comment` (MCP-путь). Отклонение обязано быть до
+/// вставки: счётчики комментариев и событий задачи не меняются. Красный
+/// до фикса валидации в адаптере; фикс только в REST-обработчике пин не пройдёт.
+#[tokio::test]
+async fn empty_comment_rejected_by_both_adapter_entries() {
+    let Some((board, pool, dbname, admin)) = pg_board("empty-comment").await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Задача для пустых комментариев",
+            "Тело.",
+            None,
+        )
+        .await
+        .expect("create");
+
+    async fn counts(client: &deadpool_postgres::Object, n: u64) -> (i64, i64) {
+        let comments = client
+            .query_one(
+                "SELECT count(*) FROM task_comments WHERE number = $1",
+                &[&(n as i64)],
+            )
+            .await
+            .expect("comments count")
+            .get::<_, i64>(0);
+        let events = client
+            .query_one(
+                "SELECT count(*) FROM task_events WHERE number = $1",
+                &[&(n as i64)],
+            )
+            .await
+            .expect("events count")
+            .get::<_, i64>(0);
+        (comments, events)
+    }
+
+    let before = counts(&client, n).await;
+    assert!(
+        board.post_comment_as(n, "", "owner", None).await.is_err(),
+        "post_comment_as: пустой комментарий обязан отклоняться"
+    );
+    assert!(
+        board
+            .post_comment_as(n, "   ", "owner", None)
+            .await
+            .is_err(),
+        "post_comment_as: пробельный комментарий обязан отклоняться"
+    );
+    assert!(
+        board.post_comment(n, "").await.is_err(),
+        "post_comment: пустой комментарий обязан отклоняться"
+    );
+    assert!(
+        board.post_comment(n, "   ").await.is_err(),
+        "post_comment: пробельный комментарий обязан отклоняться"
+    );
+    assert_eq!(
+        counts(&client, n).await,
+        before,
+        "отклонённые комментарии не должны писать ни строку комментария, ни событие журнала"
+    );
 
     drop(client);
     cleanup(pool, dbname, admin).await;
