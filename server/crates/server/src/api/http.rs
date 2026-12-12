@@ -18,12 +18,15 @@ pub struct AppState {
     /// Кука гейта опенкода целиком (oc_gate=<hash>) — единственный
     /// гейт артефакта вики (#2318: bearer-ветка снесена).
     pub gate_cookie: Option<Arc<String>>,
+    /// REST UI (#1531); None — memory-стенд.
+    pub ui: Option<Arc<super::ui::UiState>>,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/wiki/{*slug}", get(wiki_artifact))
+        .merge(super::ui::router(state.clone()))
         .with_state(state)
 }
 
@@ -46,7 +49,7 @@ async fn health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
 
 /// Гейт артефакта вики (#2277): только кука oc_gate опенкода (#2318).
 /// Без гейта — 401 и тело дока не отдаётся.
-fn gate_ok(state: &AppState, headers: &HeaderMap) -> bool {
+pub(crate) fn gate_ok(state: &AppState, headers: &HeaderMap) -> bool {
     if let Some(cookie) = &state.gate_cookie {
         if let Some(raw) = headers
             .get(axum::http::header::COOKIE)
@@ -313,6 +316,7 @@ mod tests {
             mode: "observe",
             wiki_db: None,
             gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
+            ui: None,
         });
         router(state)
     }
@@ -335,6 +339,7 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["service"], "uwuwu-server");
         assert_eq!(json["mode"], "observe");
+
         assert!(json.get("tick").is_none(), "tick из /health убран: {json}");
     }
 

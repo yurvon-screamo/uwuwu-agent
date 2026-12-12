@@ -1,0 +1,380 @@
+//! Приложение UI задач (#1531 С7 v1): доска, карточка, цели, расписание.
+
+use crate::api::{Api, CronRow, GoalRow, Msg, TaskCard, TaskRow};
+use crate::theme;
+use egui::RichText;
+use std::sync::mpsc::{Receiver, Sender};
+
+pub const STATUSES: [&str; 15] = [
+    "Draft",
+    "Analys",
+    "Review Analys",
+    "Todo",
+    "Design",
+    "Plan review",
+    "In Progress",
+    "Result review",
+    "Testing",
+    "Testing review",
+    "Review",
+    "Done",
+    "Needs attention",
+    "Wait",
+    "Deleted",
+];
+
+pub const GROUPS: [(&str, &[&str]); 6] = [
+    ("Аналитика", &["Draft", "Analys", "Review Analys"]),
+    ("На паузе", &["Wait"]),
+    ("К выполнению", &["Todo", "Design", "Plan review"]),
+    (
+        "В работе",
+        &["In Progress", "Result review", "Testing", "Testing review"],
+    ),
+    ("Требуется внимания", &["Needs attention"]),
+    ("Готово", &["Review", "Done"]),
+];
+
+pub fn group_of(status: &str) -> usize {
+    GROUPS
+        .iter()
+        .position(|(_, ss)| ss.contains(&status))
+        .unwrap_or(0)
+}
+
+#[derive(PartialEq, Clone, Copy)]
+pub(crate) enum Tab {
+    Board,
+    Goals,
+    Schedule,
+}
+
+pub(crate) struct NewTaskModal {
+    pub(crate) open: bool,
+    pub(crate) title: String,
+    pub(crate) body: String,
+    pub(crate) priority: String,
+    pub(crate) complexity: String,
+    pub(crate) automerge: bool,
+}
+
+pub(crate) struct GoalModal {
+    pub(crate) open: bool,
+    pub(crate) id: Option<i64>,
+    pub(crate) title: String,
+    pub(crate) body: String,
+    pub(crate) status: String,
+}
+
+pub(crate) struct CronModal {
+    pub(crate) open: bool,
+    pub(crate) name: String,
+    pub(crate) editing: bool,
+    pub(crate) title: String,
+    pub(crate) schedule: String,
+    pub(crate) project: String,
+    pub(crate) agent: String,
+    pub(crate) body: String,
+}
+
+pub(crate) struct ReasonModal {
+    pub(crate) open: bool,
+    pub(crate) action: String,
+    pub(crate) number: i64,
+    pub(crate) reason: String,
+}
+
+pub struct App {
+    pub(crate) api: Api,
+    pub(crate) tx_clone: Sender<Msg>,
+    pub(crate) rx: Receiver<Msg>,
+    pub(crate) projects: Vec<String>,
+    pub(crate) project: String,
+    pub(crate) tab: Tab,
+    pub(crate) board: Vec<TaskRow>,
+    pub(crate) card: Option<TaskCard>,
+    pub(crate) goals: Vec<GoalRow>,
+    pub(crate) show_closed_goals: bool,
+    pub(crate) crons: Vec<CronRow>,
+    pub(crate) comment_text: String,
+    pub(crate) comment_filter: String,
+    pub(crate) reply_to: Option<i64>,
+    pub(crate) awaiting_comment: bool,
+    pub(crate) search_number: String,
+    pub(crate) status_line: String,
+    pub(crate) new_task: NewTaskModal,
+    pub(crate) goal_modal: GoalModal,
+    pub(crate) cron_modal: CronModal,
+    pub(crate) reason_modal: ReasonModal,
+    pub(crate) commonmark: egui_commonmark::CommonMarkCache,
+    pub(crate) collapsed_work: bool,
+}
+
+impl App {
+    pub fn new(
+        api: Api,
+        tx: Sender<Msg>,
+        rx: Receiver<Msg>,
+        cc: &eframe::CreationContext<'_>,
+    ) -> Self {
+        theme::apply(&cc.egui_ctx);
+        let app = Self {
+            api,
+            tx_clone: tx,
+            rx,
+            projects: Vec::new(),
+            project: "uwuwu".into(),
+            tab: Tab::Board,
+            board: Vec::new(),
+            card: None,
+            goals: Vec::new(),
+            show_closed_goals: false,
+            crons: Vec::new(),
+            comment_text: String::new(),
+            comment_filter: "Все".into(),
+            reply_to: None,
+            awaiting_comment: false,
+            search_number: String::new(),
+            status_line: String::new(),
+            new_task: NewTaskModal {
+                open: false,
+                title: String::new(),
+                body: String::new(),
+                priority: "medium".into(),
+                complexity: "regular".into(),
+                automerge: true,
+            },
+            goal_modal: GoalModal {
+                open: false,
+                id: None,
+                title: String::new(),
+                body: String::new(),
+                status: "open".into(),
+            },
+            cron_modal: CronModal {
+                open: false,
+                name: String::new(),
+                editing: false,
+                title: String::new(),
+                schedule: String::new(),
+                project: String::new(),
+                agent: "developer".into(),
+                body: String::new(),
+            },
+            reason_modal: ReasonModal {
+                open: false,
+                action: String::new(),
+                number: 0,
+                reason: String::new(),
+            },
+            commonmark: egui_commonmark::CommonMarkCache::default(),
+            collapsed_work: false,
+        };
+        app.refresh_projects();
+        app
+    }
+
+    fn refresh_projects(&self) {
+        self.api.spawn_projects(self.tx());
+    }
+    pub(crate) fn refresh_board(&self) {
+        self.api.spawn_board(self.tx(), self.project.clone());
+    }
+    pub(crate) fn refresh_goals(&self) {
+        self.api.spawn_goals(self.tx(), self.project.clone());
+    }
+    fn refresh_crons(&self) {
+        self.api.spawn_crons(self.tx());
+    }
+    pub(crate) fn tx(&self) -> Sender<Msg> {
+        self.tx_clone.clone()
+    }
+
+    fn poll(&mut self) {
+        while let Ok(msg) = self.rx.try_recv() {
+            match msg {
+                Msg::Projects(list) => {
+                    if !list.is_empty() {
+                        self.projects = list;
+                        if !self.projects.contains(&self.project) {
+                            self.project = self.projects[0].clone();
+                        }
+                        self.refresh_board();
+                    }
+                }
+                Msg::Board(rows) => self.board = rows,
+                Msg::Card(card) => self.card = Some(*card),
+                Msg::Goals(g) => self.goals = g,
+                Msg::Crons(c) => self.crons = c,
+                Msg::Done(Ok(_)) => {
+                    self.status_line = "Готово".into();
+                    if self.awaiting_comment {
+                        self.comment_text.clear();
+                        self.reply_to = None;
+                        self.awaiting_comment = false;
+                    }
+                    self.refresh_board();
+                    if let Some(card) = &self.card {
+                        let n = card.number;
+                        self.api.spawn_card(self.tx(), n);
+                    }
+                }
+                Msg::Done(Err(e)) => {
+                    self.awaiting_comment = false;
+                    self.status_line = format!("Ошибка: {e}");
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn stage_label(slot: &str) -> &str {
+    match slot {
+        "design" => "Дизайн",
+        "dev" => "Разработка",
+        "plan-review" => "Ревью плана",
+        "result-review" => "Ревью кода",
+        "test" => "Тестирование",
+        "test-review" => "Ревью тестов",
+        _ => slot,
+    }
+}
+
+pub(crate) fn actor_label(kind: &str) -> &str {
+    match kind {
+        "owner" => "Владелец",
+        "developer" => "Разработка",
+        "design" => "Дизайн",
+        "analyst" => "Аналитика",
+        "tester" => "Тестирование",
+        "plan-reviewer" | "code-quality-reviewer" | "test-reviewer" => "Ревью",
+        "system" => "Система",
+        "unknown" => "Легаси",
+        _ => "Агент",
+    }
+}
+
+pub(crate) fn itog_section(body: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut inside = false;
+    for line in body.lines() {
+        let t = line.trim();
+        if t == "## Итог" {
+            inside = true;
+            continue;
+        }
+        if inside && t.starts_with("## ") {
+            break;
+        }
+        if inside {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if out.trim().is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+impl App {
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("top")
+            .frame(egui::Frame::new().fill(theme::SURFACE_LOW))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("◈ uwuwu").color(theme::MINT).strong());
+                    ui.separator();
+                    let current = self.project.clone();
+                    egui::ComboBox::from_label("Проект")
+                        .selected_text(current.clone())
+                        .width(160.0)
+                        .show_ui(ui, |ui| {
+                            for p in self.projects.clone() {
+                                if ui.selectable_label(p == current, &p).clicked() {
+                                    self.project = p;
+                                    self.card = None;
+                                    self.refresh_board();
+                                    self.refresh_goals();
+                                }
+                            }
+                        });
+                    ui.separator();
+                    for (tab, name) in [
+                        (Tab::Board, "Доска"),
+                        (Tab::Goals, "Цели"),
+                        (Tab::Schedule, "Расписание"),
+                    ] {
+                        if ui.selectable_label(self.tab == tab, name).clicked() {
+                            self.tab = tab;
+                            match tab {
+                                Tab::Board => self.refresh_board(),
+                                Tab::Goals => self.refresh_goals(),
+                                Tab::Schedule => self.refresh_crons(),
+                            }
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button(RichText::new("＋ Новая задача").color(theme::MINT))
+                            .clicked()
+                        {
+                            self.new_task.open = true;
+                        }
+                        if !self.status_line.is_empty() {
+                            ui.label(RichText::new(&self.status_line).color(theme::TEXT_DIM));
+                        }
+                    });
+                });
+            });
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.poll();
+        self.top_bar(ui);
+        match self.tab {
+            Tab::Board => self.board_view(ui),
+            Tab::Goals => self.goals_view(ui),
+            Tab::Schedule => self.schedule_view(ui),
+        }
+        self.modals(ui.ctx());
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(200));
+    }
+}
+
+impl App {
+    /// Тестовый сид доски для снапшотов (kittest).
+    pub fn debug_seed_board(&mut self, rows: Vec<TaskRow>) {
+        self.board = rows;
+        self.projects = vec!["uwuwu".to_string()];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_cover_canon_statuses() {
+        for s in STATUSES {
+            if s == "Deleted" {
+                continue; // Deleted на доске нет (REST отдаёт без него)
+            }
+            let g = group_of(s);
+            assert!(GROUPS[g].1.contains(&s), "{s}");
+        }
+        assert_eq!(group_of("Review"), 5);
+        assert_eq!(group_of("Needs attention"), 4);
+    }
+
+    #[test]
+    fn itog_extracted_until_next_section() {
+        let body = "## Итог\n\nГотово.\n\n## Постановка\n\nТекст.";
+        assert_eq!(itog_section(body).unwrap().trim(), "Готово.");
+        assert!(itog_section("## Постановка\n\nТекст.").is_none());
+    }
+}
