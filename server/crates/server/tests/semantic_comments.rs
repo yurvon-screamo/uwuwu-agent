@@ -1,0 +1,177 @@
+//! Контракт индексации комментариев задач (uwuwu#2367): слаг
+//! task-<номер>-c<id>, находка fulltext, идемпотентность второго
+//! синка, бюджет дробит корпус, prune щадит комментарии.
+
+#[allow(dead_code)]
+#[path = "../src/db/mod.rs"]
+mod db;
+mod search;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use deadpool_postgres::Pool;
+use search::pg_backend::PgSemanticBackend;
+use search::support::{pg_test, FakeWiki, FixedEmbedder};
+use uwuwu_usecase::{
+    IssueCommentDigest, IssueDigest, IssueIndexSource, SemanticBackend, UsecaseResult, WikiRepo,
+};
+
+/// Фейковый источник: pending — комментарии без слага в search_meta
+/// (та же семантика, что PG-запрос источника), новейшие первыми.
+struct FakeComments {
+    pool: Pool,
+    comments: Vec<IssueCommentDigest>,
+}
+
+fn digest(comment_id: i64, body: &str) -> IssueCommentDigest {
+    IssueCommentDigest {
+        comment_id,
+        number: 777,
+        actor_kind: "owner".to_string(),
+        actor_ref: None,
+        created_day: "2026-12-12".to_string(),
+        body: body.to_string(),
+    }
+}
+
+#[async_trait]
+impl IssueIndexSource for FakeComments {
+    async fn recent_issues(&self, _limit: usize) -> UsecaseResult<Vec<IssueDigest>> {
+        Ok(Vec::new())
+    }
+
+    async fn pending_issue_comments(&self, limit: usize) -> UsecaseResult<Vec<IssueCommentDigest>> {
+        let client = self.pool.get().await.expect("client");
+        let rows = client
+            .query("SELECT slug FROM search_meta", &[])
+            .await
+            .expect("slugs");
+        let known: std::collections::HashSet<String> =
+            rows.iter().map(|r| r.get::<_, String>(0)).collect();
+        let mut pending: Vec<IssueCommentDigest> = self
+            .comments
+            .iter()
+            .filter(|c| !known.contains(&format!("task-{}-c{}", c.number, c.comment_id)))
+            .cloned()
+            .collect();
+        pending.sort_by_key(|c| std::cmp::Reverse(c.comment_id));
+        pending.truncate(limit);
+        Ok(pending)
+    }
+}
+
+#[tokio::test]
+async fn comments_indexed_findable_and_idempotent() {
+    let Some(pg) = pg_test("comments-basic").await else {
+        return;
+    };
+    let comments = vec![
+        digest(11, "Решение владельца: зефиркрипт принят в работу."),
+        digest(12, "Второй комментарий про другой предмет."),
+    ];
+    let b = open_backend(pg.pool.clone(), comments).await;
+    assert_eq!(b.sync_index(10).await.expect("тик 1"), 2);
+    let hits = b
+        .fulltext(&["зефиркрипт".to_string()], 5)
+        .await
+        .expect("fulltext");
+    assert_eq!(
+        hits,
+        vec!["task-777-c11".to_string()],
+        "находится сам комментарий"
+    );
+    let client = pg.pool.get().await.expect("client");
+    let text: String = client
+        .query_one(
+            "SELECT text FROM search_chunks WHERE slug = 'task-777-c11' ORDER BY idx LIMIT 1",
+            &[],
+        )
+        .await
+        .expect("chunk")
+        .get(0);
+    assert!(
+        text.starts_with("#777 · комментарий 11 · owner · 2026-12-12\n\n"),
+        "шапка в первом чанке: {text:?}"
+    );
+    assert_eq!(b.sync_index(10).await.expect("тик 2"), 0, "идемпотентность");
+    pg.cleanup().await;
+}
+
+#[tokio::test]
+async fn budget_splits_comment_corpus_newest_first() {
+    let Some(pg) = pg_test("comments-budget").await else {
+        return;
+    };
+    let comments = vec![
+        digest(21, "старый зефиркрипт"),
+        digest(22, "средний комментарий"),
+        digest(23, "свежий зефиркрипт"),
+    ];
+    let b = open_backend(pg.pool.clone(), comments).await;
+    assert_eq!(b.sync_index(2).await.expect("тик 1"), 2);
+    let hits = b
+        .fulltext(&["зефиркрипт".to_string()], 5)
+        .await
+        .expect("fulltext после тика 1");
+    assert_eq!(
+        hits,
+        vec!["task-777-c23".to_string()],
+        "свежий дотянулся первым тиком, старый ещё ждёт: {hits:?}"
+    );
+    assert_eq!(b.sync_index(2).await.expect("тик 2"), 1);
+    assert_eq!(b.sync_index(2).await.expect("тик 3"), 0);
+    pg.cleanup().await;
+}
+
+#[tokio::test]
+async fn prune_spares_comment_slugs_but_not_malformed() {
+    let Some(pg) = pg_test("comments-prune").await else {
+        return;
+    };
+    let b = open_backend(pg.pool.clone(), vec![digest(31, "комментарий")]).await;
+    assert_eq!(b.sync_index(10).await.expect("seed"), 1);
+    // Битый слаг рядом — прежний prune его сносит, комментарий щадит.
+    let client = pg.pool.get().await.expect("client");
+    client
+        .execute(
+            "INSERT INTO search_meta (slug, doc_hash) VALUES ('task-777-x31', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')",
+            &[],
+        )
+        .await
+        .expect("malformed meta");
+    assert_eq!(b.sync_index(10).await.expect("prune tick"), 1);
+    let kept: i64 = client
+        .query_one(
+            "SELECT count(*) FROM search_meta WHERE slug = 'task-777-c31'",
+            &[],
+        )
+        .await
+        .expect("count")
+        .get(0);
+    assert_eq!(kept, 1, "слаг комментария пережил prune при пустой вики");
+    let gone: i64 = client
+        .query_one(
+            "SELECT count(*) FROM search_meta WHERE slug = 'task-777-x31'",
+            &[],
+        )
+        .await
+        .expect("count")
+        .get(0);
+    assert_eq!(gone, 0, "битая форма вычищена");
+    pg.cleanup().await;
+}
+
+async fn open_backend(pool: Pool, comments: Vec<IssueCommentDigest>) -> PgSemanticBackend {
+    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
+        docs: HashMap::new(),
+    });
+    let source: Arc<dyn IssueIndexSource> = Arc::new(FakeComments {
+        pool: pool.clone(),
+        comments,
+    });
+    PgSemanticBackend::open(pool, wiki, Some(source), Arc::new(FixedEmbedder))
+        .await
+        .expect("open")
+}
