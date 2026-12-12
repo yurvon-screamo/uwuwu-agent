@@ -23,8 +23,10 @@ pub const STATUSES: [&str; 15] = [
     "Deleted",
 ];
 
-pub const GROUPS: [(&str, &[&str]); 6] = [
-    ("Аналитика", &["Draft", "Analys", "Review Analys"]),
+pub const GROUPS: [(&str, &[&str]); 7] = [
+    // Draft — самостоятельный столбец вне аналитики (#2373, слово владельца).
+    ("Черновики", &["Draft"]),
+    ("Аналитика", &["Analys", "Review Analys"]),
     ("На паузе", &["Wait"]),
     // «К выполнению» — только Todo; Design и Plan review уже в работе (#2368).
     ("К выполнению", &["Todo"]),
@@ -457,7 +459,8 @@ mod tests {
             let g = group_of(s);
             assert!(GROUPS[g].1.contains(&s), "{s}");
         }
-        assert_eq!(group_of("Review"), 5);
-        assert_eq!(group_of("Needs attention"), 4);
+        assert_eq!(group_of("Review"), 6);
+        assert_eq!(group_of("Needs attention"), 5);
+        assert_eq!(group_of("Draft"), 0);
     }
 }
