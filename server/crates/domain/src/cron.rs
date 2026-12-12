@@ -113,6 +113,44 @@ impl Schedule {
             }
         }
     }
+
+    /// Следующий момент файра строго после `after_ms` при факте `last_run`.
+    /// Once считается напрямую из варианта расписания; остальные виды —
+    /// минутный скан через тот же is_due на горизонте 9 суток.
+    pub fn next_fire_ms(&self, after_ms: u64, last_run: Option<u64>) -> Option<u64> {
+        if let ScheduleKind::Once { at, on } = &self.kind {
+            // Прямой расчёт момента вместо минутного скана на 370 суток.
+            if last_run.is_some() {
+                return None;
+            }
+            let day_index = ((after_ms / 1000 + 9 * 3600) / 86_400) as i64;
+            let (y0, _, _) = civil_from_days(day_index);
+            let (day, month) = on.parts();
+            for year in y0..=y0 + 4 {
+                let days = days_from_civil(year, month as i64, day as i64);
+                // Невалидная дата года (29.02 невисокосного) civil не сходится.
+                if civil_from_days(days) != (year, month, day) {
+                    continue;
+                }
+                let ms = (days * 86_400 + at.minute_of_day() as i64 * 60 - 9 * 3600) * 1000;
+                if ms > after_ms as i64 {
+                    return Some(ms as u64);
+                }
+            }
+            return None;
+        }
+        let cap_days: u64 = 9;
+        let start = after_ms / 60_000 * 60_000 + 60_000;
+        let end = start.saturating_add(cap_days * 86_400_000);
+        let mut t = start;
+        while t <= end {
+            if self.is_due(t, last_run, 86_400_000) {
+                return Some(t);
+            }
+            t += 60_000;
+        }
+        None
+    }
 }
 
 /// Положительный интервал в минутах (>0 — инвариант).
@@ -296,6 +334,17 @@ fn jst_day_index(ms: u64) -> u64 {
 }
 
 /// Гражданская дата из дней эпохи (Гаусс; без зависимостей).
+/// Обратная к civil_from_days константа: дни от 1970-01-01 для даты (y, m, d).
+pub fn days_from_civil(y_in: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y_in - 1 } else { y_in };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -343,6 +392,23 @@ mod tests {
             !s.is_due(nov14_1630_utc(), None, LATE_MS),
             "нет факта — не файрит"
         );
+    }
+
+    #[test]
+    fn days_from_civil_roundtrips() {
+        for (y, m, d) in [(2026, 12, 11), (2024, 2, 29), (1970, 1, 1), (2000, 3, 1)] {
+            let days = super::days_from_civil(y, m, d);
+            assert_eq!(super::civil_from_days(days), (y, m as u32, d as u32));
+        }
+        let once = super::Schedule::new(super::ScheduleKind::Once {
+            at: super::JstTime::new(9, 0).unwrap(),
+            on: super::JstDate::new(29, 2).unwrap(),
+        });
+        // после 2026-03-01 JST следующий 29.02 — 2028
+        let after = (super::days_from_civil(2026, 3, 1) * 86_400_000) as u64;
+        let next = once.next_fire_ms(after, None).expect("once next");
+        let (y, m, d) = super::civil_from_days(((next / 1000 + 9 * 3600) / 86_400) as i64);
+        assert_eq!((y, m, d), (2028, 2, 29));
     }
 
     #[test]

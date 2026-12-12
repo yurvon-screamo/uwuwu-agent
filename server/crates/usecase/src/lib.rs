@@ -44,7 +44,9 @@ pub use blobs::{
     BlobLimits, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase,
 };
 pub use compact::{compact_verdict, CompactFacts, CompactPolicy, CompactVerdict};
-pub use crons::{cron_name, jst_stamp, parse_schedule_text, CronUseCase, FireOutcome};
+pub use crons::{
+    cron_name, jst_stamp, parse_master, parse_schedule_text, CronUseCase, FireOutcome,
+};
 pub use docs_delete::{
     DeleteGuard, DeleteReceipt, DeleteRefusal, DeleteRequest, DocsDeleteUseCase,
 };
