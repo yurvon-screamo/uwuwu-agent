@@ -3,6 +3,8 @@
 //! синка, бюджет дробит корпус, prune щадит комментарии.
 
 #[allow(dead_code)]
+mod board;
+#[allow(dead_code)]
 #[path = "../src/db/mod.rs"]
 mod db;
 mod search;
@@ -15,7 +17,8 @@ use deadpool_postgres::Pool;
 use search::pg_backend::PgSemanticBackend;
 use search::support::{pg_test, FakeWiki, FixedEmbedder};
 use uwuwu_usecase::{
-    IssueCommentDigest, IssueDigest, IssueIndexSource, SemanticBackend, UsecaseResult, WikiRepo,
+    IssueCommentDigest, IssueDigest, IssueIndexSource, SemanticBackend, TaskBoardRepo,
+    UsecaseResult, WikiRepo,
 };
 
 /// Фейковый источник: pending — комментарии без слага в search_meta
@@ -208,6 +211,150 @@ async fn prune_spares_comment_slugs_but_not_malformed() {
         .get(0);
     assert_eq!(gone, 0, "битая форма вычищена");
     pg.cleanup().await;
+}
+
+#[tokio::test]
+async fn long_comment_tail_is_indexed_without_truncation() {
+    let Some(pg) = pg_test("comments-long").await else {
+        return;
+    };
+    // Тело длиннее чанка и обрезки дайджеста: уникальный маркер —
+    // в последнем абзаце. Хвост обязан находиться (план #2367:
+    // обрезки digest_chars у комментариев нет).
+    let filler = "Заполнительная строка про обычные вещи и служебные детали \
+                  внутри длинного вердикта по обычному поводу. "
+        .repeat(3);
+    let mut paragraphs: Vec<String> = (0..8).map(|_| filler.clone()).collect();
+    paragraphs.push("Финальный абзац вердикта: хвостзефир стоит в самом конце.".to_string());
+    let body = paragraphs.join("\n\n");
+    let b = open_backend(pg.pool.clone(), vec![digest(41, &body)]).await;
+    assert_eq!(b.sync_index(10).await.expect("тик"), 1);
+    let client = pg.pool.get().await.expect("client");
+    let chunks: i64 = client
+        .query_one(
+            "SELECT count(*) FROM search_chunks WHERE slug = 'task-777-c41'",
+            &[],
+        )
+        .await
+        .expect("chunks")
+        .get(0);
+    assert!(chunks >= 2, "длинное тело разбито на чанки: {chunks}");
+    let hits = b
+        .fulltext(&["хвостзефир".to_string()], 5)
+        .await
+        .expect("fulltext хвоста");
+    assert_eq!(
+        hits,
+        vec!["task-777-c41".to_string()],
+        "хвост находится поиском"
+    );
+    pg.cleanup().await;
+}
+
+#[tokio::test]
+async fn budget_spent_on_prune_defers_comments_to_next_tick() {
+    let Some(pg) = pg_test("comments-prune-budget").await else {
+        return;
+    };
+    let b = open_backend(
+        pg.pool.clone(),
+        vec![digest(51, "Комментарий про абрикосовыймаркер второй раз.")],
+    )
+    .await;
+    // Чужие слаги в индексе: prune не ограничен бюджетом и за тик
+    // сносит оба — changed (2) превышает бюджет тика (1), остаток
+    // для комментариев обязан считаться saturating-вычитанием.
+    let client = pg.pool.get().await.expect("client");
+    for slug in ["wiki/stale-doc", "wiki/stale-doc-2"] {
+        client
+            .execute(
+                "INSERT INTO search_meta (slug, doc_hash) VALUES ($1, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')",
+                &[&slug],
+            )
+            .await
+            .expect("stale meta");
+    }
+    assert_eq!(
+        b.sync_index(1).await.expect("тик 1"),
+        2,
+        "prune вынес changed сверх бюджета тика"
+    );
+    let hits = b
+        .fulltext(&["абрикосовыймаркер".to_string()], 5)
+        .await
+        .expect("fulltext после тика 1");
+    assert!(
+        hits.is_empty(),
+        "комментарий ждёт следующего тика: {hits:?}"
+    );
+    assert_eq!(
+        b.sync_index(1).await.expect("тик 2"),
+        1,
+        "комментарий дотянут"
+    );
+    let hits = b
+        .fulltext(&["абрикосовыймаркер".to_string()], 5)
+        .await
+        .expect("fulltext после тика 2");
+    assert_eq!(hits, vec!["task-777-c51".to_string()]);
+    pg.cleanup().await;
+}
+
+#[tokio::test]
+async fn real_board_comment_reaches_search_and_leaves_pending() {
+    let Some((board, pool, dbname, admin)) = board::pg_board("comments-join").await else {
+        return;
+    };
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Задача для стыка поиска",
+            "Тело задачи для стыка.",
+            Some("Feature"),
+        )
+        .await
+        .expect("create");
+    let posted = board
+        .post_comment(n, "Решение стыка: грушевыймаркер принят.")
+        .await
+        .expect("post comment");
+    let cid = posted.database_id.expect("comment id") as i64;
+    let source: Arc<dyn IssueIndexSource> = Arc::new(board);
+    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
+        docs: HashMap::new(),
+    });
+    let b = PgSemanticBackend::open(
+        pool.clone(),
+        wiki,
+        Some(source.clone()),
+        Arc::new(FixedEmbedder),
+    )
+    .await
+    .expect("open");
+    assert_eq!(
+        b.sync_index(10).await.expect("тик"),
+        2,
+        "тело задачи и комментарий"
+    );
+    let slug = format!("task-{n}-c{cid}");
+    let hits = b
+        .fulltext(&["грушевыймаркер".to_string()], 5)
+        .await
+        .expect("fulltext стыка");
+    assert_eq!(
+        hits,
+        vec![slug.clone()],
+        "настоящий комментарий найден слагом"
+    );
+    let pending = source.pending_issue_comments(10).await.expect("pending");
+    assert!(
+        pending.iter().all(|c| c.comment_id != cid),
+        "после синка комментарий не висит в pending: {pending:?}"
+    );
+    drop(b);
+    drop(source);
+    board::cleanup(pool, dbname, admin).await;
 }
 
 async fn open_backend(pool: Pool, comments: Vec<IssueCommentDigest>) -> PgSemanticBackend {
