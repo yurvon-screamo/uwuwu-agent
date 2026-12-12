@@ -26,10 +26,18 @@ pub const STATUSES: [&str; 15] = [
 pub const GROUPS: [(&str, &[&str]); 6] = [
     ("Аналитика", &["Draft", "Analys", "Review Analys"]),
     ("На паузе", &["Wait"]),
-    ("К выполнению", &["Todo", "Design", "Plan review"]),
+    // «К выполнению» — только Todo; Design и Plan review уже в работе (#2368).
+    ("К выполнению", &["Todo"]),
     (
         "В работе",
-        &["In Progress", "Result review", "Testing", "Testing review"],
+        &[
+            "Design",
+            "Plan review",
+            "In Progress",
+            "Result review",
+            "Testing",
+            "Testing review",
+        ],
     ),
     ("Требуется внимания", &["Needs attention"]),
     ("Готово", &["Review", "Done"]),

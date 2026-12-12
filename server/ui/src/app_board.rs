@@ -169,7 +169,7 @@ impl App {
                 .strong()
                 .color(if danger { theme::ERROR } else { theme::TEXT }),
         );
-        let toggle_point = name == "В работе" || (detail && name == "In Progress");
+        let toggle_point = name == "В работе" || (detail && name == "Design");
         toggle_point
             && col
                 .button(if detail {
