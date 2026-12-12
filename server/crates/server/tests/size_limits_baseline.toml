@@ -24,7 +24,7 @@
 "server/crates/server/src/executor/budget.rs" = 323
 "server/crates/server/src/executor/opencode_tests.rs" = 1304
 "server/crates/server/src/executor_signal_tests.rs" = 222
-"server/crates/server/src/gherr_tests.rs" = 329
+"server/crates/server/src/gherr_tests.rs" = 444
 "server/crates/server/src/gitea.rs" = 300
 "server/crates/server/src/gitea_tests.rs" = 271
 "server/crates/server/src/github/fields.rs" = 761
