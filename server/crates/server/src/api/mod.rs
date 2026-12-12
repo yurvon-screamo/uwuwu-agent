@@ -11,6 +11,7 @@ pub(crate) mod ui_crons;
 pub(crate) mod ui_goals;
 pub(crate) mod ui_repair;
 pub(crate) mod ui_write;
+pub(crate) mod web_ui;
 
 #[cfg(test)]
 pub(crate) mod test_support;

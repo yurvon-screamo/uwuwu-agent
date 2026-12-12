@@ -117,12 +117,13 @@ describe("ci.yml changes — логика областей исполняетс�
       "rust",
       "scripts",
       "stand",
+      "ui",
     ])
   })
 
   test("pull_request: правка server/crates/** → rust=true, остальное false", () => {
     const out = runOne("server/crates/demo/src/lib.rs", "changed\n", "pull_request")
-    expect(out).toEqual({ rust: "true", plugins: "false", stand: "false", scripts: "false" })
+    expect(out).toEqual({ rust: "true", plugins: "false", stand: "false", scripts: "false", ui: "false" })
   })
 
   test("pull_request: доки-носители пинов prompt_carrier → rust=true", () => {
@@ -151,17 +152,26 @@ describe("ci.yml changes — логика областей исполняетс�
       plugins: "false",
       stand: "false",
       scripts: "false",
+      ui: "false",
     })
+  })
+
+  test("pull_request: правка server/ui/** или Dockerfile → только ui (#2362)", () => {
+    for (const path of ["server/ui/src/lib.rs", "server/Dockerfile"]) {
+      const out = runOne(path, "changed\n", "pull_request")
+      expect(out.ui).toBe("true")
+      expect(out.rust).toBe("false")
+    }
   })
 
   test("pull_request: правка самого ci.yml → run_all", () => {
     const out = runOne(".github/workflows/ci.yml", "changed\n", "pull_request")
-    expect(out).toEqual({ rust: "true", plugins: "true", stand: "true", scripts: "true" })
+    expect(out).toEqual({ rust: "true", plugins: "true", stand: "true", scripts: "true", ui: "true" })
   })
 
   test("push: run_all независимо от диффа", () => {
     const out = runOne("README.md", "changed\n", "push")
-    expect(out).toEqual({ rust: "true", plugins: "true", stand: "true", scripts: "true" })
+    expect(out).toEqual({ rust: "true", plugins: "true", stand: "true", scripts: "true", ui: "true" })
   })
 })
 

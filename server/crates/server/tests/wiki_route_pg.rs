@@ -15,6 +15,15 @@ mod ui {
         axum::Router::new()
     }
 }
+/// Заглушка зеркала web_ui-роутов (#2362): тесты маршрута вики UI не трогают.
+#[allow(dead_code)]
+mod web_ui {
+    pub fn router(
+        _state: std::sync::Arc<super::http_api::AppState>,
+    ) -> axum::Router<std::sync::Arc<super::http_api::AppState>> {
+        axum::Router::new()
+    }
+}
 #[allow(dead_code)]
 #[path = "../src/api/http.rs"]
 mod http_api;

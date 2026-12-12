@@ -4174,9 +4174,14 @@ dependencies = [
  "egui_commonmark",
  "egui_extras",
  "egui_kittest",
+ "js-sys",
+ "log",
  "reqwest",
  "serde",
  "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

@@ -1,0 +1,62 @@
+pub mod api;
+pub mod app;
+pub mod app_board;
+pub mod app_views;
+pub mod theme;
+#[cfg(target_arch = "wasm32")]
+pub mod web_transport;
+
+/// Веб-точка входа (#2362): сервер раздаёт эту сборку с корня, API —
+/// same-origin, кука oc_gate едет сама (гейт сервера #2318).
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use crate::{api, app};
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen]
+    pub struct WebHandle {
+        runner: eframe::WebRunner,
+    }
+
+    #[wasm_bindgen]
+    impl WebHandle {
+        #[wasm_bindgen(constructor)]
+        pub fn new() -> Self {
+            eframe::WebLogger::init(log::LevelFilter::Info).ok();
+            Self {
+                runner: eframe::WebRunner::new(),
+            }
+        }
+
+        #[wasm_bindgen]
+        pub async fn start(&self, canvas: web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let origin = web_sys::window()
+                .and_then(|w| w.location().origin().ok())
+                .unwrap_or_else(|| "http://127.0.0.1:8090".into());
+            let api = api::Api::new(origin, String::new());
+            self.runner
+                .start(
+                    canvas,
+                    eframe::WebOptions::default(),
+                    Box::new(move |cc| Ok(Box::new(app::App::new(api, tx, rx, cc)))),
+                )
+                .await
+        }
+
+        #[wasm_bindgen]
+        pub fn destroy(&self) {
+            self.runner.destroy();
+        }
+
+        #[wasm_bindgen]
+        pub fn has_panicked(&self) -> bool {
+            self.runner.has_panicked()
+        }
+
+        #[wasm_bindgen]
+        pub fn panic_message(&self) -> Option<String> {
+            self.runner.panic_summary().map(|s| s.message())
+        }
+    }
+}

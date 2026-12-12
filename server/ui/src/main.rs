@@ -1,5 +1,7 @@
+#[cfg(not(target_arch = "wasm32"))]
 use uwuwu_ui::{api, app};
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {
     let base = std::env::var("UWUWU_UI_URL").unwrap_or_else(|_| "http://127.0.0.1:8090".into());
     let token = std::env::var("UWUWU_UI_TOKEN").unwrap_or_default();
@@ -18,3 +20,7 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| Ok(Box::new(app::App::new(api, tx, rx, cc)))),
     )
 }
+
+/// Wasm-сборка бинарем не запускается: точка входа — WebHandle в lib.rs.
+#[cfg(target_arch = "wasm32")]
+fn main() {}
