@@ -27,6 +27,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/health", get(health))
         .route("/wiki/{*slug}", get(wiki_artifact))
         .merge(super::ui::router(state.clone()))
+        .merge(super::web_ui::router(state.clone()))
         .with_state(state)
 }
 
