@@ -30,22 +30,23 @@ fn page_column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 /// Шапка страницы списка: eyebrow, заголовок со счётчиком, первичная кнопка.
-fn page_header(
-    ui: &mut egui::Ui,
-    glyph: &str,
-    eyebrow: &str,
-    title: &str,
+struct PageHead<'a> {
+    glyph: &'a str,
+    eyebrow: &'a str,
+    title: &'a str,
     count_text: String,
-    button_text: &str,
-) -> bool {
-    widgets::eyebrow(ui, glyph, eyebrow);
+    button_text: &'a str,
+}
+
+fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
+    widgets::eyebrow(ui, h.glyph, h.eyebrow);
     ui.add_space(6.0);
     let mut clicked = false;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).size(26.0).strong());
-        widgets::count_chip(ui, &count_text, theme::SKY);
+        ui.label(RichText::new(h.title).size(26.0).strong());
+        widgets::count_chip(ui, &h.count_text, theme::SKY);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            clicked = widgets::primary_button(ui, button_text);
+            clicked = widgets::primary_button(ui, h.button_text);
         });
     });
     ui.add_space(10.0);
@@ -97,11 +98,13 @@ impl App {
                     let count_text = widgets::plural(self.goals.len(), "цель", "цели", "целей");
                     if page_header(
                         ui,
-                        "◈",
-                        "OBJECTIVES  //  ВЕКТОРЫ РАЗВИТИЯ",
-                        "Цели",
-                        count_text,
-                        "+  Новая цель",
+                        PageHead {
+                            glyph: "◈",
+                            eyebrow: "OBJECTIVES  //  ВЕКТОРЫ РАЗВИТИЯ",
+                            title: "Цели",
+                            count_text,
+                            button_text: "+  Новая цель",
+                        },
                     ) {
                         self.goal_modal = GoalModal {
                             open: true,
@@ -234,11 +237,13 @@ impl App {
                     let count_text = widgets::plural(self.crons.len(), "задача", "задачи", "задач");
                     if page_header(
                         ui,
-                        "⌘",
-                        "CRON  //  ПЛАНИРОВЩИК ЗАДАЧ",
-                        "Расписание",
-                        count_text,
-                        "+  Добавить",
+                        PageHead {
+                            glyph: "⌘",
+                            eyebrow: "CRON  //  ПЛАНИРОВЩИК ЗАДАЧ",
+                            title: "Расписание",
+                            count_text,
+                            button_text: "+  Добавить",
+                        },
                     ) {
                         self.cron_modal = CronModal {
                             open: true,
