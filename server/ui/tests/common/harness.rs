@@ -108,6 +108,16 @@ impl UiTest {
     pub fn clear_requests(&self) {
         self.mock.clear();
     }
+
+    /// Документационный снимок текущего состояния в `tests/doc_screenshots/`
+    /// (cucumber-контур #2389): курсор убран, кадр досетлен, без адаптера —
+    /// честный скип вокруг вызова снапшота (NFT-1).
+    pub fn doc_snapshot(&mut self, name: &str) {
+        self.harness.remove_cursor();
+        self.harness.run_steps(2);
+        let options = SnapshotOptions::new().output_path("tests/doc_screenshots");
+        snapshot_attempt(&mut self.harness, name, Some(&options));
+    }
 }
 
 // Иголки из текста ошибок wgpu (создание адаптера/устройства на CI

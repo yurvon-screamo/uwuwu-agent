@@ -1,0 +1,170 @@
+//! Шаги-проверки (Then) cucumber-контура #2389.
+
+use super::world::UiWorld;
+use egui_kittest::kittest::Queryable;
+
+fn rect_first(world: &mut UiWorld, text: &str) -> egui::Rect {
+    // query_all берёт первое совпадение: заголовок цели дублируется
+    // лейблом кнопки «Редактировать цель», get_by_* на этом паникует.
+    world
+        .ui()
+        .harness
+        .query_all_by_label_contains(text)
+        .next()
+        .unwrap_or_else(|| panic!("не видно: {text}"))
+        .rect()
+}
+
+#[cucumber::then(expr = "на экране видно {string}")]
+async fn visible(world: &mut UiWorld, text: String) {
+    let rect = rect_first(world, &text);
+    let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), world.viewport);
+    let inside = rect.intersect(viewport);
+    assert!(
+        inside.width() > 0.0 && inside.height() > 0.0,
+        "{text} вне вьюпорта"
+    );
+}
+
+#[cucumber::then(expr = "на экране не видно {string}")]
+async fn not_visible(world: &mut UiWorld, text: String) {
+    assert!(
+        !world.ui().has_label_contains(&text),
+        "видно то, чего быть не должно: {text}"
+    );
+}
+
+#[cucumber::then(expr = "значение поля равно {string}")]
+async fn value_equals(world: &mut UiWorld, text: String) {
+    assert!(world.ui().has_value(&text), "нет значения поля: {text}");
+}
+
+#[cucumber::then(expr = "на экране нет поля ввода")]
+async fn no_text_input(world: &mut UiWorld) {
+    assert!(
+        !world.ui().has_role(egui::accesskit::Role::TextInput),
+        "текстового ввода быть не должно"
+    );
+}
+
+#[cucumber::then(expr = "сделан снимок {string}")]
+async fn snapshot(world: &mut UiWorld, name: String) {
+    crate::capture::capture(world, &name);
+}
+
+#[cucumber::then(expr = "сервер получил запрос {string}")]
+async fn request_seen(world: &mut UiWorld, path: String) {
+    let paths = world.ui().request_paths();
+    assert!(
+        paths.iter().any(|p| p == &path),
+        "нет запроса {path}: {paths:?}"
+    );
+}
+
+#[cucumber::then(expr = "сервер получил ровно один запрос {string}")]
+async fn request_exactly_one(world: &mut UiWorld, path: String) {
+    assert_eq!(world.ui().request_paths(), vec![path]);
+}
+
+#[cucumber::then(expr = "сервер не получил запросов")]
+async fn no_requests(world: &mut UiWorld) {
+    assert!(
+        world.ui().request_paths().is_empty(),
+        "запросы ушли: {:?}",
+        world.ui().request_paths()
+    );
+}
+
+#[cucumber::then(expr = "сервер получил запросы обновления")]
+async fn request_refresh(world: &mut UiWorld) {
+    assert_eq!(
+        world.ui().request_paths(),
+        vec![
+            "GET /api/projects/uwuwu/board".to_string(),
+            "GET /api/projects/uwuwu/goals".to_string(),
+            "GET /api/crons".to_string(),
+            "GET /api/tasks/2371".to_string(),
+        ]
+    );
+}
+
+#[cucumber::then(expr = "запрос создания задачи с названием {string}")]
+async fn create_request(world: &mut UiWorld, title: String) {
+    let post = world
+        .ui()
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "POST" && r.path == "/api/projects/uwuwu/tasks")
+        .expect("POST создания задачи записан моком");
+    assert_eq!(post.body["title"], title);
+}
+
+#[cucumber::then("запрос закрытия отправлен без причины")]
+async fn close_without_reason(world: &mut UiWorld) {
+    let post = world
+        .ui()
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "POST" && r.path == "/api/tasks/2371/close")
+        .expect("POST закрытия записан моком");
+    assert_eq!(post.body["reason"], "", "причина пустая, модалки нет");
+}
+
+#[cucumber::then(expr = "заголовок {string} внутри вьюпорта")]
+async fn title_inside_viewport(world: &mut UiWorld, text: String) {
+    let rect = rect_first(world, &text);
+    assert!(
+        rect.right() <= world.viewport.x + 1.0 && rect.left() >= -1.0,
+        "«{text}» вне вьюпорта: right={} width={}",
+        rect.right(),
+        world.viewport.x
+    );
+}
+
+#[cucumber::then("заголовки групп идут сверху вниз")]
+async fn groups_top_down(world: &mut UiWorld) {
+    let headers = [
+        "Черновики · 1",
+        "Аналитика · 1",
+        "На паузе · 1",
+        "К выполнению · 1",
+        "В работе · 1",
+        "Требуется внимания · 1",
+        "Готово · 1",
+    ];
+    let tops: Vec<f32> = headers
+        .iter()
+        .map(|h| world.ui().rect_label(h).top())
+        .collect();
+    for w in tops.windows(2) {
+        assert!(w[1] > w[0], "заголовки групп сверху вниз: {tops:?}");
+    }
+}
+
+#[cucumber::then("длинный заголовок внутри своей колонки")]
+async fn long_title_inside_column(world: &mut UiWorld) {
+    let ui = world.ui();
+    let titles: Vec<egui::Rect> = ui
+        .harness
+        .query_all_by_label_contains("окружения закрытых строк")
+        .map(|n| n.rect())
+        .collect();
+    assert_eq!(titles.len(), 2, "обе длинные карточки в дереве");
+    let next_left = ui.rect_label("На паузе · 0").left();
+    let first = titles
+        .iter()
+        .min_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap();
+    assert!(
+        first.right() <= next_left + 1.0,
+        "заголовок правее следующей колонки"
+    );
+    let last = titles
+        .iter()
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap();
+    assert!(
+        last.right() <= world.viewport.x + 1.0,
+        "последняя колонка вне вьюпорта"
+    );
+}
