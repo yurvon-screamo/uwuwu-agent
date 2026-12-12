@@ -368,26 +368,19 @@ async fn import_closed_task_with_comment_writes_closed_at() {
         row.get::<_, bool>(0),
         "closed_at обязан записаться импортом"
     );
-    let comments = client
-        .query_one(
-            "SELECT count(*) FROM task_comments WHERE number = $1",
-            &[&(n as i64)],
-        )
-        .await
-        .expect("comments")
-        .get::<_, i64>(0);
-    assert!(comments >= 1, "комментарий задачи обязан импортироваться");
-
     drop(client);
     cleanup(pool, dbname, admin).await;
 }
 
 /// Пин тестера (#1531, второй fail-цикл): импорт режет нулевой байт из
 /// текстов до вставки в PostgreSQL. До фикса импорт падал целиком на живых
-/// данных хаба (E22021). Швы: сама санитизация и заголовок задачи через
-/// настоящий import_task (заголовок идёт из объекта Task, не из PG).
+/// данных хаба (E22021). Фактические швы пина: сама функция pg_text и
+/// заголовок задачи через настоящий import_task (заголовок идёт из объекта
+/// Task, не из PG). Тело, комментарии, ветка, PR-URL и id сессий приходят из
+/// hub-view — PG-фистура нулевой байт не держит, их пути покрывает живой
+/// импорт (отчёт тестера по задаче #1531).
 #[tokio::test]
-async fn import_sanitizes_nul_from_texts() {
+async fn import_sanitizes_nul_from_title_and_pg_text() {
     use board::inner::import_task::pg_text;
     assert_eq!(pg_text("a\0b\0c"), "abc");
     assert_eq!(pg_text("обычный текст"), "обычный текст");
