@@ -72,7 +72,7 @@ peak = { enabled = true, start_min = 360, end_min = 600 }
 # authorize/token с PKCE. Секция не задана — OAuth выключен, поведение
 # сети как раньше. Закомментирована: активация — строго два шага,
 # сначала env в Railway, затем раскоммент секции вторым мерджем
-# (секция без env — громкий отказ старта, как [notify]/[quota]).
+# (секция без env — громкий отказ старта, как [quota]).
 # [oauth]
 # issuer = "https://mcp.agent.uwuwu.net"
 # resource = "https://mcp.agent.uwuwu.net/mcp"

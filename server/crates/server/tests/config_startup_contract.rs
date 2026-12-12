@@ -29,12 +29,10 @@ fn base_config(port: u16) -> String {
     let mut text = String::new();
     text.push_str("mode = \"observe\"\npoll_sec = 3600\nport = ");
     text.push_str(&port.to_string());
-    text.push_str(
-        "\n\n[hub]\nrepo = \"a/b\"\ndriver = \"memory\"\n\n[executor]\nname = \"node-a\"\nurl = \"http://127.0.0.1:1\"\n",
-    );
+    text.push_str("\n\n[executor]\nname = \"node-a\"\nurl = \"http://127.0.0.1:1\"\n");
     text.push_str(common::DEFAULT_MODELS);
     text.push_str(
-        "\n[policy]\ncup = 1\npeak = { enabled = false, start_min = 0, end_min = 0 }\n\n[[project]]\nname = \"p\"\nboard = \"B\"\nrepo = \"a/c\"\ncheckout = \"/tmp/co\"\nenv_root = \"/tmp/env\"\n",
+        "\n[policy]\ncup = 1\npeak = { enabled = false, start_min = 0, end_min = 0 }\n\n[[project]]\nname = \"p\"\nrepo = \"a/c\"\ncheckout = \"/tmp/co\"\nenv_root = \"/tmp/env\"\n",
     );
     text.push_str(common::RUNTIME_CFG);
     text
@@ -115,6 +113,8 @@ fn spawn_server(dir: &Path, config: &Path, stdout: &Path, stderr: &Path) -> Serv
             .env_remove("UWUWU_EMBED_URL")
             .env_remove("UWUWU_MOCK_SEED")
             .env_remove("UWUWU_MOCK_DOCS")
+            .env_remove("DATABASE_URL")
+            .env("UWUWU_HUB_DRIVER", "memory")
             .env("RUST_LOG", "info")
             .env("UWUWU_SERVER_CONFIG", config)
             .env("UWUWU_SERVER_STATE", dir.join("state.json"))

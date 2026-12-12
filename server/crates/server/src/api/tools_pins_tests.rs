@@ -3438,7 +3438,6 @@ fn return_form_every_descriptor_declares_form() {
         ("task_ask", "Returns a string:"),
         ("task_answer", "Returns a string:"),
         ("task_close", "Returns a string:"),
-        ("board_status_rename", "Returns a string:"),
         ("docs_append", "Returns a string:"),
         ("docs_write", "Returns a string:"),
         ("docs_edit", "Returns a string:"),

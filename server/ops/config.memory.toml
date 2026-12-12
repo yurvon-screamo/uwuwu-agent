@@ -13,7 +13,7 @@
 # Если задан UWUWU_EXECUTOR_URL, он перекрывает [executor].url ниже.
 #
 # Запуск из каталога server/ (воркспейс server/Cargo.toml):
-#   UWUWU_SERVER_CONFIG=ops/config.memory.toml \
+#   UWUWU_SERVER_CONFIG=ops/config.memory.toml UWUWU_HUB_DRIVER=memory \
 #   UWUWU_SERVER_MODE=observe UWUWU_OAUTH_LOGIN_PASSWORD=… \
 #   GH_TOKEN=$GH_TOKEN UWUWU_SERVER_STATE=<scratch>/state.json PORT=<свободный> \
 #   UWUWU_MOCK_SEED="1148:Design" cargo run --bin uwuwu-server
