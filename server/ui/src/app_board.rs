@@ -521,6 +521,19 @@ impl App {
         }
     }
 
+    fn itog_block(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        ui.label(RichText::new("Итог").strong().color(theme::MINT));
+        if card.result.trim().is_empty() {
+            ui.label(RichText::new("Итога ещё нет.").color(theme::TEXT_DIM));
+        } else {
+            egui_commonmark::CommonMarkViewer::new().show(
+                ui,
+                &mut self.commonmark,
+                &card.result.clone(),
+            );
+        }
+    }
+
     pub(crate) fn card_view(&mut self, ui: &mut egui::Ui) {
         let Some(card) = self.card.clone() else {
             return;
@@ -528,33 +541,31 @@ impl App {
         self.card_header(ui, &card);
         ui.label(RichText::new(&card.title).size(22.0).strong());
         ui.separator();
-        // Параметры — на всю ширину под заголовком (#2368): прежняя
-        // горизонтальная пара «Итог-превью | Параметры» выталкивала
-        // параметры за край (ScrollArea забирает ширину строки) и
-        // дублировала «Итог», который и так есть в теле ниже.
-        self.card_params(ui, &card);
+        // Итог и Параметры — две колонки над постановкой (#2373); узкий
+        // экран складывает их вертикально. Прежнее превью «Итога» из тела
+        // было дублем — теперь блок берётся из явного поля result.
+        // Итог — сверху слева от «Параметров» двумя столбцами (#2373, слово
+        // владельца): итог виден сразу, постановка — под ними.
+        if ui.available_width() < 900.0 {
+            self.itog_block(ui, &card);
+            ui.separator();
+            self.card_params(ui, &card);
+        } else {
+            ui.columns(2, |cols| {
+                self.itog_block(&mut cols[0], &card);
+                self.card_params(&mut cols[1], &card);
+            });
+        }
         ui.separator();
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // Постановка и итог — явные поля карточки (#2373), не секции тела.
                 ui.label(RichText::new("Постановка").strong().color(theme::MINT));
                 egui_commonmark::CommonMarkViewer::new().show(
                     ui,
                     &mut self.commonmark,
                     &card.statement.clone(),
                 );
-                ui.separator();
-                ui.label(RichText::new("Итог").strong().color(theme::MINT));
-                if card.result.trim().is_empty() {
-                    ui.label(RichText::new("Итога ещё нет.").color(theme::TEXT_DIM));
-                } else {
-                    egui_commonmark::CommonMarkViewer::new().show(
-                        ui,
-                        &mut self.commonmark,
-                        &card.result.clone(),
-                    );
-                }
                 self.card_comments(ui, &card);
             });
     }
