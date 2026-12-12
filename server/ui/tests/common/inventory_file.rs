@@ -9,6 +9,7 @@ use std::path::PathBuf;
 pub struct InventoryEntry {
     pub id: String,
     pub feature: String,
+    pub class: String,
     pub setup: String,
     pub viewport: String,
     pub screenshot: String,

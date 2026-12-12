@@ -10,16 +10,23 @@ use common::{inventory_entries, DOC_SCREENS};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-fn feature_texts() -> String {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/documentation/features");
-    let mut text = String::new();
-    for entry in std::fs::read_dir(&dir).expect("каталог сценариев") {
-        let path = entry.expect("запись каталога сценариев").path();
-        if path.extension().is_some_and(|e| e == "feature") {
-            text.push_str(&std::fs::read_to_string(&path).expect("сценарий читается"));
-        }
-    }
-    text
+fn feature_text(feature: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/documentation/features")
+        .join(format!("{feature}.feature"));
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| panic!("файл сценариев feature={feature} существует: {path:?}"))
+}
+
+/// Блок сценария, делающего снимок: текст от заголовка «Сценарий:»
+/// до следующего заголовка, содержащий шаг захвата именно этого PNG.
+fn snapshot_scenario_block(feature_text: &str, screenshot: &str) -> String {
+    let needle = format!("снимок \"{screenshot}\"");
+    feature_text
+        .split("\n  Сценарий:")
+        .find(|block| block.contains(&needle))
+        .unwrap_or_else(|| panic!("сценарий снимка {screenshot} не найден"))
+        .to_string()
 }
 
 #[test]
@@ -53,7 +60,6 @@ fn doc_screenshots_match_inventories_exactly() {
     let screens: BTreeSet<String> = entries.iter().map(|e| e.screenshot.clone()).collect();
     assert_eq!(screens, expected, "inventory.toml расходится с DOC_SCREENS");
 
-    let features = feature_texts();
     for entry in &entries {
         let stem = entry
             .screenshot
@@ -64,17 +70,25 @@ fn doc_screenshots_match_inventories_exactly() {
             "id записи расходится со снимком {}",
             entry.screenshot
         );
-        assert!(!entry.feature.is_empty(), "пустой feature у {}", entry.id);
+        assert!(
+            ["screen", "state"].contains(&entry.class.as_str()),
+            "class {} вне множества screen/state: {}",
+            entry.id,
+            entry.class
+        );
         let screen = DOC_SCREENS
             .iter()
             .find(|s| s.name == stem)
             .unwrap_or_else(|| panic!("экран {} вне DOC_SCREENS", entry.id));
         let viewport = format!("{}x{}", screen.size.x as i32, screen.size.y as i32);
         assert_eq!(entry.viewport, viewport, "viewport записи {}", entry.id);
+        // feature привязан к файлу, setup — к сценарию, делающему снимок.
+        let block = snapshot_scenario_block(&feature_text(&entry.feature), &entry.screenshot);
         assert!(
-            features.contains(&format!("фикстура \"{}\"", entry.setup)),
-            "setup {} не встречается фикстурой в сценариях",
-            entry.setup
+            block.contains(&format!("фикстура \"{}\"", entry.setup)),
+            "setup {} не та фикстура у сценария снимка {}",
+            entry.setup,
+            entry.id
         );
     }
 }
