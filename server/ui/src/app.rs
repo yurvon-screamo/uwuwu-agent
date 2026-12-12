@@ -471,7 +471,7 @@ fn project_label(name: &str) -> egui::text::LayoutJob {
     };
     push(&mut job, "◈ ", theme::MINT);
     push(&mut job, &name.to_uppercase(), theme::MINT);
-    push(&mut job, "  ⌄", theme::TEXT_DIM);
+    // Шеврон рисует сам ComboBox — текстовый не нужен (двойной).
     job
 }
 
@@ -480,21 +480,31 @@ impl App {
         let current = self.project.clone();
         // Видимая подпись «Проект» убрана по слову владельца (#2368) —
         // доступное имя отдаём только дереву доступности (#2371).
-        egui::ComboBox::from_id_salt("project_combo")
-            .selected_text(project_label(&current))
-            .width(156.0)
-            .show_ui(ui, |ui| {
-                for p in self.projects.clone() {
-                    if ui.selectable_label(p == current, &p).clicked() {
-                        self.project = p;
-                        self.card = None;
-                        self.refresh_board();
-                        self.refresh_goals();
+        // Компактный бокс переключателя макета: тёмная заливка, волосная
+        // рамка, поля кнопки меньше дефолтных (scoped-стиль, #2370).
+        ui.scope(|ui| {
+            let style = ui.style_mut();
+            style.visuals.widgets.inactive.bg_fill = theme::alpha(theme::SURFACE_HIGH, 140);
+            style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, theme::BORDER);
+            style.visuals.widgets.hovered.bg_fill = theme::alpha(theme::SURFACE_HIGHEST, 180);
+            style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, theme::MINT);
+            style.spacing.button_padding = egui::vec2(10.0, 5.0);
+            let resp = egui::ComboBox::from_id_salt("project_combo")
+                .selected_text(project_label(&current))
+                .width(150.0)
+                .show_ui(ui, |ui| {
+                    for p in self.projects.clone() {
+                        if ui.selectable_label(p == current, &p).clicked() {
+                            self.project = p;
+                            self.card = None;
+                            self.refresh_board();
+                            self.refresh_goals();
+                        }
                     }
-                }
-            })
-            .response
-            .accessible_name("Проект");
+                })
+                .response;
+            resp.accessible_name("Проект");
+        });
     }
 
     fn tabs_row(&mut self, ui: &mut egui::Ui) {

@@ -468,7 +468,7 @@ impl App {
     ) -> (Option<i64>, bool) {
         let mut clicked: Option<i64> = None;
         let mut toggle_detail = false;
-        let min_col_w = 175.0;
+        let min_col_w = 205.0;
         ScrollArea::horizontal()
             .id_salt("board-detail-h")
             .auto_shrink([false, false])
@@ -539,7 +539,7 @@ impl App {
                 });
             return (clicked, toggle_detail);
         }
-        if detail && (columns_data.len() as f32 * 175.0) > ui.available_width() {
+        if detail && (columns_data.len() as f32 * 205.0) > ui.available_width() {
             return self.board_detail_scroll(ui, columns_data, detail);
         }
         ui.columns(columns_data.len(), |cols| {
