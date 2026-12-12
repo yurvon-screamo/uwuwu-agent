@@ -73,7 +73,7 @@ async fn complexity_edit_switches_the_live_session_model() {
             mock_env: &[],
             config_extra: MODELS,
             pre_state: None,
-            server_env: &[("UWUWU_MOCK_SEED", "stand:903:In Progress")],
+            server_env: &[("UWUWU_MOCK_SEED", "Задачи stand:903:In Progress")],
             capture_sessions: false,
         },
     )

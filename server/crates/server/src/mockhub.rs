@@ -1,5 +1,5 @@
 //! Мок-hub: доска/issues/поля в памяти (E2E-стенд без GitHub и rate-limit).
-//! Включается конфигом [hub] driver = "memory". Совместим с остальным
+//! Включается env UWUWU_HUB_DRIVER=memory. Совместим с остальным
 //! контуром: тик, MCP-инструменты, мок-агенты — всё через порты.
 
 use async_trait::async_trait;
@@ -9,6 +9,51 @@ use uwuwu_domain::{Depth, PrUrl, Priority, Slot, Status, Task, TaskFields};
 use uwuwu_usecase::{CommentRef, IssueView, RowRef};
 use uwuwu_usecase::{IssueFieldStore, TaskBoardRepo};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
+
+/// Имена полей сессий стенда (бывший github/fields, снесён с хабом #2349):
+/// мок несёт fm-карту полей для контура тика.
+pub const F_DEV_SESSION: &str = "Сессия dev";
+pub const F_REVIEW_SESSION: &str = "Сессия ревью";
+pub const F_PLAN_REVIEW_SESSION: &str = "Сессия план-ревью";
+pub const F_RESULT_REVIEW_SESSION: &str = "Сессия ревью кода";
+pub const F_TEST_REVIEW_SESSION: &str = "Сессия ревью тестов";
+pub const F_TEST_SESSION: &str = "Сессия тест";
+
+/// Канонические владельцы полей сессий. Design делит поле Dev.
+pub const SESSION_FIELD_SLOTS: [Slot; 5] = [
+    Slot::Dev,
+    Slot::PlanReview,
+    Slot::ResultReview,
+    Slot::TestReview,
+    Slot::Test,
+];
+
+/// Legacy-поле: имя для прогона, слот для мока.
+pub struct LegacyReviewSession {
+    pub field: &'static str,
+    pub slot: Slot,
+}
+
+pub const LEGACY_REVIEW_SESSION: LegacyReviewSession = LegacyReviewSession {
+    field: F_REVIEW_SESSION,
+    slot: Slot::PlanReview,
+};
+
+pub fn session_field_slot(field: &str) -> Option<Slot> {
+    SESSION_FIELD_SLOTS
+        .into_iter()
+        .find(|&slot| review_session_field(slot) == field)
+}
+
+pub fn review_session_field(slot: Slot) -> &'static str {
+    match slot {
+        Slot::Dev | Slot::Design => F_DEV_SESSION,
+        Slot::PlanReview => F_PLAN_REVIEW_SESSION,
+        Slot::ResultReview => F_RESULT_REVIEW_SESSION,
+        Slot::TestReview => F_TEST_REVIEW_SESSION,
+        Slot::Test => F_TEST_SESSION,
+    }
+}
 
 /// Состояние мок-хаба: строки «доски» (все имена досок → один стенд).
 #[derive(Default)]
@@ -934,169 +979,6 @@ fn record_history(state: &mut HubState, number: u64, body: &str) {
         });
 }
 
-/// Чистка доски (#1158) на стенде: item-id проксируется номером задачи,
-/// снос = метка `removed` (строка покидает read_board), undo снимает метку.
-#[async_trait]
-impl uwuwu_usecase::CleanBoardRepo for MemoryHub {
-    async fn fresh_index(
-        &self,
-        board: &str,
-    ) -> UsecaseResult<HashMap<u64, uwuwu_usecase::RowBinding>> {
-        self.with_state(|state| {
-            self.ensure_seed(state);
-            let mut map = HashMap::new();
-            for (number, task) in &state.tasks {
-                let on_board = !state.archived.contains_key(number)
-                    && !state.removed.contains_key(number)
-                    && state
-                        .board_tags
-                        .get(number)
-                        .map(|t| t == board)
-                        .unwrap_or(true);
-                if !on_board {
-                    continue;
-                }
-                let status_raw = uwuwu_usecase::status_name(task.status());
-                map.insert(
-                    *number,
-                    uwuwu_usecase::RowBinding {
-                        item_id: *number,
-                        status_raw: if status_raw.is_empty() {
-                            None
-                        } else {
-                            Some(status_raw.to_string())
-                        },
-                    },
-                );
-            }
-            Ok(map)
-        })
-    }
-
-    async fn fresh_issue(&self, number: u64) -> UsecaseResult<Option<uwuwu_usecase::IssueProbe>> {
-        self.with_state(|state| {
-            self.ensure_seed(state);
-            Ok(state.tasks.get(&number).map(|t| uwuwu_usecase::IssueProbe {
-                title: t.title().to_string(),
-                // state issue — носитель `closed` (close_issue_ext), не статус
-                // колонки: статусная модель доски и state issue независимы
-                open: !state.closed.contains_key(&number),
-                body: state.bodies.get(&number).cloned().unwrap_or_default(),
-            }))
-        })
-    }
-
-    async fn remove_row(&self, _board: &str, number: u64, item_id: u64) -> UsecaseResult<()> {
-        self.with_state(|state| {
-            // item-id прокси = номер: чужой id — 404-ветка прод-носителя
-            if item_id != number || !state.tasks.contains_key(&number) {
-                return Err(UsecaseError::Board(format!(
-                    "delete item #{number} (item {item_id}): не применилось (HTTP 404)"
-                )));
-            }
-            state.removed.insert(number, true);
-            Ok(())
-        })
-    }
-
-    async fn restore_row(
-        &self,
-        _board: &str,
-        number: u64,
-        status_raw: Option<&str>,
-    ) -> UsecaseResult<u64> {
-        self.with_state(|state| {
-            if !state.tasks.contains_key(&number) {
-                return Err(UsecaseError::Board(format!("mockhub: #{number} нет")));
-            }
-            state.removed.remove(&number);
-            if let Some(raw) = status_raw.filter(|s| !s.trim().is_empty()) {
-                let status = uwuwu_usecase::parse_status(raw);
-                if let Some(task) = state.tasks.get_mut(&number) {
-                    let _ = task.transition(status);
-                }
-            }
-            Ok(number)
-        })
-    }
-}
-
-/// Носитель rename-операции (#1447) на стенде: каталог опций в состоянии,
-/// распределение строк — как fresh_index (Raw-имя статуса строки).
-#[async_trait]
-impl uwuwu_usecase::BoardStatusRepo for MemoryHub {
-    async fn fresh_field(&self, _board: &str) -> UsecaseResult<uwuwu_usecase::StatusFieldImage> {
-        self.with_state(|state| {
-            self.ensure_seed(state);
-            Ok(uwuwu_usecase::StatusFieldImage {
-                field_node_id: "mfield".into(),
-                options: state
-                    .status_options
-                    .iter()
-                    .map(|(id, name)| uwuwu_usecase::StatusOption {
-                        id: id.clone(),
-                        name: name.clone(),
-                        color: None,
-                        description: None,
-                    })
-                    .collect(),
-            })
-        })
-    }
-
-    async fn fresh_distribution(&self, board: &str) -> UsecaseResult<HashMap<u64, Option<String>>> {
-        Ok(uwuwu_usecase::CleanBoardRepo::fresh_index(self, board)
-            .await?
-            .into_iter()
-            .map(|(number, binding)| (number, binding.status_raw))
-            .collect())
-    }
-
-    async fn rename(
-        &self,
-        image: &uwuwu_usecase::StatusFieldImage,
-        option_id: &str,
-        new_name: &str,
-    ) -> UsecaseResult<Vec<uwuwu_usecase::StatusOption>> {
-        self.with_state(|state| {
-            self.ensure_seed(state);
-            let exists = state.status_options.iter().any(|(id, _)| id == option_id)
-                && image.options.iter().any(|o| o.id == option_id);
-            if !exists {
-                return Err(UsecaseError::Board(format!(
-                    "rename: опция {option_id} не найдена в каталоге стенда"
-                )));
-            }
-            for o in state.status_options.iter_mut() {
-                if o.0 == option_id {
-                    o.1 = new_name.to_string();
-                }
-            }
-            Ok(image
-                .options
-                .iter()
-                .map(|o| uwuwu_usecase::StatusOption {
-                    name: if o.id == option_id {
-                        new_name.to_string()
-                    } else {
-                        o.name.clone()
-                    },
-                    ..o.clone()
-                })
-                .collect())
-        })
-    }
-
-    async fn verify_catalog(&self, _board: &str) -> UsecaseResult<Vec<(String, String)>> {
-        self.with_state(|state| {
-            self.ensure_seed(state);
-            Ok(state.status_options.clone())
-        })
-    }
-
-    fn invalidate_meta(&self, _board: &str) {}
-}
-
 #[async_trait]
 impl uwuwu_usecase::WikiRepo for MemoryHub {
     async fn doc_shas(&self) -> UsecaseResult<Vec<(String, String)>> {
@@ -1220,14 +1102,14 @@ impl IssueFieldStore for MemoryHub {
         self.with_state(|state| {
             let mut out = HashMap::new();
             if let Some(f) = state.fields.get(&number) {
-                for slot in crate::github::SESSION_FIELD_SLOTS {
-                    let name = crate::github::review_session_field(slot);
+                for slot in SESSION_FIELD_SLOTS {
+                    let name = review_session_field(slot);
                     if let Some(s) = f.session(slot) {
                         out.insert(name.into(), s.as_str().to_string());
                     }
                 }
                 // Legacy-когорта #1710: алиас план-слота остаётся на чтении.
-                let legacy = crate::github::LEGACY_REVIEW_SESSION;
+                let legacy = LEGACY_REVIEW_SESSION;
                 if let Some(s) = f.session(legacy.slot) {
                     out.insert(legacy.field.into(), s.as_str().to_string());
                 }
@@ -1293,8 +1175,8 @@ impl IssueFieldStore for MemoryHub {
             }
             let f = state.fields.entry(number).or_default();
             for (name, value) in patch {
-                let legacy = crate::github::LEGACY_REVIEW_SESSION;
-                let slot = crate::github::session_field_slot(name)
+                let legacy = LEGACY_REVIEW_SESSION;
+                let slot = session_field_slot(name)
                     .or_else(|| (*name == legacy.field).then_some(legacy.slot));
                 if let (Some(slot), Some(v)) = (slot, value) {
                     if let Some(s) = uwuwu_domain::SessionRef::parse(v) {
@@ -1913,7 +1795,7 @@ mod tests {
             .await
             .expect("поля");
         assert_eq!(
-            fields.get(crate::github::F_DEV_SESSION).map(String::as_str),
+            fields.get(F_DEV_SESSION).map(String::as_str),
             Some("ses_design1"),
             "Design-спавн виден как «Сессия dev»"
         );
@@ -2009,17 +1891,13 @@ mod tests {
         let hub = MemoryHub::with_seed(Some((10, Status::ReviewTesting)));
         hub.read_board("B").await.expect("сид");
         // Act
-        IssueFieldStore::store(
-            &hub,
-            10,
-            &[(crate::github::F_DEV_SESSION, Some("ses_dev".into()))],
-        )
-        .await
-        .expect("запись дев-поля");
+        IssueFieldStore::store(&hub, 10, &[(F_DEV_SESSION, Some("ses_dev".into()))])
+            .await
+            .expect("запись дев-поля");
         // Assert
         let fields = IssueFieldStore::load(&hub, 10).await.expect("поля");
         assert_eq!(
-            fields.get(crate::github::F_DEV_SESSION).map(String::as_str),
+            fields.get(F_DEV_SESSION).map(String::as_str),
             Some("ses_dev")
         );
         let task = hub.issue_fields(10).await.expect("issue_fields");
@@ -2036,7 +1914,7 @@ mod tests {
         // Arrange
         let hub = MemoryHub::with_seed(Some((12, Status::ReviewTesting)));
         hub.read_board("B").await.expect("сид");
-        let legacy = crate::github::LEGACY_REVIEW_SESSION;
+        let legacy = LEGACY_REVIEW_SESSION;
         // Act
         IssueFieldStore::store(&hub, 12, &[(legacy.field, Some("ses_plan".into()))])
             .await
@@ -2060,8 +1938,6 @@ mod tests {
     /// Перебор идёт по контракту — новый владелец попадает в пин сам.
     #[tokio::test]
     async fn every_canonical_session_field_roundtrips_to_its_owner() {
-        use crate::github::{review_session_field, SESSION_FIELD_SLOTS};
-
         // Arrange
         let hub = MemoryHub::with_seed(Some((13, Status::ReviewTesting)));
         hub.read_board("B").await.expect("сид");
@@ -2118,21 +1994,15 @@ mod tests {
         let fields = IssueFieldStore::load(&hub, 11).await.expect("поля");
         // Assert
         assert_eq!(
-            fields
-                .get(crate::github::F_PLAN_REVIEW_SESSION)
-                .map(String::as_str),
+            fields.get(F_PLAN_REVIEW_SESSION).map(String::as_str),
             Some("ses_plan")
         );
         assert_eq!(
-            fields
-                .get(crate::github::F_RESULT_REVIEW_SESSION)
-                .map(String::as_str),
+            fields.get(F_RESULT_REVIEW_SESSION).map(String::as_str),
             Some("ses_result")
         );
         assert_eq!(
-            fields
-                .get(crate::github::F_TEST_REVIEW_SESSION)
-                .map(String::as_str),
+            fields.get(F_TEST_REVIEW_SESSION).map(String::as_str),
             Some("ses_test")
         );
         // Act: снимаем только среднюю стадию
@@ -2142,20 +2012,16 @@ mod tests {
         let after = IssueFieldStore::load(&hub, 11).await.expect("поля после");
         // Assert
         assert_eq!(
-            after
-                .get(crate::github::F_PLAN_REVIEW_SESSION)
-                .map(String::as_str),
+            after.get(F_PLAN_REVIEW_SESSION).map(String::as_str),
             Some("ses_plan")
         );
         assert_eq!(
-            after.get(crate::github::F_RESULT_REVIEW_SESSION),
+            after.get(F_RESULT_REVIEW_SESSION),
             None,
             "result-поле снято"
         );
         assert_eq!(
-            after
-                .get(crate::github::F_TEST_REVIEW_SESSION)
-                .map(String::as_str),
+            after.get(F_TEST_REVIEW_SESSION).map(String::as_str),
             Some("ses_test")
         );
     }

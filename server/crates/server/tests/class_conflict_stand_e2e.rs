@@ -13,7 +13,7 @@ use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, stand_dir, Sta
 use serde_json::json;
 use std::time::{Duration, Instant};
 
-const SEED: &str = "stand:903:In Progress:high:0:classes=direct+ft";
+const SEED: &str = "Задачи stand:903:In Progress:high:0:classes=direct+ft";
 
 #[tokio::test]
 async fn class_pair_is_explained_once_and_parked() {

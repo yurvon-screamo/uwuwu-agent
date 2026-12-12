@@ -2,7 +2,7 @@
 
 ALWAYS RESPOND IN RUSSIAN.
 
-> Platform: hub — private repo `yurvon-screamo/uwuwu-hub` (GitHub): issues = tasks, Projects v2 = kanban boards; wiki docs live in PostgreSQL (uwuwu#2216) and are read/written via MCP `docs_*`, viewed at GET /wiki/<slug>. Agent transport — uwuwu MCP (uwuwu-server); env `UWUWU_HUB_REPO`. Tool contracts — the server's tools/list, not memory.
+> Platform: uwuwu-server task store in PostgreSQL (tasks, board statuses, wiki docs, goals); GitHub hosts only code and PRs. Wiki docs are read/written via MCP `docs_*`, viewed at GET /wiki/<slug>. Agent transport — uwuwu MCP (uwuwu-server); env `UWUWU_HUB_REPO`. Tool contracts — the server's tools/list, not memory.
 
 ## Start and working rules
 
@@ -75,5 +75,5 @@ After result-review approve → Testing; tester adds tests (branch commits, no p
 
 ## uwuwu knowledge base
 
-- UI — `https://github.com/yurvon-screamo/uwuwu-hub`; the wiki has Experience (experience articles) and Projects (project docs). Agents read/write via MCP; there are no local hub clones.
+- Wiki is viewed at GET /wiki/<slug> on agent.uwuwu.net behind the server gate; the wiki has Experience (experience articles) and Projects (project docs). Agents read/write via MCP; there are no local hub clones.
 - Knowledge carrier: AGENTS.md/persona every session; procedure — skill; answer — Experience/ADR canon; verbatim proof — task. State in instructions — never; contradiction with an article — dated append; article→skill promotion — manual audit only.

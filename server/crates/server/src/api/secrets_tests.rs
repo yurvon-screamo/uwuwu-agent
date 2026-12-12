@@ -27,8 +27,6 @@ fn hub_with_secrets(secrets: Arc<uwuwu_usecase::SecretsUseCase>) -> Arc<ToolHub>
         docs: base.docs.clone(),
         person: base.person.clone(),
         writer: base.writer.clone(),
-        clean: base.clean.clone(),
-        status: base.status.clone(),
         wiki: base.wiki.clone(),
         sessions: base.sessions.clone(),
         search: base.search.clone(),
@@ -205,8 +203,6 @@ async fn session_export_redacts_current_secret_values_on_wire_path() {
         docs: base.docs.clone(),
         person: base.person.clone(),
         writer: base.writer.clone(),
-        clean: base.clean.clone(),
-        status: base.status.clone(),
         wiki: base.wiki.clone(),
         sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
             ExportStubSessions { text: export_text },

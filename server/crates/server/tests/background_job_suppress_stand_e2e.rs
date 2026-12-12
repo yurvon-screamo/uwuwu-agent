@@ -93,7 +93,7 @@ async fn background_job_suppresses_stall_then_releases_when_job_ends() {
             mock_env: &[],
             config_extra: "",
             pre_state: None,
-            server_env: &[("UWUWU_MOCK_SEED", "stand:903:In Progress")],
+            server_env: &[("UWUWU_MOCK_SEED", "Задачи stand:903:In Progress")],
             capture_sessions: false,
         },
     )

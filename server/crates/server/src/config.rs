@@ -25,16 +25,20 @@ pub enum ModeCfg {
     Live,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct HubCfg {
-    pub repo: String,
-    /// "github" (деф.) | "memory" — мок-хаб для E2E-стенда без GitHub.
-    #[serde(default = "default_hub_driver")]
-    pub driver: String,
-}
+/// Драйвер хаба: прод всегда PostgreSQL; memory — только стенды через env.
+pub const ENV_HUB_DRIVER: &str = "UWUWU_HUB_DRIVER";
 
-fn default_hub_driver() -> String {
-    "github".into()
+/// Memory-хаб запрошен явно env UWUWU_HUB_DRIVER=memory (стенды); иное
+/// непустое значение, кроме postgres, — отказ старта.
+pub fn hub_memory_env() -> Result<bool, ConfigError> {
+    match std::env::var(ENV_HUB_DRIVER) {
+        Ok(v) if v == "memory" => Ok(true),
+        Ok(v) if v.is_empty() || v == "postgres" => Ok(false),
+        Ok(v) => Err(ConfigError::Validation(format!(
+            "{ENV_HUB_DRIVER}={v:?}: допустимы только memory/postgres"
+        ))),
+        Err(_) => Ok(false),
+    }
 }
 
 fn default_session_page_limit() -> usize {
@@ -116,29 +120,6 @@ pub struct PeakCfg {
 pub struct PolicyCfg {
     pub cup: usize,
     pub peak: PeakCfg,
-}
-
-/// Инцидент-сигнализация сталл-детекта (#1281): массовость эскалаций за
-/// окно — один ТГ-сигнал владельцу. Секция отсутствует — off (safe default).
-#[derive(Debug, Clone, Deserialize)]
-pub struct NotifyCfg {
-    /// Имя env-переменной с токеном ТГ-бота (само значение — env, не конфиг).
-    pub tg_token_env: String,
-    /// Chat id получателя сигналов.
-    pub tg_chat_id: i64,
-    /// Таймаут HTTP-клиента ТГ (#2318 S1: переехал из [bots] — клиент
-    /// сигнализации его единственный потребитель). Дефолт — продовая
-    /// величина 35с; секции [notify] нет — сигнализация off, значение
-    /// снапшота берётся из DEFAULT_TG_HTTP_TIMEOUT_SECS.
-    #[serde(default = "default_tg_http_timeout_secs")]
-    pub tg_http_timeout_secs: u64,
-}
-
-/// Продовая величина таймаута ТГ-клиента (была [bots] tg_http_timeout_secs).
-pub const DEFAULT_TG_HTTP_TIMEOUT_SECS: u64 = 35;
-
-fn default_tg_http_timeout_secs() -> u64 {
-    DEFAULT_TG_HTTP_TIMEOUT_SECS
 }
 
 /// Проба квоты подписки провайдера моделей (#1477): гейт лимитной тишины
@@ -259,11 +240,10 @@ fn default_compact_cooldown_min() -> u64 {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ProjectCfg {
     pub name: String,
-    /// Доска/репозиторий/чекаут/env — все четыре либо заданы (проект
+    /// Репозиторий/чекаут/env — все три либо заданы (проект
     /// конвейера), либо все пусты (запись-владелец бакета секретов без
     /// доски и спавнов, #1892 NFT-4); смешанный набор — отказ старта.
-    #[serde(default)]
-    pub board: Option<String>,
+    /// Доска (BoardPlan.board) выводится из имени проекта в коде (#2349).
     #[serde(default)]
     pub repo: Option<String>,
     /// Мастер-чекаут проекта на исполнителе (cwd bootstrap-сессии).
@@ -282,12 +262,6 @@ pub struct Config {
     pub mode: ModeCfg,
     #[serde(default = "default_poll")]
     pub poll_sec: u64,
-    /// Клин холодного ящика (#1293): терминальные строки, закрытые
-    /// строго старше этого числа суток, архивируются sidecar-тиком.
-    /// 0 = клин выключен (дефолт кода; боевой конфиг — санкция владельца
-    /// «старше недели»).
-    #[serde(default)]
-    pub sweep_days: u32,
     /// env-gc (#1431): снос env терминальных строк, чей issue закрыт
     /// строго старше этого числа часов (боевой 1 = «строго больше 1 ч»).
     /// 0 = выключен (дефолт кода — kill-switch).
@@ -300,7 +274,6 @@ pub struct Config {
     pub env_gc_observe: bool,
     #[serde(default = "default_port")]
     port: u16,
-    pub hub: HubCfg,
     pub executor: ExecutorCfg,
     /// Дополнительные именованные исполнители (#1203); пусто — один
     /// дефолтный исполнитель, как раньше.
@@ -308,9 +281,6 @@ pub struct Config {
     pub executors: Vec<NamedExecutorCfg>,
     pub policy: PolicyCfg,
     pub project: Vec<ProjectCfg>,
-    /// ТГ-сигнализация инцидентов сталл-детекта (#1281); нет секции — off.
-    #[serde(default)]
-    pub notify: Option<NotifyCfg>,
     /// Автокомпакт вечных сессий ботов (#1221); нет секции — off.
     #[serde(default)]
     pub compact: Option<CompactCfg>,
@@ -380,15 +350,12 @@ pub struct SearchCfg {
 #[serde(deny_unknown_fields)]
 pub struct PipelineCfg {
     pub peak_provider: String,
-    pub sweep_batch_cap: usize,
     pub budget_floor: u64,
     pub env_gc_batch_cap: usize,
     pub env_gc_verdict_deadline_ms: u64,
     pub env_gc_bootstrap_delete_attempts: u32,
-    pub clean_batch_cap: usize,
     pub slot_session_live_ms: u64,
     pub review_round_cap: u32,
-    pub clean_journal_cap: usize,
     pub spawn_cooldown_ms: u64,
     pub stall_silence_ms: u64,
     pub stall_ping_every_ms: u64,
@@ -416,7 +383,6 @@ pub struct PipelineCfg {
     pub executor_unavailable_cooldown_ms: u64,
     pub task_env_command_budget_ms: u64,
     pub verify_attempts: usize,
-    pub verify_pause_ms: u64,
     pub state_cap: usize,
     pub spawns_max_per_hour: usize,
     pub spawn_budget_window_ms: u64,
@@ -584,8 +550,6 @@ impl Config {
         uwuwu_usecase::RuntimeValues {
             poll_sec: self.poll_sec,
             verify_attempts: self.pipeline.verify_attempts,
-            verify_pause_ms: self.pipeline.verify_pause_ms,
-            clean_cap: self.pipeline.clean_batch_cap,
             spawns_max_per_hour: self.pipeline.spawns_max_per_hour,
             sidecar_timeout_ms: self.pipeline.sidecar_timeout_ms,
             default_project: self.api.default_project.clone(),
@@ -599,10 +563,6 @@ impl Config {
             session_page_limit: self.executor.session_page_limit,
             session_max_pages: self.executor.session_max_pages,
             gate_http_timeout_secs: self.executor.gate_http_timeout_secs,
-            tg_http_timeout_secs: self
-                .notify
-                .as_ref()
-                .map_or(DEFAULT_TG_HTTP_TIMEOUT_SECS, |n| n.tg_http_timeout_secs),
             semantic_sync_budget: self.search.semantic_sync_budget,
             embed_model: self.search.embed_model.clone(),
             embed_dims: self.search.embed_dims,
@@ -621,7 +581,6 @@ impl Config {
             db_lock_timeout_secs: self.db.lock_timeout_secs,
             slot_session_live_ms: self.pipeline.slot_session_live_ms,
             review_round_cap: self.pipeline.review_round_cap,
-            clean_journal_cap: self.pipeline.clean_journal_cap,
             spawn_cooldown_ms: self.pipeline.spawn_cooldown_ms,
             stall_silence_ms: self.pipeline.stall_silence_ms,
             stall_ping_every_ms: self.pipeline.stall_ping_every_ms,
@@ -693,7 +652,6 @@ impl Config {
         self.validate_api()?;
         self.validate_github()?;
         self.validate_blob()?;
-        self.validate_notify()?;
         Ok(())
     }
 
@@ -798,7 +756,6 @@ impl Config {
         for (name, ok) in [
             ("review_round_cap", p.review_round_cap > 0),
             ("slot_session_live_ms", p.slot_session_live_ms > 0),
-            ("clean_journal_cap", p.clean_journal_cap > 0),
             ("spawn_cooldown_ms", p.spawn_cooldown_ms > 0),
             ("stall_silence_ms", p.stall_silence_ms > 0),
             ("stall_ping_every_ms", p.stall_ping_every_ms > 0),
@@ -829,7 +786,6 @@ impl Config {
             ("memory_snapshot_period_ms", p.memory_snapshot_period_ms > 0),
             ("sidecar_timeout_ms", p.sidecar_timeout_ms > 0),
             ("budget_floor", p.budget_floor > 0),
-            ("sweep_batch_cap", p.sweep_batch_cap > 0),
             ("env_gc_batch_cap", p.env_gc_batch_cap > 0),
             (
                 "env_gc_verdict_deadline_ms",
@@ -839,9 +795,7 @@ impl Config {
                 "env_gc_bootstrap_delete_attempts",
                 p.env_gc_bootstrap_delete_attempts > 0,
             ),
-            ("clean_batch_cap", p.clean_batch_cap > 0),
             ("verify_attempts", p.verify_attempts > 0),
-            ("verify_pause_ms", p.verify_pause_ms > 0),
             (
                 "session_lost_escalate_after",
                 p.session_lost_escalate_after > 0,
@@ -1009,19 +963,6 @@ impl Config {
         Ok(())
     }
 
-    /// Старт-проверки секции [notify] (#2318 S1): включённая секция с
-    /// нулевым таймаутом ТГ-клиента — опечатка, а не «без таймаута».
-    fn validate_notify(&self) -> Result<(), ConfigError> {
-        if let Some(n) = &self.notify {
-            if n.tg_http_timeout_secs == 0 {
-                return Err(ConfigError::Validation(
-                    "[notify] tg_http_timeout_secs должен быть > 0".into(),
-                ));
-            }
-        }
-        Ok(())
-    }
-
     /// Старт-проверки секции [blob] (uwuwu#1798).
     fn validate_blob(&self) -> Result<(), ConfigError> {
         let b = &self.blob;
@@ -1071,18 +1012,6 @@ impl Config {
             }
         }
         self.validate_oauth()?;
-        // env-gc (#1431): снос обязан успевать до архивации строки в
-        // холодный ящик — иначе env уходит в сироты вне досягаемости
-        // доски. sweep_days = 0 (клин выключен) — инвариант не применим.
-        if self.env_gc_hours > 0
-            && self.sweep_days > 0
-            && u64::from(self.env_gc_hours) >= u64::from(self.sweep_days) * 24
-        {
-            return Err(ConfigError::Validation(format!(
-                "env_gc_hours ({}) обязан быть меньше sweep_days ({}) × 24: снос env должен успеть до архивации строки",
-                self.env_gc_hours, self.sweep_days
-            )));
-        }
         if !self.executor.url.starts_with("http") {
             return Err(ConfigError::Validation("executor.url не http(s)".into()));
         }
@@ -1109,20 +1038,20 @@ impl Config {
         for p in &self.project {
             if p.name.is_empty() {
                 return Err(ConfigError::Validation(
-                    "проект без имени: {name,board,repo}".into(),
+                    "проект без имени: {name,repo}".into(),
                 ));
             }
-            // #1892 NFT-5: запись-«владелец бакета» (board/repo/checkout/
+            // #1892 NFT-5: запись-«владелец бакета» (repo/checkout/
             // env_root все пусты) легальна; смешанный набор — отказ старта:
             // полупроект конвейера не должен тихо терять спавны.
-            let fields = [&p.board, &p.repo, &p.checkout, &p.env_root];
+            let fields = [&p.repo, &p.checkout, &p.env_root];
             let present = fields
                 .iter()
                 .filter(|f| f.as_deref().is_some_and(|v| !v.trim().is_empty()))
                 .count();
-            if present != 0 && present != 4 {
+            if present != 0 && present != 3 {
                 return Err(ConfigError::Validation(format!(
-                    "проект «{}»: поля {{board,repo,checkout,env_root}} либо все заданы, либо все пусты (запись-владелец бакета, #1892)",
+                    "проект «{}»: поля {{repo,checkout,env_root}} либо все заданы, либо все пусты (запись-владелец бакета, #1892)",
                     p.name
                 )));
             }
@@ -1270,7 +1199,7 @@ impl Config {
         };
         // PostgreSQL вики (uwuwu#2216): вне memory-стенда DATABASE_URL
         // обязателен — тихого ухода на GitHub-вики больше нет.
-        let database_url = if self.hub.driver == "memory" {
+        let database_url = if hub_memory_env()? {
             non_empty_env(ENV_DATABASE_URL).unwrap_or_default()
         } else {
             non_empty_env(ENV_DATABASE_URL).ok_or_else(|| {
@@ -1287,22 +1216,6 @@ impl Config {
             oauth_login_password,
             database_url,
         })
-    }
-
-    /// ТГ-сигнализация инцидентов конвейера: сталл-детект (#1281),
-    /// деградация executor'а (#1312). Секция не задана — off; задана,
-    /// а env пуст — честная ошибка старта (канон секретов).
-    pub fn tg_notify(&self) -> Result<Option<(String, i64)>, ConfigError> {
-        match &self.notify {
-            None => Ok(None),
-            Some(n) => match non_empty_env(&n.tg_token_env) {
-                Some(token) => Ok(Some((token, n.tg_chat_id))),
-                None => Err(ConfigError::Validation(format!(
-                    "{} обязателен (инцидент-сигнализация ТГ)",
-                    n.tg_token_env
-                ))),
-            },
-        }
     }
 
     /// Путь state-файла: env > рядом с конфигом.
@@ -1325,9 +1238,9 @@ impl Config {
             if !names.insert(name.to_string()) {
                 return Err(format!("проект «{name}» уже в конфиге"));
             }
-            // #1892 NFT-5: запись-владелец бакета (все четыре поля пусты)
+            // #1892 NFT-5: запись-владелец бакета (все три поля пусты)
             // в план тика не попадает — доски и спавнов у неё нет.
-            let full = [&p.board, &p.repo, &p.checkout, &p.env_root]
+            let full = [&p.repo, &p.checkout, &p.env_root]
                 .iter()
                 .all(|f| f.as_deref().is_some_and(|v| !v.trim().is_empty()));
             if !full {
@@ -1358,12 +1271,14 @@ impl Config {
                 .iter()
                 .filter_map(|p| {
                     // Записи-владельцы бакетов (#1892) в план тика не попадают.
-                    let full = [&p.board, &p.repo, &p.checkout, &p.env_root]
+                    let full = [&p.repo, &p.checkout, &p.env_root]
                         .iter()
                         .all(|f| f.as_deref().is_some_and(|v| !v.trim().is_empty()));
                     full.then(|| BoardPlan {
                         project: p.name.trim().to_string(),
-                        board: p.board.as_deref().unwrap_or_default().trim().to_string(),
+                        // Доска выводится из имени (#2349): строки-ключи
+                        // состояния server_state не меняются.
+                        board: format!("Задачи {}", p.name.trim()),
                         repo: p.repo.as_deref().unwrap_or_default().trim().to_string(),
                         checkout: p.checkout.as_deref().unwrap_or_default().trim().to_string(),
                         env_root: p.env_root.as_deref().unwrap_or_default().trim().to_string(),
@@ -1532,8 +1447,6 @@ pub(crate) mod tests {
     fn rejects_empty_projects() {
         let raw = r#"
             mode = "observe"
-            [hub]
-            repo = "a/b"
             [executor]
             name = "node-a"
             url = "http://127.0.0.1:1"
@@ -1550,8 +1463,6 @@ pub(crate) mod tests {
         // repo без owner/ — домен отклоняет при сборке плана (не в рантайме)
         let raw = r#"
             mode = "observe"
-            [hub]
-            repo = "a/b"
             [executor]
             name = "node-a"
             url = "http://127.0.0.1:1"
@@ -1560,7 +1471,6 @@ pub(crate) mod tests {
             peak = { enabled = false, start_min = 0, end_min = 0 }
             [[project]]
             name = "p"
-            board = "B"
             repo = "просто-имя"
             checkout = "/c"
             env_root = "/e"
@@ -1573,8 +1483,6 @@ pub(crate) mod tests {
     fn base_two_projects() -> String {
         r#"
             mode = "observe"
-            [hub]
-            repo = "a/b"
             [executor]
             name = "node-a"
             url = "http://127.0.0.1:1"
@@ -1583,7 +1491,6 @@ pub(crate) mod tests {
             peak = { enabled = false, start_min = 0, end_min = 0 }
             [[project]]
             name = "uwuwu"
-            board = "B1"
             repo = "o/r"
             checkout = "/c1"
             env_root = "/e"
@@ -1681,12 +1588,9 @@ pub(crate) mod tests {
     }
 
     fn minimal() -> String {
-        // минимально валидный конфиг для notify-кейсов (tg_notify не ходит
-        // в проекты/исполнителей — каркас только под serde/validate)
+        // минимально валидный конфиг для кейсов загрузки
         r#"
 mode = "observe"
-[hub]
-repo = "a/b"
 [executor]
 name = "node-a"
 url = "http://127.0.0.1:1"
@@ -1695,38 +1599,11 @@ cup = 7
 peak = { enabled = false, start_min = 0, end_min = 0 }
 [[project]]
 name = "p"
-board = "B"
 repo = "a/c"
 checkout = "/tmp/co"
 env_root = "/tmp/env"
 "#
         .to_string()
-    }
-
-    /// Срез 5 #1281: секция [notify] не задана — сигнализация off.
-    #[test]
-    fn notify_absent_section_is_off() {
-        let cfg = parse_test_config(&minimal()).expect("toml парсится");
-        let notify = cfg.tg_notify().expect("off-вариант не ошибка старта");
-        assert!(notify.is_none(), "нет [notify] — сигнализация off");
-    }
-
-    /// Секция задана, а env пуст — честная ошибка старта (канон секретов).
-    #[test]
-    fn notify_section_without_env_fails_startup() {
-        let raw = format!(
-            "{}\n[notify]\ntg_token_env = \"UWUWU_TEST_NOTIFY_ABSENT\"\ntg_chat_id = 42\n",
-            minimal()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        let err = cfg
-            .tg_notify()
-            .expect_err("секция без env должна валить старт");
-        assert!(
-            err.to_string().contains("UWUWU_TEST_NOTIFY_ABSENT"),
-            "имя env в тексте ошибки: {err}"
-        );
-        assert!(err.to_string().contains("конфиг:"), "каноничный префикс");
     }
 
     /// Шов [oauth] (#1814): секция есть, env пуст — громкая ошибка старта.
@@ -1779,22 +1656,6 @@ env_root = "/tmp/env"
         );
     }
 
-    /// Секция + env — пара (токен, chat) для TelegramClient.
-    #[test]
-    fn notify_section_with_env_returns_token_and_chat() {
-        // env — глобал процесса: ключ уникален тестам модуля, чистим в конце
-        const KEY: &str = "UWUWU_TEST_NOTIFY_PRESENT";
-        std::env::set_var(KEY, "tok-123");
-        let raw = format!(
-            "{}\n[notify]\ntg_token_env = \"{KEY}\"\ntg_chat_id = 42\n",
-            minimal()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        let notify = cfg.tg_notify().expect("env задан — пара читается");
-        assert_eq!(notify, Some(("tok-123".to_string(), 42)));
-        std::env::remove_var(KEY);
-    }
-
     /// #1273: TOML-ключ `port` задаёт порт HTTP-сервера. PORT — глобал
     /// процесса, cargo test гоняет тесты параллельно в одном процессе,
     /// поэтому все env-чувствительные фазы port() живут в одном тесте —
@@ -1842,46 +1703,6 @@ env_root = "/tmp/env"
         assert_eq!(cfg.env_gc_hours, 0, "дефолт кода — выключен");
         assert!(cfg.env_gc_observe, "дефолт кода — observe");
         cfg.validate().expect("дефолты валидны");
-    }
-
-    #[test]
-    fn rejects_env_gc_hours_not_older_than_sweep_days() {
-        // Инвариант порядка «снос через час ≪ архивация 7 суток» (#1431):
-        // env_gc_hours ≥ sweep_days × 24 при живом клине — громкий старт.
-        // Голые ключи — строго до base (после [[project]] они легли бы
-        // в таблицу проекта)
-        let raw = format!(
-            "sweep_days = 1\nenv_gc_hours = 24\n{}\n",
-            base_two_projects()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        let err = cfg.validate().expect_err("инвариант порядка обязан падать");
-        assert!(err.to_string().contains("env_gc_hours"), "{err}");
-    }
-
-    #[test]
-    fn env_gc_hours_below_sweep_window_is_valid() {
-        // Часовой порог укладывается в суточное окно архивации:
-        // 23 ч < 1 сут × 24 — старт разрешён.
-        let raw = format!(
-            "sweep_days = 1\nenv_gc_hours = 23\n{}\n",
-            base_two_projects()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        cfg.validate().expect("порог меньше окна архивации");
-    }
-
-    #[test]
-    fn env_gc_hours_valid_when_sweep_disabled() {
-        // sweep_days = 0 (клин выключен): строки не уходят в архив,
-        // сирот не бывает — инвариант порядка не применим
-        let raw = format!(
-            "sweep_days = 0\nenv_gc_hours = 1\n{}\n",
-            base_two_projects()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        cfg.validate()
-            .expect("клин выключен — инвариант не применим");
     }
 
     // ——— носители кода конвейера (#1333) ———
@@ -2151,8 +1972,6 @@ env_root = "/tmp/env"
             ("env_gc_batch_cap", "pipeline"),
             ("max_bytes", "blob"),
             ("put_sign_ttl_secs", "blob"),
-            ("sweep_batch_cap", "pipeline"),
-            ("verify_pause_ms", "pipeline"),
             ("analyst_cycle_limit", "pipeline"),
             ("analyst_review_cooldown_ms", "pipeline"),
             ("analyst_wave_cooldown_ms", "pipeline"),
@@ -2160,8 +1979,6 @@ env_root = "/tmp/env"
             ("batch_total_secs", "search"),
             ("card_comments", "api"),
             ("chunk_chars", "search"),
-            ("clean_batch_cap", "pipeline"),
-            ("clean_journal_cap", "pipeline"),
             ("connect_secs", "search"),
             ("pool_size", "db"),
             ("connect_timeout_secs", "db"),
@@ -2231,27 +2048,12 @@ env_root = "/tmp/env"
             ("verify_attempts", "pipeline"),
             ("verify_gql_attempts", "github"),
             ("verify_gql_pause_ms", "github"),
-            ("verify_pause_ms", "pipeline"),
         ] {
             let err = load_with_override(key, section, toml::Value::Integer(0))
                 .expect_err("нуль ключа отклонён на загрузке");
             assert!(err.to_string().contains(key), "{key}: {err}");
             assert!(err.to_string().contains(section), "{section}: {err}");
         }
-    }
-
-    /// #2318 S1: нулевой таймаут ТГ-клиента в [notify] — отказ с именем
-    /// ключа (секции [notify] в носителе может не быть — отдельный путь,
-    /// не через load_with_override).
-    #[test]
-    fn zero_tg_http_timeout_in_notify_is_rejected_on_load() {
-        let src = format!(
-            "{}\n[notify]\ntg_token_env = \"UWUWU_TEST_NOTIFY_ABSENT\"\ntg_chat_id = 42\ntg_http_timeout_secs = 0\n",
-            committed_config()
-        );
-        let err = load_text(&src).expect_err("нуль tg_http_timeout_secs отклонён");
-        assert!(err.to_string().contains("tg_http_timeout_secs"), "{err}");
-        assert!(err.to_string().contains("notify"), "{err}");
     }
 
     /// uwuwu#1726: пустой слаг персоны ломает person_show — отказ на загрузке.
@@ -2459,7 +2261,7 @@ env_root = "/tmp/env"
         );
 
         let mixed = format!(
-            "{}\n[[project]]\nname = \"mixed\"\nboard = \"Задачи mixed\"\n",
+            "{}\n[[project]]\nname = \"mixed\"\nrepo = \"o/mixed\"\n",
             committed_config()
         );
         let cfg = parse_test_config(&mixed).expect("конфиг парсится");
