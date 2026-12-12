@@ -303,12 +303,8 @@ pub(crate) const DEPTH_OPTIONS: [(&str, &str); 3] = [
     ("fast", "Быстрый"),
 ];
 
-/// Выпадашка enum-поля (#2368): в закрытом виде — та же подпись, что в списке.
-pub(crate) fn enum_combo(ui: &mut egui::Ui, id: &str, value: &mut String, opts: &[(&str, &str)]) {
-    enum_combo_w(ui, id, value, opts, 260.0);
-}
-
-/// Та же выпадашка с явной шириной (колонки модалок макета, #2370).
+/// Выпадашка enum-поля (#2368): в закрытом виде — та же подпись, что в списке;
+/// ширина явная (колонки модалок/параметров макета, #2370).
 pub(crate) fn enum_combo_w(
     ui: &mut egui::Ui,
     id: &str,
@@ -509,10 +505,37 @@ impl App {
         self.projects = vec!["uwuwu".to_string()];
     }
 
-    /// Сид открытой карточки для снапшотов (#2373).
-    pub fn debug_seed_card(&mut self, card: crate::api::TaskCard) {
-        self.card = Some(card);
+    /// Тестовые сиды остальных экранов для снапшотов (#2370).
+    pub fn debug_seed_goals(&mut self, goals: Vec<GoalRow>) {
+        self.goals = goals;
+        self.tab = Tab::Goals;
         self.projects = vec!["uwuwu".to_string()];
+    }
+
+    pub fn debug_seed_crons(&mut self, crons: Vec<CronRow>) {
+        self.crons = crons;
+        self.tab = Tab::Schedule;
+        self.projects = vec!["uwuwu".to_string()];
+    }
+
+    pub fn debug_seed_card(&mut self, card: TaskCard) {
+        self.card = Some(card);
+        self.tab = Tab::Board;
+        self.projects = vec!["uwuwu".to_string()];
+    }
+
+    pub fn debug_open_new_task(&mut self) {
+        self.new_task.open = true;
+        self.projects = vec!["uwuwu".to_string()];
+    }
+
+    pub fn debug_open_reason_reopen(&mut self, number: i64) {
+        self.reason_modal = ReasonModal {
+            open: true,
+            action: "reopen".into(),
+            number,
+            reason: "МCP-сервер перезапущен, токен обновлён.".into(),
+        };
     }
 }
 

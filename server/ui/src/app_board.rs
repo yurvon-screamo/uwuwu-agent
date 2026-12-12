@@ -1,7 +1,7 @@
 //! Доска и карточка задачи (#1531 С7): рендер колонок и карточки.
 
 use super::app::{
-    actor_label, enum_combo, group_of, stage_label, App, ReasonModal, COMPLEXITY_OPTIONS,
+    actor_label, enum_combo_w, group_of, stage_label, App, ReasonModal, COMPLEXITY_OPTIONS,
     DEPTH_OPTIONS, GROUPS, KIND_OPTIONS, PRIORITY_OPTIONS, STATUSES,
 };
 use crate::api::TaskRow;
@@ -108,7 +108,7 @@ impl App {
         // Ширина карточки = ширина колонки/стека минус рамка и поля (#2368):
         // без явного ограничения Frame растягивается по самому длинному
         // слову заголовка и уезжает за край на узком экране.
-        let max_w = (ui.available_width() - 18.0).max(40.0);
+        let max_w = (ui.available_width() - 24.0).max(40.0);
         let mut num_clicked = false;
         // Карточка макета (#2370): полупрозрачная поверхность поверх
         // атмосферы; в «Требует внимания» — красноватые тон и рамка.
@@ -164,42 +164,44 @@ impl App {
                                 .wrap_mode(egui::TextWrapMode::Wrap),
                         );
                     });
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                     // Пилюли свойств (#2370 + #2373): приоритет, тип, сложность —
                     // подписи из канонических опций, цвета макета; стадия или
-                    // человеческий статус — пилюля следом.
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let prio_raw = if t.priority.is_empty() {
-                            "medium"
-                        } else {
-                            &t.priority
-                        };
-                        let (_, ppill) = theme::priority_pill(prio_raw);
-                        crate::widgets::pill(ui, option_label(prio_raw, &PRIORITY_OPTIONS), &ppill);
-                        let kind_raw = t.kind.as_deref().unwrap_or("feature");
-                        let (_, kpill) = theme::kind_pill(kind_raw);
-                        crate::widgets::pill(ui, option_label(kind_raw, &KIND_OPTIONS), &kpill);
-                        let cx_raw = if t.complexity.is_empty() {
-                            "regular"
-                        } else {
-                            &t.complexity
-                        };
-                        crate::widgets::pill(
-                            ui,
-                            option_label(cx_raw, &COMPLEXITY_OPTIONS),
-                            &theme::pill_dim(),
-                        );
-                        if let Some(stage) = &t.stage_slot {
-                            crate::widgets::pill(ui, stage_label(stage), &theme::pill(theme::SKY));
-                        } else {
-                            crate::widgets::pill(
-                                ui,
-                                status_label(&t.status),
-                                &theme::pill(theme::status_accent(&t.status)),
-                            );
-                        }
-                    });
+                    // человеческий статус — пилюля следом. Упаковка по ширине
+                    // карточки — pill_pack (horizontal_wrapped здесь не жмёт).
+                    let prio_raw = if t.priority.is_empty() {
+                        "medium"
+                    } else {
+                        &t.priority
+                    };
+                    let (_, ppill) = theme::priority_pill(prio_raw);
+                    let kind_raw = t.kind.as_deref().unwrap_or("feature");
+                    let (_, kpill) = theme::kind_pill(kind_raw);
+                    let cx_raw = if t.complexity.is_empty() {
+                        "regular"
+                    } else {
+                        &t.complexity
+                    };
+                    let stage_item = match &t.stage_slot {
+                        Some(s) => (stage_label(s).to_string(), theme::pill(theme::SKY)),
+                        None => (
+                            status_label(&t.status).to_string(),
+                            theme::pill(theme::status_accent(&t.status)),
+                        ),
+                    };
+                    crate::widgets::pill_pack(
+                        ui,
+                        max_w,
+                        vec![
+                            (option_label(prio_raw, &PRIORITY_OPTIONS).to_string(), ppill),
+                            (option_label(kind_raw, &KIND_OPTIONS).to_string(), kpill),
+                            (
+                                option_label(cx_raw, &COMPLEXITY_OPTIONS).to_string(),
+                                theme::pill_dim(),
+                            ),
+                            stage_item,
+                        ],
+                    );
                 });
             })
             .response;
@@ -291,6 +293,7 @@ impl App {
         salt: String,
         rows: &[TaskRow],
         detail: bool,
+        fill_height: bool,
     ) -> (Option<i64>, bool) {
         let danger = name == "Требуется внимания";
         let mut clicked: Option<i64> = None;
@@ -315,12 +318,23 @@ impl App {
                 ui.separator();
                 ScrollArea::vertical()
                     .id_salt(salt)
-                    .auto_shrink([false, false])
+                    // Мобильный стек: колонка по контенту, не на весь вьюпорт.
+                    .auto_shrink([!fill_height, !fill_height])
                     .show(ui, |ui| {
                         if rows.is_empty() {
                             ui.vertical_centered(|ui| {
-                                ui.add_space((ui.available_height() * 0.35).max(0.0));
+                                // Десктоп: пусто по центру колонки; мобильный
+                                // стек: компактная строка, без растяжки.
+                                let sp = if fill_height {
+                                    (ui.available_height() * 0.35).max(0.0)
+                                } else {
+                                    8.0
+                                };
+                                ui.add_space(sp);
                                 ui.label(RichText::new("пусто").color(theme::TEXT_DIM));
+                                if !fill_height {
+                                    ui.add_space(8.0);
+                                }
                             });
                         }
                         for t in rows {
@@ -350,8 +364,14 @@ impl App {
                 .id_salt("board-stack")
                 .show(ui, |ui| {
                     for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                        let (c, t) =
-                            Self::column_frame(ui, name, format!("board-stack-{ci}"), rows, detail);
+                        let (c, t) = Self::column_frame(
+                            ui,
+                            name,
+                            format!("board-stack-{ci}"),
+                            rows,
+                            detail,
+                            false,
+                        );
                         if let Some(n) = c {
                             clicked = Some(n);
                         }
@@ -364,7 +384,8 @@ impl App {
         ui.columns(columns_data.len(), |cols| {
             for (ci, (name, rows)) in columns_data.iter().enumerate() {
                 let col = &mut cols[ci];
-                let (c, t) = Self::column_frame(col, name, format!("board-col-{ci}"), rows, detail);
+                let (c, t) =
+                    Self::column_frame(col, name, format!("board-col-{ci}"), rows, detail, true);
                 if let Some(n) = c {
                     clicked = Some(n);
                 }
@@ -527,7 +548,7 @@ impl App {
         opts: &[(&str, &str)],
     ) {
         let mut v = current.clone();
-        enum_combo(ui, id, &mut v, opts);
+        enum_combo_w(ui, id, &mut v, opts, 210.0);
         if v != current {
             self.params_patch(card, serde_json::json!({ field: v }));
         }
@@ -701,13 +722,23 @@ impl App {
             });
         });
         ui.add_space(6.0);
-        // Вкладки: «Все» + присутствующие роли в каноническом порядке.
+        // Вкладки: «Все» + присутствующие роли в каноническом порядке;
+        // роли вне списка (system/unknown/кастом) — следом по алфавиту.
         let mut tabs: Vec<String> = vec!["Все".to_string()];
         for k in TAB_KINDS {
             if card.comments.iter().any(|c| c.actor_kind == *k) {
                 tabs.push(k.to_string());
             }
         }
+        let mut extra: Vec<String> = card
+            .comments
+            .iter()
+            .map(|c| c.actor_kind.clone())
+            .filter(|k| !tabs.contains(k))
+            .collect();
+        extra.sort();
+        extra.dedup();
+        tabs.extend(extra);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             for f in tabs {
@@ -850,7 +881,13 @@ impl App {
         ui.add_space(10.0);
         crate::widgets::eyebrow(ui, "◈", &format!("TASK  //  ЗАДАЧА-{}", card.number));
         ui.add_space(6.0);
-        ui.label(RichText::new(&card.title).size(26.0).strong());
+        ui.scope(|ui| {
+            ui.set_width(ui.available_width().min(980.0));
+            ui.add(
+                egui::Label::new(RichText::new(&card.title).size(26.0).strong())
+                    .wrap_mode(egui::TextWrapMode::Wrap),
+            );
+        });
         ui.add_space(10.0);
         self.card_header(ui, &card);
         ui.add_space(14.0);
@@ -925,7 +962,7 @@ fn actor_glyph(kind: &str) -> (&'static str, egui::Color32) {
     match kind {
         "owner" => ("◆", theme::SKY),
         "developer" => ("■", theme::MINT),
-        "design" => ("✦", theme::LAVENDER),
+        "design" => ("◆", theme::LAVENDER),
         "analyst" => ("▲", theme::SKY),
         "tester" => ("●", theme::MINT),
         "plan-reviewer" | "code-quality-reviewer" | "test-reviewer" => ("★", theme::LAVENDER),

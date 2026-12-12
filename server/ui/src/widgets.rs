@@ -17,9 +17,57 @@ pub fn pill(ui: &mut egui::Ui, text: &str, p: &Pill) -> egui::Response {
         .corner_radius(CornerRadius::same(255))
         .inner_margin(Margin::symmetric(8, 2))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(12.0).color(p.fg));
+            // Extend: пилюля берёт естественную ширину текста, иначе в
+            // horizontal_wrapped подпись ломается по буквам (#2370).
+            ui.add(
+                egui::Label::new(RichText::new(text).size(12.0).color(p.fg))
+                    .wrap_mode(egui::TextWrapMode::Extend),
+            );
         })
         .response
+}
+
+/// Ряд пилюль с ручной упаковкой по измеренной ширине текста:
+/// `horizontal_wrapped` внутри Frame+ScrollArea не переносит строки
+/// (доступная ширина там не ограничена), а пилюли обязаны влезать
+/// в карточку целиком (макет, #2370).
+pub fn pill_pack(ui: &mut egui::Ui, max_w: f32, items: Vec<(String, Pill)>) {
+    let text_w = |t: &str| {
+        ui.ctx().fonts_mut(|f| {
+            f.layout_no_wrap(
+                t.to_string(),
+                egui::FontId::proportional(12.0),
+                Color32::WHITE,
+            )
+            .size()
+            .x
+        }) + 18.0 // поля пилюли 8px×2 + рамка
+    };
+    let mut rows: Vec<Vec<(String, Pill)>> = vec![Vec::new()];
+    let mut row_w = 0.0f32;
+    for (t, p) in items {
+        let w = text_w(&t);
+        if row_w > 0.0 && row_w + 6.0 + w > max_w {
+            rows.push(Vec::new());
+            row_w = 0.0;
+        }
+        if row_w > 0.0 {
+            row_w += 6.0;
+        }
+        row_w += w;
+        rows.last_mut().expect("rows seeded").push((t, p));
+    }
+    for (i, row) in rows.iter().enumerate() {
+        if i > 0 {
+            ui.add_space(6.0);
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for (t, p) in row {
+                pill(ui, t, p);
+            }
+        });
+    }
 }
 
 /// Квадратный счётчик макета (рамка, моноширинная цифра).
@@ -95,7 +143,7 @@ pub fn eyebrow(ui: &mut egui::Ui, glyph: &str, text: &str) {
     use egui::text::LayoutSection;
     job.sections.push(LayoutSection {
         leading_space: 0.0,
-        byte_range: egui::text::ByteIndex(0)..egui::text::ByteIndex(glyph.len()),
+        byte_range: egui::text::ByteIndex(0)..egui::text::ByteIndex(glyph.len() + 1),
         format: egui::TextFormat {
             font_id: egui::FontId::monospace(12.0),
             color: theme::MINT,
@@ -268,7 +316,9 @@ pub fn modal_window(
     }
     let screen = ctx.viewport_rect();
     Area::new(Id::unique(("modal_dim", title)))
-        .order(egui::Order::Foreground)
+        // Слой ниже окон (Foreground): подложка затемняет приложение,
+        // но не само окно модалки.
+        .order(egui::Order::Middle)
         .fixed_pos(Pos2::ZERO)
         .show(ctx, |ui| {
             let rect = Rect::from_min_size(Pos2::ZERO, screen.size());
@@ -298,6 +348,7 @@ pub fn modal_window(
         });
     egui::Window::new(title)
         .title_bar(false)
+        .resizable(false)
         .collapsible(false)
         .anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .frame(frame)

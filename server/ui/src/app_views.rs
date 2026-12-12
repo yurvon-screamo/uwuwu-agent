@@ -54,14 +54,17 @@ fn page_header(
     clicked
 }
 
-/// Иконки действий строки списка (карандаш/крест макета), приглушённые.
+/// Действия строки списка справа. Пиктограммы макета (карандаш/корзина)
+/// в шрифтах egui не гарантированы — приглушённые текстовые кнопки.
 fn row_icons(ui: &mut egui::Ui) -> RowAction {
     let mut action = RowAction::None;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if widgets::text_button(ui, RichText::new("✕").color(theme::TEXT_DIM)) {
+        if widgets::text_button(ui, RichText::new("Удалить").small().color(theme::TEXT_DIM))
+        {
             action = RowAction::Delete;
         }
-        if widgets::text_button(ui, RichText::new("✎").color(theme::TEXT_DIM)) {
+        if widgets::text_button(ui, RichText::new("Изменить").small().color(theme::TEXT_DIM))
+        {
             action = RowAction::Edit;
         }
     });
@@ -94,7 +97,7 @@ impl App {
                     let count_text = widgets::plural(self.goals.len(), "цель", "цели", "целей");
                     if page_header(
                         ui,
-                        "✦",
+                        "◈",
                         "OBJECTIVES  //  ВЕКТОРЫ РАЗВИТИЯ",
                         "Цели",
                         count_text,
@@ -160,7 +163,7 @@ impl App {
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("✦").color(theme::MINT));
+                ui.label(RichText::new("◈").color(theme::MINT));
                 widgets::pill(ui, label, &pill);
                 action = row_icons(ui);
             });
