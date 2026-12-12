@@ -32,9 +32,6 @@ mod stage_transition;
 mod stall_action;
 mod stall_gates;
 mod stall_pass;
-pub mod sweeper;
-#[cfg(test)]
-mod sweeper_tests;
 pub mod tick;
 #[cfg(test)]
 pub(crate) mod tick_tests;

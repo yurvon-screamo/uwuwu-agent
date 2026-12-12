@@ -13,17 +13,13 @@
 # Если задан UWUWU_EXECUTOR_URL, он перекрывает [executor].url ниже.
 #
 # Запуск из каталога server/ (воркспейс server/Cargo.toml):
-#   UWUWU_SERVER_CONFIG=ops/config.memory.toml \
+#   UWUWU_SERVER_CONFIG=ops/config.memory.toml UWUWU_HUB_DRIVER=memory \
 #   UWUWU_SERVER_MODE=observe UWUWU_OAUTH_LOGIN_PASSWORD=… \
 #   GH_TOKEN=$GH_TOKEN UWUWU_SERVER_STATE=<scratch>/state.json PORT=<свободный> \
 #   UWUWU_MOCK_SEED="1148:Design" cargo run --bin uwuwu-server
 mode = "live"
 poll_sec = 10
 port = 8090
-
-[hub]
-repo = "yurvon-screamo/uwuwu-hub"
-driver = "memory"
 
 [executor]
 name = "local-mock"
@@ -65,7 +61,6 @@ cooldown_min = 1
 
 [[project]]
 name = "uwuwu"
-board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/operator/uwuwu-agent"
 env_root = "/home/operator/agents-env"
@@ -91,15 +86,12 @@ lock_timeout_secs = 30
 
 [pipeline]
 peak_provider = "zai-coding-plan"
-sweep_batch_cap = 50
 budget_floor = 500
 env_gc_batch_cap = 20
 env_gc_verdict_deadline_ms = 900000
 env_gc_bootstrap_delete_attempts = 3
-clean_batch_cap = 50
 slot_session_live_ms = 7200000
 review_round_cap = 7
-clean_journal_cap = 100
 spawn_cooldown_ms = 900000
 stall_silence_ms = 3600000
 stall_ping_every_ms = 7200000
@@ -127,7 +119,6 @@ executor_unavailable_window_ms = 3600000
 executor_unavailable_cooldown_ms = 3600000
 task_env_command_budget_ms = 20000
 verify_attempts = 3
-verify_pause_ms = 1000
 state_cap = 5000
 spawns_max_per_hour = 10
 # Вопросы агентов роли задачи (#2007): выключатель прохода доставки.

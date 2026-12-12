@@ -18,8 +18,6 @@ macro_rules! value {
 
 value!(poll_sec, u64);
 value!(verify_attempts, usize);
-value!(verify_pause_ms, u64);
-value!(clean_cap, usize);
 value!(spawns_max_per_hour, usize);
 value!(sidecar_timeout_ms, u64);
 value!(default_project, String);
@@ -33,7 +31,6 @@ value!(gql_budget_low, u64);
 value!(session_page_limit, usize);
 value!(session_max_pages, usize);
 value!(gate_http_timeout_secs, u64);
-value!(tg_http_timeout_secs, u64);
 value!(semantic_sync_budget, usize);
 value!(embed_model, String);
 value!(embed_dims, usize);
@@ -52,7 +49,6 @@ value!(db_statement_timeout_ms, u64);
 value!(db_lock_timeout_secs, u64);
 value!(slot_session_live_ms, u64);
 value!(review_round_cap, u32);
-value!(clean_journal_cap, usize);
 value!(spawn_cooldown_ms, u64);
 value!(stall_silence_ms, u64);
 value!(stall_ping_every_ms, u64);

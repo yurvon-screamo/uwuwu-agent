@@ -529,7 +529,6 @@ async fn cron_run_carries_model_from_server_map() {
         std::collections::HashMap::from([("uwuwu".to_string(), "/tmp".to_string())]),
         7,
         state,
-        None,
     );
 
     // Act

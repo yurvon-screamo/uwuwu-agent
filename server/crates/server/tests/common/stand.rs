@@ -324,10 +324,9 @@ pub async fn spawn_stand_tweaked(
          {config_extra}\
          {models}\
          {runtime}\
-         [hub]\nrepo = \"e2e/hub\"\ndriver = \"memory\"\n\n\
          [executor]\nname = \"mock\"\nurl = \"http://127.0.0.1:{executor_port}\"\n\n\
          [policy]\ncup = 2\n\n[policy.peak]\nenabled = false\nstart_min = 360\nend_min = 600\n\n\
-         [[project]]\nname = \"stand\"\nboard = \"stand\"\nrepo = \"e2e/stand\"\n\
+         [[project]]\nname = \"stand\"\nrepo = \"e2e/stand\"\n\
          checkout = \"{dir}/checkout\"\nenv_root = \"{dir}\"\n",
         config_extra = config_extra.replace("{port}", &server_port.to_string()),
         models = if config_extra.contains("[executor.model_aliases]") {
@@ -353,6 +352,7 @@ pub async fn spawn_stand_tweaked(
         .env("UWUWU_OAUTH_LOGIN_PASSWORD", "e2e")
         .env("UWUWU_OPENCODE_PASSWORD", "e2e")
         .env("GH_TOKEN", "e2e-dummy-token")
+        .env("UWUWU_HUB_DRIVER", "memory")
         .env("RUST_LOG", "info");
     for (name, value) in opts.server_env {
         server_cmd.env(name, value);

@@ -6,27 +6,15 @@
 #   live    — полный конвейер: спавны, будильники, автодон
 mode = "observe"
 poll_sec = 180
-# клин холодного ящика (#1293): терминальные строки (Done/Deleted) старше
-# N суток уходят в архив Projects v2 — снапшот несёт активный контур;
-# 0 = выключен. observe-режим логирует кандидатов, мутаций нет
-sweep_days = 7
 # env-gc (#1431): снос env терминальных строк, чей issue закрыт строго
-# старше N часов (1 = «строго больше часа», решение владельца 27.11);
-# обязан быть меньше sweep_days × 24 — снос успевает до архивации строки.
-# 0 = выключен (kill-switch). Инвариант проверяется на старте
+# старше N часов (1 = «строго больше часа», решение владельца 27.11).
+# 0 = выключен (kill-switch).
 env_gc_hours = 1
 # observe-гейт env-gc: фаза пробы завершена (сутки observe-логов 21–22.11,
 # санкция владельца «Сутки прошли почти газ») — с 22.11 снос LIVE.
 # true = кандидаты в лог, команд нет (откат флипа этим ключом)
 env_gc_observe = false
 port = 8090
-
-[hub]
-repo = "yurvon-screamo/uwuwu-hub"
-# драйвер носителя задач: postgres — кат-овер с GitHub-хаба (12.12.2026,
-# доска заморожена квотой GitHub; откат — вернуть github до первых записей)
-driver = "postgres"
-# токен: env GH_TOKEN
 
 [executor]
 name = "kisa"
@@ -84,7 +72,6 @@ cooldown_min = 60
 
 [[project]]
 name = "uwuwu"
-board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
 # мастер-чекаут проекта на исполнителе (cwd bootstrap-сессии)
 checkout = "/home/yurvon/uwuwu-agent"
@@ -100,21 +87,18 @@ env_root = "/home/yurvon/agents-env"
 # true-wash/detector (checkout = Forgejo-клон; #1333). Детали — их Деплоймент в вики.
 [[project]]
 name = "origa"
-board = "Задачи origa"
 repo = "yurvon-screamo/origa"
 checkout = "/home/yurvon/origa"
 env_root = "/home/yurvon/agents-env"
 
 [[project]]
 name = "true-washing"
-board = "Задачи true-washing"
 repo = "yurvon-screamo/true-washing"
 checkout = "/home/yurvon/true-wash/detector"
 env_root = "/home/yurvon/agents-env"
 
 [[project]]
 name = "foilcap"
-board = "Задачи foilcap"
 repo = "yurvon-screamo/foilcap"
 checkout = "/home/yurvon/foilcap"
 env_root = "/home/yurvon/agents-env"
@@ -128,7 +112,6 @@ url = "http://relay.railway.internal:2336"
 
 [[project]]
 name = "1xgames"
-board = "Задачи 1xgames"
 repo = "yurvon-screamo/1xgames"
 checkout = "D:/1xgames/game-service"
 env_root = "D:/agents-env"
@@ -168,15 +151,12 @@ lock_timeout_secs = 30
 
 [pipeline]
 peak_provider = "zai-coding-plan"
-sweep_batch_cap = 50
 budget_floor = 500
 env_gc_batch_cap = 20
 env_gc_verdict_deadline_ms = 900000
 env_gc_bootstrap_delete_attempts = 3
-clean_batch_cap = 50
 slot_session_live_ms = 7200000
 review_round_cap = 7
-clean_journal_cap = 100
 spawn_cooldown_ms = 900000
 stall_silence_ms = 3600000
 stall_ping_every_ms = 7200000
@@ -204,7 +184,6 @@ executor_unavailable_window_ms = 3600000
 executor_unavailable_cooldown_ms = 3600000
 task_env_command_budget_ms = 20000
 verify_attempts = 3
-verify_pause_ms = 1000
 state_cap = 5000
 spawns_max_per_hour = 10
 # Вопросы агентов роли задачи (#2007): выключатель прохода доставки.

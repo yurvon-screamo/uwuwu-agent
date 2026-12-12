@@ -53,7 +53,7 @@ fn disabled_state() -> String {
     format!(
         r#"{{
   "questions": {{
-    "stand:903": [{{
+    "Задачи stand:903": [{{
       "qid": "q-1",
       "role": "author",
       "comment_id": "c_pre_state",
@@ -79,7 +79,7 @@ fn disabled_state() -> String {
       "answer_notified": false
     }}]
   }},
-  "question_seq": {{"stand:903": 2}}
+  "question_seq": {{"Задачи stand:903": 2}}
 }}"#
     )
 }
@@ -185,7 +185,7 @@ async fn question_loop_delivers_without_the_owner() {
             mock_env: LIVE_MOCK_ENV_HOLD,
             config_extra: "",
             pre_state: None,
-            server_env: &[("UWUWU_MOCK_SEED", "stand:903:Testing")],
+            server_env: &[("UWUWU_MOCK_SEED", "Задачи stand:903:Testing")],
             capture_sessions: false,
         },
     )
@@ -300,7 +300,7 @@ async fn closed_row_question_loop_delivers_without_the_owner() {
             mock_env: LIVE_MOCK_ENV,
             config_extra: "",
             pre_state: None,
-            server_env: &[("UWUWU_MOCK_SEED", "stand:904:Done")],
+            server_env: &[("UWUWU_MOCK_SEED", "Задачи stand:904:Done")],
             capture_sessions: false,
         },
     )
@@ -419,7 +419,7 @@ async fn disabled_mechanism_refuses_ask_and_closes_by_fresh_read() {
             mock_env: &[],
             config_extra: "",
             pre_state: Some(&state),
-            server_env: &[("UWUWU_MOCK_SEED", "stand:903:Testing")],
+            server_env: &[("UWUWU_MOCK_SEED", "Задачи stand:903:Testing")],
             capture_sessions: false,
         },
         &|config| {

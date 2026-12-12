@@ -51,15 +51,12 @@ lock_timeout_secs = 30
 
 [pipeline]
 peak_provider = "zai-coding-plan"
-sweep_batch_cap = 50
 budget_floor = 500
 env_gc_batch_cap = 20
 env_gc_verdict_deadline_ms = 900000
 env_gc_bootstrap_delete_attempts = 3
-clean_batch_cap = 50
 slot_session_live_ms = 7200000
 review_round_cap = 7
-clean_journal_cap = 100
 spawn_cooldown_ms = 900000
 stall_silence_ms = 3600000
 stall_ping_every_ms = 7200000
@@ -87,7 +84,6 @@ executor_unavailable_window_ms = 3600000
 executor_unavailable_cooldown_ms = 3600000
 task_env_command_budget_ms = 20000
 verify_attempts = 3
-verify_pause_ms = 1000
 state_cap = 5000
 spawns_max_per_hour = 10
 questions_enabled = true
