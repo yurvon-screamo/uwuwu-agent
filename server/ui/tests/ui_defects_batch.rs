@@ -52,7 +52,6 @@ fn long_card_title_stays_inside_its_column() {
         "последняя колонка внутри вьюпорта: right={}",
         last.right()
     );
-    let _ = LONG_TITLE;
 }
 
 #[test]

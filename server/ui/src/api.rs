@@ -36,11 +36,17 @@ pub struct MockHandle {
 
 impl MockHandle {
     pub fn requests(&self) -> Vec<MockRequest> {
-        self.inner.lock().unwrap().clone()
+        self.inner
+            .lock()
+            .expect("мьютекс записи мока отравлен: инвариант MockHandle нарушен двойной паникой")
+            .clone()
     }
 
     pub fn clear(&self) {
-        self.inner.lock().unwrap().clear();
+        self.inner
+            .lock()
+            .expect("мьютекс записи мока отравлен: инвариант MockHandle нарушен двойной паникой")
+            .clear();
     }
 }
 
@@ -156,7 +162,7 @@ impl Api {
     fn record(&self, method: &str, path: String, body: Value) -> bool {
         match &self.mock {
             Some(log) => {
-                log.lock().unwrap().push(MockRequest {
+                log.lock().expect("мьютекс записи мока отравлен: инвариант MockHandle нарушен двойной паникой").push(MockRequest {
                     method: method.into(),
                     path,
                     body,

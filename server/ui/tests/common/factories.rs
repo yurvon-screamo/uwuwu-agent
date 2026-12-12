@@ -1,7 +1,5 @@
 use uwuwu_ui::api::{CommentRow, CronRow, GoalRow, TaskCard, TaskRow};
 
-// --- Фабрики сидов -----------------------------------------------------
-
 pub fn task_row(number: i64, title: &str, status: &str) -> TaskRow {
     TaskRow {
         number,

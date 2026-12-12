@@ -3,8 +3,6 @@ use super::DESKTOP;
 use super::MOBILE;
 use uwuwu_ui::app::App;
 
-// --- Инвентарь документального захвата ---------------------------------
-
 pub struct DocScreen {
     pub name: &'static str,
     pub caption: &'static str,

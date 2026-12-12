@@ -6,8 +6,6 @@ use uwuwu_ui::{
     app::App,
 };
 
-// --- Билдер двух режимов -----------------------------------------------
-
 fn build(size: egui::Vec2) -> (Harness<'static, App>, Sender<Msg>, MockHandle) {
     let (api, mock) = Api::debug_mock();
     let (tx, rx) = channel::<Msg>();
@@ -112,10 +110,11 @@ impl UiTest {
     }
 }
 
-// --- Снапшотный режим ----------------------------------------------------
-
+// Иголки из текста ошибок wgpu (создание адаптера/устройства на CI
+// без GPU) и egui_kittest вокруг рендера: «No adapter found» и т.п.
 fn is_no_adapter(msg: &str) -> bool {
-    msg.to_lowercase().contains("adapter")
+    let msg = msg.to_lowercase();
+    msg.contains("adapter") || msg.contains("wgpu")
 }
 
 fn snapshot_attempt(
