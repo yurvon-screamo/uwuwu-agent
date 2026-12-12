@@ -2,11 +2,12 @@
 //! заголовкам (включая комбинированный кейс), формат reset-времени,
 //! graphql-детект в 200-ответе.
 
-use crate::gherr::{classify, classify_gql_errors, format_reset, GhFail};
+use crate::gherr::{classify, classify_gql_errors, format_reset, GhFail, RestDeferGate};
 use chrono::{Duration, TimeZone, Utc};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::StatusCode;
 use serde_json::json;
+use std::time::{Duration as StdDuration, Instant};
 
 fn hdr(pairs: &[(&str, &str)]) -> HeaderMap {
     let mut map = HeaderMap::new();
@@ -223,4 +224,217 @@ fn core_message_renders_live_reset_epoch() {
     let rendered = format_reset(1794878220, now);
     assert!(rendered.contains("2026-11-17 01:17 UTC"), "abs: {rendered}");
     assert!(rendered.contains("~21 min"), "relative: {rendered}");
+}
+
+/// Гейт #2345: Core с reset в будущем блокирует ровно до reset
+/// (offset = reset - epoch_now), после дедлайна гейт пуст.
+#[test]
+fn rest_gate_core_with_future_reset_blocks_until_reset() {
+    let gate = RestDeferGate::new();
+    let t0 = Instant::now();
+    let epoch_now = 1_700_000_000;
+    let fail = GhFail::Core {
+        reset_epoch: Some(epoch_now + 1800),
+    };
+    assert!(gate.arm(&fail, t0, epoch_now, StdDuration::from_secs(60)));
+    assert_eq!(
+        gate.blocked_until(t0 + StdDuration::from_secs(1799)),
+        Some(t0 + StdDuration::from_secs(1800))
+    );
+    assert_eq!(
+        gate.blocked_until(t0 + StdDuration::from_secs(1801)),
+        None,
+        "после reset гейт пуст"
+    );
+    let refusal = gate
+        .blocked_refusal("/repos/o/r/issues/1", t0)
+        .expect("активный гейт даёт локальный отказ");
+    assert!(
+        refusal.contains("gh rest [RATE_LIMITED]") && refusal.contains("/repos/o/r/issues/1"),
+        "тег-контракт is_rate_limited + путь: {refusal}"
+    );
+}
+
+/// Гейт #2345: Core без reset и с прошлым reset — дедлайн now+backoff.
+#[test]
+fn rest_gate_without_or_past_reset_uses_backoff() {
+    let t0 = Instant::now();
+    let epoch_now = 1_700_000_000;
+    for fail in [
+        GhFail::Core { reset_epoch: None },
+        GhFail::Core {
+            reset_epoch: Some(epoch_now - 10),
+        },
+        // абсурдный reset из заголовка (ревью #2345 Low): ни паники
+        // переполнения Instant, ни гейта «навсегда» — backoff
+        GhFail::Core {
+            reset_epoch: Some(i64::MAX / 2),
+        },
+    ] {
+        let gate = RestDeferGate::new();
+        assert!(gate.arm(&fail, t0, epoch_now, StdDuration::from_secs(300)));
+        assert_eq!(
+            gate.blocked_until(t0 + StdDuration::from_secs(299)),
+            Some(t0 + StdDuration::from_secs(300)),
+            "{fail:?}: бэкофф вместо reset"
+        );
+        assert_eq!(gate.blocked_until(t0 + StdDuration::from_secs(301)), None);
+    }
+}
+
+/// Гейт #2345: Secondary и Permission гейт не взводят (граница постановки).
+#[test]
+fn rest_gate_secondary_and_permission_do_not_arm() {
+    let gate = RestDeferGate::new();
+    let t0 = Instant::now();
+    for fail in [
+        GhFail::Secondary {
+            retry_after_secs: 45,
+        },
+        GhFail::Permission,
+    ] {
+        assert!(!gate.arm(&fail, t0, 1_700_000_000, StdDuration::from_secs(300)));
+    }
+    assert_eq!(gate.blocked_until(t0), None);
+    assert!(gate.blocked_refusal("/x", t0).is_none());
+}
+
+/// Гейт #2345: повторный arm не укорачивает действующий дедлайн.
+#[test]
+fn rest_gate_rearm_never_shortens_deadline() {
+    let gate = RestDeferGate::new();
+    let t0 = Instant::now();
+    let epoch_now = 1_700_000_000;
+    assert!(gate.arm(
+        &GhFail::Core {
+            reset_epoch: Some(epoch_now + 1800)
+        },
+        t0,
+        epoch_now,
+        StdDuration::from_secs(60)
+    ));
+    // второй Core с более близким reset — дедлайн прежний, arm не продлевает
+    assert!(!gate.arm(
+        &GhFail::Core {
+            reset_epoch: Some(epoch_now + 60)
+        },
+        t0,
+        epoch_now,
+        StdDuration::from_secs(60)
+    ));
+    assert_eq!(
+        gate.blocked_until(t0),
+        Some(t0 + StdDuration::from_secs(1800))
+    );
+}
+
+/// Гейт #2345 (tester): повторный arm с более поздним дедлайном продлевает
+/// гейт и возвращает true — пара к пину «не укорачивает»: max из дедлайнов.
+#[test]
+fn rest_gate_rearm_extends_when_new_deadline_is_later() {
+    let gate = RestDeferGate::new();
+    let t0 = Instant::now();
+    let epoch_now = 1_700_000_000;
+    assert!(gate.arm(
+        &GhFail::Core {
+            reset_epoch: Some(epoch_now + 60)
+        },
+        t0,
+        epoch_now,
+        StdDuration::from_secs(60)
+    ));
+    let t1 = t0 + StdDuration::from_secs(10);
+    assert!(gate.arm(
+        &GhFail::Core {
+            reset_epoch: Some(epoch_now + 1810)
+        },
+        t1,
+        epoch_now + 10,
+        StdDuration::from_secs(60)
+    ));
+    assert_eq!(
+        gate.blocked_until(t1),
+        Some(t1 + StdDuration::from_secs(1800)),
+        "второй arm продлевает дедлайн до нового reset"
+    );
+}
+
+/// Гейт #2345 (tester): в точный момент дедлайна гейт уже пуст и локальный
+/// отказ не выдаётся — граница expiry, а не «ещё секунда блока».
+#[test]
+fn rest_gate_exact_deadline_moment_is_expired() {
+    let gate = RestDeferGate::new();
+    let t0 = Instant::now();
+    let epoch_now = 1_700_000_000;
+    assert!(gate.arm(
+        &GhFail::Core {
+            reset_epoch: Some(epoch_now + 1800)
+        },
+        t0,
+        epoch_now,
+        StdDuration::from_secs(60)
+    ));
+    let deadline = t0 + StdDuration::from_secs(1800);
+    assert!(gate
+        .blocked_refusal("/x", deadline - StdDuration::from_secs(1))
+        .is_some());
+    assert_eq!(
+        gate.blocked_until(deadline),
+        None,
+        "ровно в дедлайне — пуст"
+    );
+    assert!(gate.blocked_refusal("/x", deadline).is_none());
+}
+
+/// Гейт #2345 (tester): потолок правдоподобия reset включительно —
+/// reset ровно через сутки даёт дедлайн до reset; на секунду дальше и при
+/// reset == epoch_now срабатывает backoff вместо reset.
+#[test]
+fn rest_gate_reset_plausibility_boundaries() {
+    let t0 = Instant::now();
+    let epoch_now = 1_700_000_000;
+    let backoff = StdDuration::from_secs(300);
+    for (reset_offset, expected_secs) in [(86_400_i64, 86_400_u64), (86_401, 300), (0, 300)] {
+        let gate = RestDeferGate::new();
+        assert!(gate.arm(
+            &GhFail::Core {
+                reset_epoch: Some(epoch_now + reset_offset)
+            },
+            t0,
+            epoch_now,
+            backoff
+        ));
+        assert_eq!(
+            gate.blocked_until(t0),
+            Some(t0 + StdDuration::from_secs(expected_secs)),
+            "reset offset {reset_offset}: дедлайн"
+        );
+    }
+}
+
+/// Гейт #2345 (tester): живой путь транспортов — arm_with_warn берёт
+/// epoch_now из часов, поэтому будущий reset даёт дедлайн около reset,
+/// а не backoff.
+#[test]
+fn rest_gate_arm_with_warn_uses_live_clock_reset() {
+    let gate = RestDeferGate::new();
+    let reset = Utc::now().timestamp() + 1800;
+    let before = Instant::now();
+    assert!(gate.arm_with_warn(
+        &GhFail::Core {
+            reset_epoch: Some(reset)
+        },
+        StdDuration::from_secs(60)
+    ));
+    let after = Instant::now();
+    let deadline = gate.blocked_until(after).expect("гейт взведён");
+    // Допуск окна: нижняя граница 900 с далека от backoff-мутации (60 с)
+    // и поглощает паузу процесса между захватом reset и вызовом
+    // arm_with_warn; верхняя граница держит дедлайн не дальше reset
+    // плюс возможная секунда смены тика часов внутри вызова.
+    assert!(
+        deadline > before + StdDuration::from_secs(900)
+            && deadline < after + StdDuration::from_secs(1801),
+        "дедлайн около reset (1800s), не backoff (60s): {deadline:?}"
+    );
 }

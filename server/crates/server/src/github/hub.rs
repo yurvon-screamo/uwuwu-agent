@@ -34,6 +34,10 @@ pub struct GitHubHub {
     /// GraphQL-бюджет: отказ RATE_LIMITED → fail-fast всех вызовов до
     /// разблокировки, без ретраев в лоб каждые poll_sec (#1243).
     gql_block: std::sync::RwLock<Option<std::time::Instant>>,
+    /// Общий REST defer-гейт хаба (#2345): Core-отказ любого REST-
+    /// транспорта (hub/fields/pv2) блокирует остальные локально до
+    /// reset окна — core-квота одна на токен по всем REST-эндпоинтам.
+    rest_gate: Arc<crate::gherr::RestDeferGate>,
     /// Последний бюджет (remaining, resetAt) из GraphQL-ответов —
     /// наблюдаемость + контекст бэкоффа.
     last_rate_limit: std::sync::RwLock<Option<(u64, String)>>,
@@ -231,9 +235,15 @@ struct BoardMeta {
 
 impl GitHubHub {
     pub fn new(repo: String, token: String) -> Self {
-        let pv2 = Pv2Rest::new(repo.clone(), token.clone());
+        let rest_gate = Arc::new(crate::gherr::RestDeferGate::new());
+        let pv2 = Pv2Rest::new_with_gate(repo.clone(), token.clone(), rest_gate.clone());
         Self {
-            fields: Arc::new(IssueFields::new(repo.clone(), token.clone())),
+            fields: Arc::new(IssueFields::new_with_gate(
+                repo.clone(),
+                token.clone(),
+                rest_gate.clone(),
+            )),
+            rest_gate,
             pv2,
             repo,
             token,
@@ -365,6 +375,12 @@ impl GitHubHub {
         path: &str,
         body: Option<Value>,
     ) -> UsecaseResult<(reqwest::StatusCode, Value)> {
+        if let Some(refusal) = self
+            .rest_gate
+            .blocked_refusal(path, std::time::Instant::now())
+        {
+            return Err(UsecaseError::Board(refusal));
+        }
         let mut req = self
             .http
             .request(method, format!("https://api.github.com{path}"))
@@ -384,6 +400,10 @@ impl GitHubHub {
             .await
             .map_err(|e| UsecaseError::Board(format!("rest body {path}: {e}")))?;
         if let Some(fail) = crate::gherr::classify(status, &headers) {
+            self.rest_gate.arm_with_warn(
+                &fail,
+                std::time::Duration::from_secs(uwuwu_usecase::runtime_values::gql_backoff_secs()),
+            );
             return Err(UsecaseError::Board(format!("gh api {path}: {fail}")));
         }
         let value = if text.trim().is_empty() {
@@ -3751,6 +3771,55 @@ mod tests {
                 .is_none(),
             "после дедлайна — разблокирован"
         );
+    }
+
+    /// Пин #2345 (offline, без мока — ADR-110): взведённый общий гейт
+    /// хаба отвечает локальным тегом `gh rest [RATE_LIMITED]` на всех
+    /// трёх REST-точках (hub.rest, fields.load, pv2.meta) — сетевой
+    /// путь при взведённом гейте недостижим по построению (проверка
+    /// гейта стоит до сборки запроса). Возобновление после дедлайна
+    /// следует из чистого expiry-пина гейта в gherr_tests.
+    #[tokio::test]
+    async fn rest_gate_armed_refuses_all_hub_transports_locally() {
+        let hub = GitHubHub::new("o/r".into(), "t".into());
+        let t0 = std::time::Instant::now();
+        let epoch_now = chrono::Utc::now().timestamp();
+        assert!(hub.rest_gate.arm(
+            &crate::gherr::GhFail::Core {
+                reset_epoch: Some(epoch_now + 1800)
+            },
+            t0,
+            epoch_now,
+            std::time::Duration::from_secs(60)
+        ));
+        let via_hub = hub
+            .rest(reqwest::Method::GET, "/repos/o/r/issues/1", None)
+            .await
+            .expect_err("hub.rest при взведённом гейте — локальный отказ");
+        assert!(
+            via_hub.to_string().contains("gh rest [RATE_LIMITED]"),
+            "hub.rest: {via_hub}"
+        );
+        let via_fields = hub
+            .fields
+            .load(1)
+            .await
+            .expect_err("fields при взведённом гейте — локальный отказ");
+        assert!(
+            via_fields.to_string().contains("gh rest [RATE_LIMITED]"),
+            "fields: {via_fields}"
+        );
+        let via_pv2 = hub
+            .pv2
+            .meta("Задачи uwuwu")
+            .await
+            .err()
+            .expect("pv2 при взведённом гейте — локальный отказ");
+        assert!(
+            via_pv2.to_string().contains("gh rest [RATE_LIMITED]"),
+            "pv2: {via_pv2}"
+        );
+        assert!(is_rate_limited(&via_hub), "тег читается is_rate_limited");
     }
 
     /// Строковый контракт Direct на тик-пути снапшота (#1357, тестировщик):
