@@ -10,7 +10,12 @@ mod db;
 mod search;
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::fmt::Debug;
+use std::sync::{Arc, Mutex, Once, OnceLock};
+
+use tracing::field::{Field, Visit};
+use tracing_subscriber::layer::{Context, Layer};
+use tracing_subscriber::prelude::*;
 
 use async_trait::async_trait;
 use deadpool_postgres::Pool;
@@ -65,6 +70,113 @@ impl IssueIndexSource for FakeComments {
     }
 }
 
+// ——— захват события semantic.index_state (паттерн semantic_contract) ———
+
+#[derive(Clone, Default)]
+struct CommentsCapture(Arc<Mutex<Vec<CommentsState>>>);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct CommentsState {
+    docs: Option<i64>,
+    chunks: Option<i64>,
+    comments: Option<i64>,
+}
+
+static COMMENTS_CAPTURE: OnceLock<CommentsCapture> = OnceLock::new();
+
+fn comments_capture() -> &'static CommentsCapture {
+    COMMENTS_CAPTURE.get_or_init(CommentsCapture::default)
+}
+
+fn init_comments_subscriber() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(comments_capture().clone()),
+        )
+        .expect("один глобальный subscriber на бинарник теста");
+    });
+}
+
+fn some_number(debug: &str) -> Option<i64> {
+    let s = debug.trim();
+    let s = s
+        .strip_prefix("Some(")
+        .and_then(|v| v.strip_suffix(')'))
+        .unwrap_or(s);
+    s.parse().ok()
+}
+
+#[derive(Default)]
+struct CommentsVisitor {
+    is_state: bool,
+    docs: Option<i64>,
+    chunks: Option<i64>,
+    comments: Option<i64>,
+}
+
+impl CommentsVisitor {
+    fn set(&mut self, name: &str, value: i64) {
+        match name {
+            "docs" => self.docs = Some(value),
+            "chunks" => self.chunks = Some(value),
+            "comments" => self.comments = Some(value),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for CommentsVisitor {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "event" && value == "semantic.index_state" {
+            self.is_state = true;
+        }
+    }
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        self.set(field.name(), value as i64);
+    }
+    fn record_i64(&mut self, field: &Field, value: i64) {
+        self.set(field.name(), value);
+    }
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        let s = format!("{value:?}");
+        match field.name() {
+            "event" if s.contains("semantic.index_state") => self.is_state = true,
+            "docs" | "chunks" | "comments" => {
+                if let Some(n) = some_number(&s) {
+                    self.set(field.name(), n);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl<S> Layer<S> for CommentsCapture
+where
+    S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
+{
+    fn on_event(&self, event: &tracing::Event<'_>, ctx: Context<'_, S>) {
+        // Только события внутри спана этого теста: соседние тесты
+        // бинарника гоняются параллельно и их тики не наши.
+        if !ctx
+            .event_span(event)
+            .is_some_and(|span| span.metadata().name() == "semantic-comments-index-state")
+        {
+            return;
+        }
+        let mut visitor = CommentsVisitor::default();
+        event.record(&mut visitor);
+        if visitor.is_state {
+            self.0.lock().expect("lock").push(CommentsState {
+                docs: visitor.docs,
+                chunks: visitor.chunks,
+                comments: visitor.comments,
+            });
+        }
+    }
+}
+
 #[tokio::test]
 async fn comments_indexed_findable_and_idempotent() {
     let Some(pg) = pg_test("comments-basic").await else {
@@ -75,6 +187,10 @@ async fn comments_indexed_findable_and_idempotent() {
         digest(12, "Второй комментарий про другой предмет."),
     ];
     let b = open_backend(pg.pool.clone(), comments).await;
+    init_comments_subscriber();
+    let before = comments_capture().0.lock().expect("lock").len();
+    let span = tracing::info_span!("semantic-comments-index-state");
+    let _entered = span.enter();
     assert_eq!(b.sync_index(10).await.expect("тик 1"), 2);
     let hits = b
         .fulltext(&["зефиркрипт".to_string()], 5)
@@ -110,42 +226,25 @@ async fn comments_indexed_findable_and_idempotent() {
         "шапка в первом чанке: {text:?}"
     );
     assert_eq!(b.sync_index(10).await.expect("тик 2"), 0, "идемпотентность");
-    // Пин поля comments события semantic.index_state (Low ревью кода):
-    // SQL-регулярка подсчёта обязана совпадать с ручным предикатом
-    // слага по всем слагим search_meta — иначе пост-деплойная проба
-    // добора корпуса ослепнет молча (ошибка подсчёта глотается в None).
-    let sql_comments: i64 = client
-        .query_one(
-            "SELECT count(*) FROM search_meta WHERE slug ~ '^task-[0-9]+-c[0-9]+$'",
-            &[],
-        )
-        .await
-        .expect("sql comments count")
-        .get(0);
-    let rows = client
-        .query("SELECT slug FROM search_meta", &[])
-        .await
-        .expect("all slugs");
-    let manual = rows
-        .iter()
-        .filter(|r| {
-            let slug: String = r.get(0);
-            let digits = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
-            slug.strip_prefix("task-")
-                .is_some_and(|rest| match rest.split_once("-c") {
-                    None => false,
-                    Some((num, cid)) => digits(num) && digits(cid),
-                })
-        })
-        .count() as i64;
+    drop(_entered);
+    // Пин поля comments настоящего события semantic.index_state:
+    // значение берётся из события, эмитированного продом при тиках
+    // выше, — дрейф продовой регулярки подсчёта или потеря поля из
+    // события роняют этот ассерт (пост-деплойная проба добора корпуса
+    // не ослепнет молча; ошибка продового запроса глотается в None).
+    let events = comments_capture().0.lock().expect("lock")[before..].to_vec();
+    assert_eq!(events.len(), 2, "по событию на тик, факт: {events:?}");
     assert_eq!(
-        sql_comments, 2,
-        "поле comments после индексации двух комментариев"
+        events[0].comments,
+        Some(2),
+        "comments настоящего события после индексации двух комментариев: {events:?}"
     );
     assert_eq!(
-        sql_comments, manual,
-        "SQL-регулярка == ручной предикат слага"
+        events[1].comments,
+        Some(2),
+        "счётчик неизменен на пустом тике"
     );
+    assert_eq!(events[0].docs, Some(2), "docs того же события: {events:?}");
     pg.cleanup().await;
 }
 
@@ -218,15 +317,29 @@ async fn long_comment_tail_is_indexed_without_truncation() {
     let Some(pg) = pg_test("comments-long").await else {
         return;
     };
-    // Тело длиннее чанка и обрезки дайджеста: уникальный маркер —
-    // в последнем абзаце. Хвост обязан находиться (план #2367:
-    // обрезки digest_chars у комментариев нет).
+    // Тело длиннее обрезки дайджеста в СИМВОЛАХ (прод режет
+    // take(digest_chars()) по chars, не по байтам): уникальный
+    // маркер начинается позже digest_chars-го символа текста с
+    // шапкой, иначе будущая обрезка как у дайджеста задачи тест не
+    // заметит. Хвост обязан находиться целиком (план #2367).
     let filler = "Заполнительная строка про обычные вещи и служебные детали \
                   внутри длинного вердикта по обычному поводу. "
         .repeat(3);
-    let mut paragraphs: Vec<String> = (0..8).map(|_| filler.clone()).collect();
+    let mut paragraphs: Vec<String> = (0..15).map(|_| filler.clone()).collect();
     paragraphs.push("Финальный абзац вердикта: хвостзефир стоит в самом конце.".to_string());
     let body = paragraphs.join("\n\n");
+    let header_chars = "#777 · комментарий 41 · owner · 2026-12-12\n\n"
+        .chars()
+        .count();
+    let marker_char = header_chars
+        + body[..body.find("хвостзефир").expect("маркер в теле")]
+            .chars()
+            .count();
+    assert!(
+        marker_char > uwuwu_usecase::runtime_values::digest_chars(),
+        "маркер за пределами обрезки дайджеста: позиция {marker_char} при лимите {}",
+        uwuwu_usecase::runtime_values::digest_chars()
+    );
     let b = open_backend(pg.pool.clone(), vec![digest(41, &body)]).await;
     assert_eq!(b.sync_index(10).await.expect("тик"), 1);
     let client = pg.pool.get().await.expect("client");
