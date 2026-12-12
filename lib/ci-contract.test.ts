@@ -9,7 +9,9 @@
 //  - триггеры pull_request/push/workflow_dispatch на месте;
 //  - deploy-джобы и server_deploy в воркфлоу нет;
 //  - фильтр путей включает rust для доков, читаемых пинами prompt_carrier;
-//  - агрегатор «CI» держит прежний needs — required-контекст ADR-063.
+//  - агрегатор «CI» держит прежний needs — required-контекст ADR-063
+//    (с #2362 в needs добавлена job `ui` — wasm-UI крейт server/ui).
+//  - changes публикует область ui (server/ui/**, server/Dockerfile).
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -60,8 +62,8 @@ describe("ci.yml — контракт автоматического CI (uwuwu#2
     expect(src).not.toContain("RAILWAY_TOKEN")
   })
 
-  test("changes публикует ровно rust/plugins/stand/scripts", () => {
-    for (const name of ["rust", "plugins", "stand", "scripts"]) {
+  test("changes публикует ровно rust/plugins/stand/scripts/ui", () => {
+    for (const name of ["rust", "plugins", "stand", "scripts", "ui"]) {
       const expr = [name, ": ${{ steps.areas.outputs.", name, " }}"].join("")
       expect(changes).toContain(expr)
     }
@@ -77,7 +79,7 @@ describe("ci.yml — контракт автоматического CI (uwuwu#2
 
   test("агрегатор «CI» держит прежний needs — required-контекст ADR-063", () => {
     expect(lastMapping(aggregator, "needs")).toBe(
-      "[changes, fmt, rust, plugins, stand-shell, scripts-shell, qlty]",
+      "[changes, fmt, rust, plugins, stand-shell, scripts-shell, ui, qlty]",
     )
   })
 })
