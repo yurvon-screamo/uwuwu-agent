@@ -74,7 +74,7 @@ pub async fn import_task(
         "INSERT INTO tasks (number, project, title, status, kind, priority, complexity, \
          automerge, direct, depth, branch, pr_url, closed_at, body) \
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,\
-         CASE WHEN $13::bigint IS NULL THEN NULL ELSE to_timestamp($13::double precision/1000.0) END, $14) \
+         CASE WHEN $13 IS NULL THEN NULL ELSE to_timestamp($13/1000.0) END, $14) \
          ON CONFLICT (number) DO UPDATE SET project=EXCLUDED.project, title=EXCLUDED.title, \
          status=EXCLUDED.status, kind=EXCLUDED.kind, priority=EXCLUDED.priority, \
          complexity=EXCLUDED.complexity, automerge=EXCLUDED.automerge, direct=EXCLUDED.direct, \
@@ -93,7 +93,7 @@ pub async fn import_task(
             &uwuwu_usecase::depth_name(task.depth()).to_string(),
             &fields.branch().map(|b| b.as_str().to_string()),
             &fields.pr().map(|p| p.as_str().to_string()),
-            &closed_at.map(|c| c as i64),
+            &closed_at.map(|c| c as f64),
             &view.body,
         ],
     )

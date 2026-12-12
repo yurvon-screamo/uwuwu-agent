@@ -105,6 +105,11 @@ impl PostgresBoard {
         number: u64,
         body: &str,
     ) -> UsecaseResult<PostedComment> {
+        if body.trim().is_empty() {
+            return Err(UsecaseError::Board(
+                "postgres board: пустой комментарий отклонён".into(),
+            ));
+        }
         let mut client = self.pool.get().await.map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
