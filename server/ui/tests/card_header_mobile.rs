@@ -139,6 +139,25 @@ fn width_470_wait_header_buttons_inside() {
     );
 }
 
+/// Ветка Deleted (#2393, Low ревью второго круга): единственная
+/// широкая подпись кнопки удаления — оценка её ширины в `card_header`
+/// идёт по этой строке; на 390px «Восстановить» обязана лежать
+/// целиком внутри вьюпорта, а клик шлёт restore-POST.
+#[test]
+fn mobile_390_deleted_restore_button_inside_and_clickable() {
+    let viewport = egui::vec2(390.0, 844.0);
+    let mut ui = card_ui(viewport, "Deleted");
+    assert_buttons_inside(&ui, viewport, &["Восстановить"]);
+    ui.click_label("Восстановить");
+    assert!(
+        ui.request_paths()
+            .iter()
+            .any(|p| p == "POST /api/tasks/2371/restore"),
+        "restore-POST не ушёл: {:?}",
+        ui.request_paths()
+    );
+}
+
 #[test]
 fn desktop_in_progress_header_stays_one_row() {
     let ui = card_ui(DESKTOP, "In Progress");
