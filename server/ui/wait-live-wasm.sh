@@ -22,6 +22,9 @@ interval=30
 file=""
 marker=""
 positional=""
+file_seen=0
+marker_seen=0
+positional_seen=0
 
 usage() {
   cat <<'EOF'
@@ -56,17 +59,17 @@ while [ $# -gt 0 ]; do
     --interval=*) interval="${1#--interval=}"; shift ;;
     --file)
       [ $# -ge 2 ] || die2 "--file требует значение"
-      file="$2"; shift 2 ;;
-    --file=*) file="${1#--file=}"; shift ;;
+      file="$2"; file_seen=1; shift 2 ;;
+    --file=*) file="${1#--file=}"; file_seen=1; shift ;;
     --marker)
       [ $# -ge 2 ] || die2 "--marker требует значение"
-      marker="$2"; shift 2 ;;
-    --marker=*) marker="${1#--marker=}"; shift ;;
+      marker="$2"; marker_seen=1; shift 2 ;;
+    --marker=*) marker="${1#--marker=}"; marker_seen=1; shift ;;
     -h | --help) usage; exit 0 ;;
     --*) die2 "неизвестный флаг: $1" ;;
     *)
-      [ -z "$positional" ] || die2 "лишний позиционный аргумент: $1"
-      positional="$1"; shift ;;
+      [ "$positional_seen" -eq 0 ] || die2 "лишний позиционный аргумент: $1"
+      positional="$1"; positional_seen=1; shift ;;
   esac
 done
 
@@ -74,6 +77,19 @@ case "$attempts" in (*[!0-9]* | "") die2 "--attempts должно быть по�
 case "$interval" in (*[!0-9]* | "") die2 "--interval должно быть положительным числом: $interval" ;; esac
 [ "$attempts" -gt 0 ] || die2 "--attempts должно быть больше 0"
 [ "$interval" -gt 0 ] || die2 "--interval должно быть больше 0"
+# Пустое значение флага — ошибка вызова, а не тихая смена режима (#2418, ревью):
+# иначе --marker '' молча уходит в хэш-режим по дефолтному dist (false-green),
+# а --base= поллит url без хоста весь бюджет.
+[ -n "$base" ] || die2 "--base не может быть пустым"
+if [ "$file_seen" -eq 1 ] && [ -z "$file" ]; then
+  die2 "--file не может быть пустым"
+fi
+if [ "$marker_seen" -eq 1 ] && [ -z "$marker" ]; then
+  die2 "--marker не может быть пустым"
+fi
+if [ "$positional_seen" -eq 1 ] && [ -z "$positional" ]; then
+  die2 "позиционный путь не может быть пустым"
+fi
 if [ -n "$file" ] && [ -n "$marker" ]; then
   die2 "--file и --marker взаимоисключающи"
 fi
@@ -90,7 +106,7 @@ if [ -z "$file" ] && [ -z "$marker" ]; then
   file="$script_dir/dist/uwuwu_ui_bg.wasm"
 fi
 
-for cmd in curl sha256sum; do
+for cmd in curl sha256sum grep; do
   command -v "$cmd" >/dev/null 2>&1 || die2 "нужна команда $cmd"
 done
 
