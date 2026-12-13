@@ -320,17 +320,25 @@ impl App {
             .spacing([16.0, 16.0])
             .show(ui, |ui| {
                 for (i, p) in projects.iter().enumerate() {
-                    // Карточка — Button на всю ячейку (#2416 ревью): клик
-                    // берётся по всей площади, не только по подписи.
+                    // Карточка — Frame на всю ячейку с левой подписью и
+                    // паддингом макета (#2416 Low-раунд): egui Button
+                    // центрирует текст, а клик по всей площади карточки
+                    // даёт interact по rect фрейма поверх подписи.
                     let label = RichText::new(projects_card_label(p))
                         .monospace()
                         .color(theme::TEXT);
-                    let btn = egui::Button::new(label)
+                    let inner = egui::Frame::new()
                         .fill(theme::SURFACE)
                         .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .inner_margin(egui::Margin::same(16))
                         .corner_radius(egui::CornerRadius::same(8))
-                        .min_size(egui::vec2(cell_w, 52.0));
-                    if ui.add(btn).clicked() {
+                        .show(ui, |ui| {
+                            ui.set_width(cell_w - 32.0);
+                            ui.set_min_height(20.0);
+                            ui.selectable_label(false, label).clicked()
+                        });
+                    let frame_clicked = inner.response.interact(egui::Sense::click()).clicked();
+                    if inner.inner || frame_clicked {
                         opened = Some(p.name.clone());
                     }
                     // end_row безусловен по последней колонке: в одноколоночной
