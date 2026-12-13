@@ -19,7 +19,7 @@
 "server/crates/server/src/api/tools.rs" = 3040
 "server/crates/server/src/api/tools_pins_tests.rs" = 4220
 "server/crates/server/src/api/tools_tests.rs" = 6327
-"server/crates/server/src/api/ui.rs" = 303
+"server/crates/server/src/api/ui.rs" = 315
 "server/crates/server/src/api/ui_attachments_tests.rs" = 316
 "server/crates/server/src/api/ui_crons.rs" = 273
 "server/crates/server/src/api/ui_repair.rs" = 319
@@ -27,7 +27,7 @@
 "server/crates/server/src/api/web_ui.rs" = 229
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
 "server/crates/server/src/board/fields_goals.rs" = 210
-"server/crates/server/src/board/mod.rs" = 332
+"server/crates/server/src/board/mod.rs" = 333
 "server/crates/server/src/board/repo.rs" = 217
 "server/crates/server/src/board/repo_repair.rs" = 254
 "server/crates/server/src/board/repo_write.rs" = 216
