@@ -57,6 +57,16 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             app.debug_seed_card(card);
             app.debug_open_reason("status:", 2359, "");
         }
+        "card-inline-image" => {
+            let mut card = task_card(2374, "Картинка в постановке и комментарии");
+            card.statement = "Картинка в постановке:\n\n![inline-photo.jpg](file://tests/fixtures/inline-photo.jpg)\n\nТекст после картинки.".into();
+            card.comments = vec![comment_row(
+                1,
+                "owner",
+                "Гифка в комментарии:\n\n![inline-anim.gif](file://tests/fixtures/inline-anim.gif)",
+            )];
+            app.debug_seed_card(card);
+        }
         "card-attachments" => {
             let mut card = task_card(2374, "Вложения задачи и картинка в постановке");
             card.statement = "Постановка с вложениями ниже.".into();

@@ -114,7 +114,9 @@ async fn attach_done(world: &mut UiWorld, id: String, name: String, field: Strin
         "reason" => "reason",
         other => panic!("неизвестное attach-поле {other}"),
     };
+    // Токен 1: paste-шаг сценария — первая загрузка свежего App.
     world.ui().inject(uwuwu_ui::api::Msg::AttachDone {
+        token: 1,
         field: field_key,
         name: name.clone(),
         result: Ok(uwuwu_ui::api::AttachReceipt {

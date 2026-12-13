@@ -140,6 +140,7 @@ pub struct App {
     pub(crate) comment_text: String,
     pub(crate) comment_attach: crate::attach::AttachState,
     pub(crate) attach_focus: Option<crate::attach::AttachTarget>,
+    pub(crate) attach_seq: u64,
     pub(crate) comment_filter: String,
     pub(crate) reply_to: Option<i64>,
     pub(crate) awaiting_comment: bool,
@@ -188,6 +189,7 @@ impl App {
             comment_text: String::new(),
             comment_attach: Default::default(),
             attach_focus: None,
+            attach_seq: 0,
             comment_filter: "Все".into(),
             reply_to: None,
             awaiting_comment: false,
@@ -330,14 +332,25 @@ impl App {
                     self.on_attach_file(name, bytes);
                 }
                 Msg::AttachDone {
+                    token,
                     field,
                     name,
                     result,
                 } => {
-                    self.on_attach_done(field, &name, result);
+                    self.on_attach_done(token, field, &name, result);
                 }
-                Msg::Done(Ok(_)) => {
-                    self.status_line = "Готово".into();
+                Msg::Done(Ok(v)) => {
+                    // Предупреждения тела (причина/вложения не записаны,
+                    // ревью Common-5) видны владельцу, а не глотаются.
+                    let warnings: Vec<String> = ["reason_warning", "attachments_warning"]
+                        .iter()
+                        .filter_map(|k| v.get(*k).and_then(|w| w.as_str()).map(str::to_string))
+                        .collect();
+                    self.status_line = if warnings.is_empty() {
+                        "Готово".into()
+                    } else {
+                        format!("Внимание: {}", warnings.join("; "))
+                    };
                     if self.awaiting_comment {
                         self.comment_text.clear();
                         self.comment_attach.clear();

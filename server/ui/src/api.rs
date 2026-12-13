@@ -66,6 +66,7 @@ pub enum Msg {
     },
     /// Исход загрузки вложения (#2374): field — ключ поля-получателя.
     AttachDone {
+        token: u64,
         field: &'static str,
         name: String,
         result: Result<AttachReceipt, String>,
@@ -83,6 +84,7 @@ pub struct AttachReceipt {
 /// Один upload вложения в spawn_upload обоих транспортов (#2374).
 #[derive(Debug, Clone)]
 pub struct UploadJob {
+    pub token: u64,
     pub field: &'static str,
     pub name: String,
     pub bytes: Vec<u8>,
@@ -280,6 +282,7 @@ impl Api {
     /// (method/path дословно), ответ тест инжектит AttachDone сам.
     pub fn spawn_upload(&self, tx: Sender<Msg>, job: UploadJob) {
         let UploadJob {
+            token,
             field,
             name,
             bytes,
@@ -294,6 +297,7 @@ impl Api {
         );
         if !recorded {
             let _ = tx.send(Msg::AttachDone {
+                token,
                 field,
                 name,
                 result: Err(

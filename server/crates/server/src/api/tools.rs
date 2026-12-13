@@ -1835,6 +1835,21 @@ impl ToolHub {
 
     async fn attachment_put(&self, project: &str, args: &Value) -> Result<Value, String> {
         require_args(args, &["filename"])?;
+        // Номер задачи: проект резолвится по доске ДО записи байтов
+        // (#2374 ревью Common-4): несуществующая задача или чужой проект —
+        // отказ без объекта в бакете и строки под неверным проектом.
+        if let Some(number) = optional_number(args)? {
+            match self.tasks.card(project, number).await {
+                Ok(_) => {}
+                // MemoryHub и PG расходятся в виде отсутствия (NotFound vs
+                // Board «нет»): оба — отказ ДО upload, объект не пишется.
+                Err(e) => {
+                    return Err(format!(
+                        "task #{number} not found on board {project} or unreadable ({e}): attachment_put refused before upload (no object was written)"
+                    ));
+                }
+            }
+        }
         // Без публичной базы вечного URL нет: отказ до записи байтов.
         let probe = uwuwu_domain::AttachmentId::parse("3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b")
             .expect("static probe id");

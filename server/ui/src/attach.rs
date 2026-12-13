@@ -48,15 +48,20 @@ impl AttachTarget {
 pub(crate) struct ReadyAttach {
     pub id: String,
     pub filename: String,
+    /// Сниппет, дописанный в текст поля: кнопка × снимает и его
+    /// (ревью Low-2), иначе сабмит шлёт непривязанную ссылку.
+    pub snippet: String,
 }
 
 /// Состояние одного attach-поля (#2374): очередь с байтами (повтор при
 /// ошибке), готовые id, неудачи с текстом отказа.
 #[derive(Default)]
 pub(crate) struct AttachState {
-    pub uploading: Vec<(String, Vec<u8>)>,
+    /// Очередь загрузок по токену (#2374 ревью Low-1): одинаковые имена
+    /// файлов не путают исходы — запись снимается по токену, не по имени.
+    pub uploading: Vec<(u64, String, Vec<u8>)>,
     pub ready: Vec<ReadyAttach>,
-    pub failed: Vec<(String, Vec<u8>, String)>,
+    pub failed: Vec<(u64, String, Vec<u8>, String)>,
 }
 
 impl AttachState {
@@ -176,11 +181,14 @@ impl App {
         bytes: Vec<u8>,
     ) {
         let (task, project) = self.attach_context(target);
+        self.attach_seq += 1;
+        let token = self.attach_seq;
         let (_, state) = self.attach_pair(target);
-        state.uploading.push((name.clone(), bytes.clone()));
+        state.uploading.push((token, name.clone(), bytes.clone()));
         self.api.spawn_upload(
             self.tx(),
             crate::api::UploadJob {
+                token,
                 field: target.field_key(),
                 name,
                 bytes,
@@ -190,10 +198,22 @@ impl App {
         );
     }
 
-    /// Paste/пикер: маршрутизация в сфокусированное поле; без фокуса —
-    /// в форму комментария (главный путь UC-3).
+    /// Paste/пикер: маршрутизация в открытую модалку прежде всего
+    /// (ревью Common-3): paste без клика в поле не должен уезжать в
+    /// скрытую форму комментария за модалкой. Без модалки — в
+    /// сфокусированное поле, иначе в форму комментария (главный UC-3).
     pub(crate) fn on_attach_file(&mut self, name: String, bytes: Vec<u8>) {
-        let target = self.attach_focus.unwrap_or(AttachTarget::Comment);
+        let target = if self.reason_modal.open {
+            AttachTarget::Reason
+        } else if self.new_task.open {
+            AttachTarget::NewStatement
+        } else if self.goal_modal.open {
+            AttachTarget::GoalBody
+        } else if self.cron_modal.open {
+            AttachTarget::CronBody
+        } else {
+            self.attach_focus.unwrap_or(AttachTarget::Comment)
+        };
         self.start_attach_upload(target, name, bytes);
     }
 
@@ -201,6 +221,7 @@ impl App {
     /// id в ready; ошибка — в failed с повтором.
     pub(crate) fn on_attach_done(
         &mut self,
+        token: u64,
         field: &str,
         name: &str,
         result: Result<AttachReceipt, String>,
@@ -209,22 +230,26 @@ impl App {
             return;
         };
         let (text, state) = self.attach_pair(target);
+        // По токену (Low-1); token 0 — ошибка чтения файла до загрузки:
+        // записи в очереди нет, имя из самого AttachDone.
         let taken = state
             .uploading
             .iter()
-            .position(|(n, _)| n == name)
-            .map(|pos| state.uploading.remove(pos).1)
-            .unwrap_or_default();
+            .position(|(t, n, _)| *t == token || (token == 0 && n == name))
+            .map(|pos| state.uploading.remove(pos))
+            .unwrap_or((token, name.to_string(), Vec::new()));
         match result {
             Ok(receipt) => {
                 let url = absolute_url(&receipt.url);
-                append_snippet(text, &markdown_snippet(&receipt.filename, &url));
+                let snippet = markdown_snippet(&receipt.filename, &url);
+                append_snippet(text, &snippet);
                 state.ready.push(ReadyAttach {
                     id: receipt.id,
                     filename: receipt.filename,
+                    snippet,
                 });
             }
-            Err(e) => state.failed.push((name.to_string(), taken, e)),
+            Err(e) => state.failed.push((taken.0, taken.1, taken.2, e)),
         }
     }
 }
@@ -316,7 +341,7 @@ pub(crate) fn attach_field_widget(
             #[cfg(target_arch = "wasm32")]
             crate::web_transport::open_file_picker(ctx.tx.clone());
         }
-        for (name, _) in &state.uploading {
+        for (_, name, _) in &state.uploading {
             ui.label(RichText::new(format!("загрузка: {name}")).color(theme::TEXT_DIM));
         }
         for (i, ready) in state.ready.iter().enumerate() {
@@ -327,7 +352,7 @@ pub(crate) fn attach_field_widget(
                 }
             });
         }
-        for (i, (name, _, err)) in state.failed.iter().enumerate() {
+        for (i, (_, name, _, err)) in state.failed.iter().enumerate() {
             ui.label(RichText::new(format!("{name}: {err}")).color(theme::ERROR));
             if crate::widgets::text_button(ui, RichText::new("Повторить").color(theme::MINT))
             {
@@ -337,16 +362,25 @@ pub(crate) fn attach_field_widget(
     });
     if let Some(i) = remove_ready {
         if i < state.ready.len() {
-            state.ready.remove(i);
+            // Снимаем и сниппет из текста поля (ревью Low-2): иначе
+            // сабмит ушлёт ссылку на непривязанное вложение.
+            let removed = state.ready.remove(i);
+            let with_newline = format!("{}\n", removed.snippet);
+            if let Some(pos) = text.find(&with_newline) {
+                text.replace_range(pos..pos + with_newline.len(), "");
+            } else if let Some(pos) = text.find(&removed.snippet) {
+                text.replace_range(pos..pos + removed.snippet.len(), "");
+            }
         }
     }
     if let Some(i) = retry {
         if i < state.failed.len() {
-            let (name, bytes, _) = state.failed.remove(i);
-            state.uploading.push((name.clone(), bytes.clone()));
+            let (token, name, bytes, _) = state.failed.remove(i);
+            state.uploading.push((token, name.clone(), bytes.clone()));
             ctx.api.spawn_upload(
                 ctx.tx.clone(),
                 crate::api::UploadJob {
+                    token,
                     field: target.field_key(),
                     name,
                     bytes,

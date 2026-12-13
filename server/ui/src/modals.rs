@@ -33,7 +33,11 @@ impl App {
             self.new_task.depth = "full".into();
         }
         let depth_on = !(self.new_task.direct || self.new_task.draft);
-        let can_create = !self.new_task.title.trim().is_empty();
+        // Занятость attach-полей блокирует сабмит (ревью Common-1):
+        // иначе ids ещё пуст, а модалка уже закрылась с потерей вложения.
+        let can_create = !self.new_task.title.trim().is_empty()
+            && !self.new_task.attach_statement.is_busy()
+            && !self.new_task.attach_result.is_busy();
         let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::NewStatement);
         let outcome = widgets::modal_window(
             ctx,
@@ -193,6 +197,7 @@ impl App {
             return;
         }
         let editing = self.goal_modal.id.is_some();
+        let attach_busy = self.goal_modal.attach.is_busy();
         let title = if editing {
             "Редактировать цель"
         } else {
@@ -249,7 +254,7 @@ impl App {
                     widgets::FooterCfg {
                         primary_text: "Сохранить",
                         primary_name: None,
-                        primary_enabled: true,
+                        primary_enabled: !attach_busy,
                     },
                     |ui| {
                         if id.is_some() && widgets::danger_button(ui, "Удалить цель", None)
@@ -286,6 +291,7 @@ impl App {
             return;
         }
         let editing = self.cron_modal.editing;
+        let attach_busy = self.cron_modal.attach.is_busy();
         let title = if editing {
             "Редактировать задачу"
         } else {
@@ -363,7 +369,7 @@ impl App {
                     widgets::FooterCfg {
                         primary_text: "Сохранить",
                         primary_name: None,
-                        primary_enabled: true,
+                        primary_enabled: !attach_busy,
                     },
                     |ui| {
                         if editing && widgets::danger_button(ui, "Удалить", None) {
@@ -409,6 +415,7 @@ impl App {
         };
         let picker_ready =
             self.reason_modal.action != "status:" || !self.reason_modal.target.is_empty();
+        let attach_busy = self.reason_modal.attach.is_busy();
         let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::Reason);
         let outcome = widgets::modal_window(
             ctx,
@@ -460,7 +467,7 @@ impl App {
                         // Пикер без выбранной стадии не подтверждается (#2409);
                         // picker_ready — снимок до отрисовки тела, кнопка
                         // догонит выбранную стадию следующим кадром.
-                        primary_enabled: picker_ready,
+                        primary_enabled: picker_ready && !attach_busy,
                     },
                     |_| {},
                 );
@@ -489,24 +496,30 @@ impl App {
                     payload,
                 );
             } else if self.reason_modal.action == "delete" {
+                // Причина удаления — комментарий владельца (#2395);
+                // вложения линкует обработчик delete (ревью Common-2).
+                let mut payload = serde_json::json!({ "reason": self.reason_modal.reason });
+                let ids = self.reason_modal.attach.ids();
+                if !ids.is_empty() {
+                    payload["attachment_ids"] = serde_json::json!(ids);
+                }
                 self.api.spawn_send(
                     self.tx(),
                     "DELETE".into(),
                     format!("/api/tasks/{}", self.reason_modal.number),
-                    // Причина удаления — комментарий владельца (#2395).
-                    serde_json::json!({ "reason": self.reason_modal.reason }),
+                    payload,
                 );
             } else {
                 let path = format!(
                     "/api/tasks/{}/{}",
                     self.reason_modal.number, self.reason_modal.action
                 );
-                self.api.spawn_send(
-                    self.tx(),
-                    "POST".into(),
-                    path,
-                    serde_json::json!({ "reason": self.reason_modal.reason }),
-                );
+                let mut payload = serde_json::json!({ "reason": self.reason_modal.reason });
+                let ids = self.reason_modal.attach.ids();
+                if !ids.is_empty() {
+                    payload["attachment_ids"] = serde_json::json!(ids);
+                }
+                self.api.spawn_send(self.tx(), "POST".into(), path, payload);
             }
         }
     }

@@ -34,7 +34,9 @@ impl AttachmentUseCase {
         let id = Self::new_id();
         let (key, name) = build_key(&Self::target(project, task, filename)?, id.as_str())?;
         let content_type = content_type_for(&name);
-        store.put(&key, &content_type, bytes).await?;
+        // Строка первой (pending), затем байты, затем mark_ready: сбой
+        // put оставляет 404-pending, а не объект без строки (ревью Low-4).
+        let sha = sha256_hex(bytes);
         let meta = Self::fresh_meta(FreshMeta {
             id: id.clone(),
             key: &key,
@@ -42,11 +44,13 @@ impl AttachmentUseCase {
             project,
             task,
             created_by,
-            state: AttachmentState::Ready,
+            state: AttachmentState::Pending,
             size: Some(bytes.len() as u64),
-            sha256: Some(sha256_hex(bytes)),
+            sha256: Some(sha.clone()),
         });
         repo.insert(&meta).await?;
+        store.put(&key, &content_type, bytes).await?;
+        repo.mark_ready(&id, bytes.len() as u64, &sha).await?;
         Ok(AttachmentReceipt {
             id,
             filename: name,

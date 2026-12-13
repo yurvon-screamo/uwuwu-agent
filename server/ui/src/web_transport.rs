@@ -138,6 +138,7 @@ impl Api {
     /// целиком, ответ JSON квитанции целиком в AttachDone.
     pub fn spawn_upload(&self, tx: Sender<Msg>, job: crate::api::UploadJob) {
         let crate::api::UploadJob {
+            token,
             field,
             name,
             bytes,
@@ -156,6 +157,7 @@ impl Api {
                 Err(e) => Err(e),
             };
             Msg::AttachDone {
+                token,
                 field,
                 name,
                 result,
@@ -210,6 +212,7 @@ fn read_file(tx: Sender<Msg>, file: web_sys::File) {
             }
             Err(e) => tx
                 .send(Msg::AttachDone {
+                    token: 0,
                     field: "comment",
                     name,
                     result: Err(js_err(e)),

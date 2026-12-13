@@ -132,6 +132,11 @@ id = "card-attachments"
 references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
 # фича: card | снимок: card-attachments.png (полоса вложений — часть экрана карточки, отдельного эталона нет)
 
+[[state]]
+id = "card-inline-image"
+references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
+# фича: card | снимок: card-inline-image.png (inline-картинка — часть экрана карточки)
+
 [[design_only]]
 png = "screens/board_empty/index.png"
 reason = "состояния контура нет: пустое/мобильное состояние не снято (хвост #2391)"

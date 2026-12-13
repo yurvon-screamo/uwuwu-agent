@@ -17,6 +17,37 @@ use uwuwu_usecase::{TaskBoardRepo, TaskWriter};
 #[derive(Debug, Deserialize)]
 pub(crate) struct ReasonBody {
     reason: Option<String>,
+    attachment_ids: Option<Vec<String>>,
+}
+
+/// Вложения причины (#2374 ревью Common-2): разбор и проверка до
+/// мутации; без ids — пусто и проект не нужен.
+#[allow(clippy::result_large_err)]
+async fn authorize_reason_ids(
+    ui_state: &super::ui::UiState,
+    n: i64,
+    raw: &Option<Vec<String>>,
+) -> Result<(Vec<uwuwu_domain::AttachmentId>, String), axum::response::Response> {
+    let has_ids = raw.as_ref().is_some_and(|v| !v.is_empty());
+    if !has_ids {
+        return Ok((Vec::new(), String::new()));
+    }
+    let project = match project_of(ui_state, n).await {
+        Some(p) => p,
+        None => return Err(err(StatusCode::NOT_FOUND, &format!("task #{n}"))),
+    };
+    let ids = super::attachment_ids::authorize_ids(&ui_state.attachments, raw, &project).await?;
+    Ok((ids, project))
+}
+
+async fn link_reason(
+    ui_state: &super::ui::UiState,
+    n: i64,
+    ids: &[uwuwu_domain::AttachmentId],
+    comment: Option<i64>,
+    project: &str,
+) -> Option<String> {
+    super::attachment_ids::link_ids(&ui_state.attachments, ids, n, comment, project).await
 }
 
 fn repair_response(n: i64, r: Repair, ok_status: &str) -> axum::response::Response {
@@ -36,21 +67,22 @@ async fn reason_comment(
     ui_state: &super::ui::UiState,
     n: i64,
     reason: Option<&str>,
-) -> Result<(), Box<axum::response::Response>> {
+) -> Result<Option<i64>, Box<axum::response::Response>> {
     if let Some(text) = reason.filter(|r| !r.trim().is_empty()) {
-        if let Err(e) = ui_state
+        return match ui_state
             .pg
             // Ответ владельца из модалки — его комментарий (#2395), не system.
             .post_comment_as(n as u64, text, "owner", None)
             .await
         {
-            return Err(Box::new(err(
+            Ok(posted) => Ok(posted.database_id.map(|v| v as i64)),
+            Err(e) => Err(Box::new(err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &e.to_string(),
-            )));
-        }
+            ))),
+        };
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(crate) async fn close_task(
@@ -65,15 +97,25 @@ pub(crate) async fn close_task(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
+    let (ids, project) = match authorize_reason_ids(&ui, n, &b.attachment_ids).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
     match crate::board::scoped_actor("owner", ui.writer.close(n as u64, false)).await {
-        Ok(()) => match reason_comment(&ui, n, b.reason.as_deref()).await {
-            Ok(()) => ok(json!({ "number": n, "status": "Done" })),
-            // Задача уже закрыта: отказ причины — предупреждение, не ошибка
-            // (повторный close клиентом упрётся в гард Done).
-            Err(_resp) => ok(
-                json!({ "number": n, "status": "Done", "reason_warning": "причина закрытия не записана" }),
-            ),
-        },
+        Ok(()) => {
+            let mut body = json!({ "number": n, "status": "Done" });
+            let mut comment_id = None;
+            match reason_comment(&ui, n, b.reason.as_deref()).await {
+                Ok(id) => comment_id = id,
+                // Задача уже закрыта: отказ причины — предупреждение, не ошибка
+                // (повторный close клиентом упрётся в гард Done).
+                Err(_resp) => body["reason_warning"] = json!("причина закрытия не записана"),
+            }
+            if let Some(w) = link_reason(&ui, n, &ids, comment_id, &project).await {
+                body["attachments_warning"] = json!(w);
+            }
+            ok(body)
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }
@@ -90,12 +132,30 @@ pub(crate) async fn reopen_task(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
+    let (ids, project) = match authorize_reason_ids(&ui, n, &b.attachment_ids).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
     match ui.pg.reopen_row(n as u64, "owner").await {
         Ok(r) => {
             let resp = repair_response(n, r, "In Progress");
             if r == Repair::Done {
-                if let Err(resp) = reason_comment(&ui, n, b.reason.as_deref()).await {
-                    return *resp;
+                match reason_comment(&ui, n, b.reason.as_deref()).await {
+                    Ok(comment_id) => {
+                        if let Some(w) = link_reason(&ui, n, &ids, comment_id, &project).await {
+                            return ok(json!({
+                                "number": n,
+                                "status": "In Progress",
+                                "attachments_warning": w,
+                            }));
+                        }
+                    }
+                    Err(resp) => {
+                        // Статус уже сменён: вложения линкуем всё равно
+                        // (ревью Common-5 по аналогии), ошибка причины — 500.
+                        let _ = link_reason(&ui, n, &ids, None, &project).await;
+                        return *resp;
+                    }
                 }
             }
             resp
@@ -116,17 +176,31 @@ pub(crate) async fn delete_task(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
+    let (ids, project) = match authorize_reason_ids(
+        &ui,
+        n,
+        &body.as_ref().and_then(|b| b.0.attachment_ids.clone()),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
     match ui.pg.soft_delete(n as u64, "owner").await {
         Ok(Repair::Done) => {
             let reason = body.and_then(|b| b.0.reason);
+            let mut resp_body = json!({ "number": n, "status": "Deleted" });
+            let mut comment_id = None;
             match reason_comment(&ui, n, reason.as_deref()).await {
-                Ok(()) => repair_response(n, Repair::Done, "Deleted"),
-                Err(_) => ok(json!({
-                    "number": n,
-                    "status": "Deleted",
-                    "reason_warning": "причина удаления не записана",
-                })),
+                Ok(id) => comment_id = id,
+                Err(_) => resp_body["reason_warning"] = json!("причина удаления не записана"),
             }
+            // Строка задачи после soft_delete жива: линковка по FK валидна,
+            // вложение остаётся при задаче (восстановление покажет полосу).
+            if let Some(w) = link_reason(&ui, n, &ids, comment_id, &project).await {
+                resp_body["attachments_warning"] = json!(w);
+            }
+            ok(resp_body)
         }
         Ok(r) => repair_response(n, r, "Deleted"),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),

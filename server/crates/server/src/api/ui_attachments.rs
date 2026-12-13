@@ -89,7 +89,12 @@ pub(crate) async fn serve_attachment(
     };
     let meta = match att.meta(&id).await {
         Ok(m) => m,
-        Err(_) => return err(StatusCode::NOT_FOUND, "unknown attachment"),
+        // Неизвестный id — 404; падение носителя метаданных — 503,
+        // а не маскировка под «нет такого вложения» (ревью Low-3).
+        Err(uwuwu_usecase::UsecaseError::Blob(msg)) if msg.contains("not found") => {
+            return err(StatusCode::NOT_FOUND, "unknown attachment");
+        }
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e.to_string()),
     };
     if meta.state != AttachmentState::Ready {
         return err(StatusCode::NOT_FOUND, "attachment is not confirmed yet");

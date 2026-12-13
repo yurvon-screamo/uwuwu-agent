@@ -14,6 +14,7 @@ pub fn build(name: &str, ui: &mut UiTest) {
         "board-mobile" => ui.seed(|app| seed_for_screen(app, "board-mobile")),
         "card" => ui.seed(|app| seed_for_screen(app, "card")),
         "card-attachments" => ui.seed(|app| seed_for_screen(app, "card-attachments")),
+        "card-inline-image" => ui.seed(|app| seed_for_screen(app, "card-inline-image")),
         "empty-card" => ui.seed(|app| app.debug_seed_card(task_card(42, "Пустая карточка"))),
         "card-params-empty" => ui.seed(|app| {
             let mut card = task_card(2371, "Карточка с пустыми параметрами");

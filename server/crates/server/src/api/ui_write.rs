@@ -140,21 +140,21 @@ pub(crate) async fn patch_task(
     match crate::board::scoped_actor("owner", ui.writer.edit(&project, n as u64, patch)).await {
         Ok(receipt) => {
             let mut answer_comment: Option<i64> = None;
+            let mut reason_warning: Option<String> = None;
             if !receipt.owner_answer_ignored {
                 if let Some(text) = answer_text.filter(|t| !t.trim().is_empty()) {
                     match super::ui_comment::post_answer_comment(&ui, n, &text).await {
                         Ok(id) => answer_comment = id,
-                        Err(e) => {
-                            return ok(json!({
-                                "number": n,
-                                "updated": true,
-                                "reason_warning": format!("причина не записана: {e}"),
-                            }));
-                        }
+                        // Без раннего return: вложения линкуются всё равно
+                        // (ревью Common-5), оба warning уезжают в теле.
+                        Err(e) => reason_warning = Some(format!("причина не записана: {e}")),
                     }
                 }
             }
             let mut body = json!({ "number": n, "updated": true });
+            if let Some(w) = reason_warning {
+                body["reason_warning"] = json!(w);
+            }
             if let Some(warning) = super::attachment_ids::link_ids(
                 &ui.attachments,
                 &attachment_ids,

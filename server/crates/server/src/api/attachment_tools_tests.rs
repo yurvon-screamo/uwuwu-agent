@@ -135,6 +135,44 @@ async fn eternal_url_near_claim_passes_attachment_guard_in_comment() {
 }
 
 #[tokio::test]
+async fn attachment_put_number_resolves_task_before_upload() {
+    // Ревью Common-4: несуществующий номер и чужой проект отклоняются
+    // до записи объекта (строка под неверным проектом не родится).
+    let (tools, _memory) = hub();
+    let data = base64::engine::general_purpose::STANDARD.encode(b"bytes");
+    let err = call(
+        &tools,
+        "attachment_put",
+        json!({ "filename": "x.png", "data_base64": data, "number": 999_999 }),
+    )
+    .await
+    .expect_err("missing task refused");
+    assert!(err.contains("not found on board"), "{err}");
+
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "title": "Проверка проекта вложений 2374", "body": "## Постановка\n\nпроба" }),
+    )
+    .await
+    .expect("create");
+    let number: u64 = created
+        .split('#')
+        .nth(1)
+        .and_then(|t| t.split_whitespace().next())
+        .and_then(|s| s.parse().ok())
+        .expect("number");
+    let err = call(
+        &tools,
+        "attachment_put",
+        json!({ "filename": "x.png", "data_base64": data, "number": number, "project": "other" }),
+    )
+    .await
+    .expect_err("foreign project refused");
+    assert!(err.contains("not found on board other"), "{err}");
+}
+
+#[tokio::test]
 async fn attachment_put_without_public_base_refuses_loudly() {
     // Фикстура фабрики ставит public_base; проверяем ветку отказа на
     // missing-варианте usecase напрямую через каталогную пробу email:
