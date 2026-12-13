@@ -8,7 +8,7 @@
 
 ## Состояния
 
-- Модалка новой задачи ![new-task-modal](new-task-modal.png)
-- Модалка новой цели ![goal-new-modal](goal-new-modal.png)
-- Модалка нового крона ![cron-new-modal](cron-new-modal.png)
-- Модалка причины удаления ![reason-delete-modal](reason-delete-modal.png)
+- Модалка новой задачи ![new-task-modal](../../snapshots/new-task-modal.png)
+- Модалка новой цели ![goal-new-modal](../../snapshots/goal-new-modal.png)
+- Модалка нового крона ![cron-new-modal](../../snapshots/cron-new-modal.png)
+- Модалка причины удаления ![reason-delete-modal](../../snapshots/reason-delete-modal.png)

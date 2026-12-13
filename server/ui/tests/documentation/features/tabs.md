@@ -8,5 +8,5 @@
 
 ## Состояния
 
-- Вкладка «Цели» ![goals-desktop](goals-desktop.png)
-- Вкладка «Расписание» ![schedule-desktop](schedule-desktop.png)
+- Вкладка «Цели» ![goals-desktop](../../snapshots/goals-desktop.png)
+- Вкладка «Расписание» ![schedule-desktop](../../snapshots/schedule-desktop.png)

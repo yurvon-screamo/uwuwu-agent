@@ -8,7 +8,7 @@
 
 ## Состояния
 
-- Карточка на десктопе ![card-desktop](card-desktop.png)
-- Карточка на мобильной ширине ![card-mobile](card-mobile.png)
-- Карточка на планшетной ширине 700 ![card-tablet](card-tablet.png)
-- Карточка на ширине 380 ![card-380](card-380.png)
+- Карточка на десктопе ![card-desktop](../../snapshots/card-desktop.png)
+- Карточка на мобильной ширине ![card-mobile](../../snapshots/card-mobile.png)
+- Карточка на планшетной ширине 700 ![card-tablet](../../snapshots/card-tablet.png)
+- Карточка на ширине 380 ![card-380](../../snapshots/card-380.png)

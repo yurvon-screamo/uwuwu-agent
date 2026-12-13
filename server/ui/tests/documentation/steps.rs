@@ -81,7 +81,7 @@ async fn request_field_equals(
         .unwrap_or_else(|| panic!("запрос {method} {path} не записан моком"));
     let got = req.body.get(&key);
     let ok = got.and_then(|v| v.as_str()).is_some_and(|s| s == value)
-        || got.is_some_and(|v| *v == serde_json::Value::String(value.clone()));
+        || got.is_some_and(|v| matches!(v, serde_json::Value::Bool(b) if b.to_string() == value));
     assert!(
         ok,
         "поле {key} запроса {method} {path}: {got:?} != {value:?}"

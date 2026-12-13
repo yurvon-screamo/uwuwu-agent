@@ -213,21 +213,30 @@ fn snapshots_match_inventory_and_code_surface() {
     for cover in ["modal:new-task", "modal:goal", "modal:cron", "modal:reason"] {
         assert!(covers.contains(cover), "модалка без покрытия: {cover}");
     }
-    // Ровно один Window::new, и он внутри определения modal_window.
+    // Ровно один Window::new по всему продакшн-коду, и он внутри тела
+    // определения modal_window (от её сигнатуры до следующей функции
+    // верхнего уровня того же файла) — порядок в тексте не засчитывается.
+    assert_eq!(
+        src.matches("Window::new").count(),
+        1,
+        "Window::new в продакшн-коде ровно один"
+    );
     let widgets_src = std::fs::read_to_string(manifest_dir().join("src/widgets.rs"))
         .expect("widgets.rs читается");
-    assert_eq!(
-        widgets_src.matches("Window::new").count(),
-        1,
-        "Window::new в widgets.rs ровно один"
-    );
-    let window_at = widgets_src.find("Window::new").unwrap();
+    let window_at = widgets_src
+        .find("Window::new")
+        .expect("Window::new существует");
     let modal_fn_at = widgets_src
         .find("pub fn modal_window")
         .expect("определение modal_window существует");
+    let after_fn = &widgets_src[modal_fn_at + "pub fn modal_window".len()..];
+    let next_fn_at = after_fn
+        .find("\npub fn ")
+        .map(|i| modal_fn_at + "pub fn modal_window".len() + i)
+        .unwrap_or(widgets_src.len());
     assert!(
-        modal_fn_at < window_at,
-        "Window::new обязан жить внутри modal_window"
+        modal_fn_at < window_at && window_at < next_fn_at,
+        "Window::new обязан жить внутри тела modal_window"
     );
 
     // Список пробелов печатается с причинами (пусто — хорошо).
@@ -267,6 +276,23 @@ fn feature_prose_exists_without_technical_vocabulary() {
                 !text.contains(word),
                 "проза {feature} содержит техническую лексику: {word}"
             );
+        }
+        // Ссылки-картинки прозы резолвятся от md в существующие файлы:
+        // голое имя рядом с md битое при рендере репозитория.
+        let features_dir = manifest_dir().join("tests/documentation/features");
+        let mut rest = text.as_str();
+        while let Some(open) = rest.find("](") {
+            let after = &rest[open + 2..];
+            let Some(close) = after.find(')') else {
+                panic!("проза {feature}: незакрытая ссылка-картинка");
+            };
+            let target = &after[..close];
+            let resolved = features_dir.join(target);
+            assert!(
+                resolved.is_file(),
+                "проза {feature}: картинка {target} не резолвится из features/"
+            );
+            rest = &after[close + 1..];
         }
     }
 }
