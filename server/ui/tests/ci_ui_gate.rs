@@ -51,6 +51,8 @@ fn ui_job_triggers_and_commands_are_pinned() {
         "run: cd server/ui && cargo fmt --check",
         "run: cd server/ui && cargo clippy --all-targets -- -D warnings",
         "run: cd server/ui && cargo clippy --target wasm32-unknown-unknown --lib -- -D warnings",
+        "mesa-vulkan-drivers vulkan-tools",
+        "vulkaninfo --summary",
         "run: cd server/ui && cargo test",
     ] {
         assert!(ui.contains(needle), "job ui потерял: {needle:?}");
@@ -74,10 +76,29 @@ fn ui_job_triggers_and_commands_are_pinned() {
         "output ui потерян в changes"
     );
 
+    // Стендовая джоба (#2391, S3): матрица из e2e-matrix.txt, PR — smoke,
+    // stand-e2e в needs агрегатора, гард до прогона.
+    let prepare = job_block(&yaml, "stand-prepare");
+    assert!(
+        prepare.contains("server/ops/stand/e2e-matrix.txt"),
+        "stand-prepare потерял файл матрицы"
+    );
+    let stand_e2e = job_block(&yaml, "stand-e2e");
+    for needle in [
+        "UWUWU_E2E=1 timeout 300 cargo test --test '${{ matrix.stem }}'",
+        "bash server/ops/stand/tests/check_stand_matrix.sh",
+        "timeout-minutes: 30",
+    ] {
+        assert!(
+            stand_e2e.contains(needle),
+            "job stand-e2e потерял: {needle:?}"
+        );
+    }
+
     // Агрегатор CI принимает job ui в needs (required-контекст).
     let ci = job_block(&yaml, "CI");
     assert!(
-        ci.contains("needs: [changes, fmt, rust, plugins, stand-shell, scripts-shell, ui, qlty]"),
+        ci.contains("needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, ui, qlty]"),
         "ui выпал из needs агрегатора CI"
     );
 }

@@ -546,6 +546,19 @@ impl TaskBoardRepo for MemoryHub {
                     .set_prev_status(None);
             }
             task.override_status(status);
+            // closed_at зеркалит прод (#2410): Done ставит дату, уход
+            // из Done её чистит — инвариант носителя, не только колонка.
+            if status == Status::Done {
+                if task.closed_at().is_none() {
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    task.set_closed_at(now_ms);
+                }
+            } else {
+                task.clear_closed_at();
+            }
             Ok(())
         })?;
         Ok(uwuwu_usecase::StatusDelivery::Confirmed {

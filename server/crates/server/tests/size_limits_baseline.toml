@@ -5,7 +5,7 @@
 "server/crates/domain/src/guard.rs" = 285
 "server/crates/domain/src/pipeline.rs" = 917
 "server/crates/domain/src/question.rs" = 354
-"server/crates/domain/src/task.rs" = 1782
+"server/crates/domain/src/task.rs" = 1788
 "server/crates/server/src/api/collision_tests.rs" = 344
 "server/crates/server/src/api/http.rs" = 414
 "server/crates/server/src/api/mcp.rs" = 903
@@ -37,7 +37,7 @@
 "server/crates/server/src/github/prgate.rs" = 436
 "server/crates/server/src/github/prgate_tests.rs" = 466
 "server/crates/server/src/main.rs" = 1492
-"server/crates/server/src/mockhub.rs" = 2047
+"server/crates/server/src/mockhub.rs" = 2060
 "server/crates/server/src/prgate.rs" = 323
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 500
@@ -49,7 +49,7 @@
 "server/crates/server/src/task_env_sh_tests.rs" = 520
 "server/crates/server/src/wiki/postgres_wiki.rs" = 301
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 268
-"server/crates/server/tests/board_pg_contract.rs" = 610
+"server/crates/server/tests/board_pg_contract.rs" = 675
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
 "server/crates/server/tests/common/mod.rs" = 201
 "server/crates/server/tests/common/stand.rs" = 710
@@ -87,8 +87,8 @@
 "server/crates/usecase/src/model_alias_map_tests.rs" = 304
 "server/crates/usecase/src/naming.rs" = 541
 "server/crates/usecase/src/pipeline/actions.rs" = 1418
-"server/crates/usecase/src/pipeline/analyst.rs" = 423
-"server/crates/usecase/src/pipeline/analyst_review.rs" = 343
+"server/crates/usecase/src/pipeline/analyst.rs" = 418
+"server/crates/usecase/src/pipeline/analyst_review.rs" = 333
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 252
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 250
@@ -114,11 +114,11 @@
 "server/crates/usecase/src/pipeline/tick_tests/kit.rs" = 1663
 "server/crates/usecase/src/pipeline/tick_tests/limit.rs" = 201
 "server/crates/usecase/src/pipeline/tick_tests/lost.rs" = 1005
-"server/crates/usecase/src/pipeline/tick_tests/pass_analyst.rs" = 907
+"server/crates/usecase/src/pipeline/tick_tests/pass_analyst.rs" = 911
 "server/crates/usecase/src/pipeline/tick_tests/pass_compact.rs" = 324
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer.rs" = 862
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer_task.rs" = 621
-"server/crates/usecase/src/pipeline/tick_tests/pass_reviewer.rs" = 759
+"server/crates/usecase/src/pipeline/tick_tests/pass_reviewer.rs" = 768
 "server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1591
 "server/crates/usecase/src/pipeline/tick_tests/questions.rs" = 938
 "server/crates/usecase/src/pipeline/tick_tests/reentry.rs" = 1026
@@ -130,7 +130,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1231
 "server/crates/usecase/src/ports.rs" = 1216
-"server/crates/usecase/src/router.rs" = 241
+"server/crates/usecase/src/router.rs" = 232
 "server/crates/usecase/src/router_tests.rs" = 214
 "server/crates/usecase/src/runtime_values_tests.rs" = 246
 "server/crates/usecase/src/secrets.rs" = 327
@@ -144,7 +144,7 @@
 "server/crates/usecase/src/tasks/views.rs" = 416
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
 "server/crates/usecase/src/tasks/write/canon.rs" = 357
-"server/crates/usecase/src/tasks/write/guards.rs" = 255
+"server/crates/usecase/src/tasks/write/guards.rs" = 285
 "server/crates/usecase/src/tasks/write_tests.rs" = 2660
 
 [[functions]]
@@ -217,13 +217,13 @@ lines = 389
 file = "server/crates/usecase/src/pipeline/analyst.rs"
 name = "tick"
 ordinal = 1
-lines = 278
+lines = 273
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/analyst_review.rs"
 name = "tick"
 ordinal = 1
-lines = 217
+lines = 207
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/compact_pass.rs"

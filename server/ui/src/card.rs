@@ -39,48 +39,82 @@ impl App {
         };
     }
 
+    /// Кнопка удаления/восстановления шапки: обработчик один для
+    /// обеих раскладок `card_header` (справа RTL и обычный поток).
+    fn header_delete(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        if card.status != "Deleted"
+            && crate::widgets::text_button(
+                ui,
+                RichText::new("Удалить").color(theme::alpha(theme::ERROR, 200)),
+            )
+        {
+            self.reason_modal = ReasonModal {
+                open: true,
+                action: "delete".into(),
+                number: card.number,
+                reason: String::new(),
+                target: String::new(),
+            };
+        }
+        if card.status == "Deleted"
+            && crate::widgets::text_button(ui, RichText::new("Восстановить").color(theme::MINT))
+        {
+            self.api.spawn_send(
+                self.tx(),
+                "POST".into(),
+                format!("/api/tasks/{}/restore", card.number),
+                serde_json::json!({}),
+            );
+        }
+    }
+
     /// Шапка карточки: действия владельца по статусу (#2373, слово владельца):
     /// Todo/Wait — в работу и закрыть; аналитика и работа — ничего;
     /// Needs attention — в работу (через причину) и закрыть; Review —
     /// вернуть в работу и закрыть; Done — только вернуть в работу.
     /// Стиль кнопок — макет (#2370); удаление — тихой текстовой справа.
     fn card_header(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        // horizontal_wrapped (#2409): ряд действий переносится на узкой
-        // ширине вместо наезда на «Удалить» у правого края.
+        // Переносимый ряд (#2393): число кнопок зависит от статуса,
+        // на узкой ширине ряд шире вьюпорта — без wrap egui срезает
+        // край. Влезающий ряд остаётся одной строкой, «Удалить» —
+        // справа на своей строке. RTL-блок сам не переносится: когда
+        // остаток текущей строки уже кнопки, она уезжает за край и
+        // перекрывает соседа (проба тестера #2393 на 390/470px) —
+        // тогда удаление идёт обычным потоком, и wrap переносит его
+        // на следующую строку. Ширина кнопки меряется тем же
+        // шрифтом, что рисует текстовая кнопка (стиль Body).
         ui.horizontal_wrapped(|ui| {
             let show_close = self.status_primary(ui, card);
             if show_close {
                 self.close_button(ui, card);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if card.status != "Deleted"
-                    && crate::widgets::text_button(
-                        ui,
-                        RichText::new("Удалить").color(theme::alpha(theme::ERROR, 200)),
-                    )
-                {
-                    self.reason_modal = ReasonModal {
-                        open: true,
-                        action: "delete".into(),
-                        number: card.number,
-                        reason: String::new(),
-                        target: String::new(),
-                    };
-                }
-                if card.status == "Deleted"
-                    && crate::widgets::text_button(
-                        ui,
-                        RichText::new("Восстановить").color(theme::MINT),
-                    )
-                {
-                    self.api.spawn_send(
-                        self.tx(),
-                        "POST".into(),
-                        format!("/api/tasks/{}/restore", card.number),
-                        serde_json::json!({}),
-                    );
-                }
+            let label = if card.status == "Deleted" {
+                "Восстановить"
+            } else {
+                "Удалить"
+            };
+            let font = ui
+                .style()
+                .text_styles
+                .get(&egui::TextStyle::Body)
+                .cloned()
+                .unwrap_or_else(|| egui::FontId::proportional(14.0));
+            let text_w = ui.ctx().fonts_mut(|f| {
+                f.layout_no_wrap(label.to_string(), font, egui::Color32::WHITE)
+                    .size()
+                    .x
             });
+            let need = text_w + ui.spacing().button_padding.x * 2.0 + 4.0;
+            // available_width внутри wrapped — ширина контейнера,
+            // не остаток строки: остаток считаем от курсора.
+            let remaining = ui.max_rect().right() - ui.cursor().min.x;
+            if remaining >= need {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.header_delete(ui, card);
+                });
+            } else {
+                self.header_delete(ui, card);
+            }
         });
     }
 
@@ -145,7 +179,28 @@ impl App {
         crate::widgets::pill(ui, status_label(&card.status), &theme::pill(accent));
     }
 
-    fn params_patch(&self, card: &crate::api::TaskCard, body: serde_json::Value) {
+    fn params_patch(&self, card: &crate::api::TaskCard, mut body: serde_json::Value) {
+        // Выход из Analys (#2412, скрин владельца): гейт сервера требует
+        // явные Priority/Automerge, а UI пустой приоритет показывает как
+        // «Средний» — добиваем отображаемые значения в тот же PATCH
+        // (гейт «заполни и перейди» одним вызовом разрешает), иначе клик
+        // по статус-кнопке упирался в отказ при выбранном «Среднем».
+        if card.status == "Analys"
+            && body.get("status").and_then(|s| s.as_str()) != Some("Deleted")
+            && body.get("status").is_some()
+        {
+            if let Some(obj) = body.as_object_mut() {
+                obj.entry("priority").or_insert_with(|| {
+                    serde_json::json!(if card.priority.is_empty() {
+                        "medium"
+                    } else {
+                        card.priority.as_str()
+                    })
+                });
+                obj.entry("automerge")
+                    .or_insert_with(|| serde_json::json!(card.automerge));
+            }
+        }
         self.api.spawn_send(
             self.tx(),
             "PATCH".into(),
@@ -506,13 +561,15 @@ pub(crate) fn resume_targets() -> Vec<uwuwu_domain::Status> {
         .collect()
 }
 
-/// Стадия-источник из prev_status карточки, если записана (#2409).
+/// Стадия-источник из prev_status карточки, если записана и валидна
+/// как цель возврата (#2409/#2410): prev вне resume-множества
+/// (Done/Deleted) читается как отсутствие источника — пикер
+/// в модалке, зеркаля серверный гард.
 pub(crate) fn prev_of(card: &crate::api::TaskCard) -> Option<uwuwu_domain::Status> {
-    use uwuwu_domain::Status as S;
     card.prev_status
         .as_deref()
         .and_then(status_of)
-        .filter(|p| *p != S::NeedsAttention)
+        .filter(|p| uwuwu_domain::Status::can_resume_after_answer(*p))
 }
 
 /// Легальные цели перехода из текущего статуса (#2373): канон домена

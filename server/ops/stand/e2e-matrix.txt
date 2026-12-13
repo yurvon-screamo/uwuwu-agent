@@ -1,0 +1,30 @@
+# Стендовая матрица CI (#2391, S3) — единый источник.
+# Формат: непустые строки «stem пробел tier» (smoke или full),
+# строки с # — комментарии. PR гоняет smoke, push в master и
+# workflow_dispatch — все ярусы. Гард: tests/check_stand_matrix.sh
+# (множество stems равно glob *_stand_e2e.rs, каждый ровно один раз).
+# Деление по локальному замеру 13.12.2026 (UWUWU_E2E=1, секунды, rc):
+# порог smoke — не более 60 c локально и суммарно не более 600 c;
+# красные локально стенды — в full независимо от времени.
+# Замер: analyst 60 rc101, background 30, body_history 1,
+# class_conflict 1, comments_window 0, compaction 51, complexity_model 20,
+# complexity 11, cron 82, depth_route 121 rc101, env_gc 34, mcp_2270 1 rc101,
+# model_alias 91 rc101, oauth 1, question 30 rc101, quota >60 (прерван),
+# wakeup_model 70 rc101. Сумма smoke: 149 c.
+analyst_review_wave_stand_e2e full
+background_job_suppress_stand_e2e smoke
+body_history_stand_e2e smoke
+class_conflict_stand_e2e smoke
+comments_window_stand_e2e smoke
+compaction_stall_stand_e2e smoke
+complexity_model_stand_e2e smoke
+complexity_stand_e2e smoke
+cron_stand_e2e full
+depth_route_stand_e2e full
+env_gc_stand_e2e smoke
+mcp_2270_stand_e2e full
+model_alias_stand_e2e full
+oauth_stand_e2e smoke
+question_stand_e2e full
+quota_limit_pause_stand_e2e full
+wakeup_model_stand_e2e full

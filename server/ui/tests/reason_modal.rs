@@ -43,3 +43,31 @@ fn needs_attention_modal_sends_owner_answer() {
     assert_eq!(req.body["status"], "Testing");
     assert_eq!(req.body["owner_answer"], "владелец: продолжай");
 }
+
+/// #2412: переход из Analys добивает отображаемые priority/automerge в
+/// PATCH — гейт Analys exit не бьёт владельца отказом при «Среднем» в UI.
+#[test]
+fn analys_exit_patch_carries_displayed_priority() {
+    let mut ui = UiTest::new(DESKTOP);
+    ui.seed(|app| {
+        let mut card = task_card(2408, "Задача из аналитики");
+        card.status = "Analys".into();
+        card.priority = String::new();
+        card.automerge = false;
+        app.debug_seed_card(card);
+    });
+    ui.settle();
+    ui.click_label("Ревью аналитики");
+    let req = ui
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "PATCH")
+        .expect("PATCH ушёл на провод");
+    assert_eq!(req.body["status"], "Review Analys");
+    assert_eq!(
+        req.body["priority"], "medium",
+        "пустой приоритет — отображаемый medium: {}",
+        req.body
+    );
+    assert_eq!(req.body["automerge"], false);
+}

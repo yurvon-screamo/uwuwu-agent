@@ -23,7 +23,13 @@
 #      Структурный пин 4c: арифметики в извлечённом порт-блоке нет —
 #      по контракту порт — оверрайд или подбор, никаких вычислений;
 #      любая деривация красит по построению.
-#   5. Запас тика фазы 5 (#2155): MOCK_STEP_MS блока фазы 5 минус poll_sec
+#   5. Срез секций стенда: allow-list validate_runtime без секций
+#      активации (#1822), у скриптов стендов нет локальных копий среза.
+#   6. Самотест гарда матрицы стендов (#2391): реплика-layout с копией
+#      настоящего check_stand_matrix.sh — дубль stem, tier вне
+#      smoke/full, лишнее поле строки, отсутствующий файл матрицы,
+#      отсутствующий и призрачный stem обязаны краснеть.
+#   7. Запас тика фазы 5 (#2155): MOCK_STEP_MS блока фазы 5 минус poll_sec
 #      из ops/config.memory.toml не меньше 5 с. Якорь — границы блока
 #      (say «фаза 5:» … «фаза 5 ок»), не проза комментария.
 #
@@ -259,7 +265,78 @@ for f in "$STAND_DIR"/*.sh; do
   fi
 done
 
-# ---- 5. пин запаса тика фазы 5 (#2155) ------------------------------------
+# ---- 6. самотест гарда матрицы стендов (#2391, тестовая фаза) -------------
+# Гард check_stand_matrix.sh гоняется в CI на настоящей матрице, но его
+# собственная логика (дубли, tier вне smoke/full, расхождение множеств)
+# оставалась непокрытой: сломанный гард молча пропускал бы строку стенда.
+# Реплика-layout в OUT_DIR: копия настоящего гарда + фейковые стенд-файлы
+# + матрица; каждая мутация матрицы обязана краснеть с названной причиной.
+GUARD_ROOT="$OUT_DIR/guard_replica"
+mkdir -p "$GUARD_ROOT/server/ops/stand/tests" "$GUARD_ROOT/server/crates/server/tests"
+cp "$STAND_DIR/tests/check_stand_matrix.sh" "$GUARD_ROOT/server/ops/stand/tests/"
+: > "$GUARD_ROOT/server/crates/server/tests/alpha_stand_e2e.rs"
+: > "$GUARD_ROOT/server/crates/server/tests/beta_stand_e2e.rs"
+GUARD_MATRIX="$GUARD_ROOT/server/ops/stand/e2e-matrix.txt"
+GUARD_SCRIPT="$GUARD_ROOT/server/ops/stand/tests/check_stand_matrix.sh"
+guard_run() { bash "$GUARD_SCRIPT" >"$OUT_DIR/guard_out.txt" 2>"$OUT_DIR/guard_err.txt"; }
+printf '# реплика\n\nalpha_stand_e2e smoke\nbeta_stand_e2e full\n' > "$GUARD_MATRIX"
+
+guard_run; guard_rc=$?
+if [ "$guard_rc" = 0 ]; then
+  ok "гард матрицы: совпадающая реплика зелёная"
+else
+  bad "гард матрицы: совпадающая реплика красная (rc=$guard_rc): $(cat "$OUT_DIR/guard_err.txt")"
+fi
+
+printf 'alpha_stand_e2e smoke\n' >> "$GUARD_MATRIX"
+guard_run; guard_rc=$?
+if [ "$guard_rc" != 0 ] && grep -q "дубли" "$OUT_DIR/guard_err.txt"; then
+  ok "гард матрицы: дубль stem краснеет"
+else
+  bad "гард матрицы: дубль stem пропущен (rc=$guard_rc)"
+fi
+
+printf '# реплика\n\nalpha_stand_e2e sometimes\nbeta_stand_e2e full\n' > "$GUARD_MATRIX"
+guard_run; guard_rc=$?
+if [ "$guard_rc" != 0 ] && grep -q "tier" "$OUT_DIR/guard_err.txt"; then
+  ok "гард матрицы: tier вне smoke/full краснеет"
+else
+  bad "гард матрицы: tier вне smoke/full пропущен (rc=$guard_rc)"
+fi
+
+printf '# реплика\n\nalpha_stand_e2e smoke\n' > "$GUARD_MATRIX"
+guard_run; guard_rc=$?
+if [ "$guard_rc" != 0 ]; then
+  ok "гард матрицы: отсутствующий stem краснеет"
+else
+  bad "гард матрицы: отсутствующий stem пропущен (rc=$guard_rc)"
+fi
+
+printf '# реплика\n\nalpha_stand_e2e smoke\nbeta_stand_e2e full\nghost_stand_e2e smoke\n' > "$GUARD_MATRIX"
+guard_run; guard_rc=$?
+if [ "$guard_rc" != 0 ]; then
+  ok "гард матрицы: призрачный stem краснеет"
+else
+  bad "гард матрицы: призрачный stem пропущен (rc=$guard_rc)"
+fi
+
+printf '# реплика\n\nalpha_stand_e2e smoke junk\nbeta_stand_e2e full\n' > "$GUARD_MATRIX"
+guard_run; guard_rc=$?
+if [ "$guard_rc" != 0 ] && grep -q "формата" "$OUT_DIR/guard_err.txt"; then
+  ok "гард матрицы: строка с лишним полем краснеет"
+else
+  bad "гард матрицы: строка с лишним полем пропущена (rc=$guard_rc)"
+fi
+
+rm "$GUARD_MATRIX"
+guard_run; guard_rc=$?
+if [ "$guard_rc" != 0 ] && grep -q "матрица не найдена" "$OUT_DIR/guard_err.txt"; then
+  ok "гард матрицы: отсутствующий файл матрицы краснеет"
+else
+  bad "гард матрицы: отсутствующий файл матрицы пропущен (rc=$guard_rc)"
+fi
+
+# ---- 7. пин запаса тика фазы 5 (#2155) ------------------------------------
 # Воспроизведение живёт в scratch, поэтому машинный пин читает оба числа
 # из носителей: MOCK_STEP_MS фазы 5 и poll_sec общего конфига стенда.
 step="$(awk '/^say "фаза 5:/,/^say "фаза 5 ок/{if (match($0,/MOCK_STEP_MS=[0-9]+/)) {print substr($0,RSTART+13,RLENGTH-13); exit}}' "$STAND_DIR/e2e.sh")"
