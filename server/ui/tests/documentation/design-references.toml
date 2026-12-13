@@ -68,6 +68,16 @@ references = ["screens/981be185f7734375a8c894e38a6ccc36/index.png"]
 # фича: tabs | снимок: schedule-desktop.png
 
 [[state]]
+id = "goals-mobile"
+references = ["screens/goals_mobile/index.png"]
+# фича: tabs | снимок: goals-mobile.png | эталон 390x884 — снимок контура есть (хвост #2417)
+
+[[state]]
+id = "schedule-mobile"
+references = ["screens/schedule_mobile/index.png"]
+# фича: tabs | снимок: schedule-mobile.png | эталон 390x1173 — снимок контура есть (хвост #2417); пиксели пинят срез правой колонки, фикс — #2420
+
+[[state]]
 id = "board-long-token"
 references = ["screens/board_long_token/index.png"]
 # фича: board | снимок: board-long-token.png
@@ -182,10 +192,6 @@ png = "screens/goals_empty/index.png"
 reason = "состояния контура нет: пустое/мобильное состояние не снято (хвост #2391)"
 
 [[design_only]]
-png = "screens/goals_mobile/index.png"
-reason = "состояния контура нет: пустое/мобильное состояние не снято (хвост #2391)"
-
-[[design_only]]
 png = "screens/login/index.png"
 reason = "реализация экрана — задача #2375/#2416 (логин в общем UI, строится один раз)"
 
@@ -239,10 +245,6 @@ reason = "реализация списка и создания проектов
 
 [[design_only]]
 png = "screens/schedule_empty/index.png"
-reason = "состояния контура нет: пустое/мобильное состояние не снято (хвост #2391)"
-
-[[design_only]]
-png = "screens/schedule_mobile/index.png"
 reason = "состояния контура нет: пустое/мобильное состояние не снято (хвост #2391)"
 
 [[design_only]]

@@ -1,100 +1,6 @@
 use super::*;
 
 impl TickUseCase {
-    /// Тело коммента тихого отказа пробы (#2212, NFT-1). Единая точка
-    /// сборки: ключ эпизода строится из именно этого текста.
-    pub(crate) fn automerge_probe_failure_comment(error: &str) -> String {
-        format!("автомерж: проба PR отказала — {error}, строка остаётся в Review")
-    }
-
-    /// Ключ эпизода (#2382): нормализованное тело комментария с обеих сторон
-    /// (новый отказ и лента). Вырезаются относительные длительности — Core
-    /// «(in ~N min)» и Secondary «Retry-After Ns» → «Retry-After».
-    pub(crate) fn automerge_probe_episode_key(body: &str) -> String {
-        Self::strip_retry_after(&Self::strip_countdown(body))
-    }
-
-    fn strip_countdown(body: &str) -> String {
-        let mut out = String::with_capacity(body.len());
-        let mut rest = body;
-        while let Some(at) = rest.find(" (in ~") {
-            let Some(end) = rest[at..].find(" min)") else {
-                break;
-            };
-            out.push_str(&rest[..at]);
-            rest = &rest[at + end + " min)".len()..];
-        }
-        out.push_str(rest);
-        out
-    }
-
-    fn strip_retry_after(body: &str) -> String {
-        let mut out = String::with_capacity(body.len());
-        let mut rest = body;
-        while let Some(at) = rest.find("Retry-After ") {
-            let after = &rest[at + "Retry-After ".len()..];
-            let digits = after.bytes().take_while(|b| b.is_ascii_digit()).count();
-            if digits == 0 || !after[digits..].starts_with('s') {
-                break;
-            }
-            out.push_str(&rest[..at]);
-            out.push_str("Retry-After");
-            rest = &after[digits + 1..];
-        }
-        out.push_str(rest);
-        out
-    }
-
-    /// NFT-1 (#2212)+эпизодность (#2382): ровно один след на эпизод. Маркер
-    /// главнее ленты: тот же ключ — молчим; Some("")/иной ключ — публикуем без
-    /// ленты; None — легаси-поиск по ленте с усыновлением. Fail-open при
-    /// отказе чтения; отказ поста маркер не ставит.
-    pub(crate) async fn report_automerge_probe_failure(
-        &self,
-        board: &str,
-        out: &mut TickOutcome,
-        task: &Task,
-        message: &str,
-    ) {
-        let body = Self::automerge_probe_failure_comment(message);
-        let key = Self::automerge_probe_episode_key(&body);
-        match self.state.automerge_probe_episode(board, task.number()) {
-            Some(marker) if marker == key => {
-                tracing::debug!(
-                    event = "automerge.probe_failure_deduped",
-                    number = task.number()
-                );
-                return;
-            }
-            Some(_) => {}
-            None => match self.board.latest_comments(task.number()).await {
-                Ok(comments)
-                    if comments
-                        .iter()
-                        .rev()
-                        .any(|c| Self::automerge_probe_episode_key(&c.body) == key) =>
-                {
-                    self.state
-                        .set_automerge_probe_episode(board, task.number(), Some(key));
-                    return;
-                }
-                Ok(_) => {}
-                Err(e) => tracing::warn!(
-                    event = "automerge.failure_comment_dedup_read_failed",
-                    number = task.number(),
-                    error = %e,
-                    "Лента комментов недоступна — дедуп отказа, причина публикуется"
-                ),
-            },
-        }
-        if let Err(e) = self.board.post_comment(task.number(), &body).await {
-            self.log_action_failed(out, task, e);
-            return;
-        }
-        self.state
-            .set_automerge_probe_episode(board, task.number(), Some(key));
-    }
-
     /// Плечо automerge: observe — probe-лог, live — счётчик мержей (#1848).
     pub(crate) async fn automerge_branch(
         &self,
@@ -113,23 +19,10 @@ impl TickUseCase {
         }
         let merged = match self.automerge(view.board, task, effects.out).await {
             Ok(merged) => merged,
-            Err(e) => {
-                // NFT-1 (#2212): только отказ пробы (Pr) даёт коммент —
-                // причина обязана дойти до задачи, иначе строка висит в
-                // Review без следа (инстанс origa#2052). Отказы bounce
-                // (Board/Session) под этот текст не попадают: там проба
-                // прошла и «проба PR отказала» было бы ложью
-                if let UsecaseError::Pr(message) = &e {
-                    self.report_automerge_probe_failure(
-                        &view.board.board,
-                        effects.out,
-                        task,
-                        message,
-                    )
-                    .await;
-                }
-                return Err(self.log_action_failed(effects.out, task, e));
-            }
+            // Отказ пробы обрабатывается внутри automerge() bounce'ом
+            // в In Progress (#2422) — сюда доходят только отказы записи
+            // самого bounce; тихого «остаётся в Review» больше нет.
+            Err(e) => return Err(self.log_action_failed(effects.out, task, e)),
         };
         // #2382: успешная проба (Ok шлюза любого исхода) закрывает эпизод —
         // следующий отказ с тем же ключом опубликуется снова.
