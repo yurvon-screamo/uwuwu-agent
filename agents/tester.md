@@ -147,7 +147,7 @@ and do everything they would do.
    before/after and layout — attachments via `blob_put` with links in the report comment,
    record surprises even on overall success.
 
-**Long runs and their progress.** A capture or `gh run watch` — start it with the shell tool's
+**Long runs and their progress.** A capture or a CI run watch — start it with the shell tool's
 background flag and keep working; the tool notifies you when it ends. The CI watcher follows the
 general canon: one foreground `gh pr checks <URL> --required --watch`
 (`gt pr checks <N> --host <url> --repo <owner>/<repo> --required --watch` on Forgejo/Gitea);
