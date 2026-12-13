@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Sync a Stitch DESIGN_V2 project into ./design (HTML by VFS structure + PNG renders).
+"""Sync a Stitch DESIGN_V2 project into ./design (full VFS mirror + PNG renders).
 
 The remote Stitch MCP v2 is the transport: canvas_list discovers screen nodes,
-file_list/file_get mirror the project VFS. DESIGN_V2 screens have no stored
-screenshot file (the canvas renders their HTML live), so after downloading the
-HTML this script renders every screen sequentially with headless Chromium and
-caches the PNG next to the HTML. Re-runs skip screens whose HTML hash is
-unchanged (recorded in design/manifest.json).
+file_list/file_get mirror the whole project VFS (screens, components,
+tailwind.config.js, DESIGN.md, ...). Mirroring everything matters: screens
+reference ../../tailwind.config.js, and without the design tokens their
+renders come out unstyled (white inputs, missing pill fills). DESIGN_V2
+screens have no stored screenshot file (the canvas renders their HTML live),
+so after downloading this script renders every screen sequentially with
+headless Chromium and caches the PNG next to the HTML. Rendering needs
+network access (Tailwind CDN + Google Fonts referenced by the screens).
+Re-runs skip screens whose HTML hash is unchanged (design/manifest.json).
 
 Auth: STITCH_API_KEY from the environment (Stitch Settings -> API Keys).
 Fallback for interactive shells: an `export STITCH_API_KEY=...` line in
@@ -198,9 +202,9 @@ def find_chromium(explicit: str | None) -> str:
 def render_one(chromium: str, html: Path, png: Path, width: int, height: int) -> None:
     cmd = [
         chromium, "--headless", "--disable-gpu", "--no-sandbox",
-        "--hide-scrollbars", "--force-prefers-color-scheme=dark",
+        "--hide-scrollbars",
         f"--window-size={width},{height}",
-        "--virtual-time-budget=8000",
+        "--virtual-time-budget=20000",
         f"--screenshot={png}", html.resolve().as_uri(),
     ]
     subprocess.run(cmd, check=True, timeout=120,
@@ -233,24 +237,23 @@ def main() -> int:
     print(f"project {args.project}: {len(nodes)} canvas nodes, {len(screens)} screens")
 
     all_files = walk_files(mcp, args.project)
-    html_files = [p for p in all_files if p.endswith(".html")]
-    extras = [p for p in all_files if p == "DESIGN.md"]
-    print(f"VFS html files: {len(html_files)} (+DESIGN.md: {bool(extras)})")
+    html_count = sum(1 for p in all_files if p.endswith(".html"))
+    print(f"VFS files: {len(all_files)} ({html_count} html)")
 
     if args.only:
         screens = [s for s in screens if args.only in str(s.get("sourceUri", ""))]
         print(f"--only {args.only!r}: {len(screens)} screens to render")
 
     if args.dry_run:
-        for path in html_files + extras:
+        for path in all_files:
             print(f"  would download {path}")
         for node in screens:
             uri = node["sourceUri"]
             print(f"  would render {uri} -> {Path(uri).with_suffix('.png')}")
         return 0
 
-    download_files(mcp, args.project, html_files + extras, out_dir)
-    print(f"downloaded {len(html_files)} html files (+DESIGN.md) into {out_dir}/")
+    download_files(mcp, args.project, all_files, out_dir)
+    print(f"downloaded {len(all_files)} VFS files into {out_dir}/")
 
     manifest_path = out_dir / "manifest.json"
     old_manifest = {}
