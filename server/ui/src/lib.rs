@@ -4,6 +4,7 @@ pub mod app_board;
 pub mod app_devices;
 pub mod app_screens;
 pub mod app_seeds;
+pub mod app_topbar;
 pub mod app_views;
 pub mod attach;
 pub mod backdrop;
