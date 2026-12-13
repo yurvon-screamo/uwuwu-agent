@@ -4,6 +4,14 @@
       "uwuwu": {
         "type": "remote",
         "url": "https://mcp.agent.uwuwu.net/mcp"
+      },
+      "stitch": {
+        "type": "remote",
+        "url": "https://stitch.googleapis.com/mcp/v2",
+        "oauth": false,
+        "headers": {
+          "X-Goog-Api-Key": "{env:STITCH_API_KEY}"
+        }
       }
     }
   },
