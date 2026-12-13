@@ -238,6 +238,8 @@ impl TaskBoardRepo for FakeBoard {
         let mut c = self.carrier.lock().expect("fake carrier");
         let id = format!("fakec-{}", c.comments.len() + 1);
         c.comments.push(CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: id.clone(),
             created_ms: 0,
             database_id: None,

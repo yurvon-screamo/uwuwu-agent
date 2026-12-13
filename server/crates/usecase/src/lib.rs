@@ -57,11 +57,12 @@ pub use error::{UsecaseError, UsecaseResult, ViewError};
 pub use goals::{gist_of, Goal, GoalsRepo, GoalsView};
 pub use model_aliases::{ModelAlias, ModelAliases};
 pub use naming::{
-    agent_name, complexity_name, depth_from_carrier, depth_name, parse_agent, parse_complexity,
-    parse_complexity_strict, parse_depth, parse_depth_strict, parse_priority, parse_status,
-    parse_task_type, parse_task_type_carrier, priority_name, schedule_label, slot_key, status_name,
-    status_names, task_type_name, task_type_native_name, F_AUTOMERGE, F_COMPLEXITY, F_DEPTH,
-    F_DIRECT, F_FACT_TRACK, F_PRIORITY, TASK_TYPES,
+    agent_name, channel_enum_list, channel_name, channel_of_actor_kind, complexity_name,
+    depth_from_carrier, depth_name, parse_agent, parse_channel, parse_channel_strict,
+    parse_complexity, parse_complexity_strict, parse_depth, parse_depth_strict, parse_priority,
+    parse_status, parse_task_type, parse_task_type_carrier, priority_name, schedule_label,
+    slot_key, status_name, status_names, task_type_name, task_type_native_name, F_AUTOMERGE,
+    F_COMPLEXITY, F_DEPTH, F_DIRECT, F_FACT_TRACK, F_PRIORITY, TASK_TYPES,
 };
 pub use pipeline::env_gc;
 pub use pipeline::{
@@ -71,12 +72,12 @@ pub use pipeline::{
     STAGE_PROMPTS, TASK_DREAM_RETENTION_MS,
 };
 pub use ports::{
-    AgentSessionGateway, AppendOutcome, AssistantReply, BodyEdit, BodyEdits, Clock, CommentRef,
-    CommentsWindow, CronRow, CronRunTrack, CronStateStore, DocDeleteCommit, DocSnapshot,
-    DreamerMark, FmMutator, IssueCommentDigest, IssueDigest, IssueFieldStore, IssueIndexSource,
-    IssueView, Liveness, PostCheck, PostedComment, PrGateway, PrProbe, PrState, QuestionMutator,
-    QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery, TaskBoardRepo,
-    TaskDream, TaskDreamerStore, TickStateStore, WikiRepo,
+    AgentSessionGateway, AppendOutcome, AssistantReply, BodyEdit, BodyEdits, Clock, CommentChannel,
+    CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DocDeleteCommit,
+    DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest, IssueDigest, IssueFieldStore,
+    IssueIndexSource, IssueView, Liveness, PostCheck, PostedComment, PrGateway, PrProbe, PrState,
+    QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery,
+    TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore, WikiRepo,
 };
 pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};

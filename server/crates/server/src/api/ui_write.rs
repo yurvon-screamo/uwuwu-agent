@@ -150,6 +150,9 @@ pub(crate) async fn patch_task(
 pub(crate) struct CommentBody {
     text: String,
     reply_to: Option<String>,
+    /// Канал комментария (#2399): пусто — по актору (owner → user);
+    /// ответ всегда наследует канал цели. System владельцу запрещён.
+    channel: Option<String>,
 }
 
 pub(crate) async fn post_comment(
@@ -176,9 +179,22 @@ pub(crate) async fn post_comment(
         },
         None => None,
     };
+    let channel = match b.channel.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => match uwuwu_usecase::parse_channel_strict(raw) {
+            Ok(uwuwu_usecase::CommentChannel::System) => {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "канал «system» зарезервирован за конвейером",
+                )
+            }
+            Ok(c) => Some(c),
+            Err(e) => return err(StatusCode::BAD_REQUEST, &e),
+        },
+        _ => None,
+    };
     match ui
         .pg
-        .post_comment_as(n as u64, &b.text, "owner", reply_to)
+        .post_comment_as_channel(n as u64, &b.text, "owner", reply_to, channel)
         .await
     {
         Ok(posted) => ok(json!({ "id": posted.database_id, "node_id": posted.node_id })),

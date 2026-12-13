@@ -123,17 +123,25 @@ fn section_starts_at(lines: &[(usize, &str)], index: usize, fence: bool) -> bool
 
 /// Штамп коммента рендера: `YYYY-MM-DDTHH:MM:SSZ` (UTC).
 fn is_comment_stamp(line: &str) -> bool {
-    // Рендер карточки (#2270) дописывает «  comment_id: <N>» после метки —
-    // штамп остаётся префиксом строки, суффикс детектору ленты не мешает.
-    let line = line
-        .split_once("  comment_id: ")
-        .map_or(line, |(stamp, id)| {
-            if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
-                stamp
-            } else {
-                line
+    // Рендер карточки (#2270) дописывает «  comment_id: <N>», а #2399 —
+    // «  channel: <имя>» и «  actor: <роль>» после метки — штамп остаётся
+    // первым токеном строки; суффикс обязан держаться этой грамматики
+    // (группы «  метка: значение» через двойной пробел).
+    let mut parts = line.split("  ");
+    let stamp = parts.next().unwrap_or_default();
+    let suffix_ok = parts.all(|group| {
+        let Some((label, value)) = group.split_once(": ") else {
+            return false;
+        };
+        !value.is_empty()
+            && !value.contains(' ')
+            && match label {
+                "comment_id" => value.bytes().all(|b| b.is_ascii_digit()),
+                "channel" | "actor" => true,
+                _ => false,
             }
-        });
+    });
+    let line = if suffix_ok { stamp } else { line };
     let bytes = line.as_bytes();
     if bytes.len() != 20 {
         return false;

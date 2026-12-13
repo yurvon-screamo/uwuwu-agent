@@ -218,6 +218,8 @@ async fn test_slot_reentry_with_foreign_comments_wakeup_owns_entry() {
     let mut fake = FakeSessions::new();
     fake.idle_reply = true;
     let comments = vec![CommentRef {
+        actor_kind: String::new(),
+        channel: crate::ports::CommentChannel::System,
         id: "c1".into(),
         created_ms: 3000,
         database_id: None,
@@ -449,12 +451,16 @@ async fn test_reentry_delivered_when_tail_fully_own_echo() {
         vec![t],
         vec![
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "old-seen".into(),
                 created_ms: 1000,
                 database_id: None,
                 body: "старое".into(),
             },
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "own-echo".into(),
                 created_ms: 3000,
                 database_id: None,
@@ -874,6 +880,8 @@ async fn wakeup_model_switch_failure_holds_prompt_and_seen_marker() {
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(1, "ses_dev")],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "c1".into(),
             created_ms: 3000,
             database_id: None,
@@ -933,6 +941,8 @@ async fn tester_reentry_carries_verdict_after_self_echo_advanced_seen() {
     let (u, _, sessions, _) = fixture_usecase(
         vec![t],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "verdict-1871".into(),
             created_ms: 3000,
             database_id: None,
@@ -994,6 +1004,8 @@ async fn tester_reentry_holds_journal_when_activity_probe_unavailable() {
     let (u, _, sessions, _) = fixture_usecase(
         vec![t],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "verdict-1871".into(),
             created_ms: 3000,
             database_id: None,

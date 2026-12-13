@@ -24,6 +24,8 @@ async fn wakeup_prompt_routes_to_project_executor() {
     let u = routed_usecase(
         vec![t],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "c1".into(),
             database_id: None,
             created_ms: 3000,
@@ -84,6 +86,8 @@ async fn own_comment_older_than_reader_birth_is_sliced_and_baseline_moves() {
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "triage-echo".into(),
             database_id: None,
             created_ms: 3000,
@@ -113,6 +117,8 @@ async fn pre_birth_user_comment_is_not_delivered_as_wakeup() {
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(65, "ses_dev_65")],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "older-user".into(),
             database_id: None,
             created_ms: 1500,
@@ -148,18 +154,24 @@ async fn mixed_tail_delivers_foreign_comments_only() {
         vec![dev_task(61, "ses_dev_61")],
         vec![
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "old-seen".into(),
                 database_id: None,
                 created_ms: 1000,
                 body: "старое".into(),
             },
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "own-echo".into(),
                 database_id: None,
                 created_ms: 3000,
                 body: "мой отчёт".into(),
             },
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "owner-reply".into(),
                 database_id: None,
                 created_ms: 7000,
@@ -190,6 +202,8 @@ async fn user_comment_wakes_holder_as_before() {
     let (u, sessions, _) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "user-q".into(),
             database_id: None,
             created_ms: 3000,
@@ -214,6 +228,8 @@ async fn fresh_agent_comment_of_another_stage_wakes_holder() {
     let (u, sessions, _) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "verdict".into(),
             database_id: None,
             created_ms: 7000,
@@ -239,6 +255,8 @@ async fn own_comment_mid_turn_with_live_journal_is_not_delivered() {
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "own-echo".into(),
             database_id: None,
             created_ms: 3000,
@@ -270,6 +288,8 @@ async fn fresh_reader_consumes_stale_registry_tail_without_delivery() {
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "triage-echo".into(),
             database_id: None,
             created_ms: 3000,
@@ -298,6 +318,8 @@ async fn unknown_activity_fails_open_and_delivers_tail() {
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "own-echo".into(),
             database_id: None,
             created_ms: 3000,
@@ -370,6 +392,8 @@ async fn wake_pins_the_slot_agent() {
     let (u, sessions, _) = wake_usecase(
         vec![dev_task(1, "ses_dev")],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "c1".into(),
             database_id: None,
             created_ms: 3000,
@@ -400,6 +424,8 @@ async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
     let (u, sessions, _) = wake_usecase(
         vec![task],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "c1".into(),
             database_id: None,
             created_ms: 3000,
@@ -459,6 +485,8 @@ async fn complexity_change_actualizes_live_session_model() {
         let (u, sessions, _) = wake_usecase(
             vec![task],
             vec![CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "c1".into(),
                 database_id: None,
                 created_ms: 3000,
@@ -501,6 +529,8 @@ async fn wakeup_held_when_cup_full() {
         rows: std::sync::Mutex::new(vec![t]),
         log: Mutex::default(),
         comments: vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "c1".into(),
             database_id: None,
             created_ms: 3000,
@@ -586,6 +616,8 @@ async fn wakeup_delivery_occupies_cup_slot() {
         rows: std::sync::Mutex::new(vec![woken, candidate]),
         log: Mutex::default(),
         comments: vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "c180".into(),
             database_id: None,
             created_ms: 3000,
@@ -679,6 +711,8 @@ async fn undelivered_comment_is_not_marked_seen() {
             comments_fails: AtomicBool::new(false),
             comment_fails: AtomicBool::new(false),
             comments: vec![CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "verdict".into(),
                 database_id: None,
                 created_ms: 3000,
@@ -778,6 +812,8 @@ async fn undelivered_comment_is_not_marked_seen() {
         comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
         comments: vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "verdict".into(),
             database_id: None,
             created_ms: 3000,
@@ -877,18 +913,24 @@ async fn multi_comment_tail_delivered_together() {
         comment_fails: AtomicBool::new(false),
         comments: vec![
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "A".into(),
                 database_id: None,
                 created_ms: 900,
                 body: "агентский отчёт".into(),
             },
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "c1".into(),
                 database_id: None,
                 created_ms: 950,
                 body: "вердикт ревьювера".into(),
             },
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "c2".into(),
                 database_id: None,
                 created_ms: 980,
@@ -995,6 +1037,8 @@ async fn inflight_comment_delivered_after_agent_reply() {
         comments_fails: AtomicBool::new(false),
         comment_fails: AtomicBool::new(false),
         comments: vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "verdict".into(),
             database_id: None,
             created_ms: 3000,
@@ -1054,12 +1098,16 @@ fn wake_tail(
         vec![dev_task(61, "ses_dev_61")],
         vec![
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: seen.into(),
                 database_id: None,
                 created_ms: 1000,
                 body: "старое".into(),
             },
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: tail_id.into(),
                 database_id: None,
                 created_ms: 3000,
@@ -1105,18 +1153,24 @@ async fn first_wakeup_without_seen_delivers_all_after_reader_birth() {
         vec![dev_task(61, "ses_dev_61")],
         vec![
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "before-birth".into(),
                 database_id: None,
                 created_ms: 1500,
                 body: "дородовой коммент".into(),
             },
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "verdict".into(),
                 database_id: None,
                 created_ms: 3000,
                 body: "вердикт ревьюера".into(),
             },
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "later".into(),
                 database_id: None,
                 created_ms: 7000,
@@ -1151,6 +1205,8 @@ async fn first_wakeup_without_seen_delivers_all_after_reader_birth() {
 
 fn tail_comment(id: &str, created_ms: u64) -> CommentRef {
     CommentRef {
+        actor_kind: String::new(),
+        channel: crate::ports::CommentChannel::System,
         id: id.into(),
         database_id: None,
         created_ms,

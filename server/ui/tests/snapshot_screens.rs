@@ -8,6 +8,16 @@ fn card_desktop_snapshot() {
     run_snapshot(DESKTOP, |app| seed_for_screen(app, "card"), "card-desktop");
 }
 
+/// Высокий вьюпорт: вкладки каналов (#2399) и лента умещаются целиком.
+#[test]
+fn card_comments_channels_snapshot() {
+    run_snapshot(
+        egui::vec2(1280.0, 1700.0),
+        |app| seed_for_screen(app, "card-comments"),
+        "card-comments",
+    );
+}
+
 #[test]
 fn card_mobile_snapshot() {
     run_snapshot(MOBILE, |app| seed_for_screen(app, "card"), "card-mobile");

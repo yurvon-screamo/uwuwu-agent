@@ -336,6 +336,7 @@ pub(crate) fn analyst_review_prompt(project: &str, rows: &[&Task]) -> String {
     format!(
         "{marker} — rows in Review Analys, the whole wave:\n\n{list}\n\
          Methodology: agents/analyst-reviewer.md (loaded by opencode as your agent definition).\n\
+         Comment channels (#2399): owner communication — channel \"user\"; the analyst pair — \"analys\".\n\
          Act per that methodology for every row.\n\
          After an owner reply in chat, fix it verbatim in the body/thread and pass\n\
          owner_answer with the source status when clearing Needs attention."

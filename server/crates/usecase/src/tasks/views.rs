@@ -2,7 +2,7 @@
 //! портов без мутаций. Презентация (MCP) зовёт только их.
 
 use crate::error::ViewError;
-use crate::ports::{IssueView, RowRef, TaskBoardRepo, WikiRepo};
+use crate::ports::{CommentChannel, IssueView, RowRef, TaskBoardRepo, WikiRepo};
 use std::sync::Arc;
 use uwuwu_domain::Task;
 
@@ -21,6 +21,8 @@ pub struct CardView {
     pub issue: IssueView,
     pub comments_total: usize,
     pub comments_offset: usize,
+    /// Фильтр канала окна (#2399); None — вся лента.
+    pub comments_channel: Option<CommentChannel>,
 }
 
 pub struct TaskView {
@@ -109,6 +111,22 @@ impl TaskView {
         offset: usize,
         limit: usize,
     ) -> Result<CardView, ViewError> {
+        self.card_window_channel(project, number, offset, limit, None)
+            .await
+    }
+
+    /// Карточка с окном комментариев по каналу (#2399 UC-4): фильтр
+    /// применяется до offset/limit, `comments_total` — честное число
+    /// канала. Полностью прочитанная лента фильтруется локально;
+    /// окно за прочитанным уходит в канальный порт носителя.
+    pub async fn card_window_channel(
+        &self,
+        project: &str,
+        number: u64,
+        offset: usize,
+        limit: usize,
+        channel: Option<CommentChannel>,
+    ) -> Result<CardView, ViewError> {
         let board = self.board_of(project).ok_or_else(|| {
             ViewError::NotFound(format!("project «{project}» is not in the config"))
         })?;
@@ -130,7 +148,35 @@ impl TaskView {
                     && comments_fetched >= crate::runtime_values::rest_per_page()
             }
         };
-        let (comments, comments_total) = if !carrier_needed {
+        // Канал (#2399): лента прочитана целиком — фильтр локален и
+        // точен; иначе окно по отфильтрованному множеству строит порт.
+        let feed_complete = fetched_total == Some(comments_fetched)
+            || (fetched_total.is_none()
+                && comments_fetched < crate::runtime_values::rest_per_page());
+        let (comments, comments_total) = if let Some(ch) = channel {
+            if feed_complete {
+                let filtered: Vec<_> = view
+                    .comments
+                    .into_iter()
+                    .filter(|c| c.channel == ch)
+                    .collect();
+                let total = filtered.len();
+                let window = filtered
+                    .into_iter()
+                    .rev()
+                    .skip(offset)
+                    .take(limit)
+                    .rev()
+                    .collect();
+                (window, total)
+            } else {
+                let window = self
+                    .board
+                    .comments_window_channel(number, offset, limit, ch)
+                    .await?;
+                (window.comments, window.total)
+            }
+        } else if !carrier_needed {
             let total = fetched_total.unwrap_or(comments_fetched);
             let window = view
                 .comments
@@ -149,6 +195,7 @@ impl TaskView {
             issue: IssueView { comments, ..view },
             comments_total,
             comments_offset: offset,
+            comments_channel: channel,
         })
     }
 

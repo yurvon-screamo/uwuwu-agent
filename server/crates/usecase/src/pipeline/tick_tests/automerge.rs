@@ -66,6 +66,8 @@ fn probe_failing_usecase(
 
 fn seeded_comment(number: u64, error: &str) -> CommentRef {
     CommentRef {
+        actor_kind: String::new(),
+        channel: crate::ports::CommentChannel::System,
         id: format!("c-automerge-{number}"),
         created_ms: 2,
         database_id: None,

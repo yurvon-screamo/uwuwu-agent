@@ -2680,6 +2680,127 @@ async fn mock_comments_window_beyond_first_hundred() {
     );
 }
 
+/// #2399 UC-4: каналы комментариев сквозь MCP — явный канал пишется,
+/// ответ наследует канал цели, без канала — пользовательский,
+/// фильтр task_get режет ленту по каналу, мусор/system/чужой парный
+/// при известной сессии отклоняются до записи.
+#[tokio::test]
+async fn task_comment_channels_filter_and_defaults() {
+    let (tools, _memory) = hub();
+    let (number, _) = create_task(&tools, "t: каналы", "## П\n\nx.\n").await;
+    let dev_receipt = call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "вердикт пары", "channel": "dev" }),
+    )
+    .await
+    .expect("коммент в канале dev");
+    assert!(dev_receipt.contains("channel: dev"), "{dev_receipt}");
+    let dev_id = dev_receipt
+        .split("comment_id: ")
+        .nth(1)
+        .and_then(|s| s.split(|c: char| !c.is_ascii_digit()).next())
+        .expect("comment_id в квитанции");
+    call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "принято, смотрю" }),
+    )
+    .await
+    .expect("коммент в пользовательском канале по умолчанию");
+    call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "ответ в треде", "reply_to": dev_id }),
+    )
+    .await
+    .expect("ответ наследует канал цели");
+    let dev_card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_channel": "dev" }),
+    )
+    .await
+    .expect("карточка канала dev");
+    assert!(dev_card.contains("channel dev"), "{dev_card}");
+    assert!(dev_card.contains("вердикт пары"), "{dev_card}");
+    assert!(dev_card.contains("ответ в треде"), "{dev_card}");
+    assert!(!dev_card.contains("принято, смотрю"), "{dev_card}");
+    let user_card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_channel": "user" }),
+    )
+    .await
+    .expect("карточка канала user");
+    assert!(user_card.contains("принято, смотрю"), "{user_card}");
+    assert!(!user_card.contains("вердикт пары"), "{user_card}");
+    assert!(
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": "x", "channel": "bogus" }),
+        )
+        .await
+        .is_err(),
+        "мусорный канал обязан отказать"
+    );
+    assert!(
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": "x", "channel": "system" }),
+        )
+        .await
+        .is_err(),
+        "системный канал агенту запрещён"
+    );
+    // Сессия в dev-слоте: чужой парный канал отклоняется, свой — нет.
+    let session = "ses_testdev2399";
+    call(
+        &tools,
+        "task_claim",
+        json!({ "number": number, "session": session }),
+    )
+    .await
+    .expect("заявка dev-слота");
+    assert!(
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": "x", "channel": "test", "session": session }),
+        )
+        .await
+        .is_err(),
+        "чужой парный канал отклоняется"
+    );
+    call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "по сессии", "session": session }),
+    )
+    .await
+    .expect("канал по роли сессии");
+    let dev_card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_channel": "dev" }),
+    )
+    .await
+    .expect("карточка dev после сессии");
+    assert!(dev_card.contains("по сессии"), "{dev_card}");
+    assert!(
+        call(
+            &tools,
+            "task_get",
+            json!({ "number": number, "comments_channel": "bogus" }),
+        )
+        .await
+        .is_err(),
+        "мусорный фильтр канала отклоняется"
+    );
+}
+
 /// #2331: кастомный comments_limit без offset — укороченное свежее окно;
 /// offset за концом ленты — заголовок «shown 0 of total», а не тишина.
 #[tokio::test]

@@ -29,8 +29,9 @@ impl App {
         self.comment_form(ui, card);
     }
 
-    /// Вкладки ленты: «Все» + присутствующие роли в каноническом
-    /// порядке; роли вне списка (system/unknown/кастом) — по алфавиту.
+    /// Вкладки ленты по каналам (#2399): «Все» + присутствующие каналы
+    /// в каноническом порядке (юзерский канал — первой вкладкой после
+    /// «Все», пары исполнитель+ревьювер — своими вкладками).
     fn comments_tabs(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         let tabs = comment_tab_kinds(card);
         ui.horizontal_wrapped(|ui| {
@@ -39,7 +40,10 @@ impl App {
                 let n = if f == "Все" {
                     card.comments.len()
                 } else {
-                    card.comments.iter().filter(|c| c.actor_kind == f).count()
+                    card.comments
+                        .iter()
+                        .filter(|c| c.channel_name() == f)
+                        .count()
                 };
                 let active = self.comment_filter == f;
                 // Вкладка макета: подпись и счётчик отдельным чипом;
@@ -72,7 +76,7 @@ impl App {
     fn comments_list(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         let mut shown = 0usize;
         for c in &card.comments {
-            if self.comment_filter != "Все" && c.actor_kind != self.comment_filter {
+            if self.comment_filter != "Все" && c.channel_name() != self.comment_filter {
                 continue;
             }
             shown += 1;
@@ -124,6 +128,21 @@ impl App {
                         {
                             let text = self.comment_text.clone();
                             let mut payload = serde_json::json!({ "text": text });
+                            // Канал формы (#2399 UC-3): канал цели ответа,
+                            // иначе выбранная вкладка, иначе — пользовательский.
+                            let form_channel = match self.reply_to {
+                                Some(rid) => card
+                                    .comments
+                                    .iter()
+                                    .find(|c| c.id == rid)
+                                    .map(|c| c.channel_name())
+                                    .unwrap_or_else(|| "user".to_string()),
+                                None if self.comment_filter != "Все" => {
+                                    self.comment_filter.clone()
+                                }
+                                None => "user".to_string(),
+                            };
+                            payload["channel"] = serde_json::json!(form_channel);
                             if let Some(rid) = self.reply_to {
                                 payload["reply_to"] = serde_json::json!(rid.to_string());
                             }
@@ -211,19 +230,19 @@ impl App {
     }
 }
 
-/// Список вкладок ленты: «Все» + присутствующие роли в каноническом
-/// порядке; роли вне списка — следом по алфавиту.
+/// Список вкладок ленты по каналам (#2399): «Все» + присутствующие
+/// каналы в каноническом порядке; каналы вне списка — следом по алфавиту.
 fn comment_tab_kinds(card: &crate::api::TaskCard) -> Vec<String> {
     let mut tabs: Vec<String> = vec!["Все".to_string()];
-    for k in TAB_KINDS {
-        if card.comments.iter().any(|c| c.actor_kind == *k) {
+    for k in TAB_CHANNELS {
+        if card.comments.iter().any(|c| c.channel_name() == *k) {
             tabs.push(k.to_string());
         }
     }
     let mut extra: Vec<String> = card
         .comments
         .iter()
-        .map(|c| c.actor_kind.clone())
+        .map(|c| c.channel_name())
         .filter(|k| !tabs.contains(k))
         .collect();
     extra.sort();
@@ -232,32 +251,20 @@ fn comment_tab_kinds(card: &crate::api::TaskCard) -> Vec<String> {
     tabs
 }
 
-/// Порядок вкладок комментариев по ролям (канон макета, #2370).
-const TAB_KINDS: [&str; 8] = [
-    "owner",
-    "design",
-    "developer",
-    "tester",
-    "analyst",
-    "plan-reviewer",
-    "code-quality-reviewer",
-    "test-reviewer",
-];
+/// Порядок вкладок комментариев по каналам (#2399): пользовательский
+/// канал отдельно первым, дальше пары исполнитель+ревьювер по стадиям.
+const TAB_CHANNELS: [&str; 6] = ["user", "analys", "design", "dev", "test", "system"];
 
-/// Подписи вкладок комментариев — формулировки макета Stitch.
-fn tab_label(kind: &str) -> &'static str {
-    match kind {
+/// Подписи вкладок каналов — формулировки макета Stitch.
+fn tab_label(channel: &str) -> &'static str {
+    match channel {
         "Все" => "Все",
-        "owner" => "Коммуникация с юзером",
+        "user" => "Коммуникация с юзером",
+        "analys" => "Аналитика",
         "design" => "Системный дизайн",
-        "developer" => "Разработка",
-        "tester" => "Тестирование",
-        "analyst" => "Аналитика",
-        "plan-reviewer" => "Ревью плана",
-        "code-quality-reviewer" => "Ревью кода",
-        "test-reviewer" => "Ревью тестов",
+        "dev" => "Разработка",
+        "test" => "Тестирование",
         "system" => "Система",
-        "unknown" => "Легаси",
         _ => "Агент",
     }
 }

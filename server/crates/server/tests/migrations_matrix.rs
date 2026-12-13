@@ -40,8 +40,8 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
         return;
     };
     let (tables, version) = tables_and_version(&pg.pool).await;
-    assert_eq!(tables, 12, "V1-V7 применились на пустой БД");
-    assert_eq!(version, 7, "версия схемы V7 (rename split columns, #2373)");
+    assert_eq!(tables, 12, "V1-V8 применились на пустой БД");
+    assert_eq!(version, 8, "версия схемы V8 (comment channels, #2399)");
 
     db::migrations::migrate(&pg.url)
         .await
@@ -145,6 +145,135 @@ async fn parallel_migrations_converge() {
     b.expect("второй прогон под тем же lock");
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(tables, 12);
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
+    pg.cleanup().await;
+}
+
+/// Бэкфилл каналов V8 (#2399 UC-2) на заполненной до-миграционной
+/// схеме: симуляция апгрейда (колонка снята, история V8 удалена,
+/// легаси-комменты с reply_to-цепочкой на месте) — миграция обязана
+/// разложить каналы по actor_kind и не потерять треды.
+#[tokio::test]
+async fn channel_backfill_from_actor_kind_preserves_threads() {
+    let Some(pg) = pg_test("migrations-channel-backfill").await else {
+        return;
+    };
+    {
+        let client = pg.pool.get().await.expect("client");
+        client
+            .execute("ALTER TABLE task_comments DROP COLUMN channel", &[])
+            .await
+            .expect("снять колонку канала (состояние V7)");
+        client
+            .execute("DELETE FROM refinery_schema_history WHERE version = 8", &[])
+            .await
+            .expect("история V8 снята");
+        client
+            .execute(
+                "INSERT INTO tasks (number, project, title, status) VALUES (2399, 'uwuwu', 'probe', 'In Progress')",
+                &[],
+            )
+            .await
+            .expect("строка задачи");
+        let rows: [(&str, &str); 9] = [
+            ("bf-owner", "owner"),
+            ("bf-analyst", "analyst"),
+            ("bf-adesign", "analyst-reviewer"),
+            ("bf-design", "design"),
+            ("bf-planrev", "plan-reviewer"),
+            ("bf-dev", "developer"),
+            ("bf-cqr", "code-quality-reviewer"),
+            ("bf-tester", "tester"),
+            ("bf-system", "system"),
+        ];
+        for (node, actor) in rows {
+            client
+                .execute(
+                    "INSERT INTO task_comments (node_id, number, actor_kind, body) VALUES ($1, 2399, $2, 'текст')",
+                    &[&node, &actor],
+                )
+                .await
+                .expect("легаси-коммент");
+        }
+        // тред: ответ на developer-коммент с reply_to
+        client
+            .execute(
+                "INSERT INTO task_comments (node_id, number, actor_kind, body, reply_to) \
+                 SELECT 'bf-reply', 2399, 'code-quality-reviewer', 'ответ', id FROM task_comments WHERE node_id = 'bf-dev'",
+                &[],
+            )
+            .await
+            .expect("тредовый коммент");
+        client
+            .execute(
+                "INSERT INTO task_comments (node_id, number, actor_kind, body) VALUES ('bf-unknown', 2399, 'unknown', 'текст')",
+                &[],
+            )
+            .await
+            .expect("легаси-коммент unknown");
+        client
+            .execute(
+                "INSERT INTO task_comments (node_id, number, actor_kind, body) VALUES ('bf-agent', 2399, 'agent', 'текст')",
+                &[],
+            )
+            .await
+            .expect("легаси-коммент agent");
+    }
+    db::migrations::migrate(&pg.url)
+        .await
+        .expect("миграция V8 на заполненную схему");
+    let client = pg.pool.get().await.expect("client");
+    let rows = client
+        .query(
+            "SELECT node_id, channel, reply_to FROM task_comments WHERE number = 2399 ORDER BY id",
+            &[],
+        )
+        .await
+        .expect("каналы после бэкфилла");
+    let got: Vec<(String, String, Option<i64>)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.get::<_, String>("node_id"),
+                r.get::<_, String>("channel"),
+                r.get::<_, Option<i64>>("reply_to"),
+            )
+        })
+        .collect();
+    let expect: [(&str, &str); 12] = [
+        ("bf-owner", "user"),
+        ("bf-analyst", "analys"),
+        ("bf-adesign", "analys"),
+        ("bf-design", "design"),
+        ("bf-planrev", "design"),
+        ("bf-dev", "dev"),
+        ("bf-cqr", "dev"),
+        ("bf-tester", "test"),
+        ("bf-system", "system"),
+        ("bf-reply", "dev"),
+        ("bf-unknown", "system"),
+        ("bf-agent", "system"),
+    ];
+    assert_eq!(got.len(), expect.len(), "все комменты на месте: {got:?}");
+    for ((node, channel, _reply), (enode, echan)) in got.iter().zip(expect.iter()) {
+        assert_eq!(
+            (node.as_str(), channel.as_str()),
+            (*enode, *echan),
+            "{node}"
+        );
+    }
+    let reply = got
+        .iter()
+        .find(|(n, _, _)| n == "bf-reply")
+        .expect("ответ на месте");
+    assert!(reply.2.is_some(), "reply_to цепочка цела: {reply:?}");
+    // CHECK: мусорный канал не записывается
+    let bad = client
+        .execute(
+            "INSERT INTO task_comments (node_id, number, actor_kind, channel, body) VALUES ('bf-bad', 2399, 'owner', 'bogus', 'текст')",
+            &[],
+        )
+        .await;
+    assert!(bad.is_err(), "CHECK канала обязан отклонять мусор");
     pg.cleanup().await;
 }

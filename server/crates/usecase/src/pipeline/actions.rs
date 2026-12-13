@@ -6,7 +6,7 @@ use crate::naming;
 use crate::pipeline::tick::{
     BoardPlan, CupGate, RowContext, SpawnHold, TickOutcome, TickPlan, TickUseCase,
 };
-use crate::ports::{CommentRef, Liveness, SessionSpec};
+use crate::ports::{CommentChannel, CommentRef, Liveness, SessionSpec};
 use crate::router::Gateway;
 use uwuwu_domain::{
     gate_with_high_bypass, sighting_known, Action, Agent, AgentSlot, Gate, LoopOutcome, Priority,
@@ -257,7 +257,11 @@ impl TickUseCase {
         let fresh = fresh_round_comments(&comments, activity, &|id| {
             self.state
                 .addressed_comment(&board.board, task.number(), id)
-        });
+        })
+        .into_iter()
+        // Каналы (#2399): тестеру видны тестовая пара + пользовательский + системный.
+        .filter(|c| c.channel.visible_to_slot(Slot::Test))
+        .collect::<Vec<_>>();
         let mut prompt = tester_reentry_prompt(task.number());
         if !fresh.is_empty() {
             let body = fresh
@@ -562,6 +566,10 @@ impl TickUseCase {
                             .state
                             .addressed_comment(&board.board, task.number(), &c.id)
                     })
+                    // Каналы (#2399): в промпт слота едут только видимые
+                    // ему каналы (своя пара + пользовательский + системный);
+                    // курсор и решение о пробуждении — по полному хвосту.
+                    .filter(|c| c.channel.visible_to_slot(slot))
                     .collect();
                 if foreign.is_empty() {
                     let all_addressed = tail.iter().all(|c| {
@@ -1352,6 +1360,9 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
         ),
         _ => String::new(),
     };
+    let own_channel = CommentChannel::of_slot(slot)
+        .map(crate::naming::channel_name)
+        .unwrap_or_default();
     let finish = match slot {
         Slot::Design => "plan into the body → set the status to «Plan review»",
         Slot::Dev => "code/CI/PR/report ready → set the status to «Result review»",
@@ -1372,6 +1383,10 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
         "Task #{number} «{title}» (board «{board}», project {project}).\n\
          You are a uwuwu pipeline agent (repo canon). {stage}.\n\
          Methodology: agents/{agent}.md (loaded by opencode as your agent definition).\n\
+         Comment channels (#2399): your stage pair channel is «{own_channel}» — verdicts and\n\
+         pair discussion go via task_comment with channel: \"{own_channel}\" (or session: \"{session}\" to resolve it);\n\
+         questions/reports to the owner go to channel: \"user\". Read context with\n\
+         task_get(…, comments_channel: \"{own_channel}\") for your pair and comments_channel: \"user\" for the owner thread.\n\
          \n\
          ⚠ Turn contract: your session SLEEPS after the reply — the pipeline will not\n\
          continue until you close the transaction. Do not end the turn without one of:\n\

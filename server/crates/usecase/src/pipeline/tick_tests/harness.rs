@@ -169,12 +169,16 @@ pub(super) fn review_window_comments() -> Vec<CommentRef> {
     // общий для обеих фаз репродукции
     vec![
         CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "old-seen".into(),
             created_ms: 1000,
             database_id: None,
             body: "старое".into(),
         },
         CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "verdict".into(),
             created_ms: 3000,
             database_id: None,
@@ -246,6 +250,8 @@ impl TaskBoardRepo for CommentBoard {
         let mut c = self.comments.lock().unwrap();
         let id = format!("fakec-{}", c.len() + 1);
         c.push(CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: id.clone(),
             created_ms: 0,
             database_id: None,

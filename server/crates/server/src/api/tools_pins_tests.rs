@@ -1983,9 +1983,15 @@ async fn task_get_comment_carries_iso_utc_stamp() {
         .split_once("  comment_id: ")
         .expect("database_id в строке метки (#2270)");
     assert_eq!(stamp.len(), 20, "метка YYYY-MM-DDTHH:MM:SSZ ровно: {stamp}");
+    // После id рендер дописывает канал/актора (#2399): id — первый токен.
+    let id_token = comment_id.split("  ").next().unwrap_or_default();
     assert!(
-        !comment_id.is_empty() && comment_id.bytes().all(|b| b.is_ascii_digit()),
+        !id_token.is_empty() && id_token.bytes().all(|b| b.is_ascii_digit()),
         "comment_id — число: {comment_id}"
+    );
+    assert!(
+        comment_id.contains("  channel: user"),
+        "коммент без канала и сессии — пользовательский (#2399): {comment_id}"
     );
     let separators = [
         (4, '-'),
