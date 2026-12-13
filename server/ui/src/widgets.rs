@@ -12,23 +12,78 @@ use egui::{
 /// Мягкие точки разрыва для длинных токенов (#2397-overflow, скрин
 /// владельца): обычный Wrap переносит только по пробелам, и слово
 /// длиннее колонки (пути, DIRTY/FOREIGN-…) уезжало за рамку карточки
-/// в соседнюю колонку. ZWSP после разделителей и каждые 24 символа
+/// в соседнюю колонку. ZWSP после разделителей и каждые 16 символов
 /// токена дают egui легитимные места переноса; влезающие слова при
 /// этом не рвутся (в отличие от break_anywhere, резавшего ENOSPC).
+fn push_soft_break(out: &mut String, ch: char, word: &mut usize) {
+    out.push(ch);
+    if ch.is_whitespace() {
+        *word = 0;
+        return;
+    }
+    *word += 1;
+    if (matches!(ch, '/' | '_' | '-' | '.') && *word >= 8) || *word >= 16 {
+        out.push('\u{200b}');
+        *word = 0;
+    }
+}
+
 pub fn soft_breaks(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     let mut word = 0usize;
     for ch in text.chars() {
-        out.push(ch);
-        if ch.is_whitespace() {
+        push_soft_break(&mut out, ch, &mut word);
+    }
+    out
+}
+
+/// Тот же мягкий разрыв для markdown-тел (#2397-overflow-2): адреса
+/// ссылок (`](…)`) и автолинков (`<https://…>`) копируются дословно —
+/// ZWSP внутри href ломал бы переход; весь прочий текст (включая код)
+/// получает точки переноса как в [`soft_breaks`].
+pub fn soft_breaks_markdown(md: &str) -> String {
+    let mut out = String::with_capacity(md.len() + 16);
+    let mut word = 0usize;
+    let mut chars = md.chars().peekable();
+    let mut in_link_dest = false;
+    let mut in_autolink = false;
+    while let Some(ch) = chars.next() {
+        if in_link_dest {
+            out.push(ch);
+            if ch == ')' {
+                in_link_dest = false;
+                word = 0;
+            }
+            continue;
+        }
+        if in_autolink {
+            out.push(ch);
+            if ch == '>' {
+                in_autolink = false;
+                word = 0;
+            }
+            continue;
+        }
+        if ch == '(' && out.ends_with(']') {
+            out.push(ch);
+            in_link_dest = true;
             word = 0;
             continue;
         }
-        word += 1;
-        if (matches!(ch, '/' | '_' | '-' | '.') && word >= 8) || word >= 24 {
-            out.push('\u{200b}');
-            word = 0;
+        if ch == '<' {
+            let ahead: String = chars
+                .clone()
+                .take_while(|c| *c != '>' && !c.is_whitespace())
+                .take(220)
+                .collect();
+            if ahead.contains("://") {
+                out.push(ch);
+                in_autolink = true;
+                word = 0;
+                continue;
+            }
         }
+        push_soft_break(&mut out, ch, &mut word);
     }
     out
 }
@@ -41,12 +96,14 @@ pub fn wrap_label(ui: &mut egui::Ui, text: RichText) -> egui::Response {
 
 /// Тело markdown карточки/комментариев с кеглем макета: основной текст
 /// 16pt (дефолтный Body у egui-коммонмарка мельче мокетного ~16px).
+/// Текст проходит soft_breaks_markdown (#2397-overflow-2).
 pub fn markdown(ui: &mut egui::Ui, state: &mut egui_commonmark::CommonMarkCache, md: &str) {
+    let md = soft_breaks_markdown(md);
     ui.scope(|ui| {
         ui.style_mut()
             .text_styles
             .insert(egui::TextStyle::Body, egui::FontId::proportional(16.0));
-        egui_commonmark::CommonMarkViewer::new().show(ui, state, md);
+        egui_commonmark::CommonMarkViewer::new().show(ui, state, &md);
     });
 }
 
@@ -538,6 +595,20 @@ pub fn modal_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn soft_breaks_markdown_spares_link_destinations() {
+        let md = "текст [ссылка](https://example.com/a_very_long_path/with_segments) и board/repo_write2w_patch_cells далее";
+        let out = soft_breaks_markdown(md);
+        assert!(
+            out.contains("](https://example.com/a_very_long_path/with_segments)"),
+            "href дословно: {out}"
+        );
+        assert!(out.contains('\u{200b}'), "plain-токен разорван: {out}");
+        let auto = soft_breaks_markdown(" <https://example.com/a_very_long_path_here> ");
+        assert_eq!(auto.trim(), "<https://example.com/a_very_long_path_here>");
+        assert_eq!(soft_breaks("короткое слово"), "короткое слово");
+    }
 
     // Длина = числу символов: ширина текста в тестах упаковки известна точно.
     fn char_w(s: &str) -> f32 {
