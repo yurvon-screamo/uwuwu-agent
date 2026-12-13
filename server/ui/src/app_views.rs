@@ -80,10 +80,20 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("#{} {}", g.id, g.title)).strong());
             ui.label(RichText::new(label).color(theme::TEXT_DIM));
-            if ui.button("✎").clicked() {
+            // Иконки на экране прежние, доступные имена уникальны (#2371):
+            // голые «✎»/«🗑» у каждой строки не различимы для дерева.
+            if ui
+                .button("✎")
+                .accessible_name(format!("Редактировать цель: {}", g.title))
+                .clicked()
+            {
                 action = RowAction::Edit;
             }
-            if ui.button("🗑").clicked() {
+            if ui
+                .button("🗑")
+                .accessible_name(format!("Удалить цель: {}", g.title))
+                .clicked()
+            {
                 action = RowAction::Delete;
             }
         });
@@ -103,10 +113,18 @@ impl App {
                     .color(theme::TEXT_DIM)
                     .monospace(),
             );
-            if ui.button("✎").clicked() {
+            if ui
+                .button("✎")
+                .accessible_name(format!("Редактировать расписание: {}", c.title))
+                .clicked()
+            {
                 action = RowAction::Edit;
             }
-            if ui.button("🗑").clicked() {
+            if ui
+                .button("🗑")
+                .accessible_name(format!("Удалить расписание: {}", c.title))
+                .clicked()
+            {
                 action = RowAction::Delete;
             }
         });
@@ -194,29 +212,32 @@ impl App {
                 .default_height(640.0)
                 .show(ctx, |ui| {
                     ui.set_max_width(560.0);
-                    ui.label("Название");
+                    let title_label = ui.label("Название");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.new_task.title)
                             .desired_width(f32::INFINITY),
-                    );
+                    )
+                    .labelled_by(title_label.id);
                     ui.add_space(8.0);
-                    ui.label("Тип");
-                    enum_combo(ui, "new_task_kind", &mut self.new_task.kind, &KIND_OPTIONS);
+                    let kind_label = ui.label("Тип");
+                    enum_combo(ui, "new_task_kind", &mut self.new_task.kind, &KIND_OPTIONS, Some(kind_label.id));
                     ui.add_space(8.0);
-                    ui.label("Приоритет");
+                    let priority_label = ui.label("Приоритет");
                     enum_combo(
                         ui,
                         "new_task_priority",
                         &mut self.new_task.priority,
                         &PRIORITY_OPTIONS,
+                        Some(priority_label.id),
                     );
                     ui.add_space(8.0);
-                    ui.label("Сложность");
+                    let complexity_label = ui.label("Сложность");
                     enum_combo(
                         ui,
                         "new_task_complexity",
                         &mut self.new_task.complexity,
                         &COMPLEXITY_OPTIONS,
+                        Some(complexity_label.id),
                     );
                     ui.add_space(8.0);
                     ui.checkbox(&mut self.new_task.direct, "Прямая задача (сразу в работе)");
@@ -225,31 +246,33 @@ impl App {
                         "Черновик (вне пайплайна до подъёма владельцем)",
                     );
                     ui.add_space(8.0);
-                    ui.label("Глубина");
+                    let depth_label = ui.label("Глубина");
                     // direct/draft несовместимы с не-полной глубиной (#2372).
                     if self.new_task.direct || self.new_task.draft {
                         self.new_task.depth = "full".into();
                     }
                     let depth_on = !(self.new_task.direct || self.new_task.draft);
                     ui.add_enabled_ui(depth_on, |ui| {
-                        enum_combo(ui, "new_task_depth", &mut self.new_task.depth, &DEPTH_OPTIONS);
+                        enum_combo(ui, "new_task_depth", &mut self.new_task.depth, &DEPTH_OPTIONS, Some(depth_label.id));
                     });
                     ui.add_space(8.0);
                     ui.checkbox(&mut self.new_task.automerge, "Автомерж");
                     ui.add_space(8.0);
-                    ui.label("Постановка");
+                    let statement_label = ui.label("Постановка");
                     ui.add_sized(
                         [ui.available_width(), 180.0],
                         egui::TextEdit::multiline(&mut self.new_task.statement)
                             .desired_width(f32::INFINITY),
-                    );
+                    )
+                    .labelled_by(statement_label.id);
                     ui.add_space(8.0);
-                    ui.label("Итог");
+                    let result_label = ui.label("Итог");
                     ui.add_sized(
                         [ui.available_width(), 120.0],
                         egui::TextEdit::multiline(&mut self.new_task.result)
                             .desired_width(f32::INFINITY),
-                    );
+                    )
+                    .labelled_by(result_label.id);
                     ui.add_space(12.0);
                     let can_create = !self.new_task.title.trim().is_empty();
                     if ui
@@ -269,13 +292,15 @@ impl App {
         if self.goal_modal.open {
             let mut open_goal_modal = self.goal_modal.open;
             egui::Window::new("Цель").open(&mut open_goal_modal).collapsible(false).show(ctx, |ui| {
-                    ui.label("Название"); ui.text_edit_singleline(&mut self.goal_modal.title);
-                    ui.label("Описание"); ui.text_edit_multiline(&mut self.goal_modal.body);
-                    ui.label("Статус");
+                    let title_label = ui.label("Название");
+                    ui.text_edit_singleline(&mut self.goal_modal.title).labelled_by(title_label.id);
+                    let body_label = ui.label("Описание");
+                    ui.text_edit_multiline(&mut self.goal_modal.body).labelled_by(body_label.id);
+                    let status_label = ui.label("Статус");
                     egui::ComboBox::from_id_salt("goal_status").selected_text(self.goal_modal.status.clone()).show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.goal_modal.status, "open".to_string(), "В работе");
                         ui.selectable_value(&mut self.goal_modal.status, "closed".to_string(), "Достигнута");
-                    });
+                    }).response.labelled_by(status_label.id);
                     if ui.button("Сохранить").clicked() {
                         self.save_pending = Some(SaveKind::Goal);
                         match self.goal_modal.id {
@@ -295,13 +320,19 @@ impl App {
             let mut open_cron_modal = self.cron_modal.open;
             egui::Window::new("Расписание").open(&mut open_cron_modal).collapsible(false).show(ctx, |ui| {
                     if !self.cron_modal.editing {
-                        ui.label("Имя"); ui.text_edit_singleline(&mut self.cron_modal.name);
+                        let name_label = ui.label("Имя");
+                        ui.text_edit_singleline(&mut self.cron_modal.name).labelled_by(name_label.id);
                     }
-                    ui.label("Название"); ui.text_edit_singleline(&mut self.cron_modal.title);
-                    ui.label("Расписание (cron-expr, интервал 30m, daily 09:00)"); ui.text_edit_singleline(&mut self.cron_modal.schedule);
-                    ui.label("Проект"); ui.text_edit_singleline(&mut self.cron_modal.project);
-                    ui.label("Агент"); ui.text_edit_singleline(&mut self.cron_modal.agent);
-                    ui.label("Инструкция"); ui.text_edit_multiline(&mut self.cron_modal.body);
+                    let title_label = ui.label("Название");
+                    ui.text_edit_singleline(&mut self.cron_modal.title).labelled_by(title_label.id);
+                    let schedule_label = ui.label("Расписание (cron-expr, интервал 30m, daily 09:00)");
+                    ui.text_edit_singleline(&mut self.cron_modal.schedule).labelled_by(schedule_label.id);
+                    let project_label = ui.label("Проект");
+                    ui.text_edit_singleline(&mut self.cron_modal.project).labelled_by(project_label.id);
+                    let agent_label = ui.label("Агент");
+                    ui.text_edit_singleline(&mut self.cron_modal.agent).labelled_by(agent_label.id);
+                    let body_label = ui.label("Инструкция");
+                    ui.text_edit_multiline(&mut self.cron_modal.body).labelled_by(body_label.id);
                     if ui.button("Сохранить").clicked() {
                         self.save_pending = Some(SaveKind::Cron);
                         let body = serde_json::json!({ "name": self.cron_modal.name, "title": self.cron_modal.title, "schedule": self.cron_modal.schedule, "project": self.cron_modal.project, "agent": self.cron_modal.agent, "body": self.cron_modal.body });
@@ -328,7 +359,8 @@ impl App {
                 .open(&mut open_reason_modal)
                 .collapsible(false)
                 .show(ctx, |ui| {
-                    ui.text_edit_multiline(&mut self.reason_modal.reason);
+                    ui.text_edit_multiline(&mut self.reason_modal.reason)
+                        .accessible_name("Причина");
                     if ui.button("Подтвердить").clicked() {
                         self.save_pending = Some(SaveKind::Reason);
                         if let Some(target) = self.reason_modal.action.strip_prefix("status:") {

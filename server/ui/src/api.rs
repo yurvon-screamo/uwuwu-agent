@@ -7,12 +7,47 @@ use serde::Deserialize;
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 pub struct Api {
     // Читает только wasm-транспорт; натив (тесты) адрес не использует.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) base: String,
+    // Записывающий мок (#2371): Some только у debug_mock под native.
+    #[allow(dead_code)]
+    pub(crate) mock: Option<Arc<Mutex<Vec<MockRequest>>>>,
+}
+
+/// Один записанный запрос мока (#2371): метод, путь и тело дословно,
+/// как их отдал бы prod-код wasm-транспорту.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MockRequest {
+    pub method: String,
+    pub path: String,
+    pub body: Value,
+}
+
+/// Ручка мока для тестов (#2371): чтение записи и её очистка.
+#[derive(Clone)]
+pub struct MockHandle {
+    inner: Arc<Mutex<Vec<MockRequest>>>,
+}
+
+impl MockHandle {
+    pub fn requests(&self) -> Vec<MockRequest> {
+        self.inner
+            .lock()
+            .expect("мьютекс записи мока отравлен: инвариант MockHandle нарушен двойной паникой")
+            .clone()
+    }
+
+    pub fn clear(&self) {
+        self.inner
+            .lock()
+            .expect("мьютекс записи мока отравлен: инвариант MockHandle нарушен двойной паникой")
+            .clear();
+    }
 }
 
 pub enum Msg {
@@ -95,7 +130,7 @@ pub struct CronRow {
 
 impl Api {
     pub fn new(base: String) -> Self {
-        Self { base }
+        Self { base, mock: None }
     }
 }
 
@@ -110,28 +145,68 @@ impl Api {
         )));
     }
 
+    /// Тестовый мок (#2371): запросы записываются в `MockHandle` и
+    /// молчат — ответы тест инжектит в канал `Msg` сам. Честная
+    /// Err-заглушка `Api::new` для этого не годится: она съедает ожидание
+    /// сохранения раньше инъекции успеха. Пути читающих вызовов
+    /// повторяют синтезированные пути wasm-транспорта дословно.
+    pub fn debug_mock() -> (Api, MockHandle) {
+        let inner = Arc::new(Mutex::new(Vec::new()));
+        let api = Self {
+            base: String::new(),
+            mock: Some(inner.clone()),
+        };
+        (api, MockHandle { inner })
+    }
+
+    fn record(&self, method: &str, path: String, body: Value) -> bool {
+        match &self.mock {
+            Some(log) => {
+                log.lock().expect("мьютекс записи мока отравлен: инвариант MockHandle нарушен двойной паникой").push(MockRequest {
+                    method: method.into(),
+                    path,
+                    body,
+                });
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn spawn_projects(&self, tx: Sender<Msg>) {
-        Self::stub(tx);
+        if !self.record("GET", "/api/projects".into(), Value::Null) {
+            Self::stub(tx);
+        }
     }
 
-    pub fn spawn_board(&self, tx: Sender<Msg>, _project: String) {
-        Self::stub(tx);
+    pub fn spawn_board(&self, tx: Sender<Msg>, project: String) {
+        if !self.record("GET", format!("/api/projects/{project}/board"), Value::Null) {
+            Self::stub(tx);
+        }
     }
 
-    pub fn spawn_card(&self, tx: Sender<Msg>, _number: i64) {
-        Self::stub(tx);
+    pub fn spawn_card(&self, tx: Sender<Msg>, number: i64) {
+        if !self.record("GET", format!("/api/tasks/{number}"), Value::Null) {
+            Self::stub(tx);
+        }
     }
 
-    pub fn spawn_goals(&self, tx: Sender<Msg>, _project: String) {
-        Self::stub(tx);
+    pub fn spawn_goals(&self, tx: Sender<Msg>, project: String) {
+        if !self.record("GET", format!("/api/projects/{project}/goals"), Value::Null) {
+            Self::stub(tx);
+        }
     }
 
     pub fn spawn_crons(&self, tx: Sender<Msg>) {
-        Self::stub(tx);
+        if !self.record("GET", "/api/crons".into(), Value::Null) {
+            Self::stub(tx);
+        }
     }
 
-    pub fn spawn_send(&self, tx: Sender<Msg>, _method: String, _path: String, _body: Value) {
-        Self::stub(tx);
+    pub fn spawn_send(&self, tx: Sender<Msg>, method: String, path: String, body: Value) {
+        if !self.record(&method, path, body) {
+            Self::stub(tx);
+        }
     }
 }
 

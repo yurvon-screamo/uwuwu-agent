@@ -304,21 +304,38 @@ pub(crate) const DEPTH_OPTIONS: [(&str, &str); 3] = [
 ];
 
 /// Выпадашка enum-поля (#2368): в закрытом виде — та же подпись, что в списке.
-pub(crate) fn enum_combo(ui: &mut egui::Ui, id: &str, value: &mut String, opts: &[(&str, &str)]) {
+/// `label_id` — видимая подпись поля рядом (#2371): комбобокс получает
+/// доступное имя через `labelled_by`; без подписи имя даёт сам id.
+pub(crate) fn enum_combo(
+    ui: &mut egui::Ui,
+    id: &str,
+    value: &mut String,
+    opts: &[(&str, &str)],
+    label_id: Option<egui::Id>,
+) {
     let selected = opts
         .iter()
         .find(|(v, _)| *v == value.as_str())
         .map(|(_, l)| *l)
         .unwrap_or(value.as_str())
         .to_string();
-    egui::ComboBox::from_id_salt(id)
+    let resp = egui::ComboBox::from_id_salt(id)
         .selected_text(selected)
         .width(260.0)
         .show_ui(ui, |ui| {
             for (v, label) in opts {
                 ui.selectable_value(value, (*v).to_string(), *label);
             }
-        });
+        })
+        .response;
+    match label_id {
+        Some(id) => {
+            resp.labelled_by(id);
+        }
+        None => {
+            resp.accessible_name(id);
+        }
+    }
 }
 
 pub(crate) fn stage_label(slot: &str) -> &str {
@@ -350,6 +367,8 @@ pub(crate) fn actor_label(kind: &str) -> &str {
 impl App {
     fn project_combo(&mut self, ui: &mut egui::Ui) {
         let current = self.project.clone();
+        // Видимая подпись «Проект» убрана по слову владельца (#2368) —
+        // доступное имя отдаём только дереву доступности (#2371).
         egui::ComboBox::from_id_salt("project_combo")
             .selected_text(current.clone())
             .width(160.0)
@@ -362,7 +381,9 @@ impl App {
                         self.refresh_goals();
                     }
                 }
-            });
+            })
+            .response
+            .accessible_name("Проект");
     }
 
     fn tabs_row(&mut self, ui: &mut egui::Ui) {
@@ -445,10 +466,44 @@ impl App {
         self.projects = vec!["uwuwu".to_string()];
     }
 
-    /// Сид открытой карточки для снапшотов (#2373).
-    pub fn debug_seed_card(&mut self, card: crate::api::TaskCard) {
-        self.card = Some(card);
+    /// Сид доски с явным флагом детализации «В работе» (#2371).
+    pub fn debug_seed_detail(&mut self, rows: Vec<TaskRow>, detail: bool) {
+        self.debug_seed_board(rows);
+        self.detail_work = detail;
+        self.tab = Tab::Board;
+        self.card = None;
+    }
+
+    /// Сид открытой карточки задачи (#2371).
+    pub fn debug_seed_card(&mut self, card: TaskCard) {
         self.projects = vec!["uwuwu".to_string()];
+        self.tab = Tab::Board;
+        self.card = Some(card);
+    }
+
+    /// Сид вкладки «Цели» (#2371).
+    pub fn debug_seed_goals(&mut self, rows: Vec<GoalRow>) {
+        self.projects = vec!["uwuwu".to_string()];
+        self.goals = rows;
+        self.tab = Tab::Goals;
+        self.card = None;
+    }
+
+    /// Сид вкладки «Расписание» (#2371).
+    pub fn debug_seed_crons(&mut self, rows: Vec<CronRow>) {
+        self.projects = vec!["uwuwu".to_string()];
+        self.crons = rows;
+        self.tab = Tab::Schedule;
+        self.card = None;
+    }
+
+    /// Открыть модалку новой задачи с заданным названием (#2371).
+    /// Остальные поля — дефолты создания; пустая строка даёт тест
+    /// недоступности кнопки «Создать».
+    pub fn debug_open_new_task(&mut self, title: &str) {
+        self.projects = vec!["uwuwu".to_string()];
+        self.new_task.open = true;
+        self.new_task.title = title.to_string();
     }
 }
 

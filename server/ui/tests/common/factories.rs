@@ -1,0 +1,82 @@
+use uwuwu_ui::api::{CommentRow, CronRow, GoalRow, TaskCard, TaskRow};
+
+pub fn task_row(number: i64, title: &str, status: &str) -> TaskRow {
+    TaskRow {
+        number,
+        title: title.into(),
+        status: status.into(),
+        stage_slot: None,
+        kind: Some("feature".into()),
+        priority: "medium".into(),
+        complexity: "regular".into(),
+        depth: "full".into(),
+    }
+}
+
+pub fn task_card(number: i64, title: &str) -> TaskCard {
+    TaskCard {
+        number,
+        project: "uwuwu".into(),
+        title: title.into(),
+        status: "In Progress".into(),
+        kind: Some("feature".into()),
+        priority: "medium".into(),
+        complexity: "regular".into(),
+        depth: "full".into(),
+        automerge: true,
+        direct: false,
+        branch: None,
+        pr: None,
+        prev_status: None,
+        statement: String::new(),
+        result: String::new(),
+        comments: Vec::new(),
+        sessions: Vec::new(),
+    }
+}
+
+pub fn comment_row(id: i64, actor_kind: &str, body: &str) -> CommentRow {
+    CommentRow {
+        id,
+        actor_kind: actor_kind.into(),
+        actor_ref: None,
+        body: body.into(),
+        reply_to: None,
+        created_ms: 1_700_000_000_000,
+    }
+}
+
+pub fn goal_row(id: i64, title: &str, status: &str) -> GoalRow {
+    GoalRow {
+        id,
+        title: title.into(),
+        body: String::new(),
+        status: status.into(),
+    }
+}
+
+pub fn cron_row(name: &str, title: &str, schedule: &str) -> CronRow {
+    CronRow {
+        name: name.into(),
+        title: title.into(),
+        schedule: schedule.into(),
+        project: "uwuwu".into(),
+        agent: Some("developer".into()),
+        last_fire_ms: None,
+        next_fire_ms: None,
+        body: String::new(),
+    }
+}
+
+/// Набор строк доски всех семи групп, включая Draft отдельной колонкой.
+pub fn board_rows() -> Vec<TaskRow> {
+    vec![
+        task_row(2371, "Тестовая экосистема веб-UI", "In Progress"),
+        task_row(2368, "Жалобы серии: растяжка и мобильный стек", "Analys"),
+        task_row(2373, "Человеческие подписи статусов", "Done"),
+        task_row(2400, "Черновая строка владельца", "Draft"),
+        task_row(2401, "Задача к выполнению", "Todo"),
+        task_row(2402, "Строка на паузе", "Wait"),
+        task_row(2403, "Требует слова владельца", "Needs attention"),
+    ]
+}

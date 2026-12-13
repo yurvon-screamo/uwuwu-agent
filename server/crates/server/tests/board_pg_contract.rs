@@ -580,18 +580,28 @@ async fn prev_status_tracks_needs_attention_source() {
         .expect("to na");
     let client = pool.get().await.expect("client");
     let prev: Option<String> = client
-        .query_one("SELECT prev_status FROM tasks WHERE number = $1", &[&(n as i64)])
+        .query_one(
+            "SELECT prev_status FROM tasks WHERE number = $1",
+            &[&(n as i64)],
+        )
         .await
         .expect("row")
         .get("prev_status");
-    assert_eq!(prev.as_deref(), Some("Testing"), "вход в NA запоминает источник");
+    assert_eq!(
+        prev.as_deref(),
+        Some("Testing"),
+        "вход в NA запоминает источник"
+    );
     board
         .set_status("Задачи uwuwu", n, Status::Testing)
         .await
         .expect("back to testing");
     let client = pool.get().await.expect("client");
     let prev: Option<String> = client
-        .query_one("SELECT prev_status FROM tasks WHERE number = $1", &[&(n as i64)])
+        .query_one(
+            "SELECT prev_status FROM tasks WHERE number = $1",
+            &[&(n as i64)],
+        )
         .await
         .expect("row")
         .get("prev_status");
