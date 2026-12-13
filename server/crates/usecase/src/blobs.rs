@@ -16,6 +16,10 @@ pub struct BlobLimits {
     pub max_bytes: usize,
     pub presign_ttl_secs: u64,
     pub presign_put_ttl_secs: u64,
+    /// Кап нативных вложений (#2374): отдельный от текстового `max_bytes`
+    /// — вложения возят произвольные файлы до 100 МиБ, текстовые блобы
+    /// остаются на старом капе.
+    pub attachment_max_bytes: usize,
 }
 
 #[cfg(test)]
@@ -24,6 +28,7 @@ pub(crate) fn test_blob_limits() -> BlobLimits {
         max_bytes: 20 * 1024 * 1024,
         presign_ttl_secs: 7 * 24 * 60 * 60,
         presign_put_ttl_secs: 5 * 60,
+        attachment_max_bytes: 100 * 1024 * 1024,
     }
 }
 
@@ -42,6 +47,27 @@ pub trait BlobStore: Send + Sync {
     /// Чтение байтов по ключу: серверный приём текста из blob-канала
     /// (`task_comment`/`task_body`), без presigned GET вовне.
     async fn get(&self, key: &BlobKey) -> UsecaseResult<Vec<u8>>;
+    /// Чтение с явным капом (#2374): путь вложений 20–100 МиБ не должен
+    /// упираться в текстовый `max_bytes` адаптера. Дефолт — через `get`
+    /// с пост-проверкой (фейки и мелкие носители); прод-адаптер
+    /// переопределяет потоковым чтением под кап до буферизации.
+    async fn get_bounded(&self, key: &BlobKey, max: usize) -> UsecaseResult<Vec<u8>> {
+        let bytes = self.get(key).await?;
+        if bytes.len() > max {
+            return Err(UsecaseError::BlobTooBig(format!(
+                "get {}: {} bytes over the {} limit",
+                key.as_str(),
+                bytes.len(),
+                max
+            )));
+        }
+        Ok(bytes)
+    }
+    /// Размер объекта без чтения байтов (#2374, confirm до чтения под
+    /// sha256): None — объекта нет.
+    async fn head(&self, key: &BlobKey) -> UsecaseResult<Option<u64>>;
+    /// Удаление объекта (#2374, oversize при confirm).
+    async fn delete(&self, key: &BlobKey) -> UsecaseResult<()>;
     /// Presign — локальная подпись, сетевых вызовов нет: URL на
     /// несуществующий ключ вернётся успешно (упадёт 403 при открытии).
     fn presign_get_url(&self, key: &BlobKey) -> String;
@@ -99,6 +125,21 @@ impl BlobUseCase {
     /// Срок GET-подписи для текста квитанций — из `[blob]`.
     pub fn presign_ttl_secs(&self) -> u64 {
         self.limits.presign_ttl_secs
+    }
+
+    /// Живой носитель наружу (#2374): нативный контур вложений делит
+    /// тот же бакет, что текстовые блобы, — второй сборки S3 не нужно.
+    pub fn store_arc(&self) -> Option<Arc<dyn BlobStore>> {
+        match &self.backend {
+            BlobBackend::Ready(store) => Some(store.clone()),
+            BlobBackend::Missing(_) => None,
+        }
+    }
+
+    /// Лимиты наружу (#2374): кап вложений и TTL presigned PUT читает
+    /// usecase вложений из той же сборки.
+    pub fn limits(&self) -> BlobLimits {
+        self.limits.clone()
     }
 
     fn store(&self) -> UsecaseResult<&Arc<dyn BlobStore>> {
@@ -237,7 +278,7 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> String {
 /// Единый канон ключа для обоих режимов: `<project>/<task|misc>/<id>-<name>`.
 /// Реюз санитайза #1171: сепараторы/control → '_', вырожденное имя →
 /// фолбэк `file-<id>.bin`. `<id>` — sha8 байтов или UUID загрузки.
-fn build_key(target: &BlobPlace, id: &str) -> UsecaseResult<(BlobKey, String)> {
+pub(crate) fn build_key(target: &BlobPlace, id: &str) -> UsecaseResult<(BlobKey, String)> {
     let name = normalize_asset_name(Some(&target.filename), id);
     let task_segment = target
         .task
@@ -249,6 +290,15 @@ fn build_key(target: &BlobPlace, id: &str) -> UsecaseResult<(BlobKey, String)> {
     Ok((key, name))
 }
 
+/// Полный hex SHA-256 (#2374): справочный хэш вложения в метаданных.
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// Первые 8 hex SHA-256: дедуп-сегмент ключа (одинаковые байты → один ключ).
 fn sha8_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
@@ -258,7 +308,7 @@ fn sha8_hex(bytes: &[u8]) -> String {
 
 /// Content-Type по расширению: скриновый/доковый минимум, остальное —
 /// octet-stream (браузер отдаёт на скачивание, не ломает рендер).
-fn content_type_for(filename: &str) -> String {
+pub(crate) fn content_type_for(filename: &str) -> String {
     let ext = filename
         .rsplit('.')
         .next()

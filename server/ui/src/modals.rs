@@ -24,7 +24,12 @@ impl App {
             self.new_task.depth = "full".into();
         }
         let depth_on = !(self.new_task.direct || self.new_task.draft);
-        let can_create = !self.new_task.title.trim().is_empty();
+        // Занятость attach-полей блокирует сабмит (ревью Common-1):
+        // иначе ids ещё пуст, а модалка уже закрылась с потерей вложения.
+        let can_create = !self.new_task.title.trim().is_empty()
+            && !self.new_task.attach_statement.is_busy()
+            && !self.new_task.attach_result.is_busy();
+        let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::NewStatement);
         let outcome = widgets::modal_window(
             ctx,
             "Новая задача",
@@ -111,22 +116,37 @@ impl App {
                     );
                 });
                 ui.add_space(12.0);
-                field(ui, "Постановка", |ui, lab| {
-                    ui.add_sized(
-                        [ui.available_width(), 180.0],
-                        egui::TextEdit::multiline(&mut self.new_task.statement)
-                            .font(egui::FontId::monospace(13.0))
-                            .desired_width(f32::INFINITY),
-                    )
-                    .labelled_by(lab);
+                field(ui, "Постановка", |ui, _lab| {
+                    crate::attach::attach_field_widget(
+                        ui,
+                        &mut self.new_task.statement,
+                        &mut self.new_task.attach_statement,
+                        &mut self.attach_focus,
+                        crate::attach::AttachTarget::NewStatement,
+                        &attach_ctx,
+                        crate::attach::AttachFieldCfg {
+                            hint: "",
+                            rows: 5,
+                            height: Some(180.0),
+                            mono: false,
+                        },
+                    );
                 });
-                field(ui, "Итог", |ui, lab| {
-                    ui.add_sized(
-                        [ui.available_width(), 90.0],
-                        egui::TextEdit::multiline(&mut self.new_task.result)
-                            .desired_width(f32::INFINITY),
-                    )
-                    .labelled_by(lab);
+                field(ui, "Итог", |ui, _lab| {
+                    crate::attach::attach_field_widget(
+                        ui,
+                        &mut self.new_task.result,
+                        &mut self.new_task.attach_result,
+                        &mut self.attach_focus,
+                        crate::attach::AttachTarget::NewResult,
+                        &attach_ctx,
+                        crate::attach::AttachFieldCfg {
+                            hint: "",
+                            rows: 3,
+                            height: Some(90.0),
+                            mono: false,
+                        },
+                    );
                 });
             },
             |ui, out| {
@@ -145,8 +165,18 @@ impl App {
         );
         if outcome.primary && can_create {
             self.save_pending = Some(SaveKind::NewTask);
-            self.api.spawn_send(self.tx(), "POST".into(), format!("/api/projects/{}/tasks", self.project),
-                serde_json::json!({ "title": self.new_task.title, "statement": self.new_task.statement, "result": self.new_task.result, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge, "direct": self.new_task.direct, "draft": self.new_task.draft }));
+            let mut payload = serde_json::json!({ "title": self.new_task.title, "statement": self.new_task.statement, "result": self.new_task.result, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge, "direct": self.new_task.direct, "draft": self.new_task.draft });
+            let mut ids = self.new_task.attach_statement.ids();
+            ids.extend(self.new_task.attach_result.ids());
+            if !ids.is_empty() {
+                payload["attachment_ids"] = serde_json::json!(ids);
+            }
+            self.api.spawn_send(
+                self.tx(),
+                "POST".into(),
+                format!("/api/projects/{}/tasks", self.project),
+                payload,
+            );
         }
     }
 
@@ -155,8 +185,10 @@ impl App {
             return;
         }
         let editing = self.goal_modal.id.is_some();
+        let attach_busy = self.goal_modal.attach.is_busy();
         let title = crate::fields::modal_title(editing, "Новая цель", "Редактировать цель");
         let mut delete_clicked = false;
+        let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::GoalBody);
         let outcome = widgets::modal_window(
             ctx,
             title,
@@ -174,13 +206,21 @@ impl App {
                     &mut self.goal_modal.status,
                 );
                 text_field(ui, "Название", &mut self.goal_modal.title, false, true);
-                field(ui, "Описание", |ui, lab| {
-                    ui.add_sized(
-                        [ui.available_width(), 120.0],
-                        egui::TextEdit::multiline(&mut self.goal_modal.body)
-                            .desired_width(f32::INFINITY),
-                    )
-                    .labelled_by(lab);
+                field(ui, "Описание", |ui, _lab| {
+                    crate::attach::attach_field_widget(
+                        ui,
+                        &mut self.goal_modal.body,
+                        &mut self.goal_modal.attach,
+                        &mut self.attach_focus,
+                        crate::attach::AttachTarget::GoalBody,
+                        &attach_ctx,
+                        crate::attach::AttachFieldCfg {
+                            hint: "",
+                            rows: 4,
+                            height: Some(120.0),
+                            mono: false,
+                        },
+                    );
                 });
             },
             |ui, out| {
@@ -191,7 +231,7 @@ impl App {
                     widgets::FooterCfg {
                         primary_text: "Сохранить",
                         primary_name: None,
-                        primary_enabled: true,
+                        primary_enabled: !attach_busy,
                         danger_primary: false,
                     },
                     |ui| {
@@ -229,9 +269,11 @@ impl App {
             return;
         }
         let editing = self.cron_modal.editing;
+        let attach_busy = self.cron_modal.attach.is_busy();
         let title =
             crate::fields::modal_title(editing, "Новая задача расписания", "Редактировать задачу");
         let mut delete_clicked = false;
+        let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::CronBody);
         let outcome = widgets::modal_window(
             ctx,
             title,
@@ -263,14 +305,21 @@ impl App {
                     )
                     .labelled_by(lab);
                 });
-                field(ui, "Инструкция", |ui, lab| {
-                    ui.add_sized(
-                        [ui.available_width(), 120.0],
-                        egui::TextEdit::multiline(&mut self.cron_modal.body)
-                            .font(egui::FontId::monospace(13.0))
-                            .desired_width(f32::INFINITY),
-                    )
-                    .labelled_by(lab);
+                field(ui, "Инструкция", |ui, _lab| {
+                    crate::attach::attach_field_widget(
+                        ui,
+                        &mut self.cron_modal.body,
+                        &mut self.cron_modal.attach,
+                        &mut self.attach_focus,
+                        crate::attach::AttachTarget::CronBody,
+                        &attach_ctx,
+                        crate::attach::AttachFieldCfg {
+                            hint: "",
+                            rows: 4,
+                            height: Some(120.0),
+                            mono: true,
+                        },
+                    );
                 });
             },
             |ui, out| {
@@ -280,7 +329,7 @@ impl App {
                     widgets::FooterCfg {
                         primary_text: "Сохранить",
                         primary_name: None,
-                        primary_enabled: true,
+                        primary_enabled: !attach_busy,
                         danger_primary: false,
                     },
                     |ui| {
@@ -381,6 +430,8 @@ impl App {
         let title = title.as_str();
         let picker_ready =
             self.reason_modal.action != "status:" || !self.reason_modal.target.is_empty();
+        let attach_busy = self.reason_modal.attach.is_busy();
+        let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::Reason);
         let outcome = widgets::modal_window(
             ctx,
             title,
@@ -402,12 +453,20 @@ impl App {
                         "Укажите причину"
                     },
                     |ui, _lab| {
-                        ui.add_sized(
-                            [ui.available_width(), 110.0],
-                            egui::TextEdit::multiline(&mut self.reason_modal.reason)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .accessible_name("Причина");
+                        crate::attach::attach_field_widget(
+                            ui,
+                            &mut self.reason_modal.reason,
+                            &mut self.reason_modal.attach,
+                            &mut self.attach_focus,
+                            crate::attach::AttachTarget::Reason,
+                            &attach_ctx,
+                            crate::attach::AttachFieldCfg {
+                                hint: "",
+                                rows: 4,
+                                height: Some(110.0),
+                                mono: false,
+                            },
+                        );
                     },
                 );
             },
@@ -428,7 +487,7 @@ impl App {
                         // Пикер без выбранной стадии не подтверждается (#2409);
                         // picker_ready — снимок до отрисовки тела, кнопка
                         // догонит выбранную стадию следующим кадром.
-                        primary_enabled: picker_ready,
+                        primary_enabled: picker_ready && !attach_busy,
                     },
                     |_| {},
                 );
@@ -491,34 +550,45 @@ impl App {
             } else {
                 raw_target.to_string()
             };
+            let mut payload = serde_json::json!({
+                "status": target,
+                "owner_answer": self.reason_modal.reason,
+            });
+            let ids = self.reason_modal.attach.ids();
+            if !ids.is_empty() {
+                payload["attachment_ids"] = serde_json::json!(ids);
+            }
             self.api.spawn_send(
                 self.tx(),
                 "PATCH".into(),
                 format!("/api/tasks/{}", self.reason_modal.number),
-                serde_json::json!({
-                    "status": target,
-                    "owner_answer": self.reason_modal.reason,
-                }),
+                payload,
             );
         } else if self.reason_modal.action == "delete" {
+            // Причина удаления — комментарий владельца (#2395);
+            // вложения линкует обработчик delete (ревью Common-2).
+            let mut payload = serde_json::json!({ "reason": self.reason_modal.reason });
+            let ids = self.reason_modal.attach.ids();
+            if !ids.is_empty() {
+                payload["attachment_ids"] = serde_json::json!(ids);
+            }
             self.api.spawn_send(
                 self.tx(),
                 "DELETE".into(),
                 format!("/api/tasks/{}", self.reason_modal.number),
-                // Причина удаления — комментарий владельца (#2395).
-                serde_json::json!({ "reason": self.reason_modal.reason }),
+                payload,
             );
         } else {
             let path = format!(
                 "/api/tasks/{}/{}",
                 self.reason_modal.number, self.reason_modal.action
             );
-            self.api.spawn_send(
-                self.tx(),
-                "POST".into(),
-                path,
-                serde_json::json!({ "reason": self.reason_modal.reason }),
-            );
+            let mut payload = serde_json::json!({ "reason": self.reason_modal.reason });
+            let ids = self.reason_modal.attach.ids();
+            if !ids.is_empty() {
+                payload["attachment_ids"] = serde_json::json!(ids);
+            }
+            self.api.spawn_send(self.tx(), "POST".into(), path, payload);
         }
     }
 }

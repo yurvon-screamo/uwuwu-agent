@@ -19,7 +19,7 @@ mod task;
 mod task_type;
 
 pub use agent::{Agent, AgentSlot, ModelRef, SpawnModel};
-pub use blob::BlobKey;
+pub use blob::{AttachmentId, BlobKey};
 pub use budget::{BudgetVerdict, SpawnBudget};
 pub use cron::{
     civil_from_days, jst_fields, CronField, CronMaster, CronSchedule, CronValues, IntervalMinutes,

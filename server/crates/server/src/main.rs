@@ -221,6 +221,7 @@ fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobU
                 max_bytes: blob.max_bytes,
                 presign_ttl_secs: blob.presign_ttl_secs,
                 presign_put_ttl_secs: blob.presign_put_ttl_secs,
+                attachment_max_bytes: blob.attachment_max_bytes,
             },
         )));
     }
@@ -235,6 +236,7 @@ fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobU
         presign_ttl_secs: blob.presign_ttl_secs,
         presign_put_ttl_secs: blob.presign_put_ttl_secs,
         put_sign_ttl_secs: blob.put_sign_ttl_secs,
+        attachment_max_bytes: blob.attachment_max_bytes,
     };
     let store = s3::TigrisBlobStore::new(config)?;
     Ok(Arc::new(uwuwu_usecase::BlobUseCase::ready(
@@ -243,6 +245,7 @@ fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobU
             max_bytes: blob.max_bytes,
             presign_ttl_secs: blob.presign_ttl_secs,
             presign_put_ttl_secs: blob.presign_put_ttl_secs,
+            attachment_max_bytes: blob.attachment_max_bytes,
         },
     )))
 }
@@ -380,6 +383,7 @@ async fn build_board_wiring(
 struct ToolHubParts {
     task_writer: Arc<uwuwu_usecase::TaskWriteUseCase>,
     blobs_usecase: Arc<uwuwu_usecase::BlobUseCase>,
+    attachments_usecase: Arc<uwuwu_usecase::AttachmentUseCase>,
     secrets_usecase: Arc<uwuwu_usecase::SecretsUseCase>,
     task_view: Arc<uwuwu_usecase::TaskView>,
     goals_view: Arc<uwuwu_usecase::GoalsView>,
@@ -406,6 +410,7 @@ fn build_tool_hub(
     let ToolHubParts {
         task_writer,
         blobs_usecase,
+        attachments_usecase,
         secrets_usecase,
         task_view,
         goals_view,
@@ -432,6 +437,7 @@ fn build_tool_hub(
     ));
     let tool_hub = Arc::new(api::ToolHub {
         blobs: blobs_usecase,
+        attachments: attachments_usecase,
         secrets: secrets_usecase,
         tasks: task_view,
         goals: goals_view,
@@ -864,6 +870,32 @@ async fn run(
     // Blob-канал (#1292): сборка из env — см. build_blob_usecase.
     let blobs_usecase = build_blob_usecase(&cfg.blob)?;
 
+    // Нативные вложения (#2374): тот же S3-носитель, метаданные — PG-доска.
+    // Нет бакета или доски — missing-вариант с громким перечнем (ADR-010).
+    let attachments_store = blobs_usecase.store_arc();
+    let attachments_ready = attachments_store.is_some() && pg_hub.is_some();
+    let attachments_usecase: Arc<uwuwu_usecase::AttachmentUseCase> =
+        match (&attachments_store, &pg_hub) {
+            (Some(store), Some(pg)) => Arc::new(uwuwu_usecase::AttachmentUseCase::ready(
+                store.clone(),
+                pg.clone(),
+                blobs_usecase.limits(),
+                cfg.blob.public_base_url.clone(),
+            )),
+            _ => {
+                let missing: Vec<String> = s3::S3_ENV_NAMES
+                    .iter()
+                    .filter(|name| config::non_empty_env(name).is_none())
+                    .map(|name| (*name).to_string())
+                    .collect();
+                Arc::new(uwuwu_usecase::AttachmentUseCase::missing(
+                    missing,
+                    blobs_usecase.limits(),
+                    cfg.blob.public_base_url.clone(),
+                ))
+            }
+        };
+
     // Хранилище секретов (#1892): redb рядом со state.json — см. build_secrets_usecase.
     let secrets_usecase = build_secrets_usecase(&cfg, &config_path);
 
@@ -888,6 +920,7 @@ async fn run(
     let (tool_hub, writer_for_ui, crons_usecase) = build_tool_hub(ToolHubParts {
         task_writer,
         blobs_usecase,
+        attachments_usecase: attachments_usecase.clone(),
         secrets_usecase,
         task_view,
         goals_view,
@@ -913,6 +946,7 @@ async fn run(
             sessions: sessions.clone(),
             wiki: wiki.clone(),
             crons: crons_usecase.clone(),
+            attachments: attachments_usecase.clone(),
             boards: boards_cfg.clone(),
         })
     });
@@ -927,6 +961,7 @@ async fn run(
             clock.clone(),
         )),
         ui: ui_state,
+        attachments: attachments_ready.then(|| attachments_usecase.clone()),
     });
     // OAuth 2.1 для MCP-клиентов (#1814): единственный гейт /mcp
     // (#2318). Секция [oauth] отсутствует — None: /mcp fail-closed 401.

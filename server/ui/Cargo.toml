@@ -15,7 +15,14 @@ eframe = { version = "0.37", default-features = false, features = [
     "wgpu",
 ] }
 egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
-egui_commonmark = { version = "0.26", default-features = false, features = ["better_syntax_highlighting"] }
+egui_commonmark = { version = "0.26", default-features = false, features = ["better_syntax_highlighting", "load-images"] }
+# Штатный http-загрузчик картинок egui (#2374): фича http включает
+# EhttpLoader поверх egui_extras; install_image_loaders ставит его в App.
+egui_extras = { version = "0.37", default-features = false, features = ["http"] }
+# Декодеры inline-картинок (#2374 ревью High-1): транзитивный png от eframe
+# не покрывает jpeg/gif/webp — форматы объявляем явно, граф фич пинится
+# документационным сценарием с настоящим jpeg.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 serde = { version = "1", features = ["derive"] }
 # Канон переходов статусов — единый источник для кнопок карточки (#2373).
 uwuwu-domain = { path = "../crates/domain" }
@@ -34,6 +41,14 @@ web-sys = { version = "0.3", features = [
     "Headers",
     "HtmlCanvasElement",
     "Location",
+    "ClipboardEvent",
+    "DataTransfer",
+    "File",
+    "FileList",
+    "Blob",
+    "Document",
+    "HtmlElement",
+    "HtmlInputElement",
 ] }
 js-sys = "0.3"
 

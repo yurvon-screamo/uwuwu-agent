@@ -32,6 +32,7 @@ fn app_with_limiter(
             clock as Arc<dyn uwuwu_usecase::Clock>,
         )),
         ui: None,
+        attachments: None,
     });
     router(state.clone()).with_state(state)
 }

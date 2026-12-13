@@ -3,6 +3,7 @@ pub mod app;
 pub mod app_board;
 pub mod app_screens;
 pub mod app_views;
+pub mod attach;
 pub mod backdrop;
 pub mod card;
 pub mod comments;

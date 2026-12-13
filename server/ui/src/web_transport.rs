@@ -5,7 +5,8 @@
 #![cfg(target_arch = "wasm32")]
 
 use crate::api::{
-    login_error_text, parse_board, parse_card, parse_crons, parse_goals, parse_projects, Api, Msg,
+    login_error_text, parse_board, parse_card, parse_crons, parse_goals, parse_projects, Api,
+    AttachReceipt, Msg,
 };
 use serde_json::Value;
 use std::future::Future;
@@ -134,6 +135,37 @@ impl Api {
         });
     }
 
+    /// Upload вложения сырыми байтами (#2374): тело запроса — файл
+    /// целиком, ответ JSON квитанции целиком в AttachDone.
+    pub fn spawn_upload(&self, tx: Sender<Msg>, job: crate::api::UploadJob) {
+        let crate::api::UploadJob {
+            token,
+            field,
+            name,
+            bytes,
+            task,
+            project,
+        } = job;
+        let api = self.clone();
+        let path = crate::api::upload_path(&name, task, &project);
+        go(tx, async move {
+            let result = match request_bytes(&api, &path, &bytes).await {
+                Ok(v) => Ok(AttachReceipt {
+                    id: v["id"].as_str().unwrap_or_default().to_string(),
+                    url: v["url"].as_str().unwrap_or_default().to_string(),
+                    filename: v["filename"].as_str().unwrap_or(&name).to_string(),
+                }),
+                Err(e) => Err(e),
+            };
+            Msg::AttachDone {
+                token,
+                field,
+                name,
+                result,
+            }
+        });
+    }
+
     /// Вход (#2416): JSON POST /login той же кукой гейта; ошибка —
     /// человеческий текст для экрана входа, не HTTP-строка.
     pub fn spawn_login(&self, tx: Sender<Msg>, password: String) {
@@ -157,4 +189,125 @@ impl Api {
             Msg::LoggedOut
         });
     }
+}
+
+/// Origin окна для абсолютных URL вложений (#2374); нет window — пусто.
+pub fn origin() -> String {
+    web_sys::window()
+        .and_then(|w| w.location().origin().ok())
+        .unwrap_or_default()
+}
+
+/// Сырой POST байтов файла: тот же fetch-канал, что JSON-запросы.
+async fn request_bytes(api: &Api, path: &str, bytes: &[u8]) -> Result<Value, String> {
+    let window = web_sys::window().ok_or("нет window")?;
+    let url = format!("{}{path}", api.base.trim_end_matches('/'));
+    let init = RequestInit::new();
+    init.set_method("POST");
+    init.set_mode(RequestMode::SameOrigin);
+    let headers = web_sys::Headers::new().map_err(js_err)?;
+    headers
+        .set("Content-Type", "application/octet-stream")
+        .map_err(js_err)?;
+    init.set_headers(&headers);
+    let body = js_sys::Uint8Array::from(bytes);
+    init.set_body(&body);
+    let promise = window.fetch_with_str_and_init(&url, &init);
+    let resp_js = JsFuture::from(promise).await.map_err(js_err)?;
+    let resp: Response = resp_js.dyn_into().map_err(|_| "ответ не Response")?;
+    let status = resp.status();
+    let text_js = JsFuture::from(resp.text().map_err(js_err)?)
+        .await
+        .map_err(js_err)?;
+    let text = text_js.as_string().unwrap_or_default();
+    if !(200..300).contains(&status) {
+        return Err(format!("HTTP {status}: {text}"));
+    }
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+/// Чтение файла в AttachFile: arrayBuffer через тот же spawn-канал.
+fn read_file(tx: Sender<Msg>, file: web_sys::File) {
+    let name = file.name();
+    spawn_local(async move {
+        let sent = match JsFuture::from(file.array_buffer()).await {
+            Ok(v) => {
+                let bytes = js_sys::Uint8Array::new(&v).to_vec();
+                tx.send(Msg::AttachFile { name, bytes }).is_ok()
+            }
+            Err(e) => tx
+                .send(Msg::AttachDone {
+                    token: 0,
+                    field: "comment",
+                    name,
+                    result: Err(js_err(e)),
+                })
+                .is_ok(),
+        };
+        let _ = sent;
+    });
+}
+
+fn files_of(list: &web_sys::FileList, tx: &Sender<Msg>) {
+    for i in 0..list.length() {
+        if let Some(file) = list.item(i) {
+            read_file(tx.clone(), file);
+        }
+    }
+}
+
+/// Собственный paste-слушатель (#2374): egui paste на wasm файлов не
+/// несёт — файлы clipboardData уходят в очередь App один раз при старте.
+pub fn install_paste_listener(tx: Sender<Msg>) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let callback = wasm_bindgen::closure::Closure::wrap(Box::new(move |event: web_sys::Event| {
+        let Ok(ev) = event.dyn_into::<web_sys::ClipboardEvent>() else {
+            return;
+        };
+        let Some(data) = ev.clipboard_data() else {
+            return;
+        };
+        let Some(files) = data.files() else {
+            return;
+        };
+        files_of(&files, &tx);
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    let _ = window.add_event_listener_with_callback("paste", callback.as_ref().unchecked_ref());
+    callback.forget();
+}
+
+/// Скрытый `<input type=file multiple>`: выбор файлов пикером браузера
+/// уходит тем же каналом, что paste (#2374).
+pub fn open_file_picker(tx: Sender<Msg>) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let Some(document) = window.document() else {
+        return;
+    };
+    let Ok(element) = document.create_element("input") else {
+        return;
+    };
+    let input: web_sys::HtmlInputElement = match element.dyn_into() {
+        Ok(input) => input,
+        Err(_) => return,
+    };
+    input.set_type("file");
+    input.set_multiple(true);
+    let _ = input.set_attribute("style", "display:none");
+    let listener_tx = tx.clone();
+    let input_cb = input.clone();
+    let callback = wasm_bindgen::closure::Closure::wrap(Box::new(move |_event: web_sys::Event| {
+        if let Some(files) = input_cb.files() {
+            files_of(&files, &listener_tx);
+        }
+    }) as Box<dyn FnMut(web_sys::Event)>);
+    let _ = input.add_event_listener_with_callback("change", callback.as_ref().unchecked_ref());
+    callback.forget();
+    if let Some(body) = document.body() {
+        let _ = body.append_child(&input);
+    }
+    input.click();
 }
