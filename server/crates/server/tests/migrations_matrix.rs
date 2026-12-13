@@ -155,8 +155,8 @@ async fn parallel_migrations_converge() {
     pg.cleanup().await;
 }
 
-/// Бэкфилл каналов V9 (#2399 UC-2) на заполненной до-миграционной
-/// схеме: симуляция апгрейда (колонка снята, история V9 удалена,
+/// Бэкфилл каналов V11 (#2399 UC-2; renumber с V9 — #2448) на заполненной до-миграционной
+/// схеме: симуляция апгрейда (колонка снята, история V11 удалена,
 /// легаси-комменты с reply_to-цепочкой на месте) — миграция обязана
 /// разложить каналы по actor_kind и не потерять треды.
 #[tokio::test]
@@ -170,8 +170,8 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
             .execute("ALTER TABLE task_comments DROP COLUMN channel", &[])
             .await
             .expect("снять колонку канала (состояние V8)");
-        // Refinery требует непрерывной истории: снять надо и V10
-        // вложений мастера, иначе удалённая строка V9 посреди истории —
+        // Refinery требует непрерывной истории: снять надо и V10 вложений,
+        // и V11 каналов мастера — иначе удалённая строка посреди истории
         // divergent. Таблицу вложений тоже сносим — V10 пересоздаст.
         client
             .execute("DROP TABLE attachments", &[])
@@ -183,7 +183,7 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
                 &[],
             )
             .await
-            .expect("история V9+V10 снята");
+            .expect("история V9+V10+V11 снята");
         client
             .execute(
                 "INSERT INTO tasks (number, project, title, status) VALUES (2399, 'uwuwu', 'probe', 'In Progress')",
@@ -237,7 +237,7 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
     }
     db::migrations::migrate(&pg.url)
         .await
-        .expect("миграция V9 на заполненную схему");
+        .expect("миграция V11 на заполненную схему");
     let client = pg.pool.get().await.expect("client");
     let rows = client
         .query(
