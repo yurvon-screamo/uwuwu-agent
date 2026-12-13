@@ -108,6 +108,9 @@ pub(crate) struct ReasonModal {
     pub(crate) action: String,
     pub(crate) number: i64,
     pub(crate) reason: String,
+    /// Выбранная стадия возврата в пикере NA-без-prev (#2409): пустая —
+    /// ещё не выбрана (action `status:` без цели в самом действии).
+    pub(crate) target: String,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -210,6 +213,7 @@ impl App {
                 action: String::new(),
                 number: 0,
                 reason: String::new(),
+                target: String::new(),
             },
             commonmark: egui_commonmark::CommonMarkCache::default(),
             detail_work: false,
@@ -677,6 +681,7 @@ impl App {
             action: action.into(),
             number,
             reason: reason.into(),
+            target: String::new(),
         };
     }
 
@@ -686,6 +691,7 @@ impl App {
             action: "reopen".into(),
             number,
             reason: "МCP-сервер перезапущен, токен обновлён.".into(),
+            target: String::new(),
         };
     }
 }
