@@ -291,14 +291,10 @@ fn find_block_image(s: &str) -> Option<(String, String, (usize, usize))> {
             continue;
         }
         let after_alt = &s[bang + 2..];
-        let Some(alt_end) = after_alt.find("](") else {
-            return None;
-        };
+        let alt_end = after_alt.find("](")?;
         let alt = after_alt[..alt_end].to_string();
         let dest = &after_alt[alt_end + 2..];
-        let Some(url_end) = dest.find(')') else {
-            return None;
-        };
+        let url_end = dest.find(')')?;
         let url = dest[..url_end]
             .trim_matches(|c| c == '<' || c == '>')
             .to_string();
