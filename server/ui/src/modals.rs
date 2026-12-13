@@ -413,7 +413,8 @@ impl App {
                     self.tx(),
                     "DELETE".into(),
                     format!("/api/tasks/{}", self.reason_modal.number),
-                    serde_json::json!({}),
+                    // Причина удаления — комментарий владельца (#2395).
+                    serde_json::json!({ "reason": self.reason_modal.reason }),
                 );
             } else {
                 let path = format!(

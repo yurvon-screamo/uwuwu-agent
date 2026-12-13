@@ -669,6 +669,17 @@ impl App {
         self.new_task.title = title.to_string();
     }
 
+    /// Открыть модалку причины с заданным действием и текстом (#2395).
+    pub fn debug_open_reason(&mut self, action: &str, number: i64, reason: &str) {
+        self.projects = vec!["uwuwu".to_string()];
+        self.reason_modal = ReasonModal {
+            open: true,
+            action: action.into(),
+            number,
+            reason: reason.into(),
+        };
+    }
+
     pub fn debug_open_reason_reopen(&mut self, number: i64) {
         self.reason_modal = ReasonModal {
             open: true,
