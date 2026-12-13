@@ -4,6 +4,14 @@
       "uwuwu": {
         "type": "remote",
         "url": "https://mcp.agent.uwuwu.net/mcp"
+      },
+      "stitch": {
+        "type": "local",
+        "command": [
+          "stitch",
+          "mcp",
+          "start"
+        ]
       }
     }
   },
