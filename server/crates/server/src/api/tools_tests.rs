@@ -6328,6 +6328,91 @@ async fn declared_return_form_matches_tool_call_reality() {
     );
 }
 
+/// Фейк пробы для пина ожидания `pr_status`: всегда Pending
+/// (ревью-раунд 1 Low-2).
+struct PendingPrs {
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl uwuwu_usecase::PrGateway for PendingPrs {
+    async fn probe(
+        &self,
+        _repo: &str,
+        _pr: Option<&str>,
+        _branch: Option<&str>,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::PrProbe> {
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(uwuwu_usecase::PrProbe {
+            state: uwuwu_usecase::PrState::Pending,
+            url: None,
+        })
+    }
+
+    async fn merge(&self, _repo: &str, _pr: &str) -> uwuwu_usecase::UsecaseResult<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn pr_status_pending_wait_exhausts_without_final_sleep() {
+    // Ревью-раунд 1 Low-2: wait_secs=1 меньше TTL кэша (60 с) —
+    // следующий сон в бюджет не влезает: возврат немедленный с
+    // wait_exhausted=true, а не сон до дедлайна с протухшим
+    // probed_at. Старая форма спала остаток (~1 с) перед возвратом.
+    let (base, _mem) = hub();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let tools = Arc::new(ToolHub {
+        tasks: base.tasks.clone(),
+        docs: base.docs.clone(),
+        grep: base.grep.clone(),
+        person: base.person.clone(),
+        writer: base.writer.clone(),
+        wiki: base.wiki.clone(),
+        sessions: base.sessions.clone(),
+        search: base.search.clone(),
+        crons: base.crons.clone(),
+        blobs: base.blobs.clone(),
+        attachments: base.attachments.clone(),
+        secrets: base.secrets.clone(),
+        goals: base.goals.clone(),
+        questions: base.questions.clone(),
+        prs: Some(Arc::new(uwuwu_usecase::CachedPrGateway::new(Arc::new(
+            PendingPrs {
+                calls: calls.clone(),
+            },
+        )))),
+        project_repos: [("uwuwu".to_string(), "o/r".to_string())]
+            .into_iter()
+            .collect(),
+    });
+    let receipt = call(
+        &tools,
+        "task_create",
+        json!({ "title": "t: pr_status wait pin", "project": "uwuwu" }),
+    )
+    .await
+    .expect("task_create отвечает");
+    let number = receipt_number(&receipt);
+    let started = std::time::Instant::now();
+    let text = call(
+        &tools,
+        "pr_status",
+        json!({ "number": number, "project": "uwuwu", "wait_secs": 1 }),
+    )
+    .await
+    .expect("pr_status отвечает");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_millis(900),
+        "финального сна до дедлайна быть не должно: {elapsed:?}"
+    );
+    assert!(text.contains("\"state\":\"pending\""), "{text}");
+    assert!(text.contains("\"wait_exhausted\":true"), "{text}");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
 #[tokio::test]
 async fn pr_status_without_project_repo_is_loud_refusal() {
     // #2439: проект без repo в карте хаба — громкий отказ с подсказкой

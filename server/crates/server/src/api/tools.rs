@@ -952,8 +952,12 @@ impl ToolHub {
                 break (probe, was_cached, at);
             }
             if sleep_for > remaining {
+                // Ревью-раунд 1 Low-2: финальный частичный сон не
+                // употребляется на пользу (перепроба после него всё
+                // равно упирается в дедлайн, а `probed_at` ответа
+                // стареет на время сна) — возвращаем сразу с честным
+                // `wait_exhausted`; Deferred за бюджетом — без пометки.
                 if matches!(probe.state, PrState::Pending) {
-                    tokio::time::sleep(remaining).await;
                     wait_exhausted = true;
                 }
                 break (probe, was_cached, at);

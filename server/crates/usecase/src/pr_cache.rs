@@ -2,13 +2,17 @@
 //! одна проба на TTL-окно вместо поллинга каждой сессией своим
 //! `gh`-вотчером. Кэшируется только `Ok`-проба, кроме `Deferred`
 //! (гейт сам есть состояние; кэш не должен маскировать его
-//! истечение); `Err` не кэшируется. Одиночный полёт — один глобальный
+//! истечение) и `Missing` (ревью-раунд 1: «PR ещё нет» на TTL отравил
+//! бы ключ — тик прочитал бы его по уже созданному PR и bounce-ил
+//! строку); `Err` не кэшируется. Одиночный полёт — один глобальный
 //! мьютекс проб: параллельные вызовы одной пробы сливаются в один
 //! вызов внутреннего гейта (выбор в пользу простоты, #2439).
-//! `merge()` ДО делегирования инвалидирует записи, где ключ-PR
+//! `merge()` держит тот же flight на всём отрезке инвалидация →
+//! делегирование и ДО делегирования сбрасывает записи, где ключ-PR
 //! совпадает с merge-URL или сохранённый `probe.url` равен ему, —
-//! перепроба гонки мержа (#2440) после отказа мержа гарантированно
-//! идёт в сеть и не получает до-мержевый кэш.
+//! конкурентная проба не может вставить до-мержевую запись после
+//! инвалидации, и перепроба гонки мержа (#2440) после отказа мержа
+//! гарантированно идёт в сеть (ревью-раунд 1, Common-1).
 
 use crate::error::UsecaseResult;
 use crate::ports::{PrGateway, PrProbe, PrState};
@@ -94,7 +98,7 @@ impl CachedPrGateway {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
         if let Ok(probe) = &result {
-            if !matches!(probe.state, PrState::Deferred { .. }) {
+            if !matches!(probe.state, PrState::Deferred { .. } | PrState::Missing) {
                 self.cells.lock().expect("pr cache lock").insert(
                     key,
                     CacheEntry {
@@ -122,9 +126,15 @@ impl PrGateway for CachedPrGateway {
     }
 
     async fn merge(&self, project_repo: &str, pr_url: &str) -> UsecaseResult<()> {
-        // Инвалидация ДО делегирования, при любом исходе мержа (#2439):
-        // веточная запись того же PR (ключ без URL, probe.url —
-        // канонический) сбрасывается вторым условием.
+        // Flight на всём отрезке инвалидация → делегирование
+        // (ревью-раунд 1, Common-1): конкурентная проба либо держит
+        // flight раньше нас (тогда её вставка в кэш случится до
+        // инвалидации и будет сброшена), либо ждёт flight (тогда её
+        // double-check кэша увидит уже пустую запись и проба уйдёт в
+        // сеть свежей). Инвалидация ДО делегирования, при любом
+        // исходе мержа (#2439): веточная запись того же PR (ключ без
+        // URL, probe.url — канонический) сбрасывается вторым условием.
+        let _guard = self.flight.lock().await;
         self.cells
             .lock()
             .expect("pr cache lock")
@@ -257,6 +267,60 @@ mod tests {
         );
         assert!(ra.0.is_ok() && rb.0.is_ok());
         assert_eq!(fake.calls(), 1, "параллельные пробы слились в одну");
+    }
+
+    #[tokio::test]
+    async fn missing_is_not_cached() {
+        // Ревью-раунд 1 Low-1: «PR ещё нет» на 60 с отравил бы ключ —
+        // тик автомержа читал бы закэшированный Missing по живому PR
+        // и bounce-ил строку (actions.rs Missing-ветка).
+        let missing = PrProbe {
+            state: PrState::Missing,
+            url: None,
+        };
+        let fake = Arc::new(FakePr::new(vec![Ok(missing)]));
+        let cache = CachedPrGateway::new(fake.clone());
+        cache.probe("o/r", None, Some("b")).await.unwrap();
+        cache.probe("o/r", None, Some("b")).await.unwrap();
+        assert_eq!(fake.calls(), 2, "Missing не кэшируется — рядом с Deferred");
+    }
+
+    #[tokio::test]
+    async fn merge_invalidates_insert_of_concurrent_probe() {
+        // Ревью-раунд 1 Common-1: проба, стартовавшая до мержа и
+        // вставляющая до-мержевый результат после инвалидации,
+        // обязана быть сброшена самим мержем — иначе перепроба гонки
+        // (#2440) получит кэшированный Open и строка bounce-ит ложно.
+        let canonical = "https://github.com/o/r/pull/7";
+        let mut fake = FakePr::new(vec![
+            Ok(PrProbe {
+                state: open(),
+                url: Some(canonical.into()),
+            }),
+            Ok(PrProbe {
+                state: PrState::Merged,
+                url: Some(canonical.into()),
+            }),
+        ]);
+        fake.delay = Duration::from_millis(80);
+        let fake = Arc::new(fake);
+        let cache = Arc::new(CachedPrGateway::new(fake.clone()));
+        let concurrent = cache.clone();
+        let inflight =
+            tokio::spawn(async move { concurrent.probe("o/r", Some(canonical), None).await });
+        // Проба гарантированно внутри inner, когда мерж стучится.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        cache.merge("o/r", canonical).await.unwrap();
+        let first = inflight.await.unwrap().unwrap();
+        assert_eq!(first.state, open(), "конкурентная проба — до-мержевая");
+        let (second, cached, _) = cache.probe_meta("o/r", Some(canonical), None).await;
+        assert_eq!(
+            second.unwrap().state,
+            PrState::Merged,
+            "перепроба после мержа свежая, не до-мержевая из кэша"
+        );
+        assert!(!cached);
+        assert_eq!(fake.calls(), 2);
     }
 
     #[tokio::test]
