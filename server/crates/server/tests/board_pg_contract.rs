@@ -9,7 +9,7 @@ mod board;
 mod db;
 
 use uwuwu_domain::{Depth, Slot, Status};
-use uwuwu_usecase::{GoalsRepo, IssueFieldStore, IssueIndexSource, TaskBoardRepo};
+use uwuwu_usecase::{CommentChannel, GoalsRepo, IssueFieldStore, IssueIndexSource, TaskBoardRepo};
 
 use board::{cleanup, pg_board};
 
@@ -671,5 +671,80 @@ async fn closed_at_tracks_done_transitions() {
         board.row_status("Задачи uwuwu", n).await.expect("status"),
         Some(Status::Done)
     );
+    cleanup(pool, dbname, admin).await;
+}
+
+/// #2399 UC-4 (tester, дельта тест-ревью): PG-порт канального окна —
+/// offset/limit считаются внутри канала прямым SQL носителя, total —
+/// честное число канала. Несимметричные offset/limit ловят подмену
+/// пары в SQL (LIMIT/OFFSET перепутаны — строки и счёт не сойдутся).
+#[tokio::test]
+async fn channel_window_on_pg_counts_offset_within_channel() {
+    let Some((board, pool, dbname, admin)) = pg_board("channel-window").await else {
+        return;
+    };
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Канальные окна",
+            "## Постановка\n\nТело.",
+            Some("Feature"),
+        )
+        .await
+        .expect("create");
+    // Чередование каналов: dev1, test1, dev2, test2, dev3.
+    for (body, channel) in [
+        ("dev1", CommentChannel::Dev),
+        ("test1", CommentChannel::Test),
+        ("dev2", CommentChannel::Dev),
+        ("test2", CommentChannel::Test),
+        ("dev3", CommentChannel::Dev),
+    ] {
+        board
+            .post_comment_in_channel(n, body, channel)
+            .await
+            .expect("коммент в канал");
+    }
+    // offset 1, limit 2 внутри dev: новейший dev3 сдвинут, окно по
+    // возрастанию — dev1..dev2, total 3.
+    let window = board
+        .comments_window_channel(n, 1, 2, CommentChannel::Dev)
+        .await
+        .expect("окно канала");
+    assert_eq!(window.total, 3, "честный total канала, не ленты");
+    let bodies: Vec<&str> = window.comments.iter().map(|c| c.body.as_str()).collect();
+    assert_eq!(
+        bodies,
+        ["dev1", "dev2"],
+        "окно внутри канала по возрастанию"
+    );
+    assert!(
+        window
+            .comments
+            .iter()
+            .all(|c| c.channel == CommentChannel::Dev),
+        "чужих каналов в окне нет: {:?}",
+        window.comments
+    );
+    // offset за концом канала: пусто при честном total канала.
+    let beyond = board
+        .comments_window_channel(n, 3, 2, CommentChannel::Dev)
+        .await
+        .expect("окно за концом канала");
+    assert_eq!(beyond.total, 3);
+    assert!(
+        beyond.comments.is_empty(),
+        "окно за концом пусто: {:?}",
+        beyond.comments
+    );
+    // Соседний канал не зависит от dev-окна: у test свои две строки.
+    let test_window = board
+        .comments_window_channel(n, 0, 1, CommentChannel::Test)
+        .await
+        .expect("окно test");
+    assert_eq!(test_window.total, 2);
+    assert_eq!(test_window.comments.len(), 1);
+    assert_eq!(test_window.comments[0].body, "test2");
     cleanup(pool, dbname, admin).await;
 }

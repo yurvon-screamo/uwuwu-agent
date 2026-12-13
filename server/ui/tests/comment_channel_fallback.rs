@@ -23,7 +23,9 @@ fn legacy_row_without_channel_follows_actor_pairs() {
     assert_eq!(row("code-quality-reviewer", "").channel_name(), "dev");
     assert_eq!(row("analyst", "").channel_name(), "analys");
     assert_eq!(row("analyst-reviewer", "").channel_name(), "analys");
+    assert_eq!(row("design", "").channel_name(), "design");
     assert_eq!(row("plan-reviewer", "").channel_name(), "design");
+    assert_eq!(row("tester", "").channel_name(), "test");
     assert_eq!(row("test-reviewer", "").channel_name(), "test");
     assert_eq!(row("owner", "").channel_name(), "user");
 }

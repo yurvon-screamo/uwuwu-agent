@@ -3090,6 +3090,55 @@ async fn task_comment_explicit_channel_overrides_reply_target() {
         !dev_card.contains("явный user поверх dev-цели"),
         "{dev_card}"
     );
+    // Обратное направление: явный dev поверх цели в user-канале.
+    let user_receipt = call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "цель user" }),
+    )
+    .await
+    .expect("user-цель по умолчанию");
+    let user_id = user_receipt
+        .split("comment_id: ")
+        .nth(1)
+        .and_then(|s| s.split(|c: char| !c.is_ascii_digit()).next())
+        .expect("comment_id в квитанции")
+        .to_string();
+    let receipt = call(
+        &tools,
+        "task_comment",
+        json!({
+            "number": number,
+            "text": "явный dev поверх user-цели",
+            "reply_to": user_id,
+            "channel": "dev",
+        }),
+    )
+    .await
+    .expect("обратный явный канал принят");
+    assert!(receipt.contains("channel: dev"), "{receipt}");
+    let dev_card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_channel": "dev" }),
+    )
+    .await
+    .expect("карточка dev после обратного");
+    assert!(
+        dev_card.contains("явный dev поверх user-цели"),
+        "{dev_card}"
+    );
+    let user_card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_channel": "user" }),
+    )
+    .await
+    .expect("карточка user после обратного");
+    assert!(
+        !user_card.contains("явный dev поверх user-цели"),
+        "{user_card}"
+    );
 }
 
 /// #2331: кастомный comments_limit без offset — укороченное свежее окно;
