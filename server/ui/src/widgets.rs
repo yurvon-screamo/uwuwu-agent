@@ -328,24 +328,25 @@ pub fn primary_button(ui: &mut egui::Ui, text: &str) -> bool {
 }
 
 /// Первичная кнопка с условием доступности (форма не заполнена и т.п.);
-/// `name` — доступное имя, если видимый текст длиннее канонического (#2371).
+/// `name` — доступное имя, если видимый текст длиннее канонического (#2371);
+/// `danger` — красная кнопка удаления с иконкой корзины (E4 #2425).
 pub fn primary_button_enabled(
     ui: &mut egui::Ui,
     text: &str,
     enabled: bool,
     name: Option<&str>,
+    danger: bool,
 ) -> bool {
+    if danger {
+        return crate::icons::danger_primary_button(ui, text, enabled);
+    }
     let btn = egui::Button::new(RichText::new(text).strong().color(theme::ON_MINT))
         .fill(theme::MINT)
         .stroke(Stroke::NONE)
         .corner_radius(CornerRadius::ZERO)
         .min_size(egui::vec2(0.0, 34.0));
     let resp = ui.add_enabled(enabled, btn);
-    let resp = match name {
-        Some(n) => resp.accessible_name(n),
-        None => resp,
-    };
-    resp.clicked()
+    resp.accessible_name(name.unwrap_or(text)).clicked()
 }
 
 /// Первичная кнопка с явным доступным именем (видимый текст — макетный).
@@ -408,44 +409,6 @@ pub fn text_button_named(ui: &mut egui::Ui, text: RichText, name: &str) -> bool 
     );
     let resp = resp.accessible_name(name);
     resp.clicked()
-}
-
-/// Иконочная кнопка строки макета (#2421 F1): карандаш/корзина тонкими
-/// штрихами пейтером — шрифтовые пиктограммы в egui не гарантированы.
-/// Доступное имя — подпись вызывающего (тесты кликают по нему).
-pub fn icon_button(ui: &mut egui::Ui, delete: bool, name: &str) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(24.0, 20.0), Sense::click());
-    let resp = resp.accessible_name(name);
-    let hovered = resp.hovered();
-    let clicked = resp.clicked();
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let color = if hovered {
-        theme::MINT
-    } else {
-        theme::TEXT_DIM
-    };
-    let stroke = Stroke::new(1.2, color);
-    let p = ui.painter();
-    let at = |x: f32, y: f32| Pos2::new(rect.left() + x, rect.top() + y);
-    if delete {
-        // Корзина: ручка, крышка, корпус трапецией, две внутренние линии.
-        p.line_segment([at(9.0, 3.0), at(15.0, 3.0)], stroke);
-        p.line_segment([at(4.0, 6.0), at(20.0, 6.0)], stroke);
-        p.line_segment([at(6.5, 6.0), at(8.0, 17.0)], stroke);
-        p.line_segment([at(17.5, 6.0), at(16.0, 17.0)], stroke);
-        p.line_segment([at(8.0, 17.0), at(16.0, 17.0)], stroke);
-        p.line_segment([at(10.5, 9.0), at(11.0, 14.0)], stroke);
-        p.line_segment([at(13.5, 9.0), at(13.0, 14.0)], stroke);
-    } else {
-        // Карандаш: корпус по диагонали, кончик, резинка на срезе.
-        p.line_segment([at(7.0, 13.0), at(16.0, 4.0)], stroke);
-        p.line_segment([at(9.0, 15.0), at(18.0, 6.0)], stroke);
-        p.line_segment([at(16.0, 4.0), at(18.0, 6.0)], stroke);
-        p.line_segment([at(7.0, 13.0), at(9.0, 15.0)], stroke);
-        p.line_segment([at(7.0, 13.0), at(5.0, 17.0)], stroke);
-        p.line_segment([at(9.0, 15.0), at(5.0, 17.0)], stroke);
-    }
-    clicked
 }
 
 /// Моноширинная eyebrow-строка макета: глиф-акцент + текст + глиф.
@@ -610,17 +573,13 @@ pub fn modal_footer(
     ui.horizontal(|ui| {
         left(ui);
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-            let clicked = if cfg.danger_primary {
-                let btn =
-                    egui::Button::new(RichText::new(cfg.primary_text).strong().color(theme::ERROR))
-                        .fill(theme::alpha(theme::ERROR, 24))
-                        .stroke(Stroke::new(1.0, theme::alpha(theme::ERROR, 180)))
-                        .min_size(egui::vec2(0.0, 34.0));
-                ui.add_enabled(cfg.primary_enabled, btn).clicked()
-            } else {
-                primary_button_enabled(ui, cfg.primary_text, cfg.primary_enabled, cfg.primary_name)
-            };
-            if clicked {
+            if primary_button_enabled(
+                ui,
+                cfg.primary_text,
+                cfg.primary_enabled,
+                cfg.primary_name,
+                cfg.danger_primary,
+            ) {
                 outcome.primary = true;
             }
             if ghost_button(ui, "Отмена") {
@@ -634,13 +593,10 @@ pub fn modal_footer(
 /// (заголовок с ×, тело, футер ставит вызывающий через `modal_footer`).
 /// Первичное действие окно не закрывает само: закрытие — по ответу
 /// сервера (`save_pending`, #2368); отмена/×/Escape закрывают сразу.
-/// Адаптивная ширина модалки (#2400): заявленная вызывающим — минимум,
-/// дальше растёт с экраном через тот же `content_width`, что у страниц,
-/// но с потолком 1600 под форму; кламп по viewport — финальный.
+/// Ширина модалки (E5 #2425): заявленная вызывающим ширина есть ширина
+/// модалки — адаптивный рост #2400 модалок не касается; кламп по
+/// viewport (экран минус поля) — финальный.
 pub(crate) fn modal_width(requested: f32, screen_w: f32) -> f32 {
-    // Эталонная ширина формы (E5 #2425): заявленная вызывающим ширина
-    // есть ширина модалки; адаптивный рост #2400 модалок не касается —
-    // на 1440 эталоны 560-680px, а не контентные ~1037.
     requested.min((screen_w - 24.0).max(280.0))
 }
 
@@ -690,12 +646,12 @@ pub fn modal_window(
             spread: 0,
             color: Color32::from_rgba_unmultiplied(0, 0, 0, 170),
         });
-    // Ширина модалки адаптивна под экран (#2400, слово владельца: тот же
-    // механизм, что у страниц): на широком окне форма не остаётся
-    // островом в 560–640px. Кламп к viewport по обеим осям (#2370):
-    // окно не шире экрана минус поля — иначе кнопки уезжают за край
-    // без возможности двинуть окно. Высокий контент скроллится телом
-    // модалки; шапка и футер закреплены вне скролла и видны всегда.
+    // Ширина модалки — эталонная ширина формы вызывающего (E5 #2425),
+    // адаптивный рост страниц к модалкам не применяется: на 1440 эталоны
+    // 560-680px, а не контентные ~1037. Кламп к viewport по обеим осям
+    // (#2370): окно не шире экрана минус поля — иначе кнопки уезжают за
+    // край без возможности двинуть окно. Высокий контент скроллится
+    // телом модалки; шапка и футер закреплены вне скролла и видны всегда.
     let width = modal_width(width, screen.width());
     let max_window_h = (screen.height() - 24.0).max(280.0);
     // Резерв под шапку (~62pt с сепаратором), паддинги фреймов тела

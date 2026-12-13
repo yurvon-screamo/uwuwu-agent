@@ -6,6 +6,8 @@ pub mod app_views;
 pub mod backdrop;
 pub mod card;
 pub mod comments;
+pub mod fields;
+pub mod icons;
 pub mod modals;
 pub mod theme;
 #[cfg(target_arch = "wasm32")]

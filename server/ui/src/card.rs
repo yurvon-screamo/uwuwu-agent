@@ -287,6 +287,92 @@ impl App {
         ui.add_space(-9.0);
     }
 
+    /// Шапка панели параметров: «ПАРАМЕТРЫ» слева, номер задачи справа.
+    fn params_header(ui: &mut egui::Ui, number: i64) {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("ПАРАМЕТРЫ")
+                    .monospace()
+                    .size(12.0)
+                    .color(theme::TEXT_DIM),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!("ЗАДАЧА-{number}"))
+                        .monospace()
+                        .size(12.0)
+                        .color(theme::MINT),
+                );
+            });
+        });
+    }
+
+    /// Строка параметров «да/нет» пилюлей (Прямая, Факт-трек).
+    fn param_yes_no(ui: &mut egui::Ui, label: &str, yes: bool) {
+        Self::param_row(ui, label, |ui, _lab| {
+            if yes {
+                crate::widgets::pill(ui, "да", &theme::pill(theme::MINT));
+            } else {
+                crate::widgets::pill(ui, "нет", &theme::pill_dim());
+            }
+        });
+    }
+
+    /// Автомерж: пилюля-переключатель макета (D3 #2421) вместо чекбокса:
+    /// клик переключает значение тем же PATCH.
+    fn params_automerge(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard, lab: egui::Id) {
+        let (text, pill) = if card.automerge {
+            ("да", theme::pill(theme::MINT))
+        } else {
+            ("нет", theme::pill_dim())
+        };
+        let btn = egui::Button::new(RichText::new(text).color(pill.fg))
+            .fill(pill.bg)
+            .stroke(egui::Stroke::new(1.0, pill.border))
+            .corner_radius(egui::CornerRadius::same(12));
+        if ui.add(btn).labelled_by(lab).clicked() {
+            self.params_patch(card, serde_json::json!({ "automerge": !card.automerge }));
+        }
+    }
+
+    /// Строка «Ветка»: моноширинное имя, пустое — прочерк.
+    fn params_branch(ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        Self::param_row(ui, "Ветка", |ui, _lab| {
+            ui.scope(|ui| {
+                ui.set_max_width(320.0);
+                crate::widgets::wrap_label(
+                    ui,
+                    RichText::new(crate::widgets::soft_breaks(
+                        &card.branch.clone().unwrap_or_else(|| "—".into()),
+                    ))
+                    .monospace()
+                    .color(theme::SKY),
+                );
+            });
+        });
+    }
+
+    /// Строка «PR»: ссылка в ячейке или прочерк.
+    fn params_pr(ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        Self::param_row(ui, "PR", |ui, _lab| match &card.pr {
+            Some(pr) => {
+                // Длинный URL рвётся по мягким точкам внутри ячейки
+                // (#2397-overflow-3, скрин владельца): голый hyperlink
+                // рисовал одну строку через всю страницу — Grid мерит
+                // ячейку по intrinsic-ширине ссылки, set_max_width
+                // заставляет Label враппиться в ячейке.
+                ui.scope(|ui| {
+                    ui.set_max_width(320.0);
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                    ui.hyperlink_to(crate::widgets::soft_breaks(pr), pr.clone());
+                });
+            }
+            None => {
+                ui.label(RichText::new("—").color(theme::TEXT_DIM));
+            }
+        });
+    }
+
     /// Панель «Параметры» макета (#2370): статус и enum-поля редактируемы
     /// (#2372), пустое показывает дефолт создания; ветка/PR/direct — показ.
     fn card_params(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> egui::Rect {
@@ -299,22 +385,7 @@ impl App {
                 // Шаг строк макета ~26px (D1 #2425): вертикальный
                 // интервал дефолтного стека egui съедал ~17px на строку.
                 ui.spacing_mut().item_spacing.y = 1.0;
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("ПАРАМЕТРЫ")
-                            .monospace()
-                            .size(12.0)
-                            .color(theme::TEXT_DIM),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!("ЗАДАЧА-{}", card.number))
-                                .monospace()
-                                .size(12.0)
-                                .color(theme::MINT),
-                        );
-                    });
-                });
+                Self::params_header(ui, card.number);
                 ui.separator();
                 ui.add_space(6.0);
                 Self::param_row(ui, "Статус", |ui, lab| {
@@ -333,11 +404,7 @@ impl App {
                         card.kind.clone().unwrap_or_else(|| "feature".into()),
                     );
                 });
-                let depth = if card.depth.is_empty() {
-                    "full".to_string()
-                } else {
-                    card.depth.clone()
-                };
+                let depth = param_or(&card.depth, "full");
                 // Порядок строк — эталон task_status_* (#2425): Статус,
                 // Тип, Глубина, Приоритет, Сложность, Прямая, Автомерж,
                 // Ветка, PR, Факт-трек.
@@ -354,11 +421,7 @@ impl App {
                         depth.clone(),
                     );
                 });
-                let prio = if card.priority.is_empty() {
-                    "medium".to_string()
-                } else {
-                    card.priority.clone()
-                };
+                let prio = param_or(&card.priority, "medium");
                 Self::param_row(ui, "Приоритет", |ui, lab| {
                     self.params_enum(
                         ui,
@@ -372,11 +435,7 @@ impl App {
                         prio,
                     );
                 });
-                let cx = if card.complexity.is_empty() {
-                    "regular".to_string()
-                } else {
-                    card.complexity.clone()
-                };
+                let cx = param_or(&card.complexity, "regular");
                 Self::param_row(ui, "Сложность", |ui, lab| {
                     self.params_enum(
                         ui,
@@ -390,73 +449,17 @@ impl App {
                         cx,
                     );
                 });
-                Self::param_row(ui, "Прямая", |ui, _lab| {
-                    if card.direct {
-                        crate::widgets::pill(ui, "да", &theme::pill(theme::MINT));
-                    } else {
-                        crate::widgets::pill(ui, "нет", &theme::pill_dim());
-                    }
-                });
+                Self::param_yes_no(ui, "Прямая", card.direct);
                 Self::param_row(ui, "Автомерж", |ui, lab| {
-                    // Пилюля-переключатель макета (D3 #2421) вместо
-                    // чекбокса: клик переключает значение тем же PATCH.
-                    let (text, pill) = if card.automerge {
-                        ("да", theme::pill(theme::MINT))
-                    } else {
-                        ("нет", theme::pill_dim())
-                    };
-                    let btn = egui::Button::new(RichText::new(text).color(pill.fg))
-                        .fill(pill.bg)
-                        .stroke(egui::Stroke::new(1.0, pill.border))
-                        .corner_radius(egui::CornerRadius::same(12));
-                    if ui.add(btn).labelled_by(lab).clicked() {
-                        self.params_patch(
-                            card,
-                            serde_json::json!({ "automerge": !card.automerge }),
-                        );
-                    }
+                    self.params_automerge(ui, card, lab);
                 });
-                Self::param_row(ui, "Ветка", |ui, _lab| {
-                    ui.scope(|ui| {
-                        ui.set_max_width(320.0);
-                        crate::widgets::wrap_label(
-                            ui,
-                            RichText::new(crate::widgets::soft_breaks(
-                                &card.branch.clone().unwrap_or_else(|| "—".into()),
-                            ))
-                            .monospace()
-                            .color(theme::SKY),
-                        );
-                    });
-                });
-                Self::param_row(ui, "PR", |ui, _lab| match &card.pr {
-                    Some(pr) => {
-                        // Длинный URL рвётся по мягким точкам внутри ячейки
-                        // (#2397-overflow-3, скрин владельца): голый
-                        // hyperlink рисовал одну строку через всю страницу —
-                        // Grid мерит ячейку по intrinsic-ширине ссылки,
-                        // set_max_width заставляет Label враппиться в ячейке.
-                        ui.scope(|ui| {
-                            ui.set_max_width(320.0);
-                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                            ui.hyperlink_to(crate::widgets::soft_breaks(pr), pr.clone());
-                        });
-                    }
-                    None => {
-                        ui.label(RichText::new("—").color(theme::TEXT_DIM));
-                    }
-                });
+                Self::params_branch(ui, card);
+                Self::params_pr(ui, card);
                 // D2 #2425: строка «Факт-трек» макета. Сырьё домена —
                 // глубина: класс fact_track выведен, его наследник —
                 // depth fast (#2163); показываем производное, не поле
                 // которого в API больше нет.
-                Self::param_row(ui, "Факт-трек", |ui, _lab| {
-                    if card.depth == "fast" {
-                        crate::widgets::pill(ui, "да", &theme::pill(theme::MINT));
-                    } else {
-                        crate::widgets::pill(ui, "нет", &theme::pill_dim());
-                    }
-                });
+                Self::param_yes_no(ui, "Факт-трек", card.depth == "fast");
             });
         resp.response.rect
     }
@@ -590,6 +593,15 @@ const STATUS_PAIRS: [(uwuwu_domain::Status, &str); 15] = [
     (uwuwu_domain::Status::Wait, "Wait"),
     (uwuwu_domain::Status::Deleted, "Deleted"),
 ];
+
+/// Значение поля параметров или дефолт создания, когда поле пусто.
+fn param_or(value: &str, default: &str) -> String {
+    if value.is_empty() {
+        default.to_string()
+    } else {
+        value.to_string()
+    }
+}
 
 fn status_of(raw: &str) -> Option<uwuwu_domain::Status> {
     STATUS_PAIRS

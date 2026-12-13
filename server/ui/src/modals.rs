@@ -4,67 +4,8 @@ use super::app::{
     enum_combo_w, App, ComboCfg, SaveKind, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS,
     PRIORITY_OPTIONS,
 };
+use crate::fields::{enum_field, field, panel_checkbox, text_combo, text_field, EnumFieldCfg};
 use crate::widgets;
-
-/// Поле модалки одним блоком: подпись сверху, ввод — от вызывающего;
-/// id подписи пробрасывается в контрол (`labelled_by`, #2371).
-fn field(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui, egui::Id)) {
-    let lab = widgets::field_label(ui, label);
-    ui.add_space(4.0);
-    let lab_id = lab.id;
-    value(ui, lab_id);
-    ui.add_space(12.0);
-}
-
-/// Комбобокс со списком известных значений (E3 #2421: проект/агент
-/// расписания — выбор, а не свободный текст); текущее значение вне
-/// списка подмешивается первым, чтобы поле не теряло смысл.
-fn text_combo(ui: &mut egui::Ui, cfg: ComboCfg, value: &mut String, mut options: Vec<String>) {
-    if !options.contains(value) {
-        options.insert(0, value.clone());
-    }
-    let selected = options
-        .iter()
-        .find(|o| *o == value.as_str())
-        .cloned()
-        .unwrap_or_else(|| value.clone());
-    let resp = egui::ComboBox::from_id_salt(cfg.id)
-        .selected_text(selected)
-        .width(cfg.width)
-        .show_ui(ui, |ui| {
-            for opt in &options {
-                ui.selectable_value(value, opt.clone(), opt.clone());
-            }
-        })
-        .response;
-    if let Some(lab) = cfg.label_id {
-        resp.labelled_by(lab);
-    }
-}
-
-/// Чекбокс-панель макета (E1 #2425): рамка на две колонки, белый
-/// квадрат вместо тёмного egui — локальный стиль только внутри панели.
-fn panel_checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) {
-    egui::Frame::new()
-        .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-        .corner_radius(egui::CornerRadius::same(6))
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            ui.scope(|ui| {
-                let st = ui.style_mut();
-                for w in [
-                    &mut st.visuals.widgets.inactive,
-                    &mut st.visuals.widgets.hovered,
-                ] {
-                    w.bg_fill = crate::theme::TEXT;
-                    w.weak_bg_fill = crate::theme::TEXT;
-                    w.corner_radius = egui::CornerRadius::same(2);
-                }
-                ui.checkbox(value, label);
-            });
-        });
-}
 
 impl App {
     pub(crate) fn modals(&mut self, ctx: &egui::Context) {
@@ -90,72 +31,52 @@ impl App {
             &mut self.new_task.open,
             640.0,
             |ui, _out| {
-                field(ui, "Название", |ui, lab| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.new_task.title)
-                            .desired_width(f32::INFINITY),
-                    )
-                    .labelled_by(lab);
-                });
+                text_field(ui, "Название", &mut self.new_task.title, false, true);
                 // Сетка макета (E1 #2425): Тип+Глубина+Приоритет /
                 // Сложность+Автомерж.
                 ui.columns(3, |cols| {
-                    field(&mut cols[0], "Тип", |ui, lab| {
-                        let w = ui.available_width();
-                        enum_combo_w(
-                            ui,
-                            ComboCfg {
-                                id: "new_task_kind",
-                                width: w,
-                                label_id: Some(lab),
-                            },
-                            &mut self.new_task.kind,
-                            &KIND_OPTIONS,
-                        );
-                    });
-                    field(&mut cols[1], "Глубина", |ui, lab| {
-                        ui.add_enabled_ui(depth_on, |ui| {
-                            let w = ui.available_width();
-                            enum_combo_w(
-                                ui,
-                                ComboCfg {
-                                    id: "new_task_depth",
-                                    width: w,
-                                    label_id: Some(lab),
-                                },
-                                &mut self.new_task.depth,
-                                &DEPTH_OPTIONS,
-                            );
-                        });
-                    });
-                    field(&mut cols[2], "Приоритет", |ui, lab| {
-                        let w = ui.available_width();
-                        enum_combo_w(
-                            ui,
-                            ComboCfg {
-                                id: "new_task_priority",
-                                width: w,
-                                label_id: Some(lab),
-                            },
-                            &mut self.new_task.priority,
-                            &PRIORITY_OPTIONS,
-                        );
-                    });
+                    enum_field(
+                        &mut cols[0],
+                        EnumFieldCfg {
+                            label: "Тип",
+                            id: "new_task_kind",
+                            opts: &KIND_OPTIONS,
+                            enabled: true,
+                        },
+                        &mut self.new_task.kind,
+                    );
+                    enum_field(
+                        &mut cols[1],
+                        EnumFieldCfg {
+                            label: "Глубина",
+                            id: "new_task_depth",
+                            opts: &DEPTH_OPTIONS,
+                            enabled: depth_on,
+                        },
+                        &mut self.new_task.depth,
+                    );
+                    enum_field(
+                        &mut cols[2],
+                        EnumFieldCfg {
+                            label: "Приоритет",
+                            id: "new_task_priority",
+                            opts: &PRIORITY_OPTIONS,
+                            enabled: true,
+                        },
+                        &mut self.new_task.priority,
+                    );
                 });
                 ui.columns(2, |cols| {
-                    field(&mut cols[0], "Сложность", |ui, lab| {
-                        let w = ui.available_width();
-                        enum_combo_w(
-                            ui,
-                            ComboCfg {
-                                id: "new_task_complexity",
-                                width: w,
-                                label_id: Some(lab),
-                            },
-                            &mut self.new_task.complexity,
-                            &COMPLEXITY_OPTIONS,
-                        );
-                    });
+                    enum_field(
+                        &mut cols[0],
+                        EnumFieldCfg {
+                            label: "Сложность",
+                            id: "new_task_complexity",
+                            opts: &COMPLEXITY_OPTIONS,
+                            enabled: true,
+                        },
+                        &mut self.new_task.complexity,
+                    );
                     field(&mut cols[1], "Автомерж", |ui, lab| {
                         let mut am = if self.new_task.automerge {
                             "да"
@@ -234,11 +155,7 @@ impl App {
             return;
         }
         let editing = self.goal_modal.id.is_some();
-        let title = if editing {
-            "Редактировать цель"
-        } else {
-            "Новая цель"
-        };
+        let title = crate::fields::modal_title(editing, "Новая цель", "Редактировать цель");
         let mut delete_clicked = false;
         let outcome = widgets::modal_window(
             ctx,
@@ -246,25 +163,17 @@ impl App {
             &mut self.goal_modal.open,
             640.0,
             |ui, _out| {
-                field(ui, "Статус", |ui, lab| {
-                    enum_combo_w(
-                        ui,
-                        ComboCfg {
-                            id: "goal_status",
-                            width: ui.available_width(),
-                            label_id: Some(lab),
-                        },
-                        &mut self.goal_modal.status,
-                        &[("open", "Активна"), ("closed", "Достигнута")],
-                    );
-                });
-                field(ui, "Название", |ui, lab| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.goal_modal.title)
-                            .desired_width(f32::INFINITY),
-                    )
-                    .labelled_by(lab);
-                });
+                enum_field(
+                    ui,
+                    EnumFieldCfg {
+                        label: "Статус",
+                        id: "goal_status",
+                        opts: &[("open", "Активна"), ("closed", "Достигнута")],
+                        enabled: true,
+                    },
+                    &mut self.goal_modal.status,
+                );
+                text_field(ui, "Название", &mut self.goal_modal.title, false, true);
                 field(ui, "Описание", |ui, lab| {
                     ui.add_sized(
                         [ui.available_width(), 120.0],
@@ -286,7 +195,7 @@ impl App {
                         danger_primary: false,
                     },
                     |ui| {
-                        if id.is_some() && widgets::danger_button(ui, "Удалить цель", None)
+                        if crate::icons::danger_delete_button(ui, id.is_some(), "Удалить цель")
                         {
                             delete_clicked = true;
                         }
@@ -320,11 +229,8 @@ impl App {
             return;
         }
         let editing = self.cron_modal.editing;
-        let title = if editing {
-            "Редактировать задачу"
-        } else {
-            "Новая задача расписания"
-        };
+        let title =
+            crate::fields::modal_title(editing, "Новая задача расписания", "Редактировать задачу");
         let mut delete_clicked = false;
         let outcome = widgets::modal_window(
             ctx,
@@ -336,71 +242,18 @@ impl App {
                 // Проект+Агент комбобоксами, Крон, Инструкция моноширинно.
                 // Имя при редактировании неизменяемо (ключ записи) —
                 // поле показывается задизейбленным, как в эталоне.
-                ui.columns(2, |cols| {
-                    field(&mut cols[0], "Название", |ui, lab| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.cron_modal.title)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .labelled_by(lab);
-                    });
-                    field(&mut cols[1], "Имя", |ui, lab| {
-                        ui.add_enabled_ui(!self.cron_modal.editing, |ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.cron_modal.name)
-                                    .font(egui::FontId::monospace(13.0))
-                                    .desired_width(f32::INFINITY),
-                            )
-                            .labelled_by(lab);
-                        });
-                    });
-                });
-                ui.columns(2, |cols| {
-                    field(&mut cols[0], "Проект", |ui, lab| {
-                        let w = ui.available_width();
-                        text_combo(
-                            ui,
-                            ComboCfg {
-                                id: "cron_project",
-                                width: w,
-                                label_id: Some(lab),
-                            },
-                            &mut self.cron_modal.project,
-                            self.projects.clone(),
-                        );
-                    });
-                    field(&mut cols[1], "Агент", |ui, lab| {
-                        let w = ui.available_width();
-                        text_combo(
-                            ui,
-                            ComboCfg {
-                                id: "cron_agent",
-                                width: w,
-                                label_id: Some(lab),
-                            },
-                            &mut self.cron_modal.agent,
-                            // E3 #2425 (ревью плана, раунд 1): источник правды —
-                            // доменный enum Agent (agent_name в usecase):
-                            // 8 спавнящихся ролей. «design» не Agent (стадию
-                            // ведёт developer), вымышленных имён макета нет;
-                            // значение вне списка text_combo подмешает первым.
-                            // Умолчание нового крона — developer (дефолт сервера).
-                            [
-                                "developer",
-                                "plan-reviewer",
-                                "code-quality-reviewer",
-                                "tester",
-                                "test-reviewer",
-                                "dreamer",
-                                "analyst",
-                                "analyst-reviewer",
-                            ]
-                            .iter()
-                            .map(|s| s.to_string())
-                            .collect(),
-                        );
-                    });
-                });
+                Self::cron_title_name(
+                    ui,
+                    &mut self.cron_modal.title,
+                    &mut self.cron_modal.name,
+                    self.cron_modal.editing,
+                );
+                Self::cron_project_agent(
+                    ui,
+                    &mut self.cron_modal.project,
+                    &mut self.cron_modal.agent,
+                    &self.projects,
+                );
                 field(ui, "Крон", |ui, lab| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.cron_modal.schedule)
@@ -431,13 +284,69 @@ impl App {
                         danger_primary: false,
                     },
                     |ui| {
-                        if editing && widgets::danger_button(ui, "Удалить", None) {
+                        if crate::icons::danger_delete_button(ui, editing, "Удалить") {
                             delete_clicked = true;
                         }
                     },
                 );
             },
         );
+        self.submit_cron(delete_clicked, outcome.primary);
+    }
+
+    /// Пара полей крона «Название + Имя»: имя при редактировании
+    /// неизменяемо (ключ записи) — поле задизейблено, как в эталоне.
+    fn cron_title_name(ui: &mut egui::Ui, title: &mut String, name: &mut String, editing: bool) {
+        ui.columns(2, |cols| {
+            text_field(&mut cols[0], "Название", title, false, true);
+            text_field(&mut cols[1], "Имя", name, true, !editing);
+        });
+    }
+
+    /// Пара комбобоксов крона «Проект + Агент» (E3 #2425): проект — из
+    /// API-списка, агент — доменный `Agent::ALL`/`Agent::name` без копии
+    /// литералов в UI; значение вне списка text_combo подмешает первым.
+    fn cron_project_agent(
+        ui: &mut egui::Ui,
+        project: &mut String,
+        agent: &mut String,
+        projects: &[String],
+    ) {
+        ui.columns(2, |cols| {
+            field(&mut cols[0], "Проект", |ui, lab| {
+                let w = ui.available_width();
+                text_combo(
+                    ui,
+                    ComboCfg {
+                        id: "cron_project",
+                        width: w,
+                        label_id: Some(lab),
+                    },
+                    project,
+                    projects.to_vec(),
+                );
+            });
+            field(&mut cols[1], "Агент", |ui, lab| {
+                let w = ui.available_width();
+                text_combo(
+                    ui,
+                    ComboCfg {
+                        id: "cron_agent",
+                        width: w,
+                        label_id: Some(lab),
+                    },
+                    agent,
+                    uwuwu_domain::Agent::ALL
+                        .iter()
+                        .map(|a| a.name().to_string())
+                        .collect(),
+                );
+            });
+        });
+    }
+
+    /// Исход модалки крона: удаление записи или сохранение (PATCH/POST).
+    fn submit_cron(&mut self, delete_clicked: bool, primary: bool) {
         if delete_clicked {
             self.api.spawn_send(
                 self.tx(),
@@ -446,7 +355,7 @@ impl App {
                 serde_json::json!({}),
             );
             self.cron_modal.open = false;
-        } else if outcome.primary {
+        } else if primary {
             self.save_pending = Some(SaveKind::Cron);
             let body = serde_json::json!({ "name": self.cron_modal.name, "title": self.cron_modal.title, "schedule": self.cron_modal.schedule, "project": self.cron_modal.project, "agent": self.cron_modal.agent, "body": self.cron_modal.body });
             if self.cron_modal.editing {
@@ -468,12 +377,7 @@ impl App {
             return;
         }
         let delete = self.reason_modal.action == "delete";
-        let title = match self.reason_modal.action.as_str() {
-            // E4 (#2421): заголовок удаления с номером, как в макете.
-            "delete" => format!("Удалить задачу №{}", self.reason_modal.number),
-            a if a.starts_with("status:") => "Причина выхода из Needs attention".to_string(),
-            _ => "Вернуть в работу".to_string(),
-        };
+        let title = self.reason_title();
         let title = title.as_str();
         let picker_ready =
             self.reason_modal.action != "status:" || !self.reason_modal.target.is_empty();
@@ -483,41 +387,12 @@ impl App {
             &mut self.reason_modal.open,
             560.0,
             |ui, _out| {
-                // Пикер стадии (#2409): NA без prev_status — выбор из
-                // resume-набора внутри модалки, а не девяти кнопок в шапке.
                 if self.reason_modal.action == "status:" {
-                    field(ui, "Стадия возврата", |ui, _lab| {
-                        for to in crate::card::resume_targets() {
-                            let name = crate::card::status_name(to);
-                            if ui
-                                .selectable_label(
-                                    self.reason_modal.target == name,
-                                    crate::app_board::status_label(name),
-                                )
-                                .clicked()
-                            {
-                                self.reason_modal.target = name.to_string();
-                            }
-                        }
-                    });
+                    Self::reason_picker(ui, &mut self.reason_modal.target);
                 }
                 if delete {
-                    // Название удаляемой задачи над причиной (E4 #2421):
-                    // макет показывает его плашкой под заголовком.
-                    if let Some(card) = &self.card {
-                        egui::Frame::new()
-                            .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
-                            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(4))
-                            .inner_margin(egui::Margin::same(8))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new(card.title.clone())
-                                        .color(crate::theme::TEXT_DIM),
-                                );
-                            });
-                        ui.add_space(12.0);
-                    }
+                    let card_title = self.card.as_ref().map(|c| c.title.clone());
+                    Self::reason_delete_card(ui, card_title.as_deref());
                 }
                 field(
                     ui,
@@ -560,42 +435,90 @@ impl App {
             },
         );
         if outcome.primary {
-            self.save_pending = Some(SaveKind::Reason);
-            if let Some(raw_target) = self.reason_modal.action.strip_prefix("status:") {
-                let target = if raw_target.is_empty() {
-                    self.reason_modal.target.clone()
-                } else {
-                    raw_target.to_string()
-                };
-                self.api.spawn_send(
-                    self.tx(),
-                    "PATCH".into(),
-                    format!("/api/tasks/{}", self.reason_modal.number),
-                    serde_json::json!({
-                        "status": target,
-                        "owner_answer": self.reason_modal.reason,
-                    }),
-                );
-            } else if self.reason_modal.action == "delete" {
-                self.api.spawn_send(
-                    self.tx(),
-                    "DELETE".into(),
-                    format!("/api/tasks/{}", self.reason_modal.number),
-                    // Причина удаления — комментарий владельца (#2395).
-                    serde_json::json!({ "reason": self.reason_modal.reason }),
-                );
-            } else {
-                let path = format!(
-                    "/api/tasks/{}/{}",
-                    self.reason_modal.number, self.reason_modal.action
-                );
-                self.api.spawn_send(
-                    self.tx(),
-                    "POST".into(),
-                    path,
-                    serde_json::json!({ "reason": self.reason_modal.reason }),
-                );
+            self.submit_reason();
+        }
+    }
+
+    /// Заголовок модалки причины по действию: удаление — с номером (E4).
+    fn reason_title(&self) -> String {
+        match self.reason_modal.action.as_str() {
+            "delete" => format!("Удалить задачу №{}", self.reason_modal.number),
+            a if a.starts_with("status:") => "Причина выхода из Needs attention".to_string(),
+            _ => "Вернуть в работу".to_string(),
+        }
+    }
+
+    /// Пикер стадии (#2409): NA без prev_status — выбор из resume-набора
+    /// внутри модалки, а не девяти кнопок в шапке. Ассоциированная
+    /// функция с полевым аргументом: тело модалки держит заимствование
+    /// `reason_modal.open`, и метод `&mut self` там недоступен.
+    fn reason_picker(ui: &mut egui::Ui, target: &mut String) {
+        field(ui, "Стадия возврата", |ui, _lab| {
+            for to in crate::card::resume_targets() {
+                let name = crate::card::status_name(to);
+                if ui
+                    .selectable_label(*target == name, crate::app_board::status_label(name))
+                    .clicked()
+                {
+                    *target = name.to_string();
+                }
             }
+        });
+    }
+
+    /// Название удаляемой задачи над причиной (E4 #2421): плашка под
+    /// заголовком модалки.
+    fn reason_delete_card(ui: &mut egui::Ui, title: Option<&str>) {
+        if let Some(title) = title {
+            egui::Frame::new()
+                .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(4))
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(title).color(crate::theme::TEXT_DIM));
+                });
+            ui.add_space(12.0);
+        }
+    }
+
+    /// Отправка подтверждённой причины по действию модалки.
+    fn submit_reason(&mut self) {
+        self.save_pending = Some(SaveKind::Reason);
+        if let Some(raw_target) = self.reason_modal.action.strip_prefix("status:") {
+            let target = if raw_target.is_empty() {
+                self.reason_modal.target.clone()
+            } else {
+                raw_target.to_string()
+            };
+            self.api.spawn_send(
+                self.tx(),
+                "PATCH".into(),
+                format!("/api/tasks/{}", self.reason_modal.number),
+                serde_json::json!({
+                    "status": target,
+                    "owner_answer": self.reason_modal.reason,
+                }),
+            );
+        } else if self.reason_modal.action == "delete" {
+            self.api.spawn_send(
+                self.tx(),
+                "DELETE".into(),
+                format!("/api/tasks/{}", self.reason_modal.number),
+                // Причина удаления — комментарий владельца (#2395).
+                serde_json::json!({ "reason": self.reason_modal.reason }),
+            );
+        } else {
+            let path = format!(
+                "/api/tasks/{}/{}",
+                self.reason_modal.number, self.reason_modal.action
+            );
+            self.api.spawn_send(
+                self.tx(),
+                "POST".into(),
+                path,
+                serde_json::json!({ "reason": self.reason_modal.reason }),
+            );
         }
     }
 }

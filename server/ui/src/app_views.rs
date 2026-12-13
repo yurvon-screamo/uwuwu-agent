@@ -16,7 +16,7 @@ enum RowAction {
 /// Ширина контентной колонки под экран (#2400, скрин владельца: на
 /// широком экране контент был островом 1024px по центру): кап растёт
 /// с окном — 1024 на обычных ширинах, ~72% окна на широких, потолок
-/// 2400, чтобы строки не становились бесконечно длинными.
+/// 1150 (D7 #2425, эталон wide), чтобы строки не становились длиннее.
 pub(crate) fn content_width(avail: f32) -> f32 {
     let cap = (avail * 0.72).clamp(1024.0, 1150.0);
     avail.min(cap)
@@ -77,10 +77,10 @@ fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
 fn row_icons(ui: &mut egui::Ui, edit_name: &str, del_name: &str) -> RowAction {
     let mut action = RowAction::None;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if widgets::icon_button(ui, true, del_name) {
+        if crate::icons::icon_button(ui, true, del_name) {
             action = RowAction::Delete;
         }
-        if widgets::icon_button(ui, false, edit_name) {
+        if crate::icons::icon_button(ui, false, edit_name) {
             action = RowAction::Edit;
         }
     });

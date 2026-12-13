@@ -22,6 +22,34 @@ pub enum Agent {
 }
 
 impl Agent {
+    /// Все спавнящиеся роли конвейера одним списком: источник для
+    /// селектов UI и прочих перечислений без копии литералов (#2425).
+    pub const ALL: [Agent; 8] = [
+        Agent::Developer,
+        Agent::PlanReviewer,
+        Agent::CodeQualityReviewer,
+        Agent::Tester,
+        Agent::TestReviewer,
+        Agent::Dreamer,
+        Agent::Analyst,
+        Agent::AnalystReviewer,
+    ];
+
+    /// Каноническое имя агента опенкода (agent-параметр create_session,
+    /// конфиг крона). Новый вариант enum не соберётся без имени здесь.
+    pub fn name(self) -> &'static str {
+        match self {
+            Agent::Developer => "developer",
+            Agent::PlanReviewer => "plan-reviewer",
+            Agent::CodeQualityReviewer => "code-quality-reviewer",
+            Agent::Tester => "tester",
+            Agent::TestReviewer => "test-reviewer",
+            Agent::Dreamer => "dreamer",
+            Agent::Analyst => "analyst",
+            Agent::AnalystReviewer => "analyst-reviewer",
+        }
+    }
+
     /// Жёсткая привязка слот стадии → агент (канон конвейера).
     /// #1300: Design/Dev пинятся на явного developer — опора на
     /// ambient-дефолт исполнителя (`default_agent` опенкода) при сбое

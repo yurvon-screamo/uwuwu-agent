@@ -28,8 +28,9 @@ pub(crate) fn status_label(s: &str) -> &str {
 }
 
 /// Пилюли карточки доски (#2370): короткие подписи макета (фича, баг,
-/// средний, обычная) с его же цветами; пилюля стадии — только когда
-/// слот есть: статус без слота не дублируем (колонка показывает группу).
+/// средний, обычная) с его же цветами; пилюля стадии — из серверного
+/// слота, а когда его нет — из статуса (C2 #2425): эталон показывает
+/// стадию на каждой карточке «В работе».
 fn card_pills(t: &TaskRow) -> Vec<(String, theme::Pill)> {
     let prio_raw = if t.priority.is_empty() {
         "medium"
@@ -460,6 +461,31 @@ impl App {
         (clicked, toggle_detail)
     }
 
+    /// Одна колонка вертикального стека доски (узкий/планшетный экран):
+    /// рамка колонки + отступ стека. Единая точка обеих веток стека —
+    /// телефонной и двухколоночной (ревью #2425: тела циклов не двоить).
+    fn stack_column(
+        &mut self,
+        ui: &mut egui::Ui,
+        ci: usize,
+        name: &str,
+        rows: &[TaskRow],
+        detail: bool,
+    ) -> (Option<i64>, bool) {
+        let (c, t) = Self::column_frame(
+            ui,
+            ColumnCfg {
+                name,
+                salt: format!("board-stack-{ci}"),
+                detail,
+                fill_height: false,
+            },
+            rows,
+        );
+        ui.add_space(12.0);
+        (c, t)
+    }
+
     /// Колонки доски: заголовки и карточки; возвращает (кликнутую, тоггл детализации).
     fn board_columns(
         &mut self,
@@ -467,67 +493,62 @@ impl App {
         columns_data: &[(String, Vec<TaskRow>)],
         detail: bool,
     ) -> (Option<i64>, bool) {
-        let mut clicked: Option<i64> = None;
-        let mut toggle_detail = false;
         // Узкий экран (#2368): колонки сжимаются до букв на строку —
         // группы идут вертикальным стеком на всю ширину. Планшетная зона
         // (C4 #2421, эталон board_tablet): две колонки сеткой вместо
         // одного стека; телефонная (<560) остаётся одним стеком.
         if ui.available_width() < 900.0 {
-            let two_col = ui.available_width() >= 560.0;
-            ScrollArea::vertical()
-                .id_salt("board-stack")
-                .show(ui, |ui| {
-                    if two_col {
-                        ui.columns(2, |cols| {
-                            for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                                let (c, t) = Self::column_frame(
-                                    &mut cols[ci % 2],
-                                    ColumnCfg {
-                                        name,
-                                        salt: format!("board-stack-{ci}"),
-                                        detail,
-                                        fill_height: false,
-                                    },
-                                    rows,
-                                );
-                                if let Some(n) = c {
-                                    clicked = Some(n);
-                                }
-                                toggle_detail |= t;
-                                cols[ci % 2].add_space(12.0);
-                            }
-                        });
-                    } else {
-                        for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                            let (c, t) = Self::column_frame(
-                                ui,
-                                ColumnCfg {
-                                    name,
-                                    salt: format!("board-stack-{ci}"),
-                                    detail,
-                                    fill_height: false,
-                                },
-                                rows,
-                            );
-                            if let Some(n) = c {
-                                clicked = Some(n);
-                            }
-                            toggle_detail |= t;
-                            ui.add_space(12.0);
-                        }
-                    }
-                });
-            return (clicked, toggle_detail);
+            return self.board_stack(ui, columns_data, detail);
         }
         if detail && (columns_data.len() as f32 * 205.0) > ui.available_width() {
             return self.board_detail_scroll(ui, columns_data, detail);
         }
+        Self::board_wide(ui, columns_data, detail)
+    }
+
+    /// Вертикальный стек доски: две колонки сеткой на планшете, один
+    /// столбец на телефоне; тело цикла — общий `stack_column`.
+    fn board_stack(
+        &mut self,
+        ui: &mut egui::Ui,
+        columns_data: &[(String, Vec<TaskRow>)],
+        detail: bool,
+    ) -> (Option<i64>, bool) {
+        let mut clicked: Option<i64> = None;
+        let mut toggle_detail = false;
+        let two_col = ui.available_width() >= 560.0;
+        ScrollArea::vertical()
+            .id_salt("board-stack")
+            .show(ui, |ui| {
+                if two_col {
+                    ui.columns(2, |cols| {
+                        for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                            let res = self.stack_column(&mut cols[ci % 2], ci, name, rows, detail);
+                            Self::absorb(&mut clicked, &mut toggle_detail, res);
+                        }
+                    });
+                } else {
+                    for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                        let res = self.stack_column(ui, ci, name, rows, detail);
+                        Self::absorb(&mut clicked, &mut toggle_detail, res);
+                    }
+                }
+            });
+        (clicked, toggle_detail)
+    }
+
+    /// Широкая сетка доски: колонка на группу, во всю высоту.
+    fn board_wide(
+        ui: &mut egui::Ui,
+        columns_data: &[(String, Vec<TaskRow>)],
+        detail: bool,
+    ) -> (Option<i64>, bool) {
+        let mut clicked: Option<i64> = None;
+        let mut toggle_detail = false;
         ui.columns(columns_data.len(), |cols| {
             for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                let col = &mut cols[ci];
-                let (c, t) = Self::column_frame(
-                    col,
+                let res = Self::column_frame(
+                    &mut cols[ci],
                     ColumnCfg {
                         name,
                         salt: format!("board-col-{ci}"),
@@ -536,12 +557,17 @@ impl App {
                     },
                     rows,
                 );
-                if let Some(n) = c {
-                    clicked = Some(n);
-                }
-                toggle_detail |= t;
+                Self::absorb(&mut clicked, &mut toggle_detail, res);
             }
         });
         (clicked, toggle_detail)
+    }
+
+    /// Слияние результата одной колонки в общий исход стека/сетки.
+    fn absorb(clicked: &mut Option<i64>, toggle_detail: &mut bool, res: (Option<i64>, bool)) {
+        if let Some(n) = res.0 {
+            *clicked = Some(n);
+        }
+        *toggle_detail |= res.1;
     }
 }
