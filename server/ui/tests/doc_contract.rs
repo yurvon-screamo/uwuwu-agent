@@ -246,7 +246,7 @@ fn snapshots_match_inventory_and_code_surface() {
                 .map(|i| modal_fn_at + "pub fn modal_window".len() + i)
         })
         .min()
-        .unwrap_or_else(|| widgets_src.len());
+        .unwrap_or(widgets_src.len());
     assert!(
         modal_fn_at < window_at && window_at < next_fn_at,
         "Window::new обязан жить внутри тела modal_window"
