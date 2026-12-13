@@ -17,6 +17,8 @@ impl App {
         self.reason_modal(ctx);
         self.device_modal(ctx);
         self.device_disconnect_modal(ctx);
+        self.connection_register_modal(ctx);
+        self.connection_delete_modal(ctx);
     }
 
     /// Модалка подключения/редактирования устройства (#2415):

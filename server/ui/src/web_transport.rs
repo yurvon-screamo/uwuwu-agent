@@ -5,8 +5,8 @@
 #![cfg(target_arch = "wasm32")]
 
 use crate::api::{
-    login_error_text, parse_board, parse_card, parse_crons, parse_devices, parse_goals,
-    parse_projects, Api, AttachReceipt, Msg,
+    login_error_text, parse_board, parse_card, parse_connections, parse_crons, parse_devices,
+    parse_goals, parse_projects, Api, AttachReceipt, Msg,
 };
 use serde_json::Value;
 use std::future::Future;
@@ -135,6 +135,34 @@ impl Api {
                 Ok(v) => match parse_devices(&v) {
                     Ok(rows) => Msg::Devices(rows),
                     Err(e) => Msg::Done(Err(e)),
+                },
+                Err(e) => Msg::Done(Err(e)),
+            }
+        });
+    }
+
+    pub fn spawn_connections(&self, tx: Sender<Msg>) {
+        let api = self.clone();
+        go(tx, async move {
+            match request(&api, "GET", "/api/oauth-clients", None).await {
+                Ok(v) => match parse_connections(&v) {
+                    Ok(rows) => Msg::Connections(rows),
+                    Err(e) => Msg::ConnectionsFailed(e),
+                },
+                Err(e) => Msg::ConnectionsFailed(e),
+            }
+        });
+    }
+
+    /// Регистрация подключения (#2375): успех — секрет каналом
+    /// Registered; ошибка — Done(Err) с save_pending-контуром модалки.
+    pub fn spawn_register_connection(&self, tx: Sender<Msg>, body: Value) {
+        let api = self.clone();
+        go(tx, async move {
+            match request(&api, "POST", "/api/oauth-clients", Some(body)).await {
+                Ok(v) => Msg::Registered {
+                    client_id: v["client_id"].as_str().unwrap_or_default().to_string(),
+                    client_secret: v["client_secret"].as_str().unwrap_or_default().to_string(),
                 },
                 Err(e) => Msg::Done(Err(e)),
             }

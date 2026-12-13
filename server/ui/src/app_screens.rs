@@ -130,6 +130,11 @@ impl App {
         self.project_selector_open = false;
         self.projects_load = ProjectsLoad::Loading;
         self.devices_load = super::app::DevicesLoad::Loading;
+        self.registered_secret = None;
+        self.delete_confirm = None;
+        self.connection_modal.open = false;
+        self.connection_error = None;
+        self.connections_load = super::app::ConnectionsLoad::Loading;
     }
 
     /// Ошибка Done(Err) (#2416): Some(ошибка) — не обработана здесь,
@@ -147,6 +152,16 @@ impl App {
         }
         let pending = self.save_pending;
         self.awaiting_comment = false;
+        // Ошибка контура подключений (#2375): модалка остаётся
+        // открытой с вводом целым, текст ошибки живёт в ней.
+        if matches!(
+            self.save_pending,
+            Some(SaveKind::Connection) | Some(SaveKind::ConnectionDelete)
+        ) {
+            self.save_pending = None;
+            self.connection_error = Some(crate::api::connection_error_text(&e));
+            return None;
+        }
         self.save_pending = None;
         // Мутации устройств (#2415): ошибка поглощается в поле текста
         // внутри окна (status_line на глобальном экране нет): окно
@@ -224,6 +239,14 @@ impl App {
             Some(SaveKind::DeviceDisconnect) => {
                 self.device_disconnect.open = false;
                 self.device_disconnect.error = None;
+            }
+            // Регистрация подключения завершается Msg::Registered,
+            // а не Done: ветка страхует от закрытого совпадения.
+            Some(SaveKind::Connection) => {}
+            Some(SaveKind::ConnectionDelete) => {
+                self.delete_confirm = None;
+                self.connection_error = None;
+                self.refresh_connections();
             }
             None => {}
         }

@@ -1,6 +1,6 @@
 use super::factories::{
-    attachment_row, board_rows, comment_row, cron_row, device_row, device_rows, goal_row,
-    task_card, task_row,
+    attachment_row, board_rows, comment_row, connection_row, cron_row, device_row, device_rows,
+    goal_row, task_card, task_row,
 };
 use uwuwu_ui::api::ProjectRow;
 use uwuwu_ui::app::App;
@@ -216,6 +216,26 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             app.debug_seed_board(board_rows());
             app.debug_seed_projects(vec![ProjectRow::new("uwuwu"), ProjectRow::new("foilcap")]);
             app.debug_open_project_selector();
+        }
+        "connections" => app.debug_seed_connections(vec![
+            connection_row("client-alpha", "Основной клиент", true),
+            connection_row("client-beta", "", false),
+        ]),
+        "connections-empty" => app.debug_seed_connections(vec![]),
+        "connections-error" => {
+            app.debug_open_connections_error("Контур OAuth на этом сервере недоступен.")
+        }
+        "connection-register" => app.debug_open_connection_register(),
+        "connection-registered" => {
+            app.debug_open_connection_registered("client-new", "test-secret-value")
+        }
+        "connection-delete" => {
+            app.debug_seed_connections(vec![connection_row(
+                "client-alpha",
+                "Основной клиент",
+                true,
+            )]);
+            app.debug_open_connection_delete("client-alpha", "Основной клиент");
         }
         other => panic!("неизвестный экран инвентаря: {other}"),
     }

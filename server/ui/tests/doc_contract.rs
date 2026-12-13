@@ -215,8 +215,9 @@ fn snapshots_match_inventory_and_code_surface() {
         );
     }
     // Вызовы модалок: ровно шесть modal_window в modals.rs (четыре
-    // прежних плюс устройство и его отключение, #2415), каждая
-    // функция покрыта своим cover.
+    // прежних плюс устройство и его отключение, #2415; модалки контура
+    // подключений #2375 живут в connections_view.rs), каждая функция
+    // покрыта своим cover.
     let modals_src =
         std::fs::read_to_string(manifest_dir().join("src/modals.rs")).expect("modals.rs читается");
     let calls = modals_src.matches("modal_window(").count();
