@@ -138,21 +138,21 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.inactive.bg_fill = alpha(FIELD_BG, 242);
     v.widgets.inactive.weak_bg_fill = alpha(FIELD_BG, 242);
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-    v.widgets.inactive.corner_radius = CornerRadius::ZERO;
+    v.widgets.inactive.corner_radius = CornerRadius::same(4);
     v.widgets.hovered.bg_fill = alpha(SURFACE_HIGH, 240);
     v.widgets.hovered.weak_bg_fill = alpha(SURFACE_HIGH, 240);
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, MINT);
-    v.widgets.hovered.corner_radius = CornerRadius::ZERO;
+    v.widgets.hovered.corner_radius = CornerRadius::same(4);
     v.widgets.active.bg_fill = alpha(SURFACE_HIGH, 250);
     v.widgets.active.weak_bg_fill = alpha(SURFACE_HIGH, 250);
     v.widgets.active.bg_stroke = Stroke::new(1.0, MINT);
-    v.widgets.active.corner_radius = CornerRadius::ZERO;
+    v.widgets.active.corner_radius = CornerRadius::same(4);
     v.widgets.open.bg_fill = alpha(FIELD_BG, 250);
     v.widgets.open.weak_bg_fill = alpha(FIELD_BG, 250);
     v.widgets.open.bg_stroke = Stroke::new(1.0, MINT);
-    v.widgets.open.corner_radius = CornerRadius::ZERO;
-    v.window_corner_radius = CornerRadius::ZERO;
-    v.menu_corner_radius = CornerRadius::ZERO;
+    v.widgets.open.corner_radius = CornerRadius::same(4);
+    v.window_corner_radius = CornerRadius::same(8);
+    v.menu_corner_radius = CornerRadius::same(6);
     ctx.set_visuals(v);
 
     // Высота контролов макета (~34pt полей/комбо вместо щели 20pt egui):

@@ -410,6 +410,44 @@ pub fn text_button_named(ui: &mut egui::Ui, text: RichText, name: &str) -> bool 
     resp.clicked()
 }
 
+/// Иконочная кнопка строки макета (#2421 F1): карандаш/корзина тонкими
+/// штрихами пейтером — шрифтовые пиктограммы в egui не гарантированы.
+/// Доступное имя — подпись вызывающего (тесты кликают по нему).
+pub fn icon_button(ui: &mut egui::Ui, delete: bool, name: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(24.0, 20.0), Sense::click());
+    let resp = resp.accessible_name(name);
+    let hovered = resp.hovered();
+    let clicked = resp.clicked();
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let color = if hovered {
+        theme::MINT
+    } else {
+        theme::TEXT_DIM
+    };
+    let stroke = Stroke::new(1.2, color);
+    let p = ui.painter();
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x, rect.top() + y);
+    if delete {
+        // Корзина: ручка, крышка, корпус трапецией, две внутренние линии.
+        p.line_segment([at(9.0, 3.0), at(15.0, 3.0)], stroke);
+        p.line_segment([at(4.0, 6.0), at(20.0, 6.0)], stroke);
+        p.line_segment([at(6.5, 6.0), at(8.0, 17.0)], stroke);
+        p.line_segment([at(17.5, 6.0), at(16.0, 17.0)], stroke);
+        p.line_segment([at(8.0, 17.0), at(16.0, 17.0)], stroke);
+        p.line_segment([at(10.5, 9.0), at(11.0, 14.0)], stroke);
+        p.line_segment([at(13.5, 9.0), at(13.0, 14.0)], stroke);
+    } else {
+        // Карандаш: корпус по диагонали, кончик, резинка на срезе.
+        p.line_segment([at(7.0, 13.0), at(16.0, 4.0)], stroke);
+        p.line_segment([at(9.0, 15.0), at(18.0, 6.0)], stroke);
+        p.line_segment([at(16.0, 4.0), at(18.0, 6.0)], stroke);
+        p.line_segment([at(7.0, 13.0), at(9.0, 15.0)], stroke);
+        p.line_segment([at(7.0, 13.0), at(5.0, 17.0)], stroke);
+        p.line_segment([at(9.0, 15.0), at(5.0, 17.0)], stroke);
+    }
+    clicked
+}
+
 /// Моноширинная eyebrow-строка макета: глиф-акцент + текст + глиф.
 pub fn eyebrow(ui: &mut egui::Ui, glyph: &str, text: &str) {
     let mut job = egui::text::LayoutJob::default();
@@ -698,8 +736,8 @@ mod tests {
         assert_eq!(modal_width(640.0, 390.0), 366.0);
         // Обычный экран: модалка шире заявленной (как контентная колонка).
         assert!((modal_width(640.0, 1440.0) - 1036.8).abs() < 0.1);
-        // Широкий: потолок формы 1600, не контентные 2400.
-        assert_eq!(modal_width(640.0, 5120.0), 1600.0);
+        // Широкий: потолок формы задаёт контентный кап 1150 (D7 #2421).
+        assert_eq!(modal_width(640.0, 5120.0), 1150.0);
         // Заявленная шире адаптивной — минимум уважаем.
         assert_eq!(modal_width(1200.0, 1440.0), 1200.0);
     }

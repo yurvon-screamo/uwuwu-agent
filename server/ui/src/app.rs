@@ -52,7 +52,7 @@ pub const GROUPS: [(&str, &[&str]); 7] = [
             "Testing review",
         ],
     ),
-    ("Требуется внимания", &["Needs attention"]),
+    ("Требует внимания", &["Needs attention"]),
     ("Готово", &["Review", "Done"]),
 ];
 

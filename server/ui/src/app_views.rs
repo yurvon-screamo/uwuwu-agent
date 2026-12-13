@@ -18,7 +18,7 @@ enum RowAction {
 /// с окном — 1024 на обычных ширинах, ~72% окна на широких, потолок
 /// 2400, чтобы строки не становились бесконечно длинными.
 pub(crate) fn content_width(avail: f32) -> f32 {
-    let cap = (avail * 0.72).clamp(1024.0, 2400.0);
+    let cap = (avail * 0.72).clamp(1024.0, 1150.0);
     avail.min(cap)
 }
 
@@ -71,24 +71,16 @@ fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
     clicked
 }
 
-/// Действия строки списка справа. Пиктограммы макета (карандаш/корзина)
-/// в шрифтах egui не гарантированы — приглушённые текстовые кнопки;
-/// доступные имена уникальны по строке (#2371).
+/// Действия строки списка справа: иконочные кнопки макета
+/// (карандаш/корзина пейтером, F1 #2421); доступные имена уникальны
+/// по строке (#2371) — тесты кликают по именам, не по глифам.
 fn row_icons(ui: &mut egui::Ui, edit_name: &str, del_name: &str) -> RowAction {
     let mut action = RowAction::None;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if widgets::text_button_named(
-            ui,
-            RichText::new("Удалить").small().color(theme::TEXT_DIM),
-            del_name,
-        ) {
+        if widgets::icon_button(ui, true, del_name) {
             action = RowAction::Delete;
         }
-        if widgets::text_button_named(
-            ui,
-            RichText::new("Изменить").small().color(theme::TEXT_DIM),
-            edit_name,
-        ) {
+        if widgets::icon_button(ui, false, edit_name) {
             action = RowAction::Edit;
         }
     });
@@ -173,7 +165,7 @@ impl App {
 
     fn goal_row(&mut self, ui: &mut egui::Ui, g: &GoalRow) -> RowAction {
         let (label, pill) = if g.status == "closed" {
-            ("Достигнута", theme::pill(theme::SUCCESS))
+            ("Активна", theme::pill(theme::SUCCESS))
         } else {
             ("В работе", theme::pill(theme::MINT))
         };
@@ -348,9 +340,9 @@ mod tests {
         assert_eq!(content_width(1024.0), 1024.0);
         // 1440: кап 1036.8 — близко к прежнему макетному 1024.
         assert!((content_width(1440.0) - 1036.8).abs() < 0.1);
-        // Широкие экраны: колонка растёт с окном…
-        assert!((content_width(2560.0) - 1843.2).abs() < 0.1);
-        // …но не бесконечно: потолок 2400.
-        assert_eq!(content_width(5120.0), 2400.0);
+        // Широкие экраны: потолок макета (D7 #2421) — контент не
+        // растягивается на весь 2560, колонка capped ~1150.
+        assert_eq!(content_width(2560.0), 1150.0);
+        assert_eq!(content_width(5120.0), 1150.0);
     }
 }

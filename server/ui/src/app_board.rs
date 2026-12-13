@@ -20,7 +20,7 @@ pub(crate) fn status_label(s: &str) -> &str {
         "Testing review" => "Ревью тестов",
         "Review" => "Проверка владельцем",
         "Done" => "Готово",
-        "Needs attention" => "Требуется внимание",
+        "Needs attention" => "Требует внимания",
         "Wait" => "Пауза",
         "Deleted" => "Удалена",
         _ => s,
@@ -52,8 +52,26 @@ fn card_pills(t: &TaskRow) -> Vec<(String, theme::Pill)> {
     ];
     if let Some(s) = &t.stage_slot {
         items.push((stage_label(s).to_string(), theme::pill(theme::SKY)));
+    } else if let Some(slot) = stage_slot_of(&t.status) {
+        // C2 (#2421): серверный слот может отсутствовать у сидов и старых
+        // строк — эталон показывает пилюлю стадии на каждой карточке
+        // «В работе», выводим её из статуса.
+        items.push((stage_label(slot).to_string(), theme::pill(theme::SKY)));
     }
     items
+}
+
+/// Слот стадии по статусу группы «В работе» (пилюля макета, C2 #2421).
+fn stage_slot_of(status: &str) -> Option<&'static str> {
+    match status {
+        "Design" => Some("design"),
+        "Plan review" => Some("plan-review"),
+        "In Progress" => Some("dev"),
+        "Result review" => Some("result-review"),
+        "Testing" => Some("test"),
+        "Testing review" => Some("test-review"),
+        _ => None,
+    }
 }
 
 /// Параметры рамки колонки доски (имя, соль скролла, режим, заполнение).
@@ -245,7 +263,7 @@ impl App {
     /// Заголовок колонки доски: имя, счётчик; на «В работе» (а в детальном
     /// виде — на первой её подколонке) кнопка группировки (#2368).
     fn column_header(col: &mut egui::Ui, name: &str, count: usize, detail: bool) -> bool {
-        let danger = name == "Требуется внимания";
+        let danger = name == "Требует внимания";
         let toggle_point = name == "В работе" || (detail && name == "Design");
         // Узкая (детальная) колонка: имя и контролы в две строки —
         // одна строка на ~130pt наезжает на соседей (ревью #2370).
@@ -328,14 +346,14 @@ impl App {
             detail,
             fill_height,
         } = cfg;
-        let danger = name == "Требуется внимания";
+        let danger = name == "Требует внимания";
         let (fill, stroke) = if danger {
             (
-                egui::Color32::from_rgba_unmultiplied(26, 15, 17, 150),
+                egui::Color32::from_rgba_unmultiplied(28, 24, 26, 140),
                 theme::alpha(theme::ERROR, 170),
             )
         } else {
-            (theme::alpha(theme::SURFACE_LOW, 150), theme::BORDER)
+            (theme::alpha(theme::SURFACE_LOW, 110), theme::alpha(theme::BORDER, 180))
         };
         let mut clicked: Option<i64> = None;
         let mut toggled = false;
@@ -352,8 +370,8 @@ impl App {
         (clicked, toggled)
     }
 
-    /// Скролл карточек колонки; пустая колонка — «пусто» по центру
-    /// (десктоп) или компактной строкой (мобильный стек).
+    /// Скролл карточек колонки; пустая колонка — без лейбла (C3 #2421,
+    /// эталон пустые колонки оставляет чистыми).
     fn column_cards(
         ui: &mut egui::Ui,
         salt: String,
@@ -366,19 +384,11 @@ impl App {
             // Мобильный стек: колонка по контенту, не на весь вьюпорт.
             .auto_shrink([!fill_height, !fill_height])
             .show(ui, |ui| {
-                if rows.is_empty() {
-                    ui.vertical_centered(|ui| {
-                        let sp = if fill_height {
-                            (ui.available_height() * 0.35).max(0.0)
-                        } else {
-                            8.0
-                        };
-                        ui.add_space(sp);
-                        ui.label(RichText::new("пусто").color(theme::TEXT_DIM));
-                        if !fill_height {
-                            ui.add_space(8.0);
-                        }
-                    });
+                if rows.is_empty() && !fill_height {
+                    // Пустая колонка мобильного стека — компактный отступ
+                    // вместо лейбла по центру (C3 #2421: эталон пустые
+                    // колонки оставляет чистыми).
+                    ui.add_space(16.0);
                 }
                 for t in rows {
                     if Self::board_card(ui, t) {
@@ -446,27 +456,52 @@ impl App {
         let mut clicked: Option<i64> = None;
         let mut toggle_detail = false;
         // Узкий экран (#2368): колонки сжимаются до букв на строку —
-        // группы идут вертикальным стеком на всю ширину.
+        // группы идут вертикальным стеком на всю ширину. Планшетная зона
+        // (C4 #2421, эталон board_tablet): две колонки сеткой вместо
+        // одного стека; телефонная (<560) остаётся одним стеком.
         if ui.available_width() < 900.0 {
+            let two_col = ui.available_width() >= 560.0;
             ScrollArea::vertical()
                 .id_salt("board-stack")
                 .show(ui, |ui| {
-                    for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                        let (c, t) = Self::column_frame(
-                            ui,
-                            ColumnCfg {
-                                name,
-                                salt: format!("board-stack-{ci}"),
-                                detail,
-                                fill_height: false,
-                            },
-                            rows,
-                        );
-                        if let Some(n) = c {
-                            clicked = Some(n);
+                    if two_col {
+                        ui.columns(2, |cols| {
+                            for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                                let (c, t) = Self::column_frame(
+                                    &mut cols[ci % 2],
+                                    ColumnCfg {
+                                        name,
+                                        salt: format!("board-stack-{ci}"),
+                                        detail,
+                                        fill_height: false,
+                                    },
+                                    rows,
+                                );
+                                if let Some(n) = c {
+                                    clicked = Some(n);
+                                }
+                                toggle_detail |= t;
+                                cols[ci % 2].add_space(12.0);
+                            }
+                        });
+                    } else {
+                        for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                            let (c, t) = Self::column_frame(
+                                ui,
+                                ColumnCfg {
+                                    name,
+                                    salt: format!("board-stack-{ci}"),
+                                    detail,
+                                    fill_height: false,
+                                },
+                                rows,
+                            );
+                            if let Some(n) = c {
+                                clicked = Some(n);
+                            }
+                            toggle_detail |= t;
+                            ui.add_space(12.0);
                         }
-                        toggle_detail |= t;
-                        ui.add_space(12.0);
                     }
                 });
             return (clicked, toggle_detail);

@@ -233,15 +233,33 @@ impl App {
             "priority" => theme::priority_pill(&v).1.fg,
             _ => theme::TEXT,
         };
-        let resp = egui::ComboBox::from_id_salt(cfg.id)
-            .selected_text(RichText::new(selected).color(color))
-            .width(170.0)
-            .show_ui(ui, |ui| {
-                for (val, label) in cfg.opts {
-                    ui.selectable_value(&mut v, (*val).to_string(), *label);
+        // Пилюля-селект макета (D1 #2421): компактная ширина, полное
+        // скругление, тонировка цветом поля вместо прямоугольного комбо.
+        let resp = ui
+            .scope(|ui| {
+                let st = ui.style_mut();
+                let (bg, border) = (theme::alpha(color, 26), theme::alpha(color, 150));
+                for w in [
+                    &mut st.visuals.widgets.inactive,
+                    &mut st.visuals.widgets.hovered,
+                    &mut st.visuals.widgets.open,
+                ] {
+                    w.bg_fill = bg;
+                    w.weak_bg_fill = bg;
+                    w.bg_stroke = egui::Stroke::new(1.0, border);
+                    w.corner_radius = egui::CornerRadius::same(12);
                 }
+                egui::ComboBox::from_id_salt(cfg.id)
+                    .selected_text(RichText::new(selected).color(color))
+                    .width(132.0)
+                    .show_ui(ui, |ui| {
+                        for (val, label) in cfg.opts {
+                            ui.selectable_value(&mut v, (*val).to_string(), *label);
+                        }
+                    })
+                    .response
             })
-            .response;
+            .inner;
         resp.labelled_by(cfg.label_id);
         if v != current {
             self.params_patch(card, serde_json::json!({ (cfg.field): v }));
@@ -258,7 +276,7 @@ impl App {
                 value(ui, lab_id);
             });
         });
-        ui.add_space(7.0);
+        ui.add_space(5.0);
     }
 
     /// Панель «Параметры» макета (#2370): статус и enum-поля редактируемы
@@ -353,9 +371,22 @@ impl App {
                     }
                 });
                 Self::param_row(ui, "Автомерж", |ui, lab| {
-                    let mut am = card.automerge;
-                    if ui.checkbox(&mut am, "").labelled_by(lab).changed() {
-                        self.params_patch(card, serde_json::json!({ "automerge": am }));
+                    // Пилюля-переключатель макета (D3 #2421) вместо
+                    // чекбокса: клик переключает значение тем же PATCH.
+                    let (text, pill) = if card.automerge {
+                        ("да", theme::pill(theme::MINT))
+                    } else {
+                        ("нет", theme::pill_dim())
+                    };
+                    let btn = egui::Button::new(RichText::new(text).color(pill.fg))
+                        .fill(pill.bg)
+                        .stroke(egui::Stroke::new(1.0, pill.border))
+                        .corner_radius(egui::CornerRadius::same(12));
+                    if ui.add(btn).labelled_by(lab).clicked() {
+                        self.params_patch(
+                            card,
+                            serde_json::json!({ "automerge": !card.automerge }),
+                        );
                     }
                 });
                 let cx = if card.complexity.is_empty() {
@@ -425,7 +456,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("◈").monospace().color(color));
                         ui.label(
-                            RichText::new(title.to_uppercase())
+                            RichText::new(title.to_lowercase())
                                 .monospace()
                                 .size(12.0)
                                 .color(color),
