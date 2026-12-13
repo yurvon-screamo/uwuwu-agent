@@ -59,17 +59,27 @@ fn scan_line_links(line: &str, out: &mut Vec<DerivedAttach>) {
             i += 1;
             continue;
         }
-        let image = bytes[i] == b'!' && line[i + 1..].starts_with('[');
-        if bytes[i] == b'[' || image {
-            let open = if image { i + 1 } else { i };
-            if let Some(att) = parse_link(line, open, image) {
-                i = att_end(line, open);
+        match link_at(line, i) {
+            Some((att, next)) => {
+                i = next;
                 out.push(att);
-                continue;
             }
+            None => i += 1,
         }
-        i += 1;
     }
+}
+
+/// Ссылка/картинка с позиции `i` (открывающий `[` или `![`): пара
+/// (вложение, индекс за закрывающей скобкой).
+fn link_at(line: &str, i: usize) -> Option<(DerivedAttach, usize)> {
+    let bytes = line.as_bytes();
+    let image = bytes[i] == b'!' && line[i + 1..].starts_with('[');
+    if bytes[i] != b'[' && !image {
+        return None;
+    }
+    let open = if image { i + 1 } else { i };
+    let att = parse_link(line, open, image)?;
+    Some((att, att_end(line, open)))
 }
 
 fn parse_link(line: &str, open: usize, image: bool) -> Option<DerivedAttach> {

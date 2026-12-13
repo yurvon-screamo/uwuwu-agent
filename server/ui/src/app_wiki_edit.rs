@@ -18,16 +18,12 @@ impl App {
             .strip_prefix(prefix)
             .and_then(|r| r.strip_prefix('/'))
             .unwrap_or("");
-        let candidate = candidate_slug(
-            &taken,
-            &format!("{prefix}/{rel}").trim_end_matches('/').to_string(),
-            "новый-документ",
-        );
-        let full = if rel.is_empty() {
-            candidate_slug(&taken, prefix, "новый-документ")
+        let folder_full = if rel.is_empty() {
+            prefix.to_string()
         } else {
-            candidate
+            format!("{prefix}/{rel}")
         };
+        let full = candidate_slug(&taken, &folder_full, "новый-документ");
         let st = self.wiki_state_mut(ctx);
         st.active = None;
         st.editing = Some(WikiEdit {

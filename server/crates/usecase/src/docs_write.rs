@@ -1,27 +1,13 @@
-//! Общий проверяемый путь записи вики-дока (#2414): один путь для
-//! MCP `docs_write` и UI-эндпоинта сохранения — гарды (журнальный
-//! слаг, слаг-коллизии по живому дереву, fm-шапка, проверяемый sha)
-//! существуют в единственном экземпляре. Presentation форматирует
-//! отказы; квитанции MCP не меняются.
-
-use std::sync::Arc;
-
+//! Общий проверяемый путь записи вики-дока (#2414) для MCP и UI.
 use crate::slug_guard::{self, SlugVerdict};
 use crate::{cron_journal, fm_guard, sanitize_slug, UsecaseError, WikiRepo};
-
-/// Ожидаемый sha записи: MCP берёт sha живого снимка, UI — sha
-/// открытого документа (или отсутствие документа при создании).
+use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExpectedSha {
-    /// Как раньше у MCP: версия берётся из только что прочитанного снимка.
     FromSnapshot,
-    /// Документ с этим blob sha обязан быть текущим, иначе конфликт.
     Sha(String),
-    /// Документ обязан отсутствовать (создание), иначе конфликт.
     Absent,
 }
-
-/// Вход общего пути записи.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WriteRequest {
     pub slug: String,
@@ -29,20 +15,14 @@ pub struct WriteRequest {
     pub message: String,
     pub expected: ExpectedSha,
 }
-
-/// Исход записи: ветка fm-гарда и деградация проверок, если была.
 #[derive(Debug, PartialEq, Eq)]
 pub struct WriteOutcome {
     pub verdict: fm_guard::FmGuard,
     pub degraded: Option<&'static str>,
 }
-
-/// Отказы общего пути до записи и на записи; форматирование — у
-/// presentation (MCP-тексты и HTTP-статусы одни и те же ветки).
 #[derive(Debug)]
 pub enum DocsWriteError {
     EmptySlug,
-    /// Журнальный слаг: текст отказа `cron_journal::refuse`.
     JournalRefused(String),
     RootPrefix {
         slug: String,
@@ -55,30 +35,19 @@ pub enum DocsWriteError {
         slug: String,
         candidates: Vec<String>,
     },
-    /// Чтение текущего дока упало, а вход без fm: веткам Carried/Created
-    /// док нужен, запись рвётся громко (прежняя ветка MCP).
     ReadFailed(String),
-    /// Ожидаемый sha клиента не совпал с живым снимком (или документ
-    /// появился при ожидаемом отсутствии).
     Conflict {
         slug: String,
     },
-    /// Отказ адаптера записи (гонка ref, недоступность дерева коммита).
     Wiki(UsecaseError),
 }
-
 pub struct DocsWriteUseCase {
     wiki: Arc<dyn WikiRepo>,
 }
-
 impl DocsWriteUseCase {
     pub fn new(wiki: Arc<dyn WikiRepo>) -> Self {
         Self { wiki }
     }
-
-    /// Санитизация слага → пустой/журнальный отказ → снимок → гарды
-    /// нового документа по живому дереву → fm-гвард → проверяемая
-    /// запись. Порядок веток — прежний `docs_write` (#1444/#1613).
     pub async fn write(
         &self,
         request: WriteRequest,
@@ -89,69 +58,13 @@ impl DocsWriteUseCase {
             return Err(DocsWriteError::EmptySlug);
         }
         cron_journal::refuse(&slug).map_err(DocsWriteError::JournalRefused)?;
-        let incoming = &request.content;
-        let (existing, read_failed) = match self.wiki.read_doc_snapshot(&slug).await {
-            Ok(doc) => (doc, None),
-            Err(e) => {
-                if fm_guard::split(incoming).is_none() {
-                    return Err(DocsWriteError::ReadFailed(format!(
-                        "fm-guard needs the current doc, read «{slug}» failed: {e}"
-                    )));
-                }
-                log_degraded("docs_write", &slug, "doc read failed", &e);
-                (None, Some("doc read failed"))
-            }
-        };
-        // Конфликт ожидаемого состояния — до гардов и записи: расхождение
-        // клиентского sha не лечится ни одной веткой ниже.
-        let expected_sha = match &request.expected {
-            ExpectedSha::FromSnapshot => existing
-                .as_ref()
-                .and_then(|doc| (!doc.blob_sha.is_empty()).then_some(doc.blob_sha.clone())),
-            ExpectedSha::Sha(sha) => {
-                let live = existing.as_ref().map(|doc| doc.blob_sha.as_str());
-                if live != Some(sha.as_str()) {
-                    return Err(DocsWriteError::Conflict { slug });
-                }
-                Some(sha.clone())
-            }
-            ExpectedSha::Absent => {
-                if existing.is_some() {
-                    return Err(DocsWriteError::Conflict { slug });
-                }
-                None
-            }
-        };
-        let mut degraded = read_failed;
-        if degraded.is_some() {
-            if let Some(candidates) = slug_guard::check_root(&slug) {
-                return Err(DocsWriteError::RootPrefix { slug, candidates });
-            }
-        } else if existing.is_none() {
-            let live = match self.wiki.list_docs("").await {
-                Ok(live) => live,
-                Err(e) => {
-                    log_degraded("docs_write", &slug, "tree unavailable", &e);
-                    degraded = Some("tree unavailable");
-                    Vec::new()
-                }
-            };
-            match slug_guard::check(&slug, &live) {
-                SlugVerdict::RootPrefix(candidates) => {
-                    return Err(DocsWriteError::RootPrefix { slug, candidates });
-                }
-                SlugVerdict::ParentCollision(parent) => {
-                    return Err(DocsWriteError::ParentCollision { parent });
-                }
-                SlugVerdict::SuffixCollision(candidates) => {
-                    return Err(DocsWriteError::SuffixCollision { slug, candidates });
-                }
-                SlugVerdict::Clear => {}
-            }
-        }
+        let (existing, degraded) = self.snapshot(&slug, &request.content).await?;
+        // Конфликт ожидаемого состояния — до гардов и записи.
+        let expected_sha = expected_sha(&slug, &existing, &request.expected)?;
+        let degraded = self.guard_new_slug(&slug, &existing, degraded).await?;
         let (content, verdict) = fm_guard::guard(
             existing.as_ref().map(|doc| doc.content.as_str()),
-            incoming,
+            &request.content,
             &slug,
             now,
         );
@@ -161,8 +74,100 @@ impl DocsWriteUseCase {
             .map_err(DocsWriteError::Wiki)?;
         Ok(WriteOutcome { verdict, degraded })
     }
+    /// Снимок; сбой чтения при fm-входе — деградация, без — отказ.
+    async fn snapshot(
+        &self,
+        slug: &str,
+        incoming: &str,
+    ) -> Result<(Option<crate::DocSnapshot>, Option<&'static str>), DocsWriteError> {
+        match self.wiki.read_doc_snapshot(slug).await {
+            Ok(doc) => Ok((doc, None)),
+            Err(e) => {
+                if fm_guard::split(incoming).is_none() {
+                    return Err(DocsWriteError::ReadFailed(format!(
+                        "fm-guard needs the current doc, read «{slug}» failed: {e}"
+                    )));
+                }
+                log_degraded("docs_write", slug, "doc read failed", &e);
+                Ok((None, Some("doc read failed")))
+            }
+        }
+    }
+    /// Слаг-гард нового документа по дереву (#1613).
+    async fn guard_new_slug(
+        &self,
+        slug: &str,
+        existing: &Option<crate::DocSnapshot>,
+        degraded: Option<&'static str>,
+    ) -> Result<Option<&'static str>, DocsWriteError> {
+        if degraded.is_some() {
+            if let Some(candidates) = slug_guard::check_root(slug) {
+                return Err(root_prefix(slug, candidates));
+            }
+            return Ok(degraded);
+        }
+        if existing.is_some() {
+            return Ok(degraded);
+        }
+        let mut degraded = degraded;
+        let live = match self.wiki.list_docs("").await {
+            Ok(live) => live,
+            Err(e) => {
+                log_degraded("docs_write", slug, "tree unavailable", &e);
+                degraded = Some("tree unavailable");
+                Vec::new()
+            }
+        };
+        match slug_guard::check(slug, &live) {
+            SlugVerdict::RootPrefix(candidates) => Err(root_prefix(slug, candidates)),
+            SlugVerdict::ParentCollision(parent) => Err(DocsWriteError::ParentCollision { parent }),
+            SlugVerdict::SuffixCollision(candidates) => Err(suffix_collision(slug, candidates)),
+            SlugVerdict::Clear => Ok(degraded),
+        }
+    }
 }
-
+/// Ожидаемый sha по режиму и снимку; конфликт — отказ.
+fn expected_sha(
+    slug: &str,
+    existing: &Option<crate::DocSnapshot>,
+    expected: &ExpectedSha,
+) -> Result<Option<String>, DocsWriteError> {
+    let conflict = || DocsWriteError::Conflict {
+        slug: slug.to_string(),
+    };
+    match expected {
+        ExpectedSha::FromSnapshot => Ok(existing
+            .as_ref()
+            .and_then(|doc| (!doc.blob_sha.is_empty()).then_some(doc.blob_sha.clone()))),
+        ExpectedSha::Sha(sha) => {
+            let live = existing.as_ref().map(|doc| doc.blob_sha.as_str());
+            if live != Some(sha.as_str()) {
+                Err(conflict())
+            } else {
+                Ok(Some(sha.clone()))
+            }
+        }
+        ExpectedSha::Absent => {
+            if existing.is_some() {
+                Err(conflict())
+            } else {
+                Ok(None)
+            }
+        }
+    }
+}
+fn root_prefix(slug: &str, candidates: Vec<String>) -> DocsWriteError {
+    DocsWriteError::RootPrefix {
+        slug: slug.to_string(),
+        candidates,
+    }
+}
+fn suffix_collision(slug: &str, candidates: Vec<String>) -> DocsWriteError {
+    DocsWriteError::SuffixCollision {
+        slug: slug.to_string(),
+        candidates,
+    }
+}
 fn log_degraded(tool: &str, slug: &str, reason: &str, error: &impl std::fmt::Display) {
     tracing::warn!(
         event = "slug_guard.degraded",
@@ -173,7 +178,6 @@ fn log_degraded(tool: &str, slug: &str, reason: &str, error: &impl std::fmt::Dis
         "collision checks skipped"
     );
 }
-
 #[cfg(test)]
 #[path = "docs_write_tests.rs"]
 mod docs_write_tests;

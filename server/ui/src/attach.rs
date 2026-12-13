@@ -153,10 +153,10 @@ impl App {
             AttachTarget::WikiBody => {
                 // Открытая форма вики любого контекста; без формы —
                 // пара комментария, исход загрузки сниппет не теряет.
-                if self.wiki_docs.editing.is_some() {
-                    self.wiki_docs.editing.as_mut().expect("editing").pair()
-                } else if self.wiki_exp.editing.is_some() {
-                    self.wiki_exp.editing.as_mut().expect("editing").pair()
+                if let Some(edit) = &mut self.wiki_docs.editing {
+                    edit.pair()
+                } else if let Some(edit) = &mut self.wiki_exp.editing {
+                    edit.pair()
                 } else {
                     (&mut self.comment_text, &mut self.comment_attach)
                 }

@@ -3,9 +3,12 @@
 
 use super::app::App;
 use super::app_wiki::WikiCtx;
+use super::app_wiki_tree::{TreeOut, TreeRender};
 use crate::theme;
 use crate::widgets;
+use crate::wiki::{normalize_path, tree_from_slugs};
 use egui::RichText;
+use std::collections::BTreeSet;
 
 impl App {
     fn wiki_header_actions(&mut self, ui: &mut egui::Ui, ctx: WikiCtx) {
@@ -87,138 +90,90 @@ impl App {
         } else {
             widgets::markdown(ui, &mut self.commonmark, &doc.body);
         }
-        let atts = crate::wiki_links::derived_attachments(&doc.body);
-        if !atts.is_empty() {
-            ui.add_space(16.0);
-            ui.separator();
-            ui.label(
-                RichText::new("Вложения")
-                    .size(15.0)
-                    .strong()
-                    .color(theme::TEXT),
-            );
-            for att in &atts {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(&att.name).color(theme::TEXT));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let url = crate::attach::absolute_url(&att.url);
-                        if widgets::text_button_named(
-                            ui,
-                            RichText::new("Открыть").color(theme::MINT),
-                            &format!("Открыть вложение {}", att.name),
-                        ) {
-                            ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
-                        }
-                    });
-                });
-            }
-        }
+        self.wiki_viewer_attachments(ui, &doc.body);
     }
 
-    /// Подтверждения вики единым хромом модалок (`modals.rs` зовёт).
-    pub(crate) fn wiki_modals(&mut self, ctx: &egui::Context) {
-        for c in [WikiCtx::Docs, WikiCtx::Experience] {
-            self.wiki_delete_modal(ctx, c);
-            self.wiki_discard_modal(ctx, c);
-        }
-    }
-
-    fn wiki_delete_modal(&mut self, ectx: &egui::Context, ctx: WikiCtx) {
-        let open = self.wiki_state(ctx).confirm_delete;
-        if !open {
+    fn wiki_viewer_attachments(&self, ui: &mut egui::Ui, body: &str) {
+        let atts = crate::wiki_links::derived_attachments(body);
+        if atts.is_empty() {
             return;
         }
-        let slug = self
-            .wiki_state(ctx)
+        ui.add_space(16.0);
+        ui.separator();
+        ui.label(
+            RichText::new("Вложения")
+                .size(15.0)
+                .strong()
+                .color(theme::TEXT),
+        );
+        for att in &atts {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&att.name).color(theme::TEXT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let url = crate::attach::absolute_url(&att.url);
+                    if widgets::text_button_named(
+                        ui,
+                        RichText::new("Открыть").color(theme::MINT),
+                        &format!("Открыть вложение {}", att.name),
+                    ) {
+                        ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
+                    }
+                });
+            });
+        }
+    }
+    pub(crate) fn wiki_tree_loaded(&mut self, ui: &mut egui::Ui, ctx: WikiCtx, prefix: &str) {
+        let st = self.wiki_state(ctx);
+        let mut slugs = st.slugs.clone();
+        if let Some(edit) = &st.editing {
+            if edit.is_new {
+                let p = normalize_path(&edit.path);
+                if !p.is_empty() && !slugs.contains(&p) {
+                    slugs.push(p);
+                }
+            }
+        }
+        let active = st.active.clone();
+        let collapsed: BTreeSet<String> = st.collapsed.clone();
+        let draft = st
+            .editing
+            .as_ref()
+            .filter(|e| e.is_new)
+            .map(|e| normalize_path(&e.path));
+        let doc_body = st
             .doc
             .as_ref()
-            .map(|d| d.slug.clone())
-            .unwrap_or_default();
-        let mut is_open = true;
-        let outcome = widgets::modal_window(
-            ectx,
-            "Удалить документ",
-            &mut is_open,
-            440.0,
-            |ui, _out| {
-                ui.label(
-                    RichText::new(format!(
-                        "Документ «{slug}» будет удалён. Перед удалением снимется резервная копия."
-                    ))
-                    .color(theme::TEXT),
-                );
-            },
-            |ui, out| {
-                widgets::modal_footer(
-                    ui,
-                    out,
-                    widgets::FooterCfg {
-                        primary_text: "Удалить",
-                        primary_name: Some("Подтвердить удаление"),
-                        primary_enabled: true,
-                        danger_primary: true,
-                    },
-                    |_ui| {},
-                );
-            },
-        );
-        if outcome.primary {
-            let sha = self
-                .wiki_state(ctx)
-                .doc
-                .as_ref()
-                .map(|d| d.blob_sha.clone())
-                .unwrap_or_default();
-            self.wiki_state_mut(ctx).confirm_delete = false;
-            if !slug.is_empty() {
-                self.api.spawn_wiki_delete(self.tx(), slug, sha);
-            }
-        } else if outcome.cancel || !is_open {
-            self.wiki_state_mut(ctx).confirm_delete = false;
-        }
-        let _ = ctx;
-    }
-
-    fn wiki_discard_modal(&mut self, ectx: &egui::Context, ctx: WikiCtx) {
-        let pending = self.wiki_state(ctx).pending_switch.clone();
-        let Some(slug) = pending else { return };
-        let mut is_open = true;
-        let outcome = widgets::modal_window(
-            ectx,
-            "Несохранённые изменения",
-            &mut is_open,
-            440.0,
-            |ui, _out| {
-                ui.label(
-                    RichText::new(
-                        "В форме есть несохранённые изменения. Сбросить черновик и продолжить?",
-                    )
-                    .color(theme::TEXT),
-                );
-            },
-            |ui, out| {
-                widgets::modal_footer(
-                    ui,
-                    out,
-                    widgets::FooterCfg {
-                        primary_text: "Сбросить",
-                        primary_name: Some("Сбросить черновик"),
-                        primary_enabled: true,
-                        danger_primary: true,
-                    },
-                    |_ui| {},
-                );
-            },
-        );
-        if outcome.primary {
+            .filter(|d| Some(&d.slug) == active.as_ref())
+            .map(|d| d.body.clone());
+        let nodes = tree_from_slugs(&slugs, prefix);
+        let mut out = TreeOut::default();
+        egui::ScrollArea::vertical()
+            .id_salt(format!("wiki_tree_{ctx:?}"))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let render = TreeRender {
+                    active: active.as_deref(),
+                    draft: draft.as_deref(),
+                    collapsed: &collapsed,
+                    active_body: doc_body.as_deref(),
+                };
+                for node in &nodes {
+                    self.wiki_tree_node(ui, node, 0, &render, &mut out);
+                }
+            });
+        if let Some(folder) = out.toggled.take() {
             let st = self.wiki_state_mut(ctx);
-            st.editing = None;
-            st.pending_switch = None;
-            if !slug.is_empty() {
-                self.open_wiki_doc(ctx, slug);
+            if st.collapsed.contains(&folder) {
+                st.collapsed.remove(&folder);
+            } else {
+                st.collapsed.insert(folder);
             }
-        } else if outcome.cancel || !is_open {
-            self.wiki_state_mut(ctx).pending_switch = None;
+        }
+        if let Some(slug) = out.opened.take() {
+            self.open_wiki_doc(ctx, slug);
+        }
+        if let Some(folder) = out.new_in.take() {
+            self.wiki_new_doc(ctx, &folder, prefix);
         }
     }
 }

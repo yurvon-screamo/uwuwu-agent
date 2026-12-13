@@ -2,6 +2,7 @@
 
 use super::http::AppState;
 use super::ui_wiki::{allowed, context_project, gate_ui, write_error};
+use super::ui_wiki_save::prepare_save;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use serde::Deserialize;
@@ -10,19 +11,16 @@ use std::sync::Arc;
 use uwuwu_usecase::docs_delete::{
     guard as delete_guard, DeleteRefusal, DeleteRequest, DocsDeleteUseCase,
 };
-use uwuwu_usecase::{
-    fm_guard, jst_stamp, sanitize_slug, Clock, DocsWriteUseCase, ExpectedSha, WikiRepo,
-    WriteRequest,
-};
+use uwuwu_usecase::{jst_stamp, sanitize_slug, Clock, DocsWriteUseCase, WriteRequest};
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct SaveBody {
-    title: String,
-    body: Option<String>,
+    pub(crate) title: String,
+    pub(crate) body: Option<String>,
     /// Нет поля — новый документ; есть (даже пустой) — sha открытого.
-    expected_sha: Option<String>,
+    pub(crate) expected_sha: Option<String>,
     /// Исходный слаг при перемещении сменой пути.
-    move_from: Option<String>,
+    pub(crate) move_from: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -34,32 +32,6 @@ fn now_stamp() -> String {
     jst_stamp(crate::clock::SystemClock.now_ms())
 }
 
-/// Сборка документа формы: fm существующего (или исходного при
-/// перемещении) с заменой только title и свежим lastmod — `fm_guard`
-/// Low-1: title сериализуется тем же `yaml_scalar`, пустой заголовок
-/// отказан вызывающим до чтения стора.
-async fn assemble(
-    wiki: &dyn WikiRepo,
-    source_slug: Option<&str>,
-    title: &str,
-    body: &str,
-    now: &str,
-) -> Result<String, axum::response::Response> {
-    let existing = match source_slug {
-        Some(s) => match wiki.read_doc_snapshot(s).await {
-            Ok(snap) => snap.map(|x| x.content),
-            Err(e) => {
-                return Err(super::ui::err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    &e.to_string(),
-                ))
-            }
-        },
-        None => None,
-    };
-    Ok(fm_guard::with_title(existing.as_deref(), title, body, now))
-}
-
 pub(crate) async fn save_doc(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -68,76 +40,36 @@ pub(crate) async fn save_doc(
 ) -> axum::response::Response {
     let ui = match gate_ui(&state, &headers) {
         Ok(u) => u,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
-    let slug = sanitize_slug(&slug);
-    if !allowed(&ui, &slug) {
-        return super::ui::err(
-            StatusCode::FORBIDDEN,
-            "wiki slug outside Projects/Experience",
-        );
-    }
-    if b.title.trim().is_empty() {
-        return super::ui::err(StatusCode::UNPROCESSABLE_ENTITY, "title is required");
-    }
-    let body = b.body.unwrap_or_default();
     let now = now_stamp();
-    let move_from = b
-        .move_from
-        .as_deref()
-        .map(sanitize_slug)
-        .filter(|s| !s.is_empty());
-    let is_move = move_from.as_deref().is_some_and(|f| f != slug);
-    if is_move && !allowed(&ui, move_from.as_deref().expect("is_move")) {
-        return super::ui::err(
-            StatusCode::FORBIDDEN,
-            "wiki slug outside Projects/Experience",
-        );
-    }
-    // Перемещение: цель Absent, fm — от исходника; правка: Sha, fm — свой.
-    let expected = if is_move {
-        ExpectedSha::Absent
-    } else {
-        match &b.expected_sha {
-            Some(sha) => ExpectedSha::Sha(sha.clone()),
-            None => ExpectedSha::Absent,
-        }
-    };
-    let source: Option<String> = if is_move {
-        move_from.clone()
-    } else if b.expected_sha.is_some() {
-        Some(slug.clone())
-    } else {
-        None
-    };
-    let content = match assemble(ui.wiki.as_ref(), source.as_deref(), &b.title, &body, &now).await {
-        Ok(c) => c,
-        Err(r) => return r,
+    let prepared = match prepare_save(&ui, &slug, &b, &now).await {
+        Ok(p) => p,
+        Err(r) => return *r,
     };
     let request = WriteRequest {
-        slug: slug.clone(),
-        content,
-        message: format!("write: {slug}"),
-        expected,
+        slug: prepared.slug.clone(),
+        content: prepared.content,
+        message: format!("write: {}", prepared.slug),
+        expected: prepared.expected,
     };
     let usecase = DocsWriteUseCase::new(ui.wiki.clone());
     if let Err(e) = usecase.write(request, &now).await {
         return write_error(&e);
     }
     // Перемещение: новый записан; старый сносится общим путём. Отказ — warning.
-    if let (Some(from), Some(sha)) = (&move_from, &b.expected_sha) {
-        if *from != slug {
-            let del = delete_common(&ui, from, sha).await;
-            return match del {
-                Ok(()) => super::ui::ok(json!({ "slug": slug, "moved_from": from })),
+    if let (Some(from), Some(sha)) = (&prepared.move_from, &prepared.move_sha) {
+        if *from != prepared.slug {
+            return match delete_common(&ui, from, sha).await {
+                Ok(()) => super::ui::ok(json!({ "slug": prepared.slug, "moved_from": from })),
                 Err(text) => super::ui::ok(json!({
-                    "slug": slug, "moved_from": from,
-                    "warning": format!("created «{slug}», but deleting «{from}» failed: {text}"),
+                    "slug": prepared.slug, "moved_from": from,
+                    "warning": format!("created «{}», but deleting «{from}» failed: {text}", prepared.slug),
                 })),
             };
         }
     }
-    super::ui::ok(json!({ "slug": slug }))
+    super::ui::ok(json!({ "slug": prepared.slug }))
 }
 
 async fn delete_common(
@@ -176,7 +108,7 @@ pub(crate) async fn delete_doc(
 ) -> axum::response::Response {
     let ui = match gate_ui(&state, &headers) {
         Ok(u) => u,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let slug = sanitize_slug(&slug);
     if !allowed(&ui, &slug) {

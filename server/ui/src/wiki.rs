@@ -15,8 +15,9 @@ pub struct WikiDoc {
 }
 
 /// Состояние загрузки списка префикса.
-#[derive(PartialEq)]
+#[derive(Default, PartialEq)]
 pub(crate) enum WikiLoad {
+    #[default]
     Loading,
     Loaded,
     Failed(String),
@@ -66,12 +67,6 @@ pub(crate) struct WikiState {
     pub(crate) confirm_delete: bool,
     /// Слаг для открытия после подтверждения сброса черновика.
     pub(crate) pending_switch: Option<String>,
-}
-
-impl Default for WikiLoad {
-    fn default() -> Self {
-        WikiLoad::Loading
-    }
 }
 
 /// Нормализация пути из формы: без ведущего docs/, суффикса .md и слэшей.

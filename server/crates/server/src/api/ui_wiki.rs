@@ -56,12 +56,19 @@ fn allowed_prefix(ui: &super::ui::UiState, prefix: &str) -> bool {
 pub(crate) fn gate_ui(
     state: &AppState,
     headers: &HeaderMap,
-) -> Result<Arc<super::ui::UiState>, axum::response::Response> {
+) -> Result<Arc<super::ui::UiState>, Box<axum::response::Response>> {
     if !super::ui::gate(state, headers) {
-        return Err(super::ui::err(StatusCode::UNAUTHORIZED, "unauthorized"));
+        return Err(Box::new(super::ui::err(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+        )));
     }
-    super::ui::ui(state)
-        .ok_or_else(|| super::ui::err(StatusCode::NOT_FOUND, "ui unavailable in memory mode"))
+    super::ui::ui(state).ok_or_else(|| {
+        Box::new(super::ui::err(
+            StatusCode::NOT_FOUND,
+            "ui unavailable in memory mode",
+        ))
+    })
 }
 
 pub(crate) async fn list_docs(
@@ -71,7 +78,7 @@ pub(crate) async fn list_docs(
 ) -> axum::response::Response {
     let ui = match gate_ui(&state, &headers) {
         Ok(u) => u,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let prefix = sanitize_slug(q.prefix.as_deref().unwrap_or(""));
     if !allowed_prefix(&ui, &prefix) {
@@ -99,7 +106,7 @@ pub(crate) async fn read_doc(
 ) -> axum::response::Response {
     let ui = match gate_ui(&state, &headers) {
         Ok(u) => u,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let slug = sanitize_slug(&slug);
     if !allowed(&ui, &slug) {

@@ -35,7 +35,6 @@ impl App {
                     st.active = Some(slug.clone());
                     st.doc_loading = true;
                     self.api.spawn_wiki_doc(self.tx(), slug);
-                    return;
                 } else if first.is_none() {
                     st.active = None;
                     st.doc = None;

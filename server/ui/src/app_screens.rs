@@ -9,6 +9,23 @@ use crate::theme;
 use crate::widgets;
 use egui::{RichText, ScrollArea};
 
+/// Пункт верхней навигации шапки проектов (#2414): активный — подсвечен.
+fn top_nav_button(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
+    let btn = egui::Button::new(RichText::new(label).color(if active {
+        theme::TEXT
+    } else {
+        theme::TEXT_DIM
+    }))
+    .fill(if active {
+        theme::SURFACE_HIGHEST
+    } else {
+        egui::Color32::TRANSPARENT
+    })
+    .stroke(egui::Stroke::NONE)
+    .corner_radius(egui::CornerRadius::ZERO);
+    ui.add(btn).clicked()
+}
+
 impl App {
     /// Экран входа (#2416): центрированная панель, только пароль
     /// (под паролем бэкенд знает пароль из env), Enter отправляет.
@@ -229,26 +246,11 @@ impl App {
                             .color(theme::MINT),
                     );
                     ui.separator();
-                    let nav = |ui: &mut egui::Ui, label: &str, active: bool| {
-                        let btn = egui::Button::new(RichText::new(label).color(if active {
-                            theme::TEXT
-                        } else {
-                            theme::TEXT_DIM
-                        }))
-                        .fill(if active {
-                            theme::SURFACE_HIGHEST
-                        } else {
-                            egui::Color32::TRANSPARENT
-                        })
-                        .stroke(egui::Stroke::NONE)
-                        .corner_radius(egui::CornerRadius::ZERO);
-                        ui.add(btn).clicked()
-                    };
-                    if nav(ui, "Проекты", !on_experience) && on_experience {
+                    if top_nav_button(ui, "Проекты", !on_experience) && on_experience {
                         self.screen = Screen::Projects;
                         self.refresh_projects();
                     }
-                    if nav(ui, "Опыт", on_experience) && !on_experience {
+                    if top_nav_button(ui, "Опыт", on_experience) && !on_experience {
                         self.screen = Screen::Experience;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
