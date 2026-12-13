@@ -53,7 +53,7 @@
 "server/crates/server/src/secrets.rs" = 308
 "server/crates/server/src/state.rs" = 2650
 "server/crates/server/src/state_pg.rs" = 237
-"server/crates/server/src/task_env_sh_tests.rs" = 520
+"server/crates/server/src/task_env_sh_tests.rs" = 567
 "server/crates/server/src/wiki/postgres_wiki.rs" = 301
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 270
 "server/crates/server/tests/board_pg_contract.rs" = 808
@@ -77,7 +77,7 @@
 "server/crates/server/tests/semantic_comments.rs" = 484
 "server/crates/server/tests/semantic_contract.rs" = 706
 "server/crates/server/tests/semantic_live_probe.rs" = 379
-"server/crates/server/tests/size_limits.rs" = 618
+"server/crates/server/tests/size_limits.rs" = 713
 "server/crates/server/tests/stand_harness_contract.rs" = 337
 "server/crates/server/tests/state_pg_contract.rs" = 289
 "server/crates/server/tests/toml_port_bind.rs" = 316

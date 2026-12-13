@@ -615,4 +615,99 @@ mod unit {
             assert_eq!(is_test_file(p), *want, "{p}");
         }
     }
+
+    // Merge-driver снимка (uwuwu#2465): матрица 3-way merge по ключам.
+    // Драйвер дублирует формат рендера пина — identity на живом снимке
+    // ловит рассинхрон формата; битая схема обязана давать конфликт.
+    fn run_driver(base: &str, ours: &str, theirs: &str) -> (bool, String) {
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let script = manifest.join("../../ops/size-limits-merge-driver.sh");
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("часы идут")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "uwuwu-size-driver-test-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("tmp-каталог драйвера");
+        let (po, pa, pb) = (dir.join("o.toml"), dir.join("a.toml"), dir.join("b.toml"));
+        std::fs::write(&po, base).expect("предок записан");
+        std::fs::write(&pa, ours).expect("наша версия записана");
+        std::fs::write(&pb, theirs).expect("их версия записана");
+        let out = std::process::Command::new("bash")
+            .arg(&script)
+            .arg(&po)
+            .arg(&pa)
+            .arg(&pb)
+            .arg("label")
+            .arg("server/crates/server/tests/size_limits_baseline.toml")
+            .output()
+            .expect("драйвер вызывается");
+        let merged = std::fs::read_to_string(&pa).expect("снятие %A после драйвера");
+        let _ = std::fs::remove_dir_all(&dir);
+        (out.status.success(), merged)
+    }
+
+    const DRIVER_BASE: &str = "[files]\n\"a.rs\" = 300\n\"b.rs\" = 400\n\n[[functions]]\nfile = \"a.rs\"\nname = \"f\"\nordinal = 1\nlines = 150\n";
+
+    #[test]
+    fn driver_disjoint_identity_and_delete() {
+        // Непересекающиеся правки + удаление ключа одной стороной.
+        let ours = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 301");
+        let theirs = DRIVER_BASE
+            .replace("\"b.rs\" = 400\n", "")
+            .replace("lines = 150", "lines = 151");
+        let (ok, merged) = run_driver(DRIVER_BASE, &ours, &theirs);
+        assert!(ok, "disjoint-мерж чист: {merged}");
+        assert!(merged.contains("\"a.rs\" = 301"), "{merged}");
+        assert!(!merged.contains("b.rs"), "{merged}");
+        assert!(merged.contains("lines = 151"), "{merged}");
+
+        // Identity: рендер драйвера на живом снимке равен снимку пина.
+        let live_path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/size_limits_baseline.toml");
+        let live = std::fs::read_to_string(&live_path).expect("живой снимок читается");
+        let (ok, merged) = run_driver(&live, &live, &live);
+        assert!(ok, "identity-мерж живого снимка чист");
+        assert_eq!(merged, live, "рендер драйвера равен формату пина");
+    }
+
+    #[test]
+    fn driver_conflicts_and_broken_schema() {
+        // Один ключ обеими сторонами по-разному — конфликт, %A не тронут.
+        let ours = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 301");
+        let theirs = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 302");
+        let (ok, merged) = run_driver(DRIVER_BASE, &ours, &theirs);
+        assert!(!ok, "same-key конфликт обязан отказать");
+        assert_eq!(merged, ours, "%A при конфликте не переписан");
+
+        // Удаление против изменения того же ключа — конфликт.
+        let deleted = DRIVER_BASE.replace("\"a.rs\" = 300\n", "");
+        let (ok, _) = run_driver(DRIVER_BASE, &deleted, &ours);
+        assert!(!ok, "delete-vs-modify обязан отказать");
+
+        // Пустой предок: обе стороны добавили разное — чистый мерж.
+        let (ok, merged) = run_driver(
+            "",
+            &ours,
+            &theirs.replace("\"a.rs\" = 302", "\"c.rs\" = 302"),
+        );
+        assert!(ok, "пустой предок, разные добавления: {merged}");
+        assert!(
+            merged.contains("\"a.rs\" = 301") && merged.contains("\"c.rs\" = 302"),
+            "{merged}"
+        );
+
+        // Битый TOML и невалидные типы полей (bool под int, строка вместо
+        // числа) — конфликт, а не перерендер гадания.
+        let (ok, _) = run_driver(DRIVER_BASE, &ours, "это не томл ][");
+        assert!(!ok, "битый снимок обязан отказать");
+        let bool_lines = DRIVER_BASE.replace("lines = 150", "lines = true");
+        let (ok, merged) = run_driver(DRIVER_BASE, &ours, &bool_lines);
+        assert!(!ok, "bool в lines обязан отказать: {merged}");
+        let str_lines = DRIVER_BASE.replace("lines = 150", "lines = \"150\"");
+        let (ok, _) = run_driver(DRIVER_BASE, &ours, &str_lines);
+        assert!(!ok, "строка в lines обязана отказать");
+    }
 }

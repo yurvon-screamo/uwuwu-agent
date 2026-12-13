@@ -113,15 +113,13 @@ if [ "$reuse" = false ]; then
 fi
 
 # Merge-драйвер снимка size_limits (uwuwu#2465): конфиг общий на все
-# ворктри (common dir), ставится из мастер-чекаута — вливание master в
-# ветку этой row не будет платным bless-циклом за чужой дрейф. Best-effort:
-# нет скрипта в src (ветка ещё не в master) — пропуск, спавн не падает.
-size_limits_driver="$src/server/ops/size-limits-merge-driver.sh"
-if [ -x "$size_limits_driver" ]; then
-  git -C "$repo" config merge.size-limits.driver \
-    "$size_limits_driver %O %A %B %L %P" 2>/dev/null || true
-  git -C "$repo" config merge.size-limits.name \
-    "size_limits baseline: 3-way merge по ключам снимка (uwuwu#2465)" 2>/dev/null || true
+# ворктри (common dir) — вливание master в ветку этой row не будет платным
+# bless-циклом за чужой дрейф. Одна реализация установки — установщик
+# (квотинг пути с пробелами там); task-env только зовёт его best-effort:
+# нет установщика в src (ветка ещё не в master) — пропуск, спавн не падает.
+size_limits_installer="$src/server/ops/install-size-limits-driver.sh"
+if [ -x "$size_limits_installer" ]; then
+  "$size_limits_installer" "$repo" >/dev/null 2>&1 || true
 fi
 
 echo "env ready: $repo (branch $branch)"

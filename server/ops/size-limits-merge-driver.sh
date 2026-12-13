@@ -8,10 +8,18 @@
 #
 # Почему не bless-скан дерева: git зовёт драйвер ДО мержа остальных файлов
 # (проверено пробой на мини-репозитории 14.12.2026) — скан увидел бы
-# до-мерж дерево, а не слитое. Снимок после этого драйвера при непересекающихся
-# правках равен скану слитого дерева; расхождение возможно при сдвиге
-# ordinal одноимённых функций одной стороной — пин тогда красен и требует
-# ручного bless (fail-safe, не тихий пропуск).
+# до-мерж дерево, а не слитое. Снимок после этого драйвера равен скану
+# слитого дерева, только если снимки обеих сторон самосогласованы с их
+# деревьями и правки по ключам не пересекаются. Исключения — все дают
+# расхождение снимка со сканом: громкое красное пина и ручной bless,
+# тихого зелёного не возникает (fail-safe):
+# - ключ изменён обеими сторонами по-разному — выход 1, конфликт (выше);
+# - сторона принесла рост дерева без bless (её снимок отстаёт от её дерева —
+#   первый цикл #2411): склейка снимков о росте не знает, пин после чистого
+#   мержа красный. Этот остаток — вариант 2 отдельной строкой;
+# - обе стороны изменили один ключ в одинаковое значение, а дерево после
+#   текстового мержа — сумма обеих правок: снимок позади дерева, пин красный;
+# - сдвиг ordinal одноимённых функций одной стороной.
 #
 # Контракт git merge driver: аргументы %O %A %B %L %P, результат — в %A,
 # exit 0 = чистый мерж. Конфиг ставит install-size-limits-driver.sh
@@ -39,15 +47,33 @@ HEADER = (
 )
 
 
+def is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)  # bool — подкласс int
+
+
 def load(path):
     with open(path, "rb") as fh:
         data = tomllib.load(fh)
+    if not isinstance(data, dict) or set(data) - {"files", "functions"}:
+        raise ValueError("неожиданная схема снимка")
     files = data.get("files", {})
+    if not isinstance(files, dict) or not all(is_int(v) for v in files.values()):
+        raise ValueError("неожиданная схема [files]")
     fns = {}
     for e in data.get("functions", []):
-        fns[(e["file"], e["name"], e["ordinal"])] = e["lines"]
-    if not isinstance(files, dict) or not all(isinstance(v, int) for v in files.values()):
-        raise ValueError("неожиданная схема [files]")
+        if (
+            not isinstance(e, dict)
+            or set(e) != {"file", "name", "ordinal", "lines"}
+            or not isinstance(e["file"], str)
+            or not isinstance(e["name"], str)
+            or not is_int(e["ordinal"])
+            or not is_int(e["lines"])
+        ):
+            raise ValueError("неожиданная схема записи функции")
+        key = (e["file"], e["name"], e["ordinal"])
+        if key in fns:
+            raise ValueError(f"дубль записи функции {key}")
+        fns[key] = e["lines"]
     return files, fns
 
 

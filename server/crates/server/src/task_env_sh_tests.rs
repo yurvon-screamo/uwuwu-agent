@@ -504,6 +504,53 @@ fn task_env_refresh_skips_classic_checkout() {
 }
 
 #[test]
+fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
+    // uwuwu#2465: task-env зовёт установщик драйвера снимка, когда носитель
+    // его несёт; конфиг после спавна виден из env-ворктри (он общий).
+    let fx = fixture();
+    let ops_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
+    let ops_dst = fx.carrier.join("server/ops");
+    std::fs::create_dir_all(&ops_dst).expect("ops-каталог носителя создан");
+    for name in [
+        "install-size-limits-driver.sh",
+        "size-limits-merge-driver.sh",
+    ] {
+        let text = std::fs::read_to_string(ops_src.join(name))
+            .unwrap_or_else(|e| panic!("{name} читается: {e}"));
+        let dst = ops_dst.join(name);
+        std::fs::write(&dst, text).expect("скрипт драйвера записан в носитель");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))
+                .expect("исполняемость выставлена");
+        }
+    }
+    git_out(&fx.carrier, &["add", "server/ops"]);
+    git_out(
+        &fx.carrier,
+        &["commit", "-q", "-m", "carrier driver scripts"],
+    );
+    git_out(&fx.carrier, &["push", "-q", "origin", "master"]);
+    git_out(&fx.carrier, &["fetch", "-q", "origin"]);
+
+    let env_root = fx.root.join("env");
+    let out = run_task_env(&env_root, &fx.carrier, "2465fx");
+    assert!(
+        out.status.success(),
+        "task-env с драйвером в носителе зелёный: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let repo = env_root.join("2465fx").join("repo");
+    let (driver_cmd, _) = git_out(&repo, &["config", "merge.size-limits.driver"]);
+    assert!(
+        driver_cmd.contains("size-limits-merge-driver.sh") && driver_cmd.contains("%O %A %B %L %P"),
+        "конфиг драйвера установлен: {driver_cmd}"
+    );
+    cleanup(fx);
+}
+
+#[test]
 fn task_env_rejects_empty_row_loudly() {
     let fx = fixture();
     let out = run_task_env(&fx.root.join("env"), &fx.carrier, "");
