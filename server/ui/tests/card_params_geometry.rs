@@ -63,8 +63,11 @@ fn automerge_pill_fits_its_param_row() {
 /// Длинная ветка в сиде board-card переносится на две строки:
 /// строка PR обязана начаться не раньше второй строки значения
 /// ветки (~2 строки текста), иначе тексты налезают друг на друга.
+/// Тот же класс для PR→«Факт-трек»: значение PR в сиде — около
+/// пяти строк URL, следующая строка обязана идти после них
+/// (замер на фиксе 102px, порог 90 — Low ревью тестов #2425).
 #[test]
-fn multiline_branch_row_does_not_overlap_pr_row() {
+fn multiline_branch_and_pr_rows_do_not_overlap_next_rows() {
     let t = seeded_card("board-card");
 
     let branch = t.rect_label("Ветка");
@@ -73,5 +76,12 @@ fn multiline_branch_row_does_not_overlap_pr_row() {
     assert!(
         step >= 34.0,
         "строка PR налезает на многострочную ветку: шаг {step} ({branch:?} -> {pr:?})"
+    );
+
+    let fact_track = t.rect_label("Факт-трек");
+    let step_after_pr = fact_track.top() - pr.top();
+    assert!(
+        step_after_pr >= 90.0,
+        "строка «Факт-трек» налезает на многострочный PR: шаг {step_after_pr} ({pr:?} -> {fact_track:?})"
     );
 }
