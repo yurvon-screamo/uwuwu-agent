@@ -372,7 +372,11 @@ pub fn tool_descriptors() -> Value {
             "Returns a string: receipt with the task number, byte count, \
              comment_id (database_id for reply_to) and the comment URL; \
              not the posted comment object. Comment on a task \
-             (question/report to the owner; wakes agents). Short text — \
+             (question/report to the owner; wakes agents). Structure is \
+             mandatory beyond a few lines: paragraphs separated by a blank \
+             line, enumerations as a markdown list, a question to the \
+             owner as numbered items with options — never post a wall of \
+             text as one paragraph. Short text — \
              inline via text. Large text (a report of tens of KB) — via text_blob: upload the \
              file to the blob channel with blob_put (omit data_base64 for the presigned PUT, \
              then send the bytes from the shell with curl -X PUT -H 'Content-Type: <receipt \
