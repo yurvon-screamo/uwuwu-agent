@@ -79,22 +79,12 @@ impl AnalystReviewUseCase {
                 tracing::warn!(event = "analys_review.prune_save_failed", error = %e, "Гигиена привязок не персистится");
             }
         }
-        // Компакт-проход мастер-сессий - до alive-гварда: idle-привязки
-        // других проектов компактируются даже когда волна ждет.
+        // Компакт-проход мастер-сессий — до волн.
         if let Some(policy) = self.compact {
             self.compact_pass(&policy, &scan).await;
         }
-        // Парность: живой ревьювер - ход в полете (#1231, сходимость
-        // с #1640: повторный тик при живом аналитике/ревьювере не дает
-        // дубль, волна ждет). Это не CUP: ход идёт поверх капа (слово
-        // владельца 07.12.2026, #2112), сессии роли остаются в busy-счёте.
-        if crate::router::has_busy_agent(&scan, Agent::AnalystReviewer) {
-            tracing::debug!(
-                event = "analys_review.alive_skip",
-                "Живой ревьювер - волна ждёт"
-            );
-            return Ok(0);
-        }
+        // Глобальный alive-гвард снят вместе с аналитиком (#2413):
+        // ревью-волна одного проекта не ждёт занятости ревьювера другого.
         let now = self.clock.now_ms();
         let mut delivered = 0usize;
         for tb in &self.boards {
