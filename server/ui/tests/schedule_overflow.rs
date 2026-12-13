@@ -59,8 +59,7 @@ fn mobile_390_schedule_header_and_cron_row_inside_delete_clickable() {
     // Длинный заголовок не должен уходить под иконки строки.
     let title_rect = ui.rect_label(TITLE);
     assert!(
-        !title_rect.intersects(ui.rect_label(&edit))
-            && !title_rect.intersects(ui.rect_label(&del)),
+        !title_rect.intersects(ui.rect_label(&edit)) && !title_rect.intersects(ui.rect_label(&del)),
         "иконки строки перекрывают заголовок крона: заголовок {title_rect:?}"
     );
     // Достижимость, не только видимость: клик уходит в DELETE.
@@ -117,8 +116,8 @@ fn assert_header_branch(ui: &UiTest, width: f32, btn: &str, chip: &str, same_row
 
 #[test]
 fn schedule_header_button_threshold_both_sides() {
-    // Порог «Расписания» — 336px (проба среза 0).
-    for (width, same_row) in [(334.0, false), (338.0, true)] {
+    // Порог «Расписания» — 327px (проба на базе после #758).
+    for (width, same_row) in [(325.0, false), (329.0, true)] {
         let ui = schedule_ui(egui::vec2(width, 900.0), vec![seeded_cron()]);
         assert_header_branch(&ui, width, "＋ Расписание", "1 задача", same_row);
     }
@@ -126,8 +125,8 @@ fn schedule_header_button_threshold_both_sides() {
 
 #[test]
 fn goals_header_button_threshold_both_sides() {
-    // Порог «Целей» — 245px: видимый текст другой, порог другой.
-    for (width, same_row) in [(243.0, false), (247.0, true)] {
+    // Порог «Целей» — 242px: видимый текст другой, порог другой.
+    for (width, same_row) in [(240.0, false), (244.0, true)] {
         let mut ui = UiTest::new(egui::vec2(width, 900.0));
         ui.seed(|app| app.debug_seed_goals(vec![goal_row(1, "Цель-", "open")]));
         ui.settle();

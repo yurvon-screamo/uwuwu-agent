@@ -68,18 +68,11 @@ fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
         widgets::count_chip(ui, &h.count_text, theme::SKY);
         let font = egui::TextStyle::Button.resolve(ui.style());
         let text_w = ui.ctx().fonts_mut(|f| {
-            f.layout_no_wrap(
-                h.button_text.to_string(),
-                font,
-                egui::Color32::WHITE,
-            )
-            .size()
-            .x
+            f.layout_no_wrap(h.button_text.to_string(), font, egui::Color32::WHITE)
+                .size()
+                .x
         });
-        let need = text_w
-            + ui.spacing().button_padding.x * 2.0
-            + 4.0
-            + ui.spacing().item_spacing.x;
+        let need = text_w + ui.spacing().button_padding.x * 2.0 + 4.0 + ui.spacing().item_spacing.x;
         // Остаток — от курсора: available_width внутри wrapped
         // ширину строки не даёт (урок #2393).
         let remaining = ui.max_rect().right() - ui.cursor().min.x;
