@@ -37,24 +37,28 @@ pub(super) fn glass_stops(which: u8) -> [Stop; 4] {
             (0.72, al(LAVENDER, 9)),
             (1.0, al(LAVENDER, 0)),
         ],
-        _ => [
+        3 => [
             (0.0, al(TEXT, 14)),
             (0.40, al(LAVENDER, 21)),
             (0.74, al(MINT, 7)),
             (1.0, al(MINT, 0)),
         ],
+        other => unreachable!("glass_stops: индекс орба 1..=3, получен {other}"),
     }
 }
 
 /// Хвост стеклянного орба: градиент эталона сжат в радиус 1/1.4, за
 /// его краем — гало box-shadow эталона (blur 70-90px, цвет сечения
-/// орба, альфа 10% → 0 к краю меша). Подбор по паре факт↔эталон (#2441).
+/// орба). Старт хвоста — альфа-БАЙТ предпоследнего стопа градиента
+/// (профиль монотонный, без гребня на радиусе элемента), далее спад
+/// к 0 к краю меша. Подбор по паре факт↔эталон (#2441).
 const GLASS_TAIL: f32 = 1.4;
 
 fn glass_tail(stops: [Stop; 4], mid: Color32) -> Vec<Stop> {
     let mut out: Vec<Stop> = stops.iter().map(|&(f, c)| (f / GLASS_TAIL, c)).collect();
     let last = out.len() - 1;
-    out[last] = (out[last].0, al(mid, 10));
+    let prev_alpha = stops[stops.len() - 2].1.a();
+    out[last] = (out[last].0, al(mid, prev_alpha));
     out.push((1.0, al(mid, 0)));
     out
 }
