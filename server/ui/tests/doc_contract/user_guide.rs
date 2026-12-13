@@ -95,7 +95,7 @@ fn user_guide_journeys_and_images() {
             panic!("проводник: незакрытая ссылка-картинка");
         };
         let target = &after[..close];
-        if !target.starts_with("http") {
+        if !target.starts_with("http") && !target.starts_with('#') {
             let resolved = guide_dir.join(target);
             assert!(
                 resolved.is_file(),
