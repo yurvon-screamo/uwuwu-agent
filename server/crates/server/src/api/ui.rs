@@ -23,6 +23,8 @@ pub struct UiState {
     pub crons: Arc<CronUseCase>,
     /// Нативные вложения (#2374): upload и привязка по `attachment_ids`.
     pub attachments: Arc<uwuwu_usecase::AttachmentUseCase>,
+    /// Blob-канал общего delete-пути вики-UI (#2414): бэкап перед сносом.
+    pub blobs: Arc<uwuwu_usecase::BlobUseCase>,
     /// (project, board)
     pub boards: Vec<(String, String)>,
 }
@@ -74,6 +76,15 @@ pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/crons/{name}",
             patch(super::ui_crons::edit_cron).delete(super::ui_crons::delete_cron),
+        )
+        // Вики-UI (#2414): только Projects/{проект} и Experience (allowlist
+        // в хендлерах); удаление — DELETE с телом {expected_sha} (Low-2).
+        .route("/api/wiki/docs", get(super::ui_wiki::list_docs))
+        .route(
+            "/api/wiki/docs/{*slug}",
+            get(super::ui_wiki::read_doc)
+                .put(super::ui_wiki_write::save_doc)
+                .delete(super::ui_wiki_write::delete_doc),
         )
 }
 

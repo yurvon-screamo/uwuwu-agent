@@ -10,7 +10,8 @@ use uwuwu_usecase::docs_delete::{
 };
 use uwuwu_usecase::{
     cron_journal, fm_guard, jst_stamp, sanitize_slug, slug_guard, BlobPlace, BlobUseCase, Clock,
-    DocsGrepUseCase, DocsView, GrepRequest, PersonView, PostCheck, SectionWrite, TaskView,
+    DocsGrepUseCase, DocsView, DocsWriteError, DocsWriteUseCase, ExpectedSha, GrepRequest,
+    PersonView, PostCheck, SectionWrite, TaskView, WriteRequest,
     TaskWriteUseCase, TaskWriter, UsecaseError,
 };
 
@@ -1092,80 +1093,34 @@ impl ToolHub {
 
     async fn docs_write(&self, args: &Value) -> Result<Value, String> {
         require_args(args, &["slug", "content"])?;
+        // Общий проверяемый путь (#2414): санитизация, журнальный и
+        // слаг-гарды, fm-гвард и проверяемая запись живут в
+        // `DocsWriteUseCase`; здесь — только форматирование квитанции
+        // и прежние тексты отказов.
         let slug = sanitize_slug(&arg_str(args, "slug"));
-        if slug.is_empty() {
-            return Err(empty_slug_error());
-        }
-        // #1576: тот же запрет для полной перезаписи — writable-цель
-        // снесённого журнала не восстанавливается ни одним write-путём.
-        // Порядок: sanitize_slug → пустой слаг → refuse → писатель.
-        cron_journal::refuse(&slug)?;
-        let message = message_or(args, format!("write: {slug}"));
-        let incoming = arg_str(args, "content");
-        // fm-гвард (#1444): шапка вики-дока переживает replace. Текущий
-        // док нужен веткам переноса/создания; сбой чтения громко рвёт
-        // запись — кроме входа с собственным fm, той ветке док не нужен
-        // (read Err при входе с fm оставляет существование неизвестным).
-        let (existing, read_failed) = match self.wiki.read_doc_snapshot(&slug).await {
-            Ok(doc) => (doc, None),
-            Err(e) => {
-                if fm_guard::split(&incoming).is_none() {
-                    return Err(format!(
-                        "fm-guard needs the current doc, read «{slug}» failed: {e}"
-                    ));
-                }
-                log_slug_guard_degraded("docs_write", &slug, "doc read failed", &e);
-                (None, Some("doc read failed"))
-            }
+        let request = WriteRequest {
+            slug: slug.clone(),
+            content: arg_str(args, "content"),
+            message: message_or(args, format!("write: {slug}")),
+            expected: ExpectedSha::FromSnapshot,
         };
-        // слаг-гард (#1613): достоверно новый док — предикат по живому
-        // дереву; существующий — быстрый путь без пробы дерева (симметрия
-        // #1403). Read Err при входе с fm — существование неизвестно,
-        // полный гард невозможен, но root-проверка (ни от чтения, ни от
-        // дерева) остаётся — тихого пути семьи не остаётся. Сбой дерева —
-        // деградация: root жив (константа), parent/suffix пропущены.
-        let mut degraded = read_failed;
-        if degraded.is_some() {
-            if let Some(candidates) = slug_guard::check_root(&slug) {
-                return Err(root_prefix_error(&slug, &candidates));
-            }
-        } else if existing.is_none() {
-            let live = match self.wiki.list_docs("").await {
-                Ok(live) => live,
-                Err(e) => {
-                    log_slug_guard_degraded("docs_write", &slug, "tree unavailable", &e);
-                    degraded = Some("tree unavailable");
-                    Vec::new()
-                }
-            };
-            match slug_guard::check(&slug, &live) {
-                slug_guard::SlugVerdict::RootPrefix(candidates) => {
-                    return Err(root_prefix_error(&slug, &candidates));
-                }
-                slug_guard::SlugVerdict::ParentCollision(parent) => {
-                    return Err(parent_collision_error(&parent));
-                }
-                slug_guard::SlugVerdict::SuffixCollision(candidates) => {
-                    return Err(suffix_collision_error(&slug, &candidates));
-                }
-                slug_guard::SlugVerdict::Clear => {}
-            }
-        }
         let now = jst_stamp(crate::clock::SystemClock.now_ms());
-        let expected_sha = existing
-            .as_ref()
-            .and_then(|doc| (!doc.blob_sha.is_empty()).then_some(doc.blob_sha.as_str()));
-        let (content, verdict) = fm_guard::guard(
-            existing.as_ref().map(|doc| doc.content.as_str()),
-            &incoming,
-            &slug,
-            &now,
-        );
-        self.wiki
-            .write_doc_checked(&slug, &content, &message, expected_sha)
-            .await
-            .map_err(|e| write_refusal_error(&e))?;
-        let mut fact = match verdict {
+        let usecase = DocsWriteUseCase::new(self.wiki.clone());
+        let outcome = usecase.write(request, &now).await.map_err(|e| match e {
+            DocsWriteError::EmptySlug => empty_slug_error(),
+            DocsWriteError::JournalRefused(text) => text,
+            DocsWriteError::ReadFailed(text) => text,
+            DocsWriteError::RootPrefix { slug, candidates } => {
+                root_prefix_error(&slug, &candidates)
+            }
+            DocsWriteError::ParentCollision { parent } => parent_collision_error(&parent),
+            DocsWriteError::SuffixCollision { slug, candidates } => {
+                suffix_collision_error(&slug, &candidates)
+            }
+            DocsWriteError::Conflict { slug } => format!("refused: conflict — «{slug}» changed"),
+            DocsWriteError::Wiki(e) => write_refusal_error(&e),
+        })?;
+        let mut fact = match outcome.verdict {
             fm_guard::FmGuard::Verbatim => {
                 format!("doc «{slug}» written — fm header from payload kept verbatim")
             }
@@ -1176,7 +1131,7 @@ impl ToolHub {
                 format!("doc «{slug}» written — canonical fm header created (title/date/lastmod)")
             }
         };
-        fact.push_str(&degraded_clause(degraded));
+        fact.push_str(&degraded_clause(outcome.degraded));
         ok_text(fact)
     }
 
@@ -1322,6 +1277,7 @@ impl ToolHub {
             project: project.to_string(),
             message: message_or(args, format!("delete: {slug}")),
             twins: verdict.twins.clone(),
+            expected_sha: None,
         };
         match usecase.delete(request).await {
             Ok(receipt) => ok_text(delete_receipt_text(

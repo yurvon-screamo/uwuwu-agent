@@ -13,6 +13,7 @@ pub mod compact;
 pub mod cron_journal;
 mod crons;
 pub mod docs_delete;
+pub mod docs_write;
 pub mod docs_grep;
 mod error;
 pub mod fm_guard;
@@ -57,6 +58,7 @@ pub use crons::{
 pub use docs_delete::{
     DeleteGuard, DeleteReceipt, DeleteRefusal, DeleteRequest, DocsDeleteUseCase,
 };
+pub use docs_write::{DocsWriteError, DocsWriteUseCase, ExpectedSha, WriteOutcome, WriteRequest};
 pub use docs_grep::{
     format_report, prefix_matches, BulkDoc, DocsGrepUseCase, GrepError, GrepHit, GrepReport,
     GrepRequest, DEFAULT_TOP, MAX_PATTERN_CHARS, MAX_TOP,

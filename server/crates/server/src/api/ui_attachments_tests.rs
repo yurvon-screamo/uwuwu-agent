@@ -263,6 +263,7 @@ fn upload_app() -> axum::Router {
         wiki: StdArc::new(StubWiki),
         crons,
         attachments: att.clone(),
+        blobs: crate::api::test_support::blob_usecase(),
         boards: vec![("uwuwu".to_string(), "board".to_string())],
     });
     let state = StdArc::new(AppState {
