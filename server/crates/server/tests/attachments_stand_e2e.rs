@@ -74,9 +74,7 @@ async fn attachments_tools_over_the_wire_refuse_loudly_without_store() {
     .await;
     assert!(err, "data-put без контура отказывает: {text}");
     assert!(
-        text.contains("public_base_url")
-            || text.contains("set the variables")
-            || text.contains("not configured"),
+        text.contains("public_base_url"),
         "отказ называет недостающее: {text}"
     );
     assert!(

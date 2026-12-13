@@ -113,22 +113,30 @@ async fn pending_with_object_is_404_until_confirm_then_serves_bytes() {
 }
 
 #[tokio::test]
-async fn pdf_inline_and_unknown_type_downloads_with_filename() {
-    // Отдача (#2374): pdf inline; неизвестный тип — скачивание с именем.
+async fn pdf_is_served_inline() {
+    // Отдача (#2374): pdf — inline без Content-Disposition.
     let store: Arc<dyn uwuwu_usecase::BlobStore> = Arc::new(crate::s3::MemoryBlobStore::default());
     let att = attachments_usecase(store);
     let pdf = att
         .place("d.pdf", b"%PDF", "uwuwu", None, "t")
         .await
         .expect("pdf");
+    let app = app_with(att);
+    let res = get(&app, &format!("/attachments/{}", pdf.id.as_str())).await;
+    assert_eq!(res.headers()["content-type"], "application/pdf");
+    assert!(res.headers().get(header::CONTENT_DISPOSITION).is_none());
+}
+
+#[tokio::test]
+async fn unknown_type_downloads_with_filename() {
+    // Отдача (#2374): неизвестный тип — octet-stream скачиванием с именем.
+    let store: Arc<dyn uwuwu_usecase::BlobStore> = Arc::new(crate::s3::MemoryBlobStore::default());
+    let att = attachments_usecase(store);
     let bin = att
         .place("arc.bin", b"xx", "uwuwu", None, "t")
         .await
         .expect("bin");
     let app = app_with(att);
-    let res = get(&app, &format!("/attachments/{}", pdf.id.as_str())).await;
-    assert_eq!(res.headers()["content-type"], "application/pdf");
-    assert!(res.headers().get(header::CONTENT_DISPOSITION).is_none());
     let res = get(&app, &format!("/attachments/{}", bin.id.as_str())).await;
     assert_eq!(res.headers()["content-type"], "application/octet-stream");
     let d = res.headers()[header::CONTENT_DISPOSITION].to_str().unwrap();
@@ -195,5 +203,114 @@ async fn upload_with_cookie_in_memory_mode_is_404() {
         res.status(),
         StatusCode::NOT_FOUND,
         "нет UiState — честный 404"
+    );
+}
+
+/// Фикстура роут-капа upload (#2374 ревью Common): UiState с капом
+/// вложений 64 при текстовом капе 16 — обе границы роута видны на
+/// малых телах. PG-борда не запрашивается (project без task), пул ленив.
+fn upload_app() -> axum::Router {
+    use crate::api::test_support::{
+        blob_limits, models_fixture, MemAttachmentRepo, StubCronState, StubSessions, StubState,
+        StubWiki,
+    };
+    use crate::api::ui::UiState;
+    use std::sync::Arc as StdArc;
+    use uwuwu_usecase::{CronUseCase, TaskWriteUseCase};
+    let pool = crate::db::open_pool("postgres://postgres:postgres@127.0.0.1:1/uwuwu_test")
+        .expect("ленивый пул");
+    let pg = StdArc::new(crate::board::PostgresBoard::new(
+        pool,
+        vec![("uwuwu".to_string(), "board".to_string())],
+    ));
+    let store: StdArc<dyn uwuwu_usecase::BlobStore> =
+        StdArc::new(crate::s3::MemoryBlobStore::default());
+    let limits = uwuwu_usecase::BlobLimits {
+        max_bytes: 16,
+        attachment_max_bytes: 64,
+        ..blob_limits()
+    };
+    let att = StdArc::new(uwuwu_usecase::AttachmentUseCase::ready(
+        store,
+        StdArc::new(MemAttachmentRepo::default()),
+        limits,
+        "https://example.test".to_string(),
+    ));
+    let sessions = StdArc::new(uwuwu_usecase::SessionRouter::uniform(StdArc::new(
+        StubSessions,
+    )));
+    let clock: StdArc<dyn uwuwu_usecase::Clock> = StdArc::new(crate::clock::SystemClock);
+    let writer = StdArc::new(TaskWriteUseCase {
+        board: pg.clone(),
+        fields: pg.clone(),
+        boards: vec![("uwuwu".to_string(), "board".to_string())],
+        clock: clock.clone(),
+        state: StdArc::new(StubState),
+    });
+    let crons = StdArc::new(CronUseCase::new(
+        StdArc::new(StubWiki),
+        sessions.clone(),
+        clock.clone(),
+        Arc::new(models_fixture()),
+        Default::default(),
+        7,
+        StdArc::new(StubCronState::default()),
+    ));
+    let ui_state = StdArc::new(UiState {
+        pg: pg.clone(),
+        writer,
+        sessions,
+        wiki: StdArc::new(StubWiki),
+        crons,
+        attachments: att.clone(),
+        boards: vec![("uwuwu".to_string(), "board".to_string())],
+    });
+    let state = StdArc::new(AppState {
+        mode: "test",
+        wiki_db: None,
+        gate_cookie: Some(StdArc::new("oc_gate=test-hash".into())),
+        login_password: None,
+        web_login_limiter: StdArc::new(crate::api::oauth::IpLimiter::new(
+            10,
+            900_000,
+            StdArc::new(crate::clock::SystemClock),
+        )),
+        ui: Some(ui_state),
+        attachments: Some(att),
+    });
+    super::super::http::router(state)
+}
+
+async fn upload_status(app: &axum::Router, body: Vec<u8>) -> StatusCode {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/attachments?filename=x.bin&project=uwuwu")
+                .header("cookie", "oc_gate=test-hash")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+#[tokio::test]
+async fn ui_upload_at_exact_route_cap_passes() {
+    // Граница роута снизу (#2374): тело ровно в роут-капе (и поверх
+    // текстового 16) проходит роут и обработчик — 200. Мутации капа
+    // роута минус один и капа из текстового поля краснят этот тест.
+    let app = upload_app();
+    assert_eq!(upload_status(&app, vec![7u8; 64]).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn ui_upload_over_route_cap_is_413() {
+    // Граница роута сверху (#2374): кап плюс один — 413 до обработчика.
+    let app = upload_app();
+    assert_eq!(
+        upload_status(&app, vec![7u8; 65]).await,
+        StatusCode::PAYLOAD_TOO_LARGE
     );
 }
