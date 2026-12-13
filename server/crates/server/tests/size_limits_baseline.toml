@@ -14,9 +14,9 @@
 "server/crates/server/src/api/questions_tests.rs" = 511
 "server/crates/server/src/api/secrets_tests.rs" = 340
 "server/crates/server/src/api/test_support.rs" = 746
-"server/crates/server/src/api/tools.rs" = 2814
+"server/crates/server/src/api/tools.rs" = 2827
 "server/crates/server/src/api/tools_pins_tests.rs" = 4216
-"server/crates/server/src/api/tools_tests.rs" = 6028
+"server/crates/server/src/api/tools_tests.rs" = 6152
 "server/crates/server/src/api/ui.rs" = 235
 "server/crates/server/src/api/ui_crons.rs" = 273
 "server/crates/server/src/api/ui_repair.rs" = 241
@@ -46,7 +46,7 @@
 "server/crates/server/src/search/pg_backend.rs" = 576
 "server/crates/server/src/search/semantic.rs" = 425
 "server/crates/server/src/secrets.rs" = 308
-"server/crates/server/src/state.rs" = 2552
+"server/crates/server/src/state.rs" = 2650
 "server/crates/server/src/state_pg.rs" = 237
 "server/crates/server/src/task_env_sh_tests.rs" = 520
 "server/crates/server/src/wiki/postgres_wiki.rs" = 301
@@ -89,7 +89,7 @@
 "server/crates/usecase/src/fm_guard.rs" = 455
 "server/crates/usecase/src/model_alias_map_tests.rs" = 304
 "server/crates/usecase/src/naming.rs" = 636
-"server/crates/usecase/src/pipeline/actions.rs" = 1434
+"server/crates/usecase/src/pipeline/actions.rs" = 1446
 "server/crates/usecase/src/pipeline/analyst.rs" = 422
 "server/crates/usecase/src/pipeline/analyst_review.rs" = 337
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 252
@@ -107,14 +107,14 @@
 "server/crates/usecase/src/pipeline/spawn_carrier_tests.rs" = 299
 "server/crates/usecase/src/pipeline/stall_action.rs" = 271
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
-"server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 639
+"server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 567
 "server/crates/usecase/src/pipeline/tick_tests/class_pair.rs" = 347
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 505
 "server/crates/usecase/src/pipeline/tick_tests/cup.rs" = 1248
 "server/crates/usecase/src/pipeline/tick_tests/dev_boundary.rs" = 1838
 "server/crates/usecase/src/pipeline/tick_tests/fixtures.rs" = 386
 "server/crates/usecase/src/pipeline/tick_tests/harness.rs" = 492
-"server/crates/usecase/src/pipeline/tick_tests/kit.rs" = 1640
+"server/crates/usecase/src/pipeline/tick_tests/kit.rs" = 1663
 "server/crates/usecase/src/pipeline/tick_tests/limit.rs" = 201
 "server/crates/usecase/src/pipeline/tick_tests/lost.rs" = 1007
 "server/crates/usecase/src/pipeline/tick_tests/pass_analyst.rs" = 911
@@ -132,7 +132,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1309
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1345
-"server/crates/usecase/src/ports.rs" = 1265
+"server/crates/usecase/src/ports.rs" = 1273
 "server/crates/usecase/src/router.rs" = 232
 "server/crates/usecase/src/router_tests.rs" = 214
 "server/crates/usecase/src/runtime_values_tests.rs" = 246
@@ -140,23 +140,23 @@
 "server/crates/usecase/src/spawn_model_tests.rs" = 593
 "server/crates/usecase/src/spawn_models.rs" = 221
 "server/crates/usecase/src/tasks/analys_exit_gate_tests.rs" = 466
-"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2429
+"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2461
 "server/crates/usecase/src/tasks/md_section.rs" = 556
 "server/crates/usecase/src/tasks/md_section_tests.rs" = 979
 "server/crates/usecase/src/tasks/questions.rs" = 759
-"server/crates/usecase/src/tasks/views.rs" = 463
+"server/crates/usecase/src/tasks/views.rs" = 475
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
 "server/crates/usecase/src/tasks/write.rs" = 222
-"server/crates/usecase/src/tasks/write/canon.rs" = 357
+"server/crates/usecase/src/tasks/write/canon.rs" = 347
 "server/crates/usecase/src/tasks/write/comment.rs" = 253
 "server/crates/usecase/src/tasks/write/guards.rs" = 285
-"server/crates/usecase/src/tasks/write_tests.rs" = 2699
+"server/crates/usecase/src/tasks/write_tests.rs" = 2703
 
 [[functions]]
 file = "server/crates/server/src/api/tools.rs"
 name = "tool_descriptors"
 ordinal = 1
-lines = 493
+lines = 498
 
 [[functions]]
 file = "server/crates/server/src/board/fields_store.rs"
@@ -204,7 +204,7 @@ lines = 123
 file = "server/crates/usecase/src/pipeline/actions.rs"
 name = "automerge"
 ordinal = 1
-lines = 166
+lines = 178
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/actions.rs"

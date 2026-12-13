@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::error::UsecaseError;
-use crate::ports::{PrGateway, PrProbe};
+use crate::ports::{PrGateway, PrProbe, PrState};
 use async_trait::async_trait;
 
 /// Проба, которая всегда отказывает (#2212; инстанс origa#2052 — `pr["id"]`
@@ -62,17 +62,6 @@ fn probe_failing_usecase(
         quota: None,
     };
     (u, board)
-}
-
-fn seeded_comment(number: u64, error: &str) -> CommentRef {
-    CommentRef {
-        actor_kind: String::new(),
-        channel: crate::ports::CommentChannel::System,
-        id: format!("c-automerge-{number}"),
-        created_ms: 2,
-        database_id: None,
-        body: TickUseCase::automerge_probe_failure_comment(error),
-    }
 }
 
 #[tokio::test]
@@ -538,62 +527,21 @@ async fn automerge_docs_only_is_not_probed() {
 }
 
 #[tokio::test]
-async fn automerge_probe_error_leaves_one_comment_with_reason() {
-    // NFT-1 (#2212): отказ пробы не молчит — причина доходит до задачи;
-    // статус и счётчик bounce не меняются (это не возврат в работу)
+async fn automerge_probe_error_bounces_to_work() {
+    // #2422 (слово владельца): проба отказала — строку в In Progress,
+    // а не вечный Review с одним комментом. Bounce несёт причину.
     let (u, board) = probe_failing_usecase(90, "GET /pull/90 → HTTP 500", vec![]);
-    let err = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
-    assert!(matches!(err, UsecaseError::Pr(_)), "{err:?}");
-    // Ревью Low: пин полного текста — возврат к error.to_string()
-    // (двойной префикс «pr:») этот тест больше не пропустит
-    let expected = format!(
-        "comment#90={}",
-        TickUseCase::automerge_probe_failure_comment("GET /pull/90 → HTTP 500")
-    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.automerge_bounced, 1, "probe refused — bounce (#2422)");
     let log = board.log.lock().unwrap();
     assert!(
-        log.iter().any(|l| l.as_str() == expected),
-        "причина отказа в задаче: {log:?}"
+        log.iter().any(|l| l.contains("status#90=InProgress")),
+        "строка возвращена в работу: {log:?}"
     );
     assert!(
-        !log.iter().any(|l| l.contains("status#90")),
-        "статус не меняется: {log:?}"
-    );
-}
-
-#[tokio::test]
-async fn automerge_probe_error_posts_when_comment_feed_read_fails() {
-    // Ревью Low: fail-open — отказ чтения ленты не глушит причину:
-    // warn в лог, коммент публикуется
-    let (u, board) = probe_failing_usecase(94, "GET /pull/94 → HTTP 500", vec![]);
-    board.comments_fails.store(true, Ordering::Relaxed);
-
-    let _ = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
-
-    let log = board.log.lock().unwrap();
-    assert!(
-        log.iter()
-            .any(|l| l.starts_with("comment#94=") && l.contains("HTTP 500")),
-        "причина опубликована при отказе чтения: {log:?}"
-    );
-}
-
-#[tokio::test]
-async fn automerge_probe_error_same_error_does_not_repeat_comment() {
-    // NFT-1 (#2212): лента уже несёт коммент нашего класса с той же
-    // причиной — повторный тик молчит (дедуп по последнему комментарию)
-    let (u, board) = probe_failing_usecase(
-        91,
-        "GET /pull/91 → HTTP 500",
-        vec![seeded_comment(91, "GET /pull/91 → HTTP 500")],
-    );
-
-    let _ = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
-
-    let log = board.log.lock().unwrap();
-    assert!(
-        !log.iter().any(|l| l.starts_with("comment#91=")),
-        "второй тик с той же ошибкой не пишет: {log:?}"
+        log.iter().any(|l| l.starts_with("comment#90=")
+            && l.contains("back to work — probe refused: pr: GET /pull/90 → HTTP 500")),
+        "причина отказа в bounce-комментарии: {log:?}"
     );
 }
 
@@ -615,25 +563,5 @@ async fn automerge_bounce_write_failure_does_not_post_probe_comment() {
     assert!(
         !log.iter().any(|l| l.contains("проба PR отказала")),
         "отказ bounce не комментируется текстом отказа пробы: {log:?}"
-    );
-}
-
-#[tokio::test]
-async fn automerge_probe_error_new_error_posts_another_comment() {
-    // Дедуп по причине: в ленте коммент с прежней ошибкой, причина сменилась
-    // — новый коммент доходит, старый текст его не глушит
-    let (u, board) = probe_failing_usecase(
-        92,
-        "GET /pull/92 → timeout",
-        vec![seeded_comment(92, "GET /pull/92 → HTTP 500")],
-    );
-
-    let _ = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
-
-    let log = board.log.lock().unwrap();
-    assert!(
-        log.iter()
-            .any(|l| l.starts_with("comment#92=") && l.contains("timeout")),
-        "новая причина — новый коммент: {log:?}"
     );
 }

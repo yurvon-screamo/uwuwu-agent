@@ -91,7 +91,9 @@ pub fn build(name: &str, ui: &mut UiTest) {
         "new-task" => ui.seed(|app| app.debug_open_new_task("Название новой задачи")),
         "new-task-empty" => ui.seed(|app| app.debug_open_new_task("")),
         "goals" => ui.seed(|app| seed_for_screen(app, "goals")),
+        "goals-mobile" => ui.seed(|app| seed_for_screen(app, "goals")),
         "schedule" => ui.seed(|app| seed_for_screen(app, "schedule")),
+        "schedule-mobile" => ui.seed(|app| seed_for_screen(app, "schedule")),
         "board-detail" => ui.seed(|app| seed_for_screen(app, "board-detail")),
         "goals-board" => ui.seed(|app| {
             app.debug_seed_goals(vec![

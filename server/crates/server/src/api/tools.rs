@@ -220,9 +220,14 @@ pub fn tool_descriptors() -> Value {
         tool(
             "task_list",
             "Returns a JSON array: rows with number, status, priority, type, \
-             title; empty cells are null; filter/aggregate in script — \
+             title; empty cells are null; OPEN rows only by default — Done and \
+             Deleted are excluded; pass include_closed=true for the full \
+             history list. Filter/aggregate further in script — \
              the full list may exceed the model-facing output window",
-            object(json!({ "project": string("project name; default uwuwu") }))
+            object(json!({
+                "project": string("project name; default uwuwu"),
+                "include_closed": json!({"type":"boolean","description":"include closed rows (Done/Deleted) too; default false — open rows only"})
+            }))
         ),
         tool(
             "task_get",
@@ -744,7 +749,7 @@ impl ToolHub {
         }
         match name {
             "projects" => self.projects().await,
-            "task_list" => self.task_list(&project).await,
+            "task_list" => self.task_list(&project, args).await,
             "task_get" => self.task_get(&project, args).await,
             "docs_ls" => self.docs_ls(args).await,
             "docs_read" => self.docs_read(args).await,
@@ -781,8 +786,16 @@ impl ToolHub {
         ok_text(self.tasks.projects().join("\n"))
     }
 
-    async fn task_list(&self, project: &str) -> Result<Value, String> {
-        let rows = self.tasks.list(project).await.map_err(view_err)?;
+    async fn task_list(&self, project: &str, args: &Value) -> Result<Value, String> {
+        let include_closed = args
+            .get("include_closed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let rows = self
+            .tasks
+            .list(project, include_closed)
+            .await
+            .map_err(view_err)?;
         let rows: Vec<Value> = rows
             .iter()
             .map(|t| {

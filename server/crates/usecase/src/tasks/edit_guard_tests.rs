@@ -206,6 +206,10 @@ impl IssueFieldStore for FilledFields {
         Ok(std::collections::HashMap::from([
             (crate::naming::F_PRIORITY.to_string(), "medium".to_string()),
             (crate::naming::F_AUTOMERGE.to_string(), "on".to_string()),
+            (
+                "PR".to_string(),
+                "https://github.com/a/c/pull/11".to_string(),
+            ),
         ]))
     }
 
@@ -225,6 +229,10 @@ impl IssueFieldStore for FactTrackFields {
         Ok(std::collections::HashMap::from([
             (crate::naming::F_PRIORITY.to_string(), "medium".to_string()),
             (crate::naming::F_AUTOMERGE.to_string(), "on".to_string()),
+            (
+                "PR".to_string(),
+                "https://github.com/a/c/pull/11".to_string(),
+            ),
             (crate::naming::F_FACT_TRACK.to_string(), "on".to_string()),
         ]))
     }
@@ -245,6 +253,10 @@ impl IssueFieldStore for LiteFields {
         Ok(std::collections::HashMap::from([
             (crate::naming::F_PRIORITY.to_string(), "medium".to_string()),
             (crate::naming::F_AUTOMERGE.to_string(), "on".to_string()),
+            (
+                "PR".to_string(),
+                "https://github.com/a/c/pull/11".to_string(),
+            ),
             (crate::naming::F_DEPTH.to_string(), "lite".to_string()),
         ]))
     }
@@ -2090,7 +2102,6 @@ async fn review_entry_allowed_configurations_pass() {
             ("PR", "https://github.com/o/r/wiki/a"),
             (crate::naming::F_AUTOMERGE, "on"),
         ])),
-        Arc::new(RawFields::new(&[(crate::naming::F_AUTOMERGE, "on")])),
     ];
     for fields in cases {
         let board = testing_board();
@@ -2099,6 +2110,22 @@ async fn review_entry_allowed_configurations_pass() {
             .expect("конфигурация вне ядра #2352 в Review проходит");
         assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
     }
+    // #2422: automerge включён, ветки и PR нет — теперь тоже отказ
+    // (слово владельца: без явного PR в Review нельзя).
+    let board = testing_board();
+    let err = edit_patch_with(
+        &board,
+        Arc::new(RawFields::new(&[(crate::naming::F_AUTOMERGE, "on")])),
+        review_patch(),
+    )
+    .await
+    .expect_err("automerge без PR и ветки в Review не пускается (#2422)");
+    assert!(err.to_string().contains("PR cell"), "{err}");
+    assert!(
+        board.writes().is_empty(),
+        "отказ атомарен: {:?}",
+        board.writes()
+    );
 }
 
 #[tokio::test]
@@ -2249,19 +2276,24 @@ async fn review_entry_direct_edge_refused_for_branch_without_pr() {
 }
 
 #[tokio::test]
-async fn review_entry_passes_when_carrier_branch_is_unparseable() {
-    // Low ревью результата #2352: мусорная ветка носителя трактуется как
-    // отсутствие ветки — ровно как обогащение демона (map_task_fields:
-    // непарсящаяся ветка → None). Гард и демон на мусоре не расходятся.
+async fn review_entry_refused_when_carrier_branch_is_unparseable_and_no_pr() {
+    // Ветка носителя непарсящаяся = её нет (как обогащение демона), но
+    // с #2422 automerge без PR в Review не пускает в любом случае —
+    // отказ по PR-ячейке, не по ветке.
     let board = testing_board();
     let fields: Arc<RawFields> = Arc::new(RawFields::new(&[
         ("Branch", "not a branch!!"),
         (crate::naming::F_AUTOMERGE, "on"),
     ]));
-    edit_patch_with(&board, fields, review_patch())
+    let err = edit_patch_with(&board, fields, review_patch())
         .await
-        .expect("непарсящаяся ветка носителя = ветки нет — переход проходит");
-    assert_eq!(board.writes(), vec![(11, Status::UserReview)]);
+        .expect_err("automerge без PR отказывается и при мусорной ветке");
+    assert!(err.to_string().contains("PR cell"), "{err}");
+    assert!(
+        board.writes().is_empty(),
+        "отказ атомарен: {:?}",
+        board.writes()
+    );
 }
 
 #[tokio::test]

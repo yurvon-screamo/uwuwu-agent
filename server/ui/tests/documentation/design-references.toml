@@ -1,0 +1,281 @@
+# Таблица соответствий «состояние инвентаря — эталон дизайна» (задача #2419, образец foilcap#2404).
+# Для каждого id из inventory.toml ровно одно из двух:
+#   references = [...]  пути относительно design/, только из design/manifest.json;
+#   reason = "..."      явная причина, почему эталона нет.
+# Секция design_only — экраны манифеста без состояния инвентаря (двусторонний контракт):
+# каждый такой экран обязан иметь reason со ссылкой на задачу реализации или хвост контура.
+# Блоки в README фич: python3 server/ui/tests/documentation/generate_design_references.py
+# Контракт tests/doc_contract падает, пока хоть одна строка пуста или экран не учтён.
+
+[[state]]
+id = "board-empty"
+references = ["screens/4b3de0d42bb54959aa234eec46e724df/index.png"]
+# фича: board | снимок: board-empty.png | сид стандартный (legacy-имя): эталон — базовая доска, не пустая
+
+[[state]]
+id = "board-mobile"
+references = ["screens/board_mobile/index.png"]
+# фича: board | снимок: board-mobile.png | вьюпорты отличаются (контур 461x998, эталон 390x884)
+
+[[state]]
+id = "board-detail"
+references = ["screens/board_expanded/index.png"]
+# фича: board | снимок: board-detail.png
+
+[[state]]
+id = "board-card"
+references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
+# фича: board | снимок: board-card.png
+
+[[state]]
+id = "card-desktop"
+references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
+# фича: card | снимок: card-desktop.png
+
+[[state]]
+id = "card-comments"
+references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
+# фича: card | снимок: card-comments.png | тот же экран карточки, высокий вьюпорт ради ленты каналов (#2399)
+
+[[state]]
+id = "card-mobile"
+references = ["screens/task_mobile/index.png"]
+# фича: card | снимок: card-mobile.png
+
+[[state]]
+id = "new-task-modal"
+references = ["screens/create_task_modal/index.png"]
+# фича: modal | снимок: new-task-modal.png
+
+[[state]]
+id = "goal-new-modal"
+references = ["screens/goal_modal/index.png"]
+# фича: modal | снимок: goal-new-modal.png
+
+[[state]]
+id = "cron-new-modal"
+references = ["screens/schedule_modal/index.png"]
+# фича: modal | снимок: cron-new-modal.png
+
+[[state]]
+id = "reason-delete-modal"
+references = ["screens/task_delete_confirm/index.png", "screens/task_reason_modal/index.png"]
+# фича: modal | снимок: reason-delete-modal.png | удаление — основная модалка; task_reason_modal — общий вид модалки причины
+
+[[state]]
+id = "goals-desktop"
+references = ["screens/749eadc1a04a4963adaebe674f3ee699/index.png"]
+# фича: tabs | снимок: goals-desktop.png
+
+[[state]]
+id = "schedule-desktop"
+references = ["screens/981be185f7734375a8c894e38a6ccc36/index.png"]
+# фича: tabs | снимок: schedule-desktop.png
+
+[[state]]
+id = "goals-mobile"
+references = ["screens/goals_mobile/index.png"]
+# фича: tabs | снимок: goals-mobile.png | эталон 390x884 — снимок контура есть (хвост #2417)
+
+[[state]]
+id = "schedule-mobile"
+references = ["screens/schedule_mobile/index.png"]
+# фича: tabs | снимок: schedule-mobile.png | эталон 390x1173 — снимок контура есть (хвост #2417); пиксели пинят срез правой колонки, фикс — #2420
+
+[[state]]
+id = "board-long-token"
+references = ["screens/board_long_token/index.png"]
+# фича: board | снимок: board-long-token.png
+
+[[state]]
+id = "card-na-picker"
+references = ["screens/task_needs_attention_picker/index.png"]
+# фича: board | снимок: card-na-picker.png
+
+[[state]]
+id = "board-narrow-long-titles"
+references = ["screens/board_long_titles/index.png"]
+# фича: board | снимок: board-narrow-long-titles.png
+
+[[state]]
+id = "board-card-wide"
+references = ["screens/task_wide/index.png"]
+# фича: board | снимок: board-card-wide.png
+
+[[state]]
+id = "board-tablet"
+references = ["screens/board_tablet/index.png"]
+# фича: board | снимок: board-tablet.png
+
+[[state]]
+id = "card-tablet"
+references = ["screens/task_tablet/index.png"]
+# фича: card | снимок: card-tablet.png
+
+[[state]]
+id = "board-380"
+references = ["screens/board_mobile/index.png"]
+# фича: board | снимок: board-380.png | вьюпорты отличаются (контур 380x800, эталон 390x884)
+
+[[state]]
+id = "card-380"
+references = ["screens/task_mobile/index.png"]
+# фича: card | снимок: card-380.png | вьюпорты отличаются (контур 380x800, эталон 390x884)
+
+[[state]]
+id = "project-selector-popup"
+references = ["screens/project_switcher_open/index.png"]
+# фича: board | снимок: нет (gap) | класс gap: снимка ещё нет (закрывает #2416), эталон уже есть
+
+[[state]]
+id = "board-300"
+references = ["screens/board_300/index.png"]
+# фича: board | снимок: board-300.png | нода эталона 390x884 при вьюпорте контура 300x700
+
+[[design_only]]
+png = "screens/board_empty/index.png"
+reason = "состояния контура нет: пустое/мобильное состояние не снято (хвост #2391)"
+
+[[design_only]]
+png = "screens/create_task_error/index.png"
+reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
+
+[[design_only]]
+png = "screens/devices/index.png"
+reason = "реализация экрана устройств — задача #2415"
+
+[[design_only]]
+png = "screens/devices_disconnect_confirm/index.png"
+reason = "реализация экрана устройств — задача #2415"
+
+[[design_only]]
+png = "screens/devices_empty/index.png"
+reason = "реализация экрана устройств — задача #2415"
+
+[[design_only]]
+png = "screens/devices_mobile/index.png"
+reason = "реализация экрана устройств — задача #2415"
+
+[[design_only]]
+png = "screens/devices_modal/index.png"
+reason = "реализация экрана устройств — задача #2415"
+
+[[design_only]]
+png = "screens/docs/index.png"
+reason = "реализация вики в UI — задача #2414"
+
+[[design_only]]
+png = "screens/docs_edit/index.png"
+reason = "реализация вики в UI — задача #2414"
+
+[[design_only]]
+png = "screens/docs_mobile/index.png"
+reason = "реализация вики в UI — задача #2414"
+
+[[design_only]]
+png = "screens/docs_new_empty/index.png"
+reason = "реализация вики в UI — задача #2414"
+
+[[design_only]]
+png = "screens/experience/index.png"
+reason = "реализация вики в UI — задача #2414"
+
+[[design_only]]
+png = "screens/experience_edit/index.png"
+reason = "реализация вики в UI — задача #2414"
+
+[[design_only]]
+png = "screens/experience_mobile/index.png"
+reason = "реализация вики в UI — задача #2414"
+
+[[design_only]]
+png = "screens/experience_new_empty/index.png"
+reason = "реализация вики в UI — задача #2414"
+
+[[design_only]]
+png = "screens/goals_empty/index.png"
+reason = "состояния контура нет: пустое/мобильное состояние не снято (хвост #2391)"
+
+[[design_only]]
+png = "screens/login/index.png"
+reason = "реализация экрана — задача #2375/#2416 (логин в общем UI, строится один раз)"
+
+[[design_only]]
+png = "screens/login_error/index.png"
+reason = "реализация экрана — задача #2375/#2416 (логин в общем UI, строится один раз)"
+
+[[design_only]]
+png = "screens/login_mobile/index.png"
+reason = "реализация экрана — задача #2375/#2416 (логин в общем UI, строится один раз)"
+
+[[design_only]]
+png = "screens/oauth_client_modal/index.png"
+reason = "реализация экрана — задача #2375 (OAuth-вкладка)"
+
+[[design_only]]
+png = "screens/oauth_client_revoke_confirm/index.png"
+reason = "реализация экрана — задача #2375 (OAuth-вкладка)"
+
+[[design_only]]
+png = "screens/oauth_client_secret/index.png"
+reason = "реализация экрана — задача #2375 (OAuth-вкладка)"
+
+[[design_only]]
+png = "screens/oauth_clients/index.png"
+reason = "реализация экрана — задача #2375 (OAuth-вкладка)"
+
+[[design_only]]
+png = "screens/oauth_clients_empty/index.png"
+reason = "реализация экрана — задача #2375 (OAuth-вкладка)"
+
+[[design_only]]
+png = "screens/oauth_clients_mobile/index.png"
+reason = "реализация экрана — задача #2375 (OAuth-вкладка)"
+
+[[design_only]]
+png = "screens/projects/index.png"
+reason = "реализация списка и создания проектов — задача #2416"
+
+[[design_only]]
+png = "screens/projects_empty/index.png"
+reason = "реализация списка и создания проектов — задача #2416"
+
+[[design_only]]
+png = "screens/projects_mobile/index.png"
+reason = "реализация списка и создания проектов — задача #2416"
+
+[[design_only]]
+png = "screens/projects_modal/index.png"
+reason = "реализация списка и создания проектов — задача #2416"
+
+[[design_only]]
+png = "screens/schedule_empty/index.png"
+reason = "состояния контура нет: пустое/мобильное состояние не снято (хвост #2391)"
+
+[[design_only]]
+png = "screens/task_deleted/index.png"
+reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
+
+[[design_only]]
+png = "screens/task_empty/index.png"
+reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
+
+[[design_only]]
+png = "screens/task_mobile_actions_wrap/index.png"
+reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
+
+[[design_only]]
+png = "screens/task_reply_mode/index.png"
+reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
+
+[[design_only]]
+png = "screens/task_status_done/index.png"
+reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
+
+[[design_only]]
+png = "screens/task_status_todo/index.png"
+reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
+
+[[design_only]]
+png = "screens/topbar_status_error/index.png"
+reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"

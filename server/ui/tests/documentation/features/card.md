@@ -12,3 +12,11 @@
 - Карточка на мобильной ширине ![card-mobile](../../snapshots/card-mobile.png)
 - Карточка на планшетной ширине 700 ![card-tablet](../../snapshots/card-tablet.png)
 - Карточка на ширине 380 ![card-380](../../snapshots/card-380.png)
+
+<!-- references:generated -->
+## Эталоны дизайна
+
+![uwuwu — Задача #1831](../../../../../design/screens/38a5a34f182140f9b2c8da7ce9acce08/index.png)
+![uwuwu — Задача #1831 (Мобильный)](../../../../../design/screens/task_mobile/index.png)
+![uwuwu — Задача (Планшет)](../../../../../design/screens/task_tablet/index.png)
+<!-- /references:generated -->
