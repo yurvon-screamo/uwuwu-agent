@@ -680,6 +680,67 @@ impl App {
         };
     }
 
+    /// Открыть модалку новой цели пустой (#2391, S4).
+    pub fn debug_open_new_goal(&mut self) {
+        self.projects = vec!["uwuwu".to_string()];
+        self.goal_modal = GoalModal {
+            open: true,
+            id: None,
+            title: String::new(),
+            body: String::new(),
+            status: "open".into(),
+        };
+    }
+
+    /// Открыть модалку правки цели по строке (#2391, S4).
+    pub fn debug_open_goal(&mut self, row: crate::api::GoalRow) {
+        self.projects = vec!["uwuwu".to_string()];
+        self.goal_modal = GoalModal {
+            open: true,
+            id: Some(row.id),
+            title: row.title,
+            body: row.body,
+            status: row.status,
+        };
+    }
+
+    /// Открыть модалку нового крона пустой (#2391, S4).
+    pub fn debug_open_new_cron(&mut self) {
+        self.projects = vec!["uwuwu".to_string()];
+        self.cron_modal = CronModal {
+            open: true,
+            name: String::new(),
+            editing: false,
+            title: String::new(),
+            schedule: String::new(),
+            project: self.project.clone(),
+            agent: "developer".into(),
+            body: String::new(),
+        };
+    }
+
+    /// Открыть модалку правки крона по строке (#2391, S4).
+    pub fn debug_open_cron(&mut self, row: crate::api::CronRow) {
+        self.projects = vec!["uwuwu".to_string()];
+        self.cron_modal = CronModal {
+            open: true,
+            name: row.name,
+            editing: true,
+            title: row.title,
+            schedule: row.schedule,
+            project: row.project,
+            agent: row.agent.unwrap_or_else(|| "developer".into()),
+            body: row.body,
+        };
+    }
+
+    /// Задать список проектов для селектора (#2391, S4): сиды по
+    /// умолчанию ставят один проект uwuwu, сценарию селектора нужен
+    /// второй.
+    pub fn debug_seed_projects(&mut self, projects: Vec<String>) {
+        self.projects = projects;
+    }
+
     pub fn debug_open_reason_reopen(&mut self, number: i64) {
         self.reason_modal = ReasonModal {
             open: true,

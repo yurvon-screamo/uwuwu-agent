@@ -1,14 +1,11 @@
-//! Снапшоты доски (#1531, матрица #2371): десктоп и мобильная ширина.
+//! Снапшоты доски (#1531, матрица #2371; #2391: запись инвентаря —
+//! единственный источник имени, размера и сида).
 mod common;
-use common::{board_rows, run_snapshot, seed_for_screen, task_card, DESKTOP, MOBILE};
+use common::run_snapshot_by_id;
 
 #[test]
 fn board_empty_state_snapshot() {
-    run_snapshot(
-        DESKTOP,
-        |app| app.debug_seed_board(board_rows()),
-        "board-empty",
-    );
+    run_snapshot_by_id("board-empty");
 }
 
 /// Мобильная ширина (#2368): группы стеком, карточки читаемы.
@@ -16,31 +13,12 @@ fn board_empty_state_snapshot() {
 /// на холсте 390px снапшот кропит справа, 461 даёт честную картину.
 #[test]
 fn board_mobile_snapshot() {
-    run_snapshot(
-        MOBILE,
-        |app| seed_for_screen(app, "board-mobile"),
-        "board-mobile",
-    );
+    run_snapshot_by_id("board-mobile");
 }
 
 /// Карточка задачи (#2373): итог слева от параметров двумя столбцами,
 /// постановка ниже — без дублей и пустоты.
 #[test]
 fn board_card_snapshot() {
-    run_snapshot(
-        DESKTOP,
-        |app| {
-            let mut card = task_card(
-                2359,
-                "env-gc: окружения закрытых строк с untracked-грязью молча копятся до ENOSPC хоста",
-            );
-            card.status = "Needs attention".into();
-            card.kind = Some("infrastructure".into());
-            card.priority = "high".into();
-            card.statement = "## Постановка\n\nПолный текст постановки задачи здесь.".into();
-            card.result = "Итог коротко: причина найдена, фикс описан.".into();
-            app.debug_seed_card(card);
-        },
-        "board-card",
-    );
+    run_snapshot_by_id("board-card");
 }
