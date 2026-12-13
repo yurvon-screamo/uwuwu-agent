@@ -5,6 +5,17 @@ use crate::theme;
 use egui::RichText;
 use std::sync::mpsc::{Receiver, Sender};
 
+/// Интервал автообновления списков short polling-ом (#2392, слово
+/// владельца: 30 секунд; SSE/WS для редких мутаций доски не нужны —
+/// REST уже есть, поллинг даёт задержку ≤ интервала без долгоживущих
+/// соединений и реконнектов).
+pub(crate) const POLL_INTERVAL_SECS: f64 = 30.0;
+
+/// Пора ли очередного опроса: прошло ≥ интервала от прошлого запуска.
+fn poll_due(last: f64, now: f64) -> bool {
+    now - last >= POLL_INTERVAL_SECS
+}
+
 pub const STATUSES: [&str; 15] = [
     "Draft",
     "Analys",
@@ -132,6 +143,11 @@ pub struct App {
     pub(crate) reason_modal: ReasonModal,
     pub(crate) commonmark: egui_commonmark::CommonMarkCache,
     pub(crate) detail_work: bool,
+    /// Время прошлого автоопроса (egui-время, сек) (#2392); None — опроса
+    /// ещё не было, первый кадр лишь ставит отметку.
+    pub(crate) last_poll_at: Option<f64>,
+    /// Автоопрос уже в полёте: второй не запускаем, его ошибку не шумим.
+    pub(crate) poll_in_flight: bool,
 }
 
 impl App {
@@ -197,6 +213,8 @@ impl App {
             },
             commonmark: egui_commonmark::CommonMarkCache::default(),
             detail_work: false,
+            last_poll_at: None,
+            poll_in_flight: false,
         };
         app.refresh_projects();
         app
@@ -218,6 +236,43 @@ impl App {
         self.tx_clone.clone()
     }
 
+    /// Открытая модалка или незавершённое сохранение блокируют автоопрос
+    /// (#2392): пришедшие данные не должны трогать ввод владельца; после
+    /// закрытия следующий же кадр делает пропущенный опрос.
+    fn auto_poll_blocked(&self) -> bool {
+        self.new_task.open
+            || self.goal_modal.open
+            || self.cron_modal.open
+            || self.reason_modal.open
+            || self.save_pending.is_some()
+            || self.awaiting_comment
+    }
+
+    /// Тик short polling (#2392): раз в POLL_INTERVAL_SECS перечитывает
+    /// текущий список (доска + открытая карточка, цели или расписание).
+    fn tick_poll(&mut self, now: f64) {
+        let Some(last) = self.last_poll_at else {
+            self.last_poll_at = Some(now);
+            return;
+        };
+        if self.poll_in_flight || self.auto_poll_blocked() || !poll_due(last, now) {
+            return;
+        }
+        self.last_poll_at = Some(now);
+        self.poll_in_flight = true;
+        match self.tab {
+            Tab::Board => {
+                self.refresh_board();
+                if let Some(card) = &self.card {
+                    let n = card.number;
+                    self.api.spawn_card(self.tx(), n);
+                }
+            }
+            Tab::Goals => self.refresh_goals(),
+            Tab::Schedule => self.refresh_crons(),
+        }
+    }
+
     fn poll(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
@@ -230,13 +285,23 @@ impl App {
                         self.refresh_board();
                     }
                 }
-                Msg::Board(rows) => self.board = rows,
+                Msg::Board(rows) => {
+                    self.board = rows;
+                    self.poll_in_flight = false;
+                }
                 Msg::Card(card) => {
                     self.card = Some(*card);
                     self.status_line.clear();
+                    self.poll_in_flight = false;
                 }
-                Msg::Goals(g) => self.goals = g,
-                Msg::Crons(c) => self.crons = c,
+                Msg::Goals(g) => {
+                    self.goals = g;
+                    self.poll_in_flight = false;
+                }
+                Msg::Crons(c) => {
+                    self.crons = c;
+                    self.poll_in_flight = false;
+                }
                 Msg::Done(Ok(_)) => {
                     self.status_line = "Готово".into();
                     if self.awaiting_comment {
@@ -270,7 +335,13 @@ impl App {
                 Msg::Done(Err(e)) => {
                     self.awaiting_comment = false;
                     self.save_pending = None;
-                    self.status_line = format!("Ошибка: {e}");
+                    if self.poll_in_flight {
+                        // Ошибка автоопроса (#2392): молча, следующий цикл
+                        // пробует снова; статус-строка не шумит.
+                        self.poll_in_flight = false;
+                    } else {
+                        self.status_line = format!("Ошибка: {e}");
+                    }
                 }
             }
         }
@@ -447,6 +518,8 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll();
+        let now = ui.ctx().input(|i| i.time);
+        self.tick_poll(now);
         self.top_bar(ui);
         match self.tab {
             Tab::Board => self.board_view(ui),
@@ -497,6 +570,12 @@ impl App {
         self.card = None;
     }
 
+    /// Просрочить автоопрос для тестов (#2392): следующий кадр обязан
+    /// опросить текущий список, если не заблокирован.
+    pub fn debug_expire_poll(&mut self) {
+        self.last_poll_at = Some(-1_000_000.0);
+    }
+
     /// Открыть модалку новой задачи с заданным названием (#2371).
     /// Остальные поля — дефолты создания; пустая строка даёт тест
     /// недоступности кнопки «Создать».
@@ -523,5 +602,14 @@ mod tests {
         assert_eq!(group_of("Review"), 6);
         assert_eq!(group_of("Needs attention"), 5);
         assert_eq!(group_of("Draft"), 0);
+    }
+
+    #[test]
+    fn poll_due_after_interval_only() {
+        // #2392: 30 секунд — порог; раньше не опрашиваем, ровно в срок — да.
+        assert!(!poll_due(100.0, 100.0));
+        assert!(!poll_due(100.0, 129.9));
+        assert!(poll_due(100.0, 130.0));
+        assert!(poll_due(100.0, 300.0), "пропущенный из-за модалки — сразу");
     }
 }
