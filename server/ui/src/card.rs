@@ -357,67 +357,70 @@ impl App {
         // Центрированная колонка макета (#2370): поля по бокам, сквозь
         // которые видна атмосфера; на мобильной ширине поля нулевые.
         crate::app_views::page_column(ui, |ui| {
-            if crate::widgets::text_button_named(
-                ui,
-                RichText::new("←  Доска").color(theme::TEXT_DIM),
-                "К доске",
-            ) {
-                self.card = None;
-                return;
-            }
-            ui.add_space(10.0);
-            crate::widgets::eyebrow(ui, "◈", &format!("TASK  //  ЗАДАЧА-{}", card.number));
-            ui.add_space(6.0);
-            ui.add(
-                egui::Label::new(RichText::new(&card.title).size(26.0).strong())
-                    .wrap_mode(egui::TextWrapMode::Wrap),
-            );
-            ui.add_space(10.0);
-            self.card_header(ui, &card);
-            ui.add_space(14.0);
-            // Итог и Параметры — две колонки над постановкой (#2373, слово
-            // владельца); узкий экран складывает вертикально. Панели — макет (#2370).
-            let result_md = if card.result.trim().is_empty() {
-                "Итога ещё нет.".to_string()
-            } else {
-                card.result.clone()
-            };
-            if ui.available_width() >= 1000.0 {
-                // Две равные колонки (#2373): пропорциональную раскладку
-                // egui не умеет — scope с set_width ширину не держит.
-                // Панель «Итог» растягиваем до высоты «Параметров» (макет).
-                let mut itog_rect = egui::Rect::NOTHING;
-                let mut params_rect = egui::Rect::NOTHING;
-                ui.columns(2, |cols| {
-                    itog_rect = self.section_panel(&mut cols[0], "Итог", &result_md);
-                    params_rect = self.card_params(&mut cols[1], &card);
-                });
-                if params_rect.height() > itog_rect.height() && itog_rect.is_finite() {
-                    let ext = egui::Rect::from_min_max(
-                        egui::pos2(itog_rect.left(), itog_rect.bottom()),
-                        egui::pos2(itog_rect.right(), params_rect.bottom()),
-                    );
-                    let painter = ui.painter();
-                    painter.rect_filled(
-                        ext,
-                        egui::CornerRadius::ZERO,
-                        theme::alpha(theme::SURFACE_LOW, 175),
-                    );
-                    let side = egui::Stroke::new(1.0, theme::BORDER);
-                    painter.line_segment([ext.left_top(), ext.left_bottom()], side);
-                    painter.line_segment([ext.right_top(), ext.right_bottom()], side);
-                    painter.line_segment([ext.left_bottom(), ext.right_bottom()], side);
-                }
-            } else {
-                self.section_panel(ui, "Итог", &result_md);
-                ui.add_space(4.0);
-                self.card_params(ui, &card);
-            }
-            ui.add_space(12.0);
+            // Единый страничный скролл карточки (#2397, слово владельца):
+            // шапка, Итог, Параметры, Постановка и комментарии едут вместе;
+            // прежде скролился только низ, верх колесом мыши не двигался.
             ScrollArea::vertical()
-                .id_salt("card-scroll")
+                .id_salt("card-page-scroll")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    if crate::widgets::text_button_named(
+                        ui,
+                        RichText::new("←  Доска").color(theme::TEXT_DIM),
+                        "К доске",
+                    ) {
+                        self.card = None;
+                        return;
+                    }
+                    ui.add_space(10.0);
+                    crate::widgets::eyebrow(ui, "◈", &format!("TASK  //  ЗАДАЧА-{}", card.number));
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::Label::new(RichText::new(&card.title).size(26.0).strong())
+                            .wrap_mode(egui::TextWrapMode::Wrap),
+                    );
+                    ui.add_space(10.0);
+                    self.card_header(ui, &card);
+                    ui.add_space(14.0);
+                    // Итог и Параметры — две колонки над постановкой (#2373, слово
+                    // владельца); узкий экран складывает вертикально. Панели — макет (#2370).
+                    let result_md = if card.result.trim().is_empty() {
+                        "Итога ещё нет.".to_string()
+                    } else {
+                        card.result.clone()
+                    };
+                    if ui.available_width() >= 1000.0 {
+                        // Две равные колонки (#2373): пропорциональную раскладку
+                        // egui не умеет — scope с set_width ширину не держит.
+                        // Панель «Итог» растягиваем до высоты «Параметров» (макет).
+                        let mut itog_rect = egui::Rect::NOTHING;
+                        let mut params_rect = egui::Rect::NOTHING;
+                        ui.columns(2, |cols| {
+                            itog_rect = self.section_panel(&mut cols[0], "Итог", &result_md);
+                            params_rect = self.card_params(&mut cols[1], &card);
+                        });
+                        if params_rect.height() > itog_rect.height() && itog_rect.is_finite() {
+                            let ext = egui::Rect::from_min_max(
+                                egui::pos2(itog_rect.left(), itog_rect.bottom()),
+                                egui::pos2(itog_rect.right(), params_rect.bottom()),
+                            );
+                            let painter = ui.painter();
+                            painter.rect_filled(
+                                ext,
+                                egui::CornerRadius::ZERO,
+                                theme::alpha(theme::SURFACE_LOW, 175),
+                            );
+                            let side = egui::Stroke::new(1.0, theme::BORDER);
+                            painter.line_segment([ext.left_top(), ext.left_bottom()], side);
+                            painter.line_segment([ext.right_top(), ext.right_bottom()], side);
+                            painter.line_segment([ext.left_bottom(), ext.right_bottom()], side);
+                        }
+                    } else {
+                        self.section_panel(ui, "Итог", &result_md);
+                        ui.add_space(4.0);
+                        self.card_params(ui, &card);
+                    }
+                    ui.add_space(12.0);
                     self.section_panel(ui, "Постановка", &card.statement.clone());
                     self.card_comments(ui, &card);
                 });

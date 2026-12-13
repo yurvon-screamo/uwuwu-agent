@@ -92,68 +92,74 @@ impl App {
             .show(ui, |ui| {
                 crate::backdrop::paint(ui.painter(), ui.max_rect());
                 page_column(ui, |ui| {
-                    let count_text = widgets::plural(self.goals.len(), "цель", "цели", "целей");
-                    if page_header(
-                        ui,
-                        PageHead {
-                            glyph: "◈",
-                            eyebrow: "OBJECTIVES  //  ВЕКТОРЫ РАЗВИТИЯ",
-                            title: "Цели",
-                            count_text,
-                            button_text: "+  Новая цель",
-                            button_name: "＋ Цель",
-                        },
-                    ) {
-                        self.goal_modal = GoalModal {
-                            open: true,
-                            id: None,
-                            title: String::new(),
-                            body: String::new(),
-                            status: "open".into(),
-                        };
-                    }
-                    self.goals_list(ui);
+                    // Единый страничный скролл (#2397): шапка и список едут
+                    // вместе; прежде скролился только список под шапкой.
+                    ScrollArea::vertical()
+                        .id_salt("goals-page-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let count_text =
+                                widgets::plural(self.goals.len(), "цель", "цели", "целей");
+                            if page_header(
+                                ui,
+                                PageHead {
+                                    glyph: "◈",
+                                    eyebrow: "OBJECTIVES  //  ВЕКТОРЫ РАЗВИТИЯ",
+                                    title: "Цели",
+                                    count_text,
+                                    button_text: "+  Новая цель",
+                                    button_name: "＋ Цель",
+                                },
+                            ) {
+                                self.goal_modal = GoalModal {
+                                    open: true,
+                                    id: None,
+                                    title: String::new(),
+                                    body: String::new(),
+                                    status: "open".into(),
+                                };
+                            }
+                            self.goals_list(ui);
+                        });
                 });
             });
     }
 
-    /// Список (goals-scroll) со скроллом — вынесено из view по объёму.
+    /// Список целей внутри страничного скролла (#2397) — вынесено из
+    /// view по объёму; свой ScrollArea здесь не нужен и не работает.
     fn goals_list(&mut self, ui: &mut egui::Ui) {
-        ScrollArea::vertical()
-            .id_salt("goals-scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if self.goals.is_empty() {
-                    ui.add_space(48.0);
-                    ui.label(RichText::new("пусто").color(theme::TEXT_DIM));
+        {
+            if self.goals.is_empty() {
+                ui.add_space(48.0);
+                ui.label(RichText::new("пусто").color(theme::TEXT_DIM));
+            }
+            let mut edit: Option<GoalRow> = None;
+            let mut del: Option<i64> = None;
+            for g in self.goals.clone() {
+                match self.goal_row(ui, &g) {
+                    RowAction::Edit => edit = Some(g.clone()),
+                    RowAction::Delete => del = Some(g.id),
+                    RowAction::None => {}
                 }
-                let mut edit: Option<GoalRow> = None;
-                let mut del: Option<i64> = None;
-                for g in self.goals.clone() {
-                    match self.goal_row(ui, &g) {
-                        RowAction::Edit => edit = Some(g.clone()),
-                        RowAction::Delete => del = Some(g.id),
-                        RowAction::None => {}
-                    }
-                }
-                if let Some(g) = edit {
-                    self.goal_modal = GoalModal {
-                        open: true,
-                        id: Some(g.id),
-                        title: g.title,
-                        body: g.body,
-                        status: g.status,
-                    };
-                }
-                if let Some(id) = del {
-                    self.api.spawn_send(
-                        self.tx(),
-                        "DELETE".into(),
-                        format!("/api/projects/{}/goals/{id}", self.project),
-                        serde_json::json!({}),
-                    );
-                }
-            });
+            }
+            if let Some(g) = edit {
+                self.goal_modal = GoalModal {
+                    open: true,
+                    id: Some(g.id),
+                    title: g.title,
+                    body: g.body,
+                    status: g.status,
+                };
+            }
+            if let Some(id) = del {
+                self.api.spawn_send(
+                    self.tx(),
+                    "DELETE".into(),
+                    format!("/api/projects/{}/goals/{id}", self.project),
+                    serde_json::json!({}),
+                );
+            }
+        }
     }
 
     fn goal_row(&mut self, ui: &mut egui::Ui, g: &GoalRow) -> RowAction {
@@ -245,73 +251,79 @@ impl App {
             .show(ui, |ui| {
                 crate::backdrop::paint(ui.painter(), ui.max_rect());
                 page_column(ui, |ui| {
-                    let count_text = widgets::plural(self.crons.len(), "задача", "задачи", "задач");
-                    if page_header(
-                        ui,
-                        PageHead {
-                            glyph: "⌘",
-                            eyebrow: "CRON  //  ПЛАНИРОВЩИК ЗАДАЧ",
-                            title: "Расписание",
-                            count_text,
-                            button_text: "+  Добавить",
-                            button_name: "＋ Расписание",
-                        },
-                    ) {
-                        self.cron_modal = CronModal {
-                            open: true,
-                            name: String::new(),
-                            editing: false,
-                            title: String::new(),
-                            schedule: String::new(),
-                            project: self.project.clone(),
-                            agent: "developer".into(),
-                            body: String::new(),
-                        };
-                    }
-                    self.crons_list(ui);
+                    // Единый страничный скролл (#2397): шапка и список едут
+                    // вместе; прежде скролился только список под шапкой.
+                    ScrollArea::vertical()
+                        .id_salt("crons-page-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let count_text =
+                                widgets::plural(self.crons.len(), "задача", "задачи", "задач");
+                            if page_header(
+                                ui,
+                                PageHead {
+                                    glyph: "⌘",
+                                    eyebrow: "CRON  //  ПЛАНИРОВЩИК ЗАДАЧ",
+                                    title: "Расписание",
+                                    count_text,
+                                    button_text: "+  Добавить",
+                                    button_name: "＋ Расписание",
+                                },
+                            ) {
+                                self.cron_modal = CronModal {
+                                    open: true,
+                                    name: String::new(),
+                                    editing: false,
+                                    title: String::new(),
+                                    schedule: String::new(),
+                                    project: self.project.clone(),
+                                    agent: "developer".into(),
+                                    body: String::new(),
+                                };
+                            }
+                            self.crons_list(ui);
+                        });
                 });
             });
     }
 
-    /// Список (crons-scroll) со скроллом — вынесено из view по объёму.
+    /// Список расписания внутри страничного скролла (#2397) — вынесено
+    /// из view по объёму; свой ScrollArea здесь не нужен и не работает.
     fn crons_list(&mut self, ui: &mut egui::Ui) {
-        ScrollArea::vertical()
-            .id_salt("crons-scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if self.crons.is_empty() {
-                    ui.add_space(48.0);
-                    ui.label(RichText::new("пусто").color(theme::TEXT_DIM));
+        {
+            if self.crons.is_empty() {
+                ui.add_space(48.0);
+                ui.label(RichText::new("пусто").color(theme::TEXT_DIM));
+            }
+            let mut edit: Option<CronRow> = None;
+            let mut del: Option<String> = None;
+            for c in self.crons.clone() {
+                match self.cron_row(ui, &c) {
+                    RowAction::Edit => edit = Some(c.clone()),
+                    RowAction::Delete => del = Some(c.name.clone()),
+                    RowAction::None => {}
                 }
-                let mut edit: Option<CronRow> = None;
-                let mut del: Option<String> = None;
-                for c in self.crons.clone() {
-                    match self.cron_row(ui, &c) {
-                        RowAction::Edit => edit = Some(c.clone()),
-                        RowAction::Delete => del = Some(c.name.clone()),
-                        RowAction::None => {}
-                    }
-                }
-                if let Some(c) = edit {
-                    self.cron_modal = CronModal {
-                        open: true,
-                        name: c.name,
-                        editing: true,
-                        title: c.title,
-                        schedule: c.schedule,
-                        project: c.project,
-                        agent: c.agent.clone().unwrap_or_else(|| "developer".into()),
-                        body: c.body,
-                    };
-                }
-                if let Some(name) = del {
-                    self.api.spawn_send(
-                        self.tx(),
-                        "DELETE".into(),
-                        format!("/api/crons/{name}"),
-                        serde_json::json!({}),
-                    );
-                }
-            });
+            }
+            if let Some(c) = edit {
+                self.cron_modal = CronModal {
+                    open: true,
+                    name: c.name,
+                    editing: true,
+                    title: c.title,
+                    schedule: c.schedule,
+                    project: c.project,
+                    agent: c.agent.clone().unwrap_or_else(|| "developer".into()),
+                    body: c.body,
+                };
+            }
+            if let Some(name) = del {
+                self.api.spawn_send(
+                    self.tx(),
+                    "DELETE".into(),
+                    format!("/api/crons/{name}"),
+                    serde_json::json!({}),
+                );
+            }
+        }
     }
 }
