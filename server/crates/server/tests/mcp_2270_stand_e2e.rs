@@ -213,7 +213,11 @@ async fn mcp_2270_paths_over_the_wire() {
             .unwrap_or_else(|| panic!("тул {name} в каталоге"))
             .clone()
     };
-    assert_eq!(tools.len(), 33, "каталог вырос на docs_edit: {listed}");
+    assert_eq!(
+        tools.len(),
+        30,
+        "каталог изменился (docs_edit внутри): {listed}"
+    );
     let create_desc = by_name("task_create");
     assert!(
         create_desc["description"]
