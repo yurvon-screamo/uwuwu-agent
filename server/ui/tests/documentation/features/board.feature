@@ -102,3 +102,9 @@
     Дано фикстура "project-selector"
     Тогда на экране видно "foilcap"
     И сделан снимок "project-selector-popup.png"
+
+  Сценарий: выбор другого проекта в переключателе грузит его доску
+    Дано фикстура "project-selector"
+    Когда пользователь нажимает по тексту "foilcap"
+    Тогда сервер получил запрос "GET /api/projects/foilcap/board"
+    И на экране не видно "foilcap"

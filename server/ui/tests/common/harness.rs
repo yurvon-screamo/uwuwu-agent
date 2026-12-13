@@ -63,6 +63,22 @@ impl UiTest {
         self.settle();
     }
 
+    /// Клик по точке вьюпорта, а не по центру узла с меткой (#2416):
+    /// площадь карточки проекта справа от подписи обязана брать клик
+    /// целиком, живой сценарий кликает только по тексту подписи.
+    pub fn click_at(&mut self, pos: egui::Pos2) {
+        self.harness.hover_at(pos);
+        for pressed in [true, false] {
+            self.harness.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            });
+        }
+        self.settle();
+    }
+
     // query_by_* у kittest паникует при нескольких совпадениях —
     // запросы наличия идут через query_all и берут только первое.
     pub fn has_label(&self, label: &str) -> bool {
