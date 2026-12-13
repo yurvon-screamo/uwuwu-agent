@@ -1,10 +1,12 @@
 //! uwuwu-domain: агрегаты и инварианты контура uwuwu (hub#1133).
 //! Самый внутренний слой: ноль зависимостей — ни инфры, ни юзкейсов,
-//! ни имён носителей (маппинг имён — usecase::naming). Значения времени/
+//! ни имён носителей (маппинг имён — usecase::naming; канон имён ролей —
+//! `Agent::name` в домене, #2425). Значения времени/
 //! идентификаторов — value-типы здесь; источники (часы, сеть, ФС) —
 //! порты юзкейс-слоя.
 
 mod agent;
+mod agent_names;
 mod blob;
 mod budget;
 mod cron;
@@ -17,7 +19,7 @@ mod task;
 mod task_type;
 
 pub use agent::{Agent, AgentSlot, ModelRef, SpawnModel};
-pub use blob::BlobKey;
+pub use blob::{AttachmentId, BlobKey};
 pub use budget::{BudgetVerdict, SpawnBudget};
 pub use cron::{
     civil_from_days, jst_fields, CronField, CronMaster, CronSchedule, CronValues, IntervalMinutes,

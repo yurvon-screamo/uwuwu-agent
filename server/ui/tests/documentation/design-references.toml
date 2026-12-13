@@ -128,6 +128,16 @@ references = ["screens/board_300/index.png"]
 # фича: board | снимок: board-300.png | нода эталона 390x884 при вьюпорте контура 300x700
 
 [[state]]
+id = "card-attachments"
+references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
+# фича: card | снимок: card-attachments.png (полоса вложений — часть экрана карточки, отдельного эталона нет)
+
+[[state]]
+id = "card-inline-image"
+references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
+# фича: card | снимок: card-inline-image.png (inline-картинка — часть экрана карточки)
+
+[[state]]
 id = "projects-list"
 references = ["screens/projects/index.png"]
 # фича: projects | снимок: projects-list.png

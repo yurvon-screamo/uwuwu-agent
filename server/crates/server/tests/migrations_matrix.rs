@@ -20,7 +20,7 @@ async fn tables_and_version(pool: &deadpool_postgres::Pool) -> (i64, i32) {
             "SELECT count(*) FROM information_schema.tables \
              WHERE table_schema = 'public' AND table_name IN \
              ('wiki_docs','wiki_doc_revisions','db_meta','search_chunks','search_meta',
-              'tasks','task_comments','task_body_revisions','task_sessions','task_events','goals','server_state')",
+              'tasks','task_comments','task_body_revisions','task_sessions','task_events','goals','server_state','attachments')",
             &[],
         )
         .await
@@ -40,8 +40,14 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
         return;
     };
     let (tables, version) = tables_and_version(&pg.pool).await;
-    assert_eq!(tables, 12, "V1-V8 применились на пустой БД");
-    assert_eq!(version, 8, "версия схемы V8 (closed_at invariant, #2410)");
+    assert_eq!(
+        tables, 13,
+        "V1-V8 + V10 attachments применились на пустой БД"
+    );
+    assert_eq!(
+        version, 10,
+        "версия схемы V10 (attachments, #2374; V9 — каналы #2399)"
+    );
 
     db::migrations::migrate(&pg.url)
         .await
@@ -133,7 +139,7 @@ async fn parallel_migrations_converge() {
             .await
             .ok();
         client
-            .execute("DROP TABLE search_chunks, search_meta, wiki_doc_revisions, wiki_docs, db_meta, task_comments, task_body_revisions, task_sessions, task_events, goals, tasks, server_state CASCADE", &[])
+            .execute("DROP TABLE attachments, search_chunks, search_meta, wiki_doc_revisions, wiki_docs, db_meta, task_comments, task_body_revisions, task_sessions, task_events, goals, tasks, server_state CASCADE", &[])
             .await
             .expect("reset schema");
     }
@@ -144,7 +150,7 @@ async fn parallel_migrations_converge() {
     a.expect("первый прогон");
     b.expect("второй прогон под тем же lock");
     let (tables, version) = tables_and_version(&pg.pool).await;
-    assert_eq!(tables, 12);
-    assert_eq!(version, 8);
+    assert_eq!(tables, 13);
+    assert_eq!(version, 10);
     pg.cleanup().await;
 }

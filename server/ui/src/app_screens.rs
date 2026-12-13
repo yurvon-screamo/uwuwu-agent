@@ -58,7 +58,7 @@ impl App {
         } else {
             "Войти"
         };
-        let clicked = widgets::primary_button_enabled(ui, text, can, None);
+        let clicked = widgets::primary_button_enabled(ui, text, can, None, false);
         if clicked || (enter && can) {
             self.submit_login();
         }
@@ -159,18 +159,30 @@ impl App {
         self.status_line = "Готово".into();
         if self.awaiting_comment {
             self.comment_text.clear();
+            self.comment_attach.clear();
             self.reply_to = None;
             self.awaiting_comment = false;
         }
         match self.save_pending.take() {
-            Some(SaveKind::NewTask) => self.new_task.open = false,
-            Some(SaveKind::Goal) => self.goal_modal.open = false,
-            Some(SaveKind::Cron) => self.cron_modal.open = false,
+            Some(SaveKind::NewTask) => {
+                self.new_task.open = false;
+                self.new_task.attach_statement.clear();
+                self.new_task.attach_result.clear();
+            }
+            Some(SaveKind::Goal) => {
+                self.goal_modal.open = false;
+                self.goal_modal.attach.clear();
+            }
+            Some(SaveKind::Cron) => {
+                self.cron_modal.open = false;
+                self.cron_modal.attach.clear();
+            }
             Some(SaveKind::Reason) => {
                 if self.reason_modal.action == "delete" {
                     self.card = None;
                 }
                 self.reason_modal.open = false;
+                self.reason_modal.attach.clear();
             }
             None => {}
         }

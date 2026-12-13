@@ -86,6 +86,7 @@ impl App {
 
     /// Форма нового комментария (#2370): панель, подсказка, «Отправить».
     fn comment_form(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::Comment);
         egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 190))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -106,24 +107,41 @@ impl App {
                         }
                     });
                 }
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.comment_text)
-                        .hint_text("Написать комментарий...")
-                        .desired_rows(5)
-                        .desired_width(f32::INFINITY),
-                )
-                .accessible_name("Новый комментарий");
+                crate::attach::attach_field_widget(
+                    ui,
+                    &mut self.comment_text,
+                    &mut self.comment_attach,
+                    &mut self.attach_focus,
+                    crate::attach::AttachTarget::Comment,
+                    &attach_ctx,
+                    crate::attach::AttachFieldCfg {
+                        hint: "Написать комментарий...",
+                        rows: 5,
+                        height: None,
+                        mono: false,
+                    },
+                );
                 ui.add_space(10.0);
                 // Кнопка — в горизонтальном ряду: голый with_layout в
                 // вертикали забирает весь остаток высоты скролла и
                 // уносит кнопку вниз (проба #2370, высокий вьюпорт).
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let can = !self.comment_text.trim().is_empty();
-                        if crate::widgets::primary_button_enabled(ui, "▷  Отправить", can, None)
-                        {
+                        let can =
+                            !self.comment_text.trim().is_empty() && !self.comment_attach.is_busy();
+                        if crate::widgets::primary_button_enabled(
+                            ui,
+                            "▷  Отправить",
+                            can,
+                            None,
+                            false,
+                        ) {
                             let text = self.comment_text.clone();
                             let mut payload = serde_json::json!({ "text": text });
+                            let ids = self.comment_attach.ids();
+                            if !ids.is_empty() {
+                                payload["attachment_ids"] = serde_json::json!(ids);
+                            }
                             if let Some(rid) = self.reply_to {
                                 payload["reply_to"] = serde_json::json!(rid.to_string());
                             }

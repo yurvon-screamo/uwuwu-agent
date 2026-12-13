@@ -1,4 +1,4 @@
-use uwuwu_ui::api::{CommentRow, CronRow, GoalRow, TaskCard, TaskRow};
+use uwuwu_ui::api::{AttachmentRow, CommentRow, CronRow, GoalRow, TaskCard, TaskRow};
 
 pub fn task_row(number: i64, title: &str, status: &str) -> TaskRow {
     TaskRow {
@@ -32,6 +32,7 @@ pub fn task_card(number: i64, title: &str) -> TaskCard {
         result: String::new(),
         comments: Vec::new(),
         sessions: Vec::new(),
+        attachments: Vec::new(),
     }
 }
 
@@ -46,11 +47,35 @@ pub fn comment_row(id: i64, actor_kind: &str, body: &str) -> CommentRow {
     }
 }
 
+pub fn attachment_row(
+    id: &str,
+    filename: &str,
+    content_type: &str,
+    size: i64,
+    comment_id: Option<i64>,
+) -> AttachmentRow {
+    AttachmentRow {
+        id: id.into(),
+        filename: filename.into(),
+        content_type: content_type.into(),
+        size: Some(size),
+        comment_id,
+        created_ms: 1_700_000_000_000,
+    }
+}
+
 pub fn goal_row(id: i64, title: &str, status: &str) -> GoalRow {
+    // Сиды целей с описанием (E2/F2 #2425): снимок списка показывает
+    // описание под заголовком, как эталон, а не голую строку.
+    let body = match id {
+        1 => "Снимки экранов, клик-сценарии и контракт инвентаря на каждый экран UI.",
+        2 => "Мобильный стек доски: колонки, карточка и вкладки без обрезок на узкой ширине.",
+        _ => "",
+    };
     GoalRow {
         id,
         title: title.into(),
-        body: String::new(),
+        body: body.into(),
         status: status.into(),
     }
 }

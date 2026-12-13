@@ -127,6 +127,18 @@ impl BlobStore for RecordingBlob {
             })
     }
 
+    async fn head(&self, _key: &uwuwu_domain::BlobKey) -> UsecaseResult<Option<u64>> {
+        Ok(self
+            .bytes
+            .lock()
+            .expect("bytes")
+            .last()
+            .map(|b| b.len() as u64))
+    }
+    async fn delete(&self, _key: &uwuwu_domain::BlobKey) -> UsecaseResult<()> {
+        self.bytes.lock().expect("bytes").clear();
+        Ok(())
+    }
     fn presign_put_url(&self, _key: &uwuwu_domain::BlobKey, _ctype: &str) -> String {
         "https://blob.example/put".to_string()
     }

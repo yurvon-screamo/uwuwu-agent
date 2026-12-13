@@ -21,11 +21,13 @@ pub struct UiState {
     pub sessions: Arc<SessionRouter>,
     pub wiki: Arc<dyn WikiRepo>,
     pub crons: Arc<CronUseCase>,
+    /// Нативные вложения (#2374): upload и привязка по `attachment_ids`.
+    pub attachments: Arc<uwuwu_usecase::AttachmentUseCase>,
     /// (project, board)
     pub boards: Vec<(String, String)>,
 }
 
-pub fn router(_state: Arc<AppState>) -> Router<Arc<AppState>> {
+pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/projects", get(list_projects))
         .route("/api/projects/{p}/board", get(board_view))
@@ -38,7 +40,13 @@ pub fn router(_state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route(
             "/api/tasks/{n}/comments",
-            post(super::ui_write::post_comment),
+            post(super::ui_comment::post_comment),
+        )
+        .route(
+            "/api/attachments",
+            post(super::ui_attachments::upload_attachment).layer(
+                axum::extract::DefaultBodyLimit::max(attachment_body_cap(&state)),
+            ),
         )
         .route("/api/tasks/{n}/close", post(super::ui_repair::close_task))
         .route("/api/tasks/{n}/reopen", post(super::ui_repair::reopen_task))
@@ -67,6 +75,15 @@ pub fn router(_state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/crons/{name}",
             patch(super::ui_crons::edit_cron).delete(super::ui_crons::delete_cron),
         )
+}
+
+/// Роут-локальный кап тела upload (#2374): ровно `attachment_max_bytes`
+/// из сборки; без UI-состояния — плановые 100 МиБ (роут ответит 404).
+fn attachment_body_cap(state: &Arc<AppState>) -> usize {
+    state
+        .ui
+        .as_ref()
+        .map_or(104_857_600, |u| u.attachments.attachment_max_bytes())
 }
 
 pub(crate) fn ui(state: &AppState) -> Option<Arc<UiState>> {
@@ -183,6 +200,7 @@ pub(crate) struct CreateTaskBody {
     draft: Option<bool>,
     statement: Option<String>,
     result: Option<String>,
+    attachment_ids: Option<Vec<String>>,
 }
 
 async fn create_task(
@@ -211,6 +229,13 @@ async fn create_task(
         },
         _ => None,
     };
+    // Вложения: битые/чужие/привязанные id отклоняются до записи задачи
+    // (#2374); привязка — тем же сабмитом сразу после создания.
+    let attachment_ids =
+        match super::attachment_ids::authorize_ids(&ui.attachments, &b.attachment_ids, &p).await {
+            Ok(ids) => ids,
+            Err(resp) => return resp,
+        };
     // Явные statement/result побеждают расщепление компонованного body (#2373).
     let (split_statement, split_result) =
         uwuwu_domain::split_body(b.body.as_deref().unwrap_or_default());
@@ -227,7 +252,21 @@ async fn create_task(
         draft: b.draft.unwrap_or(false),
     };
     match crate::board::scoped_actor("owner", ui.writer.create(&p, spec)).await {
-        Ok(r) => ok(json!({ "number": r.number, "status": "Analys" })),
+        Ok(r) => {
+            let mut body = json!({ "number": r.number, "status": "Analys" });
+            if let Some(warning) = super::attachment_ids::link_ids(
+                &ui.attachments,
+                &attachment_ids,
+                r.number as i64,
+                None,
+                &p,
+            )
+            .await
+            {
+                body["attachments_warning"] = json!(warning);
+            }
+            ok(body)
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }

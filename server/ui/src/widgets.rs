@@ -328,24 +328,25 @@ pub fn primary_button(ui: &mut egui::Ui, text: &str) -> bool {
 }
 
 /// Первичная кнопка с условием доступности (форма не заполнена и т.п.);
-/// `name` — доступное имя, если видимый текст длиннее канонического (#2371).
+/// `name` — доступное имя, если видимый текст длиннее канонического (#2371);
+/// `danger` — красная кнопка удаления с иконкой корзины (E4 #2425).
 pub fn primary_button_enabled(
     ui: &mut egui::Ui,
     text: &str,
     enabled: bool,
     name: Option<&str>,
+    danger: bool,
 ) -> bool {
+    if danger {
+        return crate::icons::danger_primary_button(ui, text, name.unwrap_or(text), enabled);
+    }
     let btn = egui::Button::new(RichText::new(text).strong().color(theme::ON_MINT))
         .fill(theme::MINT)
         .stroke(Stroke::NONE)
         .corner_radius(CornerRadius::ZERO)
         .min_size(egui::vec2(0.0, 34.0));
     let resp = ui.add_enabled(enabled, btn);
-    let resp = match name {
-        Some(n) => resp.accessible_name(n),
-        None => resp,
-    };
-    resp.clicked()
+    resp.accessible_name(name.unwrap_or(text)).clicked()
 }
 
 /// Первичная кнопка с явным доступным именем (видимый текст — макетный).
@@ -556,6 +557,8 @@ pub struct FooterCfg<'a> {
     pub primary_text: &'a str,
     pub primary_name: Option<&'a str>,
     pub primary_enabled: bool,
+    /// Красное опасное главное действие вместо mint (E4 #2425).
+    pub danger_primary: bool,
 }
 
 /// Футер модалки: слева — своя зона вызывающего (опасная кнопка),
@@ -570,7 +573,13 @@ pub fn modal_footer(
     ui.horizontal(|ui| {
         left(ui);
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-            if primary_button_enabled(ui, cfg.primary_text, cfg.primary_enabled, cfg.primary_name) {
+            if primary_button_enabled(
+                ui,
+                cfg.primary_text,
+                cfg.primary_enabled,
+                cfg.primary_name,
+                cfg.danger_primary,
+            ) {
                 outcome.primary = true;
             }
             if ghost_button(ui, "Отмена") {
@@ -584,12 +593,11 @@ pub fn modal_footer(
 /// (заголовок с ×, тело, футер ставит вызывающий через `modal_footer`).
 /// Первичное действие окно не закрывает само: закрытие — по ответу
 /// сервера (`save_pending`, #2368); отмена/×/Escape закрывают сразу.
-/// Адаптивная ширина модалки (#2400): заявленная вызывающим — минимум,
-/// дальше растёт с экраном через тот же `content_width`, что у страниц,
-/// но с потолком 1600 под форму; кламп по viewport — финальный.
+/// Ширина модалки (E5 #2425): заявленная вызывающим ширина есть ширина
+/// модалки — адаптивный рост #2400 модалок не касается; кламп по
+/// viewport (экран минус поля) — финальный.
 pub(crate) fn modal_width(requested: f32, screen_w: f32) -> f32 {
-    let adaptive = crate::app_views::content_width(screen_w).min(1600.0);
-    requested.max(adaptive).min((screen_w - 24.0).max(280.0))
+    requested.min((screen_w - 24.0).max(280.0))
 }
 
 pub fn modal_window(
@@ -615,7 +623,9 @@ pub fn modal_window(
             ui.painter().rect_filled(
                 rect,
                 CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(0, 0, 0, 188),
+                // Дим подложки смягчён до эталонного (A3 #2425);
+                // backdrop-blur у egui нет — остаток фиксируем в теле.
+                Color32::from_rgba_unmultiplied(0, 0, 0, 165),
             );
             // Клик уходит в подложку, а не в приложение под модалкой.
             ui.allocate_rect(rect, Sense::click_and_drag());
@@ -636,12 +646,12 @@ pub fn modal_window(
             spread: 0,
             color: Color32::from_rgba_unmultiplied(0, 0, 0, 170),
         });
-    // Ширина модалки адаптивна под экран (#2400, слово владельца: тот же
-    // механизм, что у страниц): на широком окне форма не остаётся
-    // островом в 560–640px. Кламп к viewport по обеим осям (#2370):
-    // окно не шире экрана минус поля — иначе кнопки уезжают за край
-    // без возможности двинуть окно. Высокий контент скроллится телом
-    // модалки; шапка и футер закреплены вне скролла и видны всегда.
+    // Ширина модалки — эталонная ширина формы вызывающего (E5 #2425),
+    // адаптивный рост страниц к модалкам не применяется: на 1440 эталоны
+    // 560-680px, а не контентные ~1037. Кламп к viewport по обеим осям
+    // (#2370): окно не шире экрана минус поля — иначе кнопки уезжают за
+    // край без возможности двинуть окно. Высокий контент скроллится
+    // телом модалки; шапка и футер закреплены вне скролла и видны всегда.
     let width = modal_width(width, screen.width());
     let max_window_h = (screen.height() - 24.0).max(280.0);
     // Резерв под шапку (~62pt с сепаратором), паддинги фреймов тела
@@ -696,12 +706,12 @@ mod tests {
     fn modal_width_adapts_to_screen() {
         // Мобильная ширина: кламп по viewport бьёт заявленные 640.
         assert_eq!(modal_width(640.0, 390.0), 366.0);
-        // Обычный экран: модалка шире заявленной (как контентная колонка).
-        assert!((modal_width(640.0, 1440.0) - 1036.8).abs() < 0.1);
-        // Широкий: потолок формы 1600, не контентные 2400.
-        assert_eq!(modal_width(640.0, 5120.0), 1600.0);
-        // Заявленная шире адаптивной — минимум уважаем.
-        assert_eq!(modal_width(1200.0, 1440.0), 1200.0);
+        // Обычный и широкий экраны: ширина эталона (E5 #2425) —
+        // заявленная, без адаптивного роста.
+        assert_eq!(modal_width(640.0, 1440.0), 640.0);
+        assert_eq!(modal_width(640.0, 5120.0), 640.0);
+        // Заявленная шире экрана — кламп по вьюпорту.
+        assert_eq!(modal_width(1200.0, 1000.0), 976.0);
     }
 
     #[test]

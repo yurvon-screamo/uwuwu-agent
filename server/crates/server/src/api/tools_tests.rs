@@ -730,6 +730,9 @@ async fn fast_track_from_draft_and_todo() {
         sessions: sessions_router,
         search: Arc::new(SearchUseCase { semantic: None }),
         blobs: blob_usecase(),
+        attachments: super::test_support::attachments_usecase(Arc::new(
+            crate::s3::MemoryBlobStore::default(),
+        )),
         secrets: super::test_support::secrets_usecase(),
         crons: Arc::new(uwuwu_usecase::CronUseCase::new(
             Arc::new(StubWiki),
