@@ -61,17 +61,9 @@ pub fn parse_status(raw: &str) -> Status {
 }
 
 /// Каноническое имя агента опенкода (agent-параметр create_session).
+/// Живёт в домене (`Agent::name`) — usecase только делегирует (#2425).
 pub fn agent_name(a: Agent) -> &'static str {
-    match a {
-        Agent::Developer => "developer",
-        Agent::PlanReviewer => "plan-reviewer",
-        Agent::CodeQualityReviewer => "code-quality-reviewer",
-        Agent::Tester => "tester",
-        Agent::TestReviewer => "test-reviewer",
-        Agent::Dreamer => "dreamer",
-        Agent::Analyst => "analyst",
-        Agent::AnalystReviewer => "analyst-reviewer",
-    }
+    a.name()
 }
 
 /// Парсинг имени агента (сессии исполнителя, конфиг крона).

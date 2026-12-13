@@ -1,0 +1,126 @@
+//! Примитивы полей модалок (#2425 ревью кода): подпись над вводом,
+//! комбобоксы и чекбокс-панели единым местом для всех модалок.
+
+use super::app::{enum_combo_w, ComboCfg};
+use crate::widgets;
+
+/// Заголовок модалки создания/редактирования одним местом: обе формы
+/// (цель, расписание) называют пары «новая/редактировать» одинаково.
+pub(crate) fn modal_title(editing: bool, new: &'static str, edit: &'static str) -> &'static str {
+    if editing {
+        edit
+    } else {
+        new
+    }
+}
+
+/// Поле модалки одним блоком: подпись сверху, ввод — от вызывающего;
+/// id подписи пробрасывается в контрол (`labelled_by`, #2371).
+pub(crate) fn field(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui, egui::Id)) {
+    let lab = widgets::field_label(ui, label);
+    ui.add_space(4.0);
+    let lab_id = lab.id;
+    value(ui, lab_id);
+    ui.add_space(12.0);
+}
+
+/// Комбобокс со списком известных значений (E3 #2421: проект/агент
+/// расписания — выбор, а не свободный текст); текущее значение вне
+/// списка подмешивается первым, чтобы поле не теряло смысл.
+pub(crate) fn text_combo(
+    ui: &mut egui::Ui,
+    cfg: ComboCfg,
+    value: &mut String,
+    mut options: Vec<String>,
+) {
+    if !options.contains(value) {
+        options.insert(0, value.clone());
+    }
+    // Значение гарантировано в списке: отсутствующее вставлено первым
+    // выше, поэтому поиск с fallback здесь был бы мёртвой веткой.
+    let selected = value.clone();
+    let resp = egui::ComboBox::from_id_salt(cfg.id)
+        .selected_text(selected)
+        .width(cfg.width)
+        .show_ui(ui, |ui| {
+            for opt in &options {
+                ui.selectable_value(value, opt.clone(), opt.clone());
+            }
+        })
+        .response;
+    if let Some(lab) = cfg.label_id {
+        resp.labelled_by(lab);
+    }
+}
+
+/// Однострочное текстовое поле модалки: подпись + ввод на всю ширину,
+/// опционально моноширинно и/или задизейблено (имя крона при правке).
+pub(crate) fn text_field(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut String,
+    mono: bool,
+    enabled: bool,
+) {
+    field(ui, label, |ui, lab| {
+        ui.add_enabled_ui(enabled, |ui| {
+            let mut edit = egui::TextEdit::singleline(value).desired_width(f32::INFINITY);
+            if mono {
+                edit = edit.font(egui::FontId::monospace(13.0));
+            }
+            ui.add(edit).labelled_by(lab);
+        });
+    });
+}
+
+/// Конфигурация enum-поля модалки (`enum_field`).
+pub(crate) struct EnumFieldCfg<'a> {
+    pub label: &'a str,
+    pub id: &'a str,
+    pub opts: &'a [(&'a str, &'a str)],
+    /// Глубина при direct/draft задизейблена (#2372).
+    pub enabled: bool,
+}
+
+/// Enum-комбобокс полем модалки на всю ширину колонки.
+pub(crate) fn enum_field(ui: &mut egui::Ui, cfg: EnumFieldCfg, value: &mut String) {
+    field(ui, cfg.label, |ui, lab| {
+        ui.add_enabled_ui(cfg.enabled, |ui| {
+            let w = ui.available_width();
+            enum_combo_w(
+                ui,
+                ComboCfg {
+                    id: cfg.id,
+                    width: w,
+                    label_id: Some(lab),
+                },
+                value,
+                cfg.opts,
+            );
+        });
+    });
+}
+
+/// Чекбокс-панель макета (E1 #2425): рамка на две колонки, белый
+/// квадрат вместо тёмного egui — локальный стиль только внутри панели.
+pub(crate) fn panel_checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) {
+    egui::Frame::new()
+        .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.scope(|ui| {
+                let st = ui.style_mut();
+                for w in [
+                    &mut st.visuals.widgets.inactive,
+                    &mut st.visuals.widgets.hovered,
+                ] {
+                    w.bg_fill = crate::theme::TEXT;
+                    w.weak_bg_fill = crate::theme::TEXT;
+                    w.corner_radius = egui::CornerRadius::same(2);
+                }
+                ui.checkbox(value, label);
+            });
+        });
+}
