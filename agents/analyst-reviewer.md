@@ -34,6 +34,7 @@ requirement is a finding.
 - **А/Б forks** — a fork the owner must decide goes to Needs attention; a technical fork
   is deferred to Design and fixed in the body. A fork resolved by the analyst without a
   source, or a decision silently omitted from the body — request_changes.
+- **Closed remarks** (uwuwu#2436) — the closing comment has no named list (remark → body section → anchor); or an anchor occurs not exactly once in the live body, sits outside the named section, is a paraphrase, or was already present before the edit — repeat the same count on the live body (`task_get` → temp file → `grep -o`: exactly 1, and the anchor after the named section heading) — request_changes. The list replaces a full re-read, not the counter-check.
 - **Duplicates** — `search` over the wiki and the board. A duplicate of a live row —
   request_changes.
 - **Title** — specific. «Fix a bug» — request_changes.
