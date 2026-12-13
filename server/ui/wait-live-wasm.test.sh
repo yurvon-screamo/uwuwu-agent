@@ -41,6 +41,11 @@ check() { # check <name> <expected-exit> <actual-exit> [output-substring]
 
 printf 'NEW-WASM-BYTES-2418' > "$TMP/local_new.wasm"
 printf 'OLD-WASM-BYTES' > "$TMP/old.wasm"
+# NFT-1: успех печатает sha256, бюджет — последний хэш: сверяем именно значение,
+# посчитанное от фикстурных байтов (мутация печатаемого хэша тест валит).
+NEW_HASH="$(sha256sum -- "$TMP/local_new.wasm" | cut -d' ' -f1)"
+OLD_HASH="$(sha256sum -- "$TMP/old.wasm" | cut -d' ' -f1)"
+MARKER_HASH="$(printf 'свежая сборка МАРКЕР2418 внутри' | sha256sum | cut -d' ' -f1)"
 
 cat > "$TMP/stand.py" <<'PYEOF'
 import http.server, sys
@@ -71,7 +76,12 @@ echo static > "$TMP/mode.txt"
 echo 0 > "$TMP/count.txt"
 python3 "$TMP/stand.py" "$TMP/mode.txt" "$TMP/count.txt" "$TMP/port.txt" &
 SRV_PID=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$TMP/port.txt" ] && break; sleep 1; done
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ -s "$TMP/port.txt" ] && break
+  kill -0 "$SRV_PID" 2>/dev/null || { echo "FAIL: стенд python3 умер на старте (pid $SRV_PID)"; exit 1; }
+  sleep 1
+done
+[ -s "$TMP/port.txt" ] || { echo "FAIL: стенд не поднялся за 10с, порт не записан"; exit 1; }
 BASE="http://127.0.0.1:$(cat "$TMP/port.txt")"
 
 reset_stand() { echo "$1" > "$TMP/mode.txt"; echo 0 > "$TMP/count.txt"; }
@@ -79,20 +89,22 @@ reset_stand() { echo "$1" > "$TMP/mode.txt"; echo 0 > "$TMP/count.txt"; }
 # Синтаксис и (если есть) shellcheck — дешёвый гейт того же класса, что в отчёте #2418.
 bash -n "$SCRIPT"; check "bash -n" 0 $?
 if command -v shellcheck >/dev/null 2>&1; then
-  shellcheck "$SCRIPT" > "$TMP/out.txt" 2>&1; check "shellcheck" 0 $?
+  shellcheck "$SCRIPT" > "$TMP/out.txt" 2>&1; check "shellcheck скрипта" 0 $?
+else
+  echo "SKIP: shellcheck скрипта (команда отсутствует в окружении)"
 fi
 
 reset_stand hash
 "$SCRIPT" --base "$BASE" --file "$TMP/local_new.wasm" --attempts 5 --interval 1 > "$TMP/out.txt" 2>&1
-check "хэш догнал на 3-й попытке" 0 $? "OK [3/5]"
+check "хэш догнал на 3-й попытке, напечатан sha256 новых байтов" 0 $? "OK [3/5] хэш совпал с локальным ($TMP/local_new.wasm), sha256=$NEW_HASH"
 
 reset_stand hash
 "$SCRIPT" --base "$BASE" --file "$TMP/local_new.wasm" --attempts 2 --interval 1 > "$TMP/out.txt" 2>&1
-check "бюджет без обновления — exit 1 с последним хэшем" 1 $? "бюджет исчерпан: выполнено попыток 2"
+check "бюджет без обновления — exit 1, последний хэш старых байтов" 1 $? "бюджет исчерпан: выполнено попыток 2, условие не наступило (последний хэш: $OLD_HASH)"
 
 reset_stand marker
 "$SCRIPT" --base "$BASE" --marker 'МАРКЕР2418' --attempts 5 --interval 1 > "$TMP/out.txt" 2>&1
-check "кириллический маркер на 2-й попытке" 0 $? "OK [2/5] маркер найден"
+check "кириллический маркер на 2-й попытке, напечатан sha256" 0 $? "OK [2/5] маркер найден, sha256=$MARKER_HASH"
 
 reset_stand static
 "$SCRIPT" --base "$BASE" --marker 'МАРКЕР2418' --attempts 2 --interval 1 > "$TMP/out.txt" 2>&1
@@ -119,6 +131,24 @@ check "пустой --base= — exit 2" 2 $? "--base не может быть п
 
 "$SCRIPT" --attempts 0 --interval 1 --marker x > "$TMP/out.txt" 2>&1
 check "attempts=0 — exit 2" 2 $? "больше 0"
+
+"$SCRIPT" --file= --attempts 1 --interval 1 > "$TMP/out.txt" 2>&1
+check "пустой --file= — exit 2 (пин ревью-раунда)" 2 $? "--file не может быть пустым"
+
+"$SCRIPT" --marker '' --attempts 1 --interval 1 > "$TMP/out.txt" 2>&1
+check "пустой --marker '' отдельным аргументом — exit 2" 2 $? "--marker не может быть пустым"
+
+"$SCRIPT" '' --attempts 1 --interval 1 > "$TMP/out.txt" 2>&1
+check "пустой позиционный путь — exit 2" 2 $? "позиционный путь не может быть пустым"
+
+# Нет grep в PATH — exit 2 до поллинга (Low раунда 1 код-ревью): фейковый bin
+# со всеми внешними командами скрипта до проверки зависимостей, кроме grep.
+mkdir -p "$TMP/fakebin"
+for cmd in bash dirname curl sha256sum; do
+  ln -s "$(command -v "$cmd")" "$TMP/fakebin/$cmd"
+done
+PATH="$TMP/fakebin" "$SCRIPT" --base http://127.0.0.1:1 --marker x --attempts 1 --interval 1 > "$TMP/out.txt" 2>&1
+check "нет команды grep — exit 2" 2 $? "нужна команда grep"
 
 echo "---"
 echo "PASS=$pass FAIL=$fail"
