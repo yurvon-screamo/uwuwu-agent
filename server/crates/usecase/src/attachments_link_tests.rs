@@ -1,7 +1,7 @@
 //! Юнит-матрица нативных вложений (#2374 С1): place/reserve/confirm
 //! жизненный цикл, капы по путям, запрет перепривязки.
 
-use super::{AttachmentMeta, AttachmentRepo, AttachmentState, AttachmentUseCase};
+use crate::{AttachmentMeta, AttachmentRepo, AttachmentState, AttachmentUseCase};
 use crate::blobs::{test_blob_limits, BlobLimits, BlobStore};
 use crate::error::{UsecaseError, UsecaseResult};
 use async_trait::async_trait;
