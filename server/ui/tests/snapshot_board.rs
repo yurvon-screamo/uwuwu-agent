@@ -38,6 +38,13 @@ fn board_narrow_long_titles_snapshot() {
     run_snapshot_by_id("board-narrow-long-titles");
 }
 
+/// Длинный ключ blobs/… после пресайненного URL в Итоге (#2449, скрин
+/// владельца #2441): токен пути не уезжает влево за панель.
+#[test]
+fn board_card_long_key_snapshot() {
+    run_snapshot_by_id("card-long-key");
+}
+
 /// NA без prev_status (#2409, скрин владельца): шапка — одна кнопка
 /// «В работу», выбор стадии живёт списком в модалке причины.
 #[test]

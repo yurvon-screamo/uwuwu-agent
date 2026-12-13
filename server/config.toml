@@ -144,7 +144,8 @@ query_overfetch_factor = 3
 sync_backoff_ms = 3600000
 
 [db]
-pool_size = 4
+# Пул 12 (#2448): при 4 доска/MCP/тик-волны вставали колом на wait без таймаута.
+pool_size = 12
 connect_timeout_secs = 5
 statement_timeout_ms = 5000
 lock_timeout_secs = 30

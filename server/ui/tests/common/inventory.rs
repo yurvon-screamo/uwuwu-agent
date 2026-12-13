@@ -63,6 +63,23 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             card.result = "**Где живёт:** wiki-ранбук «Umami Self-Host Runbook (ADR-054 §7)» — https://agent.uwuwu.net/wiki/Projects/origa/%D0%A0%D0%B0%D0%BD%D0%B1%D1%83%D0%BA%D0%B8/Umami%20Self-Host%20Runbook%20(ADR-054%20%C2%A77) ; репозиторного PR нет (docs-only), bare-url конец.\n\nИтог коротко: причина найдена, фикс описан.\n\n<https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium>\n\n[https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium](https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium)".into();
             app.debug_seed_card(card);
         }
+        "card-long-key" => {
+            // #2449 (red): точный абзац Итога #2441 — пресайненный bare-URL,
+            // затем «(ключ blobs/…png);» — длинный токен пути уезжал влево
+            // за панель в проде (скрин владельца 2026-12-14).
+            let mut card = task_card(
+                2441,
+                "Атмосферный слой: мягкие светящиеся орбы с блюром как на эталонах Stitch (снятие ограничения А3 из #2425)",
+            );
+            card.status = "Needs attention".into();
+            card.kind = Some("feature".into());
+            card.priority = "medium".into();
+            card.complexity = "high".into();
+            card.branch = Some("work/task-2441".into());
+            card.pr = Some("https://github.com/yurvon-screamo/uwuwu-agent/pull/755".into());
+            card.result = "Скриншоты результата: доска — https://uwuwu-blobs.t3.storageapi.dev/blobs/uwuwu/2441/6557a286-ca6d-4871-9e3a-7dc0baff2ae3-board-empty-2441.png?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=tid_daaZIUU_tqchJDrzIfUCdZXfcyFTYCDTYBsFwqrJrQuhd__xgl%2F20261213%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=20261213T130628Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=81cf8c28e8dabc396c13106d03581d975f9601a51bd464ff0947390ce5013c9b (ключ blobs/uwuwu/2441/6557a286-ca6d-4871-9e3a-7dc0baff2ae3-board-empty-2441.png); карточка — https://uwuwu-blobs.t3.storageapi.dev/blobs/uwuwu/2441/2eacd2fc-9b69-4a5f-851f-d381bf4f8719-card-desktop-2441.png?X-Amz-Algorithm=AWS4-HMAC-SHA256 конец.".into();
+            app.debug_seed_card(card);
+        }
         "card-na-picker" => {
             let mut card = task_card(
                 2359,

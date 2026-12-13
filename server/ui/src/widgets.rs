@@ -152,6 +152,54 @@ pub fn soft_breaks_markdown(md: &str) -> String {
                 }
             }
         }
+        // #2449: длинные plain-токены путей/ключей (без схемы — ветка URL
+        // выше их не берёт) — явная ссылка: линковый виджет врапается
+        // внутри колонки, plain-текст commonmark'а уезжал влево за панель
+        // (скрин владельца #2441). Href без схемы — фрагмент: клик никуда
+        // не ведёт, токен не обязан быть URL.
+        if !in_fence && !in_code && !in_link_text && at_token_start && ch.is_alphanumeric() {
+            let rest: String = chars
+                .clone()
+                .take_while(|c| !c.is_whitespace() && *c != '<' && *c != ']')
+                .take(500)
+                .collect();
+            let full = format!("{ch}{rest}");
+            let mut trimmed = full.as_str();
+            while let Some(last) = trimmed.chars().last() {
+                let unbalanced_paren =
+                    last == ')' && trimmed.matches(')').count() > trimmed.matches('(').count();
+                if matches!(last, '.' | ',' | ';' | ':' | '!' | '?') || unbalanced_paren {
+                    trimmed = &trimmed[..trimmed.len() - last.len_utf8()];
+                } else {
+                    break;
+                }
+            }
+            let path_like = trimmed.chars().count() >= 32
+                && trimmed.matches('/').count() >= 2
+                && trimmed
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "/._~%&#?=@:+-,;()[]{}!$*'\"".contains(c));
+            if path_like {
+                for _ in 1..trimmed.chars().count() {
+                    chars.next();
+                }
+                let href = if trimmed.contains("://") {
+                    trimmed.to_string()
+                } else {
+                    format!("#{trimmed}")
+                };
+                out.push('[');
+                out.push_str(&soft_breaks(trimmed));
+                out.push_str("](<");
+                out.push_str(&href);
+                out.push_str(">)");
+                out.push_str(&full[trimmed.len()..]);
+                word = 0;
+                at_token_start = false;
+                at_line_start = false;
+                continue;
+            }
+        }
         if !in_fence && !in_code {
             if ch == '[' {
                 in_link_text = true;
@@ -189,6 +237,7 @@ pub fn markdown(ui: &mut egui::Ui, state: &mut egui_commonmark::CommonMarkCache,
         ui.style_mut()
             .text_styles
             .insert(egui::TextStyle::Body, egui::FontId::proportional(16.0));
+        // (wrap_mode BreakAnywhere в egui нет — см. soft_breaks_markdown #2449.)
         egui_commonmark::CommonMarkViewer::new().show(ui, state, &md);
     });
 }
@@ -732,6 +781,18 @@ mod tests {
             auto.contains('\u{200b}'),
             "видимый текст автолинkeys разорван: {auto}"
         );
+        // #2449: plain-ключ пути без схемы (как «(ключ blobs/…png);» из #2441)
+        // конвертируется в явную ссылку с фрагмент-href; хвосты ); — снаружи.
+        let key = soft_breaks_markdown(
+            "(ключ blobs/uwuwu/2441/6557a286-ca6d-4871-9e3a-7dc0baff2ae3-board-empty-2441.png); карточка",
+        );
+        assert!(
+            key.contains(
+                "](<#blobs/uwuwu/2441/6557a286-ca6d-4871-9e3a-7dc0baff2ae3-board-empty-2441.png>)"
+            ),
+            "ключ конвертирован в явную форму: {key}"
+        );
+        assert!(key.contains("); карточка"), "хвосты за ссылкой: {key}");
         let bare =
             soft_breaks_markdown("текст https://example.com/a_very_long_path/with_segments конец.");
         assert!(
