@@ -11,6 +11,8 @@ pub const SURFACE: Color32 = Color32::from_rgb(0x16, 0x1a, 0x1d);
 pub const SURFACE_HIGH: Color32 = Color32::from_rgb(0x1e, 0x23, 0x27);
 pub const SURFACE_HIGHEST: Color32 = Color32::from_rgb(0x26, 0x2c, 0x31);
 pub const BORDER: Color32 = Color32::from_rgb(0x26, 0x2b, 0x30);
+/// Заливка полей ввода макета: почти чёрная, темнее панелей (secondary container).
+pub const FIELD_BG: Color32 = Color32::from_rgb(0x0d, 0x10, 0x13);
 pub const TEXT: Color32 = Color32::from_rgb(0xed, 0xf0, 0xf3);
 pub const TEXT_DIM: Color32 = Color32::from_rgb(0x9c, 0xa5, 0xaf);
 pub const MINT: Color32 = Color32::from_rgb(0x8f, 0xd1, 0xb5);
@@ -119,22 +121,45 @@ pub fn apply(ctx: &egui::Context) {
     v.window_fill = alpha(SURFACE, 250);
     v.faint_bg_color = SURFACE_LOW;
     // Поля ввода макета — почти чёрные с волосной рамкой, не светло-серые.
-    v.extreme_bg_color = Color32::from_rgb(0x0d, 0x10, 0x13);
+    // text_edit_bg_color задаём явно: TextEdit красится именно им.
+    v.extreme_bg_color = FIELD_BG;
+    v.text_edit_bg_color = Some(FIELD_BG);
     v.override_text_color = Some(TEXT);
     v.selection.bg_fill = MINT;
-    v.selection.stroke = Stroke::new(1.0, ON_MINT);
+    // Фокус поля: рамка selection.stroke — mint, как hover макета
+    // (тёмный ON_MINT на тёмном поле не читался).
+    v.selection.stroke = Stroke::new(1.0, MINT);
     v.widgets.noninteractive.bg_fill = alpha(SURFACE_LOW, 215);
+    v.widgets.noninteractive.weak_bg_fill = alpha(SURFACE_LOW, 215);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    v.widgets.inactive.bg_fill = alpha(SURFACE, 235);
+    // Неактивные контролы (комбо, кнопки без своей заливки) — тем же
+    // тёмным полем, что и ввод: серые бары egui в макете отсутствуют.
+    // Важно: ButtonStyle красит рамку из weak_bg_fill, не bg_fill.
+    v.widgets.inactive.bg_fill = alpha(FIELD_BG, 242);
+    v.widgets.inactive.weak_bg_fill = alpha(FIELD_BG, 242);
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
     v.widgets.inactive.corner_radius = CornerRadius::ZERO;
-    v.widgets.hovered.bg_fill = SURFACE_HIGH;
+    v.widgets.hovered.bg_fill = alpha(SURFACE_HIGH, 240);
+    v.widgets.hovered.weak_bg_fill = alpha(SURFACE_HIGH, 240);
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, MINT);
     v.widgets.hovered.corner_radius = CornerRadius::ZERO;
-    v.widgets.active.bg_fill = SURFACE_HIGHEST;
+    v.widgets.active.bg_fill = alpha(SURFACE_HIGH, 250);
+    v.widgets.active.weak_bg_fill = alpha(SURFACE_HIGH, 250);
     v.widgets.active.bg_stroke = Stroke::new(1.0, MINT);
     v.widgets.active.corner_radius = CornerRadius::ZERO;
+    v.widgets.open.bg_fill = alpha(FIELD_BG, 250);
+    v.widgets.open.weak_bg_fill = alpha(FIELD_BG, 250);
+    v.widgets.open.bg_stroke = Stroke::new(1.0, MINT);
+    v.widgets.open.corner_radius = CornerRadius::ZERO;
     v.window_corner_radius = CornerRadius::ZERO;
     v.menu_corner_radius = CornerRadius::ZERO;
     ctx.set_visuals(v);
+
+    // Высота контролов макета (~34pt полей/комбо вместо щели 20pt egui):
+    // interact_size.y тянет TextEdit и ComboBox, button_padding — их
+    // внутренние поля (у TextEdit inner_margin берётся оттуда же).
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        style.spacing.interact_size.y = 34.0;
+        style.spacing.button_padding = egui::vec2(10.0, 7.0);
+    });
 }

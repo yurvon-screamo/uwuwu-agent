@@ -484,9 +484,11 @@ impl App {
         // рамка, поля кнопки меньше дефолтных (scoped-стиль, #2370).
         ui.scope(|ui| {
             let style = ui.style_mut();
-            style.visuals.widgets.inactive.bg_fill = theme::alpha(theme::SURFACE_HIGH, 140);
+            style.visuals.widgets.inactive.bg_fill = theme::alpha(theme::FIELD_BG, 235);
+            style.visuals.widgets.inactive.weak_bg_fill = theme::alpha(theme::FIELD_BG, 235);
             style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, theme::BORDER);
             style.visuals.widgets.hovered.bg_fill = theme::alpha(theme::SURFACE_HIGHEST, 180);
+            style.visuals.widgets.hovered.weak_bg_fill = theme::alpha(theme::SURFACE_HIGHEST, 180);
             style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, theme::MINT);
             style.spacing.button_padding = egui::vec2(10.0, 5.0);
             let resp = egui::ComboBox::from_id_salt("project_combo")
