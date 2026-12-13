@@ -5,8 +5,10 @@
 set -euo pipefail
 
 NAME="uwuwu-pg-test-$$"
-PORT=55432
 IMAGE="pgvector/pgvector:pg18"
+EXPLICIT_PORT="${PG_TEST_PORT:-}"
+PORT=""
+RUN_ERROR=""
 
 if command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
   ENGINE=podman
@@ -22,8 +24,63 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"$ENGINE" run -d --name "$NAME" -e POSTGRES_PASSWORD=testpass"123" \
-  -p "127.0.0.1:$PORT:5432" "$IMAGE" >/dev/null
+# Порт: PG_TEST_PORT задан — фиксированно он, без проб (не поднялся — громкий отказ);
+# не задан и 55432 свободен — прежний порт; 55432 занят (чужой процесс/прошлый
+# контейнер, параллельный запуск) — свободный выбирает движок, гонки пробы нет.
+port_occupied() {
+  (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1
+}
+
+run_container() {
+  local spec="$1" out
+  if out=$("$ENGINE" run -d --name "$NAME" -e POSTGRES_PASSWORD=testpass"123" \
+    -p "$spec" "$IMAGE" 2>&1 >/dev/null); then
+    return 0
+  fi
+  RUN_ERROR="$out"
+  printf '%s\n' "$out" >&2
+  return 1
+}
+
+start_random_port() {
+  run_container "127.0.0.1::5432" || return 1
+  local mapped
+  mapped=$("$ENGINE" port "$NAME" 5432 2>/dev/null | grep '^127\.0\.0\.1:' | head -n 1 || true)
+  PORT="${mapped##*:}"
+  case "$PORT" in
+    (*[!0-9]* | '')
+      echo "pg-test.sh: движок $ENGINE не отдал порт контейнера $NAME (port: ${mapped:-пусто})" >&2
+      return 1
+      ;;
+  esac
+}
+
+if [ -n "$EXPLICIT_PORT" ]; then
+  PORT="$EXPLICIT_PORT"
+  if ! run_container "127.0.0.1:$PORT:5432"; then
+    echo "pg-test.sh: не удалось поднять контейнер на заданном PG_TEST_PORT=$PORT" >&2
+    exit 1
+  fi
+elif port_occupied 55432; then
+  echo "pg-test.sh: порт 55432 занят — движок выберет свободный" >&2
+  if ! start_random_port; then
+    echo "pg-test.sh: движок не выбрал свободный порт" >&2
+    exit 1
+  fi
+elif run_container "127.0.0.1:55432:5432"; then
+  PORT=55432
+elif grep -qiE 'already in use|already allocated' <<<"$RUN_ERROR"; then
+  echo "pg-test.sh: порт 55432 заняли между пробой и запуском — движок выберет свободный" >&2
+  cleanup
+  if ! start_random_port; then
+    echo "pg-test.sh: движок не выбрал свободный порт" >&2
+    exit 1
+  fi
+else
+  echo "pg-test.sh: не удалось поднять контейнер на порту 55432" >&2
+  exit 1
+fi
+echo "pg-test.sh: engine=$ENGINE container=$NAME port=$PORT" >&2
 
 # Ждём готовности: pg_isready внутри контейнера (клиента на хосте может не быть).
 for _ in $(seq 1 60); do

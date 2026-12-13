@@ -100,11 +100,10 @@ async fn analyst_wave_runs_when_cup_full() {
 }
 
 #[tokio::test]
-async fn analyst_alive_guard_sees_second_turn() {
-    // Регресс #1231: outcome — атрибут последнего финала, при новом ходе
-    // не очищается. Аналитик на 2+ ходе (wakeup, busy=true, финал уже
-    // был) старым outcome-гвардом не замечался → дубль-волна поверх
-    // живого аналитика.
+async fn analyst_wave_runs_despite_busy_analyst_second_turn() {
+    // #2413: глобальный alive-гвард снят по слову владельца — аналитик
+    // на 2+ ходе (wakeup, busy=true, финал уже был) волну больше не
+    // блокирует; проекты не стопорят друг друга.
     let state = Arc::new(MemState(Mutex::default()));
     let sessions = Arc::new(FakeSessions::new());
     sessions.extra.lock().unwrap().push(fake_session(
@@ -121,8 +120,8 @@ async fn analyst_alive_guard_sees_second_turn() {
         7,
     );
     let spawned = u.tick().await.unwrap();
-    assert_eq!(spawned, 0, "живой аналитик (2+ ход) блокирует волну");
-    assert!(sessions.spawned.lock().unwrap().is_empty());
+    assert_eq!(spawned, 1, "волна идёт поверх busy-аналитика (#2413)");
+    assert_eq!(sessions.spawned.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -325,8 +324,10 @@ async fn analyst_master_recreated_on_checkout_divergence_1607() {
 }
 
 #[tokio::test]
-async fn analyst_alive_skip_and_parity() {
-    // живой аналитик — волна ждёт («живой» = ход в полёте, busy; #1231)
+async fn analyst_wave_runs_despite_busy_analyst() {
+    // Глобальный alive-гвард снят (#2413): живой busy-аналитик (ход в
+    // полёте, хоть чужого проекта) волну НЕ блокирует — проекты не
+    // стопорят друг друга; свой мастер — привязка/reuse ниже по тику.
     let state = Arc::new(MemState(Mutex::default()));
     let sessions = Arc::new(FakeSessions::with_live("analyst"));
     sessions
@@ -339,8 +340,11 @@ async fn analyst_alive_skip_and_parity() {
         state,
         sessions.clone(),
     );
-    assert_eq!(u.tick().await.unwrap(), 0, "живой аналитик — спавна нет");
-    assert!(sessions.spawned.lock().unwrap().is_empty());
+    assert_eq!(
+        u.tick().await.unwrap(),
+        1,
+        "busy-аналитик волну больше не глушит (#2413)"
+    );
 
     // живой ревьювер волну аналитика НЕ блокирует (парность ролей)
     let state2 = Arc::new(MemState(Mutex::default()));
