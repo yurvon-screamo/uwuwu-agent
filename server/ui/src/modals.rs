@@ -255,7 +255,7 @@ impl App {
                             label_id: Some(lab),
                         },
                         &mut self.goal_modal.status,
-                        &[("open", "В работе"), ("closed", "Активна")],
+                        &[("open", "Активна"), ("closed", "Достигнута")],
                     );
                 });
                 field(ui, "Название", |ui, lab| {
@@ -379,14 +379,21 @@ impl App {
                                 label_id: Some(lab),
                             },
                             &mut self.cron_modal.agent,
+                            // E3 #2425 (ревью плана, раунд 1): источник правды —
+                            // доменный enum Agent (agent_name в usecase):
+                            // 8 спавнящихся ролей. «design» не Agent (стадию
+                            // ведёт developer), вымышленных имён макета нет;
+                            // значение вне списка text_combo подмешает первым.
+                            // Умолчание нового крона — developer (дефолт сервера).
                             [
                                 "developer",
-                                "design",
-                                "analyst",
-                                "tester",
                                 "plan-reviewer",
                                 "code-quality-reviewer",
+                                "tester",
                                 "test-reviewer",
+                                "dreamer",
+                                "analyst",
+                                "analyst-reviewer",
                             ]
                             .iter()
                             .map(|s| s.to_string())

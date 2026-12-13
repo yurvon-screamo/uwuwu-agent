@@ -164,10 +164,15 @@ impl App {
     }
 
     fn goal_row(&mut self, ui: &mut egui::Ui, g: &GoalRow) -> RowAction {
+        // B3 #2425 (ревью плана, раунд 1): бинарный словарь носителя —
+        // open=«Активна» (слово владельца дословно про open), closed=
+        // «Достигнута». Избыток макета («В работе», «На паузе» —
+        // отдельные статусы макета при бинарном домене) вынесен списком
+        // для Stitch, домен не расширяем.
         let (label, pill) = if g.status == "closed" {
-            ("Активна", theme::pill(theme::SUCCESS))
+            ("Достигнута", theme::pill(theme::SUCCESS))
         } else {
-            ("В работе", theme::pill(theme::MINT))
+            ("Активна", theme::pill(theme::MINT))
         };
         let mut action = RowAction::None;
         panel_frame(
