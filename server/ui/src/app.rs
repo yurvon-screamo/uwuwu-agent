@@ -71,7 +71,6 @@ pub(crate) enum Tab {
     Goals,
     Schedule,
     Docs,
-    Connections,
 }
 
 /// Экран приложения (#2416): вход, общий список проектов, workspace
@@ -84,6 +83,7 @@ pub(crate) enum Screen {
     Workspace,
     Experience,
     Devices,
+    Connections,
 }
 
 /// Состояние загрузки общего списка проектов (#2416, C3): ошибка
@@ -105,7 +105,7 @@ pub(crate) enum DevicesLoad {
     Failed(String),
 }
 
-/// Состояние загрузки вкладки подключений (#2375): образец
+/// Состояние загрузки экрана подключений (#2375): образец
 /// ProjectsLoad — пустой список при Loading не вспыхивает.
 #[derive(PartialEq)]
 pub(crate) enum ConnectionsLoad {
@@ -505,7 +505,14 @@ impl App {
     pub(crate) fn refresh_connections(&self) {
         self.api.spawn_connections(self.tx());
     }
-    /// Первая загрузка вкладки (#2375): клик по вкладке ставит
+    /// Вход на глобальный экран подключений (#2476): реестр OAuth —
+    /// серверный, не проектный; экран живёт в общей шапке рядом с
+    /// устройствами (паттерн #2415), а не вкладкой Workspace (#2375).
+    pub(crate) fn open_connections(&mut self) {
+        self.screen = Screen::Connections;
+        self.load_connections();
+    }
+    /// Первая загрузка экрана (#2375): вход ставит
     /// Loading, чтобы пустой список не вспыхнул до ответа.
     pub(crate) fn load_connections(&mut self) {
         self.connections_load = ConnectionsLoad::Loading;
@@ -564,6 +571,11 @@ impl App {
                 self.refresh_devices();
                 return;
             }
+            Screen::Connections => {
+                self.poll_in_flight = true;
+                self.refresh_connections();
+                return;
+            }
             Screen::Workspace => {}
         }
         self.poll_in_flight = true;
@@ -580,7 +592,6 @@ impl App {
             // Вики (#2414): автоопрос не перечитывает дерево — черновик
             // и открытый снимок живут до явного перечитания/сохранения.
             Tab::Docs => {}
-            Tab::Connections => self.refresh_connections(),
         }
     }
 
@@ -873,7 +884,6 @@ impl App {
             (Tab::Goals, "Цели"),
             (Tab::Schedule, "Расписание"),
             (Tab::Docs, "Документация"),
-            (Tab::Connections, "Подключения"),
         ] {
             let active = self.tab == tab;
             let text =
@@ -893,7 +903,6 @@ impl App {
                     Tab::Goals => self.refresh_goals(),
                     Tab::Schedule => self.refresh_crons(),
                     Tab::Docs => {}
-                    Tab::Connections => self.load_connections(),
                 }
             }
         }
@@ -1041,6 +1050,11 @@ impl eframe::App for App {
                 self.devices_view(ui);
                 self.modals(ui.ctx());
             }
+            Screen::Connections => {
+                self.projects_top_bar(ui, Screen::Connections);
+                self.connections_view(ui);
+                self.modals(ui.ctx());
+            }
             Screen::Workspace => {
                 self.top_bar(ui);
                 match self.tab {
@@ -1048,7 +1062,6 @@ impl eframe::App for App {
                     Tab::Goals => self.goals_view(ui),
                     Tab::Schedule => self.schedule_view(ui),
                     Tab::Docs => self.wiki_docs_view(ui),
-                    Tab::Connections => self.connections_view(ui),
                 }
                 self.modals(ui.ctx());
             }
@@ -1292,12 +1305,12 @@ impl App {
         };
     }
 
-    /// Сид вкладки «Подключения» (#2375).
+    /// Сид экрана «Подключения» (#2375, глобальный с #2476).
     pub fn debug_seed_connections(&mut self, rows: Vec<ConnectionRow>) {
         self.debug_workspace_seed();
         self.connections = rows;
         self.connections_load = ConnectionsLoad::Loaded;
-        self.tab = Tab::Connections;
+        self.screen = Screen::Connections;
         self.card = None;
     }
 
@@ -1306,7 +1319,7 @@ impl App {
         self.debug_workspace_seed();
         self.connections = Vec::new();
         self.connections_load = ConnectionsLoad::Failed(error.to_string());
-        self.tab = Tab::Connections;
+        self.screen = Screen::Connections;
         self.card = None;
     }
 
@@ -1314,7 +1327,7 @@ impl App {
     pub fn debug_open_connection_register(&mut self) {
         self.debug_workspace_seed();
         self.connections_load = ConnectionsLoad::Loaded;
-        self.tab = Tab::Connections;
+        self.screen = Screen::Connections;
         self.card = None;
         self.connection_modal = ConnectionModal {
             open: true,
@@ -1334,7 +1347,7 @@ impl App {
     /// Сид подтверждения удаления подключения (#2375).
     pub fn debug_open_connection_delete(&mut self, client_id: &str, name: &str) {
         self.debug_workspace_seed();
-        self.tab = Tab::Connections;
+        self.screen = Screen::Connections;
         self.card = None;
         self.delete_confirm = Some((client_id.to_string(), name.to_string()));
     }

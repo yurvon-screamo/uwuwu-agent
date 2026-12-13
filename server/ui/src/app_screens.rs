@@ -9,23 +9,6 @@ use crate::theme;
 use crate::widgets;
 use egui::{RichText, ScrollArea};
 
-/// Пункт верхней навигации шапки проектов (#2414): активный — подсвечен.
-fn top_nav_button(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
-    let btn = egui::Button::new(RichText::new(label).color(if active {
-        theme::TEXT
-    } else {
-        theme::TEXT_DIM
-    }))
-    .fill(if active {
-        theme::SURFACE_HIGHEST
-    } else {
-        egui::Color32::TRANSPARENT
-    })
-    .stroke(egui::Stroke::NONE)
-    .corner_radius(egui::CornerRadius::ZERO);
-    ui.add(btn).clicked()
-}
-
 impl App {
     /// Экран входа (#2416): центрированная панель, только пароль
     /// (под паролем бэкенд знает пароль из env), Enter отправляет.
@@ -283,9 +266,9 @@ impl App {
         }
     }
 
-    /// Шапка глобальных экранов (#2416, #2415, #2414): ◈ uwuwu, пункты
-    /// «Проекты»/«Устройства»/«Опыт» с активным по текущему экрану,
-    /// «Выйти» справа; OAuth не рендерится мёртвой кнопкой — контур #2375.
+    /// Шапка глобальных экранов (#2416, #2415, #2414, #2476): ◈ uwuwu,
+    /// пункты «Проекты»/«Устройства»/«Подключения»/«Опыт» с активным
+    /// по текущему экрану, «Выйти» справа.
     pub(crate) fn projects_top_bar(&mut self, ui: &mut egui::Ui, current: Screen) {
         egui::Panel::top("projects_top")
             .frame(
@@ -315,21 +298,36 @@ impl App {
                             .color(theme::MINT),
                     );
                     ui.separator();
-                    if top_nav_button(ui, "Проекты", current == Screen::Projects)
-                        && current != Screen::Projects
-                    {
+                    let nav = |ui: &mut egui::Ui, text: &str, active: bool| {
+                        let (fill, fg) = if active {
+                            (theme::SURFACE_HIGHEST, theme::TEXT)
+                        } else {
+                            (egui::Color32::TRANSPARENT, theme::TEXT_DIM)
+                        };
+                        let btn = egui::Button::new(RichText::new(text).color(fg))
+                            .fill(fill)
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(egui::CornerRadius::ZERO);
+                        ui.add(btn).clicked()
+                    };
+                    // Глобальная навигация: Проекты, Устройства,
+                    // Подключения и Опыт — экраны вне workspace.
+                    let on_projects = current == Screen::Projects;
+                    let on_devices = current == Screen::Devices;
+                    let on_connections = current == Screen::Connections;
+                    let on_experience = current == Screen::Experience;
+                    if nav(ui, "Проекты", on_projects) && !on_projects {
                         self.screen = Screen::Projects;
                         self.projects_load = ProjectsLoad::Loading;
                         self.refresh_projects();
                     }
-                    if top_nav_button(ui, "Устройства", current == Screen::Devices)
-                        && current != Screen::Devices
-                    {
+                    if nav(ui, "Устройства", on_devices) && !on_devices {
                         self.open_devices();
                     }
-                    if top_nav_button(ui, "Опыт", current == Screen::Experience)
-                        && current != Screen::Experience
-                    {
+                    if nav(ui, "Подключения", on_connections) && !on_connections {
+                        self.open_connections();
+                    }
+                    if nav(ui, "Опыт", on_experience) && !on_experience {
                         self.screen = Screen::Experience;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
