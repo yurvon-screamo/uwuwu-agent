@@ -38,52 +38,138 @@ pub fn soft_breaks(text: &str) -> String {
 }
 
 /// Тот же мягкий разрыв для markdown-тел (#2397-overflow-2): адреса
-/// ссылок (`](…)`) и автолинков (`<https://…>`) копируются дословно —
-/// ZWSP внутри href ломал бы переход; весь прочий текст (включая код)
-/// получает точки переноса как в [`soft_breaks`].
+/// ссылок (`](…)`) копируются дословно — ZWSP внутри href ломал бы
+/// переход; весь прочий текст (включая код) получает точки переноса
+/// как в [`soft_breaks`].
+///
+/// Bare-URL и автолинkeys (`<https://…>`) переписываются в явную
+/// форму `](<url>)` с мягко разорванным видимым текстом
+/// (#2397-overflow-4, скрин владельца): родной autolink commonmark
+/// рисует первую строку ссылки уезжающей влево за панель, а явная
+/// форма врапается внутри (доказано снапшотом board-card).
 pub fn soft_breaks_markdown(md: &str) -> String {
+    fn emit_link(out: &mut String, url: &str) {
+        out.push('[');
+        out.push_str(&soft_breaks(url));
+        out.push_str("](<");
+        out.push_str(url);
+        out.push_str(">)");
+    }
     let mut out = String::with_capacity(md.len() + 16);
     let mut word = 0usize;
     let mut chars = md.chars().peekable();
     let mut in_link_dest = false;
-    let mut in_autolink = false;
+    let mut in_code = false;
+    let mut in_fence = false;
+    let mut in_link_text = false;
+    let mut at_token_start = true;
+    let mut at_line_start = true;
     while let Some(ch) = chars.next() {
         if in_link_dest {
             out.push(ch);
             if ch == ')' {
                 in_link_dest = false;
                 word = 0;
+                at_token_start = false;
             }
+            at_line_start = ch == '\n';
             continue;
         }
-        if in_autolink {
-            out.push(ch);
-            if ch == '>' {
-                in_autolink = false;
-                word = 0;
+        if at_line_start && ch == '`' && chars.peek() == Some(&'`') {
+            let mut peek2 = chars.clone();
+            peek2.next();
+            if peek2.peek() == Some(&'`') {
+                chars.next();
+                chars.next();
+                out.push_str("```");
+                in_fence = !in_fence;
+                at_line_start = false;
+                at_token_start = false;
+                continue;
             }
+        }
+        if !in_fence && ch == '`' {
+            push_soft_break(&mut out, ch, &mut word);
+            in_code = !in_code;
+            at_token_start = false;
+            at_line_start = false;
             continue;
         }
-        if ch == '(' && out.ends_with(']') {
-            out.push(ch);
-            in_link_dest = true;
-            word = 0;
-            continue;
-        }
-        if ch == '<' {
+        if !in_fence && !in_code && ch == '<' && !in_link_text {
             let ahead: String = chars
                 .clone()
                 .take_while(|c| *c != '>' && !c.is_whitespace())
                 .take(220)
                 .collect();
             if ahead.contains("://") {
-                out.push(ch);
-                in_autolink = true;
+                for _ in 0..ahead.chars().count() {
+                    chars.next();
+                }
+                chars.next(); // закрывающий '>'
+                emit_link(&mut out, &ahead);
                 word = 0;
+                at_token_start = false;
+                at_line_start = false;
                 continue;
             }
         }
+        if !in_fence && !in_code && !in_link_text && at_token_start && (ch == 'h' || ch == 'w') {
+            let rest: String = chars
+                .clone()
+                .take_while(|c| !c.is_whitespace() && *c != '<')
+                .take(500)
+                .collect();
+            let full = format!("{ch}{rest}");
+            if full.starts_with("http://")
+                || full.starts_with("https://")
+                || full.starts_with("www.")
+            {
+                let mut trimmed = full.as_str();
+                while let Some(last) = trimmed.chars().last() {
+                    let unbalanced_paren =
+                        last == ')' && trimmed.matches(')').count() > trimmed.matches('(').count();
+                    if matches!(last, '.' | ',' | ';' | ':' | '!' | '?') || unbalanced_paren {
+                        trimmed = &trimmed[..trimmed.len() - last.len_utf8()];
+                    } else {
+                        break;
+                    }
+                }
+                if trimmed.chars().count() >= 8 {
+                    for _ in 1..trimmed.chars().count() {
+                        chars.next();
+                    }
+                    let href = if let Some(stripped) = trimmed.strip_prefix("www.") {
+                        format!("https://www.{stripped}")
+                    } else {
+                        trimmed.to_string()
+                    };
+                    emit_link(&mut out, &href);
+                    out.push_str(&full[trimmed.len()..]);
+                    word = 0;
+                    at_token_start = false;
+                    at_line_start = false;
+                    continue;
+                }
+            }
+        }
+        if !in_fence && !in_code {
+            if ch == '[' {
+                in_link_text = true;
+            } else if ch == ']' {
+                in_link_text = false;
+            }
+        }
+        if ch == '(' && out.ends_with(']') && !in_code && !in_fence {
+            out.push(ch);
+            in_link_dest = true;
+            word = 0;
+            at_token_start = false;
+            at_line_start = false;
+            continue;
+        }
         push_soft_break(&mut out, ch, &mut word);
+        at_token_start = ch.is_whitespace();
+        at_line_start = ch == '\n';
     }
     out
 }
@@ -628,7 +714,24 @@ mod tests {
         );
         assert!(out.contains('\u{200b}'), "plain-токен разорван: {out}");
         let auto = soft_breaks_markdown(" <https://example.com/a_very_long_path_here> ");
-        assert_eq!(auto.trim(), "<https://example.com/a_very_long_path_here>");
+        assert!(
+            auto.contains("](<https://example.com/a_very_long_path_here>)"),
+            "автолинк переписан в явную форму с дословным href: {auto}"
+        );
+        assert!(
+            auto.contains('\u{200b}'),
+            "видимый текст автолинkeys разорван: {auto}"
+        );
+        let bare =
+            soft_breaks_markdown("текст https://example.com/a_very_long_path/with_segments конец.");
+        assert!(
+            bare.contains("](<https://example.com/a_very_long_path/with_segments>)"),
+            "bare URL конвертирован, href дословный: {bare}"
+        );
+        assert!(
+            bare.ends_with("конец."),
+            "хвостовая пунктуация не в href: {bare}"
+        );
         assert_eq!(soft_breaks("короткое слово"), "короткое слово");
     }
 
