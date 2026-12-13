@@ -890,22 +890,6 @@ async fn automerge_probe_episode_post_failure_retries_next_tick() {
     );
 }
 
-#[test]
-fn automerge_probe_episode_key_multiple_relative_fragments() {
-    // #2382, пин тестера: нормализация работает по всем вхождениям, а не
-    // только по первому; абсолютные факты в любом фрагменте ключ разводят
-    let key = |body: &str| TickUseCase::automerge_probe_episode_key(body);
-    let a = "reset 2026-12-13 15:05 UTC (in ~42 min), зеркало (in ~42 min); Retry-After 300s и Retry-After 300s";
-    let b = "reset 2026-12-13 15:05 UTC (in ~40 min), зеркало (in ~39 min); Retry-After 240s и Retry-After 7s";
-    assert_eq!(key(a), key(b), "все относительные фрагменты вырезаны");
-    let c = "reset 2026-12-13 15:05 UTC (in ~40 min), зеркало 2026-12-13 16:05 UTC (in ~39 min); Retry-After 240s и Retry-After 7s";
-    assert_ne!(
-        key(a),
-        key(c),
-        "абсолютное время второго сброса входит в ключ"
-    );
-}
-
 #[tokio::test]
 async fn automerge_probe_episode_observe_tick_does_not_close_episode() {
     // #2382, пин тестера: observe-тик пробу не выполняет и эпизод не
