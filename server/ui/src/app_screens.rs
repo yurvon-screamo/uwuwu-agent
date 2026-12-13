@@ -271,7 +271,20 @@ impl App {
     }
 
     fn projects_body(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(20.0);
+        // Вертикальное центрирование блока при малом числе проектов
+        // (#2443 L4): блок (шапка ~110px + сетка по строкам ~84px)
+        // ставится в середину доступной высоты; длинный список —
+        // без сдвига (кламп снизу в 20px базового отступа).
+        let center_pad =
+            if matches!(self.projects_load, ProjectsLoad::Loaded) && !self.projects.is_empty() {
+                let cols = if ui.available_width() >= 900.0 { 2 } else { 1 } as f32;
+                let rows = (self.projects.len() as f32 / cols).ceil();
+                let block_h = 110.0 + rows * 84.0;
+                ((ui.available_height() - block_h) / 2.0).clamp(0.0, 320.0)
+            } else {
+                0.0
+            };
+        ui.add_space(20.0 + center_pad);
         widgets::eyebrow(ui, "◈", "ПРОЕКТЫ");
         ui.add_space(6.0);
         match &self.projects_load {
@@ -300,10 +313,6 @@ impl App {
                 if n == 0 {
                     self.projects_empty(ui);
                 } else {
-                    // Баланс пустого пространства (#2443 ревью C2): на
-                    // высоком экране карточки не липнут к шапке с пустой
-                    // областью снизу — сетка начинается ниже.
-                    ui.add_space((ui.available_height() * 0.18).clamp(0.0, 160.0));
                     self.projects_grid(ui);
                 }
             }

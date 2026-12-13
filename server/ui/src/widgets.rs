@@ -280,25 +280,101 @@ fn split_block_images(md: &str) -> Vec<MdSeg> {
     }
 }
 
-/// Первый блочный embed в тексте: (alt, url, (конец embed, длина до него…)).
-/// Возвращает также позицию начала embed для разреза — упаковываем в consumed.
+/// Внутри ли fenced code block позиция `pos` в начале строки:
+/// состояние — чётность строк-заборов ``` перед позицией.
+fn inside_fence(s: &str) -> impl Fn(usize) -> bool + '_ {
+    move |pos: usize| {
+        let mut in_fence = false;
+        for line in s[..pos].lines() {
+            if line.trim_start().starts_with("```") {
+                in_fence = !in_fence;
+            }
+        }
+        in_fence
+    }
+}
+
+/// Разбор destination картинки после `](`: url (в <…> или голый, со
+/// сбалансированными скобками) и опциональный заголовок в кавычках.
+/// Возвращает (url, байт после закрывающей скобки embed).
+fn parse_image_dest(dest: &str) -> Option<(String, usize)> {
+    let mut i = 0usize;
+    let bytes = dest.as_bytes();
+    let skip_ws = |i: &mut usize| {
+        while *i < bytes.len() && (bytes[*i] as char).is_whitespace() {
+            *i += 1;
+        }
+    };
+    skip_ws(&mut i);
+    let url = if bytes.get(i) == Some(&b'<') {
+        let end = dest[i..].find('>')? + i;
+        let u = dest[i + 1..end].to_string();
+        i = end + 1;
+        u
+    } else {
+        let start = i;
+        let mut depth = 0i32;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'(' => depth += 1,
+                b')' => {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                }
+                b if (b as char).is_whitespace() && depth == 0 => break,
+                _ => {}
+            }
+            i += 1;
+        }
+        if depth != 0 {
+            return None;
+        }
+        dest[start..i].to_string()
+    };
+    skip_ws(&mut i);
+    // Опциональный заголовок: "…", '…' или (…) — до закрывающей скобки embed.
+    match bytes.get(i) {
+        Some(&b'"') | Some(&b'\'') => {
+            let q = bytes[i];
+            i += 1;
+            while i < bytes.len() && bytes[i] != q {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                return None;
+            }
+            i += 1;
+            skip_ws(&mut i);
+        }
+        Some(&b'(') => {
+            let end = dest[i..].find(')')? + i;
+            i = end + 1;
+            skip_ws(&mut i);
+        }
+        _ => {}
+    }
+    if bytes.get(i) != Some(&b')') {
+        return None;
+    }
+    Some((url, i + 1))
+}
+
+/// Первый блочный embed вне fenced-блоков: (alt, url, (конец, начало)).
 fn find_block_image(s: &str) -> Option<(String, String, (usize, usize))> {
     let mut from = 0;
     while let Some(rel) = s[from..].find("![") {
         let bang = from + rel;
-        if bang > 0 && !s[..bang].ends_with('\n') {
+        if (bang > 0 && !s[..bang].ends_with('\n')) || inside_fence(s)(bang) {
             from = bang + 2;
             continue;
         }
         let after_alt = &s[bang + 2..];
         let alt_end = after_alt.find("](")?;
         let alt = after_alt[..alt_end].to_string();
-        let dest = &after_alt[alt_end + 2..];
-        let url_end = dest.find(')')?;
-        let url = dest[..url_end]
-            .trim_matches(|c| c == '<' || c == '>')
-            .to_string();
-        let total = bang + 2 + alt_end + 2 + url_end + 1;
+        let (url, consumed_dest) = parse_image_dest(&after_alt[alt_end + 2..])?;
+        let total = bang + 2 + alt_end + 2 + consumed_dest;
         return Some((alt, url, (total, bang)));
     }
     None
@@ -339,7 +415,13 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
                     });
                 }
                 ui.add_space(4.0);
-                ui.label(RichText::new(caption).size(12.0).color(theme::TEXT_DIM));
+                // Статическая подсказка открытия (#2443 L2): на тач-устройствах
+                // hover нет, аффорданс должен читаться без курсора.
+                ui.label(
+                    RichText::new(format!("{caption} — открывается по клику"))
+                        .size(12.0)
+                        .color(theme::TEXT_DIM),
+                );
             });
         });
     ui.add_space(8.0);
@@ -394,7 +476,17 @@ pub fn pill_pack(ui: &mut egui::Ui, max_w: f32, items: Vec<(String, Pill)>) {
             .x
         }) + pad // поля пилюли ×2 + рамка
     };
-    let (items, hidden) = pill_capped(items, max_w, &text_w, compact);
+    // Раскрытие «+N» по клику (#2443 L3): состояние — egui memory по
+    // авто-id пака; доступно и с тача/клавиатуры, не только hover.
+    let expand_id = ui.next_auto_id().with("pill_expand");
+    let expanded = ui
+        .ctx()
+        .data_mut(|d| *d.get_temp_mut_or_default::<bool>(expand_id));
+    let (items, hidden) = if expanded {
+        (items, Vec::new())
+    } else {
+        pill_capped(items, max_w, &text_w, compact)
+    };
     let overflow = if hidden.is_empty() {
         None
     } else {
@@ -416,7 +508,20 @@ pub fn pill_pack(ui: &mut egui::Ui, max_w: f32, items: Vec<(String, Pill)>) {
                 } else {
                     let resp = pill_sized(ui, t, p, compact);
                     if overflow.as_deref() == Some(t.as_str()) {
-                        resp.on_hover_text(format!("Ещё свойства: {}", hidden.join(", ")));
+                        resp.clone()
+                            .on_hover_text(format!("Ещё свойства: {}", hidden.join(", ")));
+                        let click = resp.clone().interact(Sense::click());
+                        let was_clicked = click.clicked();
+                        click.clone().accessible_name(format!(
+                            "Ещё свойства: {}. Показать все",
+                            hidden.join(", ")
+                        ));
+                        click.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if was_clicked {
+                            ui.ctx().data_mut(|d| {
+                                *d.get_temp_mut_or_default::<bool>(expand_id) = true;
+                            });
+                        }
                     }
                 }
             }
@@ -1041,6 +1146,22 @@ mod tests {
             }
             MdSeg::Text(_) => panic!("ожидалась картинка"),
         }
+        // Заголовок у destination и скобка внутри голого URL (#2443 L1).
+        let titled = split_block_images("![x](https://e.test/a_(b).png \"Заголовок\")");
+        match &titled[0] {
+            MdSeg::Image { url, .. } => assert_eq!(url, "https://e.test/a_(b).png"),
+            MdSeg::Text(_) => panic!("ожидалась картинка с заголовком"),
+        }
+        // Внутри fenced code block embed не вынимается из кода.
+        let fenced = split_block_images("```\n![x](u)\n```\n\n![y](v)");
+        let urls: Vec<&str> = fenced
+            .iter()
+            .filter_map(|s| match s {
+                MdSeg::Image { url, .. } => Some(url.as_str()),
+                MdSeg::Text(_) => None,
+            })
+            .collect();
+        assert_eq!(urls, vec!["v"], "fenced embed остался текстом: {urls:?}");
     }
 
     /// Узкая колонка: длинная пилюля идёт в свою строку с флагом переноса,
