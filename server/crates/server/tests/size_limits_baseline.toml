@@ -104,7 +104,7 @@
 "server/crates/usecase/src/pipeline/spawn_carrier_tests.rs" = 299
 "server/crates/usecase/src/pipeline/stall_action.rs" = 271
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
-"server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 886
+"server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 961
 "server/crates/usecase/src/pipeline/tick_tests/class_pair.rs" = 345
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 505
 "server/crates/usecase/src/pipeline/tick_tests/cup.rs" = 1246
