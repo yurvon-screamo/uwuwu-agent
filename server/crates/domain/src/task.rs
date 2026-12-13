@@ -143,6 +143,13 @@ impl Status {
     /// тронуты.
     pub fn can_transition_with(from: Self, to: Self, direct: bool, depth: Depth) -> bool {
         use Status as S;
+        // Дизайн-стадий у direct/fast в маршруте нет (#2373): вход в
+        // Design/ReviewPlan им запрещён каноном, а не только UI.
+        // Идемпотентная переустановка (from == to) не блокируется.
+        if from != to && (direct || depth == Depth::Fast) && matches!(to, S::Design | S::ReviewPlan)
+        {
+            return false;
+        }
         if depth.is_short()
             && matches!(
                 (from, to),
@@ -1524,6 +1531,28 @@ mod tests {
         t.transition(S::ReviewResult).expect("канонный ход");
         assert!(t.transition(S::UserReview).is_ok());
         assert_eq!(t.status(), S::UserReview);
+        // #2373: дизайн-стадий у direct/fast в маршруте нет — канон
+        // запрещает вход в Design/ReviewPlan, у Lite дизайн остаётся.
+        for (direct, depth) in [
+            (false, Depth::Fast),
+            (true, Depth::Full),
+            (true, Depth::Lite),
+        ] {
+            for to in [S::Design, S::ReviewPlan] {
+                assert!(
+                    !S::can_transition_with(S::Todo, to, direct, depth),
+                    "direct={direct} depth={depth:?}: вход в {to:?} запрещён"
+                );
+            }
+        }
+        assert!(
+            S::can_transition_with(S::Todo, S::Design, false, Depth::Lite),
+            "Lite: дизайн в маршруте"
+        );
+        assert!(
+            S::can_transition_with(S::Design, S::Design, true, Depth::Fast),
+            "идемпотентная переустановка не блокируется"
+        );
         // легаси-мост: булев флаг = Fast, снятие флага = Full
         assert_eq!(Depth::from_fact_track(true), Depth::Fast);
         assert_eq!(Depth::from_fact_track(false), Depth::Full);

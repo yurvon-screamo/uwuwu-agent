@@ -102,9 +102,6 @@ fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> 
         "fast" => uwuwu_domain::Depth::Fast,
         _ => uwuwu_domain::Depth::Full,
     };
-    // Direct/fast строки не ходят в дизайн-стадии (#2373): канон их не
-    // запрещает, но маршрута у таких строк там нет — кнопки не показываем.
-    let no_design = card.direct || depth == uwuwu_domain::Depth::Fast;
     STATUS_PAIRS
         .iter()
         .map(|(s, _)| *s)
@@ -112,7 +109,6 @@ fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> 
             *to != current
                 && *to != S::NeedsAttention
                 && *to != S::Deleted
-                && !(no_design && matches!(*to, S::Design | S::ReviewPlan))
                 && S::can_transition_with(current, *to, card.direct, depth)
         })
         .collect()
