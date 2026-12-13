@@ -4,6 +4,10 @@
 //! tasks/ (запись, вьюхи), crons/, search/.
 
 mod attachment_guard;
+mod attachment_meta;
+pub mod attachments;
+mod attachments_link;
+mod attachments_write;
 pub mod blobs;
 pub mod compact;
 pub mod cron_journal;
@@ -39,6 +43,10 @@ mod spawn_model_tests;
 pub mod spawn_models;
 mod tasks;
 
+pub use attachments::{
+    AttachmentMeta, AttachmentReceipt, AttachmentRepo, AttachmentReserveReceipt, AttachmentState,
+    AttachmentUseCase,
+};
 pub use blobs::{
     BlobLimits, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase,
 };

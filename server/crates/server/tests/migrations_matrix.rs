@@ -20,7 +20,7 @@ async fn tables_and_version(pool: &deadpool_postgres::Pool) -> (i64, i32) {
             "SELECT count(*) FROM information_schema.tables \
              WHERE table_schema = 'public' AND table_name IN \
              ('wiki_docs','wiki_doc_revisions','db_meta','search_chunks','search_meta',
-              'tasks','task_comments','task_body_revisions','task_sessions','task_events','goals','server_state')",
+              'tasks','task_comments','task_body_revisions','task_sessions','task_events','goals','server_state','attachments')",
             &[],
         )
         .await
@@ -40,10 +40,13 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
         return;
     };
     let (tables, version) = tables_and_version(&pg.pool).await;
-    assert_eq!(tables, 12, "V1-V9 применились на пустой БД");
     assert_eq!(
-        version, 9,
-        "версия схемы V9 (comment channels, #2399; V8 — closed_at, #2410)"
+        tables, 13,
+        "V1-V10 применились на пустой БД (V8 closed_at, V9 каналы, V10 вложения)"
+    );
+    assert_eq!(
+        version, 10,
+        "версия схемы V10 (attachments, #2374; V9 — каналы #2399)"
     );
 
     db::migrations::migrate(&pg.url)
@@ -136,7 +139,7 @@ async fn parallel_migrations_converge() {
             .await
             .ok();
         client
-            .execute("DROP TABLE search_chunks, search_meta, wiki_doc_revisions, wiki_docs, db_meta, task_comments, task_body_revisions, task_sessions, task_events, goals, tasks, server_state CASCADE", &[])
+            .execute("DROP TABLE attachments, search_chunks, search_meta, wiki_doc_revisions, wiki_docs, db_meta, task_comments, task_body_revisions, task_sessions, task_events, goals, tasks, server_state CASCADE", &[])
             .await
             .expect("reset schema");
     }
@@ -147,8 +150,8 @@ async fn parallel_migrations_converge() {
     a.expect("первый прогон");
     b.expect("второй прогон под тем же lock");
     let (tables, version) = tables_and_version(&pg.pool).await;
-    assert_eq!(tables, 12);
-    assert_eq!(version, 9);
+    assert_eq!(tables, 13);
+    assert_eq!(version, 10);
     pg.cleanup().await;
 }
 
@@ -167,10 +170,20 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
             .execute("ALTER TABLE task_comments DROP COLUMN channel", &[])
             .await
             .expect("снять колонку канала (состояние V8)");
+        // Refinery требует непрерывной истории: снять надо и V10
+        // вложений мастера, иначе удалённая строка V9 посреди истории —
+        // divergent. Таблицу вложений тоже сносим — V10 пересоздаст.
         client
-            .execute("DELETE FROM refinery_schema_history WHERE version = 9", &[])
+            .execute("DROP TABLE attachments", &[])
             .await
-            .expect("история V9 снята");
+            .expect("снять таблицу вложений (состояние V8)");
+        client
+            .execute(
+                "DELETE FROM refinery_schema_history WHERE version >= 9",
+                &[],
+            )
+            .await
+            .expect("история V9+V10 снята");
         client
             .execute(
                 "INSERT INTO tasks (number, project, title, status) VALUES (2399, 'uwuwu', 'probe', 'In Progress')",

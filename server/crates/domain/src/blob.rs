@@ -45,6 +45,32 @@ impl BlobKey {
     }
 }
 
+/// Идентификатор вложения (#2374): uuid v4, адрес вечного URL
+/// `/attachments/<id>`. Парсер валидирует форму без внешних зависимостей
+/// (домен — ноль крейтов): 8-4-4-4-12 hex, версия 4 и вариант [89ab].
+/// Генерация — uuid-крейт юзкейс-слоя, домен только проверяет канон.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AttachmentId(String);
+
+impl AttachmentId {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let raw = raw.trim();
+        let bytes = raw.as_bytes();
+        let wellformed = bytes.len() == 36
+            && bytes.iter().enumerate().all(|(i, b)| match i {
+                8 | 13 | 18 | 23 => *b == b'-',
+                14 => *b == b'4',
+                19 => matches!(*b, b'8' | b'9' | b'a' | b'b' | b'A' | b'B'),
+                _ => b.is_ascii_hexdigit(),
+            });
+        wellformed.then(|| Self(raw.to_ascii_lowercase()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +120,31 @@ mod tests {
             "control-символ"
         );
         assert!(BlobKey::parse_read("assets/./x").is_none(), "точка-сегмент");
+    }
+
+    #[test]
+    fn attachment_id_parses_only_uuid_v4_shape() {
+        let id = AttachmentId::parse("3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b").expect("v4 валиден");
+        assert_eq!(id.as_str(), "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b");
+        assert_eq!(
+            AttachmentId::parse("3F8A1C2E-4B5D-4E6F-8A9B-0C1D2E3F4A5B")
+                .expect("верхний регистр")
+                .as_str(),
+            "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b"
+        );
+        for junk in [
+            "3f8a1c2e-4b5d-1e6f-8a9b-0c1d2e3f4a5b", // не версия 4
+            "3f8a1c2e-4b5d-4e6f-1a9b-0c1d2e3f4a5b", // вариант вне [89ab]
+            "3f8a1c2e4b5d4e6f8a9b0c1d2e3f4a5b",
+            "not-a-uuid",
+            "../etc/passwd",
+            "",
+        ] {
+            assert!(
+                AttachmentId::parse(junk).is_none(),
+                "мусор отклонён: {junk}"
+            );
+        }
     }
 
     #[test]

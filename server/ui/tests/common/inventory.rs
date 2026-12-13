@@ -1,4 +1,6 @@
-use super::factories::{board_rows, comment_row, cron_row, goal_row, task_card, task_row};
+use super::factories::{
+    attachment_row, board_rows, comment_row, cron_row, goal_row, task_card, task_row,
+};
 use uwuwu_ui::api::ProjectRow;
 use uwuwu_ui::app::App;
 
@@ -69,6 +71,39 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             card.prev_status = None;
             app.debug_seed_card(card);
             app.debug_open_reason("status:", 2359, "");
+        }
+        "card-inline-image" => {
+            let mut card = task_card(2374, "Картинка в постановке и комментарии");
+            card.statement = "Картинка в постановке:\n\n![inline-photo.jpg](file://tests/fixtures/inline-photo.jpg)\n\nТекст после картинки.".into();
+            card.comments = vec![comment_row(
+                1,
+                "owner",
+                "Гифка в комментарии:\n\n![inline-anim.gif](file://tests/fixtures/inline-anim.gif)",
+            )];
+            app.debug_seed_card(card);
+        }
+        "card-attachments" => {
+            let mut card = task_card(2374, "Вложения задачи и картинка в постановке");
+            card.statement = "Постановка с вложениями ниже.".into();
+            card.result = "Итог с вложенным отчётом ниже.".into();
+            card.attachments = vec![
+                attachment_row(
+                    "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b",
+                    "shot.png",
+                    "image/png",
+                    12_288,
+                    None,
+                ),
+                attachment_row(
+                    "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+                    "очень-длинное-имя-итогового-отчёта-по-задаче-2374-финальная-версия.pdf",
+                    "application/pdf",
+                    1_572_864,
+                    Some(1),
+                ),
+            ];
+            card.comments = vec![comment_row(1, "owner", "Отчёт приложен ниже.")];
+            app.debug_seed_card(card);
         }
         "board-narrow-long-titles" => app.debug_seed_board(vec![
             task_row(

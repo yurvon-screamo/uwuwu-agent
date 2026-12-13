@@ -1,4 +1,6 @@
-use uwuwu_ui::api::{channel_of_actor, CommentRow, CronRow, GoalRow, TaskCard, TaskRow};
+use uwuwu_ui::api::{
+    channel_of_actor, AttachmentRow, CommentRow, CronRow, GoalRow, TaskCard, TaskRow,
+};
 
 pub fn task_row(number: i64, title: &str, status: &str) -> TaskRow {
     TaskRow {
@@ -32,6 +34,7 @@ pub fn task_card(number: i64, title: &str) -> TaskCard {
         result: String::new(),
         comments: Vec::new(),
         sessions: Vec::new(),
+        attachments: Vec::new(),
     }
 }
 
@@ -43,6 +46,23 @@ pub fn comment_row(id: i64, actor_kind: &str, body: &str) -> CommentRow {
         channel: channel_of_actor(actor_kind).to_string(),
         body: body.into(),
         reply_to: None,
+        created_ms: 1_700_000_000_000,
+    }
+}
+
+pub fn attachment_row(
+    id: &str,
+    filename: &str,
+    content_type: &str,
+    size: i64,
+    comment_id: Option<i64>,
+) -> AttachmentRow {
+    AttachmentRow {
+        id: id.into(),
+        filename: filename.into(),
+        content_type: content_type.into(),
+        size: Some(size),
+        comment_id,
         created_ms: 1_700_000_000_000,
     }
 }

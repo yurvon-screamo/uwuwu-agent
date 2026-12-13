@@ -114,6 +114,7 @@ impl App {
                         },
                     ) {
                         self.goal_modal = GoalModal {
+                            attach: Default::default(),
                             open: true,
                             id: None,
                             title: String::new(),
@@ -145,6 +146,7 @@ impl App {
             }
             if let Some(g) = edit {
                 self.goal_modal = GoalModal {
+                    attach: Default::default(),
                     open: true,
                     id: Some(g.id),
                     title: g.title,
@@ -278,6 +280,7 @@ impl App {
                         },
                     ) {
                         self.cron_modal = CronModal {
+                            attach: Default::default(),
                             open: true,
                             name: String::new(),
                             editing: false,
@@ -312,6 +315,7 @@ impl App {
             }
             if let Some(c) = edit {
                 self.cron_modal = CronModal {
+                    attach: Default::default(),
                     open: true,
                     name: c.name,
                     editing: true,

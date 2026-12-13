@@ -30,8 +30,10 @@ pub(crate) fn guard(body: &str) -> UsecaseResult<()> {
         return Err(UsecaseError::Board(
             "attachment claim without a URL nearby — a file name is not a carrier: no http(s) \
              URL within about 96 characters of the claim means the screenshot cannot be checked; \
-             upload the file with blob_put, GET the receipt URL (200 and PNG magic), move that URL \
-             next to the claim in the body (a link in another section does not count); if the \
+             upload the file with attachment_put and move its eternal URL next to the claim \
+             in the body (a link in another section does not count; verify the URL with a GET \
+             from the shell — 200 and PNG magic; blob_put with its presigned URL remains \
+             the legacy fallback); if the \
              screenshot is lost, say «снимок не сохранён» honestly. No write was performed"
                 .into(),
         ));

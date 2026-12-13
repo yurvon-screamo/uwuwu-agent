@@ -249,6 +249,8 @@ presign_ttl_secs = 604800
 presign_put_ttl_secs = 300
 put_sign_ttl_secs = 60
 asset_name_max_bytes = 120
+attachment_max_bytes = 104857600
+public_base_url = ""
 
 [secrets]
 cache_size_bytes = 16777216
