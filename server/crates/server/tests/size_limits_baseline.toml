@@ -79,7 +79,7 @@
 "server/crates/server/tests/wiki_pg_contract.rs" = 311
 "server/crates/server/tests/wiki_route_pg.rs" = 287
 "server/crates/usecase/src/attachment_guard.rs" = 476
-"server/crates/usecase/src/attachments_tests.rs" = 226
+"server/crates/usecase/src/attachments_tests.rs" = 261
 "server/crates/usecase/src/blobs.rs" = 333
 "server/crates/usecase/src/blobs_tests.rs" = 389
 "server/crates/usecase/src/crons.rs" = 2242

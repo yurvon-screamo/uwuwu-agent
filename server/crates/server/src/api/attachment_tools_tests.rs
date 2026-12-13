@@ -173,6 +173,21 @@ async fn attachment_put_number_resolves_task_before_upload() {
 }
 
 #[tokio::test]
+async fn attachment_get_unknown_valid_uuid_refuses_with_not_found() {
+    // Валидный по форме, но отсутствующий id: громкий отказ «not found»,
+    // а не битый-uuid отказ и не пустая квитанция (#2374 пин тестера).
+    let (tools, _memory) = hub();
+    let err = call(
+        &tools,
+        "attachment_get",
+        json!({ "id": "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b" }),
+    )
+    .await
+    .expect_err("unknown attachment refused");
+    assert!(err.contains("not found"), "{err}");
+}
+
+#[tokio::test]
 async fn attachment_put_without_public_base_refuses_loudly() {
     // Фикстура фабрики ставит public_base; проверяем ветку отказа на
     // missing-варианте usecase напрямую через каталогную пробу email:

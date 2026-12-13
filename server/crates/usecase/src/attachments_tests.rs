@@ -199,6 +199,41 @@ async fn reserve_confirm_lifecycle_pending_404_until_ready() {
 }
 
 #[tokio::test]
+async fn place_at_exact_attachment_cap_passes_and_roundtrips() {
+    // Граница капа (#2374): ровно `attachment_max_bytes` — проходит;
+    // пин мутации `>` → `>=` в place-капе делает этот тест красным.
+    let (uc, _store) = case();
+    let receipt = uc
+        .place("exact.bin", &vec![7u8; 1024], "uwuwu", None, "tester")
+        .await
+        .expect("exactly at cap passes");
+    assert_eq!(receipt.size, 1024);
+    let (_, bytes) = uc.bytes(&receipt.id).await.expect("bytes at cap");
+    assert_eq!(bytes.len(), 1024);
+}
+
+#[tokio::test]
+async fn reserve_declared_and_confirmed_at_exact_cap_pass() {
+    // Границы резерва и confirm: объявленные и фактические ровно
+    // `attachment_max_bytes` проходят; мутации `>` → `>=` в reserve
+    // (declared) и confirm (head size) краснят обе ветви по отдельности.
+    let (uc, store) = case();
+    let r = uc
+        .reserve("exact.bin", "uwuwu", None, Some(1024), "tester")
+        .await
+        .expect("declared at cap passes reserve");
+    let meta = uc.meta(&r.id).await.expect("meta");
+    let key = BlobKey::parse_read(&meta.blob_key).expect("key");
+    store
+        .put(&key, "application/octet-stream", &vec![9u8; 1024])
+        .await
+        .expect("put at cap");
+    let done = uc.confirm(&r.id).await.expect("confirm at cap passes");
+    assert_eq!(done.state, AttachmentState::Ready);
+    assert_eq!(done.size, Some(1024));
+}
+
+#[tokio::test]
 async fn confirm_oversize_object_deletes_it_and_stays_pending() {
     let (uc, store) = case();
     let r = uc

@@ -14,6 +14,7 @@
 # quota: фаза возобновления ждёт TTL кэша пробы (300 c) — полный прогон
 # длиннее 300 c, поэтому CI-таймаут стенда 600 c (шаг stand-e2e в ci.yml).
 analyst_review_wave_stand_e2e full
+attachments_stand_e2e smoke
 background_job_suppress_stand_e2e smoke
 body_history_stand_e2e smoke
 class_conflict_stand_e2e smoke

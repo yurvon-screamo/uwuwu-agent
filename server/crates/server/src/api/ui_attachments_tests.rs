@@ -25,6 +25,13 @@ fn app_with(att: Arc<AttachmentUseCase>) -> axum::Router {
     super::super::http::router(state)
 }
 
+async fn get(app: &axum::Router, uri: &str) -> axum::response::Response {
+    app.clone()
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn eternal_get_without_cookie_serves_same_bytes() {
     let store: Arc<dyn uwuwu_usecase::BlobStore> = Arc::new(crate::s3::MemoryBlobStore::default());
@@ -78,6 +85,54 @@ async fn unknown_and_pending_ids_answer_404() {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
     }
+}
+
+#[tokio::test]
+async fn pending_with_object_is_404_until_confirm_then_serves_bytes() {
+    // Пин #2374: объект есть, confirm нет — 404; после confirm — байты.
+    let store: Arc<dyn uwuwu_usecase::BlobStore> = Arc::new(crate::s3::MemoryBlobStore::default());
+    let att = attachments_usecase(store.clone());
+    let r = att
+        .reserve("d.pdf", "uwuwu", None, Some(4), "t")
+        .await
+        .expect("reserve");
+    let meta = att.meta(&r.id).await.expect("meta");
+    let key = uwuwu_domain::BlobKey::parse_read(&meta.blob_key).expect("key");
+    store
+        .put(&key, "application/pdf", b"%PDF")
+        .await
+        .expect("put");
+    let app = app_with(att.clone());
+    let uri = format!("/attachments/{}", r.id.as_str());
+    assert_eq!(get(&app, &uri).await.status(), StatusCode::NOT_FOUND);
+    att.confirm(&r.id).await.expect("confirm");
+    let res = get(&app, &uri).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let b = res.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(b.as_ref(), b"%PDF");
+}
+
+#[tokio::test]
+async fn pdf_inline_and_unknown_type_downloads_with_filename() {
+    // Отдача (#2374): pdf inline; неизвестный тип — скачивание с именем.
+    let store: Arc<dyn uwuwu_usecase::BlobStore> = Arc::new(crate::s3::MemoryBlobStore::default());
+    let att = attachments_usecase(store);
+    let pdf = att
+        .place("d.pdf", b"%PDF", "uwuwu", None, "t")
+        .await
+        .expect("pdf");
+    let bin = att
+        .place("arc.bin", b"xx", "uwuwu", None, "t")
+        .await
+        .expect("bin");
+    let app = app_with(att);
+    let res = get(&app, &format!("/attachments/{}", pdf.id.as_str())).await;
+    assert_eq!(res.headers()["content-type"], "application/pdf");
+    assert!(res.headers().get(header::CONTENT_DISPOSITION).is_none());
+    let res = get(&app, &format!("/attachments/{}", bin.id.as_str())).await;
+    assert_eq!(res.headers()["content-type"], "application/octet-stream");
+    let d = res.headers()[header::CONTENT_DISPOSITION].to_str().unwrap();
+    assert!(d.starts_with("attachment;") && d.contains("arc.bin"), "{d}");
 }
 
 #[tokio::test]
