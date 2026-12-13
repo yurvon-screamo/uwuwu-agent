@@ -880,6 +880,9 @@ pub(super) struct MemStateInner {
     /// объяснение классовой пары доставлено (#1933): number-журнал
     pub(super) class_explained: Vec<u64>,
 
+    /// Маркер эпизода отказа автомерж-пробы (#2382): «board:number» → ключ.
+    pub(super) probe_episodes: BTreeMap<String, String>,
+
     /// mark_spawn-журнал: (number, slot, ms) — кулдаун-сценарии (#1163)
     pub(super) spawn_ms: Vec<(u64, Slot, u64)>,
 
@@ -1182,6 +1185,26 @@ impl TickStateStore for MemState {
         g.class_explained.retain(|num| *num != n);
         if explained {
             g.class_explained.push(n);
+        }
+    }
+    fn automerge_probe_episode(&self, b: &str, n: u64) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .probe_episodes
+            .get(&format!("{b}:{n}"))
+            .cloned()
+    }
+    fn set_automerge_probe_episode(&self, b: &str, n: u64, value: Option<String>) {
+        let key = format!("{b}:{n}");
+        let mut g = self.0.lock().unwrap();
+        match value {
+            Some(v) => {
+                g.probe_episodes.insert(key, v);
+            }
+            None => {
+                g.probe_episodes.remove(&key);
+            }
         }
     }
     fn analys_review_loop(&self, _b: &str, n: u64) -> Option<(Status, u32)> {

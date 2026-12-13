@@ -58,6 +58,11 @@ struct RowState {
     /// числе после парковки): возврат строки с той же парой — новый эпизод.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     class_conflict: bool,
+    /// Маркер эпизода отказа автомерж-пробы (#2382): Some(ключ эпизода) —
+    /// эпизод открыт и уже опубликован; Some("") — закрыт успешной пробой;
+    /// None — маркера нет (легаси-строки до введения поля).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    automerge_probe_episode: Option<String>,
 }
 
 /// Владелец seen-курсора (#2016): слот стадии и сессия, которой хвост
@@ -687,6 +692,33 @@ impl TickStateStore for StateStore {
                 .class_conflict = true;
         } else if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
             row.class_conflict = false;
+        }
+    }
+
+    fn automerge_probe_episode(&self, board: &str, number: u64) -> Option<String> {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .get(&Self::key(board, number))
+            .and_then(|row| row.automerge_probe_episode.clone())
+    }
+
+    fn set_automerge_probe_episode(&self, board: &str, number: u64, value: Option<String>) {
+        let mut guard = self.state.lock().expect("state lock");
+        match value {
+            Some(v) => {
+                guard
+                    .rows
+                    .entry(Self::key(board, number))
+                    .or_default()
+                    .automerge_probe_episode = Some(v);
+            }
+            None => {
+                if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
+                    row.automerge_probe_episode = None;
+                }
+            }
         }
     }
 
@@ -1606,6 +1638,72 @@ mod tests {
             "Задачи demo-project",
             7
         ));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// #2382: маркер эпизода отказа пробы — факт носителя: открытый ключ и
+    /// закрытое состояние Some("") переживают рестарт; старый JSON без поля
+    /// читается как None (легаси-ветка по ленте).
+    #[test]
+    fn automerge_probe_episode_persists_across_restart() {
+        let dir = std::env::temp_dir().join(format!("uwuwu-state-probe-ep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        {
+            let s = store(path.clone());
+            assert_eq!(
+                TickStateStore::automerge_probe_episode(&s, "Задачи uwuwu", 7),
+                None
+            );
+            TickStateStore::set_automerge_probe_episode(
+                &s,
+                "Задачи uwuwu",
+                7,
+                Some("episode-key".to_string()),
+            );
+            TickStateStore::save(&s).unwrap();
+        }
+        let s = store(path.clone());
+        assert_eq!(
+            TickStateStore::automerge_probe_episode(&s, "Задачи uwuwu", 7),
+            Some("episode-key".to_string()),
+            "открытый эпизод переживает рестарт"
+        );
+        assert_eq!(
+            TickStateStore::automerge_probe_episode(&s, "Задачи demo-project", 7),
+            None,
+            "другая доска маркер не задевает"
+        );
+        TickStateStore::set_automerge_probe_episode(&s, "Задачи uwuwu", 7, Some(String::new()));
+        TickStateStore::save(&s).unwrap();
+        drop(s);
+        let s = store(path.clone());
+        assert_eq!(
+            TickStateStore::automerge_probe_episode(&s, "Задачи uwuwu", 7),
+            Some(String::new()),
+            "закрытое состояние эпизода переживает рестарт"
+        );
+        TickStateStore::set_automerge_probe_episode(&s, "Задачи uwuwu", 7, None);
+        assert_eq!(
+            TickStateStore::automerge_probe_episode(&s, "Задачи uwuwu", 7),
+            None
+        );
+        drop(s);
+        // Старый JSON без нового поля — None, не ошибка загрузки
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        for row in json["rows"].as_object_mut().expect("rows").values_mut() {
+            if let Some(obj) = row.as_object_mut() {
+                obj.remove("automerge_probe_episode");
+            }
+        }
+        std::fs::write(&path, json.to_string()).unwrap();
+        let s = store(path.clone());
+        assert_eq!(
+            TickStateStore::automerge_probe_episode(&s, "Задачи uwuwu", 7),
+            None,
+            "отсутствие поля = легаси"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
