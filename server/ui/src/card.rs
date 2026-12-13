@@ -496,11 +496,13 @@ fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> 
         .iter()
         .map(|(s, _)| *s)
         .filter(|to| {
-            *to != current
-                && *to != S::NeedsAttention
-                && *to != S::Deleted
-                && !(no_design && matches!(*to, S::Design | S::ReviewPlan))
-                && S::can_transition_with(current, *to, card.direct, depth)
+            if *to == current || *to == S::NeedsAttention || *to == S::Deleted {
+                return false;
+            }
+            if no_design && matches!(*to, S::Design | S::ReviewPlan) {
+                return false;
+            }
+            S::can_transition_with(current, *to, card.direct, depth)
         })
         .collect()
 }
