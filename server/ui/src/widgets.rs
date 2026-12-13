@@ -454,9 +454,14 @@ pub fn modal_window(
             spread: 0,
             color: Color32::from_rgba_unmultiplied(0, 0, 0, 170),
         });
-    // Кламп к viewport (#2370): на узком экране окно не шире экрана
-    // минус поля — иначе кнопки уезжают за край без возможности двинуть.
+    // Кламп к viewport по обеим осям (#2370): окно не шире экрана минус
+    // поля и не выше экрана минус поля — иначе кнопки уезжают за край
+    // без возможности двинуть окно. Высокий контент скроллится телом
+    // модалки (шапка остаётся на месте, футер достигается скроллом).
     let width = width.min((screen.width() - 24.0).max(280.0));
+    let max_window_h = (screen.height() - 24.0).max(280.0);
+    // Резерв под шапку окна (~55pt) и поля; тело не уже 240pt.
+    let max_body_h = (screen.height() - 96.0).max(240.0);
     egui::Window::new(title)
         .title_bar(false)
         .resizable(false)
@@ -464,6 +469,12 @@ pub fn modal_window(
         .anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .frame(frame)
         .default_width(width)
+        // Стартовая высота окна: без неё ScrollArea в первом кадре
+        // берёт доступную высоту начального (крошечного) rect окна
+        // и окно навсегда схлопывается под обрезанный контент.
+        // Дальше окно само ужимается под контент каждый кадр.
+        .default_height(max_window_h)
+        .max_height(max_window_h)
         .show(ctx, |ui| {
             ui.set_width(width);
             ui.vertical(|ui| {
@@ -473,11 +484,73 @@ pub fn modal_window(
                 ui.separator();
                 egui::Frame::new()
                     .inner_margin(Margin::symmetric(24, 16))
-                    .show(ui, |ui| body(ui, &mut outcome));
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt(("modal_body", title))
+                            .max_height(max_body_h)
+                            .show(ui, |ui| body(ui, &mut outcome));
+                    });
             });
         });
     if outcome.cancel {
         *open = false;
     }
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Длина = числу символов: ширина текста в тестах упаковки известна точно.
+    fn char_w(s: &str) -> f32 {
+        s.chars().count() as f32
+    }
+
+    fn items(labels: &[&str]) -> Vec<(String, Pill)> {
+        labels
+            .iter()
+            .map(|l| (l.to_string(), theme::pill_dim()))
+            .collect()
+    }
+
+    /// Узкая колонка: длинная пилюля идёт в свою строку с флагом переноса,
+    /// остальные пакуются по ширине (ревью раунда 2, #2370).
+    #[test]
+    fn pill_rows_oversize_gets_own_wrapped_row() {
+        let rows = pill_rows(
+            items(&["средний", "Проработка плана", "фича"]),
+            12.0,
+            &char_w,
+        );
+        let shape: Vec<Vec<(&str, bool)>> = rows
+            .iter()
+            .filter(|r| !r.is_empty())
+            .map(|r| {
+                r.iter()
+                    .map(|(t, _, wrap)| (t.as_str(), *wrap))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                vec![("средний", false)],
+                vec![("Проработка плана", true)],
+                vec![("фича", false)],
+            ]
+        );
+    }
+
+    /// Обычная упаковка: пилюля, не влезшая в строку, уходит в следующую.
+    #[test]
+    fn pill_rows_packs_by_width() {
+        let rows = pill_rows(items(&["aa", "bb", "cc"]), 10.0, &char_w);
+        let lens: Vec<usize> = rows
+            .iter()
+            .filter(|r| !r.is_empty())
+            .map(|r| r.len())
+            .collect();
+        assert_eq!(lens, vec![2, 1]);
+    }
 }
