@@ -165,7 +165,7 @@ PID_B=$(start_mock "$PORT_B" "$LOG_B" "plain")
 sleep 1
 B1=$(mk_busy "$PORT_A" 0); B2=$(mk_busy "$PORT_A" 0)
 [ -n "$B1" ] && [ -n "$B2" ] || fail "филлеры busy не созданы"
-UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG=$CONFIG UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=x UWUWU_OPENCODE_PASSWORD=x \
   UWUWU_MOCK_SEED="Задачи uwuwu:3300:Design:Medium;Задачи uwuwu:3301:Design:Medium" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV" 2>&1 &
@@ -196,7 +196,7 @@ HELD_BEFORE=$(grep -c '"event":"spawn.held_cup"' "$LOG_SRV" || true)
 HB=$(mk_busy "$PORT_A" 0)
 [ -n "$HB" ] || fail "V2: филлер окна не создан"
 rm -f "$STATE"   # свежие кандидаты без ячеек: дрен V1 израсходовал 3300/3301
-UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG=$CONFIG UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=x UWUWU_OPENCODE_PASSWORD=x \
   UWUWU_MOCK_SEED="Задачи uwuwu:3300:Design:Medium;Задачи uwuwu:3301:Design:Medium;Доска p2:3400:Design:Medium" \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV" 2>&1 &
@@ -229,7 +229,7 @@ stop_pid "$SRV_PID"; SRV_PID=""
 rm -f "$STATE"
 Z=$(mk_busy "$PORT_A" 2100000)   # 35 мин назад — протухший busy
 [ -n "$Z" ] || fail "V4: зомби-филлер не создан — сценарий недействителен"
-UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG=$CONFIG UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=x UWUWU_OPENCODE_PASSWORD=x \
   UWUWU_MOCK_SEED="Задачи uwuwu:3300:Design:Medium" \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV" 2>&1 &
@@ -245,7 +245,7 @@ say "V5: кап полон — мягкий пинг держится (stall.sof
 stop_pid "$SRV_PID"; SRV_PID=""
 rm -f "$STATE"
 # кандидаты: 3300 (dev-спавн → stall-носитель), 3301; кап полон филлерами
-UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG=$CONFIG UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=x UWUWU_OPENCODE_PASSWORD=x \
   UWUWU_MOCK_SEED="Задачи uwuwu:3300:Design:Medium;Задачи uwuwu:3301:Design:Medium" \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV" 2>&1 &
@@ -283,7 +283,7 @@ say "V5 ок: холд без mark, доставка на свободном с�
 say "V6: продолжение p2 (поздняя доска) получает свободный слот раньше новичка uwuwu (high)"
 stop_pid "$SRV_PID"; SRV_PID=""
 rm -f "$STATE"
-UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG=$CONFIG UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=x UWUWU_OPENCODE_PASSWORD=x \
   UWUWU_MOCK_SEED="Доска p2:3450:Design:Medium" \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV" 2>&1 &
@@ -347,7 +347,7 @@ L7=$(mk_busy "$PORT_A" 2100000 30000)   # флаг 35 мин назад, обн�
 [ -n "$L7" ] || fail "V7: филлер длинного хода не создан"
 HELD_BEFORE=$(grep -c '"event":"spawn.held_cup"' "$LOG_SRV" || true)
 SPAWN_BEFORE=$(grep -c '"event":"spawn.done","number":3300' "$LOG_SRV" || true)
-UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG=$CONFIG UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=x UWUWU_OPENCODE_PASSWORD=x \
   UWUWU_MOCK_SEED="Задачи uwuwu:3300:Design:Medium" \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV" 2>&1 &

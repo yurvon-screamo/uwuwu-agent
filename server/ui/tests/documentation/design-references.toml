@@ -33,6 +33,11 @@ references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
 # фича: card | снимок: card-desktop.png
 
 [[state]]
+id = "card-comments"
+references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
+# фича: card | снимок: card-comments.png | тот же экран карточки, высокий вьюпорт ради ленты каналов (#2399)
+
+[[state]]
 id = "card-mobile"
 references = ["screens/task_mobile/index.png"]
 # фича: card | снимок: card-mobile.png

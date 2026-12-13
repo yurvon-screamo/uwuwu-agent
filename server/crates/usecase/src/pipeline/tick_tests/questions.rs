@@ -34,13 +34,13 @@ fn question(
 
 fn comments() -> Vec<CommentRef> {
     vec![
-        CommentRef {
+        CommentRef {actor_kind: String::new(), channel: crate::ports::CommentChannel::System,
             id: "c_q".into(),
             database_id: None,
             created_ms: 10,
             body: "**Вопрос q-1 к роли author** (спрашивающий: ses_asker)\n\nЧто с грамматикой?\n\n_Ответ: task_answer(...)_".into(),
         },
-        CommentRef {
+        CommentRef {actor_kind: String::new(), channel: crate::ports::CommentChannel::System,
             id: "c_a".into(),
             database_id: None,
             created_ms: 150,
@@ -519,18 +519,24 @@ async fn delivery_uses_live_inputs_and_marks_the_stale_ones() {
 fn addressed_comments_do_not_become_round_material_or_dev_boundary() {
     let comments = vec![
         CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "c_old".into(),
             database_id: None,
             created_ms: 10,
             body: "старый".into(),
         },
         CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "c_verdict".into(),
             database_id: None,
             created_ms: 40,
             body: "вердикт".into(),
         },
         CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "c_q".into(),
             database_id: None,
             created_ms: 90,
@@ -813,18 +819,24 @@ async fn raw_tail_drops_addressed_comments_but_moves_the_cursor() {
         log: Mutex::default(),
         comments: vec![
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "c_seen".into(),
                 database_id: None,
                 created_ms: 5,
                 body: "уже доставлено".into(),
             },
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "c_plain".into(),
                 database_id: None,
                 created_ms: 10,
                 body: "обычный коммент".into(),
             },
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "c_q".into(),
                 database_id: None,
                 created_ms: 20,
@@ -863,18 +875,24 @@ async fn raw_tail_first_wakeup_delivers_all_after_dev_birth() {
         log: Mutex::default(),
         comments: vec![
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "c_before".into(),
                 database_id: None,
                 created_ms: 5,
                 body: "до рождения".into(),
             },
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "c_verdict".into(),
                 database_id: None,
                 created_ms: 20,
                 body: "вердикт".into(),
             },
             CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "c_later".into(),
                 database_id: None,
                 created_ms: 30,

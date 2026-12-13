@@ -790,6 +790,8 @@ async fn low_complexity_lost_resurrection_passes_peak() {
         let (u, _, _sessions, _) = fixture_usecase_with_models(
             vec![row],
             vec![CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "c1".into(),
                 created_ms: 3000,
                 database_id: None,

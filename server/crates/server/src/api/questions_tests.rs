@@ -245,6 +245,54 @@ async fn role_answer_is_checked_against_the_target_session() {
     assert!(err.to_string().contains("already answered"), "{err}");
 }
 
+/// #2399 ревью: вопрос роли и ответ на него пишутся в парный канал
+/// пары (author — канал Dev), а не в пользовательский по дефолту.
+#[tokio::test]
+async fn question_and_answer_live_in_the_pair_channel() {
+    let memory = closed_row_with_author().await;
+    let q = fixture(memory.clone(), vec!["ses_author", "ses_asker"]);
+    q.ask(AskRequest {
+        project: "uwuwu",
+        number: 1,
+        role: "author",
+        text: "Что с грамматикой?",
+        session: "ses_asker",
+    })
+    .await
+    .expect("вопрос принят");
+    q.answer(AnswerRequest {
+        project: "uwuwu",
+        number: 1,
+        qid: "q-1",
+        text: "Грамматика покрыта.",
+        session: "ses_author",
+        by: None,
+    })
+    .await
+    .expect("роль отвечает");
+    let comments = memory.latest_comments(1).await.expect("лента");
+    let question = comments
+        .iter()
+        .find(|c| c.body.contains("Вопрос q-1 к роли author"))
+        .expect("вопрос в ленте");
+    let answer = comments
+        .iter()
+        .find(|c| c.body.contains("Answer to q-1"))
+        .expect("ответ в ленте");
+    assert_eq!(
+        question.channel,
+        uwuwu_usecase::CommentChannel::Dev,
+        "вопрос — в канале пары автора: {}",
+        question.body
+    );
+    assert_eq!(
+        answer.channel,
+        uwuwu_usecase::CommentChannel::Dev,
+        "ответ — в том же канале пары: {}",
+        answer.body
+    );
+}
+
 #[tokio::test]
 async fn missing_role_session_is_closed_by_a_fresh_read() {
     let memory = closed_row_with_author().await;

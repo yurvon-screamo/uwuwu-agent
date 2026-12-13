@@ -21,12 +21,16 @@ COPY ops/thp_off.c ops/thp_off.c
 # uwuwu#2362: сначала wasm-UI (ui/dist), затем сервер с UWUWU_UI_DIST —
 # build.rs сервера встраивает статику в бинарь (web_ui.rs), корень
 # agent.uwuwu.net отдаёт интерфейс. CLI wasm-bindgen — версия из ui/Cargo.lock.
+# touch перед cargo build: refinery embed_migrations! сканирует каталог миграций
+# в момент компиляции; без форса новый .sql при кеше target не попадает в
+# бинарь (прод crash-loop 2026-12-13: V9 missing при применённой V10 в БД).
 RUN --mount=type=cache,id=s/a340b061-1816-4db5-a915-0444ec0084fe-/usr/local/cargo/registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=s/a340b061-1816-4db5-a915-0444ec0084fe-/build/target,target=/build/target \
     rustup target add wasm32-unknown-unknown \
     && wb_ver="$(grep -A1 '^name = "wasm-bindgen"$' ui/Cargo.lock | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)" \
     && cargo install wasm-bindgen-cli --version "$wb_ver" --locked \
     && (cd ui && ./build-wasm.sh) \
+    && touch crates/server/src/db/migrations.rs \
     && UWUWU_UI_DIST=/build/ui/dist cargo build --release --bin uwuwu-server \
     && cp /build/target/release/uwuwu-server /build/uwuwu-server \
     && cc -O2 -o /build/thp_off ops/thp_off.c
@@ -41,8 +45,10 @@ COPY config.toml /app/config.toml
 WORKDIR /app
 ENV UWUWU_SERVER_CONFIG=/app/config.toml
 EXPOSE 8090
-# Healthcheck: HTTP-порт жив. /health под bearer-гейтом (401 без токена) —
-# платформенный HTTP-healthcheck не подошёл бы, проверяем TCP; bash /dev/tcp.
+# Healthcheck контейнера: TCP-порт жив. Основной платформенный хелфчек —
+# Railway HTTP GET /health (healthcheckPath сервиса, #2445): деплой без
+# ответа /health не становится SUCCESS (инцидент #2444: crash-loop
+# числился успешным). TCP здесь — лишь локальный/container-уровень.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/8090' || exit 1
 # CMD через thp_off (срез A #1294): prctl PR_SET_THP_DISABLE переживает

@@ -174,7 +174,7 @@ BUSY_SID=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session
   -H 'Content-Type: application/json' \
   -d "{\"title\":\"turn-2060\",\"location\":{\"directory\":\"$ENV_DIR\"}}" \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])')
-UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG=$CONFIG UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
   UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_BUSY:In Progress:Medium;Задачи uwuwu:$SEED_M:Design:Medium;Задачи uwuwu:$SEED_H:Design:High;Задачи uwuwu:$SEED_P:In Progress:Medium" \
@@ -229,7 +229,7 @@ say "фаза 3: конец окна — рестарт сервера (peak off
 kill "$SRV_PID" 2>/dev/null || true; wait "$SRV_PID" 2>/dev/null || true; SRV_PID=""
 sleep 1
 [ -f "$STATE" ] || fail "state.json не пережил рестарт (носитель потерян)"
-UWUWU_SERVER_CONFIG=$CONFIG_OFF UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG=$CONFIG_OFF UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
   UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_BUSY:In Progress:Medium;Задачи uwuwu:$SEED_M:Design:Medium;Задачи uwuwu:$SEED_H:Design:High;Задачи uwuwu:$SEED_P:In Progress:Medium" \
@@ -260,7 +260,7 @@ MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
   "$BIN_MOCK" >"$LOG_MOCK_DREAM" 2>&1 &
 MOCK_PID=$!
 sleep 1
-UWUWU_SERVER_CONFIG=$CONFIG UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG=$CONFIG UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
   UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_DREAM" 2>&1 &
@@ -290,7 +290,7 @@ say "пик ок: дример отложен, носителя в пике не
 kill "$SRV_PID" 2>/dev/null || true; wait "$SRV_PID" 2>/dev/null || true; SRV_PID=""
 sleep 1
 [ -f "$STATE" ] || fail "state.json не пережил рестарт в фазе дримера"
-UWUWU_SERVER_CONFIG=$CONFIG_OFF UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG=$CONFIG_OFF UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
   UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   RUST_LOG=info "$BIN_SRV" >>"$LOG_SRV_DREAM" 2>&1 &

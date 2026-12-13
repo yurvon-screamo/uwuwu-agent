@@ -9,6 +9,8 @@ use uwuwu_domain::{
     TaskFields, UtcMinute,
 };
 
+pub use uwuwu_domain::CommentChannel;
+
 /// Мутатор fm-ячеек задачи (branch/pr/priority/…).
 pub type FmMutator =
     Box<dyn for<'a> FnOnce(&'a mut std::collections::BTreeMap<String, String>) + Send>;
@@ -153,6 +155,17 @@ pub trait TaskBoardRepo: Send + Sync {
     /// деградирует честно — fail-open); database_id — числовой id для
     /// reply_to; html_url — URL коммента.
     async fn post_comment(&self, number: u64, body: &str) -> UsecaseResult<PostedComment>;
+    /// Опубликовать коммент в явный канал (#2399). Дефолт делегирует
+    /// `post_comment` (канал носителя без колонки теряется — адаптеры с
+    /// каналом переопределяют).
+    async fn post_comment_in_channel(
+        &self,
+        number: u64,
+        body: &str,
+        _channel: CommentChannel,
+    ) -> UsecaseResult<PostedComment> {
+        self.post_comment(number, body).await
+    }
     /// Закрыть issue (Done по канону = closed).
     async fn close_issue(&self, number: u64) -> UsecaseResult<()>;
     /// Хвост комментов задачи (для wakeup: новые против последнего).
@@ -173,6 +186,43 @@ pub trait TaskBoardRepo: Send + Sync {
         Err(UsecaseError::Board(format!(
             "comments window #{number}: carrier does not paginate the comment feed"
         )))
+    }
+    /// Окно ленты по каналу (#2399 UC-4): offset/limit — по
+    /// отфильтрованному множеству, total — честное число канала.
+    /// Дефолт сканирует `comments_window` страницами (кап скана —
+    /// окно 500 у юзкейса) и фильтрует локально; носители с каналом
+    /// переопределяют прямым запросом.
+    async fn comments_window_channel(
+        &self,
+        number: u64,
+        offset: usize,
+        limit: usize,
+        channel: CommentChannel,
+    ) -> UsecaseResult<CommentsWindow> {
+        let page = 50usize;
+        let mut filtered: Vec<CommentRef> = Vec::new();
+        let mut scanned = 0usize;
+        loop {
+            let window = self.comments_window(number, scanned, page).await?;
+            let total = window.total;
+            let empty = window.comments.is_empty();
+            filtered.extend(window.comments.into_iter().filter(|c| c.channel == channel));
+            scanned += page;
+            if scanned >= total || empty {
+                let count = filtered.len();
+                let shown: Vec<CommentRef> = filtered
+                    .into_iter()
+                    .rev()
+                    .skip(offset)
+                    .take(limit)
+                    .rev()
+                    .collect();
+                return Ok(CommentsWindow {
+                    comments: shown,
+                    total: count,
+                });
+            }
+        }
     }
     /// Дешёвое обогащение: только нативные поля issue (сессии/ветка/PR/
     /// приоритет/тип) одним REST-зовом — без тела и повторного snapshot
@@ -441,12 +491,16 @@ pub trait WikiRepo: Send + Sync {
 /// Коммент задачи в терминах wakeup: идентичность + время создания.
 /// `id` — node_id (верификация доставки); `database_id` — числовой id
 /// носителя для reply_to (#2270), None у адаптеров без живого POST.
+/// `actor_kind` — роль автора на носителе (#2399: пусто у моков без
+/// актора); `channel` — канал комментария (#2399 UC-1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentRef {
     pub id: String,
     pub database_id: Option<u64>,
     pub created_ms: u64,
     pub body: String,
+    pub actor_kind: String,
+    pub channel: CommentChannel,
 }
 
 /// Результат публикации коммента (#2270): все три идентичности из
@@ -456,6 +510,9 @@ pub struct PostedComment {
     pub node_id: String,
     pub database_id: Option<u64>,
     pub html_url: String,
+    /// Эффективный канал поста (#2399): квитанция называет фактическое
+    /// место записи и при выводе канала из сессии/цели ответа.
+    pub channel: CommentChannel,
 }
 
 /// Одна правка тела в истории (#2270): после-образ тела целиком —

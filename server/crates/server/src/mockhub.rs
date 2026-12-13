@@ -737,6 +737,16 @@ impl TaskBoardRepo for MemoryHub {
         number: u64,
         body: &str,
     ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
+        self.post_comment_in_channel(number, body, uwuwu_usecase::CommentChannel::System)
+            .await
+    }
+
+    async fn post_comment_in_channel(
+        &self,
+        number: u64,
+        body: &str,
+        channel: uwuwu_usecase::CommentChannel,
+    ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
         // Fault-режим phantom-записей (#1331): «успех» со стандартным id,
         // состояние носителя не меняется — контрольное чтение юзкейса
         // обязано отказывать громко. Не пустой id: пустой — отдельная
@@ -757,6 +767,9 @@ impl TaskBoardRepo for MemoryHub {
                 .unwrap_or_default()
                 .as_millis() as u64;
             state.comments.entry(number).or_default().push(CommentRef {
+                actor_kind: "agent".to_string(),
+                channel,
+
                 id: id.clone(),
                 created_ms: now,
                 database_id: Some(database_id),
@@ -765,6 +778,7 @@ impl TaskBoardRepo for MemoryHub {
             Ok(uwuwu_usecase::PostedComment {
                 node_id: id,
                 database_id: Some(database_id),
+                channel,
                 html_url: format!(
                     "https://mock.invalid/issues/{number}#issuecomment-{database_id}"
                 ),
@@ -947,6 +961,36 @@ impl TaskBoardRepo for MemoryHub {
     ) -> UsecaseResult<uwuwu_usecase::CommentsWindow> {
         self.with_state(|state| {
             let mut all = state.comments.get(&number).cloned().unwrap_or_default();
+            all.sort_by_key(|c| c.created_ms);
+            let total = all.len();
+            let comments = all
+                .into_iter()
+                .rev()
+                .skip(offset)
+                .take(limit)
+                .rev()
+                .collect();
+            Ok(uwuwu_usecase::CommentsWindow { comments, total })
+        })
+    }
+
+    /// Окно по каналу стенда (#2399): фильтр до offset/limit.
+    async fn comments_window_channel(
+        &self,
+        number: u64,
+        offset: usize,
+        limit: usize,
+        channel: uwuwu_usecase::CommentChannel,
+    ) -> UsecaseResult<uwuwu_usecase::CommentsWindow> {
+        self.with_state(|state| {
+            let mut all: Vec<CommentRef> = state
+                .comments
+                .get(&number)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|c| c.channel == channel)
+                .collect();
             all.sort_by_key(|c| c.created_ms);
             let total = all.len();
             let comments = all

@@ -404,9 +404,16 @@ impl QuestionsUseCase {
         // Пост не подтвердился чтением ленты (Stale): коммент отправлен,
         // id известен — запись обязана его сохранить, иначе он лежит в
         // карточке неадресованным и будит держателя (#2007, Low-7).
+        // Вопрос живёт в парном канале пары спрашивающий+роль (#2399).
         let posted = self
             .writer
-            .comment_verified_stateful(number, &body, None)
+            .comment_verified_stateful_channel(
+                number,
+                &body,
+                None,
+                uwuwu_domain::CommentChannel::of_slot(role.slot()),
+                None,
+            )
             .await;
         let (comment_id, stale) = match posted {
             Ok((posted, stale)) => (posted.node_id, stale),
@@ -544,9 +551,18 @@ impl QuestionsUseCase {
         );
         // Пост не подтвердился чтением ленты (Stale): коммент отправлен,
         // id известен — запись обязана его сохранить (#2007, Low-7).
+        // Ответ — в тот же парный канал, что вопрос (#2399).
         let posted = self
             .writer
-            .comment_verified_stateful(number, &body, Some(&anchor))
+            .comment_verified_stateful_channel(
+                number,
+                &body,
+                Some(&anchor),
+                record
+                    .role()
+                    .and_then(|r| uwuwu_domain::CommentChannel::of_slot(r.slot())),
+                None,
+            )
             .await?;
         let (comment_id, stale) = (posted.0.node_id, posted.1);
         if stale {
