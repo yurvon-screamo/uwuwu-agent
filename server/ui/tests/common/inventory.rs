@@ -45,6 +45,16 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             card.result = "Итог коротко: причина найдена, фикс описан.\n\n<https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium>\n\n[https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium](https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium)".into();
             app.debug_seed_card(card);
         }
+        "card-na-picker" => {
+            let mut card = task_card(
+                2359,
+                "env-gc: окружения закрытых строк с untracked-грязью молча копятся до ENOSPC хоста",
+            );
+            card.status = "Needs attention".into();
+            card.prev_status = None;
+            app.debug_seed_card(card);
+            app.debug_open_reason("status:", 2359, "");
+        }
         "board-narrow-long-titles" => app.debug_seed_board(vec![
             task_row(
                 2359,

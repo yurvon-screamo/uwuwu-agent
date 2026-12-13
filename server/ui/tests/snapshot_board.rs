@@ -42,20 +42,7 @@ fn board_narrow_long_titles_snapshot() {
 /// «В работу», выбор стадии живёт списком в модалке причины.
 #[test]
 fn board_card_na_picker_snapshot() {
-    run_snapshot(
-        DESKTOP,
-        |app| {
-            let mut card = task_card(
-                2359,
-                "env-gc: окружения закрытых строк с untracked-грязью молча копятся до ENOSPC хоста",
-            );
-            card.status = "Needs attention".into();
-            card.prev_status = None;
-            app.debug_seed_card(card);
-            app.debug_open_reason("status:", 2359, "");
-        },
-        "card-na-picker",
-    );
+    run_snapshot_by_id("card-na-picker");
 }
 
 /// Широкий экран (#2400, скрин владельца): контентная колонка растёт
