@@ -134,6 +134,66 @@ fn goals_header_button_threshold_both_sides() {
     }
 }
 
+/// Постановка #2420: срезана была правая часть строк, включая
+/// кнопку «Удалить» второй строки. Пин на одну строку этого не
+/// ловит: вторая строка обязана держать свои иконки, мету и
+/// клик удаления внутри 390 так же, как первая.
+#[test]
+fn mobile_390_second_cron_row_icons_meta_inside_delete_clickable() {
+    // Arrange
+    let mut second = cron_row(
+        "hourly-sync",
+        "Часовой синк и дедупликация вложений персоны",
+        "0 * * * *",
+    );
+    second.last_fire_ms = Some(1_795_941_900_000); // LAST_MS - 2 дня: 29.11 08:45
+    second.next_fire_ms = Some(1_796_266_800_000); // NEXT_MS + 1 день: 03.12 03:00
+    let mut ui = schedule_ui(MOBILE_390, vec![seeded_cron(), second]);
+
+    // Assert: иконки и мета второй строки целиком во вьюпорте,
+    // заголовок не уходит под иконки.
+    let edit = "Редактировать расписание: Часовой синк и дедупликация вложений персоны";
+    let del = "Удалить расписание: Часовой синк и дедупликация вложений персоны";
+    for label in [edit, del, "29.11 08:45", "03.12 03:00"] {
+        assert_inside(&ui, MOBILE_390, label);
+    }
+    let title_rect = ui.rect_label("Часовой синк и дедупликация вложений персоны");
+    assert!(
+        !title_rect.intersects(ui.rect_label(edit)) && !title_rect.intersects(ui.rect_label(del)),
+        "иконки второй строки перекрывают её заголовок: {title_rect:?}"
+    );
+
+    // Act + Assert: клик удаления второй строки уходит в DELETE.
+    ui.click_label(del);
+    assert!(
+        ui.request_paths()
+            .iter()
+            .any(|p| p == "DELETE /api/crons/hourly-sync"),
+        "DELETE второй строки не ушёл: {:?}",
+        ui.request_paths()
+    );
+}
+
+/// Ветка переноса кнопки шапки (ширина уже порога): кнопка обязана
+/// не только лежать целиком ниже заголовка, но и открывать модалку
+/// — иначе перенос превращает действие в мёртвый пиксель.
+#[test]
+fn wrapped_schedule_header_button_below_threshold_opens_cron_modal() {
+    // Arrange: 325px — сторона «перенос» порога «Расписания» (327px).
+    let mut ui = schedule_ui(egui::vec2(325.0, 900.0), vec![seeded_cron()]);
+
+    // Act
+    ui.click_label("＋ Расписание");
+    ui.harness.run_steps(30);
+    ui.settle();
+
+    // Assert
+    assert!(
+        ui.has_label("Новая задача расписания"),
+        "перенесённая кнопка шапки «Расписание» не открыла модалку крона"
+    );
+}
+
 #[test]
 fn desktop_schedule_header_and_meta_row_stay_one_line() {
     let ui = schedule_ui(DESKTOP, vec![seeded_cron()]);
