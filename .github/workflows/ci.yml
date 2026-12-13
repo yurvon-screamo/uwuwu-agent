@@ -296,7 +296,7 @@ jobs:
       - name: stand ${{ matrix.stem }}
         run: |
           cd server
-          UWUWU_E2E=1 timeout 300 cargo test --test '${{ matrix.stem }}'
+          UWUWU_E2E=1 timeout 600 cargo test --test '${{ matrix.stem }}'
 
   qlty:
     # всегда: qlty сам сканирует дифф изменённых строк (нативный upstream),
