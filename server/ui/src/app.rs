@@ -90,6 +90,8 @@ pub(crate) enum ProjectsLoad {
 }
 
 pub(crate) struct NewTaskModal {
+    pub(crate) attach_statement: crate::attach::AttachState,
+    pub(crate) attach_result: crate::attach::AttachState,
     pub(crate) open: bool,
     pub(crate) title: String,
     pub(crate) statement: String,
@@ -104,6 +106,7 @@ pub(crate) struct NewTaskModal {
 }
 
 pub(crate) struct GoalModal {
+    pub(crate) attach: crate::attach::AttachState,
     pub(crate) open: bool,
     pub(crate) id: Option<i64>,
     pub(crate) title: String,
@@ -112,6 +115,7 @@ pub(crate) struct GoalModal {
 }
 
 pub(crate) struct CronModal {
+    pub(crate) attach: crate::attach::AttachState,
     pub(crate) open: bool,
     pub(crate) name: String,
     pub(crate) editing: bool,
@@ -123,6 +127,7 @@ pub(crate) struct CronModal {
 }
 
 pub(crate) struct ReasonModal {
+    pub(crate) attach: crate::attach::AttachState,
     pub(crate) open: bool,
     pub(crate) action: String,
     pub(crate) number: i64,
@@ -159,6 +164,9 @@ pub struct App {
     pub(crate) goals: Vec<GoalRow>,
     pub(crate) crons: Vec<CronRow>,
     pub(crate) comment_text: String,
+    pub(crate) comment_attach: crate::attach::AttachState,
+    pub(crate) attach_focus: Option<crate::attach::AttachTarget>,
+    pub(crate) attach_seq: u64,
     pub(crate) comment_filter: String,
     pub(crate) reply_to: Option<i64>,
     pub(crate) awaiting_comment: bool,
@@ -187,6 +195,12 @@ impl App {
         cc: &eframe::CreationContext<'_>,
     ) -> Self {
         theme::apply(&cc.egui_ctx);
+        // Картинки markdown по вечным URL (#2374 С4): штатные загрузчики
+        // egui (http через ehttp на wasm); paste-слушатель ставится один
+        // раз здесь, файлы приходят Msg::AttachFile в egui-цикл.
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+        #[cfg(target_arch = "wasm32")]
+        crate::web_transport::install_paste_listener(tx.clone());
         let mut app = Self {
             api,
             tx_clone: tx,
@@ -206,12 +220,17 @@ impl App {
             goals: Vec::new(),
             crons: Vec::new(),
             comment_text: String::new(),
+            comment_attach: Default::default(),
+            attach_focus: None,
+            attach_seq: 0,
             comment_filter: "Все".into(),
             reply_to: None,
             awaiting_comment: false,
             save_pending: None,
             status_line: String::new(),
             new_task: NewTaskModal {
+                attach_statement: Default::default(),
+                attach_result: Default::default(),
                 open: false,
                 title: String::new(),
                 statement: String::new(),
@@ -225,6 +244,7 @@ impl App {
                 draft: false,
             },
             goal_modal: GoalModal {
+                attach: Default::default(),
                 open: false,
                 id: None,
                 title: String::new(),
@@ -232,6 +252,7 @@ impl App {
                 status: "open".into(),
             },
             cron_modal: CronModal {
+                attach: Default::default(),
                 open: false,
                 name: String::new(),
                 editing: false,
@@ -242,6 +263,7 @@ impl App {
                 body: String::new(),
             },
             reason_modal: ReasonModal {
+                attach: Default::default(),
                 open: false,
                 action: String::new(),
                 number: 0,
@@ -395,7 +417,29 @@ impl App {
                     self.crons = c;
                     self.poll_in_flight = false;
                 }
-                Msg::Done(Ok(_)) => self.on_done_ok(),
+                Msg::AttachFile { name, bytes } => {
+                    self.on_attach_file(name, bytes);
+                }
+                Msg::AttachDone {
+                    token,
+                    field,
+                    name,
+                    result,
+                } => {
+                    self.on_attach_done(token, field, &name, result);
+                }
+                Msg::Done(Ok(v)) => {
+                    // Предупреждения тела (причина/вложения не записаны,
+                    // ревью Common-5) видны владельцу поверх «Готово».
+                    let warnings: Vec<String> = ["reason_warning", "attachments_warning"]
+                        .iter()
+                        .filter_map(|k| v.get(*k).and_then(|w| w.as_str()).map(str::to_string))
+                        .collect();
+                    self.on_done_ok();
+                    if !warnings.is_empty() {
+                        self.status_line = format!("Внимание: {}", warnings.join("; "));
+                    }
+                }
                 Msg::Done(Err(e)) => {
                     if let Some(e) = self.on_done_error(e) {
                         if self.poll_in_flight {
@@ -663,6 +707,10 @@ impl App {
 
     fn new_task_button(&mut self, ui: &mut egui::Ui) {
         if crate::widgets::primary_button(ui, "+  Новая задача") {
+            // Свежая модалка — чистый фокус (ревью раунда 3 Low-2): paste
+            // без клика в поле уходит в дефолт «Постановка», не в поле
+            // прошлой сессии.
+            self.attach_focus = None;
             self.new_task.open = true;
         }
         if !self.status_line.is_empty() {
@@ -876,6 +924,7 @@ impl App {
     pub fn debug_open_reason(&mut self, action: &str, number: i64, reason: &str) {
         self.debug_workspace_seed();
         self.reason_modal = ReasonModal {
+            attach: Default::default(),
             open: true,
             action: action.into(),
             number,
@@ -888,6 +937,7 @@ impl App {
     pub fn debug_open_new_goal(&mut self) {
         self.debug_workspace_seed();
         self.goal_modal = GoalModal {
+            attach: Default::default(),
             open: true,
             id: None,
             title: String::new(),
@@ -900,6 +950,7 @@ impl App {
     pub fn debug_open_goal(&mut self, row: crate::api::GoalRow) {
         self.debug_workspace_seed();
         self.goal_modal = GoalModal {
+            attach: Default::default(),
             open: true,
             id: Some(row.id),
             title: row.title,
@@ -912,6 +963,7 @@ impl App {
     pub fn debug_open_new_cron(&mut self) {
         self.debug_workspace_seed();
         self.cron_modal = CronModal {
+            attach: Default::default(),
             open: true,
             name: String::new(),
             editing: false,
@@ -927,6 +979,7 @@ impl App {
     pub fn debug_open_cron(&mut self, row: crate::api::CronRow) {
         self.debug_workspace_seed();
         self.cron_modal = CronModal {
+            attach: Default::default(),
             open: true,
             name: row.name,
             editing: true,
@@ -951,6 +1004,7 @@ impl App {
         // поставить, иначе на стартовом экране Projects её не видно.
         self.debug_workspace_seed();
         self.reason_modal = ReasonModal {
+            attach: Default::default(),
             open: true,
             action: "reopen".into(),
             number,

@@ -24,6 +24,14 @@ mod web_ui {
         axum::Router::new()
     }
 }
+/// Заглушка зеркала вложений (#2374): тесты маршрута вики их не трогают.
+#[allow(dead_code)]
+mod ui_attachments {
+    pub async fn serve_attachment() -> axum::response::Response {
+        axum::http::StatusCode::NOT_FOUND.into_response()
+    }
+    use axum::response::IntoResponse as _;
+}
 /// Заглушка зеркала oauth (#2383): AppState держит IpLimiter, тесты
 /// маршрута вики лимитер не дёргают — конструктор пустой.
 #[allow(dead_code)]
@@ -105,6 +113,7 @@ async fn seeded_app() -> Option<(axum::Router, search::support::PgTest)> {
         login_password: None,
         web_login_limiter: Arc::new(oauth::IpLimiter {}),
         ui: None,
+        attachments: None,
     });
     Some((http_api::router(state), pg))
 }

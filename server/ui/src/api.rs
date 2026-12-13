@@ -57,11 +57,67 @@ pub enum Msg {
     Goals(Vec<GoalRow>),
     Crons(Vec<CronRow>),
     Done(Result<Value, String>),
+    /// Файл из буфера обмена или файл-пикера (#2374): paste-слушатель
+    /// wasm-транспорта читает байты и шлёт сюда; App маршрутизирует в
+    /// сфокусированное attach-поле.
+    AttachFile {
+        name: String,
+        bytes: Vec<u8>,
+    },
+    /// Исход загрузки вложения (#2374): field — ключ поля-получателя.
+    AttachDone {
+        token: u64,
+        field: &'static str,
+        name: String,
+        result: Result<AttachReceipt, String>,
+    },
     /// Ответ экрана входа (#2416): Err — человеческий текст ошибки
     /// для формы, не статус-строка workspace.
     Login(Result<(), String>),
     /// Выход выполнен (#2416): экран логина, поля очищены.
     LoggedOut,
+}
+
+/// Квитанция загрузки вложения для сниппета в тексте поля (#2374).
+#[derive(Debug, Clone)]
+pub struct AttachReceipt {
+    pub id: String,
+    pub url: String,
+    pub filename: String,
+}
+
+/// Один upload вложения в spawn_upload обоих транспортов (#2374).
+#[derive(Debug, Clone)]
+pub struct UploadJob {
+    pub token: u64,
+    pub field: &'static str,
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub task: Option<i64>,
+    pub project: String,
+}
+
+/// Путь upload-роута с query (#2374): имя файла percent-encoded.
+pub fn upload_path(filename: &str, task: Option<i64>, project: &str) -> String {
+    let mut path = format!("/api/attachments?filename={}", percent_encode(filename));
+    if let Some(n) = task {
+        path.push_str(&format!("&task={n}"));
+    } else {
+        path.push_str(&format!("&project={}", percent_encode(project)));
+    }
+    path
+}
+
+pub fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// Строка общего списка проектов (#2416): имя и описание с сервера
@@ -110,6 +166,17 @@ pub struct SessionRow {
     pub session_id: String,
 }
 
+/// Строка полосы вложений карточки (#2374): только ready.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AttachmentRow {
+    pub id: String,
+    pub filename: String,
+    pub content_type: String,
+    pub size: Option<i64>,
+    pub comment_id: Option<i64>,
+    pub created_ms: i64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct TaskCard {
     pub number: i64,
@@ -129,6 +196,8 @@ pub struct TaskCard {
     pub result: String,
     pub comments: Vec<CommentRow>,
     pub sessions: Vec<SessionRow>,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentRow>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -229,6 +298,35 @@ impl Api {
     pub fn spawn_send(&self, tx: Sender<Msg>, method: String, path: String, body: Value) {
         if !self.record(&method, path, body) {
             Self::stub(tx);
+        }
+    }
+
+    /// Native-заглушка upload (#2374): под моком запрос записывается
+    /// (method/path дословно), ответ тест инжектит AttachDone сам.
+    pub fn spawn_upload(&self, tx: Sender<Msg>, job: UploadJob) {
+        let UploadJob {
+            token,
+            field,
+            name,
+            bytes,
+            task,
+            project,
+        } = job;
+        let path = upload_path(&name, task, &project);
+        let recorded = self.record(
+            "POST",
+            path,
+            serde_json::json!({ "filename": name, "bytes_len": bytes.len(), "field": field }),
+        );
+        if !recorded {
+            let _ = tx.send(Msg::AttachDone {
+                token,
+                field,
+                name,
+                result: Err(
+                    "native transport removed (#2363): интерфейс работает только в браузере".into(),
+                ),
+            });
         }
     }
 
