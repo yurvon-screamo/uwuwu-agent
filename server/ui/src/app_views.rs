@@ -62,7 +62,10 @@ fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
     // переносится — когда остаток строки уже кнопки, она наползает
     // на счётчик. Ширина кнопки меряется видимым button_text тем же
     // шрифтом, что рисует primary_button_named (fallback Button у
-    // egui::Button), не доступным именем и не стилем Body.
+    // egui::Button), не доступным именем и не стилем Body. Константа
+    // 4.0 в need — допуск на рамку кнопки; то же соглашение в
+    // card.rs (card_header), здесь сверху добавлен item_spacing.x,
+    // потому что кнопку здесь отделяет от счётчика именно он.
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(h.title).size(26.0).strong());
         widgets::count_chip(ui, &h.count_text, theme::SKY);
