@@ -36,6 +36,9 @@ pub(super) async fn raw_tail(
         text: tail
             .iter()
             .filter(|c| !state.addressed_comment(&plan.board, number, &c.id))
+            // Каналы (#2399): граница разработки видит дев-семью
+            // (Design|Dev+User+System) — вердикт плана не теряется.
+            .filter(|c| c.channel.visible_to_slot(Slot::Dev))
             .map(|c: &CommentRef| c.body.as_str())
             .collect::<Vec<_>>()
             .join("\n\n---\n\n"),

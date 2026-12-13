@@ -86,6 +86,26 @@ impl TaskBoardRepo for PostgresBoard {
         self.w_post_comment(number, body).await
     }
 
+    async fn post_comment_in_channel(
+        &self,
+        number: u64,
+        body: &str,
+        channel: uwuwu_usecase::CommentChannel,
+    ) -> UsecaseResult<PostedComment> {
+        self.w_post_comment_channel(number, body, channel).await
+    }
+
+    async fn comments_window_channel(
+        &self,
+        number: u64,
+        offset: usize,
+        limit: usize,
+        channel: uwuwu_usecase::CommentChannel,
+    ) -> UsecaseResult<uwuwu_usecase::CommentsWindow> {
+        self.w_comments_window_channel(number, offset, limit, channel)
+            .await
+    }
+
     async fn issue_html_url(&self, number: u64) -> Option<String> {
         self.w_issue_html_url(number).await
     }
@@ -176,7 +196,7 @@ impl PostgresBoard {
         let client = self.pool().get().await.map_err(db::map_err)?;
         let rows = client
             .query(
-                "SELECT id, node_id, (extract(epoch from created_at)*1000)::bigint AS created_at, body \
+                "SELECT id, node_id, actor_kind, channel, (extract(epoch from created_at)*1000)::bigint AS created_at, body \
                  FROM task_comments WHERE number = $1 ORDER BY id",
                 &[&(number as i64)],
             )
@@ -185,6 +205,8 @@ impl PostgresBoard {
         Ok(rows
             .iter()
             .map(|r| CommentRef {
+                actor_kind: r.get("actor_kind"),
+                channel: uwuwu_usecase::parse_channel(r.get::<_, String>("channel").as_str()),
                 id: r.get("node_id"),
                 database_id: Some(r.get::<_, i64>("id") as u64),
                 created_ms: super::ms_of(r, "created_at"),

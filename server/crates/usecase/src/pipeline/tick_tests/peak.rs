@@ -195,6 +195,8 @@ async fn medium_wakeup_deferred_in_peak() {
     let (u, _, sessions, _) = peak_usecase(
         vec![t],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "c1".into(),
             created_ms: 3000,
             database_id: None,
@@ -226,6 +228,8 @@ async fn high_wakeup_passes_peak() {
     let (u, _, sessions, _) = peak_usecase(
         vec![t],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "c1".into(),
             created_ms: 3000,
             database_id: None,
@@ -454,6 +458,8 @@ async fn low_complexity_wakeup_passes_peak() {
         let (u, _, sessions, _) = fixture_usecase_with_models(
             vec![row],
             vec![CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "c1".into(),
                 created_ms: 3000,
                 database_id: None,
@@ -757,6 +763,8 @@ async fn peak_defers_medium_without_false_stalls_orphans_and_pending_wakeups() {
     let (u, board, sessions, _, _) = matrix_usecase(
         vec![medium_design(370), idle],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "c1".into(),
             created_ms: 3000,
             database_id: None,
@@ -825,6 +833,8 @@ async fn deferred_wakeup_delivered_after_window_without_loss_or_dup() {
     let (u, _, sessions, _, clock) = matrix_usecase(
         vec![idle],
         vec![CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: "c1".into(),
             created_ms: 3000,
             database_id: None,
@@ -908,6 +918,8 @@ async fn continuation_wakeup_on_later_board_beats_new_design_on_first() {
         [(
             201u64,
             vec![CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "c201".into(),
                 created_ms: 3000,
                 database_id: None,

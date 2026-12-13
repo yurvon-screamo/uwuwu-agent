@@ -214,6 +214,8 @@ async fn single_short_depth_row_is_not_guarded() {
 /// Свежий комментарий владельца — вход будильника (как в wake-сценах).
 fn owner_comment() -> Vec<CommentRef> {
     vec![CommentRef {
+        actor_kind: String::new(),
+        channel: crate::ports::CommentChannel::System,
         id: "c-pair".into(),
         created_ms: 3000,
         database_id: None,

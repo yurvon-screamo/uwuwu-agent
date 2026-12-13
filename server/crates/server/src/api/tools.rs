@@ -261,7 +261,8 @@ pub fn tool_descriptors() -> Value {
                          "after": string("RFC3339 editedAt boundary, exclusive (strictly later edits); only with history: true; empty — whole history"),
                          "limit": json!({"type":"integer","description":"max shown edits, newest window; default 20, range 1..=50 (outside — refused)"}),
                          "comments_offset": json!({"type":"integer","description":"comments window (#2331): skip that many newest comments before the shown window; default 0, >= 0 (outside — refused)"}),
-                         "comments_limit": json!({"type":"integer","description":"comments window (#2331): max shown comments; default card_comments from config, range 1..=50; offset+limit <= 500 (outside — refused loudly, the feed is never silently truncated)"}) }))
+                         "comments_limit": json!({"type":"integer","description":"comments window (#2331): max shown comments; default card_comments from config, range 1..=50; offset+limit <= 500 (outside — refused loudly, the feed is never silently truncated)"}),
+                         "comments_channel": string(&format!("comments channel filter (#2399): {}; offset/limit count within the channel; absent — whole feed", uwuwu_usecase::channel_enum_list())) }))
         ),
         tool(
             "docs_ls",
@@ -407,7 +408,9 @@ pub fn tool_descriptors() -> Value {
                 "text_blob": string("blob key holding the comment text as UTF-8 bytes \
                                      (uploaded via blob_put; the server reads it — no manual \
                                      escaping)"),
-                "reply_to": string("quote anchor for thread reply (optional): a numeric database_id from a comment receipt or task_get card resolves server-side to that comment's quote; a non-numeric value is quoted literally; an unknown numeric id is refused")
+                "reply_to": string("quote anchor for thread reply (optional): a numeric database_id from a comment receipt or task_get card resolves server-side to that comment's quote; a non-numeric value is quoted literally; an unknown numeric id is refused"),
+                "channel": string(&format!("comment channel (#2399): {}; verdicts go to your stage pair channel, owner questions to user; default — reply target's channel, else your session slot's pair channel, else user; system is refused", uwuwu_usecase::channel_enum_list())),
+                "session": string("your session id (ses_…): resolves the default channel from your slot role on this task")
             }))
         ),
         tool(
@@ -878,10 +881,16 @@ impl ToolHub {
     async fn task_get(&self, project: &str, args: &Value) -> Result<Value, String> {
         let number = need_number(args)?;
         let (history, after_ms, limit) = parse_history_args(args)?;
-        let (comments_offset, comments_limit) = parse_comments_args(args)?;
+        let (comments_offset, comments_limit, comments_channel) = parse_comments_args(args)?;
         let card = self
             .tasks
-            .card_window(project, number, comments_offset, comments_limit)
+            .card_window_channel(
+                project,
+                number,
+                comments_offset,
+                comments_limit,
+                comments_channel,
+            )
             .await
             .map_err(view_err)?;
         let view = card.issue;
@@ -916,27 +925,41 @@ impl ToolHub {
             // «latest shown of total» с честным total носителя; сдвинутое
             // окно называет offset, пустое окно за концом ленты —
             // «shown 0 of total», а не молчаливое отсутствие секции.
+            let channel_note = card
+                .comments_channel
+                .map(|c| format!("; channel {}", uwuwu_usecase::channel_name(c)))
+                .unwrap_or_default();
             if card.comments_offset == 0 {
                 out.push_str(&format!(
-                    "\n\n--- comments (latest {} of {}) ---\n",
+                    "\n\n--- comments (latest {} of {}{}) ---\n",
                     view.comments.len(),
-                    card.comments_total
+                    card.comments_total,
+                    channel_note
                 ));
             } else {
                 out.push_str(&format!(
-                    "\n\n--- comments (shown {} of {}; offset {}) ---\n",
+                    "\n\n--- comments (shown {} of {}{}; offset {}) ---\n",
                     view.comments.len(),
                     card.comments_total,
+                    channel_note,
                     card.comments_offset
                 ));
             }
             for c in &view.comments {
                 // database_id рядом с датой (#2270): reply_to по номеру
-                // цитирует этот комментарий без обхода хаба.
-                let stamp = match c.database_id {
-                    Some(id) => format!("{}  comment_id: {id}", iso_utc_stamp(c.created_ms)),
-                    None => iso_utc_stamp(c.created_ms),
-                };
+                // цитирует этот комментарий без обхода хаба. Канал и
+                // актор (#2399) — в той же штамп-строке.
+                let mut stamp = iso_utc_stamp(c.created_ms);
+                if let Some(id) = c.database_id {
+                    stamp.push_str(&format!("  comment_id: {id}"));
+                }
+                stamp.push_str(&format!(
+                    "  channel: {}",
+                    uwuwu_usecase::channel_name(c.channel)
+                ));
+                if !c.actor_kind.is_empty() {
+                    stamp.push_str(&format!("  actor: {}", c.actor_kind));
+                }
                 out.push_str(&format!("---\n{stamp}\n{}\n", c.body));
             }
         }
@@ -1600,14 +1623,45 @@ impl ToolHub {
             .ok_or_else(|| text_source_error("text", "text_blob"))?;
         let reply = str_arg(args, "reply_to");
         let size = text.len();
+        // Канал (#2399 UC-4): явный — строго; сессия — вывод по роли слота.
+        let channel = match args.get("channel") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(raw)) if raw.trim().is_empty() => None,
+            Some(Value::String(raw)) => Some(
+                uwuwu_usecase::parse_channel_strict(raw).map_err(|e| format!("channel: {e}"))?,
+            ),
+            Some(v) => {
+                return Err(format!(
+                    "channel: expecting a channel name ({}), got {v}",
+                    uwuwu_usecase::channel_enum_list()
+                ))
+            }
+        };
+        let session = arg_str(args, "session");
         let posted = self
             .writer
-            .comment(number, &text, reply.as_deref())
+            .comment_in_channel(
+                number,
+                &text,
+                reply.as_deref(),
+                channel,
+                if session.is_empty() {
+                    None
+                } else {
+                    Some(session.as_str())
+                },
+            )
             .await
             .map_err(|e| e.to_string())?;
         // Квитанция несёт database_id для reply_to и html_url (#2270);
         // node_id — верификация доставки внутри юзкейса, в текст не идёт.
+        // Квитанция называет эффективный канал всегда (#2399 ревью):
+        // вывелся ли он из сессии, цели ответа или дефолта.
         let mut receipt = format!("comment posted to #{number} ({size} bytes)");
+        receipt.push_str(&format!(
+            "; channel: {}",
+            uwuwu_usecase::channel_name(posted.channel)
+        ));
         match posted.database_id {
             Some(id) => receipt.push_str(&format!("; comment_id: {id}")),
             None => receipt.push_str("; comment_id: unavailable"),
@@ -2486,7 +2540,24 @@ fn parse_history_args(args: &Value) -> Result<(bool, u64, usize), String> {
 /// диапазон 1..=50 по образцу окна истории). Конец окна
 /// (offset+limit) глубже COMMENTS_WINDOW_CAP — громкий отказ с
 /// границами: молчаливая обрезка ленты запрещена (NFT-1).
-fn parse_comments_args(args: &Value) -> Result<(usize, usize), String> {
+fn parse_comments_args(
+    args: &Value,
+) -> Result<(usize, usize, Option<uwuwu_usecase::CommentChannel>), String> {
+    // Фильтр канала (#2399 UC-4): строгое имя; пусто — вся лента.
+    let channel = match args.get("comments_channel") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(raw)) if raw.trim().is_empty() => None,
+        Some(Value::String(raw)) => Some(
+            uwuwu_usecase::parse_channel_strict(raw)
+                .map_err(|e| format!("comments_channel: {e}"))?,
+        ),
+        Some(v) => {
+            return Err(format!(
+                "comments_channel: expecting a channel name ({}), got {v}",
+                uwuwu_usecase::channel_enum_list()
+            ))
+        }
+    };
     let offset = match args.get("comments_offset") {
         None | Some(Value::Null) => 0usize,
         Some(v) => {
@@ -2533,7 +2604,7 @@ fn parse_comments_args(args: &Value) -> Result<(usize, usize), String> {
             uwuwu_usecase::COMMENTS_WINDOW_CAP
         ));
     }
-    Ok((offset, limit))
+    Ok((offset, limit, channel))
 }
 
 /// Компакт-проекция экспорта (#2270, п. 3): reasoning выбрасывается,

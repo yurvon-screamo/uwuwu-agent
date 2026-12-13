@@ -9,6 +9,7 @@ mod agent;
 mod agent_names;
 mod blob;
 mod budget;
+mod channel;
 mod cron;
 mod guard;
 mod pipeline;
@@ -21,6 +22,7 @@ mod task_type;
 pub use agent::{Agent, AgentSlot, ModelRef, SpawnModel};
 pub use blob::{AttachmentId, BlobKey};
 pub use budget::{BudgetVerdict, SpawnBudget};
+pub use channel::CommentChannel;
 pub use cron::{
     civil_from_days, jst_fields, CronField, CronMaster, CronSchedule, CronValues, IntervalMinutes,
     JstDate, JstTime, Schedule,
