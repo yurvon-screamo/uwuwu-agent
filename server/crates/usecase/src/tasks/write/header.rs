@@ -14,8 +14,23 @@
 /// #1631 — fact_track; #2163 — depth).
 pub(crate) fn strip_task_get_header(md: &str) -> &str {
     // Актуальный рендер (#2163): depth вместо fact_track, complexity
-    // между depth и type
-    const KEYS: [&str; 9] = [
+    // между depth и type; следом statement_bytes/result_bytes
+    // (сплит statement/result, #2373) — зеркало рендера tools.rs.
+    const KEYS: [&str; 11] = [
+        "branch: ",
+        "pr: ",
+        "automerge: ",
+        "direct: ",
+        "depth: ",
+        "complexity: ",
+        "type: ",
+        "body_hash: ",
+        "body_bytes: ",
+        "statement_bytes: ",
+        "result_bytes: ",
+    ];
+    // Легаси-рендер #2163..#2373: depth/complexity, без statement/result_bytes
+    const LEGACY_KEYS_DEPTH_9: [&str; 9] = [
         "branch: ",
         "pr: ",
         "automerge: ",
@@ -80,6 +95,7 @@ pub(crate) fn strip_task_get_header(md: &str) -> &str {
         pos,
         &[
             &KEYS[..],
+            &LEGACY_KEYS_DEPTH_9[..],
             &LEGACY_KEYS_FACT_TRACK_9[..],
             &LEGACY_KEYS_8[..],
             &LEGACY_KEYS[..],
