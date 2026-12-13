@@ -1,6 +1,6 @@
 {
  "projectId": "3911757777371676503",
- "syncedAt": "2026-12-13T02:33:27.910515+00:00",
+ "syncedAt": "2026-12-13T02:36:56.183854+00:00",
  "screens": {
   "screens/38a5a34f182140f9b2c8da7ce9acce08/index.html": {
    "sourceUri": "screens/38a5a34f182140f9b2c8da7ce9acce08/index.html",
@@ -110,7 +110,7 @@
    "height": 1024,
    "html": "screens/docs/index.html",
    "png": "screens/docs/index.png",
-   "htmlSha256": "f8a4c98118752a2adef662cd47844002a04f26453070957b71521320c698e3c5"
+   "htmlSha256": "7613c27d3b855d5113c3f86b1844669aed97af043b8130a8fba1125c57e88b15"
   },
   "screens/docs_edit/index.html": {
    "sourceUri": "screens/docs_edit/index.html",
@@ -120,7 +120,7 @@
    "height": 1024,
    "html": "screens/docs_edit/index.html",
    "png": "screens/docs_edit/index.png",
-   "htmlSha256": "d0010678bc70939028f91cd00ae4ae39a19b71d24fcb908c045187a2f9e2b864"
+   "htmlSha256": "bac916d092197eadcc42116b9468b7fa3748b19d3338ea113ef7d776e3702ec3"
   },
   "screens/docs_new_empty/index.html": {
    "sourceUri": "screens/docs_new_empty/index.html",
@@ -170,7 +170,7 @@
    "height": 1024,
    "html": "screens/experience/index.html",
    "png": "screens/experience/index.png",
-   "htmlSha256": "cfb095fe0e16743bb2c9fbd536f920e31256fb559ec2312f98ee7ae1f292af45"
+   "htmlSha256": "194c7c2d02f1fa0f612a655641963d665186d274b84e3ef2e7527763a985fc79"
   },
   "screens/oauth_clients/index.html": {
    "sourceUri": "screens/oauth_clients/index.html",
@@ -300,7 +300,7 @@
    "height": 1024,
    "html": "screens/experience_edit/index.html",
    "png": "screens/experience_edit/index.png",
-   "htmlSha256": "f5e95b1ad22a05986e85d17f047c1f9bfee1f381a7b6d2e84b28fb235eb03534"
+   "htmlSha256": "2469109e832d76dc8d09b8755463dfcadd92f6cc02e09862db4b06e6235d659f"
   },
   "screens/experience_new_empty/index.html": {
    "sourceUri": "screens/experience_new_empty/index.html",
@@ -385,12 +385,12 @@
   "screens/experience_mobile/index.html": {
    "sourceUri": "screens/experience_mobile/index.html",
    "title": "uwuwu — Опыт (Мобильный)",
-   "etag": "W/\"1797128867287047000\"",
+   "etag": "W/\"1797129221271092000\"",
    "width": 390,
-   "height": 1331,
+   "height": 1375,
    "html": "screens/experience_mobile/index.html",
    "png": "screens/experience_mobile/index.png",
-   "htmlSha256": "4f8c19d853f1ab7c3bfc78aa4eab4b74f1776a93ca8e6543ff7ab8b18d338911"
+   "htmlSha256": "f1a0f229e5df68b191bec4c650eeaf4c152643bacb9080b280416b6e89f54fc4"
   },
   "screens/task_mobile/index.html": {
    "sourceUri": "screens/task_mobile/index.html",
@@ -425,12 +425,12 @@
   "screens/docs_mobile/index.html": {
    "sourceUri": "screens/docs_mobile/index.html",
    "title": "uwuwu — Документация (Мобильный)",
-   "etag": "W/\"1797128874493528000\"",
+   "etag": "W/\"1797129277630108000\"",
    "width": 390,
-   "height": 1489,
+   "height": 1533,
    "html": "screens/docs_mobile/index.html",
    "png": "screens/docs_mobile/index.png",
-   "htmlSha256": "25ff4c2d045dfc41e9243ed9419141488221e1b144a89e1c5b330a1630a5d933"
+   "htmlSha256": "fdd60f6a8708356eb5321220747f48fa3ede4a5fc9311107098690542752d66a"
   }
  }
 }

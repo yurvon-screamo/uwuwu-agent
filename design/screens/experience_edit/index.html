@@ -350,6 +350,28 @@
             <span class="truncate">${escapeHtml(name)}</span>
           </button>
         `;
+        if (doc.attachments && doc.attachments.length > 0) {
+          const attPad = padLeft + 18;
+          doc.attachments.forEach(att => {
+            const isImg = att.type === 'image';
+            const iconName = isImg ? 'image' : 'attach_file';
+            const iconColor = isImg ? 'text-primary/80' : 'text-secondary/80';
+            const action = isImg
+              ? `selectDoc(${doc.id}); openImageLightbox('${escapeHtml(att.url)}', '${escapeHtml(att.name)}')`
+              : `downloadMockFile('${escapeHtml(att.name)}')`;
+            html += `
+              <button
+                type="button"
+                onclick="${action}"
+                style="padding-left: ${attPad}px"
+                title="${escapeHtml(att.name)} (${escapeHtml(att.size)})"
+                class="w-full pr-3 py-1 flex items-center gap-1.5 text-left font-label text-label-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/40 transition-colors cursor-pointer">
+                <span class="material-symbols-outlined text-[14px] ${iconColor} shrink-0">${iconName}</span>
+                <span class="truncate">${escapeHtml(att.name)}</span>
+              </button>
+            `;
+          });
+        }
       });
 
       return html;

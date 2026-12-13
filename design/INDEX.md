@@ -1,6 +1,6 @@
 # Эталоны Stitch — все экраны
 
-Автосборка `design/sync.py` (проект `3911757777371676503`, синк 2026-12-13T02:33:27.910515+00:00).
+Автосборка `design/sync.py` (проект `3911757777371676503`, синк 2026-12-13T02:36:56.183854+00:00).
 Файл генерируется при каждом запуске скрипта — правки вручную сотрутся.
 Экранов: 43.
 
@@ -128,7 +128,7 @@
 - HTML: [`screens/docs/index.html`](screens/docs/index.html)
 - Размер ноды: 1280x1024
 - etag ноды: `W/"1797128873591556000"`
-- sha256 HTML: `f8a4c9811875...`
+- sha256 HTML: `7613c27d3b85...`
 
 ## uwuwu — Документация (Редактирование)
 
@@ -137,16 +137,16 @@
 - HTML: [`screens/docs_edit/index.html`](screens/docs_edit/index.html)
 - Размер ноды: 1280x1024
 - etag ноды: `W/"1797128873842833000"`
-- sha256 HTML: `d0010678bc70...`
+- sha256 HTML: `bac916d09219...`
 
 ## uwuwu — Документация (Мобильный)
 
 ![uwuwu — Документация (Мобильный)](screens/docs_mobile/index.png)
 
 - HTML: [`screens/docs_mobile/index.html`](screens/docs_mobile/index.html)
-- Размер ноды: 390x1489
-- etag ноды: `W/"1797128874493528000"`
-- sha256 HTML: `25ff4c2d045d...`
+- Размер ноды: 390x1533
+- etag ноды: `W/"1797129277630108000"`
+- sha256 HTML: `fdd60f6a8708...`
 
 ## uwuwu — Документация (Новый документ)
 
@@ -164,7 +164,7 @@
 - HTML: [`screens/experience/index.html`](screens/experience/index.html)
 - Размер ноды: 1280x1024
 - etag ноды: `W/"1797128866320757000"`
-- sha256 HTML: `cfb095fe0e16...`
+- sha256 HTML: `194c7c2d02f1...`
 
 ## uwuwu — Опыт (Редактирование)
 
@@ -173,16 +173,16 @@
 - HTML: [`screens/experience_edit/index.html`](screens/experience_edit/index.html)
 - Размер ноды: 1280x1024
 - etag ноды: `W/"1797128866564718000"`
-- sha256 HTML: `f5e95b1ad22a...`
+- sha256 HTML: `2469109e832d...`
 
 ## uwuwu — Опыт (Мобильный)
 
 ![uwuwu — Опыт (Мобильный)](screens/experience_mobile/index.png)
 
 - HTML: [`screens/experience_mobile/index.html`](screens/experience_mobile/index.html)
-- Размер ноды: 390x1331
-- etag ноды: `W/"1797128867287047000"`
-- sha256 HTML: `4f8c19d853f1...`
+- Размер ноды: 390x1375
+- etag ноды: `W/"1797129221271092000"`
+- sha256 HTML: `f1a0f229e5df...`
 
 ## uwuwu — Опыт (Новый документ)
 
