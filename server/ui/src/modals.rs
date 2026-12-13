@@ -4,7 +4,9 @@ use super::app::{
     enum_combo_w, App, ComboCfg, SaveKind, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS,
     PRIORITY_OPTIONS,
 };
-use crate::fields::{enum_field, field, panel_checkbox, text_combo, text_field, EnumFieldCfg};
+use crate::fields::{
+    enum_field, field, panel_checkbox, text_combo, text_field, EnumFieldCfg, TextFieldCfg,
+};
 use crate::widgets;
 
 impl App {
@@ -38,11 +40,13 @@ impl App {
             |ui, _out| {
                 text_field(
                     ui,
-                    "Название",
+                    TextFieldCfg {
+                        label: "Название",
+                        mono: false,
+                        enabled: true,
+                        hint: "Название новой задачи",
+                    },
                     &mut self.new_task.title,
-                    false,
-                    true,
-                    "Название новой задачи",
                 );
                 // Сетка макета (E1 #2425): Тип+Глубина+Приоритет /
                 // Сложность+Автомерж.
@@ -216,11 +220,13 @@ impl App {
                 );
                 text_field(
                     ui,
-                    "Название",
+                    TextFieldCfg {
+                        label: "Название",
+                        mono: false,
+                        enabled: true,
+                        hint: "Название цели",
+                    },
                     &mut self.goal_modal.title,
-                    false,
-                    true,
-                    "Название цели",
                 );
                 field(ui, "Описание", |ui, _lab| {
                     crate::attach::attach_field_widget(
@@ -370,13 +376,24 @@ impl App {
         ui.columns(2, |cols| {
             text_field(
                 &mut cols[0],
-                "Название",
+                TextFieldCfg {
+                    label: "Название",
+                    mono: false,
+                    enabled: true,
+                    hint: "Название задачи",
+                },
                 title,
-                false,
-                true,
-                "Название задачи",
             );
-            text_field(&mut cols[1], "Имя", name, true, !editing, "cron-имя");
+            text_field(
+                &mut cols[1],
+                TextFieldCfg {
+                    label: "Имя",
+                    mono: true,
+                    enabled: !editing,
+                    hint: "cron-имя",
+                },
+                name,
+            );
         });
     }
 

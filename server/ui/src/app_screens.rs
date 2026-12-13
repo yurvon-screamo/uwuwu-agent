@@ -300,6 +300,10 @@ impl App {
                 if n == 0 {
                     self.projects_empty(ui);
                 } else {
+                    // Баланс пустого пространства (#2443 ревью C2): на
+                    // высоком экране карточки не липнут к шапке с пустой
+                    // областью снизу — сетка начинается ниже.
+                    ui.add_space((ui.available_height() * 0.18).clamp(0.0, 160.0));
                     self.projects_grid(ui);
                 }
             }

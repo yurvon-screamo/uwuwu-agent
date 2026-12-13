@@ -57,20 +57,21 @@ pub(crate) fn text_combo(
 /// опционально моноширинно и/или задизейблено (имя крона при правке).
 /// Подсказка (#2443) — явным приглушённым RichText: строковый hint
 /// красился override-цветом TEXT и не отличался от введённого текста.
-pub(crate) fn text_field(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: &mut String,
-    mono: bool,
-    enabled: bool,
-    hint: &str,
-) {
-    field(ui, label, |ui, lab| {
-        ui.add_enabled_ui(enabled, |ui| {
+/// Конфигурация однострочного поля модалки (прецедент AttachFieldCfg).
+pub(crate) struct TextFieldCfg<'a> {
+    pub label: &'a str,
+    pub mono: bool,
+    pub enabled: bool,
+    pub hint: &'a str,
+}
+
+pub(crate) fn text_field(ui: &mut egui::Ui, cfg: TextFieldCfg, value: &mut String) {
+    field(ui, cfg.label, |ui, lab| {
+        ui.add_enabled_ui(cfg.enabled, |ui| {
             let mut edit = egui::TextEdit::singleline(value)
-                .hint_text(egui::RichText::new(hint.to_string()).color(crate::theme::TEXT_DIM))
+                .hint_text(egui::RichText::new(cfg.hint.to_string()).color(crate::theme::TEXT_DIM))
                 .desired_width(f32::INFINITY);
-            if mono {
+            if cfg.mono {
                 edit = edit.font(egui::FontId::monospace(13.0));
             }
             ui.add(edit).labelled_by(lab);

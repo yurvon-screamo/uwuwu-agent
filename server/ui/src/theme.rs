@@ -53,33 +53,37 @@ pub fn pill_dim() -> Pill {
     }
 }
 
+/// Подписи пилюль и селектов — одни слова (#2443 ревью C2): короткие
+/// формы доски с заглавной буквы; те же строки живут в
+/// KIND_OPTIONS/PRIORITY_OPTIONS/COMPLEXITY_OPTIONS (app.rs), пин —
+/// тест options_match_pill_labels в app.rs.
 pub fn priority_pill(priority: &str) -> (&'static str, Pill) {
     match priority {
-        "high" => ("высокий", pill(ERROR)),
-        "low" => ("низкий", pill(SKY)),
-        _ => ("средний", pill_dim()),
+        "high" => ("Высокий", pill(ERROR)),
+        "low" => ("Низкий", pill(SKY)),
+        _ => ("Средний", pill_dim()),
     }
 }
 
 pub fn kind_pill(kind: &str) -> (String, Pill) {
     let (label, p): (&str, Pill) = match kind {
-        "feature" => ("фича", pill(MINT)),
-        "bug" => ("баг", pill(ERROR)),
-        "infrastructure" => ("инфра", pill(LAVENDER)),
-        "docs" => ("док", pill(SKY)),
-        "refactoring" => ("рефакторинг", pill(LAVENDER)),
-        "spike" => ("спайк", pill(SKY)),
-        "qa" => ("тесты", pill(MINT)),
-        _ => ("прочее", pill_dim()),
+        "feature" => ("Фича", pill(MINT)),
+        "bug" => ("Баг", pill(ERROR)),
+        "infrastructure" => ("Инфра", pill(LAVENDER)),
+        "docs" => ("Док", pill(SKY)),
+        "refactoring" => ("Рефакторинг", pill(LAVENDER)),
+        "spike" => ("Спайк", pill(SKY)),
+        "qa" => ("Тесты", pill(MINT)),
+        _ => ("Прочее", pill_dim()),
     };
     (label.to_string(), p)
 }
 
 pub fn complexity_pill(c: &str) -> (&'static str, Pill) {
     match c {
-        "high" => ("сложная", pill_dim()),
-        "low" => ("простая", pill_dim()),
-        _ => ("обычная", pill_dim()),
+        "high" => ("Сложная", pill_dim()),
+        "low" => ("Простая", pill_dim()),
+        _ => ("Обычная", pill_dim()),
     }
 }
 

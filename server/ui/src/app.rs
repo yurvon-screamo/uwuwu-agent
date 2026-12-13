@@ -456,15 +456,17 @@ impl App {
     }
 }
 
+// Подписи опций дословно совпадают с пилюлями theme.rs (#2443 ревью
+// C2: доска и селекты раньше говорили разными словами об одном).
 pub(crate) const KIND_OPTIONS: [(&str, &str); 8] = [
-    ("feature", "Функция"),
+    ("feature", "Фича"),
     ("bug", "Баг"),
-    ("spike", "Исследование"),
-    ("docs", "Документация"),
+    ("spike", "Спайк"),
+    ("docs", "Док"),
     ("other", "Прочее"),
     ("refactoring", "Рефакторинг"),
     ("qa", "Тесты"),
-    ("infrastructure", "Инфраструктура"),
+    ("infrastructure", "Инфра"),
 ];
 pub(crate) const PRIORITY_OPTIONS: [(&str, &str); 3] = [
     ("high", "Высокий"),
@@ -473,8 +475,8 @@ pub(crate) const PRIORITY_OPTIONS: [(&str, &str); 3] = [
 ];
 pub(crate) const COMPLEXITY_OPTIONS: [(&str, &str); 3] = [
     ("regular", "Обычная"),
-    ("high", "Высокая"),
-    ("low", "Низкая"),
+    ("high", "Сложная"),
+    ("low", "Простая"),
 ];
 pub(crate) const DEPTH_OPTIONS: [(&str, &str); 3] = [
     ("full", "Полный"),
@@ -1051,6 +1053,21 @@ mod tests {
         assert_eq!(group_of("Review"), 6);
         assert_eq!(group_of("Needs attention"), 5);
         assert_eq!(group_of("Draft"), 0);
+    }
+
+    /// Единый словарь подписей (#2443 ревью C2): селекты и пилюли доски
+    /// не должны разойтись словами или регистром снова.
+    #[test]
+    fn options_match_pill_labels() {
+        for (v, label) in KIND_OPTIONS {
+            assert_eq!(theme::kind_pill(v).0, label, "kind {v}");
+        }
+        for (v, label) in PRIORITY_OPTIONS {
+            assert_eq!(theme::priority_pill(v).0, label, "priority {v}");
+        }
+        for (v, label) in COMPLEXITY_OPTIONS {
+            assert_eq!(theme::complexity_pill(v).0, label, "complexity {v}");
+        }
     }
 
     #[test]

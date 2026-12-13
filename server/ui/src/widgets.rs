@@ -239,17 +239,130 @@ pub fn markdown(ui: &mut egui::Ui, state: &mut egui_commonmark::CommonMarkCache,
         ui.style_mut()
             .text_styles
             .insert(egui::TextStyle::Body, egui::FontId::proportional(16.0));
-        egui_commonmark::CommonMarkViewer::new().show(ui, state, &md);
+        // Блочные картинки — своим виджетом с рамкой (#2443 ревью C2):
+        // commonmark рисует голый прямоугольник без имени и аффорданса
+        // открытия. Inline-embed в середине абзаца не режем.
+        for seg in split_block_images(&md) {
+            match seg {
+                MdSeg::Text(text) => {
+                    if !text.trim().is_empty() {
+                        egui_commonmark::CommonMarkViewer::new().show(ui, state, &text);
+                    }
+                }
+                MdSeg::Image { alt, url } => framed_image(ui, &alt, &url),
+            }
+        }
     });
+}
+
+enum MdSeg {
+    Text(String),
+    Image { alt: String, url: String },
+}
+
+/// Режет markdown по блочным `![alt](url)` (начало строки): текст —
+/// обычному рендеру, картинки — [`framed_image`].
+fn split_block_images(md: &str) -> Vec<MdSeg> {
+    let mut segs = Vec::new();
+    let mut rest = md;
+    loop {
+        let Some((alt, url, (total, bang))) = find_block_image(rest) else {
+            if !rest.is_empty() {
+                segs.push(MdSeg::Text(rest.to_string()));
+            }
+            return segs;
+        };
+        if bang > 0 {
+            segs.push(MdSeg::Text(rest[..bang].to_string()));
+        }
+        segs.push(MdSeg::Image { alt, url });
+        rest = &rest[total..];
+    }
+}
+
+/// Первый блочный embed в тексте: (alt, url, (конец embed, длина до него…)).
+/// Возвращает также позицию начала embed для разреза — упаковываем в consumed.
+fn find_block_image(s: &str) -> Option<(String, String, (usize, usize))> {
+    let mut from = 0;
+    while let Some(rel) = s[from..].find("![") {
+        let bang = from + rel;
+        if bang > 0 && !s[..bang].ends_with('\n') {
+            from = bang + 2;
+            continue;
+        }
+        let after_alt = &s[bang + 2..];
+        let Some(alt_end) = after_alt.find("](") else {
+            return None;
+        };
+        let alt = after_alt[..alt_end].to_string();
+        let dest = &after_alt[alt_end + 2..];
+        let Some(url_end) = dest.find(')') else {
+            return None;
+        };
+        let url = dest[..url_end]
+            .trim_matches(|c| c == '<' || c == '>')
+            .to_string();
+        let total = bang + 2 + alt_end + 2 + url_end + 1;
+        return Some((alt, url, (total, bang)));
+    }
+    None
+}
+
+/// Картинка markdown с рамкой, подписью имени и открытием по клику
+/// (#2443): единый аффорданс у вложений в тексте.
+fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
+    let caption = if alt.trim().is_empty() {
+        url.rsplit('/').next().unwrap_or(url).to_string()
+    } else {
+        alt.to_string()
+    };
+    let caption = percent_decode_display(&caption);
+    egui::Frame::new()
+        .fill(theme::alpha(theme::SURFACE_LOW, 175))
+        .stroke(Stroke::new(1.0, theme::BORDER))
+        .corner_radius(CornerRadius::ZERO)
+        .inner_margin(Margin::same(8))
+        .show(ui, |ui| {
+            ui.vertical(|ui| {
+                // Тот же вызов, что у egui_commonmark: from_uri +
+                // fit_to_original_size — иначе анимированные форматы
+                // (gif) на снимке оставались пустой рамкой.
+                let img = egui::Image::from_uri(url)
+                    .fit_to_original_size(1.0)
+                    .max_width(ui.available_width())
+                    .sense(Sense::click());
+                let resp = ui.add(img);
+                resp.clone()
+                    .accessible_name(format!("Изображение: {caption}"));
+                resp.clone().on_hover_text("Открыть изображение");
+                resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+                if resp.clicked() {
+                    ui.ctx().open_url(egui::OpenUrl {
+                        url: url.to_string(),
+                        new_tab: true,
+                    });
+                }
+                ui.add_space(4.0);
+                ui.label(RichText::new(caption).size(12.0).color(theme::TEXT_DIM));
+            });
+        });
+    ui.add_space(8.0);
 }
 
 /// Пилюля свойства (rounded-full): фон/рамка/текст из `theme::Pill`.
 pub fn pill(ui: &mut egui::Ui, text: &str, p: &Pill) -> egui::Response {
+    pill_sized(ui, text, p, false)
+}
+
+/// Пилюля с вариантом размера: компакт (#2443 ревью L1) — кегль 11pt
+/// и поля 6px для узких колонок доски.
+fn pill_sized(ui: &mut egui::Ui, text: &str, p: &Pill, compact: bool) -> egui::Response {
+    let (size, pad_x) = if compact { (11.0, 6) } else { (12.0, 8) };
     egui::Frame::new()
         .fill(p.bg)
         .stroke(Stroke::new(1.0, p.border))
         .corner_radius(CornerRadius::same(255))
-        .inner_margin(Margin::symmetric(8, 1))
+        .inner_margin(Margin::symmetric(pad_x, 1))
         .show(ui, |ui| {
             // Extend: пилюля берёт естественную ширину текста, иначе в
             // horizontal_wrapped подпись ломается по буквам (#2370).
@@ -257,7 +370,7 @@ pub fn pill(ui: &mut egui::Ui, text: &str, p: &Pill) -> egui::Response {
             // заголовками колонок («Аналитика») — дерево не должно
             // путать свойство карточки с заголовком группы.
             let resp = ui.add(
-                egui::Label::new(RichText::new(text).size(12.0).color(p.fg))
+                egui::Label::new(RichText::new(text).size(size).color(p.fg))
                     .wrap_mode(egui::TextWrapMode::Extend),
             );
             resp.accessible_name(format!("Свойство: {text}"));
@@ -270,16 +383,26 @@ pub fn pill(ui: &mut egui::Ui, text: &str, p: &Pill) -> egui::Response {
 /// (доступная ширина там не ограничена), а пилюли обязаны влезать
 /// в карточку целиком (макет, #2370).
 pub fn pill_pack(ui: &mut egui::Ui, max_w: f32, items: Vec<(String, Pill)>) {
+    // Узкая колонка (#2443 ревью L1): компактный размер пилюль и кап в
+    // два ряда — хвост сворачивается в «+N» с ховер-подсказкой списка.
+    let compact = max_w < 170.0;
+    let (size, pad) = if compact { (11.0, 14.0) } else { (12.0, 18.0) };
     let text_w = |t: &str| {
         ui.ctx().fonts_mut(|f| {
             f.layout_no_wrap(
                 t.to_string(),
-                egui::FontId::proportional(12.0),
+                egui::FontId::proportional(size),
                 Color32::WHITE,
             )
             .size()
             .x
-        }) + 18.0 // поля пилюли 8px×2 + рамка
+        }) + pad // поля пилюли ×2 + рамка
+    };
+    let (items, hidden) = pill_capped(items, max_w, &text_w, compact);
+    let overflow = if hidden.is_empty() {
+        None
+    } else {
+        Some(format!("+{}", hidden.len()))
     };
     let rows = pill_rows(items, max_w, &text_w);
     for (i, row) in rows.iter().enumerate() {
@@ -295,11 +418,70 @@ pub fn pill_pack(ui: &mut egui::Ui, max_w: f32, items: Vec<(String, Pill)>) {
                 if *oversize {
                     pill_wrapped(ui, t, p, max_w);
                 } else {
-                    pill(ui, t, p);
+                    let resp = pill_sized(ui, t, p, compact);
+                    if overflow.as_deref() == Some(t.as_str()) {
+                        resp.on_hover_text(format!("Ещё свойства: {}", hidden.join(", ")));
+                    }
                 }
             }
         });
     }
+}
+
+/// Кап пилюль в два ряда для узкой колонки (#2443 ревью L1): возвращает
+/// (показываемые, скрытые подписи). Широкая колонка и влезающие в два
+/// ряда наборы не трогаются.
+fn pill_capped(
+    items: Vec<(String, Pill)>,
+    max_w: f32,
+    text_w: &dyn Fn(&str) -> f32,
+    compact: bool,
+) -> (Vec<(String, Pill)>, Vec<String>) {
+    if !compact {
+        return (items, Vec::new());
+    }
+    let all_rows = pill_rows(items.clone(), max_w, text_w);
+    if all_rows.iter().filter(|r| !r.is_empty()).count() <= 2 {
+        return (items, Vec::new());
+    }
+    let mut kept: Vec<(String, Pill)> = Vec::new();
+    let mut hidden: Vec<String> = Vec::new();
+    let mut rows_used = 1usize;
+    let mut row_w = 0.0f32;
+    for (t, p) in items {
+        let w = text_w(&t);
+        let oversize = w > max_w;
+        if oversize {
+            if row_w > 0.0 {
+                rows_used += 1;
+                row_w = 0.0;
+            }
+            if rows_used > 2 {
+                hidden.push(t);
+                continue;
+            }
+            kept.push((t, p));
+            rows_used += 1;
+            continue;
+        }
+        if row_w > 0.0 && row_w + 6.0 + w > max_w {
+            rows_used += 1;
+            row_w = 0.0;
+        }
+        if rows_used > 2 {
+            hidden.push(t);
+            continue;
+        }
+        if row_w > 0.0 {
+            row_w += 6.0;
+        }
+        row_w += w;
+        kept.push((t, p));
+    }
+    if !hidden.is_empty() {
+        kept.push((format!("+{}", hidden.len()), theme::pill_dim()));
+    }
+    (kept, hidden)
 }
 
 /// Упаковка пилюль в строки по измеренной ширине; длинная пилюля
@@ -409,6 +591,11 @@ pub fn primary_button_enabled(
         .min_size(egui::vec2(0.0, 34.0));
     let resp = ui.add(btn);
     let clicked = enabled && resp.clicked();
+    // Disabled не выглядит кликабельной (#2443 ревью L4): виджет мы
+    // добавляем включённым в egui-смысле, поэтому курсор-руку глушим явно.
+    if !enabled {
+        resp.clone().on_hover_cursor(egui::CursorIcon::Default);
+    }
     resp.accessible_name(name.unwrap_or(text));
     clicked
 }
@@ -687,10 +874,10 @@ pub fn modal_window(
             ui.painter().rect_filled(
                 rect,
                 CornerRadius::ZERO,
-                // Дим подложки (#2443): альфа усилена с 165 — заголовки
-                // и счётчики доски просвечивали сквозь оверлей и
-                // отвлекали от диалога; backdrop-blur у egui нет.
-                Color32::from_rgba_unmultiplied(0, 0, 0, 205),
+                // Дим подложки (#2443): альфа 179 ≈ bg-black/70 из
+                // DESIGN.md (было 165 — заголовки просвечивали сквозь
+                // оверлей). backdrop-blur у egui нет, норма — спекой.
+                Color32::from_rgba_unmultiplied(0, 0, 0, 179),
             );
             // Клик уходит в подложку, а не в приложение под модалкой.
             ui.allocate_rect(rect, Sense::click_and_drag());
@@ -837,6 +1024,29 @@ mod tests {
             .collect()
     }
 
+    /// Блочная картинка режется отдельным сегментом; inline посреди
+    /// строки остаётся в тексте (#2443).
+    #[test]
+    fn split_block_images_extracts_block_only() {
+        let md = "до\n\n![a.jpg](file://x/a.jpg)\n\nпосле ![inline](u) текст";
+        let segs = split_block_images(md);
+        let kinds: Vec<&str> = segs
+            .iter()
+            .map(|s| match s {
+                MdSeg::Text(_) => "text",
+                MdSeg::Image { .. } => "image",
+            })
+            .collect();
+        assert_eq!(kinds, vec!["text", "image", "text"]);
+        match &segs[1] {
+            MdSeg::Image { alt, url } => {
+                assert_eq!(alt, "a.jpg");
+                assert_eq!(url, "file://x/a.jpg");
+            }
+            MdSeg::Text(_) => panic!("ожидалась картинка"),
+        }
+    }
+
     /// Узкая колонка: длинная пилюля идёт в свою строку с флагом переноса,
     /// остальные пакуются по ширине (ревью раунда 2, #2370).
     #[test]
@@ -863,6 +1073,20 @@ mod tests {
                 vec![("фича", false)],
             ]
         );
+    }
+
+    /// Узкая колонка: набор из 4 пилюль капится в 2 ряда с «+N» (#2443).
+    #[test]
+    fn pill_capped_folds_overflow_into_plus_n() {
+        let (kept, hidden) =
+            pill_capped(items(&["aa", "bb", "cc", "dd", "ee"]), 10.0, &char_w, true);
+        let labels: Vec<&str> = kept.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(hidden, vec!["ee"], "скрыта только последняя: {labels:?}");
+        assert_eq!(labels.last(), Some(&"+1"));
+        // Широкая колонка не капится никогда.
+        let (kept2, hidden2) = pill_capped(items(&["aa", "bb", "cc", "dd"]), 10.0, &char_w, false);
+        assert_eq!(kept2.len(), 4);
+        assert!(hidden2.is_empty());
     }
 
     /// Обычная упаковка: пилюля, не влезшая в строку, уходит в следующую.

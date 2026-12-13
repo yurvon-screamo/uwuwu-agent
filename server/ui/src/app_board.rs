@@ -27,8 +27,9 @@ pub(crate) fn status_label(s: &str) -> &str {
     }
 }
 
-/// Пилюли карточки доски (#2370): короткие подписи макета (фича, баг,
-/// средний, обычная) с его же цветами; пилюля стадии — из серверного
+/// Пилюли карточки доски (#2370): короткие подписи (Фича, Баг,
+/// Средний, Обычная — единый словарь с селектами, #2443) и его же
+/// цвета; пилюля стадии — из серверного
 /// слота, а когда его нет — из статуса (C2 #2425): эталон показывает
 /// стадию на каждой карточке «В работе».
 fn card_pills(t: &TaskRow) -> Vec<(String, theme::Pill)> {
@@ -320,7 +321,10 @@ impl App {
             .spacing([8.0, 0.0])
             .show(col, |col| {
                 col.scope(|col| {
-                    col.set_max_width(title_w);
+                    // set_width (не max): ячейка занимает title_w целиком,
+                    // и чип счётчика встаёт у правого края колонки, а не
+                    // сразу за коротким именем (ревью #2443 L2).
+                    col.set_width(title_w);
                     let resp = col.add(
                         egui::Label::new(RichText::new(title).strong().color(if danger {
                             theme::ERROR
@@ -434,43 +438,49 @@ impl App {
         let mut clicked: Option<i64> = None;
         let mut toggle_detail = false;
         let min_col_w = 205.0;
-        ScrollArea::horizontal()
-            .id_salt("board-detail-h")
-            // Полоса видна всегда (#2443): обрезанная крайняя колонка
-            // без индикатора читалась как конец доски.
-            .scroll_bar_visibility(
-                egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible,
-            )
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                        let (c, t) = ui
-                            .allocate_ui_with_layout(
-                                egui::vec2(min_col_w, ui.available_height()),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    Self::column_frame(
-                                        ui,
-                                        ColumnCfg {
-                                            name,
-                                            salt: format!("board-col-{ci}"),
-                                            detail,
-                                            fill_height: true,
-                                        },
-                                        rows,
-                                    )
-                                },
-                            )
-                            .inner;
-                        if let Some(n) = c {
-                            clicked = Some(n);
+        // Полоса видна в покое (#2443, ревью C1): одного AlwaysVisible
+        // мало — floating-стиль egui рисует ручку с dormant-альфой 0.
+        // Сплошная (не floating) полоса всегда непрозрачна.
+        ui.scope(|ui| {
+            let st = ui.style_mut();
+            st.spacing.scroll.floating = false;
+            st.spacing.scroll.bar_width = 10.0;
+            ScrollArea::horizontal()
+                .id_salt("board-detail-h")
+                .scroll_bar_visibility(
+                    egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                )
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                            let (c, t) = ui
+                                .allocate_ui_with_layout(
+                                    egui::vec2(min_col_w, ui.available_height()),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        Self::column_frame(
+                                            ui,
+                                            ColumnCfg {
+                                                name,
+                                                salt: format!("board-col-{ci}"),
+                                                detail,
+                                                fill_height: true,
+                                            },
+                                            rows,
+                                        )
+                                    },
+                                )
+                                .inner;
+                            if let Some(n) = c {
+                                clicked = Some(n);
+                            }
+                            toggle_detail |= t;
+                            ui.add_space(8.0);
                         }
-                        toggle_detail |= t;
-                        ui.add_space(8.0);
-                    }
+                    });
                 });
-            });
+        });
         (clicked, toggle_detail)
     }
 

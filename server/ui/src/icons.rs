@@ -104,6 +104,11 @@ pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     p.line_segment([at(5.5, 6.0), at(6.0, 11.0)], stroke);
     p.line_segment([at(8.5, 6.0), at(8.0, 11.0)], stroke);
     let clicked = enabled && resp.clicked();
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    // Disabled не выглядит кликабельной (#2443 ревью L4).
+    resp.on_hover_cursor(if enabled {
+        egui::CursorIcon::PointingHand
+    } else {
+        egui::CursorIcon::Default
+    });
     clicked
 }

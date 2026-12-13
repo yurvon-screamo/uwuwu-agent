@@ -290,7 +290,7 @@ fn actor_glyph(kind: &str) -> (&'static str, egui::Color32) {
         "analyst" => ("▲", theme::SKY),
         "tester" => ("●", theme::MINT),
         "plan-reviewer" | "code-quality-reviewer" | "test-reviewer" => ("★", theme::LAVENDER),
-        // ◷ в Inter отсутствует (полоса вместо глифа) — «!» alert-стиль.
+        // «!» — alert-стиль системных событий (независим от шрифта).
         "system" => ("!", theme::ERROR),
         _ => ("●", theme::TEXT_DIM),
     }
