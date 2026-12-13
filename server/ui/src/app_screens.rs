@@ -47,7 +47,9 @@ impl App {
         let lab = widgets::field_label(ui, "Пароль");
         let edit = egui::TextEdit::singleline(&mut self.login_password)
             .password(true)
-            .hint_text("Пароль")
+            // Приглушённая подсказка (#2443), иначе hint совпадает с
+            // введённым текстом по цвету и читается как значение.
+            .hint_text(egui::RichText::new("Пароль").color(theme::TEXT_DIM))
             .desired_width(f32::INFINITY);
         let resp = ui.add(edit).labelled_by(lab.id);
         let enter = resp.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter));
@@ -332,7 +334,20 @@ impl App {
     }
 
     fn projects_body(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(20.0);
+        // Вертикальное центрирование блока при малом числе проектов
+        // (#2443 L4): блок (шапка ~110px + сетка по строкам ~84px)
+        // ставится в середину доступной высоты; длинный список —
+        // без сдвига (кламп снизу в 20px базового отступа).
+        let center_pad =
+            if matches!(self.projects_load, ProjectsLoad::Loaded) && !self.projects.is_empty() {
+                let cols = if ui.available_width() >= 900.0 { 2 } else { 1 } as f32;
+                let rows = (self.projects.len() as f32 / cols).ceil();
+                let block_h = 110.0 + rows * 84.0;
+                ((ui.available_height() - block_h) / 2.0).clamp(0.0, 320.0)
+            } else {
+                0.0
+            };
+        ui.add_space(20.0 + center_pad);
         widgets::eyebrow(ui, "◈", "ПРОЕКТЫ");
         ui.add_space(6.0);
         match &self.projects_load {
@@ -381,7 +396,12 @@ impl App {
                     .color(theme::TEXT),
             );
             ui.add_space(6.0);
-            ui.label(RichText::new("Проекты настраиваются на сервере").color(theme::TEXT_DIM));
+            ui.label(
+                RichText::new(
+                    "Проекты задаются в конфиге сервера: файл из UWUWU_SERVER_CONFIG, секции [[project]]",
+                )
+                .color(theme::TEXT_DIM),
+            );
         });
     }
 

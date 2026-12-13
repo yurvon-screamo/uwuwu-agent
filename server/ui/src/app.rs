@@ -551,15 +551,17 @@ impl App {
     }
 }
 
+// Подписи опций дословно совпадают с пилюлями theme.rs (#2443 ревью
+// C2: доска и селекты раньше говорили разными словами об одном).
 pub(crate) const KIND_OPTIONS: [(&str, &str); 8] = [
-    ("feature", "Функция"),
+    ("feature", "Фича"),
     ("bug", "Баг"),
-    ("spike", "Исследование"),
-    ("docs", "Документация"),
+    ("spike", "Спайк"),
+    ("docs", "Док"),
     ("other", "Прочее"),
     ("refactoring", "Рефакторинг"),
     ("qa", "Тесты"),
-    ("infrastructure", "Инфраструктура"),
+    ("infrastructure", "Инфра"),
 ];
 pub(crate) const PRIORITY_OPTIONS: [(&str, &str); 3] = [
     ("high", "Высокий"),
@@ -568,8 +570,8 @@ pub(crate) const PRIORITY_OPTIONS: [(&str, &str); 3] = [
 ];
 pub(crate) const COMPLEXITY_OPTIONS: [(&str, &str); 3] = [
     ("regular", "Обычная"),
-    ("high", "Высокая"),
-    ("low", "Низкая"),
+    ("high", "Сложная"),
+    ("low", "Простая"),
 ];
 pub(crate) const DEPTH_OPTIONS: [(&str, &str); 3] = [
     ("full", "Полный"),
@@ -818,7 +820,12 @@ impl App {
             .frame(
                 egui::Frame::new()
                     .fill(theme::alpha(theme::SURFACE_LOW, 217))
-                    .inner_margin(egui::Margin::symmetric(16, 10)),
+                    // Узкий экран (#2443): поля шапки уже, иначе второй
+                    // этаж тулбара на 300pt не влезает.
+                    .inner_margin(egui::Margin::symmetric(
+                        if ui.available_width() < 620.0 { 8 } else { 16 },
+                        10,
+                    )),
             )
             .show(ui, |ui| {
                 // Полупрозрачная подложка поверх фоновой атмосферы:
@@ -841,15 +848,31 @@ impl App {
                 // Планшетный диапазон держит одну строку как эталон
                 // board_tablet (C4 #2425): переполнение начинается ~620.
                 if ui.available_width() < 620.0 {
-                    ui.horizontal(|ui| {
-                        self.projects_button(ui);
-                        self.project_combo(ui);
-                    });
-                    ui.horizontal(|ui| {
-                        self.tabs_row(ui);
-                    });
-                    ui.horizontal(|ui| {
-                        self.new_task_button(ui);
+                    // Два этажа вместо трёх (#2443): вкладки и первичное
+                    // действие делят вторую строку; паддинги кнопок на
+                    // узкой ширине сжаты, иначе на 300pt вторая строка
+                    // переполнялась и «Расписание» уезжало под кнопку
+                    // (доказано снимком board-300).
+                    ui.scope(|ui| {
+                        let st = ui.style_mut();
+                        st.spacing.button_padding = egui::vec2(3.0, 6.0);
+                        // Шрифт кнопок 13pt на узкой ширине: на 300pt
+                        // иначе вкладка «Расписание» не влезала целиком.
+                        st.text_styles
+                            .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+                        ui.horizontal(|ui| {
+                            self.projects_button(ui);
+                            self.project_combo(ui);
+                        });
+                        ui.horizontal(|ui| {
+                            self.tabs_row(ui);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    self.new_task_button(ui);
+                                },
+                            );
+                        });
                     });
                     return;
                 }
@@ -1181,6 +1204,21 @@ mod tests {
         assert_eq!(group_of("Review"), 6);
         assert_eq!(group_of("Needs attention"), 5);
         assert_eq!(group_of("Draft"), 0);
+    }
+
+    /// Единый словарь подписей (#2443 ревью C2): селекты и пилюли доски
+    /// не должны разойтись словами или регистром снова.
+    #[test]
+    fn options_match_pill_labels() {
+        for (v, label) in KIND_OPTIONS {
+            assert_eq!(theme::kind_pill(v).0, label, "kind {v}");
+        }
+        for (v, label) in PRIORITY_OPTIONS {
+            assert_eq!(theme::priority_pill(v).0, label, "priority {v}");
+        }
+        for (v, label) in COMPLEXITY_OPTIONS {
+            assert_eq!(theme::complexity_pill(v).0, label, "complexity {v}");
+        }
     }
 
     #[test]
