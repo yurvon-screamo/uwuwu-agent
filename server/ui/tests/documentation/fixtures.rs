@@ -103,6 +103,8 @@ pub fn build(name: &str, ui: &mut UiTest) {
         "login-error" => ui.seed(|app| seed_for_screen(app, "login-error")),
         "project-selector" => ui.seed(|app| seed_for_screen(app, "project-selector")),
         "devices" => ui.seed(|app| seed_for_screen(app, "devices")),
+        "devices-one" => ui.seed(|app| seed_for_screen(app, "devices-one")),
+        "devices-five" => ui.seed(|app| seed_for_screen(app, "devices-five")),
         "devices-long" => ui.seed(|app| seed_for_screen(app, "devices-long")),
         "devices-empty" => ui.seed(|app| seed_for_screen(app, "devices-empty")),
         "devices-error" => ui.seed(|app| seed_for_screen(app, "devices-error")),

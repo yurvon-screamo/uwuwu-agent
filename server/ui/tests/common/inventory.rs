@@ -190,6 +190,25 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
         // Экран устройств (#2415): список мока, пусто, ошибка чтения
         // и три состояния диалогов поверх списка.
         "devices" => app.debug_seed_devices(device_rows()),
+        "devices-one" => app.debug_seed_devices(vec![device_rows()[0].clone()]),
+        "devices-five" => {
+            let mut rows = device_rows();
+            rows.push(device_row(
+                4,
+                "gpu-runner-04",
+                "Ubuntu 24.04 · NVIDIA L40S · 48 GB",
+                true,
+                300,
+            ));
+            rows.push(device_row(
+                5,
+                "backup-node-05",
+                "Debian 12 · 8 vCPU · 32 GB",
+                false,
+                3 * 86_400,
+            ));
+            app.debug_seed_devices(rows)
+        }
         "devices-long" => app.debug_seed_devices(device_long_rows()),
         "devices-empty" => app.debug_seed_devices(vec![]),
         "devices-error" => {
