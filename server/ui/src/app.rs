@@ -324,13 +324,16 @@ impl App {
     /// (#2392): пришедшие данные не должны трогать ввод владельца; после
     /// закрытия следующий же кадр делает пропущенный опрос.
     fn auto_poll_blocked(&self) -> bool {
-        self.new_task.open
-            || self.goal_modal.open
-            || self.cron_modal.open
-            || self.reason_modal.open
-            || self.save_pending.is_some()
-            || self.awaiting_comment
-            || self.login_pending
+        [
+            self.new_task.open,
+            self.goal_modal.open,
+            self.cron_modal.open,
+            self.reason_modal.open,
+            self.save_pending.is_some(),
+            self.awaiting_comment,
+            self.login_pending,
+        ]
+        .contains(&true)
     }
 
     /// Тик short polling (#2392): раз в POLL_INTERVAL_SECS перечитывает
@@ -674,18 +677,7 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_width(220.0);
                         ui.vertical(|ui| {
-                            for p in self.clone_projects() {
-                                let is_current = p == current;
-                                // Глифа ✓ в шрифте UI нет (тофу на снимке
-                                // #2416) — текущий пункт метит ●, он в палитре.
-                                let mark = if is_current { "● " } else { "  " };
-                                let item = egui::RichText::new(format!("{mark}◈ {p}"))
-                                    .monospace()
-                                    .color(theme::TEXT);
-                                if ui.selectable_label(is_current, item).clicked() {
-                                    chosen = Some(p);
-                                }
-                            }
+                            chosen = popup_items(ui, &self.project_names(), &current);
                         });
                     })
                     .response
@@ -709,10 +701,6 @@ impl App {
         if clicked_outside {
             self.project_selector_open = false;
         }
-    }
-
-    fn clone_projects(&self) -> Vec<String> {
-        self.project_names()
     }
 
     fn tabs_row(&mut self, ui: &mut egui::Ui) {
@@ -815,6 +803,23 @@ impl App {
                 });
             });
     }
+}
+
+/// Пункты попапа переключателя (#2416): выбранный проект, если кликнут.
+/// Глифа ✓ в шрифте UI нет (тофу на снимке) — текущий пункт метит ●.
+fn popup_items(ui: &mut egui::Ui, names: &[String], current: &str) -> Option<String> {
+    let mut chosen = None;
+    for p in names {
+        let is_current = p == current;
+        let mark = if is_current { "● " } else { "  " };
+        let item = egui::RichText::new(format!("{mark}◈ {p}"))
+            .monospace()
+            .color(theme::TEXT);
+        if ui.selectable_label(is_current, item).clicked() {
+            chosen = Some(p.clone());
+        }
+    }
+    chosen
 }
 
 impl eframe::App for App {

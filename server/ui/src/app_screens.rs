@@ -35,33 +35,37 @@ impl App {
                                 RichText::new("Пароль открывает интерфейс.").color(theme::TEXT_DIM),
                             );
                             ui.add_space(16.0);
-                            let lab = widgets::field_label(ui, "Пароль");
-                            let edit = egui::TextEdit::singleline(&mut self.login_password)
-                                .password(true)
-                                .hint_text("Пароль")
-                                .desired_width(f32::INFINITY);
-                            let resp = ui.add(edit).labelled_by(lab.id);
-                            let enter = resp.lost_focus()
-                                && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter));
-                            ui.add_space(12.0);
-                            let can = !self.login_password.is_empty() && !self.login_pending;
-                            let text = if self.login_pending {
-                                "Вход…"
-                            } else {
-                                "Войти"
-                            };
-                            let clicked = widgets::primary_button_enabled(ui, text, can, None);
-                            if clicked || (enter && can) {
-                                self.submit_login();
-                            }
-                            if let Some(err) = &self.login_error {
-                                ui.add_space(10.0);
-                                ui.label(RichText::new(err.clone()).color(theme::ERROR));
-                            }
+                            self.login_form(ui);
                         });
                     });
                 });
             });
+    }
+
+    /// Поле пароля, кнопка и ошибка экрана входа (#2416).
+    fn login_form(&mut self, ui: &mut egui::Ui) {
+        let lab = widgets::field_label(ui, "Пароль");
+        let edit = egui::TextEdit::singleline(&mut self.login_password)
+            .password(true)
+            .hint_text("Пароль")
+            .desired_width(f32::INFINITY);
+        let resp = ui.add(edit).labelled_by(lab.id);
+        let enter = resp.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter));
+        ui.add_space(12.0);
+        let can = !self.login_password.is_empty() && !self.login_pending;
+        let text = if self.login_pending {
+            "Вход…"
+        } else {
+            "Войти"
+        };
+        let clicked = widgets::primary_button_enabled(ui, text, can, None);
+        if clicked || (enter && can) {
+            self.submit_login();
+        }
+        if let Some(err) = &self.login_error {
+            ui.add_space(10.0);
+            ui.label(RichText::new(err.clone()).color(theme::ERROR));
+        }
     }
 
     fn submit_login(&mut self) {
