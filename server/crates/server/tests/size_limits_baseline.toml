@@ -14,12 +14,12 @@
 "server/crates/server/src/api/questions_tests.rs" = 463
 "server/crates/server/src/api/secrets_tests.rs" = 340
 "server/crates/server/src/api/test_support.rs" = 746
-"server/crates/server/src/api/tools.rs" = 2739
-"server/crates/server/src/api/tools_pins_tests.rs" = 4206
-"server/crates/server/src/api/tools_tests.rs" = 5863
+"server/crates/server/src/api/tools.rs" = 2756
+"server/crates/server/src/api/tools_pins_tests.rs" = 4210
+"server/crates/server/src/api/tools_tests.rs" = 5936
 "server/crates/server/src/api/ui.rs" = 235
 "server/crates/server/src/api/ui_crons.rs" = 273
-"server/crates/server/src/api/ui_repair.rs" = 228
+"server/crates/server/src/api/ui_repair.rs" = 241
 "server/crates/server/src/api/web_ui.rs" = 222
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
 "server/crates/server/src/board/fields_goals.rs" = 210
@@ -141,7 +141,7 @@
 "server/crates/usecase/src/tasks/md_section.rs" = 556
 "server/crates/usecase/src/tasks/md_section_tests.rs" = 979
 "server/crates/usecase/src/tasks/questions.rs" = 743
-"server/crates/usecase/src/tasks/views.rs" = 416
+"server/crates/usecase/src/tasks/views.rs" = 428
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
 "server/crates/usecase/src/tasks/write/canon.rs" = 357
 "server/crates/usecase/src/tasks/write/guards.rs" = 255
@@ -151,7 +151,7 @@
 file = "server/crates/server/src/api/tools.rs"
 name = "tool_descriptors"
 ordinal = 1
-lines = 486
+lines = 495
 
 [[functions]]
 file = "server/crates/server/src/board/fields_store.rs"
