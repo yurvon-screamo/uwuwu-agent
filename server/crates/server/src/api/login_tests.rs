@@ -118,7 +118,11 @@ async fn limit_threshold_answers_429_even_for_correct_password() {
     let res = post_password(&app, "wrong", "1.2.3.4").await;
     assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(
-        res.headers().get(header::RETRY_AFTER).unwrap().to_str().unwrap(),
+        res.headers()
+            .get(header::RETRY_AFTER)
+            .unwrap()
+            .to_str()
+            .unwrap(),
         "900",
         "Retry-After — остаток окна в секундах"
     );
