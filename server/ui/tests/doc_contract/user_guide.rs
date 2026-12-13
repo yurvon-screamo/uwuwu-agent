@@ -48,7 +48,6 @@ fn user_guide_groups_and_tasks() {
         "### Как проверить, какие расписания настроены",
         "### Как завести расписание",
         "### Как поправить или убрать расписание",
-        "## Частые вопросы",
     ] {
         assert!(
             text.contains(heading),
@@ -64,6 +63,7 @@ fn user_guide_groups_and_tasks() {
         "Группа 0",
         "board-long-token",
         "Подтверждаете исход ветки",
+        "## Частые вопросы",
     ] {
         assert!(
             !text.contains(artifact),
