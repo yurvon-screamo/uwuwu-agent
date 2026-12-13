@@ -82,20 +82,31 @@ impl App {
         widgets::eyebrow(ui, "◈", "OAUTH  //  ПОДКЛЮЧЕНИЯ");
         ui.add_space(6.0);
         let mut clicked = false;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Подключения").size(26.0).strong());
-            let count_text = widgets::plural(
-                self.connections.len(),
-                "подключение",
-                "подключения",
-                "подключений",
-            );
-            widgets::count_chip(ui, &count_text, theme::SKY);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                clicked =
-                    widgets::primary_button_named(ui, "+  Новое подключение", "＋ Подключение");
+        let count_text = widgets::plural(
+            self.connections.len(),
+            "подключение",
+            "подключения",
+            "подключений",
+        );
+        // Узкий экран: кнопка своей строкой — впритык к правому краю
+        // на ширине 540 снимок расходится между адаптерами по краю.
+        if ui.available_width() < 620.0 {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Подключения").size(26.0).strong());
+                widgets::count_chip(ui, &count_text, theme::SKY);
             });
-        });
+            ui.add_space(8.0);
+            clicked = widgets::primary_button_named(ui, "+  Новое подключение", "＋ Подключение");
+        } else {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Подключения").size(26.0).strong());
+                widgets::count_chip(ui, &count_text, theme::SKY);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    clicked =
+                        widgets::primary_button_named(ui, "+  Новое подключение", "＋ Подключение");
+                });
+            });
+        }
         ui.add_space(10.0);
         ui.separator();
         ui.add_space(4.0);

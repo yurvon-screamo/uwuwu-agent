@@ -195,7 +195,7 @@ async fn admin_cap_is_conflict() {
     // Реестр до капа — напрямую через стор (мимо DCR-троттлинга).
     for i in 0..OAUTH_CLIENT_CAP {
         let client = oauth_as::Client {
-            client_id: oauth_as::ClientId::new(&format!("cap-filler-{i}")),
+            client_id: oauth_as::ClientId::new(format!("cap-filler-{i}")),
             auth: oauth_as::ClientAuth::Public,
             grant_types: vec![oauth_as::GrantType::AuthorizationCode],
             redirect_uris: vec!["http://127.0.0.1:8099/cb".into()],

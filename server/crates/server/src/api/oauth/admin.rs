@@ -58,31 +58,33 @@ fn err_response(status: StatusCode, text: &str) -> Response {
     (status, Json(serde_json::json!({ "error": text }))).into_response()
 }
 
-fn gate(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
+/// None — гейт пройден; Some — готовый 401-ответ (Box-возврат
+/// не нужен: Option не триггерит clippy::result_large_err).
+fn gate(state: &AppState, headers: &HeaderMap) -> Option<Response> {
     if gate_ok(state, headers) {
-        Ok(())
+        None
     } else {
-        Err(err_response(StatusCode::UNAUTHORIZED, "unauthorized"))
+        Some(err_response(StatusCode::UNAUTHORIZED, "unauthorized"))
     }
 }
 
 fn oauth_server(
     state: &AppState,
-) -> Result<Arc<oauth_as::AuthorizationServer<super::FileClientStore>>, Response> {
+) -> Result<Arc<oauth_as::AuthorizationServer<super::FileClientStore>>, Box<Response>> {
     state
         .oauth
         .clone()
-        .ok_or_else(|| err_response(StatusCode::NOT_FOUND, "oauth unavailable"))
+        .ok_or_else(|| Box::new(err_response(StatusCode::NOT_FOUND, "oauth unavailable")))
 }
 
 /// GET /api/oauth-clients: все подключения без секретов.
 async fn list_connections(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if let Err(r) = gate(&state, &headers) {
+    if let Some(r) = gate(&state, &headers) {
         return r;
     }
     let server = match oauth_server(&state) {
         Ok(s) => s,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     match server.store().list_clients().await {
         Ok(rows) => {
@@ -148,12 +150,12 @@ async fn register_connection(
     headers: HeaderMap,
     Json(body): Json<RegisterBody>,
 ) -> Response {
-    if let Err(r) = gate(&state, &headers) {
+    if let Some(r) = gate(&state, &headers) {
         return r;
     }
     let server = match oauth_server(&state) {
         Ok(s) => s,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let redirect_uris: Vec<String> = body
         .redirect_uris
@@ -247,12 +249,12 @@ async fn delete_connection(
     headers: HeaderMap,
     Path(client_id): Path<String>,
 ) -> Response {
-    if let Err(r) = gate(&state, &headers) {
+    if let Some(r) = gate(&state, &headers) {
         return r;
     }
     let server = match oauth_server(&state) {
         Ok(s) => s,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let rows = match server.store().list_clients().await {
         Ok(rows) => rows,
