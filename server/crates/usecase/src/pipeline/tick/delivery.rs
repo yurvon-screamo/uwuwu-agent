@@ -7,11 +7,9 @@ impl TickUseCase {
         format!("автомерж: проба PR отказала — {error}, строка остаётся в Review")
     }
 
-    /// Ключ эпизода отказа пробы (#2382): нормализованное тело комментария.
-    /// Вырезаются относительные длительности — Core «(in ~N min)» (абсолютный
-    /// reset остаётся частью ключа) и Secondary «Retry-After Ns» (сводится к
-    /// «Retry-After»); остальной текст без изменений. Один и тот же ключ
-    /// строится с обеих сторон: у нового отказа и у готового тела из ленты.
+    /// Ключ эпизода (#2382): нормализованное тело комментария с обеих сторон
+    /// (новый отказ и лента). Вырезаются относительные длительности — Core
+    /// «(in ~N min)» и Secondary «Retry-After Ns» → «Retry-After».
     pub(crate) fn automerge_probe_episode_key(body: &str) -> String {
         let mut out = String::with_capacity(body.len());
         let mut rest = body;
@@ -54,13 +52,10 @@ impl TickUseCase {
         out
     }
 
-    /// NFT-1 (#2212) + эпизодность (#2382): отказ пробы оставляет ровно один
-    /// след на эпизод. Живой маркер главнее ленты: Some(K) с тем же ключом —
-    /// молчим; Some("") (успех закрыл эпизод) и Some(K1!=K) (смена причины) —
-    /// публикуем без чтения ленты. None — легаси-ветка: самый свежий коммент
-    /// ленты с тем же ключом усыновляется как маркер без поста. Отказ чтения
-    /// ленты не глушит причину (fail-open); отказ поста маркер не ставит.
-    /// `Pending` (NFT-2) сюда не попадает: это норма без следа.
+    /// NFT-1 (#2212)+эпизодность (#2382): ровно один след на эпизод. Маркер
+    /// главнее ленты: тот же ключ — молчим; Some("")/иной ключ — публикуем без
+    /// ленты; None — легаси-поиск по ленте с усыновлением. Fail-open при
+    /// отказе чтения; отказ поста маркер не ставит.
     pub(crate) async fn report_automerge_probe_failure(
         &self,
         board: &str,
@@ -74,8 +69,7 @@ impl TickUseCase {
             Some(marker) if marker == key => {
                 tracing::debug!(
                     event = "automerge.probe_failure_deduped",
-                    number = task.number(),
-                    "Повтор эпизода отказа пробы — в ленту не публикуется"
+                    number = task.number()
                 );
                 return;
             }
@@ -108,9 +102,7 @@ impl TickUseCase {
             .set_automerge_probe_episode(board, task.number(), Some(key));
     }
 
-    /// Плечо automerge: в observe — только probe-лог, в live — счётчик
-    /// принятых форжем мержей (мерж или расписание, #1848; bounce/pending/
-    /// no-op не считаются).
+    /// Плечо automerge: observe — probe-лог, live — счётчик мержей (#1848).
     pub(crate) async fn automerge_branch(
         &self,
         view: &RowView<'_>,
