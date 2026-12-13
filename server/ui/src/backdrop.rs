@@ -13,13 +13,13 @@ const DOT_STEP: f32 = 24.0;
 /// Радиальное свечение одним mesh-веером: пиковая альфа 64/255 (около
 /// 25%) в центре, линейный спад к нулю на радиусе — без ступенчатых колец.
 /// Уровень макета: пятна свечения читаются на доске, но не спорят с текстом.
-fn glow(painter: &Painter, center: Pos2, radius: f32, color: Color32) {
+fn glow(painter: &Painter, center: Pos2, radius: f32, color: Color32, peak: u8) {
     const SEG: usize = 40;
-    const PEAK: u8 = 64;
+    let peak = peak;
     let mut mesh = egui::epaint::Mesh::default();
     mesh.vertices.push(egui::epaint::Vertex {
         pos: center,
-        color: theme::alpha(color, PEAK),
+        color: theme::alpha(color, peak),
         uv: Pos2::ZERO,
     });
     for i in 0..SEG {
@@ -50,8 +50,20 @@ pub fn paint(painter: &Painter, rect: Rect) {
         rect.right() - rect.width() * 0.08,
         rect.top() + rect.height() * 0.02,
     );
-    glow(painter, tl, rect.width() * 0.52, theme::MINT);
-    glow(painter, tr, rect.width() * 0.48, theme::SKY);
+    glow(painter, tl, rect.width() * 0.52, theme::MINT, 82);
+    glow(painter, tr, rect.width() * 0.40, theme::SKY, 56);
+    // Средние пятна эталона (A1 #2421): приглушённые круги в глубине
+    // доски — без блюра egui слои градиента дают то же свечение.
+    let ml = Pos2::new(
+        rect.left() + rect.width() * 0.20,
+        rect.top() + rect.height() * 0.68,
+    );
+    let mr = Pos2::new(
+        rect.right() - rect.width() * 0.16,
+        rect.top() + rect.height() * 0.75,
+    );
+    glow(painter, ml, rect.width() * 0.34, theme::MINT, 42);
+    glow(painter, mr, rect.width() * 0.30, theme::LAVENDER, 34);
 
     // Dot-matrix: точки 1px каждые 24px, полупрозрачно — видны сквозь
     // полупрозрачные панели, как в макете.
@@ -68,13 +80,13 @@ pub fn paint(painter: &Painter, rect: Rect) {
 
     // Scanlines: горизонтальная волосная линия каждые 3px, почти
     // прозрачная — фактура плёнки из DESIGN.md (`bg-scanlines`).
-    let line = theme::alpha(Color32::WHITE, 9);
+    let line = theme::alpha(Color32::WHITE, 4);
     let mut y = rect.top() + 1.5;
     while y < rect.bottom() {
         painter.line_segment(
             [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
             Stroke::new(1.0, line),
         );
-        y += 3.0;
+        y += 4.0;
     }
 }

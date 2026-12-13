@@ -16,6 +16,37 @@ fn field(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui, egui:
     ui.add_space(12.0);
 }
 
+/// Комбобокс со списком известных значений (E3 #2421: проект/агент
+/// расписания — выбор, а не свободный текст); текущее значение вне
+/// списка подмешивается первым, чтобы поле не теряло смысл.
+fn text_combo(
+    ui: &mut egui::Ui,
+    cfg: ComboCfg,
+    value: &mut String,
+    mut options: Vec<String>,
+) {
+    if !options.contains(value) {
+        options.insert(0, value.clone());
+    }
+    let selected = options
+        .iter()
+        .find(|o| *o == value.as_str())
+        .cloned()
+        .unwrap_or_else(|| value.clone());
+    let resp = egui::ComboBox::from_id_salt(cfg.id)
+        .selected_text(selected)
+        .width(cfg.width)
+        .show_ui(ui, |ui| {
+            for opt in &options {
+                ui.selectable_value(value, opt.clone(), opt.clone());
+            }
+        })
+        .response;
+    if let Some(lab) = cfg.label_id {
+        resp.labelled_by(lab);
+    }
+}
+
 impl App {
     pub(crate) fn modals(&mut self, ctx: &egui::Context) {
         self.new_task_modal(ctx);
@@ -120,11 +151,32 @@ impl App {
                         self.new_task.automerge = am == "да";
                     });
                 });
-                ui.checkbox(&mut self.new_task.direct, "Прямая задача (сразу в работе)");
-                ui.checkbox(
-                    &mut self.new_task.draft,
-                    "Черновик (вне пайплайна до подъёма владельцем)",
-                );
+                // Чекбоксы панелями макета (E1 #2421): пара рамок в две
+                // колонки вместо голых галочек стеком.
+                ui.columns(2, |cols| {
+                    egui::Frame::new()
+                        .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+                        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+                        .corner_radius(egui::CornerRadius::same(6))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(&mut cols[0], |ui| {
+                            ui.checkbox(
+                                &mut self.new_task.direct,
+                                "Прямая задача (сразу в работе)",
+                            );
+                        });
+                    egui::Frame::new()
+                        .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+                        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+                        .corner_radius(egui::CornerRadius::same(6))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(&mut cols[1], |ui| {
+                            ui.checkbox(
+                                &mut self.new_task.draft,
+                                "Черновик (вне пайплайна до подъёма владельцем)",
+                            );
+                        });
+                });
                 ui.add_space(12.0);
                 field(ui, "Постановка", |ui, lab| {
                     ui.add_sized(
@@ -186,11 +238,11 @@ impl App {
                         ui,
                         ComboCfg {
                             id: "goal_status",
-                            width: 592.0,
+                            width: ui.available_width(),
                             label_id: Some(lab),
                         },
                         &mut self.goal_modal.status,
-                        &[("open", "В работе"), ("closed", "Достигнута")],
+                        &[("open", "В работе"), ("closed", "Активна")],
                     );
                 });
                 field(ui, "Название", |ui, lab| {
@@ -266,12 +318,67 @@ impl App {
             &mut self.cron_modal.open,
             640.0,
             |ui, _out| {
-                field(ui, "Название", |ui, lab| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.cron_modal.title)
-                            .desired_width(f32::INFINITY),
-                    )
-                    .labelled_by(lab);
+                // Порядок и виджеты макета (E3 #2421): Название+Имя,
+                // Проект+Агент комбобоксами, Крон, Инструкция моноширинно.
+                // Имя при редактировании неизменяемо (ключ записи) —
+                // поле показывается задизейбленным, как в эталоне.
+                ui.columns(2, |cols| {
+                    field(&mut cols[0], "Название", |ui, lab| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.cron_modal.title)
+                                .desired_width(f32::INFINITY),
+                        )
+                        .labelled_by(lab);
+                    });
+                    field(&mut cols[1], "Имя", |ui, lab| {
+                        ui.add_enabled_ui(!self.cron_modal.editing, |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.cron_modal.name)
+                                    .font(egui::FontId::monospace(13.0))
+                                    .desired_width(f32::INFINITY),
+                            )
+                            .labelled_by(lab);
+                        });
+                    });
+                });
+                ui.columns(2, |cols| {
+                    field(&mut cols[0], "Проект", |ui, lab| {
+                        let w = ui.available_width();
+                        text_combo(
+                            ui,
+                            ComboCfg {
+                                id: "cron_project",
+                                width: w,
+                                label_id: Some(lab),
+                            },
+                            &mut self.cron_modal.project,
+                            self.projects.clone(),
+                        );
+                    });
+                    field(&mut cols[1], "Агент", |ui, lab| {
+                        let w = ui.available_width();
+                        text_combo(
+                            ui,
+                            ComboCfg {
+                                id: "cron_agent",
+                                width: w,
+                                label_id: Some(lab),
+                            },
+                            &mut self.cron_modal.agent,
+                            [
+                                "developer",
+                                "design",
+                                "analyst",
+                                "tester",
+                                "plan-reviewer",
+                                "code-quality-reviewer",
+                                "test-reviewer",
+                            ]
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect(),
+                        );
+                    });
                 });
                 field(ui, "Крон", |ui, lab| {
                     ui.add(
@@ -282,35 +389,11 @@ impl App {
                     )
                     .labelled_by(lab);
                 });
-                if !self.cron_modal.editing {
-                    field(ui, "Имя", |ui, lab| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.cron_modal.name)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .labelled_by(lab);
-                    });
-                }
-                ui.columns(2, |cols| {
-                    field(&mut cols[0], "Проект", |ui, lab| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.cron_modal.project)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .labelled_by(lab);
-                    });
-                    field(&mut cols[1], "Агент", |ui, lab| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.cron_modal.agent)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .labelled_by(lab);
-                    });
-                });
                 field(ui, "Инструкция", |ui, lab| {
                     ui.add_sized(
                         [ui.available_width(), 120.0],
                         egui::TextEdit::multiline(&mut self.cron_modal.body)
+                            .font(egui::FontId::monospace(13.0))
                             .desired_width(f32::INFINITY),
                     )
                     .labelled_by(lab);
@@ -362,11 +445,14 @@ impl App {
         if !self.reason_modal.open {
             return;
         }
+        let delete = self.reason_modal.action == "delete";
         let title = match self.reason_modal.action.as_str() {
-            "delete" => "Удалить задачу?",
-            a if a.starts_with("status:") => "Причина выхода из Needs attention",
-            _ => "Вернуть в работу",
+            // E4 (#2421): заголовок удаления с номером, как в макете.
+            "delete" => format!("Удалить задачу №{}", self.reason_modal.number),
+            a if a.starts_with("status:") => "Причина выхода из Needs attention".to_string(),
+            _ => "Вернуть в работу".to_string(),
         };
+        let title = title.as_str();
         let picker_ready =
             self.reason_modal.action != "status:" || !self.reason_modal.target.is_empty();
         let outcome = widgets::modal_window(
@@ -393,7 +479,32 @@ impl App {
                         }
                     });
                 }
-                field(ui, "Укажите причину", |ui, _lab| {
+                if delete {
+                    // Название удаляемой задачи над причиной (E4 #2421):
+                    // макет показывает его плашкой под заголовком.
+                    if let Some(card) = &self.card {
+                        egui::Frame::new()
+                            .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+                            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(4))
+                            .inner_margin(egui::Margin::same(8))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(card.title.clone())
+                                        .color(crate::theme::TEXT_DIM),
+                                );
+                            });
+                        ui.add_space(12.0);
+                    }
+                }
+                field(
+                    ui,
+                    if delete {
+                        "Причина удаления"
+                    } else {
+                        "Укажите причину"
+                    },
+                    |ui, _lab| {
                     ui.add_sized(
                         [ui.available_width(), 110.0],
                         egui::TextEdit::multiline(&mut self.reason_modal.reason)
