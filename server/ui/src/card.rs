@@ -248,15 +248,30 @@ impl App {
                     );
                 });
                 Self::param_row(ui, "Ветка", |ui, _lab| {
-                    ui.label(
-                        RichText::new(card.branch.clone().unwrap_or_else(|| "—".into()))
+                    ui.scope(|ui| {
+                        ui.set_max_width(320.0);
+                        crate::widgets::wrap_label(
+                            ui,
+                            RichText::new(crate::widgets::soft_breaks(
+                                &card.branch.clone().unwrap_or_else(|| "—".into()),
+                            ))
                             .monospace()
                             .color(theme::SKY),
-                    );
+                        );
+                    });
                 });
                 Self::param_row(ui, "PR", |ui, _lab| match &card.pr {
                     Some(pr) => {
-                        ui.hyperlink(pr.clone());
+                        // Длинный URL рвётся по мягким точкам внутри ячейки
+                        // (#2397-overflow-3, скрин владельца): голый
+                        // hyperlink рисовал одну строку через всю страницу —
+                        // Grid мерит ячейку по intrinsic-ширине ссылки,
+                        // set_max_width заставляет Label враппиться в ячейке.
+                        ui.scope(|ui| {
+                            ui.set_max_width(320.0);
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                            ui.hyperlink_to(crate::widgets::soft_breaks(pr), pr.clone());
+                        });
                     }
                     None => {
                         ui.label(RichText::new("—").color(theme::TEXT_DIM));
