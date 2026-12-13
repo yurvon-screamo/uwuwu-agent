@@ -63,15 +63,27 @@ pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     let size = egui::vec2(pad + icon_w + gap + galley.size().x + pad, 34.0);
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let resp = resp.accessible_name(name);
-    // Опасная кнопка всегда красная; enabled гейтит только клик:
-    // у удаления primary_enabled всегда true (см. reason_modal).
-    let fg = theme::ERROR;
+    // Disabled (#2443): приглушённая палитра вместо красного — иначе
+    // неактивная опасная кнопка выглядит доступной.
+    let (fg, fill, border_c) = if enabled {
+        (
+            theme::ERROR,
+            theme::alpha(theme::ERROR, 24),
+            theme::alpha(theme::ERROR, 180),
+        )
+    } else {
+        (
+            theme::TEXT_DIM,
+            theme::alpha(theme::SURFACE_HIGHEST, 160),
+            theme::BORDER,
+        )
+    };
     let p = ui.painter();
     p.rect(
         rect,
         CornerRadius::same(6),
-        theme::alpha(theme::ERROR, 24),
-        Stroke::new(1.0, theme::alpha(theme::ERROR, 180)),
+        fill,
+        Stroke::new(1.0, border_c),
         egui::StrokeKind::Inside,
     );
     p.text(
@@ -92,6 +104,11 @@ pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     p.line_segment([at(5.5, 6.0), at(6.0, 11.0)], stroke);
     p.line_segment([at(8.5, 6.0), at(8.0, 11.0)], stroke);
     let clicked = enabled && resp.clicked();
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    // Disabled не выглядит кликабельной (#2443 ревью L4).
+    resp.on_hover_cursor(if enabled {
+        egui::CursorIcon::PointingHand
+    } else {
+        egui::CursorIcon::Default
+    });
     clicked
 }
