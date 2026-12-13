@@ -23,7 +23,6 @@ async fn patch_cells_pr_without_branch_returns_error_and_pr_stays_empty() {
         .create_issue("Задачи uwuwu", "uwuwu", "PR без ветки", "Тело.", None)
         .await
         .expect("create");
-
     // Act: mutate ставит только PR, ветки в БД нет — w_set_pr падает на гарде.
     let result = board
         .patch_cells(
@@ -68,7 +67,6 @@ async fn patch_cells_branch_and_pr_together_are_written() {
         )
         .await
         .expect("patch_cells branch+pr");
-
     // Assert: обе ячейки записаны как прежде.
     let fields = board.issue_fields(n).await.expect("fields");
     assert_eq!(fields.branch().map(|b| b.as_str()), Some("work/task-2385"));
@@ -192,7 +190,6 @@ async fn patch_cells_pr_on_missing_row_returns_error() {
             }),
         )
         .await;
-
     // Assert: отказ проброшен вызывающему, молчаливого Ok нет.
     assert!(
         result.is_err(),

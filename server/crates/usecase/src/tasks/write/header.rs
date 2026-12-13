@@ -12,84 +12,85 @@
 /// меняется — менять формы здесь; пин в tools_tests собран из
 /// реального рендера и краснеет при расхождении (#1604 — body_bytes;
 /// #1631 — fact_track; #2163 — depth).
+// Актуальный рендер (#2163): depth вместо fact_track, complexity
+// между depth и type; следом statement_bytes/result_bytes
+// (сплит statement/result, #2373) — зеркало рендера tools.rs.
+const KEYS: [&str; 11] = [
+    "branch: ",
+    "pr: ",
+    "automerge: ",
+    "direct: ",
+    "depth: ",
+    "complexity: ",
+    "type: ",
+    "body_hash: ",
+    "body_bytes: ",
+    "statement_bytes: ",
+    "result_bytes: ",
+];
+// Легаси-рендер #2163..#2373: depth/complexity, без statement/result_bytes
+const LEGACY_KEYS_DEPTH_9: [&str; 9] = [
+    "branch: ",
+    "pr: ",
+    "automerge: ",
+    "direct: ",
+    "depth: ",
+    "complexity: ",
+    "type: ",
+    "body_hash: ",
+    "body_bytes: ",
+];
+// Легаси-рендер #1689..#2163: девять ключей с fact_track и complexity.
+// Поколение, жившее до #2163, — карточки в контексте агентов ещё
+// цитируются; без набора такой вход не срезается (Common код-ревью
+// раунда 1 #2163), а embedded_card отвечает отказом на вставку.
+const LEGACY_KEYS_FACT_TRACK_9: [&str; 9] = [
+    "branch: ",
+    "pr: ",
+    "automerge: ",
+    "direct: ",
+    "fact_track: ",
+    "complexity: ",
+    "type: ",
+    "body_hash: ",
+    "body_bytes: ",
+];
+// Легаси-рендер #1604+#1631: без complexity, с body_bytes
+const LEGACY_KEYS_8: [&str; 8] = [
+    "branch: ",
+    "pr: ",
+    "automerge: ",
+    "direct: ",
+    "fact_track: ",
+    "type: ",
+    "body_hash: ",
+    "body_bytes: ",
+];
+// Легаси-рендер #1631..#1604: fact_track без body_bytes
+const LEGACY_KEYS: [&str; 7] = [
+    "branch: ",
+    "pr: ",
+    "automerge: ",
+    "direct: ",
+    "fact_track: ",
+    "type: ",
+    "body_hash: ",
+];
+// Легаси-рендер #1271..#1631: type без fact_track/body_bytes
+const LEGACY_KEYS_6: [&str; 6] = [
+    "branch: ",
+    "pr: ",
+    "automerge: ",
+    "direct: ",
+    "type: ",
+    "body_hash: ",
+];
+// Легаси-рендер до #1271: без type (старые выводы копируются
+// агентами из старых сессий и статей опыта — срезаются тоже)
+const LEGACY_KEYS_NO_TYPE: [&str; 5] =
+    ["branch: ", "pr: ", "automerge: ", "direct: ", "body_hash: "];
+
 pub(crate) fn strip_task_get_header(md: &str) -> &str {
-    // Актуальный рендер (#2163): depth вместо fact_track, complexity
-    // между depth и type; следом statement_bytes/result_bytes
-    // (сплит statement/result, #2373) — зеркало рендера tools.rs.
-    const KEYS: [&str; 11] = [
-        "branch: ",
-        "pr: ",
-        "automerge: ",
-        "direct: ",
-        "depth: ",
-        "complexity: ",
-        "type: ",
-        "body_hash: ",
-        "body_bytes: ",
-        "statement_bytes: ",
-        "result_bytes: ",
-    ];
-    // Легаси-рендер #2163..#2373: depth/complexity, без statement/result_bytes
-    const LEGACY_KEYS_DEPTH_9: [&str; 9] = [
-        "branch: ",
-        "pr: ",
-        "automerge: ",
-        "direct: ",
-        "depth: ",
-        "complexity: ",
-        "type: ",
-        "body_hash: ",
-        "body_bytes: ",
-    ];
-    // Легаси-рендер #1689..#2163: девять ключей с fact_track и complexity.
-    // Поколение, жившее до #2163, — карточки в контексте агентов ещё
-    // цитируются; без набора такой вход не срезается (Common код-ревью
-    // раунда 1 #2163), а embedded_card отвечает отказом на вставку.
-    const LEGACY_KEYS_FACT_TRACK_9: [&str; 9] = [
-        "branch: ",
-        "pr: ",
-        "automerge: ",
-        "direct: ",
-        "fact_track: ",
-        "complexity: ",
-        "type: ",
-        "body_hash: ",
-        "body_bytes: ",
-    ];
-    // Легаси-рендер #1604+#1631: без complexity, с body_bytes
-    const LEGACY_KEYS_8: [&str; 8] = [
-        "branch: ",
-        "pr: ",
-        "automerge: ",
-        "direct: ",
-        "fact_track: ",
-        "type: ",
-        "body_hash: ",
-        "body_bytes: ",
-    ];
-    // Легаси-рендер #1631..#1604: fact_track без body_bytes
-    const LEGACY_KEYS: [&str; 7] = [
-        "branch: ",
-        "pr: ",
-        "automerge: ",
-        "direct: ",
-        "fact_track: ",
-        "type: ",
-        "body_hash: ",
-    ];
-    // Легаси-рендер #1271..#1631: type без fact_track/body_bytes
-    const LEGACY_KEYS_6: [&str; 6] = [
-        "branch: ",
-        "pr: ",
-        "automerge: ",
-        "direct: ",
-        "type: ",
-        "body_hash: ",
-    ];
-    // Легаси-рендер до #1271: без type (старые выводы копируются
-    // агентами из старых сессий и статей опыта — срезаются тоже)
-    const LEGACY_KEYS_NO_TYPE: [&str; 5] =
-        ["branch: ", "pr: ", "automerge: ", "direct: ", "body_hash: "];
     let mut pos = md;
     while let Some(rest) = strip_header_layer(
         pos,
