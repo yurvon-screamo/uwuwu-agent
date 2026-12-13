@@ -238,6 +238,10 @@ jobs:
           vulkaninfo --summary | head -40
       - name: cargo test (ui)
         run: cd server/ui && cargo test
+      # Стенд wait-live-wasm.sh (#2418): локальный HTTP на python3 раннера,
+      # сети наружу не требует; джоба и так только на server/ui/*-изменениях.
+      - name: wait-live-wasm стенд-тест
+        run: bash server/ui/wait-live-wasm.test.sh
 
   # Подготовка матрицы стендов (#2391, S3): единый источник —
   # server/ops/stand/e2e-matrix.txt («stem пробел tier», # — комментарии).
