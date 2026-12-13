@@ -155,8 +155,8 @@ async fn parallel_migrations_converge() {
     pg.cleanup().await;
 }
 
-/// Бэкфилл каналов V9 (#2399 UC-2) на заполненной до-миграционной
-/// схеме: симуляция апгрейда (колонка снята, история V9 удалена,
+/// Бэкфилл каналов V11 (#2399 UC-2; renumber с V9 — #2448) на заполненной до-миграционной
+/// схеме: симуляция апгрейда (колонка снята, история V11 удалена,
 /// легаси-комменты с reply_to-цепочкой на месте) — миграция обязана
 /// разложить каналы по actor_kind и не потерять треды.
 #[tokio::test]
@@ -237,7 +237,7 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
     }
     db::migrations::migrate(&pg.url)
         .await
-        .expect("миграция V9 на заполненную схему");
+        .expect("миграция V11 на заполненную схему");
     let client = pg.pool.get().await.expect("client");
     let rows = client
         .query(
