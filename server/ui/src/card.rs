@@ -375,10 +375,7 @@ impl App {
                     ui.add_space(10.0);
                     crate::widgets::eyebrow(ui, "◈", &format!("TASK  //  ЗАДАЧА-{}", card.number));
                     ui.add_space(6.0);
-                    ui.add(
-                        egui::Label::new(RichText::new(&card.title).size(26.0).strong())
-                            .wrap_mode(egui::TextWrapMode::Wrap),
-                    );
+                    crate::widgets::wrap_label(ui, RichText::new(&card.title).size(26.0).strong());
                     ui.add_space(10.0);
                     self.card_header(ui, &card);
                     ui.add_space(14.0);

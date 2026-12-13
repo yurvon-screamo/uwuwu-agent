@@ -1,6 +1,6 @@
 //! Снапшоты доски (#1531, матрица #2371): десктоп и мобильная ширина.
 mod common;
-use common::{board_rows, run_snapshot, seed_for_screen, task_card, DESKTOP, MOBILE};
+use common::{board_rows, run_snapshot, seed_for_screen, task_card, task_row, DESKTOP, MOBILE};
 
 #[test]
 fn board_empty_state_snapshot() {
@@ -20,6 +20,23 @@ fn board_mobile_snapshot() {
         MOBILE,
         |app| seed_for_screen(app, "board-mobile"),
         "board-mobile",
+    );
+}
+
+/// Длинный токен без пробелов в заголовке (#2397-overflow, скрин
+/// владельца): рвётся внутри карточки, за рамку не уезжает.
+#[test]
+fn board_long_token_snapshot() {
+    run_snapshot(
+        DESKTOP,
+        |app| {
+            app.debug_seed_board(vec![task_row(
+                2399,
+                "board/repo_write2w_patch_cells: DIRTY/FOREIGN-остатков-и-мусора",
+                "Needs attention",
+            )]);
+        },
+        "board-long-token",
     );
 }
 

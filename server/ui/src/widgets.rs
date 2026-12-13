@@ -9,6 +9,36 @@ use egui::{
     Stroke,
 };
 
+/// Мягкие точки разрыва для длинных токенов (#2397-overflow, скрин
+/// владельца): обычный Wrap переносит только по пробелам, и слово
+/// длиннее колонки (пути, DIRTY/FOREIGN-…) уезжало за рамку карточки
+/// в соседнюю колонку. ZWSP после разделителей и каждые 24 символа
+/// токена дают egui легитимные места переноса; влезающие слова при
+/// этом не рвутся (в отличие от break_anywhere, резавшего ENOSPC).
+pub fn soft_breaks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut word = 0usize;
+    for ch in text.chars() {
+        out.push(ch);
+        if ch.is_whitespace() {
+            word = 0;
+            continue;
+        }
+        word += 1;
+        if (matches!(ch, '/' | '_' | '-' | '.') && word >= 8) || word >= 24 {
+            out.push('\u{200b}');
+            word = 0;
+        }
+    }
+    out
+}
+
+/// Лейбл с Wrap для текста после [`soft_breaks`]: перенос по пробелам
+/// и мягким точкам, без разрыва обычных слов.
+pub fn wrap_label(ui: &mut egui::Ui, text: RichText) -> egui::Response {
+    ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Wrap))
+}
+
 /// Тело markdown карточки/комментариев с кеглем макета: основной текст
 /// 16pt (дефолтный Body у egui-коммонмарка мельче мокетного ~16px).
 pub fn markdown(ui: &mut egui::Ui, state: &mut egui_commonmark::CommonMarkCache, md: &str) {

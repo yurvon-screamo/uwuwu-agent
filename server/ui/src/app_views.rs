@@ -184,10 +184,18 @@ impl App {
                 );
             });
             ui.add_space(8.0);
-            ui.label(RichText::new(&g.title).size(17.0).strong());
+            widgets::wrap_label(
+                ui,
+                RichText::new(widgets::soft_breaks(&g.title))
+                    .size(17.0)
+                    .strong(),
+            );
             if !g.body.is_empty() {
                 ui.add_space(4.0);
-                ui.label(RichText::new(&g.body).color(theme::TEXT_DIM));
+                widgets::wrap_label(
+                    ui,
+                    RichText::new(widgets::soft_breaks(&g.body)).color(theme::TEXT_DIM),
+                );
             }
         });
         ui.add_space(12.0);
@@ -203,7 +211,7 @@ impl App {
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("◈").monospace().color(theme::MINT));
-                ui.label(RichText::new(&c.title).strong());
+                widgets::wrap_label(ui, RichText::new(widgets::soft_breaks(&c.title)).strong());
                 action = row_icons(
                     ui,
                     &format!("Редактировать расписание: {}", c.title),

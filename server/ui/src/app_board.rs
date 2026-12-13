@@ -190,9 +190,11 @@ impl App {
                             );
                         }
                         num.on_hover_cursor(egui::CursorIcon::PointingHand);
-                        ui.add(
-                            egui::Label::new(RichText::new(&t.title))
-                                .wrap_mode(egui::TextWrapMode::Wrap),
+                        // wrap_label + soft_breaks (#2397-overflow): длинные токены
+                        // заголовка рвутся внутри карточки, не за её край.
+                        crate::widgets::wrap_label(
+                            ui,
+                            RichText::new(crate::widgets::soft_breaks(&t.title)),
                         );
                     });
                     ui.add_space(6.0);
