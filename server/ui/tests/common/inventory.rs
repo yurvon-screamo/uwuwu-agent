@@ -1,6 +1,6 @@
 use super::factories::{
-    attachment_row, board_rows, comment_row, connection_row, cron_row, goal_row, task_card,
-    task_row,
+    attachment_row, board_rows, comment_row, connection_row, cron_row, device_long_rows,
+    device_row, device_rows, goal_row, task_card, task_row,
 };
 use uwuwu_ui::api::ProjectRow;
 use uwuwu_ui::app::App;
@@ -196,6 +196,51 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             app.debug_fill_login_password("секрет");
         }
         "login-error" => app.debug_open_login("Неверный пароль"),
+        // Экран устройств (#2415): список мока, пусто, ошибка чтения
+        // и три состояния диалогов поверх списка.
+        "devices" => app.debug_seed_devices(device_rows()),
+        "devices-one" => app.debug_seed_devices(vec![device_rows()[0].clone()]),
+        "devices-five" => {
+            let mut rows = device_rows();
+            rows.push(device_row(
+                4,
+                "gpu-runner-04",
+                "Ubuntu 24.04 · NVIDIA L40S · 48 GB",
+                true,
+                300,
+            ));
+            rows.push(device_row(
+                5,
+                "backup-node-05",
+                "Debian 12 · 8 vCPU · 32 GB",
+                false,
+                3 * 86_400,
+            ));
+            app.debug_seed_devices(rows)
+        }
+        "devices-long" => app.debug_seed_devices(device_long_rows()),
+        "devices-empty" => app.debug_seed_devices(vec![]),
+        "devices-error" => {
+            app.debug_open_devices_error("HTTP 503: ui unavailable in memory mode")
+        }
+        "device-new" => {
+            app.debug_seed_devices(device_rows());
+            app.debug_open_new_device();
+        }
+        "device-edit" => {
+            app.debug_seed_devices(device_rows());
+            app.debug_open_device(device_row(
+                1,
+                "mac-studio-01",
+                "macOS 15.2 · Apple M2 Ultra · 64 GB",
+                true,
+                12,
+            ));
+        }
+        "device-disconnect" => {
+            app.debug_seed_devices(device_rows());
+            app.debug_open_device_disconnect(device_rows()[2].clone());
+        }
         "project-selector" => {
             app.debug_seed_board(board_rows());
             app.debug_seed_projects(vec![ProjectRow::new("uwuwu"), ProjectRow::new("foilcap")]);

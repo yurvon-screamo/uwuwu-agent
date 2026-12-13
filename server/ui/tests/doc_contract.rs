@@ -215,8 +215,9 @@ fn snapshots_match_inventory_and_code_surface() {
         );
     }
     // Вызовы модалок: ровно четыре modal_window в modals.rs (модалки
-    // контура подключений #2375 живут в connections_view.rs — туда их
-    // вынесло ревью по file-complexity), каждая функция покрыта cover.
+    // контура подключений #2375 живут в connections_view.rs, модалки
+    // устройств #2415 — в app_devices.rs: оба вынесены по file-complexity), каждая функция
+    // покрыта cover.
     let modals_src =
         std::fs::read_to_string(manifest_dir().join("src/modals.rs")).expect("modals.rs читается");
     let calls = modals_src.matches("modal_window(").count();
@@ -224,7 +225,14 @@ fn snapshots_match_inventory_and_code_surface() {
         calls, 4,
         "вызовов modal_window в modals.rs ровно четыре: {calls}"
     );
-    for cover in ["modal:new-task", "modal:goal", "modal:cron", "modal:reason"] {
+    for cover in [
+        "modal:new-task",
+        "modal:goal",
+        "modal:cron",
+        "modal:reason",
+        "modal:device",
+        "modal:device-disconnect",
+    ] {
         assert!(covers.contains(cover), "модалка без покрытия: {cover}");
     }
     // Ровно один Window::new по всему продакшн-коду, и он внутри тела

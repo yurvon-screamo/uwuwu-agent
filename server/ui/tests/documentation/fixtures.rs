@@ -3,7 +3,8 @@
 //! снимать другой экран под чужим именем (контракт foilcap).
 
 use crate::common::{
-    board_rows, comment_row, cron_row, goal_row, seed_for_screen, task_card, task_row, UiTest,
+    board_rows, comment_row, cron_row, device_rows, goal_row, seed_for_screen, task_card, task_row,
+    UiTest,
 };
 pub const LONG_TITLE: &str = "env-gc: окружения закрытых строк с untracked-грязью молча копятся \
 до ENOSPC хоста (инстанс #2355) — эскалация DIRTY/FOREIGN-остатков и страж диска";
@@ -109,6 +110,18 @@ pub fn build(name: &str, ui: &mut UiTest) {
         "login-filled" => ui.seed(|app| seed_for_screen(app, "login-filled")),
         "login-error" => ui.seed(|app| seed_for_screen(app, "login-error")),
         "project-selector" => ui.seed(|app| seed_for_screen(app, "project-selector")),
+        "devices" => ui.seed(|app| seed_for_screen(app, "devices")),
+        "devices-one" => ui.seed(|app| seed_for_screen(app, "devices-one")),
+        "devices-five" => ui.seed(|app| seed_for_screen(app, "devices-five")),
+        "devices-long" => ui.seed(|app| seed_for_screen(app, "devices-long")),
+        "devices-empty" => ui.seed(|app| seed_for_screen(app, "devices-empty")),
+        "devices-error" => ui.seed(|app| seed_for_screen(app, "devices-error")),
+        "device-new" => ui.seed(|app| seed_for_screen(app, "device-new")),
+        "device-edit" => ui.seed(|app| {
+            app.debug_seed_devices(device_rows());
+            app.debug_open_device(device_rows()[0].clone());
+        }),
+        "device-disconnect" => ui.seed(|app| seed_for_screen(app, "device-disconnect")),
         "new-task" => ui.seed(|app| app.debug_open_new_task("Название новой задачи")),
         "new-task-empty" => ui.seed(|app| app.debug_open_new_task("")),
         "goals" => ui.seed(|app| seed_for_screen(app, "goals")),

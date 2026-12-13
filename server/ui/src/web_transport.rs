@@ -5,8 +5,8 @@
 #![cfg(target_arch = "wasm32")]
 
 use crate::api::{
-    login_error_text, parse_board, parse_card, parse_connections, parse_crons, parse_goals,
-    parse_projects, parse_wiki_doc, parse_wiki_list, parse_wiki_saved, wiki_doc_path,
+    login_error_text, parse_board, parse_card, parse_connections, parse_crons, parse_devices,
+    parse_goals, parse_projects, parse_wiki_doc, parse_wiki_list, parse_wiki_saved, wiki_doc_path,
     wiki_list_path, Api, AttachReceipt, Msg,
 };
 use serde_json::Value;
@@ -125,6 +125,19 @@ impl Api {
                     Err(e) => Msg::Done(Err(e)),
                 },
                 Err(e) => Msg::Done(Err(e)),
+            }
+        });
+    }
+
+    pub fn spawn_devices(&self, tx: Sender<Msg>) {
+        let api = self.clone();
+        go(tx, async move {
+            match request(&api, "GET", "/api/devices", None).await {
+                Ok(v) => match parse_devices(&v) {
+                    Ok(rows) => Msg::Devices(rows),
+                    Err(e) => Msg::DevicesFailed(e),
+                },
+                Err(e) => Msg::DevicesFailed(e),
             }
         });
     }

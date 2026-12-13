@@ -139,12 +139,18 @@ impl App {
         self.save_pending = None;
         self.poll_in_flight = false;
         self.projects_in_flight = false;
+        self.devices_in_flight = false;
         self.awaiting_comment = false;
         self.comment_text.clear();
         self.reply_to = None;
         self.card = None;
         self.project_selector_open = false;
         self.projects_load = ProjectsLoad::Loading;
+        self.devices_load = super::app::DevicesLoad::Loading;
+        self.device_modal.open = false;
+        self.device_modal.error = None;
+        self.device_disconnect.open = false;
+        self.device_disconnect.error = None;
         self.registered_secret = None;
         self.delete_confirm = None;
         self.connection_modal.open = false;
@@ -165,6 +171,7 @@ impl App {
             self.enter_login_on_401();
             return None;
         }
+        let pending = self.save_pending;
         self.awaiting_comment = false;
         // Ошибка контура подключений (#2375): модалка остаётся
         // открытой с вводом целым, текст ошибки живёт в ней.
@@ -177,12 +184,29 @@ impl App {
             return None;
         }
         self.save_pending = None;
+        // Мутации устройств (#2415): ошибка поглощается в поле текста
+        // внутри окна (status_line на глобальном экране нет): окно
+        // остаётся открыто с вводом целым, видна причина отказа.
+        match pending {
+            Some(SaveKind::Device) => {
+                self.device_modal.error = Some(crate::api::device_mutation_error_text(&e));
+                return None;
+            }
+            Some(SaveKind::DeviceDisconnect) => {
+                self.device_disconnect.error = Some(crate::api::device_mutation_error_text(&e));
+                return None;
+            }
+            _ => {}
+        }
         if self.screen == Screen::Projects && self.projects_in_flight {
             self.projects_in_flight = false;
             self.poll_in_flight = false;
             self.projects_load = ProjectsLoad::Failed(e);
             return None;
         }
+        // Ошибки чтения списка устройств идут отдельным каналом
+        // Msg::DevicesFailed (#2415 раунд ревью): сюда не попадают
+        // и save_pending мутаций не трогают.
         Some(e)
     }
 
@@ -198,7 +222,8 @@ impl App {
             self.reply_to = None;
             self.awaiting_comment = false;
         }
-        match self.save_pending.take() {
+        let kind = self.save_pending.take();
+        match kind {
             Some(SaveKind::NewTask) => {
                 self.new_task.open = false;
                 self.new_task.attach_statement.clear();
@@ -219,6 +244,18 @@ impl App {
                 self.reason_modal.open = false;
                 self.reason_modal.attach.clear();
             }
+            // Подключение/редактирование и отключение (#2415):
+            // окно закрывается только по Done(Ok) — сюда попадаем
+            // только с успехом; список устройств перечитывается
+            // ниже по варианту вида.
+            Some(SaveKind::Device) => {
+                self.device_modal.open = false;
+                self.device_modal.error = None;
+            }
+            Some(SaveKind::DeviceDisconnect) => {
+                self.device_disconnect.open = false;
+                self.device_disconnect.error = None;
+            }
             // Регистрация подключения завершается Msg::Registered,
             // а не Done: ветка страхует от закрытого совпадения.
             Some(SaveKind::Connection) => {}
@@ -232,18 +269,24 @@ impl App {
         self.refresh_board();
         self.refresh_goals();
         self.refresh_crons();
+        // Перечитывание списка устройств — только после своей
+        // успешной мутации (точка из плана #2415).
+        if matches!(
+            kind,
+            Some(SaveKind::Device) | Some(SaveKind::DeviceDisconnect)
+        ) {
+            self.refresh_devices();
+        }
         if let Some(card) = &self.card {
             let n = card.number;
             self.api.spawn_card(self.tx(), n);
         }
     }
 
-    /// Шапка экрана проектов (#2416): ◈ uwuwu, «Проекты» активной,
-    /// «Выйти» справа. Пункт «Опыт» (#2414) ведёт на глобальный экран
-    /// опыта; `on_experience` красит «Опыт» активным на его экране.
-    /// Пункты Устройства/OAuth не рендерятся мёртвыми кнопками —
-    /// это контуры #2415/#2375.
-    pub(crate) fn projects_top_bar(&mut self, ui: &mut egui::Ui, on_experience: bool) {
+    /// Шапка глобальных экранов (#2416, #2415, #2414): ◈ uwuwu, пункты
+    /// «Проекты»/«Устройства»/«Опыт» с активным по текущему экрану,
+    /// «Выйти» справа; OAuth не рендерится мёртвой кнопкой — контур #2375.
+    pub(crate) fn projects_top_bar(&mut self, ui: &mut egui::Ui, current: Screen) {
         egui::Panel::top("projects_top")
             .frame(
                 egui::Frame::new()
@@ -272,11 +315,21 @@ impl App {
                             .color(theme::MINT),
                     );
                     ui.separator();
-                    if top_nav_button(ui, "Проекты", !on_experience) && on_experience {
+                    if top_nav_button(ui, "Проекты", current == Screen::Projects)
+                        && current != Screen::Projects
+                    {
                         self.screen = Screen::Projects;
+                        self.projects_load = ProjectsLoad::Loading;
                         self.refresh_projects();
                     }
-                    if top_nav_button(ui, "Опыт", on_experience) && !on_experience {
+                    if top_nav_button(ui, "Устройства", current == Screen::Devices)
+                        && current != Screen::Devices
+                    {
+                        self.open_devices();
+                    }
+                    if top_nav_button(ui, "Опыт", current == Screen::Experience)
+                        && current != Screen::Experience
+                    {
                         self.screen = Screen::Experience;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

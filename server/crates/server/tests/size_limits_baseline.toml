@@ -21,7 +21,7 @@
 "server/crates/server/src/api/tools.rs" = 2996
 "server/crates/server/src/api/tools_pins_tests.rs" = 4220
 "server/crates/server/src/api/tools_tests.rs" = 6327
-"server/crates/server/src/api/ui.rs" = 314
+"server/crates/server/src/api/ui.rs" = 326
 "server/crates/server/src/api/ui_attachments_tests.rs" = 319
 "server/crates/server/src/api/ui_crons.rs" = 273
 "server/crates/server/src/api/ui_repair.rs" = 319
@@ -29,7 +29,7 @@
 "server/crates/server/src/api/web_ui.rs" = 232
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
 "server/crates/server/src/board/fields_goals.rs" = 210
-"server/crates/server/src/board/mod.rs" = 332
+"server/crates/server/src/board/mod.rs" = 333
 "server/crates/server/src/board/repo.rs" = 217
 "server/crates/server/src/board/repo_repair.rs" = 254
 "server/crates/server/src/board/repo_write.rs" = 216
@@ -68,7 +68,7 @@
 "server/crates/server/tests/dependency_pins.rs" = 322
 "server/crates/server/tests/executor_form_contract.rs" = 528
 "server/crates/server/tests/mcp_2270_stand_e2e.rs" = 954
-"server/crates/server/tests/migrations_matrix.rs" = 295
+"server/crates/server/tests/migrations_matrix.rs" = 296
 "server/crates/server/tests/mock_route_coverage.rs" = 261
 "server/crates/server/tests/model_alias_stand_e2e.rs" = 203
 "server/crates/server/tests/oauth_stand_e2e.rs" = 438
