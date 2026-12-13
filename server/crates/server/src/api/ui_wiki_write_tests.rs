@@ -2,7 +2,7 @@
 //! MemoryWiki из `ui_wiki_tests`: гонки sha, fm, создание.
 
 use crate::api::ui_wiki::ui_wiki_tests::{call, stand};
-use crate::api::ui_wiki_testwiki::MemoryWiki;
+use crate::api::ui_wiki_testwiki_tests::MemoryWiki;
 use axum::http::StatusCode;
 use serde_json::json;
 use std::sync::Arc;

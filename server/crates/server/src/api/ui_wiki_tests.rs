@@ -2,7 +2,7 @@
 //! DTO чтения, гонки по sha, создание, перемещение, удаление.
 //! PostgreSQL-пул — ленивый dummy: вики-хендлеры доску не читают.
 
-use super::super::ui_wiki_testwiki::MemoryWiki;
+use super::super::ui_wiki_testwiki_tests::MemoryWiki;
 use crate::api::test_support::{
     blob_limits, blob_usecase, models_fixture, StubCronState, StubSessions, StubState,
 };
