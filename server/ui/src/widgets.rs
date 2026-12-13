@@ -462,6 +462,16 @@ pub fn modal_window(
     let max_window_h = (screen.height() - 24.0).max(280.0);
     // Резерв под шапку окна (~55pt) и поля; тело не уже 240pt.
     let max_body_h = (screen.height() - 96.0).max(240.0);
+    // Выделяемая высота тела — детерминированно, а не через max_height
+    // ScrollArea (ревью раунда 3): в автосайзящемся окне ScrollArea
+    // занимает полный контент, и футер уезжает за рамку окна. Натуральную
+    // высоту контента измеряем в прошлом кадре (первый кадр — максимум,
+    // окно ужимается в следующем), тело выделяем ровно её, обрезанную
+    // клампом; скролл внутри области доводит футер до видимости.
+    let height_key = egui::Id::NULL.with(("modal_body_h", title));
+    let natural: Option<f32> = ctx.data_mut(|d| d.get_temp(height_key));
+    let body_h = natural.map_or(max_body_h, |n| n.min(max_body_h));
+    let ctx2 = ctx.clone();
     egui::Window::new(title)
         .title_bar(false)
         .resizable(false)
@@ -485,10 +495,26 @@ pub fn modal_window(
                 egui::Frame::new()
                     .inner_margin(Margin::symmetric(24, 16))
                     .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt(("modal_body", title))
-                            .max_height(max_body_h)
-                            .show(ui, |ui| body(ui, &mut outcome));
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), body_h),
+                            Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                egui::ScrollArea::vertical()
+                                    .id_salt(("modal_body", title))
+                                    .auto_shrink([false, false])
+                                    // Без видимого скроллбара: его появление
+                                    // меняет ширину контента между кадрами
+                                    // (высота плавает, клики по футеру мимо).
+                                    .scroll_bar_visibility(
+                                        egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                                    )
+                                    .show(ui, |ui| {
+                                        body(ui, &mut outcome);
+                                        let h = ui.min_rect().height();
+                                        ctx2.data_mut(|d| d.insert_temp(height_key, h));
+                                    });
+                            },
+                        );
                     });
             });
         });
