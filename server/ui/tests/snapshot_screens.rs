@@ -33,3 +33,44 @@ fn schedule_desktop_snapshot() {
 fn board_detail_snapshot() {
     run_snapshot_by_id("board-detail");
 }
+
+// Экраны #2416: общий список проектов, вход, попап переключателя.
+#[test]
+fn projects_list_snapshot() {
+    run_snapshot_by_id("projects-list");
+}
+
+#[test]
+fn projects_empty_snapshot() {
+    run_snapshot_by_id("projects-empty");
+}
+
+#[test]
+fn projects_error_snapshot() {
+    run_snapshot_by_id("projects-error");
+}
+
+#[test]
+fn projects_mobile_snapshot() {
+    run_snapshot_by_id("projects-mobile");
+}
+
+#[test]
+fn login_snapshot() {
+    run_snapshot_by_id("login");
+}
+
+#[test]
+fn login_error_snapshot() {
+    run_snapshot_by_id("login-error");
+}
+
+#[test]
+fn login_mobile_snapshot() {
+    run_snapshot_by_id("login-mobile");
+}
+
+#[test]
+fn project_selector_popup_snapshot() {
+    run_snapshot_by_id("project-selector-popup");
+}

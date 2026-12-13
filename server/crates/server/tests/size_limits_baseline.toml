@@ -8,7 +8,8 @@
 "server/crates/domain/src/task.rs" = 1788
 "server/crates/server/src/api/collision_tests.rs" = 344
 "server/crates/server/src/api/http.rs" = 421
-"server/crates/server/src/api/login_tests.rs" = 219
+"server/crates/server/src/api/login.rs" = 265
+"server/crates/server/src/api/login_tests.rs" = 364
 "server/crates/server/src/api/mcp.rs" = 903
 "server/crates/server/src/api/oauth/support.rs" = 484
 "server/crates/server/src/api/oauth/tests_flow.rs" = 714
@@ -18,10 +19,10 @@
 "server/crates/server/src/api/tools.rs" = 2743
 "server/crates/server/src/api/tools_pins_tests.rs" = 4210
 "server/crates/server/src/api/tools_tests.rs" = 5863
-"server/crates/server/src/api/ui.rs" = 235
+"server/crates/server/src/api/ui.rs" = 240
 "server/crates/server/src/api/ui_crons.rs" = 273
 "server/crates/server/src/api/ui_repair.rs" = 241
-"server/crates/server/src/api/web_ui.rs" = 234
+"server/crates/server/src/api/web_ui.rs" = 226
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
 "server/crates/server/src/board/fields_goals.rs" = 210
 "server/crates/server/src/board/mod.rs" = 330

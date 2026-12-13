@@ -15,6 +15,10 @@ pub fn apply(name: &str, ui: &mut UiTest) {
         }
         "save-error" => ui.inject(Msg::Done(Err("сервер недоступен".into()))),
         "save-ok" => ui.inject(Msg::Done(Ok(serde_json::json!({})))),
+        // #2416: успешный вход уводит в список проектов; 401 из
+        // workspace — на экран логина (центральный контур C2).
+        "login-ok" => ui.inject(Msg::Login(Ok(()))),
+        "unauthorized" => ui.inject(Msg::Done(Err("HTTP 401: unauthorized".into()))),
         other => panic!("неизвестное состояние {other}"),
     }
 }

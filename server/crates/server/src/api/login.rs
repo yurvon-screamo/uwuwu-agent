@@ -73,10 +73,7 @@ fn redirect(location: &str) -> Response {
 
 fn json_response(status: StatusCode, value: serde_json::Value) -> Response {
     let mut h = HeaderMap::new();
-    h.insert(
-        header::CONTENT_TYPE,
-        "application/json".parse().unwrap(),
-    );
+    h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
     (status, h, serde_json::to_string(&value).unwrap()).into_response()
 }
 
@@ -170,10 +167,7 @@ async fn logout(State(state): State<Arc<AppState>>) -> Response {
         header::SET_COOKIE,
         cookie_header(&cookie, true).parse().unwrap(),
     );
-    h.insert(
-        header::CONTENT_TYPE,
-        "application/json".parse().unwrap(),
-    );
+    h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
     (StatusCode::OK, h, "{\"ok\":true}").into_response()
 }
 
@@ -209,10 +203,7 @@ async fn login_submit(
         let mut h = HeaderMap::new();
         h.insert(header::RETRY_AFTER, retry.to_string().parse().unwrap());
         if json_branch {
-            h.insert(
-                header::CONTENT_TYPE,
-                "application/json".parse().unwrap(),
-            );
+            h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
             return (
                 StatusCode::TOO_MANY_REQUESTS,
                 h,
@@ -254,10 +245,7 @@ async fn login_submit(
             header::SET_COOKIE,
             cookie_header(cookie.as_str(), false).parse().unwrap(),
         );
-        h.insert(
-            header::CONTENT_TYPE,
-            "application/json".parse().unwrap(),
-        );
+        h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
         let body_out = serde_json::json!({ "ok": true, "next": next }).to_string();
         return (StatusCode::OK, h, body_out).into_response();
     }

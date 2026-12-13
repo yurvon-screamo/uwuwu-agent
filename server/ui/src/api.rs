@@ -51,12 +51,35 @@ impl MockHandle {
 }
 
 pub enum Msg {
-    Projects(Vec<String>),
+    Projects(Vec<ProjectRow>),
     Board(Vec<TaskRow>),
     Card(Box<TaskCard>),
     Goals(Vec<GoalRow>),
     Crons(Vec<CronRow>),
     Done(Result<Value, String>),
+    /// Ответ экрана входа (#2416): Err — человеческий текст ошибки
+    /// для формы, не статус-строка workspace.
+    Login(Result<(), String>),
+    /// Выход выполнен (#2416): экран логина, поля очищены.
+    LoggedOut,
+}
+
+/// Строка общего списка проектов (#2416): имя и описание с сервера
+/// (у конфиг-проектов описание пустое до реестра #2424).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ProjectRow {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+impl ProjectRow {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            description: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -208,18 +231,72 @@ impl Api {
             Self::stub(tx);
         }
     }
+
+    /// Вход из экрана логина (#2416): мок записывает запрос как
+    /// wasm-транспорт, ответ инжектит тест каналом Msg::Login.
+    pub fn spawn_login(&self, tx: Sender<Msg>, password: String) {
+        if !self.record(
+            "POST",
+            "/login".into(),
+            serde_json::json!({ "password": password }),
+        ) {
+            let _ = tx.send(Msg::Login(Err(
+                "native transport removed (#2363): интерфейс работает только в браузере".into(),
+            )));
+        }
+    }
+
+    pub fn spawn_logout(&self, tx: Sender<Msg>) {
+        if !self.record("POST", "/logout".into(), serde_json::json!({})) {
+            let _ = tx.send(Msg::LoggedOut);
+        }
+    }
 }
 
 /// Разборы ответов REST: единственный потребитель — wasm-транспорт.
-pub fn parse_projects(v: &Value) -> Vec<String> {
+pub fn parse_projects(v: &Value) -> Vec<ProjectRow> {
     v["projects"]
         .as_array()
         .map(|a| {
             a.iter()
-                .filter_map(|p| p["name"].as_str().map(|s| s.to_string()))
+                .filter_map(|p| {
+                    let name = p["name"].as_str()?;
+                    Some(ProjectRow {
+                        name: name.to_string(),
+                        description: p["description"].as_str().unwrap_or("").to_string(),
+                    })
+                })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Человеческий текст ошибки входа (#2416): транспорт отдаёт ошибку
+/// строкой `HTTP <status>: <тело>`; экран входа показывает поле
+/// `error` JSON-тела сервера, для известных статусов — свою
+/// формулировку, иначе сырую строку.
+pub fn login_error_text(err: &str) -> String {
+    let status: u32 = err
+        .strip_prefix("HTTP ")
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|s| s.trim_end_matches(':').parse().ok())
+        .unwrap_or(0);
+    let body = err.split_once(": ").map(|x| x.1).unwrap_or("");
+    if let Ok(v) = serde_json::from_str::<Value>(body) {
+        if let Some(e) = v["error"].as_str() {
+            if status == 429 {
+                return "Слишком много попыток входа. Повторите позже.".into();
+            }
+            return e.to_string();
+        }
+    }
+    match status {
+        401 => "Неверный пароль".into(),
+        429 => "Слишком много попыток входа. Повторите позже.".into(),
+        503 => "Логин на этом сервере не настроен.".into(),
+        0 => err.to_string(),
+        _ => format!("Ошибка входа (HTTP {status})"),
+    }
 }
 
 pub fn parse_board(v: &Value) -> Result<Vec<TaskRow>, String> {
