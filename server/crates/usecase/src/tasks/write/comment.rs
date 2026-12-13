@@ -171,10 +171,9 @@ impl TaskWriteUseCase {
         // поста, а не молчаливая запись в чужой канал через reply_to.
         let own = self.session_channel(number, session).await;
         let allowed = self.session_channels(number, session).await;
-        let writable = |ch: CommentChannel| {
-            ch != CommentChannel::System
-                && (allowed.is_empty() || ch == CommentChannel::User || allowed.contains(&ch))
-        };
+        // Правило допустимости — доменное (единственный владелец);
+        // здесь только множество пар текущей сессии.
+        let writable = |ch: CommentChannel| ch.allows_agent_write(&allowed);
         let effective = match channel {
             Some(explicit) => {
                 if !writable(explicit) {

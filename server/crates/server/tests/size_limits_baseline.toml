@@ -148,7 +148,7 @@
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
 "server/crates/usecase/src/tasks/write.rs" = 222
 "server/crates/usecase/src/tasks/write/canon.rs" = 347
-"server/crates/usecase/src/tasks/write/comment.rs" = 253
+"server/crates/usecase/src/tasks/write/comment.rs" = 252
 "server/crates/usecase/src/tasks/write/guards.rs" = 285
 "server/crates/usecase/src/tasks/write_tests.rs" = 2703
 
@@ -312,4 +312,4 @@ lines = 109
 file = "server/crates/usecase/src/tasks/write/comment.rs"
 name = "comment_verified_stateful_channel"
 ordinal = 1
-lines = 136
+lines = 135

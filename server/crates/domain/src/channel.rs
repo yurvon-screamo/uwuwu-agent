@@ -64,11 +64,17 @@ impl CommentChannel {
         }
     }
 
-    /// Допустимость явной записи агента в канал: пользовательский —
-    /// всегда (вопрос владельцу), свой парный — по роли/слоту автора
-    /// (`own`); системный агенту недоступен; чужой парный запрещён.
-    pub fn allows_agent_write(self, own: Option<Self>) -> bool {
-        self == Self::User || (own.is_some() && self == own.unwrap())
+    /// Допустимость записи агента в канал — единственный владелец
+    /// правила (все поверхности записи зовут его): системный запрещён
+    /// всегда; пользовательский — всегда (вопрос владельцу); парный —
+    /// по ролям автора (`own_pairs`, дев-семья несёт обе пары). При
+    /// пустом `own_pairs` роль автора не установлена (ручная сессия,
+    /// аналитическая волна без ячейки слота): любой не-системный канал
+    /// разрешён — вызывающий называет его явно или наследует по треду
+    /// осознанно; известная роль сужает множество до своих пар.
+    pub fn allows_agent_write(self, own_pairs: &[Self]) -> bool {
+        self != Self::System
+            && (own_pairs.is_empty() || self == Self::User || own_pairs.contains(&self))
     }
 
     /// Все каналы (порядок = порядок вкладок и перечисления в отказах).
@@ -143,12 +149,20 @@ mod tests {
 
     #[test]
     fn agent_write_rules() {
-        let dev = Some(CommentChannel::Dev);
-        assert!(CommentChannel::User.allows_agent_write(dev));
-        assert!(CommentChannel::Dev.allows_agent_write(dev));
-        assert!(!CommentChannel::Test.allows_agent_write(dev));
-        assert!(!CommentChannel::System.allows_agent_write(dev));
-        assert!(CommentChannel::User.allows_agent_write(None));
-        assert!(!CommentChannel::Dev.allows_agent_write(None));
+        let dev = [CommentChannel::Dev];
+        assert!(CommentChannel::User.allows_agent_write(&dev));
+        assert!(CommentChannel::Dev.allows_agent_write(&dev));
+        assert!(!CommentChannel::Test.allows_agent_write(&dev));
+        assert!(!CommentChannel::System.allows_agent_write(&dev));
+        // Неустановленная роль: любой не-системный разрешён
+        // (аналитическая волна и ручные сессии называют канал явно).
+        assert!(CommentChannel::User.allows_agent_write(&[]));
+        assert!(CommentChannel::Dev.allows_agent_write(&[]));
+        assert!(CommentChannel::Analys.allows_agent_write(&[]));
+        assert!(!CommentChannel::System.allows_agent_write(&[]));
+        // Дев-семья: обе пары.
+        let family = [CommentChannel::Design, CommentChannel::Dev];
+        assert!(CommentChannel::Design.allows_agent_write(&family));
+        assert!(!CommentChannel::Analys.allows_agent_write(&family));
     }
 }
