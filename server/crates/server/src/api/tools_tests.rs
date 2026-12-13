@@ -2469,6 +2469,79 @@ async fn task_list_empty_board_reads_as_empty_json_array() {
     assert_eq!(rows, json!([]), "пустая доска — пустой JSON-массив: {list}");
 }
 
+/// #2411: task_list по умолчанию — только открытые строки (Done и
+/// Deleted отсечены); include_closed=true возвращает все три класса.
+#[tokio::test]
+async fn task_list_excludes_closed_unless_include_closed() {
+    let (tools, _memory) = hub();
+    let create = |title: &'static str, direct: bool| {
+        let tools = &tools;
+        async move {
+            let created = call(
+                tools,
+                "task_create",
+                json!({ "project": "uwuwu", "title": title, "body": "x", "direct": direct }),
+            )
+            .await
+            .expect("create");
+            created
+                .trim()
+                .split('#')
+                .nth(1)
+                .and_then(|s| s.split(' ').next())
+                .and_then(|s| s.parse::<u64>().ok())
+                .expect("номер в ответе")
+        }
+    };
+    let open_n = create("t: open row", true).await;
+    let closed_n = create("t: closed row", true).await;
+    call(
+        &tools,
+        "task_close",
+        json!({ "number": closed_n, "not_planned": false }),
+    )
+    .await
+    .expect("close");
+    let deleted_n = create("t: deleted row", false).await;
+    call(
+        &tools,
+        "task_edit",
+        json!({ "number": deleted_n, "status": "Deleted" }),
+    )
+    .await
+    .expect("delete");
+
+    async fn titles(tools: &ToolHub, args: Value) -> Vec<String> {
+        let list = call(tools, "task_list", args).await.expect("list");
+        let rows: Value = serde_json::from_str(&list).expect("JSON-массив");
+        rows.as_array()
+            .expect("rows")
+            .iter()
+            .filter_map(|r| r["title"].as_str().map(str::to_string))
+            .collect()
+    }
+    let open_only = titles(&tools, json!({ "project": "uwuwu" })).await;
+    assert!(
+        open_only.iter().any(|t| t == "t: open row"),
+        "{open_only:?}"
+    );
+    assert!(
+        !open_only
+            .iter()
+            .any(|t| t == "t: closed row" || t == "t: deleted row"),
+        "закрытые отсечены по умолчанию: {open_only:?}"
+    );
+    let all = titles(
+        &tools,
+        json!({ "project": "uwuwu", "include_closed": true }),
+    )
+    .await;
+    for t in ["t: open row", "t: closed row", "t: deleted row"] {
+        assert!(all.iter().any(|x| x == t), "{t} в полном списке: {all:?}");
+    }
+    let _ = open_n;
+}
+
 /// #1604 (срез 2): состав вывода task_get заявлен — body_bytes (точный
 /// размер тела в UTF-8; потребитель Code Mode сверяет через TextEncoder)
 /// и граница хвоста комментов «latest показано of всего». Инстанс 21.11:
