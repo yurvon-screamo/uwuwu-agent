@@ -156,9 +156,21 @@ impl BlobStore for TigrisBlobStore {
         let response = response
             .error_for_status()
             .map_err(|e| UsecaseError::Blob(format!("head {}: {e}", key.as_str())))?;
-        // HEAD без Content-Length (chunked-фейки) — размер неизвестен:
-        // confirm трактует как отказ чтения под кап, а не как 0.
-        Ok(response.content_length())
+        // HEAD без Content-Length — громкий отказ носителя, а не «нет
+        // объекта»: confirm различает 404 и неизвестный размер.
+        // Заголовок читаем напрямую: у HEAD reqwest content_length()
+        // возвращает внутренний ноль hyper.
+        let parsed = response
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok());
+        parsed.map(Some).ok_or_else(|| {
+            UsecaseError::Blob(format!(
+                "head {}: response carries no parseable Content-Length",
+                key.as_str()
+            ))
+        })
     }
 
     async fn delete(&self, key: &BlobKey) -> UsecaseResult<()> {

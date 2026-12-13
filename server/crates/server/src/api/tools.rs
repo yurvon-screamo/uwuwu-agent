@@ -59,6 +59,8 @@ const MUTATION_TOOLS: &[&str] = &[
     "task_body",
     "task_body_section",
     "blob_put",
+    "attachment_put",
+    "attachment_confirm",
     "secret_put",
     "secret_delete",
     "docs_write",
@@ -89,6 +91,7 @@ pub(crate) const NUMBER_ADDRESSED_TOOLS: &[&str] = &[
     "task_answer",
     "task_body",
     "task_body_section",
+    "attachment_put",
 ];
 
 /// Читающие тулы: явное дополнение MUTATION_TOOLS до каталога
@@ -110,6 +113,7 @@ const READ_TOOLS: &[&str] = &[
     "search",
     "session_export",
     "blob_get",
+    "attachment_get",
     "secret_get",
     "secret_list",
 ];
@@ -321,7 +325,8 @@ pub fn tool_descriptors() -> Value {
              сейчас» is a direct task — set direct, unsure → ask before create: a \
              direct order born without the flag silently runs the full pipeline. \
              An attachment claim in the body without an http(s) URL next to it is \
-             refused: blob_put → GET-check → put the URL in the body, or say \
+             refused: attachment_put → put its eternal URL in the body (blob_put → \
+             GET-check remains the legacy fallback), or say \
              «снимок не сохранён»)",
             object(json!({
                 "title": string("title (unique on the board)"),
@@ -388,7 +393,8 @@ pub fn tool_descriptors() -> Value {
              in the agent session. Exactly one of text/text_blob: both or neither is refused. \
              A missing object, non-UTF-8 bytes, an empty/whitespace-only object or an oversized \
              object is refused without posting. An attachment claim without an http(s) URL \
-             next to it is refused as well: blob_put → GET-check → URL near the claim, or \
+             next to it is refused as well: attachment_put → eternal URL near the claim \
+             (blob_put → GET-check remains the legacy fallback), or \
              «снимок не сохранён»",
             object(json!({
                 "number": integer("task number"),
@@ -567,7 +573,8 @@ pub fn tool_descriptors() -> Value {
              text_blob). Exactly one of body/body_blob: both are refused. An empty or \
              whitespace-only blob object is refused — it must never clear the body (only an \
              explicit body: \"\" clears deliberately). An attachment claim without an http(s) URL next to it is \
-             refused: blob_put → GET-check → URL in the body, or «снимок не сохранён»",
+             refused: attachment_put → eternal URL in the body (blob_put → GET-check \
+             remains the legacy fallback), or «снимок не сохранён»",
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
@@ -645,6 +652,55 @@ pub fn tool_descriptors() -> Value {
                                       URL with a 5-minute TTL"),
                 "number": integer("task number: key blobs/<project>/<number>/…; \
                                   without it — misc segment"),
+                "project": string("project; default uwuwu")
+            }))
+        ),
+        tool(
+            "attachment_put",
+            "Returns a string: receipt with attachment id and its eternal \
+             server URL (no presigned TTL — the server serves the bytes at \
+             /attachments/<id> forever); data mode adds content-type and \
+             size, reserve mode has no size until attachment_confirm. \
+             Native attachment for tasks/comments (#2374): give data_base64 \
+             for a file within the MCP body limit; omit data_base64 to \
+             reserve: upload the bytes with curl to the presigned PUT URL, \
+             then call attachment_confirm. The eternal URL goes into the \
+             body/comment text — the attachment guard accepts it directly",
+            object(json!({
+                "filename": string("file name with extension — content-type \
+                                   is derived from it"),
+                "data_base64": string("file content base64 (MCP body limit \
+                                      32 MiB bounds this mode to ~24 MiB of \
+                                      file; larger files — reserve mode)"),
+                "number": integer("task number: the attachment is born linked \
+                                  to the task; without it — hanging (link by \
+                                  the UI submit side)"),
+                "size": integer("reserve mode only: declared byte size; over \
+                                [blob] attachment_max_bytes (100 MiB) is \
+                                refused before any reservation"),
+                "project": string("project; default uwuwu")
+            }))
+        ),
+        tool(
+            "attachment_confirm",
+            "Returns a string: the same receipt as attachment_put, now \
+             state=ready. Confirms a reserved attachment after the bytes \
+             were PUT to its presigned URL: the server checks the object \
+             size against the 100 MiB cap first (oversize objects are \
+             deleted and refused), then hashes the bytes. Until confirm \
+             the eternal URL answers 404",
+            object(json!({
+                "id": string("attachment id from the attachment_put reserve receipt"),
+                "project": string("project; default uwuwu")
+            }))
+        ),
+        tool(
+            "attachment_get",
+            "Returns a string: attachment metadata plus its eternal URL. \
+             Download the file from the agent machine with a plain GET on \
+             that URL (no signature, no cookie)",
+            object(json!({
+                "id": string("attachment id (uuid)"),
                 "project": string("project; default uwuwu")
             }))
         ),
@@ -769,6 +825,9 @@ impl ToolHub {
             "task_body_section" => self.task_body_section(&project, args).await,
             "blob_put" => self.blob_put(&project, args).await,
             "blob_get" => self.blob_get(args).await,
+            "attachment_put" => self.attachment_put(&project, args).await,
+            "attachment_confirm" => self.attachment_confirm(args).await,
+            "attachment_get" => self.attachment_get(args).await,
             "secret_put" => self.secret_put(args).await,
             "secret_get" => self.secret_get(args).await,
             "secret_delete" => self.secret_delete(args).await,
@@ -1732,6 +1791,142 @@ impl ToolHub {
         ))
     }
 
+    /// Квитанция готового вложения (#2374): id + вечный абсолютный URL.
+    fn attachment_receipt_text(
+        &self,
+        id: &uwuwu_domain::AttachmentId,
+        filename: &str,
+        content_type: &str,
+        size: Option<u64>,
+    ) -> Result<Value, String> {
+        let url = self.attachments.public_url(id).map_err(|e| e.to_string())?;
+        let size_part = match size {
+            Some(n) => format!("; {n} bytes"),
+            None => String::new(),
+        };
+        ok_text(format!(
+            "id: {}\nURL: {}\n{}; {}{}",
+            id.as_str(),
+            url,
+            filename,
+            content_type,
+            size_part
+        ))
+    }
+
+    fn attachment_id_arg(args: &Value) -> Result<uwuwu_domain::AttachmentId, String> {
+        let raw = arg_str(args, "id");
+        uwuwu_domain::AttachmentId::parse(raw.trim())
+            .ok_or_else(|| format!("id «{raw}» is not an attachment uuid"))
+    }
+
+    async fn attachment_put(&self, project: &str, args: &Value) -> Result<Value, String> {
+        require_args(args, &["filename"])?;
+        // Без публичной базы вечного URL нет: отказ до записи байтов.
+        let probe = uwuwu_domain::AttachmentId::parse("3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b")
+            .expect("static probe id");
+        self.attachments
+            .public_url(&probe)
+            .map_err(|e| e.to_string())?;
+        let number = optional_number(args)?;
+        let filename = arg_str(args, "filename");
+        let data_base64 = match args.get("data_base64") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(raw)) if !raw.trim().is_empty() => Some(raw.trim().to_string()),
+            Some(Value::String(_)) => {
+                return Err("data_base64 is empty; omit it for the reserve mode".into())
+            }
+            Some(_) => return Err("data_base64 must be a base64 string".into()),
+        };
+        match data_base64 {
+            Some(raw) => {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(&raw)
+                    .map_err(|e| format!("data_base64 does not decode: {e}"))?;
+                let receipt = self
+                    .attachments
+                    .place(&filename, &bytes, project, number, "agent")
+                    .await
+                    .map_err(|e| e.to_string())?;
+                self.attachment_receipt_text(
+                    &receipt.id,
+                    &receipt.filename,
+                    &receipt.content_type,
+                    Some(receipt.size),
+                )
+            }
+            None => {
+                let size_hint = match args.get("size") {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(v) => v
+                        .as_u64()
+                        .map(Some)
+                        .ok_or("size must be a non-negative integer"),
+                }?;
+                let receipt = self
+                    .attachments
+                    .reserve(&filename, project, number, size_hint, "agent")
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let url = self
+                    .attachments
+                    .public_url(&receipt.id)
+                    .map_err(|e| e.to_string())?;
+                ok_text(format!(
+                    "id: {}\nPUT URL (TTL {} s; send Content-Type: {}): {}\n\
+                     URL: {}\n\
+                     upload the bytes with curl from the shell, then call \
+                     attachment_confirm with this id; the eternal URL answers \
+                     404 until confirm succeeds",
+                    receipt.id.as_str(),
+                    receipt.put_ttl_secs,
+                    receipt.content_type,
+                    receipt.put_url,
+                    url
+                ))
+            }
+        }
+    }
+
+    async fn attachment_confirm(&self, args: &Value) -> Result<Value, String> {
+        let id = Self::attachment_id_arg(args)?;
+        let meta = self
+            .attachments
+            .confirm(&id)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.attachment_receipt_text(&meta.id, &meta.filename, &meta.content_type, meta.size)
+    }
+
+    async fn attachment_get(&self, args: &Value) -> Result<Value, String> {
+        let id = Self::attachment_id_arg(args)?;
+        let meta = self
+            .attachments
+            .meta(&id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let url = self
+            .attachments
+            .public_url(&id)
+            .map_err(|e| e.to_string())?;
+        let size_part = match meta.size {
+            Some(n) => format!("; {n} bytes"),
+            None => "; size unknown (not confirmed)".to_string(),
+        };
+        ok_text(format!(
+            "id: {}\nURL: {}\n{}; {}{}\nstate: {}\nproject: {}\ntask: {}\ncomment: {}",
+            meta.id.as_str(),
+            url,
+            meta.filename,
+            meta.content_type,
+            size_part,
+            meta.state.as_str(),
+            meta.project,
+            meta.task_number.map_or("-".into(), |n| n.to_string()),
+            meta.comment_id.map_or("-".into(), |n| n.to_string())
+        ))
+    }
+
     /// Секретный тул: project из аргумента обязателен, дефолт диспетчера
     /// ([api] default_project) не применяется — иначе запись молча уходит
     /// в бакет uwuwu (#1892 §1). Возвращает (project, key).
@@ -2545,7 +2740,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 30, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 33, "контракт поверхности: {names:?}");
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -2651,7 +2846,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 30, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 33, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);

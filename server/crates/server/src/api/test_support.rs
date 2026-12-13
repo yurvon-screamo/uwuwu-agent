@@ -234,14 +234,9 @@ impl BlobHttpFake {
                                         Vec::new(),
                                     );
                                 }
-                                match objects.lock().expect("lock").get(key) {
-                                    Some((bytes, _)) => Response::builder()
-                                        .status(StatusCode::OK)
-                                        .header(header::CONTENT_LENGTH, bytes.len().to_string())
-                                        .body(axum::body::Body::empty())
-                                        .expect("static response"),
-                                    None => blob_response(StatusCode::NOT_FOUND, None, Vec::new()),
-                                }
+                                // Тело отдаётся полностью: hyper для HEAD
+                                // отрезает его, сохраняя Content-Length.
+                                fetch(&objects, key)
                             }
                             ("s3", Method::DELETE) => {
                                 let signed =

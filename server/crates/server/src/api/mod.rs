@@ -18,6 +18,9 @@ pub(crate) mod ui_write;
 pub(crate) mod web_ui;
 
 #[cfg(test)]
+mod attachment_tools_tests;
+
+#[cfg(test)]
 pub(crate) mod test_support;
 
 #[cfg(test)]
