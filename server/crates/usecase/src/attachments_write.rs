@@ -2,7 +2,7 @@
 //! `impl AttachmentUseCase` — размерный канон режет модули по 200 строк.
 
 use super::attachments::{
-    AttachmentMeta, AttachmentReceipt, AttachmentReserveReceipt, AttachmentUseCase,
+    AttachmentMeta, AttachmentReceipt, AttachmentReserveReceipt, AttachmentUseCase, FreshMeta,
 };
 use crate::attachment_meta::AttachmentState;
 use crate::attachments::AttachmentRepo;
@@ -35,17 +35,17 @@ impl AttachmentUseCase {
         let (key, name) = build_key(&Self::target(project, task, filename)?, id.as_str())?;
         let content_type = content_type_for(&name);
         store.put(&key, &content_type, bytes).await?;
-        let meta = Self::fresh_meta(
-            id.clone(),
-            &key,
-            &name,
+        let meta = Self::fresh_meta(FreshMeta {
+            id: id.clone(),
+            key: &key,
+            name: &name,
             project,
             task,
             created_by,
-            AttachmentState::Ready,
-            Some(bytes.len() as u64),
-            Some(sha256_hex(bytes)),
-        );
+            state: AttachmentState::Ready,
+            size: Some(bytes.len() as u64),
+            sha256: Some(sha256_hex(bytes)),
+        });
         repo.insert(&meta).await?;
         Ok(AttachmentReceipt {
             id,
@@ -79,17 +79,17 @@ impl AttachmentUseCase {
         let id = Self::new_id();
         let (key, name) = build_key(&Self::target(project, task, filename)?, id.as_str())?;
         let content_type = content_type_for(&name);
-        let meta = Self::fresh_meta(
-            id.clone(),
-            &key,
-            &name,
+        let meta = Self::fresh_meta(FreshMeta {
+            id: id.clone(),
+            key: &key,
+            name: &name,
             project,
             task,
             created_by,
-            AttachmentState::Pending,
-            None,
-            None,
-        );
+            state: AttachmentState::Pending,
+            size: None,
+            sha256: None,
+        });
         repo.insert(&meta).await?;
         Ok(AttachmentReserveReceipt {
             put_url: store.presign_put_url(&key, &content_type),

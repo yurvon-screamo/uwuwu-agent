@@ -1,9 +1,7 @@
 //! Юнит-матрица нативных вложений (#2374 С1): place/reserve/confirm
 //! жизненный цикл, капы по путям, запрет перепривязки.
 
-use super::{
-    AttachmentMeta, AttachmentRepo, AttachmentState, AttachmentUseCase,
-};
+use super::{AttachmentMeta, AttachmentRepo, AttachmentState, AttachmentUseCase};
 use crate::blobs::{test_blob_limits, BlobLimits, BlobStore};
 use crate::error::{UsecaseError, UsecaseResult};
 use async_trait::async_trait;
@@ -12,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use uwuwu_domain::{AttachmentId, BlobKey};
 
 #[derive(Default)]
-struct FakeStore {
+pub(crate) struct FakeStore {
     objects: Mutex<HashMap<String, Vec<u8>>>,
 }
 
@@ -54,7 +52,7 @@ impl BlobStore for FakeStore {
 }
 
 #[derive(Default)]
-struct FakeRepo {
+pub(crate) struct FakeRepo {
     rows: Mutex<HashMap<String, AttachmentMeta>>,
 }
 
@@ -115,14 +113,14 @@ impl AttachmentRepo for FakeRepo {
     }
 }
 
-fn limits() -> BlobLimits {
+pub(crate) fn limits() -> BlobLimits {
     BlobLimits {
         attachment_max_bytes: 1024,
         ..test_blob_limits()
     }
 }
 
-fn case() -> (AttachmentUseCase, Arc<FakeStore>) {
+pub(crate) fn case() -> (AttachmentUseCase, Arc<FakeStore>) {
     let store = Arc::new(FakeStore::default());
     let uc = AttachmentUseCase::ready(
         store.clone(),
@@ -164,7 +162,10 @@ async fn place_over_cap_and_reserve_declared_over_cap_refuse_loudly() {
         .await
         .expect_err("over cap");
     assert!(matches!(err, UsecaseError::BlobTooBig(_)), "{err}");
-    assert!(store.objects.lock().expect("lock").is_empty(), "объект не пишется");
+    assert!(
+        store.objects.lock().expect("lock").is_empty(),
+        "объект не пишется"
+    );
     let err = uc
         .reserve("big.bin", "uwuwu", None, Some(1025), "agent")
         .await
@@ -186,7 +187,10 @@ async fn reserve_confirm_lifecycle_pending_404_until_ready() {
     // Агент заливает байты по presigned PUT напрямую в носитель.
     let meta = uc.meta(&r.id).await.expect("meta");
     let key = BlobKey::parse_read(&meta.blob_key).expect("key");
-    store.put(&key, "application/pdf", b"%PDF").await.expect("put");
+    store
+        .put(&key, "application/pdf", b"%PDF")
+        .await
+        .expect("put");
     let done = uc.confirm(&r.id).await.expect("confirm ok");
     assert_eq!(done.state, AttachmentState::Ready);
     assert_eq!(done.size, Some(4));
@@ -214,6 +218,9 @@ async fn confirm_oversize_object_deletes_it_and_stays_pending() {
         "oversize объект удалён"
     );
     let meta = uc.meta(&r.id).await.expect("meta");
-    assert_eq!(meta.state, AttachmentState::Pending, "строка остаётся pending");
+    assert_eq!(
+        meta.state,
+        AttachmentState::Pending,
+        "строка остаётся pending"
+    );
 }
-

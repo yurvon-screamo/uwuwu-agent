@@ -53,6 +53,19 @@ pub struct AttachmentReserveReceipt {
 /// Живая пара носителей usecase вложений (байты + метаданные).
 pub(crate) type Parts<'a> = (&'a Arc<dyn BlobStore>, &'a Arc<dyn AttachmentRepo>);
 
+/// Параметры свежей строки вложения (бандл вместо 9 аргументов).
+pub(crate) struct FreshMeta<'a> {
+    pub id: AttachmentId,
+    pub key: &'a BlobKey,
+    pub name: &'a str,
+    pub project: &'a str,
+    pub task: Option<u64>,
+    pub created_by: &'a str,
+    pub state: AttachmentState,
+    pub size: Option<u64>,
+    pub sha256: Option<String>,
+}
+
 pub struct AttachmentUseCase {
     store: Option<Arc<dyn BlobStore>>,
     repo: Option<Arc<dyn AttachmentRepo>>,
@@ -144,30 +157,19 @@ impl AttachmentUseCase {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn fresh_meta(
-        id: AttachmentId,
-        key: &BlobKey,
-        name: &str,
-        project: &str,
-        task: Option<u64>,
-        created_by: &str,
-        state: AttachmentState,
-        size: Option<u64>,
-        sha256: Option<String>,
-    ) -> AttachmentMeta {
+    pub(crate) fn fresh_meta(fresh: FreshMeta<'_>) -> AttachmentMeta {
         AttachmentMeta {
-            id,
-            blob_key: key.as_str().to_string(),
-            project: project.to_string(),
-            task_number: task.map(|n| n as i64),
+            id: fresh.id,
+            blob_key: fresh.key.as_str().to_string(),
+            project: fresh.project.to_string(),
+            task_number: fresh.task.map(|n| n as i64),
             comment_id: None,
-            filename: name.to_string(),
-            content_type: content_type_for(name),
-            size,
-            sha256,
-            state,
-            created_by: created_by.to_string(),
+            filename: fresh.name.to_string(),
+            content_type: content_type_for(fresh.name),
+            size: fresh.size,
+            sha256: fresh.sha256,
+            state: fresh.state,
+            created_by: fresh.created_by.to_string(),
             created_ms: None,
         }
     }
@@ -189,3 +191,7 @@ impl AttachmentUseCase {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "attachments_tests.rs"]
+pub(crate) mod attachments_tests;

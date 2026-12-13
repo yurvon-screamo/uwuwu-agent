@@ -114,9 +114,11 @@ impl App {
                     &mut self.attach_focus,
                     crate::attach::AttachTarget::Comment,
                     &attach_ctx,
-                    "Написать комментарий...",
-                    5,
-                    None,
+                    crate::attach::AttachFieldCfg {
+                        hint: "Написать комментарий...",
+                        rows: 5,
+                        height: None,
+                    },
                 );
                 ui.add_space(10.0);
                 // Кнопка — в горизонтальном ряду: голый with_layout в

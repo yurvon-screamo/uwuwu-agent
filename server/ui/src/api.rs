@@ -80,6 +80,16 @@ pub struct AttachReceipt {
     pub filename: String,
 }
 
+/// Один upload вложения в spawn_upload обоих транспортов (#2374).
+#[derive(Debug, Clone)]
+pub struct UploadJob {
+    pub field: &'static str,
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub task: Option<i64>,
+    pub project: String,
+}
+
 /// Путь upload-роута с query (#2374): имя файла percent-encoded.
 pub fn upload_path(filename: &str, task: Option<i64>, project: &str) -> String {
     let mut path = format!("/api/attachments?filename={}", percent_encode(filename));
@@ -268,16 +278,14 @@ impl Api {
 
     /// Native-заглушка upload (#2374): под моком запрос записывается
     /// (method/path дословно), ответ тест инжектит AttachDone сам.
-    #[allow(clippy::too_many_arguments)]
-    pub fn spawn_upload(
-        &self,
-        tx: Sender<Msg>,
-        field: &'static str,
-        name: String,
-        bytes: Vec<u8>,
-        task: Option<i64>,
-        project: String,
-    ) {
+    pub fn spawn_upload(&self, tx: Sender<Msg>, job: UploadJob) {
+        let UploadJob {
+            field,
+            name,
+            bytes,
+            task,
+            project,
+        } = job;
         let path = upload_path(&name, task, &project);
         let recorded = self.record(
             "POST",

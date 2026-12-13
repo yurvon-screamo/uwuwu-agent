@@ -135,9 +135,11 @@ impl App {
                         &mut self.attach_focus,
                         crate::attach::AttachTarget::NewStatement,
                         &attach_ctx,
-                        "",
-                        5,
-                        Some(180.0),
+                        crate::attach::AttachFieldCfg {
+                            hint: "",
+                            rows: 5,
+                            height: Some(180.0),
+                        },
                     );
                 });
                 field(ui, "Итог", |ui, _lab| {
@@ -148,9 +150,11 @@ impl App {
                         &mut self.attach_focus,
                         crate::attach::AttachTarget::NewResult,
                         &attach_ctx,
-                        "",
-                        3,
-                        Some(90.0),
+                        crate::attach::AttachFieldCfg {
+                            hint: "",
+                            rows: 3,
+                            height: Some(90.0),
+                        },
                     );
                 });
             },
@@ -229,9 +233,11 @@ impl App {
                         &mut self.attach_focus,
                         crate::attach::AttachTarget::GoalBody,
                         &attach_ctx,
-                        "",
-                        4,
-                        Some(120.0),
+                        crate::attach::AttachFieldCfg {
+                            hint: "",
+                            rows: 4,
+                            height: Some(120.0),
+                        },
                     );
                 });
             },
@@ -342,9 +348,11 @@ impl App {
                         &mut self.attach_focus,
                         crate::attach::AttachTarget::CronBody,
                         &attach_ctx,
-                        "",
-                        4,
-                        Some(120.0),
+                        crate::attach::AttachFieldCfg {
+                            hint: "",
+                            rows: 4,
+                            height: Some(120.0),
+                        },
                     );
                 });
             },
@@ -434,9 +442,11 @@ impl App {
                         &mut self.attach_focus,
                         crate::attach::AttachTarget::Reason,
                         &attach_ctx,
-                        "",
-                        4,
-                        Some(110.0),
+                        crate::attach::AttachFieldCfg {
+                            hint: "",
+                            rows: 4,
+                            height: Some(110.0),
+                        },
                     );
                 });
             },

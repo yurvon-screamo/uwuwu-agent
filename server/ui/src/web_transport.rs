@@ -136,16 +136,14 @@ impl Api {
 
     /// Upload вложения сырыми байтами (#2374): тело запроса — файл
     /// целиком, ответ JSON квитанции целиком в AttachDone.
-    #[allow(clippy::too_many_arguments)]
-    pub fn spawn_upload(
-        &self,
-        tx: Sender<Msg>,
-        field: &'static str,
-        name: String,
-        bytes: Vec<u8>,
-        task: Option<i64>,
-        project: String,
-    ) {
+    pub fn spawn_upload(&self, tx: Sender<Msg>, job: crate::api::UploadJob) {
+        let crate::api::UploadJob {
+            field,
+            name,
+            bytes,
+            task,
+            project,
+        } = job;
         let api = self.clone();
         let path = crate::api::upload_path(&name, task, &project);
         go(tx, async move {

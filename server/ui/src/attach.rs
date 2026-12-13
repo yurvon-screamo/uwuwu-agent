@@ -174,8 +174,16 @@ impl App {
         let (task, project) = self.attach_context(target);
         let (_, state) = self.attach_pair(target);
         state.uploading.push((name.clone(), bytes.clone()));
-        self.api
-            .spawn_upload(self.tx(), target.field_key(), name, bytes, task, project);
+        self.api.spawn_upload(
+            self.tx(),
+            crate::api::UploadJob {
+                field: target.field_key(),
+                name,
+                bytes,
+                task,
+                project,
+            },
+        );
     }
 
     /// Paste/пикер: маршрутизация в сфокусированное поле; без фокуса —
@@ -258,7 +266,13 @@ impl App {
 
 /// Multiline-поле с вложениями (#2374): текст + attach-виджет.
 /// Фокус поля запоминается целью paste-маршрутизации.
-#[allow(clippy::too_many_arguments)]
+/// Настройки поля виджета: подсказка, ряды и явная высота (модалки).
+pub(crate) struct AttachFieldCfg {
+    pub hint: &'static str,
+    pub rows: usize,
+    pub height: Option<f32>,
+}
+
 pub(crate) fn attach_field_widget(
     ui: &mut egui::Ui,
     text: &mut String,
@@ -266,10 +280,9 @@ pub(crate) fn attach_field_widget(
     focus: &mut Option<AttachTarget>,
     target: AttachTarget,
     ctx: &AttachCtx,
-    hint: &str,
-    rows: usize,
-    height: Option<f32>,
+    cfg: AttachFieldCfg,
 ) {
+    let AttachFieldCfg { hint, rows, height } = cfg;
     let edit = egui::TextEdit::multiline(text)
         .hint_text(hint.to_string())
         .desired_rows(rows)
@@ -329,11 +342,13 @@ pub(crate) fn attach_field_widget(
             state.uploading.push((name.clone(), bytes.clone()));
             ctx.api.spawn_upload(
                 ctx.tx.clone(),
-                target.field_key(),
-                name,
-                bytes,
-                ctx.task,
-                ctx.project.clone(),
+                crate::api::UploadJob {
+                    field: target.field_key(),
+                    name,
+                    bytes,
+                    task: ctx.task,
+                    project: ctx.project.clone(),
+                },
             );
         }
     }
