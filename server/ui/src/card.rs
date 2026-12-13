@@ -44,7 +44,11 @@ impl App {
     /// вернуть в работу и закрыть; Done — только вернуть в работу.
     /// Стиль кнопок — макет (#2370); удаление — тихой текстовой справа.
     fn card_header(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        ui.horizontal(|ui| {
+        // Переносимый ряд (#2393): число кнопок зависит от статуса,
+        // на узкой ширине ряд шире вьюпорта — без wrap egui срезает
+        // край. Влезающий ряд остаётся одной строкой, «Удалить» —
+        // справа на своей строке (RTL ниже).
+        ui.horizontal_wrapped(|ui| {
             let show_close = self.status_primary(ui, card);
             if show_close {
                 self.close_button(ui, card);

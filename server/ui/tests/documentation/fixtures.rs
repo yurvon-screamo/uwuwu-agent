@@ -25,6 +25,11 @@ pub fn build(name: &str, ui: &mut UiTest) {
             card.status = "Todo".into();
             app.debug_seed_card(card);
         }),
+        "card-wait" => ui.seed(|app| {
+            let mut card = task_card(2371, "Тестовая экосистема веб-UI");
+            card.status = "Wait".into();
+            app.debug_seed_card(card);
+        }),
         "new-task" => ui.seed(|app| app.debug_open_new_task("Название новой задачи")),
         "new-task-empty" => ui.seed(|app| app.debug_open_new_task("")),
         "goals" => ui.seed(|app| seed_for_screen(app, "goals")),

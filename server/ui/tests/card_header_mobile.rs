@@ -1,0 +1,125 @@
+//! Ряд действий шапки карточки целиком внутри вьюпорта (#2393):
+//! до фикса ряд жил в одном `ui.horizontal` и на мобильной ширине
+//! срезался краем экрана (набор кнопки зависит от статуса, поэтому
+//! красные случаи браны от проб по всем статусам: Wait уводил
+//! «Закрыть»/«Удалить» за 461px, Needs attention без prev_status —
+//! весь resume-набор за край). Десктопный набор, влезающий в одну
+//! строку, обязан остаться одной строкой без изменений.
+mod common;
+
+use common::{task_card, UiTest, DESKTOP, MOBILE};
+
+fn card_ui(size: egui::Vec2, status: &str) -> UiTest {
+    let mut ui = UiTest::new(size);
+    ui.seed(|app| {
+        let mut card = task_card(2371, "Тестовая экосистема веб-UI по образцу foilcap");
+        card.status = status.into();
+        card.statement = "Собрать контур UI-тестов.".into();
+        card.result = "Контур собран и зелёный в CI.".into();
+        app.debug_seed_card(card);
+    });
+    ui.settle();
+    ui
+}
+
+fn assert_buttons_inside(ui: &UiTest, viewport: egui::Vec2, labels: &[&str]) {
+    for label in labels {
+        let rect = ui.rect_label(label);
+        assert!(
+            rect.left() >= -1.0 && rect.right() <= viewport.x + 1.0,
+            "кнопка «{label}» срезана краем вьюпорта: left={} right={} width={}",
+            rect.left(),
+            rect.right(),
+            viewport.x
+        );
+        assert!(
+            rect.top() >= -1.0 && rect.bottom() <= viewport.y + 1.0,
+            "кнопка «{label}» вне вьюпорта по вертикали: top={} bottom={}",
+            rect.top(),
+            rect.bottom()
+        );
+    }
+}
+
+#[test]
+fn mobile_in_progress_header_buttons_inside_and_extreme_clickable() {
+    let mut ui = card_ui(MOBILE, "In Progress");
+    assert_buttons_inside(
+        &ui,
+        MOBILE,
+        &[
+            "Ревью плана",
+            "Ревью кода",
+            "Тестирование",
+            "Пауза",
+            "Удалить",
+        ],
+    );
+    // Крайняя кнопка ряда — «Удалить»: клик открывает модалку причины.
+    ui.click_label("Удалить");
+    assert!(
+        ui.has_label_contains("Причина"),
+        "клик по крайней кнопке шапки не дошёл: модалки причины нет"
+    );
+}
+
+#[test]
+fn mobile_wait_header_buttons_inside() {
+    let ui = card_ui(MOBILE, "Wait");
+    assert_buttons_inside(
+        &ui,
+        MOBILE,
+        &[
+            "Аналитика",
+            "К выполнению",
+            "Дизайн",
+            "В работе",
+            "Закрыть",
+            "Удалить",
+        ],
+    );
+}
+
+#[test]
+fn mobile_needs_attention_without_prev_header_buttons_inside() {
+    let ui = card_ui(MOBILE, "Needs attention");
+    assert_buttons_inside(
+        &ui,
+        MOBILE,
+        &[
+            "Аналитика",
+            "Ревью аналитики",
+            "Дизайн",
+            "Ревью плана",
+            "Ревью кода",
+            "Тестирование",
+            "Ревью тестов",
+            "Проверка владельцем",
+            "Закрыть",
+            "Удалить",
+        ],
+    );
+}
+
+#[test]
+fn desktop_in_progress_header_stays_one_row() {
+    let ui = card_ui(DESKTOP, "In Progress");
+    assert_buttons_inside(
+        &ui,
+        DESKTOP,
+        &[
+            "Ревью плана",
+            "Ревью кода",
+            "Тестирование",
+            "Пауза",
+            "Удалить",
+        ],
+    );
+    let first_top = ui.rect_label("Ревью плана").top();
+    let delete = ui.rect_label("Удалить");
+    assert_eq!(
+        delete.top(),
+        first_top,
+        "на десктопе влезающий ряд обязан остаться одной строкой"
+    );
+}
