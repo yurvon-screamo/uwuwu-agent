@@ -58,12 +58,38 @@ fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
     widgets::eyebrow(ui, h.glyph, h.eyebrow);
     ui.add_space(6.0);
     let mut clicked = false;
-    ui.horizontal(|ui| {
+    // Переносимый ряд (#2420, приём #2393): RTL-блок сам не
+    // переносится — когда остаток строки уже кнопки, она наползает
+    // на счётчик. Ширина кнопки меряется видимым button_text тем же
+    // шрифтом, что рисует primary_button_named (fallback Button у
+    // egui::Button), не доступным именем и не стилем Body.
+    ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(h.title).size(26.0).strong());
         widgets::count_chip(ui, &h.count_text, theme::SKY);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            clicked = widgets::primary_button_named(ui, h.button_text, h.button_name);
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let text_w = ui.ctx().fonts_mut(|f| {
+            f.layout_no_wrap(
+                h.button_text.to_string(),
+                font,
+                egui::Color32::WHITE,
+            )
+            .size()
+            .x
         });
+        let need = text_w
+            + ui.spacing().button_padding.x * 2.0
+            + 4.0
+            + ui.spacing().item_spacing.x;
+        // Остаток — от курсора: available_width внутри wrapped
+        // ширину строки не даёт (урок #2393).
+        let remaining = ui.max_rect().right() - ui.cursor().min.x;
+        if remaining >= need {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                clicked = widgets::primary_button_named(ui, h.button_text, h.button_name);
+            });
+        } else {
+            clicked = widgets::primary_button_named(ui, h.button_text, h.button_name);
+        }
     });
     ui.add_space(10.0);
     ui.separator();
