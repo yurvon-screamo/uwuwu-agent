@@ -80,20 +80,30 @@ async fn attachments_repo_roundtrip_and_link_rules() {
 
     // link к задаче+комментарию; повторная привязка — громкий отказ
     board
-        .link(&[free.id.clone()], task as i64, Some(comment_id), "uwuwu")
+        .link(
+            std::slice::from_ref(&free.id),
+            task as i64,
+            Some(comment_id),
+            "uwuwu",
+        )
         .await
         .expect("link free");
     let list = board.list_for_task(task as i64).await.expect("list");
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].comment_id, Some(comment_id));
     let err = board
-        .link(&[free.id.clone()], task as i64, None, "uwuwu")
+        .link(std::slice::from_ref(&free.id), task as i64, None, "uwuwu")
         .await
         .expect_err("relink refused");
     assert!(format!("{err}").contains("already linked"), "{err}");
     // чужой проект — отказ
     let err = board
-        .link(&[pending.id.clone()], task as i64, None, "other")
+        .link(
+            std::slice::from_ref(&pending.id),
+            task as i64,
+            None,
+            "other",
+        )
         .await
         .expect_err("foreign project refused");
     assert!(format!("{err}").contains("belongs to project"), "{err}");

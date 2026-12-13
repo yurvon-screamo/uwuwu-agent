@@ -40,8 +40,14 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
         return;
     };
     let (tables, version) = tables_and_version(&pg.pool).await;
-    assert_eq!(tables, 13, "V1-V8 + V10 attachments применились на пустой БД");
-    assert_eq!(version, 10, "версия схемы V10 (attachments, #2374; V9 — каналы #2399)");
+    assert_eq!(
+        tables, 13,
+        "V1-V8 + V10 attachments применились на пустой БД"
+    );
+    assert_eq!(
+        version, 10,
+        "версия схемы V10 (attachments, #2374; V9 — каналы #2399)"
+    );
 
     db::migrations::migrate(&pg.url)
         .await
