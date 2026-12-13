@@ -14,7 +14,7 @@ enum RowAction {
 }
 
 /// Центрированная колонка страниц «Цели»/«Расписание» (max-w-5xl макета).
-fn page_column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn page_column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let w = ui.available_width().min(1024.0);
     let side = ((ui.available_width() - w) / 2.0).max(0.0);
     ui.horizontal_top(|ui| {

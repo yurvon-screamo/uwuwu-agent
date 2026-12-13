@@ -9,6 +9,17 @@ use egui::{
     Stroke,
 };
 
+/// Тело markdown карточки/комментариев с кеглем макета: основной текст
+/// 16pt (дефолтный Body у egui-коммонмарка мельче мокетного ~16px).
+pub fn markdown(ui: &mut egui::Ui, state: &mut egui_commonmark::CommonMarkCache, md: &str) {
+    ui.scope(|ui| {
+        ui.style_mut()
+            .text_styles
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(16.0));
+        egui_commonmark::CommonMarkViewer::new().show(ui, state, md);
+    });
+}
+
 /// Пилюля свойства (rounded-full): фон/рамка/текст из `theme::Pill`.
 pub fn pill(ui: &mut egui::Ui, text: &str, p: &Pill) -> egui::Response {
     egui::Frame::new()

@@ -116,7 +116,11 @@ impl App {
             .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
             .show(ui, |ui| {
                 crate::backdrop::paint(ui.painter(), ui.max_rect());
-                let (c, t) = self.board_columns(ui, &columns_data, detail);
+                // Поля доски макета (#2370): колонки не упираются в края экрана.
+                let (c, t) = egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(12, 0))
+                    .show(ui, |ui| self.board_columns(ui, &columns_data, detail))
+                    .inner;
                 clicked = c;
                 toggle_detail = t;
             });

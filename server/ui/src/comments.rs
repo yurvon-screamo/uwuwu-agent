@@ -32,23 +32,9 @@ impl App {
     /// Вкладки ленты: «Все» + присутствующие роли в каноническом
     /// порядке; роли вне списка (system/unknown/кастом) — по алфавиту.
     fn comments_tabs(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        let mut tabs: Vec<String> = vec!["Все".to_string()];
-        for k in TAB_KINDS {
-            if card.comments.iter().any(|c| c.actor_kind == *k) {
-                tabs.push(k.to_string());
-            }
-        }
-        let mut extra: Vec<String> = card
-            .comments
-            .iter()
-            .map(|c| c.actor_kind.clone())
-            .filter(|k| !tabs.contains(k))
-            .collect();
-        extra.sort();
-        extra.dedup();
-        tabs.extend(extra);
+        let tabs = comment_tab_kinds(card);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().item_spacing.x = 16.0;
             for f in tabs {
                 let n = if f == "Все" {
                     card.comments.len()
@@ -56,22 +42,28 @@ impl App {
                     card.comments.iter().filter(|c| c.actor_kind == f).count()
                 };
                 let active = self.comment_filter == f;
-                let text = RichText::new(format!("{}  {}", tab_label(&f), n)).color(if active {
-                    theme::TEXT
-                } else {
-                    theme::TEXT_DIM
-                });
-                let btn = egui::Button::new(text)
-                    .fill(if active {
-                        theme::SURFACE_HIGHEST
+                // Вкладка макета: подпись и счётчик отдельным чипом;
+                // активная — залитый блок, неактивная — прозрачная.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let text = RichText::new(tab_label(&f)).color(if active {
+                        theme::TEXT
                     } else {
-                        egui::Color32::TRANSPARENT
-                    })
-                    .stroke(egui::Stroke::NONE)
-                    .corner_radius(egui::CornerRadius::ZERO);
-                if ui.add(btn).clicked() {
-                    self.comment_filter = f.clone();
-                }
+                        theme::TEXT_DIM
+                    });
+                    let btn = egui::Button::new(text)
+                        .fill(if active {
+                            theme::SURFACE_HIGHEST
+                        } else {
+                            egui::Color32::TRANSPARENT
+                        })
+                        .stroke(egui::Stroke::NONE)
+                        .corner_radius(egui::CornerRadius::ZERO);
+                    if ui.add(btn).clicked() {
+                        self.comment_filter = f.clone();
+                    }
+                    crate::widgets::count_chip(ui, &n.to_string(), theme::TEXT_DIM);
+                });
             }
         });
     }
@@ -98,7 +90,7 @@ impl App {
             .fill(theme::alpha(theme::SURFACE_LOW, 190))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::ZERO)
-            .inner_margin(egui::Margin::same(12))
+            .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
                 if let Some(rid) = self.reply_to {
                     ui.horizontal(|ui| {
@@ -117,27 +109,33 @@ impl App {
                 ui.add(
                     egui::TextEdit::multiline(&mut self.comment_text)
                         .hint_text("Написать комментарий...")
+                        .desired_rows(5)
                         .desired_width(f32::INFINITY),
                 )
                 .accessible_name("Новый комментарий");
-                ui.add_space(8.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let can = !self.comment_text.trim().is_empty();
-                    if crate::widgets::primary_button_enabled(ui, "▷  Отправить", can, None)
-                    {
-                        let text = self.comment_text.clone();
-                        let mut payload = serde_json::json!({ "text": text });
-                        if let Some(rid) = self.reply_to {
-                            payload["reply_to"] = serde_json::json!(rid.to_string());
+                ui.add_space(10.0);
+                // Кнопка — в горизонтальном ряду: голый with_layout в
+                // вертикали забирает весь остаток высоты скролла и
+                // уносит кнопку вниз (проба #2370, высокий вьюпорт).
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let can = !self.comment_text.trim().is_empty();
+                        if crate::widgets::primary_button_enabled(ui, "▷  Отправить", can, None)
+                        {
+                            let text = self.comment_text.clone();
+                            let mut payload = serde_json::json!({ "text": text });
+                            if let Some(rid) = self.reply_to {
+                                payload["reply_to"] = serde_json::json!(rid.to_string());
+                            }
+                            self.api.spawn_send(
+                                self.tx(),
+                                "POST".into(),
+                                format!("/api/tasks/{}/comments", card.number),
+                                payload,
+                            );
+                            self.awaiting_comment = true;
                         }
-                        self.api.spawn_send(
-                            self.tx(),
-                            "POST".into(),
-                            format!("/api/tasks/{}/comments", card.number),
-                            payload,
-                        );
-                        self.awaiting_comment = true;
-                    }
+                    });
                 });
             });
     }
@@ -150,40 +148,88 @@ impl App {
             .fill(theme::alpha(theme::SURFACE_LOW, 175))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::ZERO)
-            .inner_margin(egui::Margin::same(12))
+            .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    egui::Frame::new()
-                        .fill(theme::alpha(tint, 24))
-                        .stroke(egui::Stroke::new(1.0, theme::alpha(tint, 160)))
-                        .corner_radius(egui::CornerRadius::same(255))
-                        .inner_margin(egui::Margin::same(6))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(glyph).color(tint).size(12.0));
-                        });
-                    ui.label(RichText::new(actor_label(&c.actor_kind)).size(13.0));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(crate::widgets::fmt_dt(c.created_ms))
-                                .monospace()
-                                .size(12.0)
-                                .color(theme::TEXT_DIM),
+                // Аватар слева, текст — колонкой у него (макет): тело
+                // комментария выровнено по имени актора, не под аватар.
+                ui.horizontal_top(|ui| {
+                    // Кружок аватарки фиксированного диаметра (макет):
+                    // Frame по ширине глифа давал овал («!» уже квадрата).
+                    {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::hover());
+                        let center = rect.center();
+                        let painter = ui.painter();
+                        painter.circle_filled(center, 19.0, theme::alpha(tint, 24));
+                        painter.circle_stroke(
+                            center,
+                            18.5,
+                            egui::Stroke::new(1.0, theme::alpha(tint, 160)),
                         );
+                        painter.text(
+                            center,
+                            egui::Align2::CENTER_CENTER,
+                            glyph,
+                            egui::FontId::proportional(15.0),
+                            tint,
+                        );
+                    }
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(actor_label(&c.actor_kind))
+                                    .monospace()
+                                    .size(13.0)
+                                    .color(theme::TEXT),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(crate::widgets::fmt_dt(c.created_ms))
+                                            .monospace()
+                                            .size(12.0)
+                                            .color(theme::TEXT_DIM),
+                                    );
+                                },
+                            );
+                        });
+                        crate::widgets::markdown(ui, &mut self.commonmark, &c.body);
+                        if crate::widgets::text_button(
+                            ui,
+                            RichText::new("Ответить").small().color(theme::TEXT_DIM),
+                        ) {
+                            reply = true;
+                        }
                     });
                 });
-                egui_commonmark::CommonMarkViewer::new().show(ui, &mut self.commonmark, &c.body);
-                if crate::widgets::text_button(
-                    ui,
-                    RichText::new("Ответить").small().color(theme::TEXT_DIM),
-                ) {
-                    reply = true;
-                }
             });
         if reply {
             self.reply_to = Some(c.id);
         }
-        ui.add_space(10.0);
+        ui.add_space(14.0);
     }
+}
+
+/// Список вкладок ленты: «Все» + присутствующие роли в каноническом
+/// порядке; роли вне списка — следом по алфавиту.
+fn comment_tab_kinds(card: &crate::api::TaskCard) -> Vec<String> {
+    let mut tabs: Vec<String> = vec!["Все".to_string()];
+    for k in TAB_KINDS {
+        if card.comments.iter().any(|c| c.actor_kind == *k) {
+            tabs.push(k.to_string());
+        }
+    }
+    let mut extra: Vec<String> = card
+        .comments
+        .iter()
+        .map(|c| c.actor_kind.clone())
+        .filter(|k| !tabs.contains(k))
+        .collect();
+    extra.sort();
+    extra.dedup();
+    tabs.extend(extra);
+    tabs
 }
 
 /// Порядок вкладок комментариев по ролям (канон макета, #2370).
@@ -225,7 +271,8 @@ fn actor_glyph(kind: &str) -> (&'static str, egui::Color32) {
         "analyst" => ("▲", theme::SKY),
         "tester" => ("●", theme::MINT),
         "plan-reviewer" | "code-quality-reviewer" | "test-reviewer" => ("★", theme::LAVENDER),
-        "system" => ("◷", theme::ERROR),
+        // ◷ в Inter отсутствует (полоса вместо глифа) — «!» alert-стиль.
+        "system" => ("!", theme::ERROR),
         _ => ("●", theme::TEXT_DIM),
     }
 }

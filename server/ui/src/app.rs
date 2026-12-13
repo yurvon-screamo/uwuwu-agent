@@ -444,7 +444,9 @@ pub(crate) fn actor_label(kind: &str) -> &str {
         "design" => "Дизайн",
         "analyst" => "Аналитика",
         "tester" => "Тестирование",
-        "plan-reviewer" | "code-quality-reviewer" | "test-reviewer" => "Ревью",
+        "plan-reviewer" => "Ревью плана",
+        "code-quality-reviewer" => "Ревью кода",
+        "test-reviewer" => "Ревью тестов",
         "system" => "Система",
         "unknown" => "Легаси",
         _ => "Агент",
@@ -496,7 +498,9 @@ impl App {
                 .width(150.0)
                 .show_ui(ui, |ui| {
                     for p in self.projects.clone() {
-                        if ui.selectable_label(p == current, &p).clicked() {
+                        // Ромб-префикс макета у пунктов переключателя (#2370).
+                        let item = egui::RichText::new(format!("◈ {p}")).monospace();
+                        if ui.selectable_label(p == current, item).clicked() {
                             self.project = p;
                             self.card = None;
                             self.refresh_board();
