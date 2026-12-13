@@ -39,6 +39,20 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             card.status = "Needs attention".into();
             card.kind = Some("infrastructure".into());
             card.priority = "high".into();
+            card.branch = Some("work/task-2396-long-branch-name-bez-probelov".into());
+            card.pr = Some("https://agent.uwuwu.net/wiki/Experience/cli/Stitch%20MCP%20v2%20%D0%B8%20design-%D1%81%D0%B8%D0%BD%D0%BA%20%D1%8D%D1%82%D0%B0%D0%BB%D0%BE%D0%BD%D0%BE%D0%B2%20(DESIGN_V2,%20%D0%BE%D0%B4%D0%B8%D0%BD%20Chromium)".into());
+            card.statement = "## Постановка\n\nПолный текст постановки задачи здесь.".into();
+            card.result = "Итог коротко: причина найдена, фикс описан.\n\n<https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium>\n\n[https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium](https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium)".into();
+            app.debug_seed_card(card);
+        }
+        "board-card-wide" => {
+            let mut card = task_card(
+                2359,
+                "env-gc: окружения закрытых строк с untracked-грязью молча копятся до ENOSPC хоста",
+            );
+            card.status = "Needs attention".into();
+            card.kind = Some("infrastructure".into());
+            card.priority = "high".into();
             card.statement = "## Постановка\n\nПолный текст постановки задачи здесь.".into();
             card.result = "Итог коротко: причина найдена, фикс описан.".into();
             app.debug_seed_card(card);
@@ -60,6 +74,11 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             cron_row("hourly-sync", "Часовой синк", "60m"),
         ]),
         "board-detail" => app.debug_seed_detail(board_rows(), true),
+        "board-long-token" => app.debug_seed_board(vec![task_row(
+            2399,
+            "board/repo_write2w_patch_cells: DIRTY/FOREIGN-остатков-и-мусора",
+            "Needs attention",
+        )]),
         other => panic!("неизвестный экран инвентаря: {other}"),
     }
 }
