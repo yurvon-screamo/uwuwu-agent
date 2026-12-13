@@ -35,3 +35,62 @@ fn new_task_modal_header_footer_visible_without_interaction() {
         assert_inside(&t, viewport, "Создать");
     }
 }
+
+/// Экстремальные короткие viewport той же модалки: футер по-прежнему
+/// закреплён в экране без взаимодействия (пробы ревью раунда 5).
+#[test]
+fn new_task_modal_footer_visible_on_extreme_short_viewports() {
+    for viewport in [egui::vec2(320.0, 568.0), egui::vec2(1024.0, 360.0)] {
+        let mut t = UiTest::new(viewport);
+        t.seed(|app| seed_for_screen(app, "new-task"));
+        t.harness.run_steps(30);
+        t.settle();
+
+        assert_inside(&t, viewport, "Новая задача");
+        assert_inside(&t, viewport, "Отмена");
+        assert_inside(&t, viewport, "Создать");
+    }
+}
+
+/// Единый хром модалок — общий механизм, но футер каждой модалки задаётся
+/// своим замыканием: на коротком viewport шапка и первичное действие
+/// каждой из остальных трёх модалок видны сразу после открытия.
+#[test]
+fn other_modals_header_footer_visible_on_short_viewport() {
+    // Короткий viewport: тела модалок выше экрана, футер держит
+    // именно закрепление вне скролла, а не случайное влезание контента.
+    let viewport = egui::vec2(390.0, 480.0);
+
+    // Цель: открытие кликом по первичной кнопке экрана целей.
+    let mut t = UiTest::new(viewport);
+    t.seed(|app| seed_for_screen(app, "goals"));
+    t.harness.run_steps(10);
+    t.settle();
+    t.click_label("＋ Цель");
+    t.harness.run_steps(30);
+    t.settle();
+    assert_inside(&t, viewport, "Новая цель");
+    assert_inside(&t, viewport, "Отмена");
+    assert_inside(&t, viewport, "Сохранить");
+
+    // Расписание: открытие кликом по первичной кнопке экрана расписания.
+    let mut t = UiTest::new(viewport);
+    t.seed(|app| seed_for_screen(app, "schedule"));
+    t.harness.run_steps(10);
+    t.settle();
+    t.click_label("＋ Расписание");
+    t.harness.run_steps(30);
+    t.settle();
+    assert_inside(&t, viewport, "Новая задача расписания");
+    assert_inside(&t, viewport, "Отмена");
+    assert_inside(&t, viewport, "Сохранить");
+
+    // Причина («Вернуть в работу»): открытие через debug-сид карточки.
+    let mut t = UiTest::new(viewport);
+    t.seed(|app| app.debug_open_reason_reopen(2370));
+    t.harness.run_steps(30);
+    t.settle();
+    assert_inside(&t, viewport, "Вернуть в работу");
+    assert_inside(&t, viewport, "Отмена");
+    assert_inside(&t, viewport, "Подтвердить");
+}
