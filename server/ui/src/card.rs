@@ -31,6 +31,7 @@ impl App {
 
     fn reopen_modal(&mut self, card: &crate::api::TaskCard) {
         self.reason_modal = ReasonModal {
+            attach: Default::default(),
             open: true,
             action: "reopen".into(),
             number: card.number,
@@ -49,6 +50,7 @@ impl App {
             )
         {
             self.reason_modal = ReasonModal {
+                attach: Default::default(),
                 open: true,
                 action: "delete".into(),
                 number: card.number,
@@ -129,6 +131,7 @@ impl App {
         if card.status == "Needs attention" && prev_of(card).is_none() {
             if crate::widgets::primary_button(ui, "В работу") {
                 self.reason_modal = ReasonModal {
+                    attach: Default::default(),
                     open: true,
                     action: "status:".into(),
                     number: card.number,
@@ -151,6 +154,7 @@ impl App {
             if clicked {
                 if card.status == "Needs attention" {
                     self.reason_modal = ReasonModal {
+                        attach: Default::default(),
                         open: true,
                         action: format!("status:{name}"),
                         number: card.number,
@@ -510,6 +514,7 @@ impl App {
             }
             ui.add_space(12.0);
             self.section_panel(ui, "Постановка", &card.statement.clone());
+            self.attachments_strip(ui, &card);
             self.card_comments(ui, &card);
         });
     }

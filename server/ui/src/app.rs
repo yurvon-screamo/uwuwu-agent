@@ -71,6 +71,8 @@ pub(crate) enum Tab {
 }
 
 pub(crate) struct NewTaskModal {
+    pub(crate) attach_statement: crate::attach::AttachState,
+    pub(crate) attach_result: crate::attach::AttachState,
     pub(crate) open: bool,
     pub(crate) title: String,
     pub(crate) statement: String,
@@ -85,6 +87,7 @@ pub(crate) struct NewTaskModal {
 }
 
 pub(crate) struct GoalModal {
+    pub(crate) attach: crate::attach::AttachState,
     pub(crate) open: bool,
     pub(crate) id: Option<i64>,
     pub(crate) title: String,
@@ -93,6 +96,7 @@ pub(crate) struct GoalModal {
 }
 
 pub(crate) struct CronModal {
+    pub(crate) attach: crate::attach::AttachState,
     pub(crate) open: bool,
     pub(crate) name: String,
     pub(crate) editing: bool,
@@ -104,6 +108,7 @@ pub(crate) struct CronModal {
 }
 
 pub(crate) struct ReasonModal {
+    pub(crate) attach: crate::attach::AttachState,
     pub(crate) open: bool,
     pub(crate) action: String,
     pub(crate) number: i64,
@@ -133,6 +138,8 @@ pub struct App {
     pub(crate) goals: Vec<GoalRow>,
     pub(crate) crons: Vec<CronRow>,
     pub(crate) comment_text: String,
+    pub(crate) comment_attach: crate::attach::AttachState,
+    pub(crate) attach_focus: Option<crate::attach::AttachTarget>,
     pub(crate) comment_filter: String,
     pub(crate) reply_to: Option<i64>,
     pub(crate) awaiting_comment: bool,
@@ -161,6 +168,12 @@ impl App {
         cc: &eframe::CreationContext<'_>,
     ) -> Self {
         theme::apply(&cc.egui_ctx);
+        // Картинки markdown по вечным URL (#2374 С4): штатные загрузчики
+        // egui (http через ehttp на wasm); paste-слушатель ставится один
+        // раз здесь, файлы приходят Msg::AttachFile в egui-цикл.
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+        #[cfg(target_arch = "wasm32")]
+        crate::web_transport::install_paste_listener(tx.clone());
         let app = Self {
             api,
             tx_clone: tx,
@@ -173,12 +186,16 @@ impl App {
             goals: Vec::new(),
             crons: Vec::new(),
             comment_text: String::new(),
+            comment_attach: Default::default(),
+            attach_focus: None,
             comment_filter: "Все".into(),
             reply_to: None,
             awaiting_comment: false,
             save_pending: None,
             status_line: String::new(),
             new_task: NewTaskModal {
+                attach_statement: Default::default(),
+                attach_result: Default::default(),
                 open: false,
                 title: String::new(),
                 statement: String::new(),
@@ -192,6 +209,7 @@ impl App {
                 draft: false,
             },
             goal_modal: GoalModal {
+                attach: Default::default(),
                 open: false,
                 id: None,
                 title: String::new(),
@@ -199,6 +217,7 @@ impl App {
                 status: "open".into(),
             },
             cron_modal: CronModal {
+                attach: Default::default(),
                 open: false,
                 name: String::new(),
                 editing: false,
@@ -209,6 +228,7 @@ impl App {
                 body: String::new(),
             },
             reason_modal: ReasonModal {
+                attach: Default::default(),
                 open: false,
                 action: String::new(),
                 number: 0,
@@ -306,23 +326,45 @@ impl App {
                     self.crons = c;
                     self.poll_in_flight = false;
                 }
+                Msg::AttachFile { name, bytes } => {
+                    self.on_attach_file(name, bytes);
+                }
+                Msg::AttachDone {
+                    field,
+                    name,
+                    result,
+                } => {
+                    self.on_attach_done(field, &name, result);
+                }
                 Msg::Done(Ok(_)) => {
                     self.status_line = "Готово".into();
                     if self.awaiting_comment {
                         self.comment_text.clear();
+                        self.comment_attach.clear();
                         self.reply_to = None;
                         self.awaiting_comment = false;
                     }
                     // Модалка сохранения закрывается только по успеху (#2368).
                     match self.save_pending.take() {
-                        Some(SaveKind::NewTask) => self.new_task.open = false,
-                        Some(SaveKind::Goal) => self.goal_modal.open = false,
-                        Some(SaveKind::Cron) => self.cron_modal.open = false,
+                        Some(SaveKind::NewTask) => {
+                            self.new_task.open = false;
+                            self.new_task.attach_statement.clear();
+                            self.new_task.attach_result.clear();
+                        }
+                        Some(SaveKind::Goal) => {
+                            self.goal_modal.open = false;
+                            self.goal_modal.attach.clear();
+                        }
+                        Some(SaveKind::Cron) => {
+                            self.cron_modal.open = false;
+                            self.cron_modal.attach.clear();
+                        }
                         Some(SaveKind::Reason) => {
                             if self.reason_modal.action == "delete" {
                                 self.card = None;
                             }
                             self.reason_modal.open = false;
+                            self.reason_modal.attach.clear();
                         }
                         None => {}
                     }
@@ -677,6 +719,7 @@ impl App {
     pub fn debug_open_reason(&mut self, action: &str, number: i64, reason: &str) {
         self.projects = vec!["uwuwu".to_string()];
         self.reason_modal = ReasonModal {
+            attach: Default::default(),
             open: true,
             action: action.into(),
             number,
@@ -689,6 +732,7 @@ impl App {
     pub fn debug_open_new_goal(&mut self) {
         self.projects = vec!["uwuwu".to_string()];
         self.goal_modal = GoalModal {
+            attach: Default::default(),
             open: true,
             id: None,
             title: String::new(),
@@ -701,6 +745,7 @@ impl App {
     pub fn debug_open_goal(&mut self, row: crate::api::GoalRow) {
         self.projects = vec!["uwuwu".to_string()];
         self.goal_modal = GoalModal {
+            attach: Default::default(),
             open: true,
             id: Some(row.id),
             title: row.title,
@@ -713,6 +758,7 @@ impl App {
     pub fn debug_open_new_cron(&mut self) {
         self.projects = vec!["uwuwu".to_string()];
         self.cron_modal = CronModal {
+            attach: Default::default(),
             open: true,
             name: String::new(),
             editing: false,
@@ -728,6 +774,7 @@ impl App {
     pub fn debug_open_cron(&mut self, row: crate::api::CronRow) {
         self.projects = vec!["uwuwu".to_string()];
         self.cron_modal = CronModal {
+            attach: Default::default(),
             open: true,
             name: row.name,
             editing: true,
@@ -748,6 +795,7 @@ impl App {
 
     pub fn debug_open_reason_reopen(&mut self, number: i64) {
         self.reason_modal = ReasonModal {
+            attach: Default::default(),
             open: true,
             action: "reopen".into(),
             number,

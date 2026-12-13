@@ -88,6 +88,73 @@ async fn request_field_equals(
     );
 }
 
+/// Paste файла из буфера (#2374): тот же канал Msg, что боевой
+/// paste-слушатель wasm-транспорта.
+#[cucumber::when(expr = "пользователь вставляет файл {string} из буфера")]
+async fn paste_file(world: &mut UiWorld, name: String) {
+    world.ui().inject(uwuwu_ui::api::Msg::AttachFile {
+        name,
+        bytes: vec![0x89, b'P', b'N', b'G'],
+    });
+    world.ui().settle();
+}
+
+/// Ответ сервера на загрузку вложения (#2374): квитанция, которую
+/// боевой upload-fetch кладёт в AttachDone.
+#[cucumber::when(
+    expr = "сервер отвечает на загрузку вложения {string} с именем {string} для поля {string}"
+)]
+async fn attach_done(world: &mut UiWorld, id: String, name: String, field: String) {
+    let field_key: &'static str = match field.as_str() {
+        "comment" => "comment",
+        "new_statement" => "new_statement",
+        "new_result" => "new_result",
+        "goal_body" => "goal_body",
+        "cron_body" => "cron_body",
+        "reason" => "reason",
+        other => panic!("неизвестное attach-поле {other}"),
+    };
+    world.ui().inject(uwuwu_ui::api::Msg::AttachDone {
+        field: field_key,
+        name: name.clone(),
+        result: Ok(uwuwu_ui::api::AttachReceipt {
+            url: format!("https://example.test/attachments/{id}"),
+            id,
+            filename: name,
+        }),
+    });
+    world.ui().settle();
+}
+
+#[cucumber::then(
+    expr = "сервер получил запрос {string} {string} с полем {string} содержащим {string}"
+)]
+async fn request_field_contains(
+    world: &mut UiWorld,
+    method: String,
+    path: String,
+    key: String,
+    value: String,
+) {
+    let req = world
+        .ui()
+        .requests()
+        .into_iter()
+        .find(|r| r.method == method && r.path == path)
+        .unwrap_or_else(|| panic!("запрос {method} {path} не записан моком"));
+    let got = req.body.get(&key);
+    let ok = got
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| s.contains(&value))
+        || got
+            .and_then(|v| v.as_array())
+            .is_some_and(|a| a.iter().any(|v| v.as_str().is_some_and(|s| s == value)));
+    assert!(
+        ok,
+        "поле {key} запроса {method} {path}: {got:?} не содержит {value:?}"
+    );
+}
+
 #[cucumber::then(expr = "сервер получил запрос {string} {string}")]
 async fn request_method_path(world: &mut UiWorld, method: String, path: String) {
     let needle = format!("{method} {path}");
