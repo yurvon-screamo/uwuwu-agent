@@ -1,6 +1,6 @@
 //! Приложение UI задач (#1531 С7 v1): доска, карточка, цели, расписание.
 
-use crate::api::{Api, CronRow, GoalRow, Msg, ProjectRow, TaskCard, TaskRow};
+use crate::api::{Api, ConnectionRow, CronRow, GoalRow, Msg, ProjectRow, TaskCard, TaskRow};
 use crate::theme;
 use egui::RichText;
 use std::sync::mpsc::{Receiver, Sender};
@@ -68,6 +68,7 @@ pub(crate) enum Tab {
     Board,
     Goals,
     Schedule,
+    Connections,
 }
 
 /// Экран приложения (#2416): вход, общий список проектов, workspace
@@ -87,6 +88,23 @@ pub(crate) enum ProjectsLoad {
     Loading,
     Loaded,
     Failed(String),
+}
+
+/// Состояние загрузки вкладки подключений (#2375): образец
+/// ProjectsLoad — пустой список при Loading не вспыхивает.
+#[derive(PartialEq)]
+pub(crate) enum ConnectionsLoad {
+    Loading,
+    Loaded,
+    Failed(String),
+}
+
+/// Модалка регистрации подключения (#2375): redirect URI построчно.
+pub(crate) struct ConnectionModal {
+    pub(crate) open: bool,
+    pub(crate) name: String,
+    pub(crate) redirect_uris: String,
+    pub(crate) scopes: String,
 }
 
 pub(crate) struct NewTaskModal {
@@ -143,6 +161,8 @@ pub(crate) enum SaveKind {
     Goal,
     Cron,
     Reason,
+    Connection,
+    ConnectionDelete,
 }
 
 pub struct App {
@@ -163,6 +183,16 @@ pub struct App {
     pub(crate) card: Option<TaskCard>,
     pub(crate) goals: Vec<GoalRow>,
     pub(crate) crons: Vec<CronRow>,
+    pub(crate) connections: Vec<ConnectionRow>,
+    pub(crate) connections_load: ConnectionsLoad,
+    pub(crate) connection_modal: ConnectionModal,
+    /// Секрет свежего подключения (#2375): только Msg::Registered
+    /// ставит; закрытие модалки, 401 и выход очищают.
+    pub(crate) registered_secret: Option<(String, String)>,
+    /// Подтверждение удаления подключения по образцу ReasonModal.
+    pub(crate) delete_confirm: Option<(String, String)>,
+    /// Текст ошибки последней регистрации/удаления в модалке (#2375).
+    pub(crate) connection_error: Option<String>,
     pub(crate) comment_text: String,
     pub(crate) comment_attach: crate::attach::AttachState,
     pub(crate) attach_focus: Option<crate::attach::AttachTarget>,
@@ -219,6 +249,17 @@ impl App {
             card: None,
             goals: Vec::new(),
             crons: Vec::new(),
+            connections: Vec::new(),
+            connections_load: ConnectionsLoad::Loading,
+            connection_modal: ConnectionModal {
+                open: false,
+                name: String::new(),
+                redirect_uris: String::new(),
+                scopes: String::new(),
+            },
+            registered_secret: None,
+            delete_confirm: None,
+            connection_error: None,
             comment_text: String::new(),
             comment_attach: Default::default(),
             attach_focus: None,
@@ -328,6 +369,13 @@ impl App {
         self.card = None;
         self.project_selector_open = false;
         self.projects_load = ProjectsLoad::Loading;
+        // Секрет подключений на экране входа не живёт (#2375): 401 сбрасывает
+        // показ секрета и модалки контура одним местом.
+        self.registered_secret = None;
+        self.delete_confirm = None;
+        self.connection_modal.open = false;
+        self.connection_error = None;
+        self.connections_load = ConnectionsLoad::Loading;
     }
     pub(crate) fn refresh_board(&self) {
         self.api.spawn_board(self.tx(), self.project.clone());
@@ -337,6 +385,15 @@ impl App {
     }
     pub(crate) fn refresh_crons(&self) {
         self.api.spawn_crons(self.tx());
+    }
+    pub(crate) fn refresh_connections(&self) {
+        self.api.spawn_connections(self.tx());
+    }
+    /// Первая загрузка вкладки (#2375): клик по вкладке ставит
+    /// Loading, чтобы пустой список не вспыхнул до ответа.
+    pub(crate) fn load_connections(&mut self) {
+        self.connections_load = ConnectionsLoad::Loading;
+        self.refresh_connections();
     }
     pub(crate) fn tx(&self) -> Sender<Msg> {
         self.tx_clone.clone()
@@ -351,6 +408,8 @@ impl App {
             self.goal_modal.open,
             self.cron_modal.open,
             self.reason_modal.open,
+            self.connection_modal.open,
+            self.delete_confirm.is_some(),
             self.save_pending.is_some(),
             self.awaiting_comment,
             self.login_pending,
@@ -391,11 +450,16 @@ impl App {
             }
             Tab::Goals => self.refresh_goals(),
             Tab::Schedule => self.refresh_crons(),
+            Tab::Connections => self.refresh_connections(),
         }
     }
 
     fn poll(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
+            // Контур подключений (#2375) вынесен в connections_view.
+            let Some(msg) = self.take_connection_msg(msg) else {
+                continue;
+            };
             match msg {
                 Msg::Projects(list) => self.on_projects_list(list),
                 Msg::Login(result) => self.on_login_result(result),
@@ -417,6 +481,8 @@ impl App {
                     self.crons = c;
                     self.poll_in_flight = false;
                 }
+                // Варианты подключений разобраны take_connection_msg выше.
+                Msg::Connections(_) | Msg::ConnectionsFailed(_) | Msg::Registered { .. } => {}
                 Msg::AttachFile { name, bytes } => {
                     self.on_attach_file(name, bytes);
                 }
@@ -670,6 +736,7 @@ impl App {
             (Tab::Board, "Доска"),
             (Tab::Goals, "Цели"),
             (Tab::Schedule, "Расписание"),
+            (Tab::Connections, "Подключения"),
         ] {
             let active = self.tab == tab;
             let text =
@@ -688,6 +755,7 @@ impl App {
                     Tab::Board => self.refresh_board(),
                     Tab::Goals => self.refresh_goals(),
                     Tab::Schedule => self.refresh_crons(),
+                    Tab::Connections => self.load_connections(),
                 }
             }
         }
@@ -830,6 +898,7 @@ impl eframe::App for App {
                     Tab::Board => self.board_view(ui),
                     Tab::Goals => self.goals_view(ui),
                     Tab::Schedule => self.schedule_view(ui),
+                    Tab::Connections => self.connections_view(ui),
                 }
                 self.modals(ui.ctx());
             }
@@ -1020,6 +1089,53 @@ impl App {
     pub fn debug_seed_projects(&mut self, projects: Vec<ProjectRow>) {
         self.projects = projects;
         self.ensure_default_project();
+    }
+
+    /// Сид вкладки «Подключения» (#2375).
+    pub fn debug_seed_connections(&mut self, rows: Vec<ConnectionRow>) {
+        self.debug_workspace_seed();
+        self.connections = rows;
+        self.connections_load = ConnectionsLoad::Loaded;
+        self.tab = Tab::Connections;
+        self.card = None;
+    }
+
+    /// Сид ошибки загрузки подключений (#2375).
+    pub fn debug_open_connections_error(&mut self, error: &str) {
+        self.debug_workspace_seed();
+        self.connections = Vec::new();
+        self.connections_load = ConnectionsLoad::Failed(error.to_string());
+        self.tab = Tab::Connections;
+        self.card = None;
+    }
+
+    /// Сид открытой модалки регистрации подключения (#2375).
+    pub fn debug_open_connection_register(&mut self) {
+        self.debug_workspace_seed();
+        self.connections_load = ConnectionsLoad::Loaded;
+        self.tab = Tab::Connections;
+        self.card = None;
+        self.connection_modal = ConnectionModal {
+            open: true,
+            name: "Тестовое подключение".into(),
+            redirect_uris: "https://example.com/callback".into(),
+            scopes: String::new(),
+        };
+        self.registered_secret = None;
+    }
+
+    /// Сид экрана показанного секрета (#2375).
+    pub fn debug_open_connection_registered(&mut self, client_id: &str, secret: &str) {
+        self.debug_open_connection_register();
+        self.registered_secret = Some((client_id.to_string(), secret.to_string()));
+    }
+
+    /// Сид подтверждения удаления подключения (#2375).
+    pub fn debug_open_connection_delete(&mut self, client_id: &str, name: &str) {
+        self.debug_workspace_seed();
+        self.tab = Tab::Connections;
+        self.card = None;
+        self.delete_confirm = Some((client_id.to_string(), name.to_string()));
     }
 
     pub fn debug_open_reason_reopen(&mut self, number: i64) {

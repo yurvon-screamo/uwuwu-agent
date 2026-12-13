@@ -36,6 +36,12 @@ mod ui_attachments {
 /// маршрута вики лимитер не дёргают — конструктор пустой.
 #[allow(dead_code)]
 mod oauth {
+    pub type FileClientStore = oauth_as::store::MemoryStorage;
+    pub fn admin_router(
+        _state: std::sync::Arc<super::http_api::AppState>,
+    ) -> axum::Router<std::sync::Arc<super::http_api::AppState>> {
+        axum::Router::new()
+    }
     pub struct IpLimiter {}
     impl IpLimiter {
         pub fn new<T>(_limit: u32, _window_ms: u64, _clock: std::sync::Arc<T>) -> Self {
@@ -114,6 +120,7 @@ async fn seeded_app() -> Option<(axum::Router, search::support::PgTest)> {
         web_login_limiter: Arc::new(oauth::IpLimiter {}),
         ui: None,
         attachments: None,
+        oauth: None,
     });
     Some((http_api::router(state), pg))
 }

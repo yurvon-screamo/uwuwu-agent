@@ -56,6 +56,16 @@ pub enum Msg {
     Card(Box<TaskCard>),
     Goals(Vec<GoalRow>),
     Crons(Vec<CronRow>),
+    Connections(Vec<ConnectionRow>),
+    /// Ошибка чтения списка подключений (#2375): отдельный канал,
+    /// чтобы вкладка показала Failed-текст, а 401 ушёл на Login.
+    ConnectionsFailed(String),
+    /// Ответ регистрации пользователя из UI (#2375): секрет живёт
+    /// только здесь и в поле App до закрытия модалки.
+    Registered {
+        client_id: String,
+        client_secret: String,
+    },
     Done(Result<Value, String>),
     /// Файл из буфера обмена или файл-пикера (#2374): paste-слушатель
     /// wasm-транспорта читает байты и шлёт сюда; App маршрутизирует в
@@ -248,6 +258,27 @@ pub struct CronRow {
     pub body: String,
 }
 
+/// Строка списка OAuth-подключений (#2375): зеркало DTO сервера,
+/// секретов в списке нет по построению.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ConnectionRow {
+    pub client_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub redirect_uris: Vec<String>,
+    #[serde(default)]
+    pub allowed_scopes: Vec<String>,
+    #[serde(default)]
+    pub default_scopes: Vec<String>,
+    #[serde(default)]
+    pub grant_types: Vec<String>,
+    #[serde(default)]
+    pub authorized: bool,
+    #[serde(default)]
+    pub updated_ms: u64,
+}
+
 impl Api {
     pub fn new(base: String) -> Self {
         Self { base, mock: None }
@@ -319,6 +350,20 @@ impl Api {
 
     pub fn spawn_crons(&self, tx: Sender<Msg>) {
         if !self.record("GET", "/api/crons".into(), Value::Null) {
+            Self::stub(tx);
+        }
+    }
+
+    pub fn spawn_connections(&self, tx: Sender<Msg>) {
+        if !self.record("GET", "/api/oauth-clients".into(), Value::Null) {
+            Self::stub(tx);
+        }
+    }
+
+    /// Регистрация подключения из UI (#2375): мок записывает
+    /// запрос, успех тест инжектит каналом Msg::Registered.
+    pub fn spawn_register_connection(&self, tx: Sender<Msg>, body: Value) {
+        if !self.record("POST", "/api/oauth-clients".into(), body) {
             Self::stub(tx);
         }
     }
@@ -452,6 +497,24 @@ pub fn parse_goals(v: &Value) -> Result<Vec<GoalRow>, String> {
 
 pub fn parse_crons(v: &Value) -> Result<Vec<CronRow>, String> {
     serde_json::from_value(v["crons"].clone()).map_err(|e| format!("crons: {e}"))
+}
+
+pub fn parse_connections(v: &Value) -> Result<Vec<ConnectionRow>, String> {
+    serde_json::from_value(v["clients"].clone()).map_err(|e| format!("connections: {e}"))
+}
+
+/// Человеческий текст ошибок контура подключений (#2375): тело
+/// сервера уже человеческое (таблица отказов S1), транспортная
+/// строка — запасной вариант для не-HTTP сбоев.
+pub fn connection_error_text(err: &str) -> String {
+    let (status, json_error) = http_error_parts(err);
+    match status {
+        404 => json_error
+            .filter(|e| e != "oauth unavailable")
+            .unwrap_or_else(|| "Контур OAuth на этом сервере недоступен.".into()),
+        0 => err.to_string(),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка подключений (HTTP {status})")),
+    }
 }
 
 #[cfg(test)]

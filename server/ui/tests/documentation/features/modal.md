@@ -12,6 +12,9 @@
 - Модалка новой цели ![goal-new-modal](../../snapshots/goal-new-modal.png)
 - Модалка нового крона ![cron-new-modal](../../snapshots/cron-new-modal.png)
 - Модалка причины удаления ![reason-delete-modal](../../snapshots/reason-delete-modal.png)
+- Модалка регистрации подключения ![connection-register-modal](../../snapshots/connection-register-modal.png)
+- Экран показанного секрета подключения ![connection-registered-modal](../../snapshots/connection-registered-modal.png)
+- Подтверждение удаления подключения ![connection-delete-modal](../../snapshots/connection-delete-modal.png)
 
 <!-- references:generated -->
 ## Эталоны дизайна

@@ -89,7 +89,7 @@ pub async fn stand_with_limits(
         login_window_min: 15,
         client_ttl_days: 30,
     };
-    let (router, gate) = super::build_oauth(
+    let (router, gate, _server) = super::build_oauth(
         &cfg,
         "pw",
         clock.clone() as Arc<dyn uwuwu_usecase::Clock>,

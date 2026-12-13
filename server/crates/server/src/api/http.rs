@@ -29,6 +29,10 @@ pub struct AppState {
     /// `GET /attachments/{id}` без гейта (capability URL по санкции
     /// владельца); None — memory-стенд без доски/бакета.
     pub attachments: Option<Arc<uwuwu_usecase::AttachmentUseCase>>,
+    /// Сервер OAuth-контура целиком (#2375): регистрация из UI
+    /// идёт через него, список и удаление — через его стор;
+    /// None — секции [oauth] нет, контур честно недоступен.
+    pub oauth: Option<Arc<oauth_as::AuthorizationServer<super::oauth::FileClientStore>>>,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -42,6 +46,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(super::ui::router(state.clone()))
         .merge(super::web_ui::router(state.clone()))
         .merge(super::login::router(state.clone()))
+        .merge(super::oauth::admin_router(state.clone()))
         .with_state(state)
 }
 
@@ -339,6 +344,7 @@ mod tests {
             )),
             ui: None,
             attachments: None,
+            oauth: None,
         });
         router(state)
     }

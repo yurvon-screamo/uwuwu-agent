@@ -33,6 +33,7 @@ fn app_with_limiter(
         )),
         ui: None,
         attachments: None,
+        oauth: None,
     });
     router(state.clone()).with_state(state)
 }
