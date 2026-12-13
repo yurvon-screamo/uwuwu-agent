@@ -36,11 +36,6 @@ async fn given_fixture(world: &mut UiWorld, name: String) {
     world.ui = Some(common::UiTest::new(viewport));
     fixtures::build(&name, world.ui());
     world.ui().settle();
-    // Окно модалки сходится по высоте за несколько кадров (замер
-    // натуральной высоты тела, #2370 раунд 3): клик по футеру на
-    // втором кадре уходит мимо ещё плывущей кнопки.
-    world.ui().harness.run_steps(8);
-    world.ui().settle();
 }
 
 #[cucumber::given(expr = "состояние {string}")]

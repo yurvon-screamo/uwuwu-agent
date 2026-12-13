@@ -39,7 +39,7 @@ impl App {
             "Новая задача",
             &mut self.new_task.open,
             640.0,
-            |ui, out| {
+            |ui, _out| {
                 field(ui, "Название", |ui, lab| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.new_task.title)
@@ -143,6 +143,8 @@ impl App {
                     )
                     .labelled_by(lab);
                 });
+            },
+            |ui, out| {
                 widgets::modal_footer(
                     ui,
                     out,
@@ -173,8 +175,12 @@ impl App {
             "Новая цель"
         };
         let mut delete_clicked = false;
-        let outcome =
-            widgets::modal_window(ctx, title, &mut self.goal_modal.open, 640.0, |ui, out| {
+        let outcome = widgets::modal_window(
+            ctx,
+            title,
+            &mut self.goal_modal.open,
+            640.0,
+            |ui, _out| {
                 field(ui, "Статус", |ui, lab| {
                     enum_combo_w(
                         ui,
@@ -202,6 +208,8 @@ impl App {
                     )
                     .labelled_by(lab);
                 });
+            },
+            |ui, out| {
                 let id = self.goal_modal.id;
                 widgets::modal_footer(
                     ui,
@@ -218,7 +226,8 @@ impl App {
                         }
                     },
                 );
-            });
+            },
+        );
         if delete_clicked {
             if let Some(id) = self.goal_modal.id {
                 self.api.spawn_send(
@@ -251,8 +260,12 @@ impl App {
             "Новая задача расписания"
         };
         let mut delete_clicked = false;
-        let outcome =
-            widgets::modal_window(ctx, title, &mut self.cron_modal.open, 640.0, |ui, out| {
+        let outcome = widgets::modal_window(
+            ctx,
+            title,
+            &mut self.cron_modal.open,
+            640.0,
+            |ui, _out| {
                 field(ui, "Название", |ui, lab| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.cron_modal.title)
@@ -302,6 +315,8 @@ impl App {
                     )
                     .labelled_by(lab);
                 });
+            },
+            |ui, out| {
                 widgets::modal_footer(
                     ui,
                     out,
@@ -316,7 +331,8 @@ impl App {
                         }
                     },
                 );
-            });
+            },
+        );
         if delete_clicked {
             self.api.spawn_send(
                 self.tx(),
@@ -351,8 +367,12 @@ impl App {
             a if a.starts_with("status:") => "Причина выхода из Needs attention",
             _ => "Вернуть в работу",
         };
-        let outcome =
-            widgets::modal_window(ctx, title, &mut self.reason_modal.open, 560.0, |ui, out| {
+        let outcome = widgets::modal_window(
+            ctx,
+            title,
+            &mut self.reason_modal.open,
+            560.0,
+            |ui, _out| {
                 field(ui, "Укажите причину", |ui, _lab| {
                     ui.add_sized(
                         [ui.available_width(), 110.0],
@@ -361,6 +381,8 @@ impl App {
                     )
                     .accessible_name("Причина");
                 });
+            },
+            |ui, out| {
                 widgets::modal_footer(
                     ui,
                     out,
@@ -371,7 +393,8 @@ impl App {
                     },
                     |_| {},
                 );
-            });
+            },
+        );
         if outcome.primary {
             self.save_pending = Some(SaveKind::Reason);
             if let Some(target) = self.reason_modal.action.strip_prefix("status:") {

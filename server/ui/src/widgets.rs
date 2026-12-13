@@ -417,6 +417,7 @@ pub fn modal_window(
     open: &mut bool,
     width: f32,
     body: impl FnOnce(&mut egui::Ui, &mut ModalOutcome),
+    footer: impl FnOnce(&mut egui::Ui, &mut ModalOutcome),
 ) -> ModalOutcome {
     let mut outcome = ModalOutcome::default();
     if !*open {
@@ -457,21 +458,12 @@ pub fn modal_window(
     // Кламп к viewport по обеим осям (#2370): окно не шире экрана минус
     // поля и не выше экрана минус поля — иначе кнопки уезжают за край
     // без возможности двинуть окно. Высокий контент скроллится телом
-    // модалки (шапка остаётся на месте, футер достигается скроллом).
+    // модалки; шапка и футер закреплены вне скролла и видны всегда.
     let width = width.min((screen.width() - 24.0).max(280.0));
     let max_window_h = (screen.height() - 24.0).max(280.0);
-    // Резерв под шапку окна (~55pt) и поля; тело не уже 240pt.
-    let max_body_h = (screen.height() - 96.0).max(240.0);
-    // Выделяемая высота тела — детерминированно, а не через max_height
-    // ScrollArea (ревью раунда 3): в автосайзящемся окне ScrollArea
-    // занимает полный контент, и футер уезжает за рамку окна. Натуральную
-    // высоту контента измеряем в прошлом кадре (первый кадр — максимум,
-    // окно ужимается в следующем), тело выделяем ровно её, обрезанную
-    // клампом; скролл внутри области доводит футер до видимости.
-    let height_key = egui::Id::NULL.with(("modal_body_h", title));
-    let natural: Option<f32> = ctx.data_mut(|d| d.get_temp(height_key));
-    let body_h = natural.map_or(max_body_h, |n| n.min(max_body_h));
-    let ctx2 = ctx.clone();
+    // Резерв под шапку (~62pt с сепаратором), паддинги фреймов тела
+    // (32pt), закреплённый футер (~67pt) и поля окна (24pt).
+    let max_body_h = (screen.height() - 190.0).max(200.0);
     egui::Window::new(title)
         .title_bar(false)
         .resizable(false)
@@ -479,11 +471,6 @@ pub fn modal_window(
         .anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .frame(frame)
         .default_width(width)
-        // Стартовая высота окна: без неё ScrollArea в первом кадре
-        // берёт доступную высоту начального (крошечного) rect окна
-        // и окно навсегда схлопывается под обрезанный контент.
-        // Дальше окно само ужимается под контент каждый кадр.
-        .default_height(max_window_h)
         .max_height(max_window_h)
         .show(ctx, |ui| {
             ui.set_width(width);
@@ -495,27 +482,21 @@ pub fn modal_window(
                 egui::Frame::new()
                     .inner_margin(Margin::symmetric(24, 16))
                     .show(ui, |ui| {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(ui.available_width(), body_h),
-                            Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                egui::ScrollArea::vertical()
-                                    .id_salt(("modal_body", title))
-                                    .auto_shrink([false, false])
-                                    // Без видимого скроллбара: его появление
-                                    // меняет ширину контента между кадрами
-                                    // (высота плавает, клики по футеру мимо).
-                                    .scroll_bar_visibility(
-                                        egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
-                                    )
-                                    .show(ui, |ui| {
-                                        body(ui, &mut outcome);
-                                        let h = ui.min_rect().height();
-                                        ctx2.data_mut(|d| d.insert_temp(height_key, h));
-                                    });
-                            },
-                        );
+                        // Связываем именно available_height контейнера
+                        // (Ui::set_max_height): в автосайзящемся окне
+                        // ScrollArea без этого занимает полный контент,
+                        // и всё ниже фолда недостижимо (ревью раундов 2–4).
+                        ui.set_max_height(max_body_h);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("modal_body", title))
+                            .max_height(max_body_h)
+                            .show(ui, |ui| body(ui, &mut outcome));
                     });
+                // Футер — вне скролла: primary виден без прокрутки
+                // на любом viewport (инвариант пользователя, #2370).
+                egui::Frame::new()
+                    .inner_margin(Margin::symmetric(24, 12))
+                    .show(ui, |ui| footer(ui, &mut outcome));
             });
         });
     if outcome.cancel {
