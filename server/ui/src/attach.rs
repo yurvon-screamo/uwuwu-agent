@@ -144,13 +144,17 @@ impl App {
         }
     }
 
+    /// UI-upload всегда висячий (task=None): привязка к задаче и
+    /// комментарию — полем attachment_ids в сабмите (#2374 план);
+    /// upload с готовым номером заранее залинковал бы строку и
+    /// линковка сабмита получила бы отказ перепривязки.
     fn attach_context(&self, target: AttachTarget) -> (Option<i64>, String) {
         match target {
             AttachTarget::Comment => match &self.card {
-                Some(c) => (Some(c.number), c.project.clone()),
+                Some(c) => (None, c.project.clone()),
                 None => (None, self.project.clone()),
             },
-            AttachTarget::Reason => (Some(self.reason_modal.number), self.project.clone()),
+            AttachTarget::Reason => (None, self.project.clone()),
             AttachTarget::CronBody => {
                 let p = if self.cron_modal.project.trim().is_empty() {
                     self.project.clone()

@@ -44,7 +44,7 @@ impl AttachmentRepo for PostgresBoard {
             .execute(
                 "INSERT INTO attachments (id, blob_key, project, task_number, comment_id, \
                  filename, content_type, size, sha256, state, created_by) \
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+                 VALUES ($1::text::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
                 &[
                     &meta.id.as_str().to_string(),
                     &meta.blob_key,
@@ -68,7 +68,7 @@ impl AttachmentRepo for PostgresBoard {
         let client = self.pool().get().await.map_err(db::map_err)?;
         let row = client
             .query_opt(
-                &format!("SELECT {COLS} FROM attachments WHERE id = $1"),
+                &format!("SELECT {COLS} FROM attachments WHERE id = $1::text::uuid"),
                 &[&id.as_str().to_string()],
             )
             .await
@@ -80,7 +80,7 @@ impl AttachmentRepo for PostgresBoard {
         let client = self.pool().get().await.map_err(db::map_err)?;
         let done = client
             .execute(
-                "UPDATE attachments SET state = 'ready', size = $2, sha256 = $3 WHERE id = $1",
+                "UPDATE attachments SET state = 'ready', size = $2, sha256 = $3 WHERE id = $1::text::uuid",
                 &[
                     &id.as_str().to_string(),
                     &(size as i64),
@@ -110,7 +110,7 @@ impl AttachmentRepo for PostgresBoard {
         for id in ids {
             let row = tx
                 .query_opt(
-                    "SELECT project, task_number, comment_id FROM attachments WHERE id = $1 \
+                    "SELECT project, task_number, comment_id FROM attachments WHERE id = $1::text::uuid \
                      FOR UPDATE",
                     &[&id.as_str().to_string()],
                 )
@@ -141,7 +141,7 @@ impl AttachmentRepo for PostgresBoard {
         for id in ids {
             tx.execute(
                 "UPDATE attachments SET task_number = $2, comment_id = $3 \
-                 WHERE id = $1 AND task_number IS NULL AND comment_id IS NULL",
+                 WHERE id = $1::text::uuid AND task_number IS NULL AND comment_id IS NULL",
                 &[&id.as_str().to_string(), &task, &comment],
             )
             .await
