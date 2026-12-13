@@ -145,7 +145,28 @@ impl App {
         crate::widgets::pill(ui, status_label(&card.status), &theme::pill(accent));
     }
 
-    fn params_patch(&self, card: &crate::api::TaskCard, body: serde_json::Value) {
+    fn params_patch(&self, card: &crate::api::TaskCard, mut body: serde_json::Value) {
+        // Выход из Analys (#2412, скрин владельца): гейт сервера требует
+        // явные Priority/Automerge, а UI пустой приоритет показывает как
+        // «Средний» — добиваем отображаемые значения в тот же PATCH
+        // (гейт «заполни и перейди» одним вызовом разрешает), иначе клик
+        // по статус-кнопке упирался в отказ при выбранном «Среднем».
+        if card.status == "Analys"
+            && body.get("status").and_then(|s| s.as_str()) != Some("Deleted")
+            && body.get("status").is_some()
+        {
+            if let Some(obj) = body.as_object_mut() {
+                obj.entry("priority").or_insert_with(|| {
+                    serde_json::json!(if card.priority.is_empty() {
+                        "medium"
+                    } else {
+                        card.priority.as_str()
+                    })
+                });
+                obj.entry("automerge")
+                    .or_insert_with(|| serde_json::json!(card.automerge));
+            }
+        }
         self.api.spawn_send(
             self.tx(),
             "PATCH".into(),
