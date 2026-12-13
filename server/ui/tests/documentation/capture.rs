@@ -1,7 +1,8 @@
 //! Захват PNG из сценариев (образец foilcap): имя снимка обязано быть
 //! в инвентаре `tests/documentation/inventory.toml` (единый парсер
-//! common), файл пишется в `tests/doc_screenshots/`. Без GPU-адаптера
-//! снимок честно скипается (NFT-1 #2371) — шаги без снимков идут всегда.
+//! common), файл пишется в единый каталог `tests/snapshots/`
+//! (#2391, S1). Без GPU-адаптера снимок честно скипается (NFT-1
+//! #2371) — шаги без снимков идут всегда; в CI скипа нет.
 
 use super::world::UiWorld;
 use crate::common::inventory_screenshots;
