@@ -748,3 +748,61 @@ async fn channel_window_on_pg_counts_offset_within_channel() {
     assert_eq!(test_window.comments[0].body, "test2");
     cleanup(pool, dbname, admin).await;
 }
+
+/// #2399 (tester, дельта merges с вложениями): резолв канала
+/// владельческого PG-порта post_comment_as_channel — явный канал
+/// старше канала цели ответа, ответ без явного наследует цель,
+/// без явного и ответа — вывод по актору (owner → user).
+#[tokio::test]
+async fn owner_comment_channel_resolution_on_pg() {
+    let Some((board, pool, dbname, admin)) = pg_board("owner-channel").await else {
+        return;
+    };
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Канал владельца",
+            "## Постановка\n\nТело.",
+            Some("Feature"),
+        )
+        .await
+        .expect("create");
+    let dev = board
+        .post_comment_in_channel(n, "цель dev", CommentChannel::Dev)
+        .await
+        .expect("dev-цель");
+    let dev_id = dev.database_id.expect("id dev-цели") as i64;
+    // Без явного канала и ответа: владелец — пользовательский.
+    let plain = board
+        .post_comment_as_channel(n, "без канала", "owner", None, None)
+        .await
+        .expect("owner без канала");
+    assert_eq!(plain.channel, CommentChannel::User);
+    // Ответ без явного канала наследует канал цели.
+    let inherited = board
+        .post_comment_as_channel(n, "ответ в тред", "owner", Some(dev_id), None)
+        .await
+        .expect("owner ответ");
+    assert_eq!(inherited.channel, CommentChannel::Dev);
+    // Явный канал старше канала цели ответа.
+    let explicit = board
+        .post_comment_as_channel(
+            n,
+            "явный test поверх dev-цели",
+            "owner",
+            Some(dev_id),
+            Some(CommentChannel::Test),
+        )
+        .await
+        .expect("owner явный");
+    assert_eq!(explicit.channel, CommentChannel::Test);
+    // Носитель подтверждает: строка лежит именно в явном канале.
+    let win = board
+        .comments_window_channel(n, 0, 5, CommentChannel::Test)
+        .await
+        .expect("окно test");
+    assert_eq!(win.total, 1);
+    assert_eq!(win.comments[0].body, "явный test поверх dev-цели");
+    cleanup(pool, dbname, admin).await;
+}
