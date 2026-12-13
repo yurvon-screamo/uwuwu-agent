@@ -85,7 +85,7 @@ fn ui_job_triggers_and_commands_are_pinned() {
     );
     let stand_e2e = job_block(&yaml, "stand-e2e");
     for needle in [
-        "UWUWU_E2E=1 timeout 300 cargo test --test '${{ matrix.stem }}'",
+        "UWUWU_E2E=1 timeout 600 cargo test --test '${{ matrix.stem }}'",
         "bash server/ops/stand/tests/check_stand_matrix.sh",
         "timeout-minutes: 30",
     ] {

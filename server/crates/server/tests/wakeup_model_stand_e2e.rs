@@ -111,6 +111,41 @@ async fn session_model(http: &reqwest::Client, mock_port: u16, session: &str) ->
     resp.json::<Value>().await.expect("GET session JSON")["model"].clone()
 }
 
+/// Plain-ход мока завершается отложенной задачей (step_ms): она двигает
+/// updated_ms ВПЕРЁД после спавн-промпта. Комментарий, отправленный в
+/// это окно, навсегда младше активности — срез #1204 навсегда считает
+/// его своим эхом. Ждём устоявшейся активности (updated стабилен между
+/// двумя пробами), и только потом постим первый коммент.
+async fn wait_session_activity_settled(http: &reqwest::Client, mock_port: u16, session: &str) {
+    let mut last_updated: Option<u64> = None;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let resp = http
+            .get(format!(
+                "http://127.0.0.1:{mock_port}/api/session/{session}"
+            ))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .expect("GET session (activity settle)");
+        let updated = resp
+            .json::<Value>()
+            .await
+            .expect("GET session JSON (activity settle)")["time"]["updated"]
+            .as_u64()
+            .unwrap_or(0);
+        if last_updated == Some(updated) && updated > 0 {
+            return;
+        }
+        last_updated = Some(updated);
+        assert!(
+            Instant::now() < deadline,
+            "активность сессии не устоялась — plain-ход мока не завершён"
+        );
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+}
+
 #[tokio::test]
 async fn wakeup_switches_stale_live_session_model_before_prompt() {
     if !e2e_enabled() {
@@ -158,6 +193,11 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
     set_stale_model(stand.mock_port, &session).await;
     let stale = session_model(&http, stand.mock_port, &session).await;
     assert_eq!(stale["id"], "stale-map", "stale-модель поставлена: {stale}");
+    // Тот же инвариант, что в novariant-тесте ниже: plain-ход спавна мог
+    // ещё не завершить отложенный шаг (updated_ms сдвинется вперёд) —
+    // коммент в это окно срез эха унесёт навсегда. Ждём устоявшейся
+    // активности перед первым комментом.
+    wait_session_activity_settled(&http, stand.mock_port, &session).await;
 
     // 3. Свежий коммент владельца wakeup'ит живую сессию.
     let comment = mcp_call(
@@ -236,6 +276,9 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
     );
 
     // 4. Повторный wakeup: та же модель — второго POST /model нет.
+    // Wakeup-промпт первого раунда — plain-ход с тем же отложенным шагом:
+    // повторный коммент только после устоявшейся активности.
+    wait_session_activity_settled(&http, stand.mock_port, &session).await;
     let before_repeat = captured(&stand.dir, "/model").len();
     let repeat = mcp_call(
         &http,
@@ -324,8 +367,10 @@ async fn wakeup_without_variant_does_not_loop_model_switch() {
         spawned["variant"], "default",
         "живая форма модели без #variant: {spawned}"
     );
-
     for text in ["первый коммент", "второй коммент"] {
+        // Перед каждым комментом: предыдущий wakeup-промпт — plain-ход с
+        // отложенным шагом, активность после него ещё сдвинется.
+        wait_session_activity_settled(&http, stand.mock_port, &session).await;
         let comment = mcp_call(
             &http,
             stand.port,

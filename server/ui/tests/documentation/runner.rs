@@ -58,3 +58,12 @@ async fn click_exact(world: &mut UiWorld, label: String) {
 async fn click_contains(world: &mut UiWorld, label: String) {
     world.ui().click_label_contains(&label);
 }
+
+/// Клик по площади карточки справа от подписи (#2416): точка внутри
+/// рамки карточки, но вне текста, — клик по подписи путь не пинит.
+#[cucumber::when(expr = "пользователь нажимает карточку проекта {string} справа от подписи")]
+async fn click_card_area(world: &mut UiWorld, label: String) {
+    let rect = world.ui().rect_contains(&label);
+    let pos = egui::pos2(rect.right() + 48.0, rect.center().y);
+    world.ui().click_at(pos);
+}

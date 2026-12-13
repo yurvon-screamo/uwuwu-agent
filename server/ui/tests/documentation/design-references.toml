@@ -120,12 +120,46 @@ references = ["screens/task_mobile/index.png"]
 [[state]]
 id = "project-selector-popup"
 references = ["screens/project_switcher_open/index.png"]
-# фича: board | снимок: нет (gap) | класс gap: снимка ещё нет (закрывает #2416), эталон уже есть
+# фича: board | снимок: project-selector-popup.png | попап кастомный на Area (#2416), gap закрыт
 
 [[state]]
 id = "board-300"
 references = ["screens/board_300/index.png"]
 # фича: board | снимок: board-300.png | нода эталона 390x884 при вьюпорте контура 300x700
+
+[[state]]
+id = "projects-list"
+references = ["screens/projects/index.png"]
+# фича: projects | снимок: projects-list.png
+
+[[state]]
+id = "projects-empty"
+references = ["screens/projects_empty/index.png"]
+# фича: projects | снимок: projects-empty.png | расхождение с эталоном: пустое состояние без кнопки создания (модалка — объём #2424)
+
+[[state]]
+id = "projects-error"
+reason = "состояния ошибки загрузки списка в макетах нет; текст ошибки с повтором — по плану #2416 (C3)"
+
+[[state]]
+id = "projects-mobile"
+references = ["screens/projects_mobile/index.png"]
+# фича: projects | снимок: projects-mobile.png
+
+[[state]]
+id = "login"
+references = ["screens/login/index.png"]
+# фича: login | снимок: login.png | поле логина и счётчик попыток не рендерятся (данных нет, NFT-1 #2416)
+
+[[state]]
+id = "login-error"
+references = ["screens/login_error/index.png"]
+# фича: login | снимок: login-error.png | текст ошибки «Неверный пароль» вместо макетного (поля логина нет)
+
+[[state]]
+id = "login-mobile"
+references = ["screens/login_mobile/index.png"]
+# фича: login | снимок: login-mobile.png
 
 [[design_only]]
 png = "screens/board_empty/index.png"
@@ -192,18 +226,6 @@ png = "screens/goals_empty/index.png"
 reason = "состояния контура нет: пустое/мобильное состояние не снято (хвост #2391)"
 
 [[design_only]]
-png = "screens/login/index.png"
-reason = "реализация экрана — задача #2375/#2416 (логин в общем UI, строится один раз)"
-
-[[design_only]]
-png = "screens/login_error/index.png"
-reason = "реализация экрана — задача #2375/#2416 (логин в общем UI, строится один раз)"
-
-[[design_only]]
-png = "screens/login_mobile/index.png"
-reason = "реализация экрана — задача #2375/#2416 (логин в общем UI, строится один раз)"
-
-[[design_only]]
 png = "screens/oauth_client_modal/index.png"
 reason = "реализация экрана — задача #2375 (OAuth-вкладка)"
 
@@ -228,20 +250,8 @@ png = "screens/oauth_clients_mobile/index.png"
 reason = "реализация экрана — задача #2375 (OAuth-вкладка)"
 
 [[design_only]]
-png = "screens/projects/index.png"
-reason = "реализация списка и создания проектов — задача #2416"
-
-[[design_only]]
-png = "screens/projects_empty/index.png"
-reason = "реализация списка и создания проектов — задача #2416"
-
-[[design_only]]
-png = "screens/projects_mobile/index.png"
-reason = "реализация списка и создания проектов — задача #2416"
-
-[[design_only]]
 png = "screens/projects_modal/index.png"
-reason = "реализация списка и создания проектов — задача #2416"
+reason = "реализация модалки создания проекта и реестра — задача #2424 (вынесена из #2416 словом владельца 13.12.2026)"
 
 [[design_only]]
 png = "screens/schedule_empty/index.png"
