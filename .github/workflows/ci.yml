@@ -268,7 +268,7 @@ jobs:
               rows.append({"stem": stem, "tier": tier})
           if os.environ.get("EVENT") == "pull_request":
               rows = [r for r in rows if r["tier"] == "smoke"]
-          matrix = {"include": rows, "fail-fast": False}
+          matrix = {"include": rows}
           print("матрица:", json.dumps(matrix))
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write("matrix=" + json.dumps(matrix) + "\n")
