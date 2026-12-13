@@ -269,7 +269,7 @@ impl App {
 
     /// Проект по умолчанию после прихода списка (#2416): uwuwu, если
     /// есть, иначе первый; текущий выбор не трогаем, пока он в списке.
-    fn ensure_default_project(&mut self) {
+    pub(crate) fn ensure_default_project(&mut self) {
         if self.projects.iter().any(|p| p.name == self.project) {
             return;
         }
@@ -294,7 +294,7 @@ impl App {
     /// Кука истекла (#2416, C2): любой экран, кроме Login, уходит на
     /// экран входа; полётные флаги и черновики сброшены, поле пароля
     /// пусто (старый ввод не показываем), ошибка нейтральна.
-    fn enter_login_on_401(&mut self) {
+    pub(crate) fn enter_login_on_401(&mut self) {
         self.screen = Screen::Login;
         self.login_pending = false;
         self.login_error = None;
@@ -313,7 +313,7 @@ impl App {
     pub(crate) fn refresh_goals(&self) {
         self.api.spawn_goals(self.tx(), self.project.clone());
     }
-    fn refresh_crons(&self) {
+    pub(crate) fn refresh_crons(&self) {
         self.api.spawn_crons(self.tx());
     }
     pub(crate) fn tx(&self) -> Sender<Msg> {
@@ -375,46 +375,9 @@ impl App {
     fn poll(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                Msg::Projects(list) => {
-                    self.projects_in_flight = false;
-                    self.poll_in_flight = false;
-                    self.projects = list;
-                    self.projects_load = ProjectsLoad::Loaded;
-                    self.ensure_default_project();
-                    // Доска грузится при открытии проекта (#2416), не
-                    // на старте и не фоном под экраном проектов.
-                    if self.screen == Screen::Workspace {
-                        self.refresh_board();
-                    }
-                }
-                Msg::Login(Ok(())) => {
-                    self.login_pending = false;
-                    self.login_error = None;
-                    self.login_password.clear();
-                    self.screen = Screen::Projects;
-                    self.projects_load = ProjectsLoad::Loading;
-                    self.refresh_projects();
-                }
-                Msg::Login(Err(e)) => {
-                    self.login_pending = false;
-                    self.login_error = Some(e);
-                    self.screen = Screen::Login;
-                }
-                Msg::LoggedOut => {
-                    self.screen = Screen::Login;
-                    self.login_pending = false;
-                    self.login_error = None;
-                    self.login_password.clear();
-                    self.save_pending = None;
-                    self.poll_in_flight = false;
-                    self.projects_in_flight = false;
-                    self.awaiting_comment = false;
-                    self.comment_text.clear();
-                    self.reply_to = None;
-                    self.card = None;
-                    self.project_selector_open = false;
-                    self.projects_load = ProjectsLoad::Loading;
-                }
+                Msg::Projects(list) => self.on_projects_list(list),
+                Msg::Login(result) => self.on_login_result(result),
+                Msg::LoggedOut => self.on_logged_out(),
                 Msg::Board(rows) => {
                     self.board = rows;
                     self.poll_in_flight = false;
@@ -432,63 +395,16 @@ impl App {
                     self.crons = c;
                     self.poll_in_flight = false;
                 }
-                Msg::Done(Ok(_)) => {
-                    self.status_line = "Готово".into();
-                    if self.awaiting_comment {
-                        self.comment_text.clear();
-                        self.reply_to = None;
-                        self.awaiting_comment = false;
-                    }
-                    // Модалка сохранения закрывается только по успеху (#2368).
-                    match self.save_pending.take() {
-                        Some(SaveKind::NewTask) => self.new_task.open = false,
-                        Some(SaveKind::Goal) => self.goal_modal.open = false,
-                        Some(SaveKind::Cron) => self.cron_modal.open = false,
-                        Some(SaveKind::Reason) => {
-                            if self.reason_modal.action == "delete" {
-                                self.card = None;
-                            }
-                            self.reason_modal.open = false;
-                        }
-                        None => {}
-                    }
-                    // После любой мутации перечитываем все списки (#2368):
-                    // иначе цели/кроны обновлялись только перезагрузкой.
-                    self.refresh_board();
-                    self.refresh_goals();
-                    self.refresh_crons();
-                    if let Some(card) = &self.card {
-                        let n = card.number;
-                        self.api.spawn_card(self.tx(), n);
-                    }
-                }
+                Msg::Done(Ok(_)) => self.on_done_ok(),
                 Msg::Done(Err(e)) => {
-                    // Центральный 401-контур (#2416, C2): любой спавн и
-                    // любая мутация с истёкшей кукой уводит на Login,
-                    // в т.ч. молчаливая ошибка автоопроса.
-                    if e.starts_with("HTTP 401") && self.screen != Screen::Login {
-                        self.enter_login_on_401();
-                        continue;
-                    }
-                    self.awaiting_comment = false;
-                    self.save_pending = None;
-                    if self.projects_in_flight {
-                        // Ошибка чтения списка проектов (#2416, C3):
-                        // на экране проектов — Failed с повтором,
-                        // в workspace — прежняя статус-строка ниже.
-                        self.projects_in_flight = false;
-                        self.poll_in_flight = false;
-                        if self.screen == Screen::Projects {
-                            self.projects_load = ProjectsLoad::Failed(e);
-                            continue;
+                    if let Some(e) = self.on_done_error(e) {
+                        if self.poll_in_flight {
+                            // Ошибка автоопроса (#2392): молча, следующий цикл
+                            // пробует снова; статус-строка не шумит.
+                            self.poll_in_flight = false;
+                        } else {
+                            self.status_line = format!("Ошибка: {e}");
                         }
-                    }
-                    if self.poll_in_flight {
-                        // Ошибка автоопроса (#2392): молча, следующий цикл
-                        // пробует снова; статус-строка не шумит.
-                        self.poll_in_flight = false;
-                    } else {
-                        self.status_line = format!("Ошибка: {e}");
                     }
                 }
             }

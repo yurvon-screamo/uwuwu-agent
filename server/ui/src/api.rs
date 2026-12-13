@@ -271,31 +271,44 @@ pub fn parse_projects(v: &Value) -> Vec<ProjectRow> {
         .unwrap_or_default()
 }
 
-/// Человеческий текст ошибки входа (#2416): транспорт отдаёт ошибку
-/// строкой `HTTP <status>: <тело>`; экран входа показывает поле
-/// `error` JSON-тела сервера, для известных статусов — свою
-/// формулировку, иначе сырую строку.
-pub fn login_error_text(err: &str) -> String {
+/// Разбор транспортной строки `HTTP <status>: <тело>` (#2416):
+/// статус (0 — не HTTP-ошибка) и поле `error` JSON-тела, если есть.
+fn http_error_parts(err: &str) -> (u32, Option<String>) {
     let status: u32 = err
         .strip_prefix("HTTP ")
         .and_then(|s| s.split_whitespace().next())
         .and_then(|s| s.trim_end_matches(':').parse().ok())
         .unwrap_or(0);
     let body = err.split_once(": ").map(|x| x.1).unwrap_or("");
-    if let Ok(v) = serde_json::from_str::<Value>(body) {
-        if let Some(e) = v["error"].as_str() {
-            if status == 429 {
-                return "Слишком много попыток входа. Повторите позже.".into();
-            }
-            return e.to_string();
-        }
-    }
+    let json_error = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v["error"].as_str().map(|s| s.to_string()));
+    (status, json_error)
+}
+
+/// Человеческий текст ошибки входа (#2416): экран входа показывает
+/// поле `error` JSON-тела сервера, для известных статусов — свою
+/// формулировку, иначе сырую строку.
+pub fn login_error_text(err: &str) -> String {
+    let (status, json_error) = http_error_parts(err);
     match status {
-        401 => "Неверный пароль".into(),
         429 => "Слишком много попыток входа. Повторите позже.".into(),
-        503 => "Логин на этом сервере не настроен.".into(),
+        401 => json_error.unwrap_or_else(|| "Неверный пароль".into()),
+        503 => json_error.unwrap_or_else(|| "Логин на этом сервере не настроен.".into()),
         0 => err.to_string(),
-        _ => format!("Ошибка входа (HTTP {status})"),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка входа (HTTP {status})")),
+    }
+}
+
+/// Человеческий текст ошибки загрузки списка проектов (#2416, ревью):
+/// тем же приёмом, что вход, но формулировки про список, а не логин.
+pub fn projects_error_text(err: &str) -> String {
+    let (status, json_error) = http_error_parts(err);
+    match status {
+        503 => "Список проектов временно недоступен.".into(),
+        404 => "Список проектов на этом сервере недоступен.".into(),
+        0 => err.to_string(),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка загрузки списка (HTTP {status})")),
     }
 }
 
@@ -313,4 +326,48 @@ pub fn parse_goals(v: &Value) -> Result<Vec<GoalRow>, String> {
 
 pub fn parse_crons(v: &Value) -> Result<Vec<CronRow>, String> {
     serde_json::from_value(v["crons"].clone()).map_err(|e| format!("crons: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{login_error_text, parse_projects, projects_error_text};
+
+    /// #2416: форма списка на клиенте — имя обязательно, описание
+    /// по умолчанию пустое (конфиг-проекты до реестра #2424).
+    #[test]
+    fn parse_projects_shape() {
+        let v = serde_json::json!({
+            "projects": [
+                {"name": "uwuwu", "description": ""},
+                {"name": "foilcap", "description": "Второй контур"},
+                {"description": "без имени"}
+            ]
+        });
+        let rows = parse_projects(&v);
+        assert_eq!(rows.len(), 2, "строка без имени отброшена: {rows:?}");
+        assert_eq!(rows[0].name, "uwuwu");
+        assert_eq!(rows[1].description, "Второй контур");
+        assert_eq!(parse_projects(&serde_json::json!({})).len(), 0);
+    }
+
+    /// #2416: человеческие тексты ошибок обоих экранов по статусам
+    /// и JSON-`error` тела; не-HTTP строка проходит как есть.
+    #[test]
+    fn human_error_texts_by_status() {
+        assert_eq!(
+            login_error_text("HTTP 401: {\"error\":\"Неверный пароль\"}"),
+            "Неверный пароль"
+        );
+        assert!(login_error_text("HTTP 429: {\"error\":\"rate limited\"}")
+            .contains("Слишком много попыток"));
+        assert_eq!(
+            projects_error_text("HTTP 503: ui unavailable in memory mode"),
+            "Список проектов временно недоступен."
+        );
+        assert_eq!(
+            projects_error_text("HTTP 404: ui unavailable in memory mode"),
+            "Список проектов на этом сервере недоступен."
+        );
+        assert_eq!(projects_error_text("сеть недоступна"), "сеть недоступна");
+    }
 }

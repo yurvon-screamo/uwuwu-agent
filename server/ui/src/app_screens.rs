@@ -3,7 +3,7 @@
 //! Данные реальные (NFT-1): поле «Логин», счётчик попыток и бейдж
 //! «активен» не рендерятся — таких данных у сервера нет (план #2416).
 
-use super::app::{App, ProjectsLoad};
+use super::app::{App, ProjectsLoad, Screen};
 use crate::app_views::content_width;
 use crate::theme;
 use crate::widgets;
@@ -76,6 +76,111 @@ impl App {
         self.login_error = None;
         let password = self.login_password.clone();
         self.api.spawn_login(self.tx(), password);
+    }
+
+    /// Пришёл список проектов (#2416): Loaded, проект по умолчанию;
+    /// доска грузится при открытии проекта, не фоном под списком.
+    pub(crate) fn on_projects_list(&mut self, list: Vec<crate::api::ProjectRow>) {
+        self.projects_in_flight = false;
+        self.poll_in_flight = false;
+        self.projects = list;
+        self.projects_load = ProjectsLoad::Loaded;
+        self.ensure_default_project();
+        if self.screen == Screen::Workspace {
+            self.refresh_board();
+        }
+    }
+
+    /// Ответ экрана входа (#2416): успех уводит в список проектов
+    /// с перечитыванием, ошибка остаётся текстом под формой.
+    pub(crate) fn on_login_result(&mut self, result: Result<(), String>) {
+        self.login_pending = false;
+        match result {
+            Ok(()) => {
+                self.login_error = None;
+                self.login_password.clear();
+                self.screen = Screen::Projects;
+                self.projects_load = ProjectsLoad::Loading;
+                self.refresh_projects();
+            }
+            Err(e) => {
+                self.login_error = Some(e);
+                self.screen = Screen::Login;
+            }
+        }
+    }
+
+    /// Выход выполнен (#2416): экран логина, поля и полётные флаги
+    /// очищены, следующий вход перечитает список с Loading.
+    pub(crate) fn on_logged_out(&mut self) {
+        self.screen = Screen::Login;
+        self.login_pending = false;
+        self.login_error = None;
+        self.login_password.clear();
+        self.save_pending = None;
+        self.poll_in_flight = false;
+        self.projects_in_flight = false;
+        self.awaiting_comment = false;
+        self.comment_text.clear();
+        self.reply_to = None;
+        self.card = None;
+        self.project_selector_open = false;
+        self.projects_load = ProjectsLoad::Loading;
+    }
+
+    /// Ошибка Done(Err) (#2416): Some(ошибка) — не обработана здесь,
+    /// вызывающий решает про автоопрос/статус-строку; None — поглощена.
+    /// Центральный 401-контур (C2) поглощает всё, кроме экрана Login.
+    /// Ошибка списка поглощается только на экране Projects: инвариант —
+    /// там в полёте только само чтение списка (доска/мутации живут в
+    /// Workspace), поэтому чужие флаги по одному bool не сбрасываются
+    /// (ревью #2416, Low про гонку флагов).
+    pub(crate) fn on_done_error(&mut self, e: String) -> Option<String> {
+        if e.starts_with("HTTP 401") && self.screen != Screen::Login {
+            self.enter_login_on_401();
+            return None;
+        }
+        self.awaiting_comment = false;
+        self.save_pending = None;
+        if self.screen == Screen::Projects && self.projects_in_flight {
+            self.projects_in_flight = false;
+            self.poll_in_flight = false;
+            self.projects_load = ProjectsLoad::Failed(e);
+            return None;
+        }
+        Some(e)
+    }
+
+    /// Успешная мутация (#2368/#2416): модалка сохранения закрывается
+    /// только по успеху, все списки перечитываются. Вынесено из poll
+    /// в app_screens, чтобы вернуть poll под порог сложности qlty.
+    pub(crate) fn on_done_ok(&mut self) {
+        use super::app::SaveKind;
+        self.status_line = "Готово".into();
+        if self.awaiting_comment {
+            self.comment_text.clear();
+            self.reply_to = None;
+            self.awaiting_comment = false;
+        }
+        match self.save_pending.take() {
+            Some(SaveKind::NewTask) => self.new_task.open = false,
+            Some(SaveKind::Goal) => self.goal_modal.open = false,
+            Some(SaveKind::Cron) => self.cron_modal.open = false,
+            Some(SaveKind::Reason) => {
+                if self.reason_modal.action == "delete" {
+                    self.card = None;
+                }
+                self.reason_modal.open = false;
+            }
+            None => {}
+        }
+        self.refresh_board();
+        self.refresh_goals();
+        self.refresh_crons();
+        if let Some(card) = &self.card {
+            let n = card.number;
+            self.api.spawn_card(self.tx(), n);
+        }
     }
 
     /// Шапка экрана проектов (#2416): ◈ uwuwu, «Проекты» активной,
@@ -160,7 +265,8 @@ impl App {
                 ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
             }
             ProjectsLoad::Failed(e) => {
-                let err = e.clone();
+                // Человеческий текст, не сырая транспортная строка (ревью #2416).
+                let err = crate::api::projects_error_text(e);
                 ui.label(RichText::new(err).color(theme::ERROR));
                 ui.add_space(10.0);
                 if widgets::ghost_button(ui, "Повторить") {
@@ -214,23 +320,22 @@ impl App {
             .spacing([16.0, 16.0])
             .show(ui, |ui| {
                 for (i, p) in projects.iter().enumerate() {
+                    // Карточка — Button на всю ячейку (#2416 ревью): клик
+                    // берётся по всей площади, не только по подписи.
                     let label = RichText::new(projects_card_label(p))
                         .monospace()
                         .color(theme::TEXT);
-                    let clicked = egui::Frame::new()
+                    let btn = egui::Button::new(label)
                         .fill(theme::SURFACE)
                         .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .inner_margin(egui::Margin::same(16))
                         .corner_radius(egui::CornerRadius::same(8))
-                        .show(ui, |ui| {
-                            ui.set_width(cell_w - 32.0);
-                            ui.selectable_label(false, label).clicked()
-                        })
-                        .inner;
-                    if clicked {
+                        .min_size(egui::vec2(cell_w, 52.0));
+                    if ui.add(btn).clicked() {
                         opened = Some(p.name.clone());
                     }
-                    if cols > 1 && i % cols == cols - 1 {
+                    // end_row безусловен по последней колонке: в одноколоночной
+                    // сетке Grid сам строку не переносит (H1 ревью #2416).
+                    if (i + 1) % cols == 0 {
                         ui.end_row();
                     }
                 }
