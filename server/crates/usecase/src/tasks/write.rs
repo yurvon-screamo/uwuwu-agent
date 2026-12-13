@@ -5,8 +5,8 @@
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
 use crate::ports::{
-    Clock, CommentRef, IssueFieldStore, PostedComment, StatusDelivery, TaskBoardRepo,
-    TickStateStore,
+    Clock, CommentChannel, CommentRef, IssueFieldStore, PostedComment, StatusDelivery,
+    TaskBoardRepo, TickStateStore,
 };
 use crate::tasks::embedded_card;
 use crate::tasks::md_section;
@@ -70,6 +70,19 @@ pub trait TaskWriter: Send + Sync {
         text: &str,
         reply_to: Option<&str>,
     ) -> UsecaseResult<PostedComment>;
+    /// Коммент с каналом (#2399 UC-4): явный канал или вывод по роли
+    /// сессии/`reply_to`. Дефолт делегирует `comment` (канальные
+    /// адаптеры переопределяют в TaskWriteUseCase).
+    async fn comment_in_channel(
+        &self,
+        number: u64,
+        text: &str,
+        reply_to: Option<&str>,
+        _channel: Option<CommentChannel>,
+        _session: Option<&str>,
+    ) -> UsecaseResult<PostedComment> {
+        self.comment(number, text, reply_to).await
+    }
     /// Закрытие: Status=Done + issue closed (reason: completed|not_planned).
     /// Доска строки резолвится по всему конфигу (мультиборд, #1135).
     async fn close(&self, number: u64, not_planned: bool) -> UsecaseResult<()>;
@@ -152,6 +165,18 @@ impl TaskWriter for TaskWriteUseCase {
         reply_to: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
         self.comment_verified(number, text, reply_to).await
+    }
+
+    async fn comment_in_channel(
+        &self,
+        number: u64,
+        text: &str,
+        reply_to: Option<&str>,
+        channel: Option<CommentChannel>,
+        session: Option<&str>,
+    ) -> UsecaseResult<PostedComment> {
+        self.comment_verified_channel(number, text, reply_to, channel, session)
+            .await
     }
 
     async fn close(&self, number: u64, not_planned: bool) -> UsecaseResult<()> {

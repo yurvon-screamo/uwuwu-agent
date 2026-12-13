@@ -40,7 +40,7 @@ pub(crate) async fn task_card(
     };
     let comments = match client
         .query(
-            "SELECT id, actor_kind, actor_ref, body, reply_to, \
+            "SELECT id, actor_kind, actor_ref, channel, body, reply_to, \
              (extract(epoch from created_at)*1000)::bigint AS created_ms \
              FROM task_comments WHERE number = $1 ORDER BY id",
             &[&n],
@@ -85,6 +85,7 @@ pub(crate) async fn task_card(
         "comments": comments.iter().map(|c| json!({
             "id": c.get::<_, i64>("id"),
             "actor_kind": c.get::<_, String>("actor_kind"),
+            "channel": c.get::<_, String>("channel"),
             "actor_ref": c.get::<_, Option<String>>("actor_ref"),
             "body": c.get::<_, String>("body"),
             "reply_to": c.get::<_, Option<i64>>("reply_to"),

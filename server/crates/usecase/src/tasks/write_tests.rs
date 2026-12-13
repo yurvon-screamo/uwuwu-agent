@@ -238,6 +238,8 @@ impl TaskBoardRepo for FakeBoard {
         let mut c = self.carrier.lock().expect("fake carrier");
         let id = format!("fakec-{}", c.comments.len() + 1);
         c.comments.push(CommentRef {
+            actor_kind: String::new(),
+            channel: crate::ports::CommentChannel::System,
             id: id.clone(),
             created_ms: 0,
             database_id: None,
@@ -2307,6 +2309,43 @@ fn comments_tail_strip_recognises_legacy_marker() {
         )
     );
     assert_eq!(strip_comments_tail(&input), body);
+}
+
+/// #2399 ревью: рендер карточки дописывает в штамп «  comment_id: <N>
+///   channel: <имя>  actor: <роль>» — детектор хвоста обязан разпознавать
+/// эту грамматику (полная, канальная без id), а мусорный суффикс — нет.
+#[test]
+fn comments_tail_strip_recognises_channel_stamp_grammar() {
+    let body = "## П\n\nтело\n";
+    let full = format!(
+        "{body}{}",
+        comments_tail(
+            "--- comments (latest 2 of 2; channel dev) ---",
+            &[
+                (
+                    "2026-11-24T04:59:18Z  comment_id: 42  channel: dev  actor: developer",
+                    "вердикт пары"
+                ),
+                ("2026-11-24T05:00:00Z  channel: user", "вопрос владельцу")
+            ]
+        )
+    );
+    assert_eq!(
+        strip_comments_tail(&full),
+        body,
+        "штамп с каналом и актором обязан срезаться"
+    );
+    let garbage = format!(
+        "{body}{}",
+        comments_tail(
+            "--- comments (latest 1 of 1) ---",
+            &[("2026-11-24T04:59:18Z  comment_id: нечисло", "текст")]
+        )
+    );
+    assert!(
+        strip_comments_tail(&garbage).contains("нечисло"),
+        "мусорный суффикс штампа не является лентой рендера"
+    );
 }
 
 #[test]

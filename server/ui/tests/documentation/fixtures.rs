@@ -34,6 +34,7 @@ pub fn build(name: &str, ui: &mut UiTest) {
             card.status = "Wait".into();
             app.debug_seed_card(card);
         }),
+        "card-comments" => ui.seed(|app| seed_for_screen(app, "card-comments")),
         "board-card" => ui.seed(|app| seed_for_screen(app, "board-card")),
         "board-card-wide" => ui.seed(|app| seed_for_screen(app, "board-card-wide")),
         "board-narrow-long-titles" => {

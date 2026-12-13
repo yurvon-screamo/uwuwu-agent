@@ -30,6 +30,7 @@ read -r PORT_SRV_D PORT_MOCK_D <<<"$ports"
 PORT_MOCK="${E2E_CRON_PORT_MOCK:-$PORT_MOCK_D}"; PORT_SRV="${E2E_CRON_PORT_SRV:-$PORT_SRV_D}"
 TOKEN_FILE="/tmp/uwuwu-stand-token-$PORT_SRV"  # OAuth-токен стенда (#2318): свежий после каждого старта сервера
 # shellcheck disable=SC1091
+export GH_TOKEN="${GH_TOKEN:-stand-e2e-dummy}"  # как в e2e.sh/cup/peak: config.secrets() требует непустой (#2434)
 source "$STAND_DIR/stand_config.sh"
 STATE=ops/state.json
 
@@ -81,7 +82,7 @@ MOCK_MODE=plain MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=200 \
   MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV/mcp" \
   ./target/debug/mock_opencode >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
-UWUWU_SERVER_CONFIG=$PWD/ops/config.memory.e2e-cron.toml \
+UWUWU_SERVER_CONFIG=$PWD/ops/config.memory.e2e-cron.toml UWUWU_HUB_DRIVER=memory \
 PORT=$PORT_SRV UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=mockpass \
 UWUWU_OPENCODE_PASSWORD=mockpass UWUWU_SERVER_STATE="$STATE" \
 RUST_LOG=info ./target/debug/uwuwu-server >"$LOG_SRV" 2>&1 &

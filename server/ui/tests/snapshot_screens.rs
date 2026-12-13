@@ -9,6 +9,13 @@ fn card_desktop_snapshot() {
     run_snapshot_by_id("card-desktop");
 }
 
+/// Высокий вьюпорт записи инвентаря: вкладки каналов (#2399)
+/// и лента умещаются целиком.
+#[test]
+fn card_comments_channels_snapshot() {
+    run_snapshot_by_id("card-comments");
+}
+
 #[test]
 fn card_mobile_snapshot() {
     run_snapshot_by_id("card-mobile");
