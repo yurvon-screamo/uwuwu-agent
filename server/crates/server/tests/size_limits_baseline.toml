@@ -52,7 +52,7 @@
 "server/crates/server/tests/board_pg_contract.rs" = 675
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
 "server/crates/server/tests/common/mod.rs" = 201
-"server/crates/server/tests/common/stand.rs" = 710
+"server/crates/server/tests/common/stand.rs" = 734
 "server/crates/server/tests/compaction_stall_stand_e2e.rs" = 234
 "server/crates/server/tests/complexity_stand_e2e.rs" = 358
 "server/crates/server/tests/config_memory_observe_contract.rs" = 494
@@ -62,7 +62,7 @@
 "server/crates/server/tests/executor_form_contract.rs" = 528
 "server/crates/server/tests/mcp_2270_stand_e2e.rs" = 947
 "server/crates/server/tests/mock_route_coverage.rs" = 261
-"server/crates/server/tests/model_alias_stand_e2e.rs" = 327
+"server/crates/server/tests/model_alias_stand_e2e.rs" = 203
 "server/crates/server/tests/oauth_stand_e2e.rs" = 438
 "server/crates/server/tests/question_stand_e2e.rs" = 527
 "server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 360
@@ -73,7 +73,7 @@
 "server/crates/server/tests/stand_harness_contract.rs" = 337
 "server/crates/server/tests/state_pg_contract.rs" = 289
 "server/crates/server/tests/toml_port_bind.rs" = 316
-"server/crates/server/tests/wakeup_model_stand_e2e.rs" = 375
+"server/crates/server/tests/wakeup_model_stand_e2e.rs" = 420
 "server/crates/server/tests/wiki_pg_contract.rs" = 311
 "server/crates/server/tests/wiki_route_pg.rs" = 258
 "server/crates/usecase/src/attachment_guard.rs" = 474
