@@ -6,12 +6,12 @@
         "url": "https://mcp.agent.uwuwu.net/mcp"
       },
       "stitch": {
-        "type": "local",
-        "command": [
-          "stitch",
-          "mcp",
-          "start"
-        ]
+        "type": "remote",
+        "url": "https://stitch.googleapis.com/mcp",
+        "oauth": false,
+        "headers": {
+          "X-Goog-Api-Key": "{env:STITCH_API_KEY}"
+        }
       }
     }
   },
