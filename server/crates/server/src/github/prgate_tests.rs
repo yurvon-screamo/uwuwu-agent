@@ -2,6 +2,50 @@ use super::*;
 use crate::github::prgate_checks::{analysis_failed, classify_required_checks, graphql_contexts};
 
 #[test]
+fn probe_status_classification_matches_owner_boundary() {
+    // #2466, граница варианта 1 владельца: не-2xx не-404 — transient
+    // (проба не узнала состояние PR); 404 — definitive (проба состоялась)
+    use reqwest::StatusCode;
+    for code in [200, 201, 204] {
+        assert_eq!(
+            classify_probe_status(StatusCode::from_u16(code).unwrap()),
+            ProbeStatusClass::Success,
+            "code={code}"
+        );
+    }
+    assert_eq!(
+        classify_probe_status(StatusCode::NOT_FOUND),
+        ProbeStatusClass::NotFound
+    );
+    for code in [400, 401, 403, 418, 422, 429, 500, 502, 503] {
+        assert_eq!(
+            classify_probe_status(StatusCode::from_u16(code).unwrap()),
+            ProbeStatusClass::Transient,
+            "code={code}"
+        );
+    }
+}
+
+#[test]
+fn base_fresh_transient_statuses_are_infrastructure_only() {
+    // #2466: 401/403/429/5xx на GET свежести — transient; прочие
+    // не-success (404 и подобные) остаются fail-closed false
+    use reqwest::StatusCode;
+    for code in [401, 403, 429, 500, 502, 503] {
+        assert!(
+            base_fresh_is_transient(StatusCode::from_u16(code).unwrap()),
+            "code={code}"
+        );
+    }
+    for code in [200, 404, 422] {
+        assert!(
+            !base_fresh_is_transient(StatusCode::from_u16(code).unwrap()),
+            "code={code}"
+        );
+    }
+}
+
+#[test]
 fn pick_branch_pr_prefers_open_over_closed() {
     // #1519, ревью Common: state=all — открытый PR предпочтительнее
     // закрытых/смерженных предшественников той же ветки

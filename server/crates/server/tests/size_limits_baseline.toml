@@ -39,10 +39,10 @@
 "server/crates/server/src/executor/budget.rs" = 323
 "server/crates/server/src/executor/opencode_tests.rs" = 1304
 "server/crates/server/src/gherr_tests.rs" = 226
-"server/crates/server/src/gitea.rs" = 300
+"server/crates/server/src/gitea.rs" = 303
 "server/crates/server/src/gitea_tests.rs" = 271
-"server/crates/server/src/github/prgate.rs" = 436
-"server/crates/server/src/github/prgate_tests.rs" = 466
+"server/crates/server/src/github/prgate.rs" = 493
+"server/crates/server/src/github/prgate_tests.rs" = 510
 "server/crates/server/src/main.rs" = 1541
 "server/crates/server/src/mockhub.rs" = 2104
 "server/crates/server/src/prgate.rs" = 323
@@ -91,11 +91,11 @@
 "server/crates/usecase/src/crons.rs" = 2242
 "server/crates/usecase/src/docs_delete_tests.rs" = 286
 "server/crates/usecase/src/docs_grep.rs" = 573
-"server/crates/usecase/src/error.rs" = 211
+"server/crates/usecase/src/error.rs" = 226
 "server/crates/usecase/src/fm_guard.rs" = 455
 "server/crates/usecase/src/model_alias_map_tests.rs" = 304
 "server/crates/usecase/src/naming.rs" = 628
-"server/crates/usecase/src/pipeline/actions.rs" = 1469
+"server/crates/usecase/src/pipeline/actions.rs" = 1476
 "server/crates/usecase/src/pipeline/analyst.rs" = 422
 "server/crates/usecase/src/pipeline/analyst_review.rs" = 337
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 252
@@ -113,7 +113,7 @@
 "server/crates/usecase/src/pipeline/spawn_carrier_tests.rs" = 299
 "server/crates/usecase/src/pipeline/stall_action.rs" = 271
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
-"server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 645
+"server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 1146
 "server/crates/usecase/src/pipeline/tick_tests/class_pair.rs" = 347
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 505
 "server/crates/usecase/src/pipeline/tick_tests/cup.rs" = 1248
@@ -216,7 +216,7 @@ lines = 123
 file = "server/crates/usecase/src/pipeline/actions.rs"
 name = "automerge"
 ordinal = 1
-lines = 201
+lines = 208
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/actions.rs"

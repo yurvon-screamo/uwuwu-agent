@@ -18,6 +18,13 @@ pub enum UsecaseError {
     ExecutorTransport(String),
     /// PR-шлюз (пробы/мерж).
     Pr(String),
+    /// Проба PR не состоялась по инфраструктурной причине (#2466):
+    /// сеть/таймаут/тело ответа, HTTP 401/403/429/5xx и прочие не-2xx
+    /// не-404, rate-limit тексты gherr. Состояние PR неизвестно —
+    /// в отличие от `Pr` (definitive-вердикт о PR или malformed-ответ
+    /// адаптера) строка не отбивается в работу: эпизодная публикация
+    /// в delivery, следующий тик повторит пробу.
+    PrTransient(String),
     /// Персистентное состояние тика.
     State(String),
     /// Telegram Bot API (сигнализация [notify], #1150).
@@ -78,6 +85,7 @@ impl fmt::Display for UsecaseError {
             Self::Session(m) => write!(f, "session: {m}"),
             Self::ExecutorTransport(m) => write!(f, "executor transport: {m}"),
             Self::Pr(m) => write!(f, "pr: {m}"),
+            Self::PrTransient(m) => write!(f, "pr: {m}"),
             Self::State(m) => write!(f, "state: {m}"),
             Self::Telegram(m) => write!(f, "telegram: {m}"),
             Self::SessionNotFound(m) => write!(f, "session not found (dead-session): {m}"),
@@ -134,6 +142,13 @@ impl UsecaseError {
     /// мутации без контрольного чтения недопустим (ADR-093).
     pub fn is_executor_transport(&self) -> bool {
         matches!(self, Self::ExecutorTransport(_))
+    }
+
+    /// Инфраструктурный отказ пробы PR (#2466): состояние PR неизвестно,
+    /// bounce строки в работу не положен — эпизодная публикация одного
+    /// комментария, строка остаётся в Review до следующего тика.
+    pub fn is_pr_transient(&self) -> bool {
+        matches!(self, Self::PrTransient(_))
     }
 }
 

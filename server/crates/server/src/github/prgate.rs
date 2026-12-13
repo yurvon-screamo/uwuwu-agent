@@ -34,6 +34,36 @@ pub fn parse_pr_url(url: &str) -> Option<(String, String, u64)> {
     Some((owner, repo, number))
 }
 
+/// Класс HTTP-статуса автомерж-пробы (#2466, граница владельца —
+/// вариант 1): 404 — проба состоялась и PR не найден (definitive-вердикт
+/// о PR); прочие не-2xx — проба не узнала состояние PR
+/// (инфраструктурный отказ: 401/403/429/5xx и прочие).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProbeStatusClass {
+    Success,
+    NotFound,
+    Transient,
+}
+
+/// Чистая классификация статуса пробы (ADR-110: пин без HTTP).
+fn classify_probe_status(status: reqwest::StatusCode) -> ProbeStatusClass {
+    if status.is_success() {
+        ProbeStatusClass::Success
+    } else if status.as_u16() == 404 {
+        ProbeStatusClass::NotFound
+    } else {
+        ProbeStatusClass::Transient
+    }
+}
+
+/// Статусы GET-запросов `base_fresh`, при которых проба целиком
+/// инфраструктурно отказала (#2466, граница варианта 1): 401/403/429/5xx
+/// пробрасываются как PrTransient; прочие не-success (404 и подобные)
+/// остаются fail-closed `false` как сегодня — свежесть не доказана.
+fn base_fresh_is_transient(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 401 | 403 | 429 | 500..=599)
+}
+
 /// GraphQL node id PR лежит в `node_id`, а не в числовом `id`
 /// (проверено на живом `GET /pulls/{n}`: `id` — число, `node_id` — строка).
 fn pr_node_id(pr: &Value) -> UsecaseResult<&str> {
@@ -150,13 +180,13 @@ impl GhPrGateway {
             .header("Accept", "application/vnd.github+json")
             .send()
             .await
-            .map_err(|e| UsecaseError::Pr(format!("transport {path}: {e}")))?;
+            .map_err(|e| UsecaseError::PrTransient(format!("transport {path}: {e}")))?;
         let status = resp.status();
         let headers = resp.headers().clone();
         let text = resp
             .text()
             .await
-            .map_err(|e| UsecaseError::Pr(format!("body {path}: {e}")))?;
+            .map_err(|e| UsecaseError::PrTransient(format!("body {path}: {e}")))?;
         let value = decode_response(status, headers, text, &format!("pr gate {path}"))?;
         Ok((status, value))
     }
@@ -170,19 +200,23 @@ impl GhPrGateway {
             .json(&json!({ "query": query, "variables": variables }))
             .send()
             .await
-            .map_err(|e| UsecaseError::Pr(format!("graphql transport: {e}")))?;
+            .map_err(|e| UsecaseError::PrTransient(format!("graphql transport: {e}")))?;
         let status = resp.status();
         let headers = resp.headers().clone();
         let text = resp
             .text()
             .await
-            .map_err(|e| UsecaseError::Pr(format!("graphql body: {e}")))?;
+            .map_err(|e| UsecaseError::PrTransient(format!("graphql body: {e}")))?;
         let body = decode_response(status, headers, text, "pr gate graphql")?;
         if !status.is_success() {
-            return Err(UsecaseError::Pr(format!("pr gate graphql: HTTP {status}")));
+            return Err(UsecaseError::PrTransient(format!(
+                "pr gate graphql: HTTP {status}"
+            )));
         }
         if let Some(fail) = crate::gherr::classify_gql_errors(&body) {
-            return Err(UsecaseError::Pr(format!("pr gate graphql: {fail}")));
+            return Err(UsecaseError::PrTransient(format!(
+                "pr gate graphql: {fail}"
+            )));
         }
         if let Some(errors) = body["errors"].as_array().filter(|e| !e.is_empty()) {
             return Err(UsecaseError::Pr(format!(
@@ -239,6 +273,13 @@ impl GhPrGateway {
         let (ref_status, ref_body) = self
             .get(&format!("/repos/{owner}/{repo}/git/ref/heads/{base_ref}"))
             .await?;
+        // #2466: инфраструктурный статус на GET свежести — проба целиком
+        // transient, stale-bounce по отказу инфраструктуры не положен.
+        if base_fresh_is_transient(ref_status) {
+            return Err(UsecaseError::PrTransient(format!(
+                "base_fresh git/ref/heads/{base_ref}: HTTP {ref_status}"
+            )));
+        }
         let current_tip = if ref_status.is_success() {
             ref_body["object"]["sha"].as_str()
         } else {
@@ -249,6 +290,11 @@ impl GhPrGateway {
                 let (status, commit) = self
                     .get(&format!("/repos/{owner}/{repo}/commits/{sha}"))
                     .await?;
+                if base_fresh_is_transient(status) {
+                    return Err(UsecaseError::PrTransient(format!(
+                        "base_fresh commits/{sha}: HTTP {status}"
+                    )));
+                }
                 if status.is_success() {
                     commit["parents"][0]["sha"].as_str().map(str::to_string)
                 } else {
@@ -273,13 +319,14 @@ impl GhPrGateway {
         let (status, pr) = self
             .get(&format!("/repos/{owner}/{repo}/pulls/{number}"))
             .await?;
-        if status.as_u16() == 404 {
-            return Ok(None);
-        }
-        if !status.is_success() {
-            return Err(UsecaseError::Pr(format!(
-                "probe pulls/{number}: HTTP {status}"
-            )));
+        match classify_probe_status(status) {
+            ProbeStatusClass::NotFound => return Ok(None),
+            ProbeStatusClass::Transient => {
+                return Err(UsecaseError::PrTransient(format!(
+                    "probe pulls/{number}: HTTP {status}"
+                )));
+            }
+            ProbeStatusClass::Success => {}
         }
         if pr["merged"].as_bool() == Some(true) {
             return Ok(Some(PrState::Merged));
@@ -329,10 +376,20 @@ impl GhPrGateway {
                 "/repos/{repo}/pulls?head={owner}:{branch}&state=all"
             ))
             .await?;
-        if !status.is_success() {
-            return Err(UsecaseError::Pr(format!(
-                "probe by branch {branch}: HTTP {status}"
-            )));
+        match classify_probe_status(status) {
+            // #2466: веточный 404 — проба состоялась, PR по ветке не
+            // найден: definitive (Pr). Прочие не-2xx — transient.
+            ProbeStatusClass::NotFound => {
+                return Err(UsecaseError::Pr(format!(
+                    "probe by branch {branch}: HTTP {status}"
+                )));
+            }
+            ProbeStatusClass::Transient => {
+                return Err(UsecaseError::PrTransient(format!(
+                    "probe by branch {branch}: HTTP {status}"
+                )));
+            }
+            ProbeStatusClass::Success => {}
         }
         let items: Vec<(u64, bool)> = list
             .as_array()
