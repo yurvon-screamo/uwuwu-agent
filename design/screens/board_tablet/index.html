@@ -1,0 +1,528 @@
+<!DOCTYPE html><html class="dark h-full" lang="ru"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>uwuwu — Доска (Планшет)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <style>
+    html, body {
+      background-color: #0b0d0e;
+      color: #edf0f3;
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+      overflow-y: auto;
+      min-height: 100vh;
+      height: auto;
+      display: flex;
+      flex-direction: column;
+    }
+    ::-webkit-scrollbar { width: 5px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b0d0e; }
+    ::-webkit-scrollbar-thumb { background: #262b30; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #363d44; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 20; }
+    .glass-orb-1 {
+      background: radial-gradient(circle at 32% 28%, rgba(237, 240, 243, 0.16) 0%, rgba(143, 209, 181, 0.20) 36%, rgba(126, 182, 247, 0.06) 70%, transparent 100%);
+      box-shadow: inset 0 0 64px rgba(143, 209, 181, 0.16), 0 0 90px rgba(143, 209, 181, 0.10);
+      filter: blur(2px);
+    }
+
+    .glass-orb-2 {
+      background: radial-gradient(circle at 68% 30%, rgba(237, 240, 243, 0.14) 0%, rgba(126, 182, 247, 0.20) 38%, rgba(196, 165, 245, 0.08) 72%, transparent 100%);
+      box-shadow: inset 0 0 56px rgba(126, 182, 247, 0.16), 0 0 80px rgba(126, 182, 247, 0.10);
+      filter: blur(3px);
+    }
+
+    .glass-orb-3 {
+      background: radial-gradient(circle at 40% 35%, rgba(237, 240, 243, 0.12) 0%, rgba(196, 165, 245, 0.18) 40%, rgba(143, 209, 181, 0.06) 74%, transparent 100%);
+      box-shadow: inset 0 0 48px rgba(196, 165, 245, 0.14), 0 0 70px rgba(196, 165, 245, 0.10);
+      filter: blur(2.5px);
+    }
+  </style>
+</head>
+<body class="min-h-screen w-full flex flex-col bg-surface font-body text-on-surface antialiased selection:bg-primary/20 selection:text-primary relative overflow-x-hidden">
+
+    <div class="fixed inset-0 pointer-events-none overflow-hidden z-0">
+    <div class="absolute -top-32 left-[8%] w-[520px] h-[520px] rounded-full bg-primary/10 blur-[120px]"></div>
+    <div class="absolute top-[28%] right-[6%] w-[500px] h-[500px] rounded-full bg-secondary/10 blur-[125px]"></div>
+    <div class="absolute -bottom-32 left-[30%] w-[480px] h-[480px] rounded-full bg-tertiary/10 blur-[125px]"></div>
+    <div class="absolute top-[10%] right-[14%] w-[380px] h-[380px] rounded-full backdrop-blur-2xl glass-orb-1 opacity-50"></div>
+    <div class="absolute top-[42%] left-[12%] w-[320px] h-[320px] rounded-full backdrop-blur-2xl glass-orb-2 opacity-45"></div>
+    <div class="absolute bottom-[8%] right-[24%] w-[260px] h-[260px] rounded-full backdrop-blur-2xl glass-orb-3 opacity-45"></div>
+  </div>
+
+  <!-- Единая верхняя панель -->
+  <header class="h-12 flex-none bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant px-3 sm:px-6 flex items-center justify-between gap-2 select-none z-40 relative">
+    <div class="flex items-center gap-2.5 sm:gap-6 min-w-0 flex-1">
+      <div class="relative shrink-0" id="project-switcher-wrap">
+        <button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2 sm:px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer" type="button">
+          <span class="font-label text-label-sm text-primary">◈</span>
+          <span id="active-project-name" class="font-label text-label-lg text-primary font-medium">uwuwu</span>
+          <span class="material-symbols-outlined text-[15px] text-outline">expand_more</span>
+        </button>
+        <div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-52 bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl z-50 py-1" role="listbox" aria-label="Выбор проекта">
+          <button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer">
+            <span class="flex items-center gap-2"><span>◈</span><span>uwuwu</span></span>
+            <span class="material-symbols-outlined text-[15px]">check</span>
+          </button>
+          <button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+            <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>ai-toolbox</span></span>
+          </button>
+          <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+            <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>true-washing</span></span>
+          </button>
+        </div>
+      </div>
+      <nav class="flex items-center gap-1 overflow-x-auto min-w-0">
+        <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium whitespace-nowrap shrink-0" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
+        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
+        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
+        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../docs/index.html">Документация</a>
+      </nav>
+    </div>
+    <button onclick="openCreateModal()" type="button" aria-label="Новая задача" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0">
+      <span class="material-symbols-outlined text-[16px]">add</span>
+      <span class="hidden sm:inline">Новая задача</span>
+    </button>
+  </header>
+
+  <!-- Board Area: Fills entire viewport below top bar -->
+  <main id="board-root" class="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 p-4 gap-3 select-none relative z-10 items-start"></main>
+
+  <script>
+    const TASKS = [
+      { id: 1848, status: 'draft', stage: 'Черновики', priority: 'низкий', type: 'фича', complexity: 'простая', title: 'Черновик: унифицировать логирование гейтов' },
+
+      // 1. Аналитика
+      { id: 1842, status: 'analytics', stage: 'Аналитика', priority: 'средний', type: 'фича', complexity: 'обычная', title: 'Автосбор метрик задержки гейтов в единый лог' },
+
+      // 2. На паузе (Холд)
+      { id: 1359, status: 'on_hold', stage: 'На паузе', priority: 'высокий', type: 'инфра', complexity: 'обычная', title: 'Cloud Build: вернуть CI на PR uwuwu-agent' },
+      { id: 1531, status: 'on_hold', stage: 'На паузе', priority: 'средний', type: 'фича', complexity: 'сложная', title: 'Уход с GitHub-хаба: своя БД задач и вики, свой UI задач на egui' },
+
+      // 3. К выполнению
+      { id: 1837, status: 'todo', stage: 'К выполнению', priority: 'средний', type: 'баг', complexity: 'обычная', title: 'Счётчик раундов: различать вердикт (Low-only approve не двигает кап)' },
+      { id: 1747, status: 'todo', stage: 'К выполнению', priority: 'высокий', type: 'баг', complexity: 'сложная', title: 'env-gc: рецидив env.gc_fail на 1xgames — сносы не доводятся до вердикта' },
+      { id: 1822, status: 'todo', stage: 'К выполнению', priority: 'высокий', type: 'баг', complexity: 'обычная', title: 'Stall-детект не гейтится лимитом 429 coding-plan' },
+
+      // 4. В работе (6 подстатусов, схлопнуты по умолчанию)
+      { id: 1814, status: 'plan_draft', stage: 'Проработка плана', priority: 'высокий', type: 'фича', complexity: 'сложная', title: 'MCP-сервер: добавить OAuth (Dynamic Client Registration + authorize/token)' },
+      { id: 1745, status: 'dev', stage: 'Разработка', priority: 'средний', type: 'инфра', complexity: 'простая', title: 'Вернуть policy.cup = 10 — временный подъём до 27.11 снят не был' },
+      { id: 1833, status: 'code_review', stage: 'Проверка кода', priority: 'средний', type: 'инфра', complexity: 'обычная', title: 'Агенты и расписание на common (Муся)' },
+      { id: 1829, status: 'testing', stage: 'Тестирование', priority: 'высокий', type: 'баг', complexity: 'обычная', title: 'Повторный рестарт воркера после 401 на MCP' },
+
+      // 5. Требует внимания (подсвечен красным)
+      { id: 1831, status: 'needs_attention', stage: 'Требует внимания', priority: 'высокий', type: 'баг', complexity: 'обычная', title: 'Bug: gate_http_timeout_secs = 20000 — секунды записаны как миллисекунды' },
+      { id: 1758, status: 'needs_attention', stage: 'Требует внимания', priority: 'средний', type: 'фича', complexity: 'сложная', title: 'Подключить нас как SNS Threads' },
+
+      // 6. Готово
+      { id: 1790, status: 'done', stage: 'Готово', priority: 'низкий', type: 'док', complexity: 'простая', title: 'Docs: шапка mock_opencode.rs ссылается на несуществующий файл' },
+      { id: 1804, status: 'done', stage: 'Готово', priority: 'средний', type: 'инфра', complexity: 'простая', title: 'Синхронизация ночного расписания задач на common' }
+    ];
+
+    const ACTIVE_STATUSES = [
+      { key: 'plan_draft', label: 'Проработка плана' },
+      { key: 'plan_review', label: 'Проверка плана' },
+      { key: 'dev', label: 'Разработка' },
+      { key: 'code_review', label: 'Проверка кода' },
+      { key: 'testing', label: 'Тестирование' },
+      { key: 'test_review', label: 'Проверка тестирования' }
+    ];
+
+    let activeExpanded = false;
+
+    function priorityPillClass(priority) {
+      if (priority === 'высокий') return 'bg-error/5 border-error/45 text-error';
+      if (priority === 'средний') return 'bg-surface-container-highest/60 border-outline-variant text-on-surface';
+      return 'bg-surface-container/80 border-outline-variant/80 text-on-surface-variant';
+    }
+
+    function typePillClass(type) {
+      if (type === 'баг') return 'bg-error/5 border-error/45 text-error';
+      if (type === 'фича') return 'bg-primary/15 border-primary/40 text-primary';
+      if (type === 'инфра') return 'bg-tertiary/15 border-tertiary/40 text-tertiary';
+      if (type === 'док') return 'bg-secondary/15 border-secondary/40 text-secondary';
+      return 'bg-surface-container-highest/50 border-outline-variant text-on-surface-variant';
+    }
+
+    function renderTaskCard(task, isAlert = false, showStage = false) {
+      const cardBorder = isAlert
+        ? 'border-error/40 hover:border-error/70 bg-error/[0.04]'
+        : 'border-outline-variant/90 hover:border-primary/45 bg-surface-container/75';
+
+      const pillBase = 'inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border';
+      const stagePill = showStage
+        ? `<span class="${pillBase} bg-secondary-container border-secondary/40 text-secondary">${task.stage}</span>`
+        : '';
+
+      return `
+        <article
+          draggable="true"
+          ondragstart="onTaskDragStart(event, ${task.id})"
+          ondragend="onTaskDragEnd(event)"
+          onclick="window.location.href='../38a5a34f182140f9b2c8da7ce9acce08/index.html'"
+          class="p-2.5 border ${cardBorder} transition-colors shadow-sm cursor-pointer">
+          <div class="text-xs font-normal leading-snug text-on-surface">
+            <span class="font-label text-[11px] text-on-surface-variant mr-1">#${task.id}</span>${task.title}
+          </div>
+          <div class="mt-2 flex flex-wrap items-center gap-1">
+            <span class="${pillBase} ${priorityPillClass(task.priority)}">${task.priority}</span>
+            <span class="${pillBase} ${typePillClass(task.type)}">${task.type}</span>
+            <span class="${pillBase} bg-surface-container-highest/50 border-outline-variant text-on-surface-variant">${task.complexity}</span>
+            ${stagePill}
+          </div>
+        </article>
+      `;
+    }
+
+    let draggedTaskId = null;
+
+    function onTaskDragStart(event, taskId) {
+      draggedTaskId = taskId;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', String(taskId));
+      event.currentTarget.classList.add('opacity-50');
+    }
+
+    function onTaskDragEnd(event) {
+      event.currentTarget.classList.remove('opacity-50');
+      draggedTaskId = null;
+      document.querySelectorAll('[data-drop-col]').forEach(el => {
+        el.classList.remove('ring-1', 'ring-primary/60', 'bg-primary/[0.04]');
+      });
+    }
+
+    function onColumnDragOver(event) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      event.currentTarget.classList.add('ring-1', 'ring-primary/60', 'bg-primary/[0.04]');
+    }
+
+    function onColumnDragLeave(event) {
+      if (!event.currentTarget.contains(event.relatedTarget)) {
+        event.currentTarget.classList.remove('ring-1', 'ring-primary/60', 'bg-primary/[0.04]');
+      }
+    }
+
+    function onColumnDrop(event, targetStatus, targetStage) {
+      event.preventDefault();
+      event.currentTarget.classList.remove('ring-1', 'ring-primary/60', 'bg-primary/[0.04]');
+      const id = draggedTaskId ?? Number(event.dataTransfer.getData('text/plain'));
+      const task = TASKS.find(t => t.id === id);
+      if (!task) return;
+      task.status = targetStatus;
+      task.stage = targetStage;
+      renderBoard();
+    }
+
+    function renderColumn({ title, count, tasks, isAlert = false, showStage = false, extraHeader = '', widthClass = 'flex-1 min-w-[188px]', dropStatus = 'todo', dropStage = title }) {
+      const headerBorder = isAlert ? 'border-error/60' : 'border-outline-variant/60';
+      const titleColor = isAlert
+        ? 'text-error font-semibold'
+        : tasks.length > 0
+          ? 'text-on-surface font-medium'
+          : 'text-on-surface-variant font-medium';
+      const countBadgeClass = isAlert
+        ? 'bg-error/5 border-error/40 text-error font-medium'
+        : tasks.length > 0
+          ? 'bg-surface-container/80 border-outline-variant text-on-surface'
+          : 'bg-surface-container/80 border-outline-variant text-on-surface-variant';
+      const colWrapperClass = isAlert
+        ? 'bg-error/[0.03] px-2 pt-2 pb-1 border border-error/25'
+        : 'bg-surface-container-low/40 px-2 pt-2 pb-1 border border-outline-variant/75';
+
+      const body = tasks.length > 0
+        ? `<div class="flex-1 mt-2.5 overflow-y-auto space-y-2 pr-0.5">${tasks.map(t => renderTaskCard(t, isAlert, showStage)).join('')}</div>`
+        : `<div class="flex-1 mt-2.5 flex items-center justify-center border border-dashed border-outline-variant/50">
+             <span class="text-xs text-on-surface-variant font-label">пусто</span>
+           </div>`;
+
+      return `
+        <section
+          data-drop-col
+          ondragover="onColumnDragOver(event)"
+          ondragleave="onColumnDragLeave(event)"
+          ondrop="onColumnDrop(event, '${dropStatus}', '${dropStage}')"
+          class="${widthClass} flex flex-col transition-colors ${colWrapperClass}">
+          <div class="flex items-center justify-between gap-1.5 pb-2 px-0.5 border-b ${headerBorder} text-xs">
+            <div class="flex items-center gap-1.5 min-w-0">
+              ${isAlert ? '<span class="w-1.5 h-1.5 rounded-full bg-error shrink-0"></span>' : ''}
+              <span class="${titleColor} tracking-wide truncate">${title}</span>
+              ${extraHeader}
+            </div>
+            <span class="font-label text-[11px] px-1.5 py-0.5 border shrink-0 ${countBadgeClass}">${count}</span>
+          </div>
+          ${body}
+        </section>
+      `;
+    }
+
+    function renderBoard() {
+      const root = document.getElementById('board-root');
+      const draftTasks = TASKS.filter(t => t.status === 'draft');
+      const analyticsTasks = TASKS.filter(t => t.status === 'analytics');
+      const holdTasks = TASKS.filter(t => t.status === 'on_hold');
+      const todoTasks = TASKS.filter(t => t.status === 'todo');
+      const activeTasks = TASKS.filter(t => ACTIVE_STATUSES.some(s => s.key === t.status));
+      const attentionTasks = TASKS.filter(t => t.status === 'needs_attention');
+      const doneTasks = TASKS.filter(t => t.status === 'done');
+
+      const colWidth = 'w-full min-w-0 min-h-[220px]';
+
+      let html = '';
+
+      // 0. Черновики
+      html += renderColumn({
+        title: 'Черновики',
+        count: draftTasks.length,
+        tasks: draftTasks,
+        widthClass: colWidth,
+        dropStatus: 'draft',
+        dropStage: 'Черновики'
+      });
+
+      // 1. Аналитика
+      html += renderColumn({
+        title: 'Аналитика',
+        count: analyticsTasks.length,
+        tasks: analyticsTasks,
+        widthClass: colWidth,
+        dropStatus: 'analytics',
+        dropStage: 'Аналитика'
+      });
+
+      // 2. На паузе (Холд)
+      html += renderColumn({
+        title: 'На паузе',
+        count: holdTasks.length,
+        tasks: holdTasks,
+        widthClass: colWidth,
+        dropStatus: 'on_hold',
+        dropStage: 'На паузе'
+      });
+
+      // 3. К выполнению
+      html += renderColumn({
+        title: 'К выполнению',
+        count: todoTasks.length,
+        tasks: todoTasks,
+        widthClass: colWidth,
+        dropStatus: 'todo',
+        dropStage: 'К выполнению'
+      });
+
+      // 4. В работе (общий generic, раскладывается на 6 этапов по клику)
+      if (!activeExpanded) {
+        const expandBtn = `
+          <button
+            type="button"
+            onclick="toggleActiveStatuses()"
+            title="Развернуть: Проработка плана, Проверка плана, Разработка, Проверка кода, Тестирование, Проверка тестирования"
+            class="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-surface-container border border-outline-variant hover:border-primary/60 text-[10px] font-label text-on-surface-variant hover:text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0">
+            <span>6</span>
+            <span class="material-symbols-outlined text-[13px] text-primary">unfold_more</span>
+          </button>
+        `;
+        html += renderColumn({
+          title: 'В работе',
+          count: activeTasks.length,
+          tasks: activeTasks,
+          showStage: true,
+          extraHeader: expandBtn,
+          widthClass: colWidth,
+          dropStatus: 'dev',
+          dropStage: 'Разработка'
+        });
+      } else {
+        ACTIVE_STATUSES.forEach((stage, idx) => {
+          const stageTasks = TASKS.filter(t => t.status === stage.key);
+          const collapseBtn = idx === 0
+            ? `
+              <button
+                type="button"
+                onclick="toggleActiveStatuses()"
+                title="Свернуть этапы работы в одну колонку"
+                class="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-surface-container border border-outline-variant hover:border-primary/60 text-[10px] font-label text-primary hover:text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0">
+                <span>Свернуть</span>
+                <span class="material-symbols-outlined text-[13px]">unfold_less</span>
+              </button>
+            `
+            : '';
+          html += renderColumn({
+            title: stage.label,
+            count: stageTasks.length,
+            tasks: stageTasks,
+            extraHeader: collapseBtn,
+            widthClass: 'w-64 flex-none',
+            dropStatus: stage.key,
+            dropStage: stage.label
+          });
+        });
+      }
+
+      // 5. Требует внимания (красный акцент)
+      html += renderColumn({
+        title: 'Требует внимания',
+        count: attentionTasks.length,
+        tasks: attentionTasks,
+        isAlert: true,
+        widthClass: colWidth,
+        dropStatus: 'needs_attention',
+        dropStage: 'Требует внимания'
+      });
+
+      // 6. Готово
+      html += renderColumn({
+        title: 'Готово',
+        count: doneTasks.length,
+        tasks: doneTasks,
+        widthClass: colWidth,
+        dropStatus: 'done',
+        dropStage: 'Готово'
+      });
+
+      root.innerHTML = html;
+    }
+
+    function toggleActiveStatuses() {
+      activeExpanded = !activeExpanded;
+      renderBoard();
+    }
+
+    function openCreateModal() {
+      document.getElementById('create-task-modal').classList.remove('hidden');
+      document.getElementById('create-task-modal').classList.add('flex');
+      document.getElementById('task-title-input').focus();
+    }
+
+    function closeCreateModal() {
+      document.getElementById('create-task-modal').classList.add('hidden');
+      document.getElementById('create-task-modal').classList.remove('flex');
+    }
+
+    function toggleProjectMenu(event) {
+      event.stopPropagation();
+      const menu = document.getElementById('project-switcher-menu');
+      const btn = document.getElementById('project-switcher-btn');
+      const isOpen = !menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', isOpen);
+      btn.setAttribute('aria-expanded', String(!isOpen));
+    }
+
+    function selectProject(name) {
+      document.getElementById('active-project-name').textContent = name;
+      document.querySelectorAll('#project-switcher-menu button[data-project]').forEach(el => {
+        const active = el.dataset.project === name;
+        el.className = active
+          ? 'w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer'
+          : 'w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer';
+        el.innerHTML = active
+          ? `<span class="flex items-center gap-2"><span>◈</span><span>${el.dataset.project}</span></span><span class="material-symbols-outlined text-[15px]">check</span>`
+          : `<span class="flex items-center gap-2"><span class="text-outline">◈</span><span>${el.dataset.project}</span></span>`;
+      });
+      document.getElementById('project-switcher-menu').classList.add('hidden');
+      document.getElementById('project-switcher-btn').setAttribute('aria-expanded', 'false');
+    }
+
+    document.addEventListener('click', (e) => {
+      const wrap = document.getElementById('project-switcher-wrap');
+      const menu = document.getElementById('project-switcher-menu');
+      if (wrap && menu && !wrap.contains(e.target)) {
+        menu.classList.add('hidden');
+        document.getElementById('project-switcher-btn').setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeCreateModal();
+        const menu = document.getElementById('project-switcher-menu');
+        if (menu) menu.classList.add('hidden');
+      }
+    });
+
+    function submitCreateTask(event) {
+      event.preventDefault();
+      const titleEl = document.getElementById('task-title-input');
+      const title = titleEl.value.trim();
+      if (!title) return;
+
+      const priority = document.getElementById('task-priority-input').value;
+      const complexity = document.getElementById('task-complexity-input').value;
+
+      const nextId = Math.max(...TASKS.map(t => t.id)) + 1;
+      TASKS.unshift({ id: nextId, status: 'analytics', stage: 'Аналитика', priority, type: 'анализ', complexity, title });
+
+      document.getElementById('create-task-form').reset();
+      closeCreateModal();
+      renderBoard();
+    }
+
+    renderBoard();
+  </script>
+
+  <!-- Модальное окно создания задачи -->
+  <div id="create-task-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="create-task-heading">
+    <div class="w-full max-w-2xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+        <h2 class="font-headline text-headline-md text-on-surface font-medium" id="create-task-heading">Новая задача</h2>
+        <button onclick="closeCreateModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+
+      <form id="create-task-form" onsubmit="submitCreateTask(event)" class="p-6 flex flex-col gap-4">
+        <div class="flex flex-col gap-1.5">
+          <label for="task-title-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
+          <input id="task-title-input" type="text" required placeholder="Короткая суть задачи..." class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+        </div>
+
+        <div class="grid grid-cols-3 gap-3">
+          <div class="flex flex-col gap-1.5">
+            <label for="task-priority-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Приоритет</label>
+            <select id="task-priority-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+              <option value="средний" selected>средний</option>
+              <option value="высокий">высокий</option>
+              <option value="низкий">низкий</option>
+            </select>
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <label for="task-complexity-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Сложность</label>
+            <select id="task-complexity-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+              <option value="простая">простая</option>
+              <option value="обычная" selected>обычная</option>
+              <option value="сложная">сложная</option>
+            </select>
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <label for="task-automerge-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Автомерж</label>
+            <select id="task-automerge-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+              <option value="да" selected>да</option>
+              <option value="нет">нет</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <label for="task-spec-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Постановка</label>
+          <textarea id="task-spec-input" rows="6" placeholder="## Контекст&#10;Опишите проблему или цель задачи...&#10;&#10;## Критерии приёмки&#10;- ..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none"></textarea>
+        </div>
+
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5">
+          <button onclick="closeCreateModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            Отмена
+          </button>
+          <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            Создать задачу
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+</body></html>

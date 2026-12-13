@@ -5,8 +5,12 @@
 //! покрыты `cover`; ровно один `Window::new` — внутри `modal_window`;
 //! IHDR каждого PNG равен viewport записи; рядом с каждым feature —
 //! пользовательская проза по шаблону без технической лексики.
+//! Привязка состояний к эталонам дизайна Stitch — модуль `references`
+//! (#2419): двусторонняя таблица design-references.toml против манифеста.
 //! Печатает число сверенных снимков и список записей gap.
 mod common;
+#[path = "doc_contract/references.rs"]
+mod references;
 use common::inventory_entries;
 use std::collections::BTreeSet;
 use std::path::PathBuf;

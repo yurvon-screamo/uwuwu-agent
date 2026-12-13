@@ -186,10 +186,12 @@ impl TaskWriteUseCase {
         }
     }
 
-    /// Гард перехода в Review для no-PR строк (#2352): строка с веткой,
-    /// пустой PR-ячейкой и включённым automerge в Review не пускается —
-    /// веточная проба демона заведомо даст Missing и отскочит строку в
-    /// работу («branch set, PR not found», инстансы origa#2334/#2298).
+    /// Гард перехода в Review для no-PR строк (#2352, расширен #2422
+    /// по слову владельца): любая automerge-строка с пустой PR-ячейкой
+    /// в Review не пускается — демону нечего пробовать/мержить, а
+    /// владелец открывает «ревью» без артефакта. До #2422 условие было
+    /// уже (`automerge_candidate`: только с веткой) — безветочная
+    /// automerge-строка проходила и висела в Review без ПР.
     /// Судятся effective-значения (патч сильнее носителя, составной
     /// вызов «статус + automerge:false/PR» легален); носитель непарсящихся
     /// ветки/PR трактуется как отсутствие значения — ровно как обогащение
@@ -236,7 +238,7 @@ impl TaskWriteUseCase {
                 ))
             })?,
         };
-        let branch = patch_branch.or_else(|| {
+        let _branch = patch_branch.or_else(|| {
             carrier
                 .get("Branch")
                 .and_then(|v| uwuwu_domain::BranchName::parse(v))
@@ -255,23 +257,11 @@ impl TaskWriteUseCase {
                 .get(naming::F_AUTOMERGE)
                 .is_some_and(|v| v == "on" || v == "true")
         });
-        let vcs = match (branch, pr) {
-            (Some(branch), Some(url)) => uwuwu_domain::Vcs::PullRequest { branch, url },
-            (Some(branch), None) => uwuwu_domain::Vcs::Branch(branch),
-            (None, Some(url)) => uwuwu_domain::Vcs::Artifact { url },
-            (None, None) => uwuwu_domain::Vcs::Local,
-        };
-        let fields = uwuwu_domain::TaskFields::new(
-            std::collections::BTreeMap::new(),
-            vcs,
-            uwuwu_domain::Priority::Empty,
-            false,
-        );
-        if fields.automerge_candidate(automerge) && fields.pr().is_none() {
+        if automerge && pr.is_none() {
             return Err(UsecaseError::Board(format!(
-                "transition {:?} → {:?} refused (#2352): branch is set, the PR cell is empty \
-                 and automerge is on — the automerge daemon would bounce this row \
-                 («branch set, PR not found»); fill the PR cell, or consciously set \
+                "transition {:?} → {:?} refused (#2352/#2422): automerge is on and \
+                 the PR cell is empty — the automerge daemon has nothing to \
+                 probe/merge; fill the PR cell, or consciously set \
                  automerge: false (in this call or separately), or for a docs-only row put \
                  the wiki artifact URL in the PR cell",
                 current, to

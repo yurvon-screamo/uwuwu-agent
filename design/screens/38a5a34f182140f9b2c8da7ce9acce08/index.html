@@ -79,22 +79,52 @@
       <div class="flex flex-col gap-1">
         <div class="flex items-center justify-between py-1.5 bg-surface-container-low px-3 border border-outline-variant">
           <span class="font-label text-label-md text-on-surface-variant">Статус</span>
-          <select id="task-status-select" aria-label="Статус задачи" onchange="onStatusChange(this.value)" class="px-2.5 py-0.5 rounded-full bg-error/15 border border-error/45 text-error text-[11px] font-medium leading-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
-            <option value="analytics">Аналитика</option>
-            <option value="on_hold">На паузе</option>
-            <option value="todo">К выполнению</option>
-            <option value="in_progress">В работе</option>
-            <option value="needs_attention" selected>Требует внимания</option>
-            <option value="done">Готово</option>
-          </select>
+          <span id="task-status-badge" class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-error/15 border border-error/45 text-error text-[11px] font-medium leading-tight">Требует внимания</span>
         </div>
         <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
           <span class="font-label text-label-md text-on-surface-variant">Тип</span>
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border bg-error/15 border-error/45 text-error">баг</span>
+          <select aria-label="Тип задачи" class="px-2.5 py-0.5 rounded-full bg-error/15 border border-error/45 text-error text-[11px] font-medium leading-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <option>Функция</option>
+            <option selected>Баг</option>
+            <option>Исследование</option>
+            <option>Документация</option>
+            <option>Прочее</option>
+            <option>Рефакторинг</option>
+            <option>Тесты</option>
+            <option>Инфраструктура</option>
+          </select>
+        </div>
+        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
+          <span class="font-label text-label-md text-on-surface-variant">Глубина</span>
+          <select aria-label="Глубина проработки" class="px-2.5 py-0.5 rounded-full bg-primary/15 border border-primary/40 text-primary text-[11px] font-medium leading-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <option selected>Полный</option>
+            <option>Упрощённый</option>
+            <option>Быстрый</option>
+          </select>
         </div>
         <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
           <span class="font-label text-label-md text-on-surface-variant">Приоритет</span>
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border bg-error/15 border-error/45 text-error">высокий</span>
+          <select aria-label="Приоритет задачи" class="px-2.5 py-0.5 rounded-full bg-error/15 border border-error/45 text-error text-[11px] font-medium leading-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <option selected>высокий</option>
+            <option>средний</option>
+            <option>низкий</option>
+          </select>
+        </div>
+        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
+          <span class="font-label text-label-md text-on-surface-variant">Сложность</span>
+          <select aria-label="Сложность задачи" class="px-2.5 py-0.5 rounded-full bg-surface-container-highest/50 border border-outline-variant text-on-surface-variant text-[11px] font-medium leading-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <option>простая</option>
+            <option selected>обычная</option>
+            <option>сложная</option>
+          </select>
+        </div>
+        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
+          <span class="font-label text-label-md text-on-surface-variant">Прямая</span>
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border bg-surface-container/80 border-outline-variant/80 text-on-surface-variant">нет</span>
+        </div>
+        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
+          <span class="font-label text-label-md text-on-surface-variant">Автомерж</span>
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border bg-success/15 border-success/40 text-success">да</span>
         </div>
         <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
           <span class="font-label text-label-md text-on-surface-variant">Ветка</span>
@@ -103,14 +133,6 @@
         <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
           <span class="font-label text-label-md text-on-surface-variant">PR</span>
           <span class="font-label text-label-md text-primary hover:underline cursor-pointer">uwuwu-agent#567</span>
-        </div>
-        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
-          <span class="font-label text-label-md text-on-surface-variant">Автомерж</span>
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border bg-success/15 border-success/40 text-success">да</span>
-        </div>
-        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
-          <span class="font-label text-label-md text-on-surface-variant">Сложность</span>
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border bg-surface-container-highest/50 border-outline-variant text-on-surface-variant">обычная</span>
         </div>
         <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
           <span class="font-label text-label-md text-on-surface-variant">Факт-трек</span>
@@ -260,18 +282,28 @@
       return 'bg-surface-container border border-outline-variant text-on-surface hover:border-outline hover:bg-surface-container-high';
     }
 
+    const STATUS_LABELS = {
+      analytics: 'Аналитика',
+      on_hold: 'На паузе',
+      todo: 'К выполнению',
+      in_progress: 'В работе',
+      needs_attention: 'Требует внимания',
+      done: 'Готово'
+    };
+
     function updateStatusBadgeStyle(status) {
-      const sel = document.getElementById('task-status-select');
-      sel.value = status;
-      const base = 'px-2.5 py-0.5 rounded-full text-[11px] font-medium leading-tight border focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer';
+      const badge = document.getElementById('task-status-badge');
+      if (!badge) return;
+      badge.textContent = STATUS_LABELS[status] || status;
+      const base = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium leading-tight border';
       if (status === 'needs_attention') {
-        sel.className = `${base} bg-error/15 border-error/45 text-error`;
+        badge.className = `${base} bg-error/15 border-error/45 text-error`;
       } else if (status === 'done') {
-        sel.className = `${base} bg-success/15 border-success/40 text-success`;
+        badge.className = `${base} bg-success/15 border-success/40 text-success`;
       } else if (status === 'in_progress') {
-        sel.className = `${base} bg-primary/15 border-primary/40 text-primary`;
+        badge.className = `${base} bg-primary/15 border-primary/40 text-primary`;
       } else {
-        sel.className = `${base} bg-surface-container-highest border-outline-variant text-on-surface`;
+        badge.className = `${base} bg-surface-container-highest border-outline-variant text-on-surface`;
       }
     }
 

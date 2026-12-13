@@ -79,12 +79,24 @@ impl TaskView {
         found.ok_or_else(|| ViewError::NotFound(format!("task #{number} on any board")))
     }
 
-    /// Список строк доски проекта (сводка).
-    pub async fn list(&self, project: &str) -> Result<Vec<Task>, ViewError> {
+    /// Список строк доски проекта (сводка). По умолчанию — только
+    /// открытые: Done и Deleted отсекаются (#2411, слово владельца:
+    /// выдача была на 95% трупами); include_closed возвращает всё.
+    pub async fn list(&self, project: &str, include_closed: bool) -> Result<Vec<Task>, ViewError> {
         let board = self.board_of(project).ok_or_else(|| {
             ViewError::NotFound(format!("project «{project}» is not in the config"))
         })?;
-        Ok(self.board.read_board(board).await?)
+        let rows = self.board.read_board(board).await?;
+        if include_closed {
+            return Ok(rows);
+        }
+        Ok(rows
+            .into_iter()
+            .filter(|t| {
+                t.status() != uwuwu_domain::Status::Done
+                    && t.status() != uwuwu_domain::Status::Deleted
+            })
+            .collect())
     }
 
     /// Карточка task_get: агрегат + тело + хвост комментов. Один клиент —

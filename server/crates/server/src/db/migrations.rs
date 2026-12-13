@@ -16,6 +16,16 @@ embed_migrations!("migrations");
 
 /// Применить миграции по DSN под advisory lock на отдельной сессии.
 pub async fn migrate(database_url: &str) -> UsecaseResult<()> {
+    run(database_url, refinery::Target::Latest).await
+}
+
+/// Только тестовая нога; прод идёт через `migrate`.
+#[allow(dead_code)]
+pub async fn migrate_to(database_url: &str, version: u32) -> UsecaseResult<()> {
+    run(database_url, refinery::Target::Version(version)).await
+}
+
+async fn run(database_url: &str, target: refinery::Target) -> UsecaseResult<()> {
     let config = tokio_postgres::Config::from_str(database_url)
         .map_err(|e| err(format!("DATABASE_URL не парсится: {e}")))?;
     let (mut client, connection) = config
@@ -33,6 +43,7 @@ pub async fn migrate(database_url: &str) -> UsecaseResult<()> {
         .await
         .map_err(map_err)?;
     let result = migrations::runner()
+        .set_target(target)
         .set_abort_divergent(true)
         .run_async(&mut client)
         .await
