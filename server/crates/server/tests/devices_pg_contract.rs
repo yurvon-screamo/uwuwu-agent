@@ -25,7 +25,11 @@ async fn devices_crud_duplicate_edit_heartbeat_delete() {
         .await
         .expect("create first");
     let id2 = board
-        .create_device("dev-thinkpad", "Arch Linux · Ryzen 7 7840U · 32 GB", now - 60_000)
+        .create_device(
+            "dev-thinkpad",
+            "Arch Linux · Ryzen 7 7840U · 32 GB",
+            now - 60_000,
+        )
         .await
         .expect("create second");
     assert!(id2 > id1);
@@ -71,7 +75,10 @@ async fn devices_crud_duplicate_edit_heartbeat_delete() {
         .await
         .expect("edit missing"));
     assert_eq!(
-        board.heartbeat_device(999_999, now).await.expect("heartbeat missing"),
+        board
+            .heartbeat_device(999_999, now)
+            .await
+            .expect("heartbeat missing"),
         None
     );
 
