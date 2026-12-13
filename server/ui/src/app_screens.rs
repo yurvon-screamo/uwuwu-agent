@@ -270,7 +270,7 @@ impl App {
     /// «Проекты»/«Устройства» с активным по текущему экрану,
     /// «Выйти» справа. Пункты Опыт/OAuth не рендерятся мёртвыми
     /// кнопками — это контуры #2414/#2375.
-    pub(crate) fn projects_top_bar(&mut self, ui: &mut egui::Ui, devices_active: bool) {
+    pub(crate) fn projects_top_bar(&mut self, ui: &mut egui::Ui, current: Screen) {
         egui::Panel::top("projects_top")
             .frame(
                 egui::Frame::new()
@@ -311,13 +311,22 @@ impl App {
                             .corner_radius(egui::CornerRadius::ZERO);
                         ui.add(btn).clicked()
                     };
-                    if nav(ui, "Проекты", !devices_active) && devices_active {
+                    // Глобальная навигация (#2416/#2415/#2476): Проекты,
+                    // Устройства и Подключения — экраны вне workspace;
+                    // активный пункт — текущий экран.
+                    let on_projects = current == Screen::Projects;
+                    let on_devices = current == Screen::Devices;
+                    let on_connections = current == Screen::Connections;
+                    if nav(ui, "Проекты", on_projects) && !on_projects {
                         self.screen = Screen::Projects;
                         self.projects_load = ProjectsLoad::Loading;
                         self.refresh_projects();
                     }
-                    if nav(ui, "Устройства", devices_active) && !devices_active {
+                    if nav(ui, "Устройства", on_devices) && !on_devices {
                         self.open_devices();
+                    }
+                    if nav(ui, "Подключения", on_connections) && !on_connections {
+                        self.open_connections();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let out = egui::Button::new(RichText::new("Выйти").color(theme::TEXT_DIM))
