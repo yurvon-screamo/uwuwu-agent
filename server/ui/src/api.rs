@@ -165,9 +165,37 @@ pub struct CommentRow {
     pub id: i64,
     pub actor_kind: String,
     pub actor_ref: Option<String>,
+    /// Канал комментария (#2399); старые снимки без поля — вывод из актора.
+    #[serde(default)]
+    pub channel: String,
     pub body: String,
     pub reply_to: Option<i64>,
     pub created_ms: i64,
+}
+
+impl CommentRow {
+    /// Канал строки: серверное значение или вывод по `actor_kind`
+    /// (легаси-снимки до миграции #2399).
+    pub fn channel_name(&self) -> String {
+        if self.channel.is_empty() {
+            channel_of_actor(&self.actor_kind).to_string()
+        } else {
+            self.channel.clone()
+        }
+    }
+}
+
+/// Канал по роли автора — зеркало табличного бэкфилла (#2399 UC-2)
+/// для строк без серверного канала.
+pub fn channel_of_actor(actor_kind: &str) -> &'static str {
+    match actor_kind {
+        "owner" => "user",
+        "analyst" | "analyst-reviewer" => "analys",
+        "design" | "plan-reviewer" => "design",
+        "developer" | "code-quality-reviewer" => "dev",
+        "tester" | "test-reviewer" => "test",
+        _ => "system",
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

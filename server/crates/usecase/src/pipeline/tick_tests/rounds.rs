@@ -162,12 +162,16 @@ async fn verdict_wakes_marked_holder_born_before_it() {
             vec![holder],
             vec![
                 CommentRef {
+                    actor_kind: String::new(),
+                    channel: crate::ports::CommentChannel::System,
                     id: "old-seen".into(),
                     created_ms: 500,
                     database_id: None,
                     body: "старое".into(),
                 },
                 CommentRef {
+                    actor_kind: String::new(),
+                    channel: crate::ports::CommentChannel::System,
                     id: "verdict".into(),
                     created_ms: 3000,
                     database_id: None,

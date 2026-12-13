@@ -35,6 +35,20 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             card.comments = vec![comment_row(1, "developer", "Первый комментарий в карточке.")];
             app.debug_seed_card(card);
         }
+        "card-comments" => {
+            // Каналы комментариев (#2399): юзерский отдельно, пара
+            // разработчик+ревьюер кода — в одной вкладке «Разработка».
+            let mut card = task_card(2399, "Комментарии задачи по каналам");
+            card.statement = "Каналы: юзерский отдельно, пары исполнитель+ревьювер.".into();
+            card.result = "Контур каналов собран.".into();
+            card.comments = vec![
+                comment_row(1, "owner", "Вопрос владельца по задаче."),
+                comment_row(2, "developer", "Отчёт исполнителя владельцу."),
+                comment_row(3, "code-quality-reviewer", "Вердикт ревьюера кода."),
+                comment_row(4, "tester", "Отчёт тестировщика."),
+            ];
+            app.debug_seed_card(card);
+        }
         "board-card" => {
             let mut card = task_card(
                 2359,

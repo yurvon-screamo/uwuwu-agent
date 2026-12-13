@@ -306,6 +306,73 @@ pub fn schedule_label(s: &Schedule) -> String {
     }
 }
 
+/// Каноническое имя канала комментария (#2399): носитель (колонка
+/// `channel`, аргументы MCP/REST) хранит эти строки 1:1.
+pub fn channel_name(channel: uwuwu_domain::CommentChannel) -> &'static str {
+    use uwuwu_domain::CommentChannel as C;
+    match channel {
+        C::User => "user",
+        C::Analys => "analys",
+        C::Design => "design",
+        C::Dev => "dev",
+        C::Test => "test",
+        C::System => "system",
+    }
+}
+
+/// Все имена каналов одним списком (дескрипторы MCP).
+pub fn channel_enum_list() -> String {
+    uwuwu_domain::CommentChannel::ALL
+        .iter()
+        .map(|c| channel_name(*c))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// Строгий разбор имени канала (#2399): канон; пустое и неизвестное —
+/// ошибка с рецептом (граница MCP/REST отклоняет мусор до записи).
+/// Русские подписи вкладок принимаются алиасом чтения.
+pub fn parse_channel_strict(raw: &str) -> Result<uwuwu_domain::CommentChannel, String> {
+    use uwuwu_domain::CommentChannel as C;
+    let key = raw.trim().to_lowercase();
+    let found = match key.as_str() {
+        "user" | "owner" | "пользовательский" | "коммуникация с юзером" => {
+            Some(C::User)
+        }
+        "analys" | "analyst" | "аналитика" => Some(C::Analys),
+        "design" | "дизайн" => Some(C::Design),
+        "dev" | "developer" | "разработка" => Some(C::Dev),
+        "test" | "tester" | "тестирование" => Some(C::Test),
+        "system" | "система" => Some(C::System),
+        _ => None,
+    };
+    found.ok_or_else(|| format!("неизвестный канал '{raw}' ({})", channel_enum_list()))
+}
+
+/// Мягкое чтение канала с носителя: пустое/неизвестное → System
+/// (легаси-строки без колонки и мусор не притворяются пользовательскими).
+pub fn parse_channel(raw: &str) -> uwuwu_domain::CommentChannel {
+    parse_channel_strict(raw).unwrap_or_default()
+}
+
+/// Канал по роли автора (`actor_kind` носителя) — единая таблица
+/// бэкфилла (#2399 UC-2) и дефолта записи без явного канала: пары
+/// исполнитель+ревьювер по стадиям; всё без пары (system/unknown/
+/// agent/legacy/dreamer/прочее) — системный канал, не пользовательский.
+pub fn channel_of_actor_kind(actor_kind: &str) -> uwuwu_domain::CommentChannel {
+    use uwuwu_domain::CommentChannel as C;
+    match actor_kind.trim() {
+        "owner" => C::User,
+        "analyst" | "analyst-reviewer" => C::Analys,
+        "design" | "plan-reviewer" => C::Design,
+        "developer" | "code-quality-reviewer" => C::Dev,
+        "tester" | "test-reviewer" => C::Test,
+        other => parse_agent(other)
+            .and_then(uwuwu_domain::CommentChannel::of_agent)
+            .unwrap_or(C::System),
+    }
+}
+
 /// Все типы канона (порядок = порядок опций поля «Тип»).
 pub const TASK_TYPES: [TaskType; 8] = [
     TaskType::Bug,
@@ -512,6 +579,34 @@ mod tests {
         assert_eq!(complexity_name(Complexity::Regular), "regular");
         assert_eq!(complexity_name(Complexity::Low), "low");
         assert_eq!(F_COMPLEXITY, "Complexity");
+    }
+
+    #[test]
+    fn channel_names_round_trip_and_actor_backfill() {
+        use uwuwu_domain::CommentChannel as C;
+        for c in C::ALL {
+            assert_eq!(parse_channel_strict(channel_name(c)), Ok(c), "{c:?}");
+            assert_eq!(parse_channel(channel_name(c)), c);
+        }
+        assert!(parse_channel_strict("").is_err());
+        assert!(parse_channel_strict("мусор").is_err());
+        assert_eq!(parse_channel("мусор"), C::System);
+        // бэкфилл UC-2: пары по стадиям, владелец — пользовательский,
+        // безпарные — системный
+        assert_eq!(channel_of_actor_kind("owner"), C::User);
+        assert_eq!(channel_of_actor_kind("analyst"), C::Analys);
+        assert_eq!(channel_of_actor_kind("analyst-reviewer"), C::Analys);
+        assert_eq!(channel_of_actor_kind("design"), C::Design);
+        assert_eq!(channel_of_actor_kind("plan-reviewer"), C::Design);
+        assert_eq!(channel_of_actor_kind("developer"), C::Dev);
+        assert_eq!(channel_of_actor_kind("code-quality-reviewer"), C::Dev);
+        assert_eq!(channel_of_actor_kind("tester"), C::Test);
+        assert_eq!(channel_of_actor_kind("test-reviewer"), C::Test);
+        for raw in [
+            "system", "unknown", "agent", "dreamer", "tick", "legacy", "",
+        ] {
+            assert_eq!(channel_of_actor_kind(raw), C::System, "{raw}");
+        }
     }
 
     #[test]

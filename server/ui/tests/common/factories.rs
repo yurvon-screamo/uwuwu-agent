@@ -1,5 +1,5 @@
 use uwuwu_ui::api::{
-    AttachmentRow, CommentRow, ConnectionRow, CronRow, GoalRow, TaskCard, TaskRow,
+    channel_of_actor, AttachmentRow, CommentRow, ConnectionRow, CronRow, GoalRow, TaskCard, TaskRow,
 };
 
 pub fn connection_row(client_id: &str, name: &str, authorized: bool) -> ConnectionRow {
@@ -56,6 +56,7 @@ pub fn comment_row(id: i64, actor_kind: &str, body: &str) -> CommentRow {
         id,
         actor_kind: actor_kind.into(),
         actor_ref: None,
+        channel: channel_of_actor(actor_kind).to_string(),
         body: body.into(),
         reply_to: None,
         created_ms: 1_700_000_000_000,

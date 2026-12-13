@@ -1162,6 +1162,8 @@ async fn preempt_serves_spawn_newcomer_while_wakeup_continuation_holds() {
         [(
             502u64,
             vec![CommentRef {
+                actor_kind: String::new(),
+                channel: crate::ports::CommentChannel::System,
                 id: "c502".into(),
                 created_ms: 3000,
                 database_id: None,

@@ -169,3 +169,156 @@ async fn delete_with_attachment_links_to_task_and_reason_comment() {
         }
     }
 }
+
+/// #2399 (tester, дельта merges с вложениями): REST-обработчик
+/// комментария владельца в мастерском ui_comment.rs — явный канал
+/// system владельцу запрещён (400, записи нет), валидный канал
+/// пишется в носитель как есть.
+#[tokio::test]
+async fn owner_comment_channel_system_refused_valid_written() {
+    let Some(url) = stand_env() else {
+        return;
+    };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dbname = format!("uwuwu_ownchan_{}_{nanos}", std::process::id());
+    let admin = crate::db::open_pool(&url).expect("admin pool");
+    {
+        let client = admin.get().await.expect("admin client");
+        client
+            .execute(&format!("CREATE DATABASE \"{dbname}\""), &[])
+            .await
+            .expect("create test database");
+    }
+    admin.close();
+    let test_url = {
+        let (base, query) = match url.find('?') {
+            Some(i) => (&url[..i], &url[i..]),
+            None => (&url[..], ""),
+        };
+        format!(
+            "{}/{dbname}{query}",
+            &base[..base.rfind('/').expect("db path")]
+        )
+    };
+    crate::db::migrations::migrate(&test_url)
+        .await
+        .expect("миграции");
+    let pool = crate::db::open_pool(&test_url).expect("test pool");
+    let pg = Arc::new(crate::board::PostgresBoard::new(
+        pool.clone(),
+        vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+    ));
+    async {
+        let task = pg
+            .create_issue(
+                "Задачи uwuwu",
+                "uwuwu",
+                "Канал владельца REST",
+                "## Постановка\n\nТело.",
+                Some("Feature"),
+            )
+            .await
+            .expect("create task");
+        let store: Arc<dyn uwuwu_usecase::BlobStore> =
+            Arc::new(crate::s3::MemoryBlobStore::default());
+        let att = Arc::new(uwuwu_usecase::AttachmentUseCase::ready(
+            store,
+            pg.clone(),
+            blob_limits(),
+            "https://example.test".to_string(),
+        ));
+        let sessions = Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+            StubSessions,
+        )));
+        let clock: Arc<dyn uwuwu_usecase::Clock> = Arc::new(crate::clock::SystemClock);
+        let writer = Arc::new(TaskWriteUseCase {
+            board: pg.clone(),
+            fields: pg.clone(),
+            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+            clock: clock.clone(),
+            state: Arc::new(StubState),
+        });
+        let crons = Arc::new(uwuwu_usecase::CronUseCase::new(
+            Arc::new(StubWiki),
+            sessions.clone(),
+            clock.clone(),
+            Arc::new(models_fixture()),
+            Default::default(),
+            7,
+            Arc::new(StubCronState::default()),
+        ));
+        let ui_state = Arc::new(UiState {
+            pg: pg.clone(),
+            writer,
+            sessions,
+            wiki: Arc::new(StubWiki),
+            crons,
+            attachments: att.clone(),
+            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+        });
+        let state = Arc::new(crate::api::http::AppState {
+            mode: "test",
+            wiki_db: None,
+            gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
+            login_password: None,
+            web_login_limiter: Arc::new(crate::api::oauth::IpLimiter::new(
+                10,
+                900_000,
+                Arc::new(crate::clock::SystemClock),
+            )),
+            ui: Some(ui_state),
+            attachments: Some(att),
+            oauth: None,
+        });
+        let app = crate::api::http::router(state);
+        let post = |payload: serde_json::Value| {
+            app.clone().oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/tasks/{task}/comments"))
+                    .header("cookie", "oc_gate=test-hash")
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+        };
+        // System владельцу запрещён до записи.
+        let res = post(json!({ "text": "в system", "channel": "system" }))
+            .await
+            .expect("post system");
+        assert_eq!(
+            res.status(),
+            StatusCode::BAD_REQUEST,
+            "system владельцу — 400"
+        );
+        assert!(
+            pg.latest_comments(task).await.expect("лента").is_empty(),
+            "отказ до записи: комментария нет"
+        );
+        // Валидный явный канал пишется как есть.
+        let res = post(json!({ "text": "в dev", "channel": "dev" }))
+            .await
+            .expect("post dev");
+        assert_eq!(res.status(), StatusCode::OK, "валидный канал — 200");
+        let win = pg
+            .comments_window_channel(task, 0, 5, uwuwu_usecase::CommentChannel::Dev)
+            .await
+            .expect("окно dev");
+        assert_eq!(win.total, 1);
+        assert_eq!(win.comments[0].body, "в dev");
+    }
+    .await;
+    if let Ok(admin) = crate::db::open_pool(&url) {
+        if let Ok(client) = admin.get().await {
+            let _ = client
+                .execute(
+                    &format!("DROP DATABASE IF EXISTS \"{dbname}\" WITH (FORCE)"),
+                    &[],
+                )
+                .await;
+        }
+    }
+}

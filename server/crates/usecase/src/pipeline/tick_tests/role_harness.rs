@@ -932,6 +932,8 @@ pub(super) fn listed_sighting(sessions: &FakeSessions, id: &str) {
 /// (seen не пишется при отклонённой доставке — ретрай бесконечен).
 pub(super) fn foreign_comment() -> Vec<CommentRef> {
     vec![CommentRef {
+        actor_kind: String::new(),
+        channel: crate::ports::CommentChannel::System,
         id: "c1".into(),
         created_ms: 1999,
         database_id: None,

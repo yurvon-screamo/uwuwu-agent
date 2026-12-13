@@ -16,6 +16,21 @@ impl PostgresBoard {
         actor_kind: &str,
         reply_to: Option<i64>,
     ) -> UsecaseResult<PostedComment> {
+        self.post_comment_as_channel(number, body, actor_kind, reply_to, None)
+            .await
+    }
+
+    /// Комментарий с явным актором и каналом (#2399): канал ответа —
+    /// канал цели reply (тред не переезжает); без reply — явный канал
+    /// или вывод по актору.
+    pub async fn post_comment_as_channel(
+        &self,
+        number: u64,
+        body: &str,
+        actor_kind: &str,
+        reply_to: Option<i64>,
+        channel: Option<uwuwu_usecase::CommentChannel>,
+    ) -> UsecaseResult<PostedComment> {
         if body.trim().is_empty() {
             return Err(uwuwu_usecase::UsecaseError::Board(
                 "postgres board: пустой комментарий отклонён".into(),
@@ -24,13 +39,24 @@ impl PostgresBoard {
         let mut client = self.pool.get().await.map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
+        // Приоритет канала един с MCP-путём (#2399 ревью): явный >
+        // канал цели ответа > вывод по актору. Явный канал интерфейса
+        // форма считает сама (цель ответа), расхождения нет.
+        let mut reply_channel = None;
         if let Some(rid) = reply_to {
             let owner_row = tx
-                .query_opt("SELECT number FROM task_comments WHERE id = $1", &[&rid])
+                .query_opt(
+                    "SELECT number, channel FROM task_comments WHERE id = $1",
+                    &[&rid],
+                )
                 .await
                 .map_err(db::map_err)?;
             match owner_row {
-                Some(r) if r.get::<_, i64>("number") == number as i64 => {}
+                Some(r) if r.get::<_, i64>("number") == number as i64 => {
+                    reply_channel = Some(uwuwu_usecase::parse_channel(
+                        r.get::<_, String>("channel").as_str(),
+                    ));
+                }
                 _ => {
                     return Err(uwuwu_usecase::UsecaseError::Board(format!(
                         "reply_to #{rid} не принадлежит задаче #{number}"
@@ -38,11 +64,21 @@ impl PostgresBoard {
                 }
             }
         }
+        let effective = channel
+            .or(reply_channel)
+            .unwrap_or_else(|| uwuwu_usecase::channel_of_actor_kind(actor_kind));
         let node_id = format!("task-comment-{}", uuid::Uuid::new_v4());
         let row = tx
             .query_one(
-                "INSERT INTO task_comments (node_id, number, actor_kind, body, reply_to)                  VALUES ($1, $2, $3, $4, $5) RETURNING id",
-                &[&node_id, &(number as i64), &actor_kind, &body, &reply_to],
+                "INSERT INTO task_comments (node_id, number, actor_kind, channel, body, reply_to)                  VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+                &[
+                    &node_id,
+                    &(number as i64),
+                    &actor_kind,
+                    &uwuwu_usecase::channel_name(effective).to_string(),
+                    &body,
+                    &reply_to,
+                ],
             )
             .await
             .map_err(db::map_err)?;
@@ -61,6 +97,7 @@ impl PostgresBoard {
             node_id,
             database_id: Some(id as u64),
             html_url: String::new(),
+            channel: effective,
         })
     }
 

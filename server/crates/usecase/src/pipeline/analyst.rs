@@ -411,6 +411,10 @@ pub(crate) fn analyst_prompt(project: &str, rows: &[&Task]) -> String {
     format!(
         "{marker} — rows in Analys, the whole batch:\n\n{list}\n\
          Methodology: agents/analyst.md (loaded by opencode as your agent definition).\n\
+         Comment channels (#2399): every pair comment MUST pass channel: \"analys\" explicitly\n\
+         (the analyst wave has no slot cell, so the session default cannot resolve the pair);\n\
+         owner communication — channel \"user\". Read context with task_get comments_channel:\n\
+         \"analys\" for the pair thread and \"user\" for the owner thread.\n\
          Act per that methodology for every row.\n\
          After an owner reply in chat, fix it verbatim in the body/thread and pass\n\
          owner_answer with the source status when clearing Needs attention."
