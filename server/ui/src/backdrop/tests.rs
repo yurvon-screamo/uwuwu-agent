@@ -37,7 +37,13 @@ fn orb_budget_and_disc_profile() {
         .collect();
     assert!(alphas.windows(2).all(|p| p[0] >= p[1]), "{alphas:?}");
     assert_eq!(*alphas.last().unwrap(), 0);
-    assert!(alphas[10] > 0, "плато до 0.55: {alphas:?}");
+    // Пик плато диска — стоп эталона 26 байт (10%): приглушение
+    // диска ловится здесь, а не только снимковым контуром (#2441).
+    assert!(
+        (20..=26).contains(&alphas[10]),
+        "плато до 0.55: {} байт вне диапазона эталона: {alphas:?}",
+        alphas[10]
+    );
     // Стеклянные: альфа после пика не растёт — класс колец ревью (#2441).
     for (i, (_, _, _, stops, glass)) in orb_specs(1440.0, 900.0).iter().enumerate() {
         if !glass {
@@ -69,12 +75,14 @@ fn glass_tail_starts_at_prev_stop_alpha_and_fades() {
         }
         // Arrange: стык градиента и хвоста — предпоследний стоп меша.
         let (join_frac, join_alpha) = stops[stops.len() - 2];
-        // Абсолютная величина стыка: альфа предпоследнего стопа
-        // CSS-градиента орб — единицы байт, не пик градиента.
-        assert!(
-            (5..=12).contains(&join_alpha.a()),
-            "орб {i}: стык {} байт вне диапазона стопов эталона",
-            join_alpha.a()
+        // Точная величина стыка: альфа предпоследнего стопа
+        // CSS-градиента каждого орба (8/9/7 байт по эталону) —
+        // гребень al(mid, 10) раунда ревью этим пином не проходит.
+        let expected_join = [8, 9, 7][i - 3];
+        assert_eq!(
+            join_alpha.a(),
+            expected_join,
+            "орб {i}: стык хвоста не равен предпоследнему стопу эталона"
         );
         let at = |f: f32| stop_color(stops, f).a() as i16;
         // Act + Assert: на стыке альфа профиля равна альфе стопа
@@ -119,9 +127,15 @@ fn orb_radius_scales_and_glass_floor_holds() {
 /// роняют альфу скачком — кромки диска глазом не видно (#2441).
 #[test]
 fn orb_mesh_is_valid_without_hard_alpha_step() {
-    for (i, (_, _, radius, stops, _)) in orb_specs(1440.0, 900.0).iter().enumerate() {
-        // Arrange + Act
-        let mesh = orb_mesh(Pos2::ZERO, *radius, stops, RING_STEP, SEGMENTS);
+    for (i, (_, _, radius, stops, glass)) in orb_specs(1440.0, 900.0).iter().enumerate() {
+        // Arrange + Act: параметры меша — те же пары, что paint
+        // выбирает по флагу семейства (стеклянные мельче).
+        let (step, segs) = if *glass {
+            (GLASS_RING_STEP, GLASS_SEGMENTS)
+        } else {
+            (RING_STEP, SEGMENTS)
+        };
+        let mesh = orb_mesh(Pos2::ZERO, *radius, stops, step, segs);
         // Assert: индексы внутри вершин, треугольники не пустые.
         assert!(!mesh.vertices.is_empty(), "орб {i}: пустой меш");
         assert!(!mesh.indices.is_empty(), "орб {i}: нет треугольников");
@@ -131,15 +145,23 @@ fn orb_mesh_is_valid_without_hard_alpha_step() {
                 .all(|&v| (v as usize) < mesh.vertices.len()),
             "орб {i}: индекс за вершинами"
         );
-        // Шаг альфы на 0.02 радиуса не превышает 6 байт нигде,
-        // включая кромку у прозрачного последнего стопа.
-        let prof: Vec<i16> = (0..=50)
-            .map(|k| stop_color(stops, k as f32 / 50.0).a() as i16)
+        // Шаг альфы между соседними кольцами фактического меша
+        // (центр и первая вершина каждого кольца) не больше
+        // 6 байт нигде, включая кромку у прозрачного последнего
+        // стопа: регрессия в генерации долей колец этим ловится.
+        let rings = (mesh.vertices.len() - 1) / segs;
+        let ring_alphas: Vec<i16> = std::iter::once(mesh.vertices[0].color.a() as i16)
+            .chain((0..rings).map(|r| mesh.vertices[1 + r * segs].color.a() as i16))
             .collect();
-        for w in prof.windows(2) {
+        assert!(
+            ring_alphas.len() > 2,
+            "орб {i}: колец слишком мало: {}",
+            ring_alphas.len()
+        );
+        for w in ring_alphas.windows(2) {
             assert!(
                 (w[0] - w[1]).abs() <= 6,
-                "орб {i}: жёсткий шаг {}->{}",
+                "орб {i}: жёсткий шаг между кольцами {}->{}",
                 w[0],
                 w[1]
             );
