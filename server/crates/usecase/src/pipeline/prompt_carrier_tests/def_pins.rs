@@ -450,3 +450,71 @@ fn tester_def_pins_coverage_pin_red_proof() {
         ],
     );
 }
+
+/// uwuwu#2436: закрытие замечаний после ревью аналитики — поименованный
+/// список в комментарии закрытия, якорь ровно один раз в поименованном
+/// разделе; до-правковая подстрока якорем не считается.
+#[test]
+fn analyst_def_pins_closed_remarks_named_list_2436() {
+    let analyst = agent_doc("analyst");
+    assert_clauses(
+        &analyst,
+        "analyst",
+        &[
+            "Closing remarks after analytics review (uwuwu#2436): a claim «замечания закрыты» is invalid without a named list in the closing comment (channel analys, the same comment as the verdict), not in the body.",
+            "Each line: remark (verbatim excerpt or ID) → body section → anchor.",
+            "The anchor is a verbatim substring of the inserted text occurring **exactly once** in the body and inside the named section; a substring already present before the edit (a quote in the statement, a generic phrasing) does not count — extend the candidate with context until it occurs once.",
+            "After writing the body, re-read it live via `task_get`, save it to a temp file and count each anchor (`grep -o` on the file: exactly 1) and its section (the anchor after the named section heading); the comment line carries «вхождений: 1, раздел: X».",
+            "An eyes-only check without an anchor and a paraphrase of the remark do not count.",
+        ],
+    );
+}
+
+/// uwuwu#2436: встречная проверка ревьюера аналитики по тем же якорям —
+/// тот же подсчёт по живому телу, список не заменяет встречный поиск.
+#[test]
+fn analyst_reviewer_def_pins_closed_remarks_2436() {
+    let reviewer = agent_doc("analyst-reviewer");
+    assert_clauses(
+        &reviewer,
+        "analyst-reviewer",
+        &[
+            "**Closed remarks** (uwuwu#2436) — the closing comment has no named list (remark → body section → anchor); or an anchor occurs not exactly once in the live body, sits outside the named section, is a paraphrase, or was already present before the edit — repeat the same count on the live body (`task_get` → temp file → `grep -o`: exactly 1, and the anchor after the named section heading) — request_changes.",
+            "The list replaces a full re-read, not the counter-check.",
+        ],
+    );
+}
+
+/// uwuwu#2436: перезамер чисел прозы тела после слияния с мастером —
+/// три части доказательства в секции «Отчёт инженера» тела, grep старого
+/// значения с контекстным якорем метрики пуст до заявления.
+#[test]
+fn developer_def_pins_body_number_remeasurement_2436() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &[
+            "Body-number re-measurement (uwuwu#2436): on trigger B — after a merge/rebase with master bringing new source data, or on a «сверено построчно / пересчитано» claim — the body's «## Отчёт инженера» section (not the PR comment, which only links to it) carries three parts:",
+            "(1) the recount command verbatim from the source;",
+            "(2) its output for each prose number (bullets and paragraphs outside generated tables; generated tables are covered by the command output as a whole, not per-cell)",
+            "(3) the shifted list «metric · was · became · body places» — or an explicit «сдвинувшихся нет» with the command and its output.",
+            "Before the claim, grep the old value in the live body (body from `task_get` into a temp file) with the metric's context anchor — it must be empty; a bare number without context does not count.",
+        ],
+    );
+}
+
+/// uwuwu#2436: независимый пересчёт чисел прозы тестером по той же
+/// команде; доказательство читается из секции «Отчёт инженера» тела.
+#[test]
+fn tester_def_pins_body_number_recount_2436() {
+    let tester = agent_doc("tester");
+    assert_clauses(
+        &tester,
+        "tester",
+        &[
+            "For qa rows with prose numbers in the body (uwuwu#2436): independently recount the prose numbers (bullets and paragraphs outside generated tables) on the main scenario with the same command, and read the evidence from the body's «Отчёт инженера» section — the recount command verbatim, its output per prose number, and the shifted list «metric · was · became · body places»; a mismatch is a fail under the non-reproducible-verification clause below. Do not rewrite the body.",
+            "The body's prose numbers do not reproduce from the source recount, or the «Отчёт инженера» recount evidence (command, output, shifted list) is missing (uwuwu#2436).",
+        ],
+    );
+}

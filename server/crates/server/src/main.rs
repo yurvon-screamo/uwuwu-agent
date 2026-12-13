@@ -951,6 +951,26 @@ async fn run(
             boards: boards_cfg.clone(),
         })
     });
+    // OAuth 2.1 для MCP-клиентов (#1814): единственный гейт /mcp
+    // (#2318). Секция [oauth] отсутствует — None: /mcp fail-closed 401.
+    // Секция без env не доезжает сюда: secrets() отказал на старте.
+    // Сборка OAuth-контура — до AppState (#2375): сервер целиком
+    // кладётся полем `oauth` для обработчиков управления.
+    let mut mcp_oauth = None;
+    let mut oauth_server = None;
+    let mut oauth_routes_opt = None;
+    if let (Some(oauth_cfg), Some(password)) = (&cfg.oauth, &secrets.oauth_login_password) {
+        let (oauth_routes, gate, server) = api::build_oauth(
+            oauth_cfg,
+            password,
+            clock.clone(),
+            &cfg.state_path(&config_path),
+        )
+        .await?;
+        oauth_routes_opt = Some(oauth_routes);
+        mcp_oauth = Some(gate);
+        oauth_server = Some(server);
+    }
     let http_state = Arc::new(api::AppState {
         mode: mode_label,
         wiki_db: wiki_pool.clone(),
@@ -963,22 +983,11 @@ async fn run(
         )),
         ui: ui_state,
         attachments: attachments_ready.then(|| attachments_usecase.clone()),
+        oauth: oauth_server,
     });
-    // OAuth 2.1 для MCP-клиентов (#1814): единственный гейт /mcp
-    // (#2318). Секция [oauth] отсутствует — None: /mcp fail-closed 401.
-    // Секция без env не доезжает сюда: secrets() отказал на старте.
     let mut app = api::http_router(http_state);
-    let mut mcp_oauth = None;
-    if let (Some(oauth_cfg), Some(password)) = (&cfg.oauth, &secrets.oauth_login_password) {
-        let (oauth_routes, gate) = api::build_oauth(
-            oauth_cfg,
-            password,
-            clock.clone(),
-            &cfg.state_path(&config_path),
-        )
-        .await?;
+    if let Some(oauth_routes) = oauth_routes_opt {
         app = app.merge(oauth_routes);
-        mcp_oauth = Some(gate);
     }
     let mcp_state = Arc::new(api::McpState {
         tools: tool_hub,

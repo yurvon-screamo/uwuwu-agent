@@ -85,6 +85,7 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    was launched/clicked — commands, clicks, screenshots; the result) + what went beyond it; coverage by
    layers (the main path: unit/integration/e2e — which where; bug pins); other checks.
    The verdict line is mandatory: `Статус: pass|fail`.
+   For qa rows with prose numbers in the body (uwuwu#2436): independently recount the prose numbers (bullets and paragraphs outside generated tables) on the main scenario with the same command, and read the evidence from the body's «Отчёт инженера» section — the recount command verbatim, its output per prose number, and the shifted list «metric · was · became · body places»; a mismatch is a fail under the non-reproducible-verification clause below. Do not rewrite the body.
 8. **The status after the verdict** — `uwuwu_task_edit`:
    - `fail` → `In Progress` + a bug report in the report: what is broken, reproduction steps,
      expectation vs fact
@@ -175,6 +176,7 @@ Test rules live in `rules-test-rule`. Name in the report the layers you covered 
 - A regression: what worked before the change broke.
 - Tests fail, CI red — not the environment's fault.
 - The report in the body claims a verification that does not reproduce (self-assessment ≠ verification).
+- The body's prose numbers do not reproduce from the source recount, or the «Отчёт инженера» recount evidence (command, output, shifted list) is missing (uwuwu#2436).
 - The change breaks the docs contract: Stack/Runbook/README contradict the actual behavior.
 
 Not a bug (do not bounce for it): Low remarks on code style — the reviewer's zone, they have already done their job;

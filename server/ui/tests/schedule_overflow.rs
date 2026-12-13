@@ -1,0 +1,213 @@
+//! Мобильный overflow вкладки «Расписание» на 390 (#2420): шапка
+//! страницы и строки крона целиком внутри вьюпорта, кнопка удаления
+//! достижима кликом. До фикса ряды жили в одном `ui.horizontal` без
+//! переноса — egui срезал правый край за вьюпортом. Десктопный ряд,
+//! влезающий в одну строку, обязан остаться одной строкой.
+mod common;
+
+use common::{cron_row, goal_row, UiTest, DESKTOP};
+
+/// Длинный заголовок эталона дизайна и самое широкое реальное
+/// значение даты формата `fmt_dt_short` (план #2420, срез 0).
+const TITLE: &str = "Еженедельная чистка и компактизация персоны владельца";
+const NAME: &str = "weekly-cleanup";
+const LAST_MS: i64 = 1_796_114_700_000; // 01.12 08:45
+const NEXT_MS: i64 = 1_796_180_400_000; // 02.12 03:00
+const MOBILE_390: egui::Vec2 = egui::vec2(390.0, 1173.0);
+
+fn seeded_cron() -> uwuwu_ui::api::CronRow {
+    let mut c = cron_row(NAME, TITLE, "0 12 1 * *");
+    c.last_fire_ms = Some(LAST_MS);
+    c.next_fire_ms = Some(NEXT_MS);
+    c
+}
+
+fn schedule_ui(size: egui::Vec2, crons: Vec<uwuwu_ui::api::CronRow>) -> UiTest {
+    let mut ui = UiTest::new(size);
+    ui.seed(move |app| app.debug_seed_crons(crons));
+    ui.settle();
+    ui
+}
+
+fn assert_inside(ui: &UiTest, viewport: egui::Vec2, label: &str) {
+    let rect = ui.rect_label(label);
+    assert!(
+        rect.left() >= -1.0
+            && rect.right() <= viewport.x + 1.0
+            && rect.top() >= -1.0
+            && rect.bottom() <= viewport.y + 1.0,
+        "«{label}» срезано краем вьюпорта {viewport:?}: {rect:?}"
+    );
+}
+
+#[test]
+fn mobile_390_schedule_header_and_cron_row_inside_delete_clickable() {
+    let mut ui = schedule_ui(MOBILE_390, vec![seeded_cron()]);
+    for label in [
+        "＋ Расписание",
+        "Прошлый:",
+        "01.12 08:45",
+        "Следующий:",
+        "02.12 03:00",
+    ] {
+        assert_inside(&ui, MOBILE_390, label);
+    }
+    let edit = format!("Редактировать расписание: {TITLE}");
+    let del = format!("Удалить расписание: {TITLE}");
+    assert_inside(&ui, MOBILE_390, &edit);
+    assert_inside(&ui, MOBILE_390, &del);
+    // Длинный заголовок не должен уходить под иконки строки.
+    let title_rect = ui.rect_label(TITLE);
+    assert!(
+        !title_rect.intersects(ui.rect_label(&edit)) && !title_rect.intersects(ui.rect_label(&del)),
+        "иконки строки перекрывают заголовок крона: заголовок {title_rect:?}"
+    );
+    // Достижимость, не только видимость: клик уходит в DELETE.
+    ui.click_label(&del);
+    assert!(
+        ui.request_paths()
+            .iter()
+            .any(|p| p == &format!("DELETE /api/crons/{NAME}")),
+        "DELETE-крона не ушёл: {:?}",
+        ui.request_paths()
+    );
+}
+
+#[test]
+fn mobile_390_schedule_empty_header_button_inside() {
+    let ui = schedule_ui(MOBILE_390, vec![]);
+    assert_inside(&ui, MOBILE_390, "＋ Расписание");
+}
+
+#[test]
+fn mobile_390_goals_header_button_inside() {
+    let mut ui = UiTest::new(MOBILE_390);
+    ui.seed(|app| app.debug_seed_goals(vec![goal_row(1, "Цель-", "open")]));
+    ui.settle();
+    assert_inside(&ui, MOBILE_390, "＋ Цель");
+}
+
+/// Точность замера кнопки у порога (план #2420, урок #2393):
+/// ширины 390/1440 границу не проверяют. Порог найден пробой на
+/// срезе 0 (наименьшая ширина с RTL-кнопкой в строке заголовка);
+/// пинятся обе стороны ±2px: недооценка ширины на стороне «плюс»
+/// оставит RTL-кнопку шире остатка — она пересечёт счётчик.
+fn assert_header_branch(ui: &UiTest, width: f32, btn: &str, chip: &str, same_row: bool) {
+    let viewport = egui::vec2(width, 900.0);
+    assert_inside(ui, viewport, btn);
+    let btn_rect = ui.rect_label(btn);
+    let chip_rect = ui.rect_label(chip);
+    assert!(
+        !btn_rect.intersects(chip_rect),
+        "кнопка шапки пересекает счётчик на ширине {width}: кнопка {btn_rect:?}, счётчик {chip_rect:?}"
+    );
+    if same_row {
+        assert!(
+            (btn_rect.top() - chip_rect.top()).abs() < 20.0,
+            "ширина {width} — сторона «влезает»: кнопка обязана быть в строке заголовка"
+        );
+    } else {
+        assert!(
+            btn_rect.top() > chip_rect.bottom(),
+            "ширина {width} — сторона «перенос»: кнопка обязана лежать целиком ниже заголовка"
+        );
+    }
+}
+
+#[test]
+fn schedule_header_button_threshold_both_sides() {
+    // Порог «Расписания» — 327px (проба на базе после #758).
+    for (width, same_row) in [(325.0, false), (329.0, true)] {
+        let ui = schedule_ui(egui::vec2(width, 900.0), vec![seeded_cron()]);
+        assert_header_branch(&ui, width, "＋ Расписание", "1 задача", same_row);
+    }
+}
+
+#[test]
+fn goals_header_button_threshold_both_sides() {
+    // Порог «Целей» — 242px: видимый текст другой, порог другой.
+    for (width, same_row) in [(240.0, false), (244.0, true)] {
+        let mut ui = UiTest::new(egui::vec2(width, 900.0));
+        ui.seed(|app| app.debug_seed_goals(vec![goal_row(1, "Цель-", "open")]));
+        ui.settle();
+        assert_header_branch(&ui, width, "＋ Цель", "1 цель", same_row);
+    }
+}
+
+/// Постановка #2420: срезана была правая часть строк, включая
+/// кнопку «Удалить» второй строки. Пин на одну строку этого не
+/// ловит: вторая строка обязана держать свои иконки, мету и
+/// клик удаления внутри 390 так же, как первая.
+#[test]
+fn mobile_390_second_cron_row_icons_meta_inside_delete_clickable() {
+    // Arrange
+    let mut second = cron_row(
+        "hourly-sync",
+        "Часовой синк и дедупликация вложений персоны",
+        "0 * * * *",
+    );
+    second.last_fire_ms = Some(1_795_941_900_000); // LAST_MS - 2 дня: 29.11 08:45
+    second.next_fire_ms = Some(1_796_266_800_000); // NEXT_MS + 1 день: 03.12 03:00
+    let mut ui = schedule_ui(MOBILE_390, vec![seeded_cron(), second]);
+
+    // Assert: иконки и мета второй строки целиком во вьюпорте,
+    // заголовок не уходит под иконки.
+    let edit = "Редактировать расписание: Часовой синк и дедупликация вложений персоны";
+    let del = "Удалить расписание: Часовой синк и дедупликация вложений персоны";
+    for label in [edit, del, "29.11 08:45", "03.12 03:00"] {
+        assert_inside(&ui, MOBILE_390, label);
+    }
+    let title_rect = ui.rect_label("Часовой синк и дедупликация вложений персоны");
+    assert!(
+        !title_rect.intersects(ui.rect_label(edit)) && !title_rect.intersects(ui.rect_label(del)),
+        "иконки второй строки перекрывают её заголовок: {title_rect:?}"
+    );
+
+    // Act + Assert: клик удаления второй строки уходит в DELETE.
+    ui.click_label(del);
+    assert!(
+        ui.request_paths()
+            .iter()
+            .any(|p| p == "DELETE /api/crons/hourly-sync"),
+        "DELETE второй строки не ушёл: {:?}",
+        ui.request_paths()
+    );
+}
+
+/// Ветка переноса кнопки шапки (ширина уже порога): кнопка обязана
+/// не только лежать целиком ниже заголовка, но и открывать модалку
+/// — иначе перенос превращает действие в мёртвый пиксель.
+#[test]
+fn wrapped_schedule_header_button_below_threshold_opens_cron_modal() {
+    // Arrange: 325px — сторона «перенос» порога «Расписания» (327px).
+    let mut ui = schedule_ui(egui::vec2(325.0, 900.0), vec![seeded_cron()]);
+
+    // Act
+    ui.click_label("＋ Расписание");
+    ui.harness.run_steps(30);
+    ui.settle();
+
+    // Assert
+    assert!(
+        ui.has_label("Новая задача расписания"),
+        "перенесённая кнопка шапки «Расписание» не открыла модалку крона"
+    );
+}
+
+#[test]
+fn desktop_schedule_header_and_meta_row_stay_one_line() {
+    let ui = schedule_ui(DESKTOP, vec![seeded_cron()]);
+    assert_inside(&ui, DESKTOP, "＋ Расписание");
+    // Верхушку строки шапки даёт счётчик: лейбл «Расписание» дублируется
+    // кнопкой вкладки в сайдбаре, однозначного узла у заголовка нет.
+    let chip_top = ui.rect_label("1 задача").top();
+    assert!(
+        (ui.rect_label("＋ Расписание").top() - chip_top).abs() < 20.0,
+        "на десктопе кнопка шапки обязана остаться в строке заголовка"
+    );
+    assert_eq!(
+        ui.rect_label("Следующий:").top(),
+        ui.rect_label("Прошлый:").top(),
+        "на десктопе мета-ряд крона обязан остаться одной строкой"
+    );
+}

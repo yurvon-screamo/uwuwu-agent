@@ -21,6 +21,7 @@ fn app_with(att: Arc<AttachmentUseCase>) -> axum::Router {
         )),
         ui: None,
         attachments: Some(att),
+        oauth: None,
     });
     super::super::http::router(state)
 }
@@ -278,6 +279,7 @@ fn upload_app() -> axum::Router {
         )),
         ui: Some(ui_state),
         attachments: Some(att),
+        oauth: None,
     });
     super::super::http::router(state)
 }

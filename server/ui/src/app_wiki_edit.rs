@@ -3,7 +3,7 @@
 
 use super::app::App;
 use super::app_wiki::WikiCtx;
-use crate::fields::text_field;
+use crate::fields::{text_field, TextFieldCfg};
 use crate::theme;
 use crate::widgets;
 use crate::wiki::{candidate_slug, normalize_path, WikiEdit};
@@ -86,8 +86,26 @@ impl App {
             .color(theme::TEXT),
         );
         ui.add_space(6.0);
-        text_field(ui, "Заголовок", &mut edit.title, false, true);
-        text_field(ui, "Путь", &mut edit.path, true, true);
+        text_field(
+            ui,
+            TextFieldCfg {
+                label: "Заголовок",
+                mono: false,
+                enabled: true,
+                hint: "",
+            },
+            &mut edit.title,
+        );
+        text_field(
+            ui,
+            TextFieldCfg {
+                label: "Путь",
+                mono: true,
+                enabled: true,
+                hint: "",
+            },
+            &mut edit.path,
+        );
         crate::fields::field(ui, "Содержимое", |ui, lab| {
             let resp = ui.add(
                 egui::TextEdit::multiline(&mut edit.body)

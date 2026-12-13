@@ -129,6 +129,7 @@ async fn delete_with_attachment_links_to_task_and_reason_comment() {
             )),
             ui: Some(ui_state),
             attachments: Some(att.clone()),
+            oauth: None,
         });
         let app = crate::api::http::router(state);
         let url_text = att.public_url(&placed.id).expect("url");
@@ -272,6 +273,7 @@ async fn owner_comment_channel_system_refused_valid_written() {
             )),
             ui: Some(ui_state),
             attachments: Some(att),
+            oauth: None,
         });
         let app = crate::api::http::router(state);
         let post = |payload: serde_json::Value| {

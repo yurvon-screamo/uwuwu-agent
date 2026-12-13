@@ -137,3 +137,32 @@ fn experience_edit_snapshot() {
 fn experience_new_snapshot() {
     run_snapshot_by_id("experience-new");
 }
+// Вкладка «Подключения» и её модалки (#2375).
+#[test]
+fn connections_desktop_snapshot() {
+    run_snapshot_by_id("connections-desktop");
+}
+#[test]
+fn connections_empty_snapshot() {
+    run_snapshot_by_id("connections-empty");
+}
+#[test]
+fn connections_error_snapshot() {
+    run_snapshot_by_id("connections-error");
+}
+#[test]
+fn connections_mobile_snapshot() {
+    run_snapshot_by_id("connections-mobile");
+}
+#[test]
+fn connection_register_modal_snapshot() {
+    run_snapshot_by_id("connection-register-modal");
+}
+#[test]
+fn connection_registered_modal_snapshot() {
+    run_snapshot_by_id("connection-registered-modal");
+}
+#[test]
+fn connection_delete_modal_snapshot() {
+    run_snapshot_by_id("connection-delete-modal");
+}

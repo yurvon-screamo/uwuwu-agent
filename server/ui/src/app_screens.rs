@@ -64,7 +64,9 @@ impl App {
         let lab = widgets::field_label(ui, "Пароль");
         let edit = egui::TextEdit::singleline(&mut self.login_password)
             .password(true)
-            .hint_text("Пароль")
+            // Приглушённая подсказка (#2443), иначе hint совпадает с
+            // введённым текстом по цвету и читается как значение.
+            .hint_text(egui::RichText::new("Пароль").color(theme::TEXT_DIM))
             .desired_width(f32::INFINITY);
         let resp = ui.add(edit).labelled_by(lab.id);
         let enter = resp.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter));
@@ -143,6 +145,11 @@ impl App {
         self.card = None;
         self.project_selector_open = false;
         self.projects_load = ProjectsLoad::Loading;
+        self.registered_secret = None;
+        self.delete_confirm = None;
+        self.connection_modal.open = false;
+        self.connection_error = None;
+        self.connections_load = super::app::ConnectionsLoad::Loading;
     }
 
     /// Ошибка Done(Err) (#2416): Some(ошибка) — не обработана здесь,
@@ -153,11 +160,22 @@ impl App {
     /// Workspace), поэтому чужие флаги по одному bool не сбрасываются
     /// (ревью #2416, Low про гонку флагов).
     pub(crate) fn on_done_error(&mut self, e: String) -> Option<String> {
+        use super::app::SaveKind;
         if e.starts_with("HTTP 401") && self.screen != Screen::Login {
             self.enter_login_on_401();
             return None;
         }
         self.awaiting_comment = false;
+        // Ошибка контура подключений (#2375): модалка остаётся
+        // открытой с вводом целым, текст ошибки живёт в ней.
+        if matches!(
+            self.save_pending,
+            Some(SaveKind::Connection) | Some(SaveKind::ConnectionDelete)
+        ) {
+            self.save_pending = None;
+            self.connection_error = Some(crate::api::connection_error_text(&e));
+            return None;
+        }
         self.save_pending = None;
         if self.screen == Screen::Projects && self.projects_in_flight {
             self.projects_in_flight = false;
@@ -200,6 +218,14 @@ impl App {
                 }
                 self.reason_modal.open = false;
                 self.reason_modal.attach.clear();
+            }
+            // Регистрация подключения завершается Msg::Registered,
+            // а не Done: ветка страхует от закрытого совпадения.
+            Some(SaveKind::Connection) => {}
+            Some(SaveKind::ConnectionDelete) => {
+                self.delete_confirm = None;
+                self.connection_error = None;
+                self.refresh_connections();
             }
             None => {}
         }
@@ -290,7 +316,20 @@ impl App {
     }
 
     fn projects_body(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(20.0);
+        // Вертикальное центрирование блока при малом числе проектов
+        // (#2443 L4): блок (шапка ~110px + сетка по строкам ~84px)
+        // ставится в середину доступной высоты; длинный список —
+        // без сдвига (кламп снизу в 20px базового отступа).
+        let center_pad =
+            if matches!(self.projects_load, ProjectsLoad::Loaded) && !self.projects.is_empty() {
+                let cols = if ui.available_width() >= 900.0 { 2 } else { 1 } as f32;
+                let rows = (self.projects.len() as f32 / cols).ceil();
+                let block_h = 110.0 + rows * 84.0;
+                ((ui.available_height() - block_h) / 2.0).clamp(0.0, 320.0)
+            } else {
+                0.0
+            };
+        ui.add_space(20.0 + center_pad);
         widgets::eyebrow(ui, "◈", "ПРОЕКТЫ");
         ui.add_space(6.0);
         match &self.projects_load {
@@ -339,7 +378,12 @@ impl App {
                     .color(theme::TEXT),
             );
             ui.add_space(6.0);
-            ui.label(RichText::new("Проекты настраиваются на сервере").color(theme::TEXT_DIM));
+            ui.label(
+                RichText::new(
+                    "Проекты задаются в конфиге сервера: файл из UWUWU_SERVER_CONFIG, секции [[project]]",
+                )
+                .color(theme::TEXT_DIM),
+            );
         });
     }
 

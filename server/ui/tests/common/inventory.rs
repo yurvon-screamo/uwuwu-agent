@@ -1,5 +1,6 @@
 use super::factories::{
-    attachment_row, board_rows, comment_row, cron_row, goal_row, task_card, task_row,
+    attachment_row, board_rows, comment_row, connection_row, cron_row, goal_row, task_card,
+    task_row,
 };
 use uwuwu_ui::api::ProjectRow;
 use uwuwu_ui::app::App;
@@ -60,6 +61,23 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             card.pr = Some("https://agent.uwuwu.net/wiki/Experience/cli/Stitch%20MCP%20v2%20%D0%B8%20design-%D1%81%D0%B8%D0%BD%D0%BA%20%D1%8D%D1%82%D0%B0%D0%BB%D0%BE%D0%BD%D0%BE%D0%B2%20(DESIGN_V2,%20%D0%BE%D0%B4%D0%B8%D0%BD%20Chromium)".into());
             card.statement = "## Постановка\n\nПолный текст постановки задачи здесь.".into();
             card.result = "**Где живёт:** wiki-ранбук «Umami Self-Host Runbook (ADR-054 §7)» — https://agent.uwuwu.net/wiki/Projects/origa/%D0%A0%D0%B0%D0%BD%D0%B1%D1%83%D0%BA%D0%B8/Umami%20Self-Host%20Runbook%20(ADR-054%20%C2%A77) ; репозиторного PR нет (docs-only), bare-url конец.\n\nИтог коротко: причина найдена, фикс описан.\n\n<https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium>\n\n[https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium](https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium)".into();
+            app.debug_seed_card(card);
+        }
+        "card-long-key" => {
+            // #2449 (red): точный абзац Итога #2441 — пресайненный bare-URL,
+            // затем «(ключ blobs/…png);» — длинный токен пути уезжал влево
+            // за панель в проде (скрин владельца 2026-12-14).
+            let mut card = task_card(
+                2441,
+                "Атмосферный слой: мягкие светящиеся орбы с блюром как на эталонах Stitch (снятие ограничения А3 из #2425)",
+            );
+            card.status = "Needs attention".into();
+            card.kind = Some("feature".into());
+            card.priority = "medium".into();
+            card.complexity = "high".into();
+            card.branch = Some("work/task-2441".into());
+            card.pr = Some("https://github.com/yurvon-screamo/uwuwu-agent/pull/755".into());
+            card.result = "Скриншоты результата: доска — https://uwuwu-blobs.t3.storageapi.dev/blobs/uwuwu/2441/6557a286-ca6d-4871-9e3a-7dc0baff2ae3-board-empty-2441.png?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=tid_daaZIUU_tqchJDrzIfUCdZXfcyFTYCDTYBsFwqrJrQuhd__xgl%2F20261213%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=20261213T130628Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=81cf8c28e8dabc396c13106d03581d975f9601a51bd464ff0947390ce5013c9b (ключ blobs/uwuwu/2441/6557a286-ca6d-4871-9e3a-7dc0baff2ae3-board-empty-2441.png); карточка — https://uwuwu-blobs.t3.storageapi.dev/blobs/uwuwu/2441/2eacd2fc-9b69-4a5f-851f-d381bf4f8719-card-desktop-2441.png?X-Amz-Algorithm=AWS4-HMAC-SHA256 конец.".into();
             app.debug_seed_card(card);
         }
         "card-na-picker" => {
@@ -182,6 +200,26 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             app.debug_seed_board(board_rows());
             app.debug_seed_projects(vec![ProjectRow::new("uwuwu"), ProjectRow::new("foilcap")]);
             app.debug_open_project_selector();
+        }
+        "connections" => app.debug_seed_connections(vec![
+            connection_row("client-alpha", "Основной клиент", true),
+            connection_row("client-beta", "", false),
+        ]),
+        "connections-empty" => app.debug_seed_connections(vec![]),
+        "connections-error" => {
+            app.debug_open_connections_error("Контур OAuth на этом сервере недоступен.")
+        }
+        "connection-register" => app.debug_open_connection_register(),
+        "connection-registered" => {
+            app.debug_open_connection_registered("client-new", "test-secret-value")
+        }
+        "connection-delete" => {
+            app.debug_seed_connections(vec![connection_row(
+                "client-alpha",
+                "Основной клиент",
+                true,
+            )]);
+            app.debug_open_connection_delete("client-alpha", "Основной клиент");
         }
         other => panic!("неизвестный экран инвентаря: {other}"),
     }

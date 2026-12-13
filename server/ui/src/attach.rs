@@ -333,6 +333,11 @@ pub(crate) struct AttachFieldCfg {
     pub height: Option<f32>,
     /// Моноширинный кегль (инструкция крона у master-эталона, #2425).
     pub mono: bool,
+    /// Кнопка «Прикрепить файл» (#2443): только в полях, где вложения
+    /// уместны по основному сценарию (постановка/итог задачи,
+    /// комментарий); в модалках цели/крона/причины кнопка — лишний
+    /// шум, а paste в открытую модалку работает и без неё.
+    pub attach_button: bool,
 }
 
 pub(crate) fn attach_field_widget(
@@ -349,9 +354,12 @@ pub(crate) fn attach_field_widget(
         rows,
         height,
         mono,
+        attach_button,
     } = cfg;
     let mut edit = egui::TextEdit::multiline(text)
-        .hint_text(hint.to_string())
+        // Приглушённая подсказка (#2443): строковый hint совпадал по
+        // цвету с введённым текстом из-за override_text_color темы.
+        .hint_text(egui::RichText::new(hint.to_string()).color(theme::TEXT_DIM))
         .desired_rows(rows)
         .desired_width(f32::INFINITY);
     if mono {
@@ -379,7 +387,7 @@ pub(crate) fn attach_field_widget(
     let mut remove_ready: Option<usize> = None;
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
-        if crate::widgets::ghost_button(ui, "Прикрепить файл") {
+        if attach_button && crate::widgets::ghost_button(ui, "Прикрепить файл") {
             // Кнопка заявляет своё поле целью paste-маршрутизации:
             // файл из пикера прилетит именно сюда, а не в дефолт (Common-1).
             *focus = Some(target);

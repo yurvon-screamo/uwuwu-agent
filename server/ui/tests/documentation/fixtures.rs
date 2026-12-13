@@ -42,6 +42,7 @@ pub fn build(name: &str, ui: &mut UiTest) {
         }
         "board-long-token" => ui.seed(|app| seed_for_screen(app, "board-long-token")),
         "board-card-na-picker" => ui.seed(|app| seed_for_screen(app, "card-na-picker")),
+        "card-long-key" => ui.seed(|app| seed_for_screen(app, "card-long-key")),
         "goal-new" => ui.seed(|app| app.debug_open_new_goal()),
         "goal-edit" => ui.seed(|app| {
             app.debug_seed_goals(vec![goal_row(1, "Довести UI до тестового контура", "open")]);
@@ -114,6 +115,13 @@ pub fn build(name: &str, ui: &mut UiTest) {
         "goals-mobile" => ui.seed(|app| seed_for_screen(app, "goals")),
         "schedule" => ui.seed(|app| seed_for_screen(app, "schedule")),
         "schedule-mobile" => ui.seed(|app| seed_for_screen(app, "schedule")),
+        "connections" => ui.seed(|app| seed_for_screen(app, "connections")),
+        "connections-empty" => ui.seed(|app| seed_for_screen(app, "connections-empty")),
+        "connections-error" => ui.seed(|app| seed_for_screen(app, "connections-error")),
+        "connections-mobile" => ui.seed(|app| seed_for_screen(app, "connections")),
+        "connection-register" => ui.seed(|app| seed_for_screen(app, "connection-register")),
+        "connection-registered" => ui.seed(|app| seed_for_screen(app, "connection-registered")),
+        "connection-delete" => ui.seed(|app| seed_for_screen(app, "connection-delete")),
         "board-detail" => ui.seed(|app| seed_for_screen(app, "board-detail")),
         "goals-board" => ui.seed(|app| {
             app.debug_seed_goals(vec![
