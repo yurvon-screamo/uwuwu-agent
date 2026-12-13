@@ -252,8 +252,13 @@ jobs:
           fi
           dpkg -l mesa-vulkan-drivers | tail -1
           vulkaninfo --summary | head -40
+      # RUST_TEST_THREADS=1 (#2441): параллельные wgpu-устройства
+      # snapshot-бинарей сегфолтят lavapipe в CI; документационный
+      # контур и так однопоточный, цена сериализации — минуты.
       - name: cargo test (ui)
         run: cd server/ui && cargo test
+        env:
+          RUST_TEST_THREADS: "1"
       # Стенд wait-live-wasm.sh (#2418): локальный HTTP на python3 раннера,
       # сети наружу не требует; джоба и так только на server/ui/*-изменениях.
       - name: wait-live-wasm стенд-тест
