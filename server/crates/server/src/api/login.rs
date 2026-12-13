@@ -6,7 +6,7 @@
 use super::http::{gate_ok, AppState};
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
@@ -113,19 +113,34 @@ async fn login_page(State(state): State<Arc<AppState>>, headers: HeaderMap) -> R
     page(StatusCode::OK, form_page("/", false))
 }
 
-async fn login_submit(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+async fn login_submit(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    extensions: Extensions,
+    body: Bytes,
+) -> Response {
     let (Some(expected), Some(cookie)) = (&state.login_password, &state.gate_cookie) else {
         return page(
             StatusCode::SERVICE_UNAVAILABLE,
             "<!doctype html><title>uwuwu</title><p>Логин на этом сервере не настроен.</p>".into(),
         );
     };
+    // Лимит попыток (#2383) считается до сверки пароля: попытка сверх
+    // окна на IP — 429 даже с верным паролем, успех сбрасывает счётчик.
+    let ip = super::oauth::routes::helpers::client_ip(&headers, &extensions);
+    if let Err(retry) = state.web_login_limiter.check(&ip) {
+        tracing::warn!(event = "webui.login_limited", ip = %ip, "лимит попыток веб-логина");
+        let mut h = HeaderMap::new();
+        h.insert(header::RETRY_AFTER, retry.to_string().parse().unwrap());
+        return (StatusCode::TOO_MANY_REQUESTS, h, "rate limited").into_response();
+    }
     let (password, next) = parse_form(&body);
     let ok = password.len() == expected.len()
         && bool::from(password.as_bytes().ct_eq(expected.as_bytes()));
     if !ok {
         return page(StatusCode::UNAUTHORIZED, form_page(&next, true));
     }
+    state.web_login_limiter.reset(&ip);
     let mut h = HeaderMap::new();
     h.insert(header::LOCATION, next.parse().unwrap());
     let value = format!(
