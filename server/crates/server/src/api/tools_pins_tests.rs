@@ -3494,6 +3494,10 @@ fn return_form_trap_hints_present() {
             &["{info, messages}", "no data envelope", ".data"],
         ),
         ("task_body", &["body_hash", "not the new body"]),
+        (
+            "task_comment",
+            &["Structure is", "wall of", "one paragraph"],
+        ),
         ("search", &["[fulltext]", "[semantic]", "not {items}"]),
         (
             "blob_put",
