@@ -28,6 +28,9 @@ pub struct ToolHub {
     pub crons: Arc<uwuwu_usecase::CronUseCase>,
     /// Blob-канал (#1292): вложения к задачам/докам через приватный S3.
     pub blobs: Arc<BlobUseCase>,
+    /// Нативные вложения (#2374): тот же бакет, метаданные в PostgreSQL,
+    /// вечные серверные URL вместо presigned-подписей.
+    pub attachments: Arc<uwuwu_usecase::AttachmentUseCase>,
     /// Хранилище секретов (#1892): redb на volume, бакет на проект.
     pub secrets: Arc<uwuwu_usecase::SecretsUseCase>,
     /// Реестр целей проекта (#1216): milestones hub, префикс [проект] в тайтле.

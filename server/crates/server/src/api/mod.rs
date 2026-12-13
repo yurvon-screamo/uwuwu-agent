@@ -9,6 +9,7 @@ pub(crate) mod oauth;
 mod text_input;
 mod tools;
 pub mod ui;
+pub(crate) mod ui_attachments;
 pub(crate) mod ui_card;
 pub(crate) mod ui_crons;
 pub(crate) mod ui_goals;

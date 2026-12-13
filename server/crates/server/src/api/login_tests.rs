@@ -16,6 +16,7 @@ fn app(password: Option<&str>) -> Router {
         gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
         login_password: password.map(|p| Arc::new(p.into())),
         ui: None,
+        attachments: None,
     });
     router(state.clone()).with_state(state)
 }

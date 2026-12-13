@@ -61,6 +61,20 @@ pub(crate) async fn task_card(
         Ok(s) => s,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };
+    // Вложения карточки (#2374): только подтверждённые, размер известен.
+    let attachments = match client
+        .query(
+            "SELECT id::text AS id, filename, content_type, size, comment_id, \
+             (extract(epoch from created_at)*1000)::bigint AS created_ms \
+             FROM attachments WHERE task_number = $1 AND state = 'ready' \
+             ORDER BY created_at, id",
+            &[&n],
+        )
+        .await
+    {
+        Ok(a) => a,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    };
     ok(json!({
         "number": r.get::<_, i64>("number"),
         "project": r.get::<_, String>("project"),
@@ -90,6 +104,14 @@ pub(crate) async fn task_card(
             "slot": s.get::<_, String>("slot"),
             "session_id": s.get::<_, String>("session_id"),
             "claimed_ms": s.get::<_, i64>("claimed_ms"),
+        })).collect::<Vec<_>>(),
+        "attachments": attachments.iter().map(|a| json!({
+            "id": a.get::<_, String>("id"),
+            "filename": a.get::<_, String>("filename"),
+            "content_type": a.get::<_, String>("content_type"),
+            "size": a.get::<_, Option<i64>>("size"),
+            "comment_id": a.get::<_, Option<i64>>("comment_id"),
+            "created_ms": a.get::<_, i64>("created_ms"),
         })).collect::<Vec<_>>(),
     }))
 }

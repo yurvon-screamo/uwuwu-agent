@@ -23,11 +23,19 @@ pub struct AppState {
     pub login_password: Option<Arc<String>>,
     /// REST UI (#1531); None — memory-стенд.
     pub ui: Option<Arc<super::ui::UiState>>,
+    /// Нативные вложения (#2374): публичная отдача
+    /// `GET /attachments/{id}` без гейта (capability URL по санкции
+    /// владельца); None — memory-стенд без доски/бакета.
+    pub attachments: Option<Arc<uwuwu_usecase::AttachmentUseCase>>,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route(
+            "/attachments/{id}",
+            get(super::ui_attachments::serve_attachment),
+        )
         .route("/wiki/{*slug}", get(wiki_artifact))
         .merge(super::ui::router(state.clone()))
         .merge(super::web_ui::router(state.clone()))
@@ -323,6 +331,7 @@ mod tests {
             gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
             login_password: None,
             ui: None,
+            attachments: None,
         });
         router(state)
     }

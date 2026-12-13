@@ -2065,6 +2065,7 @@ async fn session_export_compact_drops_reasoning_and_marks_truncation() {
         search: base.search.clone(),
         crons: base.crons.clone(),
         blobs: base.blobs.clone(),
+        attachments: base.attachments.clone(),
         secrets: base.secrets.clone(),
         goals: base.goals.clone(),
         questions: base.questions.clone(),

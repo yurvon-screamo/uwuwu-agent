@@ -12,7 +12,7 @@ const COLS: &str = "id::text AS id, blob_key, project, task_number, comment_id, 
      filename, content_type, size, sha256, state, created_by, \
      (extract(epoch from created_at)*1000)::bigint AS created_ms";
 
-fn row_meta(row: &deadpool_postgres::Row) -> UsecaseResult<AttachmentMeta> {
+fn row_meta(row: &tokio_postgres::Row) -> UsecaseResult<AttachmentMeta> {
     let state_raw = row.get::<_, String>("state");
     let state = AttachmentState::parse(&state_raw).ok_or_else(|| {
         UsecaseError::Blob(format!("attachment state {state_raw} is not canonical"))

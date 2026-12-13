@@ -51,6 +51,7 @@ pub(crate) struct PatchTaskBody {
     direct: Option<bool>,
     owner_answer: Option<String>,
     override_status: Option<bool>,
+    attachment_ids: Option<Vec<String>>,
 }
 
 pub(crate) async fn patch_task(
@@ -69,6 +70,17 @@ pub(crate) async fn patch_task(
         Some(p) => p,
         None => return err(StatusCode::NOT_FOUND, &format!("task #{n}")),
     };
+    // Вложения причины (#2374): проверка до любой мутации, привязка
+    // после — к задаче и (если причина записана комментарием) к нему.
+    let attachment_ids = match super::ui_attachments::parse_attachment_ids(&b.attachment_ids) {
+        Ok(ids) => ids,
+        Err(e) => return err(StatusCode::BAD_REQUEST, &e),
+    };
+    if let Err(resp) =
+        super::ui_attachments::validate_ids(&ui.attachments, &attachment_ids, &project).await
+    {
+        return resp;
+    }
     // Строгая валидация до любых мутаций (Common-1 ревью).
     let status = match b.status.as_deref() {
         Some(raw) => match parse_status_strict(raw) {
@@ -102,7 +114,19 @@ pub(crate) async fn patch_task(
         };
         return match ui.pg.override_status(n as u64, status, "owner").await {
             Ok(Repair::Done) => {
-                ok(json!({ "number": n, "status": uwuwu_usecase::status_name(status) }))
+                let mut body = json!({ "number": n, "status": uwuwu_usecase::status_name(status) });
+                if let Some(warning) = super::ui_attachments::link_ids(
+                    &ui.attachments,
+                    &attachment_ids,
+                    n,
+                    None,
+                    &project,
+                )
+                .await
+                {
+                    body["attachments_warning"] = json!(warning);
+                }
+                ok(body)
             }
             Ok(Repair::NotFound) => err(StatusCode::NOT_FOUND, &format!("task #{n}")),
             Ok(_) => err(StatusCode::BAD_REQUEST, "override не применён"),
@@ -129,18 +153,36 @@ pub(crate) async fn patch_task(
     };
     match crate::board::scoped_actor("owner", ui.writer.edit(&project, n as u64, patch)).await {
         Ok(receipt) => {
+            let mut answer_comment: Option<i64> = None;
             if !receipt.owner_answer_ignored {
                 if let Some(text) = answer_text.filter(|t| !t.trim().is_empty()) {
-                    if let Err(e) = ui.pg.post_comment_as(n as u64, &text, "owner", None).await {
-                        return ok(json!({
-                            "number": n,
-                            "updated": true,
-                            "reason_warning": format!("причина не записана: {e}"),
-                        }));
+                    match ui.pg.post_comment_as(n as u64, &text, "owner", None).await {
+                        Ok(posted) => {
+                            answer_comment = posted.database_id.map(|v| v as i64);
+                        }
+                        Err(e) => {
+                            return ok(json!({
+                                "number": n,
+                                "updated": true,
+                                "reason_warning": format!("причина не записана: {e}"),
+                            }));
+                        }
                     }
                 }
             }
-            ok(json!({ "number": n, "updated": true }))
+            let mut body = json!({ "number": n, "updated": true });
+            if let Some(warning) = super::ui_attachments::link_ids(
+                &ui.attachments,
+                &attachment_ids,
+                n,
+                answer_comment,
+                &project,
+            )
+            .await
+            {
+                body["attachments_warning"] = json!(warning);
+            }
+            ok(body)
         }
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
@@ -150,6 +192,7 @@ pub(crate) async fn patch_task(
 pub(crate) struct CommentBody {
     text: String,
     reply_to: Option<String>,
+    attachment_ids: Option<Vec<String>>,
 }
 
 pub(crate) async fn post_comment(
@@ -164,6 +207,20 @@ pub(crate) async fn post_comment(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
+    let project = match project_of(&ui, n).await {
+        Some(p) => p,
+        None => return err(StatusCode::NOT_FOUND, &format!("task #{n}")),
+    };
+    // Вложения комментария (#2374): проверка до записи носителя.
+    let attachment_ids = match super::ui_attachments::parse_attachment_ids(&b.attachment_ids) {
+        Ok(ids) => ids,
+        Err(e) => return err(StatusCode::BAD_REQUEST, &e),
+    };
+    if let Err(resp) =
+        super::ui_attachments::validate_ids(&ui.attachments, &attachment_ids, &project).await
+    {
+        return resp;
+    }
     let reply_to = match b.reply_to.as_deref() {
         Some(raw) => match raw.trim().parse::<i64>() {
             Ok(v) => Some(v),
@@ -181,7 +238,21 @@ pub(crate) async fn post_comment(
         .post_comment_as(n as u64, &b.text, "owner", reply_to)
         .await
     {
-        Ok(posted) => ok(json!({ "id": posted.database_id, "node_id": posted.node_id })),
+        Ok(posted) => {
+            let mut body = json!({ "id": posted.database_id, "node_id": posted.node_id });
+            if let Some(warning) = super::ui_attachments::link_ids(
+                &ui.attachments,
+                &attachment_ids,
+                n,
+                posted.database_id.map(|v| v as i64),
+                &project,
+            )
+            .await
+            {
+                body["attachments_warning"] = json!(warning);
+            }
+            ok(body)
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }

@@ -104,6 +104,7 @@ mod tests {
             gate_cookie: None,
             login_password: None,
             ui: None,
+            attachments: None,
         });
         router(state.clone()).with_state(state)
     }
@@ -154,6 +155,7 @@ mod tests {
             gate_cookie: None,
             login_password: None,
             ui: None,
+            attachments: None,
         });
         let full = crate::api::http_router(state);
         for (uri, want) in [("/", StatusCode::OK), ("/health", StatusCode::OK)] {
@@ -184,6 +186,7 @@ mod tests {
             gate_cookie: Some(Arc::new("oc_gate=xyz".into())),
             login_password: None,
             ui: None,
+            attachments: None,
         });
         let full = crate::api::http_router(state);
         let res = full

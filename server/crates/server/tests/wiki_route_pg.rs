@@ -24,6 +24,14 @@ mod web_ui {
         axum::Router::new()
     }
 }
+/// Заглушка зеркала вложений (#2374): тесты маршрута вики их не трогают.
+#[allow(dead_code)]
+mod ui_attachments {
+    pub async fn serve_attachment() -> axum::response::Response {
+        axum::http::StatusCode::NOT_FOUND.into_response()
+    }
+    use axum::response::IntoResponse as _;
+}
 /// Заглушка зеркала login-роутов (#2366): тесты маршрута вики UI не трогают.
 #[allow(dead_code)]
 mod login {
@@ -85,6 +93,7 @@ async fn seeded_app() -> Option<(axum::Router, search::support::PgTest)> {
         gate_cookie: Some(Arc::new("oc_gate=xyz".into())),
         login_password: None,
         ui: None,
+        attachments: None,
     });
     Some((http_api::router(state), pg))
 }

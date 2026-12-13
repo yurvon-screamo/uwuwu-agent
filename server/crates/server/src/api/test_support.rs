@@ -347,6 +347,90 @@ impl uwuwu_usecase::BlobStore for HttpBlobStore {
     }
 }
 
+/// Памятный репозиторий метаданных вложений (#2374): та же семантика
+/// свободного-линка, что PG-адаптер, без PostgreSQL.
+#[derive(Default)]
+pub(crate) struct MemAttachmentRepo {
+    rows: Mutex<HashMap<String, uwuwu_usecase::AttachmentMeta>>,
+}
+
+#[async_trait]
+impl uwuwu_usecase::AttachmentRepo for MemAttachmentRepo {
+    async fn insert(&self, meta: &uwuwu_usecase::AttachmentMeta) -> UsecaseResult<()> {
+        self.rows
+            .lock()
+            .expect("lock")
+            .insert(meta.id.as_str().to_string(), meta.clone());
+        Ok(())
+    }
+    async fn get(
+        &self,
+        id: &uwuwu_domain::AttachmentId,
+    ) -> UsecaseResult<Option<uwuwu_usecase::AttachmentMeta>> {
+        Ok(self.rows.lock().expect("lock").get(id.as_str()).cloned())
+    }
+    async fn mark_ready(
+        &self,
+        id: &uwuwu_domain::AttachmentId,
+        size: u64,
+        sha256: &str,
+    ) -> UsecaseResult<()> {
+        let mut rows = self.rows.lock().expect("lock");
+        let row = rows
+            .get_mut(id.as_str())
+            .ok_or_else(|| uwuwu_usecase::UsecaseError::Blob("not found".into()))?;
+        row.state = uwuwu_usecase::AttachmentState::Ready;
+        row.size = Some(size);
+        row.sha256 = Some(sha256.to_string());
+        Ok(())
+    }
+    async fn link(
+        &self,
+        ids: &[uwuwu_domain::AttachmentId],
+        task: i64,
+        comment: Option<i64>,
+        project: &str,
+    ) -> UsecaseResult<()> {
+        let mut rows = self.rows.lock().expect("lock");
+        for id in ids {
+            let row = rows
+                .get(id.as_str())
+                .ok_or_else(|| uwuwu_usecase::UsecaseError::Blob("not found".into()))?;
+            if row.project != project || !row.is_free() {
+                return Err(uwuwu_usecase::UsecaseError::Blob("not linkable".into()));
+            }
+        }
+        for id in ids {
+            let row = rows.get_mut(id.as_str()).expect("checked above");
+            row.task_number = Some(task);
+            row.comment_id = comment;
+        }
+        Ok(())
+    }
+    async fn list_for_task(&self, task: i64) -> UsecaseResult<Vec<uwuwu_usecase::AttachmentMeta>> {
+        Ok(self
+            .rows
+            .lock()
+            .expect("lock")
+            .values()
+            .filter(|m| m.task_number == Some(task))
+            .cloned()
+            .collect())
+    }
+}
+
+/// Фикстура usecase вложений поверх переданного носителя байтов (#2374).
+pub(crate) fn attachments_usecase(
+    store: Arc<dyn uwuwu_usecase::BlobStore>,
+) -> Arc<uwuwu_usecase::AttachmentUseCase> {
+    Arc::new(uwuwu_usecase::AttachmentUseCase::ready(
+        store,
+        Arc::new(MemAttachmentRepo::default()),
+        blob_limits(),
+        "https://example.test".to_string(),
+    ))
+}
+
 fn fetch(objects: &BlobObjects, key: &str) -> Response {
     match objects.lock().expect("lock").get(key).cloned() {
         Some((bytes, ctype)) => blob_response(StatusCode::OK, Some(ctype), bytes),
@@ -458,6 +542,7 @@ pub(crate) fn tool_hub_on_boards(
         sessions: sessions_router,
         search: Arc::new(uwuwu_usecase::SearchUseCase { semantic: None }),
         blobs,
+        attachments: attachments_usecase(Arc::new(crate::s3::MemoryBlobStore::default())),
         secrets: secrets_usecase(),
         crons: Arc::new(uwuwu_usecase::CronUseCase::new(
             wiki,
