@@ -138,7 +138,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1345
 "server/crates/usecase/src/ports.rs" = 1273
 "server/crates/usecase/src/router.rs" = 311
-"server/crates/usecase/src/router_tests.rs" = 376
+"server/crates/usecase/src/router_tests.rs" = 459
 "server/crates/usecase/src/runtime_values_tests.rs" = 246
 "server/crates/usecase/src/secrets.rs" = 327
 "server/crates/usecase/src/spawn_model_tests.rs" = 593

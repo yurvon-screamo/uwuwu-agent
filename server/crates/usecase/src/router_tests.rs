@@ -363,6 +363,89 @@ async fn export_full_id_in_list_keeps_exact_error_on_incomplete_scan() {
     assert!(!err.contains("incomplete"), "{err}");
 }
 
+#[tokio::test]
+async fn export_prefix_seven_chars_refused_at_boundary() {
+    // Граница порога снизу (#2429, tester): ровно 8 символов после ses_
+    // резолвится (export_resolves_unique_prefix), 7 — отказ без скана,
+    // ни один id не утекает в ошибку.
+    let router = two(
+        FakeGw::serving("node-a", &["ses_aaaaaaa111"]),
+        FakeGw::serving("node-b", &[]),
+    );
+    let err = router
+        .export_session_any("ses_aaaaaaa")
+        .await
+        .expect_err("7 символов после ses_ — ниже порога")
+        .to_string();
+    assert!(err.contains("prefix too short"), "{err}");
+    assert!(!err.contains("ses_aaaaaaa111"), "{err}");
+}
+
+#[tokio::test]
+async fn export_prefix_length_counts_chars_not_bytes() {
+    // Единица порога — chars (#2429, tester): 7 multibyte-символов
+    // (14 байт) ниже порога, хотя байтами длина уже больше 8.
+    let full = "ses_\u{00e4}\u{00e4}\u{00e4}\u{00e4}\u{00e4}\u{00e4}\u{00e4}111";
+    let prefix = "ses_\u{00e4}\u{00e4}\u{00e4}\u{00e4}\u{00e4}\u{00e4}\u{00e4}";
+    let router = two(
+        FakeGw::serving("node-a", &[full]),
+        FakeGw::serving("node-b", &[]),
+    );
+    let err = router
+        .export_session_any(prefix)
+        .await
+        .expect_err("7 символов после ses_ в единицах chars — отказ")
+        .to_string();
+    assert!(err.contains("prefix too short"), "{err}");
+    assert!(!err.contains(full), "{err}");
+}
+
+#[tokio::test]
+async fn export_resolved_full_id_export_failure_is_named() {
+    // Гонка скан→экспорт (#2429, tester): единственный кандидат найден,
+    // но повторный экспорт по полному id отказывает везде — Err называет
+    // полный id и причины по исполнителям, а не префикс и не ambiguous.
+    let mut a = FakeGw::serving("node-a", &["ses_aaaaaaaa111"]);
+    a.exports.clear();
+    let router = two(a, FakeGw::serving("node-b", &[]));
+    let err = router
+        .export_session_any("ses_aaaaaaaa")
+        .await
+        .expect_err("повторный экспорт отказал — гонка видна, не маскируется")
+        .to_string();
+    assert!(err.contains("ses_aaaaaaaa111"), "{err}");
+    assert!(
+        err.contains("«node-a»") && err.contains("«node-b»"),
+        "{err}"
+    );
+    assert!(
+        !err.contains("ambiguous") && !err.contains("incomplete"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn export_without_ses_prefix_never_resolves() {
+    // Префиксная ветка живёт только под ses_ (#2429, tester): вход без
+    // префикса, совпадающий с живым id в списке, прежней ошибкой точного
+    // веера отказывает и в скан-резолв не уходит.
+    let router = two(
+        FakeGw::serving("node-a", &["nope-12345678x"]),
+        FakeGw::serving("node-b", &[]),
+    );
+    let err = router
+        .export_session_any("nope-12345678")
+        .await
+        .expect_err("без ses_ префиксного резолва нет")
+        .to_string();
+    assert!(
+        err.contains("«node-a»") && err.contains("«node-b»"),
+        "{err}"
+    );
+    assert!(!err.contains("export-of-"), "{err}");
+    assert!(!err.contains("ambiguous"), "{err}");
+}
+
 fn spec() -> SessionSpec {
     SessionSpec {
         directory: String::new(),
