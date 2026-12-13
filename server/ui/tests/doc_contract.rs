@@ -7,10 +7,14 @@
 //! пользовательская проза по шаблону без технической лексики.
 //! Привязка состояний к эталонам дизайна Stitch — модуль `references`
 //! (#2419): двусторонняя таблица design-references.toml против манифеста.
+//! Основной проводник по болям и его сквозные эпизоды — модуль
+//! `user_guide` (#2428).
 //! Печатает число сверенных снимков и список записей gap.
 mod common;
 #[path = "doc_contract/references.rs"]
 mod references;
+#[path = "doc_contract/user_guide.rs"]
+mod user_guide;
 use common::inventory_entries;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
