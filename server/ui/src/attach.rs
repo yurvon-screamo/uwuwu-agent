@@ -258,6 +258,7 @@ impl App {
 
 /// Multiline-поле с вложениями (#2374): текст + attach-виджет.
 /// Фокус поля запоминается целью paste-маршрутизации.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn attach_field_widget(
     ui: &mut egui::Ui,
     text: &mut String,

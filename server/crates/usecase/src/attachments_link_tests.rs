@@ -1,9 +1,9 @@
 //! Юнит-матрица нативных вложений (#2374 С1): place/reserve/confirm
 //! жизненный цикл, капы по путям, запрет перепривязки.
 
-use crate::{AttachmentMeta, AttachmentRepo, AttachmentState, AttachmentUseCase};
 use crate::blobs::{test_blob_limits, BlobLimits, BlobStore};
 use crate::error::{UsecaseError, UsecaseResult};
+use crate::{AttachmentMeta, AttachmentRepo, AttachmentState, AttachmentUseCase};
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -138,16 +138,16 @@ async fn link_binds_free_only_and_relink_is_refused() {
         .place("a.png", b"a", "uwuwu", None, "owner")
         .await
         .expect("place");
-    uc.link(&[a.id.clone()], 7, Some(42), "uwuwu")
+    uc.link(std::slice::from_ref(&a.id), 7, Some(42), "uwuwu")
         .await
         .expect("link ok");
     let err = uc
-        .link(&[a.id.clone()], 8, None, "uwuwu")
+        .link(std::slice::from_ref(&a.id), 8, None, "uwuwu")
         .await
         .expect_err("relink refused");
     assert!(format!("{err}").contains("already linked"), "{err}");
     let err = uc
-        .validate_linkable(&[a.id.clone()], "other")
+        .validate_linkable(std::slice::from_ref(&a.id), "other")
         .await
         .expect_err("foreign project refused");
     assert!(format!("{err}").contains("belongs to project"), "{err}");

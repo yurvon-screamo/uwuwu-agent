@@ -56,16 +56,13 @@ pub(crate) struct PatchTaskBody {
 
 /// Строгая валидация полей патча до любых мутаций (Common-1 ревью):
 /// неизвестный статус/depth/kind отклоняется, а не молча теряется.
-fn validate_patch_fields(
-    b: &PatchTaskBody,
-) -> Result<
-    (
-        Option<Status>,
-        Option<uwuwu_domain::Depth>,
-        Option<uwuwu_domain::TaskType>,
-    ),
-    String,
-> {
+type PatchFields = (
+    Option<Status>,
+    Option<uwuwu_domain::Depth>,
+    Option<uwuwu_domain::TaskType>,
+);
+
+fn validate_patch_fields(b: &PatchTaskBody) -> Result<PatchFields, String> {
     let status = match b.status.as_deref() {
         Some(raw) => match parse_status_strict(raw) {
             Some(s) => Some(s),

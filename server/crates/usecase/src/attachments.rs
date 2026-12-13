@@ -50,6 +50,9 @@ pub struct AttachmentReserveReceipt {
     pub content_type: String,
 }
 
+/// Живая пара носителей usecase вложений (байты + метаданные).
+pub(crate) type Parts<'a> = (&'a Arc<dyn BlobStore>, &'a Arc<dyn AttachmentRepo>);
+
 pub struct AttachmentUseCase {
     store: Option<Arc<dyn BlobStore>>,
     repo: Option<Arc<dyn AttachmentRepo>>,
@@ -114,7 +117,7 @@ impl AttachmentUseCase {
         Ok(format!("{base}{}", Self::public_path(id)))
     }
 
-    pub(crate) fn parts(&self) -> UsecaseResult<(&Arc<dyn BlobStore>, &Arc<dyn AttachmentRepo>)> {
+    pub(crate) fn parts(&self) -> UsecaseResult<Parts<'_>> {
         match (&self.store, &self.repo) {
             (Some(store), Some(repo)) => Ok((store, repo)),
             _ if !self.missing_env.is_empty() => Err(UsecaseError::BlobNotConfigured(format!(
@@ -141,6 +144,7 @@ impl AttachmentUseCase {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn fresh_meta(
         id: AttachmentId,
         key: &BlobKey,

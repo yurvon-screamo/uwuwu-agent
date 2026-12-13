@@ -18,6 +18,7 @@ pub(crate) fn parse_attachment_ids(raw: &Option<Vec<String>>) -> Result<Vec<Atta
 }
 
 /// Предварительная проверка ссылочности до мутации носителя (400).
+#[allow(clippy::result_large_err)]
 pub(crate) async fn validate_ids(
     att: &AttachmentUseCase,
     ids: &[AttachmentId],
@@ -50,6 +51,7 @@ pub(crate) async fn link_ids(
 }
 
 /// Разбор + проверка ссылочности одним вызовом пишущих путей (400).
+#[allow(clippy::result_large_err)]
 pub(crate) async fn authorize_ids(
     att: &AttachmentUseCase,
     raw: &Option<Vec<String>>,
