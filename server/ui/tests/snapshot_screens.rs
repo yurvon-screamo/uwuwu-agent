@@ -29,6 +29,18 @@ fn schedule_desktop_snapshot() {
     run_snapshot_by_id("schedule-desktop");
 }
 
+/// Мобильные состояния вкладок (#2417, хвост #2391): эталоны
+/// 390x884 и 390x1173 из дизайна адаптивных вкладок.
+#[test]
+fn goals_mobile_snapshot() {
+    run_snapshot_by_id("goals-mobile");
+}
+
+#[test]
+fn schedule_mobile_snapshot() {
+    run_snapshot_by_id("schedule-mobile");
+}
+
 #[test]
 fn board_detail_snapshot() {
     run_snapshot_by_id("board-detail");

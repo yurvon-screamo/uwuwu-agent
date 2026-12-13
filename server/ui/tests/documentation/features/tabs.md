@@ -10,6 +10,8 @@
 
 - Вкладка «Цели» ![goals-desktop](../../snapshots/goals-desktop.png)
 - Вкладка «Расписание» ![schedule-desktop](../../snapshots/schedule-desktop.png)
+- Вкладка «Цели» на мобильной ширине ![goals-mobile](../../snapshots/goals-mobile.png)
+- Вкладка «Расписание» на мобильной ширине ![schedule-mobile](../../snapshots/schedule-mobile.png)
 
 <!-- references:generated -->
 ## Эталоны дизайна
