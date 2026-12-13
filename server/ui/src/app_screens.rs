@@ -130,6 +130,10 @@ impl App {
         self.project_selector_open = false;
         self.projects_load = ProjectsLoad::Loading;
         self.devices_load = super::app::DevicesLoad::Loading;
+        self.device_modal.open = false;
+        self.device_modal.error = None;
+        self.device_disconnect.open = false;
+        self.device_disconnect.error = None;
         self.registered_secret = None;
         self.delete_confirm = None;
         self.connection_modal.open = false;
@@ -183,14 +187,9 @@ impl App {
             self.projects_load = ProjectsLoad::Failed(e);
             return None;
         }
-        // Чтение списка устройств (#2415): симметрично проектам —
-        // Failed с текстом и повтором, не пустое состояние.
-        if self.screen == Screen::Devices && self.devices_in_flight {
-            self.devices_in_flight = false;
-            self.poll_in_flight = false;
-            self.devices_load = super::app::DevicesLoad::Failed(e);
-            return None;
-        }
+        // Ошибки чтения списка устройств идут отдельным каналом
+        // Msg::DevicesFailed (#2415 раунд ревью): сюда не попадают
+        // и save_pending мутаций не трогают.
         Some(e)
     }
 

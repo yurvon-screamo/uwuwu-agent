@@ -119,6 +119,11 @@ fn devices_mobile_snapshot() {
 }
 
 #[test]
+fn devices_mobile_long_snapshot() {
+    run_snapshot_by_id("devices-mobile-long");
+}
+
+#[test]
 fn devices_modal_snapshot() {
     run_snapshot_by_id("devices-modal");
 }

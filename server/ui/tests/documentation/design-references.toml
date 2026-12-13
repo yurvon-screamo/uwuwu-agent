@@ -186,6 +186,10 @@ references = ["screens/devices_mobile/index.png"]
 # фича: devices | снимок: devices-mobile.png
 
 [[state]]
+id = "devices-mobile-long"
+reason = "длинные имя и конфигурация на мобильной ширине: отдельного эталона в макетах нет, та же строка, что screens/devices_mobile — состояние пинит приёмку #2415"
+
+[[state]]
 id = "devices-modal"
 references = ["screens/devices_modal/index.png"]
 # фича: devices | снимок: devices-modal.png

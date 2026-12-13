@@ -12,6 +12,7 @@
 - Пустой список ![devices-empty](../../snapshots/devices-empty.png)
 - Ошибка загрузки ![devices-error](../../snapshots/devices-error.png)
 - Список на мобильной ширине ![devices-mobile](../../snapshots/devices-mobile.png)
+- Длинные значения на мобильной ширине ![devices-mobile-long](../../snapshots/devices-mobile-long.png)
 - Подключение устройства ![devices-modal](../../snapshots/devices-modal.png)
 - Редактирование устройства ![devices-edit-modal](../../snapshots/devices-edit-modal.png)
 - Подтверждение отключения ![devices-disconnect](../../snapshots/devices-disconnect.png)

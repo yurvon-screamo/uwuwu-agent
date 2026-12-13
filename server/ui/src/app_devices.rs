@@ -3,9 +3,10 @@
 //! временем, честное пустое состояние. Состояния чтения —
 //! `DevicesLoad` по образцу экрана проектов (#2416).
 
-use super::app::{App, DeviceDisconnect, DeviceModal, DevicesLoad};
+use super::app::{App, DeviceDisconnect, DeviceModal, DevicesLoad, SaveKind};
 use crate::api::DeviceRow;
 use crate::app_views::content_width;
+use crate::fields::field;
 use crate::theme;
 use crate::widgets;
 use egui::{RichText, ScrollArea};
@@ -50,8 +51,12 @@ impl App {
                     .id_salt("devices_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let w = content_width(ui.available_width());
-                        let side = ((ui.available_width() - w) / 2.0).max(0.0);
+                        // Боковой запас 12pt на узкой ширине (#2415
+                        // ревью): на 390px колонка впритык срезала
+                        // eyebrow и заголовок у левого края.
+                        let avail = ui.available_width();
+                        let w = content_width(avail).min((avail - 24.0).max(200.0));
+                        let side = ((avail - w) / 2.0).max(0.0);
                         ui.horizontal_top(|ui| {
                             ui.add_space(side);
                             ui.vertical(|ui| {
@@ -194,56 +199,122 @@ impl App {
             .corner_radius(egui::CornerRadius::ZERO)
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
-                // Две строки: имя+статус+иконки, ниже конфигурация и
-                // «виделось» на всю ширину — на мобильной ширине
-                // относительное время не наезжает на иконки (#2415).
-                ui.horizontal(|ui| {
-                    crate::icons::device_icon(ui, 24.0);
-                    ui.add_space(6.0);
-                    widgets::wrap_label(
-                        ui,
-                        RichText::new(widgets::soft_breaks(&d.name))
-                            .size(17.0)
-                            .strong()
-                            .color(theme::TEXT),
-                    );
-                    let (label, pill) = if d.online {
-                        ("онлайн", theme::pill(theme::MINT))
-                    } else {
-                        ("не в сети", theme::pill_dim())
-                    };
-                    widgets::pill(ui, label, &pill);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::icons::icon_button(
-                            ui,
-                            true,
-                            &format!("Отключить устройство: {}", d.name),
-                        ) {
-                            action = DeviceAction::Disconnect;
-                        }
-                        if crate::icons::icon_button(
-                            ui,
-                            false,
-                            &format!("Редактировать устройство: {}", d.name),
-                        ) {
-                            action = DeviceAction::Edit;
-                        }
-                    });
-                });
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    widgets::wrap_label(
-                        ui,
-                        RichText::new(widgets::soft_breaks(&d.spec)).color(theme::TEXT_DIM),
-                    );
-                    ui.label(RichText::new("·").color(theme::TEXT_DIM));
-                    ui.label(
-                        RichText::new(relative_seen(d.last_seen_ms, now_ms)).color(theme::TEXT_DIM),
-                    );
-                });
+                // Узкая ширина — мобильная раскладка макета: имя и
+                // пилюля переносятся внутри карточки, время и иконки
+                // — своей строкой; длинные значения не вылезают за
+                // экран (#2415 приёмка, состояние devices-mobile-long).
+                if ui.available_width() < 620.0 {
+                    self.device_row_narrow(ui, d, now_ms, &mut action);
+                } else {
+                    self.device_row_wide(ui, d, now_ms, &mut action);
+                }
             });
         ui.add_space(10.0);
         action
+    }
+
+    fn device_row_wide(
+        &self,
+        ui: &mut egui::Ui,
+        d: &DeviceRow,
+        now_ms: i64,
+        action: &mut DeviceAction,
+    ) {
+        ui.horizontal(|ui| {
+            crate::icons::device_icon(ui, 24.0);
+            ui.add_space(6.0);
+            self.device_name(ui, d);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.device_icons(ui, d, action, true);
+            });
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            widgets::wrap_label(
+                ui,
+                RichText::new(widgets::soft_breaks(&d.spec)).color(theme::TEXT_DIM),
+            );
+            ui.label(RichText::new("·").color(theme::TEXT_DIM));
+            ui.label(RichText::new(relative_seen(d.last_seen_ms, now_ms)).color(theme::TEXT_DIM));
+        });
+    }
+
+    fn device_row_narrow(
+        &self,
+        ui: &mut egui::Ui,
+        d: &DeviceRow,
+        now_ms: i64,
+        action: &mut DeviceAction,
+    ) {
+        ui.horizontal_wrapped(|ui| {
+            crate::icons::device_icon(ui, 24.0);
+            ui.add_space(6.0);
+            self.device_name(ui, d);
+        });
+        ui.add_space(4.0);
+        widgets::wrap_label(
+            ui,
+            RichText::new(widgets::soft_breaks(&d.spec)).color(theme::TEXT_DIM),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(relative_seen(d.last_seen_ms, now_ms)).color(theme::TEXT_DIM));
+            ui.add_space(10.0);
+            self.device_icons(ui, d, action, false);
+        });
+    }
+
+    fn device_name(&self, ui: &mut egui::Ui, d: &DeviceRow) {
+        widgets::wrap_label(
+            ui,
+            RichText::new(widgets::soft_breaks(&d.name))
+                .size(17.0)
+                .strong()
+                .color(theme::TEXT),
+        );
+        let (label, pill) = if d.online {
+            ("онлайн", theme::pill(theme::MINT))
+        } else {
+            ("не в сети", theme::pill_dim())
+        };
+        widgets::pill(ui, label, &pill);
+    }
+
+    fn device_icons(
+        &self,
+        ui: &mut egui::Ui,
+        d: &DeviceRow,
+        action: &mut DeviceAction,
+        delete_first: bool,
+    ) {
+        // Порядок показа задаёт вызывающий: в RTL-раскладке десктопа
+        // первым идёт удаление (правый край), в мобильной строке —
+        // правка перед удалением, как в макете.
+        if delete_first {
+            if crate::icons::icon_button(ui, true, &format!("Отключить устройство: {}", d.name))
+            {
+                *action = DeviceAction::Disconnect;
+            }
+            if crate::icons::icon_button(
+                ui,
+                false,
+                &format!("Редактировать устройство: {}", d.name),
+            ) {
+                *action = DeviceAction::Edit;
+            }
+        } else {
+            if crate::icons::icon_button(
+                ui,
+                false,
+                &format!("Редактировать устройство: {}", d.name),
+            ) {
+                *action = DeviceAction::Edit;
+            }
+            if crate::icons::icon_button(ui, true, &format!("Отключить устройство: {}", d.name))
+            {
+                *action = DeviceAction::Disconnect;
+            }
+        }
     }
 }
 
@@ -251,6 +322,149 @@ enum DeviceAction {
     None,
     Edit,
     Disconnect,
+}
+
+impl App {
+    /// Модалка подключения/редактирования устройства (#2415):
+    /// тот же хром переиспользуется в обоих вариантах макета;
+    /// сохранение — `save_pending` (#2368), ошибка — внутри окна.
+    pub(crate) fn device_modal(&mut self, ctx: &egui::Context) {
+        if !self.device_modal.open {
+            return;
+        }
+        let editing = self.device_modal.id.is_some();
+        let title = crate::fields::modal_title(
+            editing,
+            "Подключить устройство",
+            "Редактировать устройство",
+        );
+        let can = !self.device_modal.name.trim().is_empty()
+            && !self.device_modal.spec.trim().is_empty()
+            && self.save_pending.is_none();
+        let error = self.device_modal.error.clone();
+        let outcome = widgets::modal_window(
+            ctx,
+            title,
+            &mut self.device_modal.open,
+            560.0,
+            |ui, _out| {
+                field(ui, "Имя устройства", |ui, lab| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.device_modal.name)
+                            .hint_text("worker-gpu-02")
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(lab);
+                });
+                field(ui, "Конфигурация", |ui, lab| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.device_modal.spec)
+                            .hint_text("Ubuntu 24.04 · 32 GB RAM")
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(lab);
+                });
+                if let Some(err) = &error {
+                    ui.label(egui::RichText::new(err).color(crate::theme::ERROR));
+                    ui.add_space(8.0);
+                }
+            },
+            |ui, out| {
+                widgets::modal_footer(
+                    ui,
+                    out,
+                    widgets::FooterCfg {
+                        primary_text: if editing {
+                            "Сохранить"
+                        } else {
+                            "Подключить"
+                        },
+                        primary_name: None,
+                        primary_enabled: can,
+                        danger_primary: false,
+                    },
+                    |_| {},
+                );
+            },
+        );
+        if outcome.primary && can {
+            self.save_pending = Some(SaveKind::Device);
+            let body = serde_json::json!({
+                "name": self.device_modal.name.trim(),
+                "spec": self.device_modal.spec.trim(),
+            });
+            match self.device_modal.id {
+                Some(id) => self.api.spawn_send(
+                    self.tx(),
+                    "PATCH".into(),
+                    format!("/api/devices/{id}"),
+                    body,
+                ),
+                None => self
+                    .api
+                    .spawn_send(self.tx(), "POST".into(), "/api/devices".into(), body),
+            }
+        }
+    }
+
+    /// Подтверждение жёсткого отключения устройства (#2415):
+    /// закрывается только по `Done(Ok)` со своим `SaveKind`;
+    /// текст предупреждения — дословно из макета.
+    pub(crate) fn device_disconnect_modal(&mut self, ctx: &egui::Context) {
+        if !self.device_disconnect.open {
+            return;
+        }
+        let name = self.device_disconnect.name.clone();
+        let error = self.device_disconnect.error.clone();
+        let confirm_enabled = self.save_pending.is_none();
+        let outcome = widgets::modal_window(
+            ctx,
+            "Отключить устройство?",
+            &mut self.device_disconnect.open,
+            560.0,
+            |ui, _out| {
+                ui.vertical_centered(|ui| {
+                    crate::icons::warning_icon(ui, 36.0);
+                });
+                ui.add_space(10.0);
+                widgets::wrap_label(
+                    ui,
+                    egui::RichText::new(widgets::soft_breaks(&format!(
+                        "Устройство {name} будет удалено из контура. \
+                         Активные локальные сессии на этом узле потеряют доступ."
+                    )))
+                    .color(crate::theme::TEXT),
+                );
+                if let Some(err) = &error {
+                    ui.add_space(10.0);
+                    ui.label(egui::RichText::new(err).color(crate::theme::ERROR));
+                }
+            },
+            |ui, out| {
+                widgets::modal_footer(
+                    ui,
+                    out,
+                    widgets::FooterCfg {
+                        primary_text: "Отключить",
+                        primary_name: None,
+                        primary_enabled: confirm_enabled,
+                        danger_primary: true,
+                    },
+                    |_| {},
+                );
+            },
+        );
+        if outcome.primary {
+            self.save_pending = Some(SaveKind::DeviceDisconnect);
+            let id = self.device_disconnect.id;
+            self.api.spawn_send(
+                self.tx(),
+                "DELETE".into(),
+                format!("/api/devices/{id}"),
+                serde_json::json!({}),
+            );
+        }
+    }
 }
 
 #[cfg(test)]

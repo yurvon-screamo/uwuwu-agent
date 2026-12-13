@@ -57,6 +57,9 @@ pub enum Msg {
     Goals(Vec<GoalRow>),
     Crons(Vec<CronRow>),
     Devices(Vec<DeviceRow>),
+    /// Ошибка чтения списка устройств (#2415): отдельный канал,
+    /// чтобы сбой GET не поглощался веткой мутаций в `Done(Err)`.
+    DevicesFailed(String),
     Connections(Vec<ConnectionRow>),
     /// Ошибка чтения списка подключений (#2375): отдельный канал,
     /// чтобы вкладка показала Failed-текст, а 401 ушёл на Login.

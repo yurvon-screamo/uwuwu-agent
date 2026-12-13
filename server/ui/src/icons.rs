@@ -70,6 +70,26 @@ pub fn device_icon(ui: &mut egui::Ui, size: f32) {
     }
 }
 
+/// Warning-иконка подтверждения отключения (#2415, макет
+/// `devices_disconnect_confirm`): треугольник с восклицательным
+/// знаком токеном error. Пейтер, а не шрифтовый глиф (гарантии нет).
+pub fn warning_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.4 * unit.max(0.6), theme::ERROR);
+    let p = ui.painter();
+    let top = at(12.0, 3.0);
+    let left = at(3.0, 20.0);
+    let right = at(21.0, 20.0);
+    p.line_segment([top, left], stroke);
+    p.line_segment([left, right], stroke);
+    p.line_segment([right, top], stroke);
+    let bang = Stroke::new(1.6 * unit.max(0.6), theme::ERROR);
+    p.line_segment([at(12.0, 10.0), at(12.0, 15.5)], bang);
+    p.circle_filled(at(12.0, 18.0), 0.9 * unit.max(0.6), theme::ERROR);
+}
+
 /// Опасная кнопка футера модалки («Удалить…») видна только когда есть
 /// что удалять (редактируемая запись): вызовы в футерах целей/крона.
 pub fn danger_delete_button(ui: &mut egui::Ui, visible: bool, label: &str) -> bool {

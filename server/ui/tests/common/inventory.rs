@@ -1,6 +1,6 @@
 use super::factories::{
-    attachment_row, board_rows, comment_row, connection_row, cron_row, device_row, device_rows,
-    goal_row, task_card, task_row,
+    attachment_row, board_rows, comment_row, connection_row, cron_row, device_long_rows,
+    device_row, device_rows, goal_row, task_card, task_row,
 };
 use uwuwu_ui::api::ProjectRow;
 use uwuwu_ui::app::App;
@@ -190,6 +190,7 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
         // Экран устройств (#2415): список мока, пусто, ошибка чтения
         // и три состояния диалогов поверх списка.
         "devices" => app.debug_seed_devices(device_rows()),
+        "devices-long" => app.debug_seed_devices(device_long_rows()),
         "devices-empty" => app.debug_seed_devices(vec![]),
         "devices-error" => {
             app.debug_open_devices_error("HTTP 503: ui unavailable in memory mode")

@@ -150,6 +150,27 @@ pub fn device_rows() -> Vec<DeviceRow> {
     ]
 }
 
+/// Длинные значения без пробелов (#2415 приёмка): имя и конфигурация
+/// длинными токенами — класс, ловивший наезд на мобильной ширине.
+pub fn device_long_rows() -> Vec<DeviceRow> {
+    vec![
+        device_row(
+            1,
+            "worker-gpu-very-long-hostname-without-spaces-01.example.internal",
+            "Ubuntu-24.04-LTS·AMD-EPYC-9654·128GB-RAM·NVMe-2x3.84TB-RAID10",
+            true,
+            12,
+        ),
+        device_row(
+            2,
+            "backup-node-with-an-extremely-long-name-that-keeps-going-02",
+            "Debian-12·QEMU-KVM·8vCPU·64GB-RAM·virtio-scsi-disk-4TB",
+            false,
+            5 * 86_400,
+        ),
+    ]
+}
+
 /// Набор строк доски всех семи групп, включая Draft отдельной колонкой.
 pub fn board_rows() -> Vec<TaskRow> {
     vec![

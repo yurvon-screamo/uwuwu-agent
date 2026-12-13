@@ -134,9 +134,9 @@ impl Api {
             match request(&api, "GET", "/api/devices", None).await {
                 Ok(v) => match parse_devices(&v) {
                     Ok(rows) => Msg::Devices(rows),
-                    Err(e) => Msg::Done(Err(e)),
+                    Err(e) => Msg::DevicesFailed(e),
                 },
-                Err(e) => Msg::Done(Err(e)),
+                Err(e) => Msg::DevicesFailed(e),
             }
         });
     }

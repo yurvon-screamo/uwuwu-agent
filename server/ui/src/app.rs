@@ -428,6 +428,12 @@ impl App {
         self.project_selector_open = false;
         self.projects_load = ProjectsLoad::Loading;
         self.devices_load = DevicesLoad::Loading;
+        // Модалки устройств на экране входа не живут (#2415): прежний
+        // ввод с ошибкой не должен всплыть после повторного входа.
+        self.device_modal.open = false;
+        self.device_modal.error = None;
+        self.device_disconnect.open = false;
+        self.device_disconnect.error = None;
         // Секрет подключений на экране входа не живёт (#2375): 401 сбрасывает
         // показ секрета и модалки контура одним местом.
         self.registered_secret = None;
@@ -463,6 +469,18 @@ impl App {
         self.poll_in_flight = false;
         self.devices = list;
         self.devices_load = DevicesLoad::Loaded;
+    }
+    /// Ошибка чтения списка устройств (#2415): отдельный канал
+    /// (как ConnectionsFailed #2375) — не трогает `save_pending`
+    /// модалок; 401 уводит на вход, иначе экран Failed с повтором.
+    pub(crate) fn on_devices_failed(&mut self, e: String) {
+        self.devices_in_flight = false;
+        self.poll_in_flight = false;
+        if e.starts_with("HTTP 401") && self.screen != Screen::Login {
+            self.enter_login_on_401();
+        } else {
+            self.devices_load = DevicesLoad::Failed(e);
+        }
     }
     /// «Сейчас» для относительного времени устройств (#2415):
     /// сид-оверрайд у снапшотов, иначе системное время.
@@ -577,6 +595,7 @@ impl App {
                     self.poll_in_flight = false;
                 }
                 Msg::Devices(d) => self.on_devices_list(d),
+                Msg::DevicesFailed(e) => self.on_devices_failed(e),
                 // Варианты подключений разобраны take_connection_msg выше.
                 Msg::Connections(_) | Msg::ConnectionsFailed(_) | Msg::Registered { .. } => {}
                 Msg::AttachFile { name, bytes } => {
