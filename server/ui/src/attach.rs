@@ -305,6 +305,8 @@ pub(crate) struct AttachFieldCfg {
     pub hint: &'static str,
     pub rows: usize,
     pub height: Option<f32>,
+    /// Моноширинный кегль (инструкция крона у master-эталона, #2425).
+    pub mono: bool,
 }
 
 pub(crate) fn attach_field_widget(
@@ -316,11 +318,19 @@ pub(crate) fn attach_field_widget(
     ctx: &AttachCtx,
     cfg: AttachFieldCfg,
 ) {
-    let AttachFieldCfg { hint, rows, height } = cfg;
-    let edit = egui::TextEdit::multiline(text)
+    let AttachFieldCfg {
+        hint,
+        rows,
+        height,
+        mono,
+    } = cfg;
+    let mut edit = egui::TextEdit::multiline(text)
         .hint_text(hint.to_string())
         .desired_rows(rows)
         .desired_width(f32::INFINITY);
+    if mono {
+        edit = edit.font(egui::FontId::monospace(13.0));
+    }
     let resp = match height {
         Some(h) => ui.add_sized([ui.available_width(), h], edit),
         None => ui.add(edit),

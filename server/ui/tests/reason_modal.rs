@@ -13,7 +13,8 @@ fn delete_modal_sends_reason_text() {
         app.debug_open_reason("delete", 2395, "причина удаления — дубль");
     });
     ui.settle();
-    ui.click_label("Подтвердить");
+    // E4 #2425: кнопка удаления — красная «Удалить задачу», не «Подтвердить».
+    ui.click_label("Удалить задачу");
     let req = ui
         .requests()
         .into_iter()

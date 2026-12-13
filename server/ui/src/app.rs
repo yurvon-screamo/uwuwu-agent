@@ -52,7 +52,7 @@ pub const GROUPS: [(&str, &[&str]); 7] = [
             "Testing review",
         ],
     ),
-    ("Требуется внимания", &["Needs attention"]),
+    ("Требует внимания", &["Needs attention"]),
     ("Готово", &["Review", "Done"]),
 ];
 
@@ -742,8 +742,10 @@ impl App {
                     ],
                     egui::Stroke::new(1.0, theme::BORDER),
                 );
-                // Узкий экран (#2368): две строки вместо одной переполненной.
-                if ui.available_width() < 900.0 {
+                // Узкий экран (#2368): строки вместо одной переполненной.
+                // Планшетный диапазон держит одну строку как эталон
+                // board_tablet (C4 #2425): переполнение начинается ~620.
+                if ui.available_width() < 620.0 {
                     ui.horizontal(|ui| {
                         self.projects_button(ui);
                         self.project_combo(ui);

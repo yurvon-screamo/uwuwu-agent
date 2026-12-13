@@ -65,10 +65,17 @@ pub fn attachment_row(
 }
 
 pub fn goal_row(id: i64, title: &str, status: &str) -> GoalRow {
+    // Сиды целей с описанием (E2/F2 #2425): снимок списка показывает
+    // описание под заголовком, как эталон, а не голую строку.
+    let body = match id {
+        1 => "Снимки экранов, клик-сценарии и контракт инвентаря на каждый экран UI.",
+        2 => "Мобильный стек доски: колонки, карточка и вкладки без обрезок на узкой ширине.",
+        _ => "",
+    };
     GoalRow {
         id,
         title: title.into(),
-        body: String::new(),
+        body: body.into(),
         status: status.into(),
     }
 }
