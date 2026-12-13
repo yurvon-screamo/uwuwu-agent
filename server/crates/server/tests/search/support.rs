@@ -87,6 +87,16 @@ pub struct PgTest {
 }
 
 pub async fn pg_test(label: &str) -> Option<PgTest> {
+    pg_test_target(label, None).await
+}
+
+/// Та же изолированная БД, но миграции применены только до `version`:
+/// нога заполненного апгрейда (seed старой формы, затем `migrate` до головы).
+pub async fn pg_test_at(label: &str, version: u32) -> Option<PgTest> {
+    pg_test_target(label, Some(version)).await
+}
+
+async fn pg_test_target(label: &str, version: Option<u32>) -> Option<PgTest> {
     let url = match std::env::var("TEST_DATABASE_URL") {
         Ok(v) if !v.trim().is_empty() => v,
         _ => {
@@ -130,9 +140,11 @@ pub async fn pg_test(label: &str) -> Option<PgTest> {
     admin.close();
     let test_url = replace_dbname(&url, &dbname);
     let pool = db::open_pool(&test_url).expect("test pool");
-    db::migrations::migrate(&test_url)
-        .await
-        .expect("миграции на тестовой БД");
+    let migrated = match version {
+        Some(v) => db::migrations::migrate_to(&test_url, v).await,
+        None => db::migrations::migrate(&test_url).await,
+    };
+    migrated.expect("миграции на тестовой БД");
     Some(PgTest {
         pool,
         url: test_url,

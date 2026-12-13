@@ -2622,6 +2622,10 @@ fn class_fields() -> Arc<FakeFields> {
         stored: std::sync::Mutex::new(HashMap::from([
             (crate::naming::F_PRIORITY.to_string(), "medium".to_string()),
             (crate::naming::F_AUTOMERGE.to_string(), "on".to_string()),
+            (
+                "PR".to_string(),
+                "https://github.com/a/c/pull/11".to_string(),
+            ),
         ])),
     })
 }

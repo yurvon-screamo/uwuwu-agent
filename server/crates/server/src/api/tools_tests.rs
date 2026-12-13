@@ -1334,7 +1334,7 @@ async fn task_create_fast_depth_short_pipe() {
     call(
         &tools,
         "task_edit",
-        json!({ "project": "uwuwu", "number": n, "status": "Review", "verdict": "approve" }),
+        json!({ "project": "uwuwu", "number": n, "status": "Review", "pr": "https://github.com/a/c/pull/1", "verdict": "approve" }),
     )
     .await
     .expect("fact_track-ребро ReviewResult → Review открыто");
@@ -1475,7 +1475,7 @@ async fn task_create_lite_depth_accepts_russian_form_and_keeps_design() {
     call(
         &tools,
         "task_edit",
-        json!({ "number": n, "status": "Review", "verdict": "approve" }),
+        json!({ "number": n, "status": "Review", "pr": "https://github.com/a/c/pull/1", "verdict": "approve" }),
     )
     .await
     .expect("Result review → Review открыт (#2279: с вердиктом в том же вызове)");
@@ -1652,7 +1652,7 @@ async fn task_edit_turns_an_existing_row_into_fast_depth() {
     call(
         &tools,
         "task_edit",
-        json!({ "project": "uwuwu", "number": n, "status": "Review", "verdict": "approve" }),
+        json!({ "project": "uwuwu", "number": n, "status": "Review", "pr": "https://github.com/a/c/pull/1", "verdict": "approve" }),
     )
     .await
     .expect("phase Review считает флаг с носителя (#2279: с вердиктом)");
@@ -1959,7 +1959,7 @@ async fn task_edit_fast_depth_with_review_status_uses_new_value() {
     call(
         &tools,
         "task_edit",
-        json!({ "project": "uwuwu", "number": n, "depth": "fast", "status": "Review", "verdict": "approve" }),
+        json!({ "project": "uwuwu", "number": n, "depth": "fast", "status": "Review", "pr": "https://github.com/a/c/pull/1", "verdict": "approve" }),
     )
     .await
     .expect("новый флаг открыл ReviewResult → Review");
@@ -2173,7 +2173,7 @@ async fn task_edit_lite_depth_with_review_status_in_one_call() {
     call(
         &tools,
         "task_edit",
-        json!({ "project": "uwuwu", "number": n, "depth": "lite", "status": "Review" }),
+        json!({ "project": "uwuwu", "number": n, "depth": "lite", "status": "Review", "pr": "https://github.com/a/c/pull/1" }),
     )
     .await
     .expect("результирующая стадия вне тест-контура — правка проходит");
@@ -2540,6 +2540,57 @@ async fn task_list_excludes_closed_unless_include_closed() {
         assert!(all.iter().any(|x| x == t), "{t} в полном списке: {all:?}");
     }
     let _ = open_n;
+}
+
+/// #2422: вход в Review на automerge-строке без явного PR запрещён;
+/// тот же переход с PR в патче проходит.
+#[tokio::test]
+async fn review_entry_automerge_without_pr_refused_with_pr_ok() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({
+            "project": "uwuwu",
+            "title": "t: review pr gate",
+            "body": "x",
+            "direct": true,
+            "automerge": true
+        }),
+    )
+    .await
+    .expect("direct+automerge create");
+    let number: u64 = created
+        .trim()
+        .split('#')
+        .nth(1)
+        .and_then(|s| s.split(' ').next())
+        .and_then(|s| s.parse().ok())
+        .expect("номер в ответе");
+
+    let refused = call(
+        &tools,
+        "task_edit",
+        json!({ "number": number, "status": "Review" }),
+    )
+    .await
+    .expect_err("automerge без PR в Review не пускает");
+    assert!(
+        refused.contains("PR cell"),
+        "отказ называет недостающий PR: {refused}"
+    );
+
+    call(
+        &tools,
+        "task_edit",
+        json!({
+            "number": number,
+            "status": "Review",
+            "pr": "https://github.com/a/c/pull/1"
+        }),
+    )
+    .await
+    .expect("с явным PR переход проходит");
 }
 
 /// #1604 (срез 2): состав вывода task_get заявлен — body_bytes (точный
