@@ -1,0 +1,463 @@
+<!DOCTYPE html><html class="dark" lang="ru"><head>
+  <meta charset="utf-8">
+  <meta content="width=device-width, initial-scale=1.0" name="viewport">
+  <title>uwuwu — OAuth клиенты</title>
+  <link href="https://fonts.googleapis.com" rel="preconnect">
+  <link crossorigin href="https://fonts.gstatic.com" rel="preconnect">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+  <style>
+    html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
+    body { overscroll-behavior: none; }
+    ::-webkit-scrollbar { width: 5px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b0d0e; }
+    ::-webkit-scrollbar-thumb { background: #262b30; }
+    ::-webkit-scrollbar-thumb:hover { background: #363d44; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 20; }
+
+    .glass-orb-1 {
+      background: radial-gradient(circle at 32% 28%, rgba(237, 240, 243, 0.16) 0%, rgba(143, 209, 181, 0.20) 36%, rgba(126, 182, 247, 0.06) 70%, transparent 100%);
+      box-shadow: inset 0 0 64px rgba(143, 209, 181, 0.16), 0 0 90px rgba(143, 209, 181, 0.10);
+      filter: blur(2px);
+    }
+
+    .glass-orb-2 {
+      background: radial-gradient(circle at 68% 30%, rgba(237, 240, 243, 0.14) 0%, rgba(126, 182, 247, 0.20) 38%, rgba(196, 165, 245, 0.08) 72%, transparent 100%);
+      box-shadow: inset 0 0 56px rgba(126, 182, 247, 0.16), 0 0 80px rgba(126, 182, 247, 0.10);
+      filter: blur(3px);
+    }
+
+    .glass-orb-3 {
+      background: radial-gradient(circle at 40% 35%, rgba(237, 240, 243, 0.12) 0%, rgba(196, 165, 245, 0.18) 40%, rgba(143, 209, 181, 0.06) 74%, transparent 100%);
+      box-shadow: inset 0 0 48px rgba(196, 165, 245, 0.14), 0 0 70px rgba(196, 165, 245, 0.10);
+      filter: blur(2.5px);
+    }
+
+    .glitch-title {
+      position: relative;
+      display: inline-block;
+    }
+    .glitch-title::before,
+    .glitch-title::after {
+      content: attr(data-text);
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      opacity: 0;
+    }
+    .glitch-title::before {
+      color: #8fd1b5;
+      animation: glitch-clip-1 5.5s infinite linear;
+    }
+    .glitch-title::after {
+      color: #7eb6f7;
+      animation: glitch-clip-2 5.5s infinite linear;
+    }
+    .glitch-title:hover::before,
+    .glitch-title:hover::after {
+      opacity: 0.75;
+    }
+
+    @keyframes glitch-clip-1 {
+      0%, 91%, 100% { opacity: 0; transform: translate(0); clip-path: inset(0 0 0 0); }
+      92% { opacity: 0.8; transform: translate(-2px, 1px); clip-path: inset(12% 0 58% 0); }
+      94% { opacity: 0.8; transform: translate(2px, -1px); clip-path: inset(62% 0 10% 0); }
+      96% { opacity: 0; transform: translate(0); }
+    }
+    @keyframes glitch-clip-2 {
+      0%, 92%, 100% { opacity: 0; transform: translate(0); clip-path: inset(0 0 0 0); }
+      93% { opacity: 0.75; transform: translate(2px, -1px); clip-path: inset(40% 0 30% 0); }
+      95% { opacity: 0.75; transform: translate(-2px, 1px); clip-path: inset(8% 0 70% 0); }
+      97% { opacity: 0; transform: translate(0); }
+    }
+
+    .cyber-card {
+      position: relative;
+      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.18s ease, box-shadow 0.22s ease;
+    }
+    .cyber-card::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: linear-gradient(180deg, #8fd1b5, #7eb6f7);
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+    .cyber-card:hover {
+      transform: translateY(-1px);
+      border-color: rgba(143, 209, 181, 0.42);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4), 0 0 18px rgba(143, 209, 181, 0.08);
+    }
+    .cyber-card:hover::after {
+      opacity: 1;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .glitch-title::before, .glitch-title::after { animation: none; }
+      .cyber-card:hover { transform: none; }
+    }
+  </style>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+</head>
+<body class="bg-surface font-body text-body-md text-on-surface antialiased min-h-screen selection:bg-primary/20 selection:text-primary relative">
+
+  <div class="fixed inset-0 pointer-events-none overflow-hidden z-0">
+    <div class="absolute -top-32 left-[8%] w-[520px] h-[520px] rounded-full bg-primary/10 blur-[120px]"></div>
+    <div class="absolute top-[28%] right-[6%] w-[500px] h-[500px] rounded-full bg-secondary/10 blur-[125px]"></div>
+    <div class="absolute -bottom-32 left-[30%] w-[480px] h-[480px] rounded-full bg-tertiary/10 blur-[125px]"></div>
+    <div class="absolute top-[10%] right-[14%] w-[380px] h-[380px] rounded-full backdrop-blur-2xl glass-orb-1 opacity-50"></div>
+    <div class="absolute top-[42%] left-[12%] w-[320px] h-[320px] rounded-full backdrop-blur-2xl glass-orb-2 opacity-45"></div>
+    <div class="absolute bottom-[8%] right-[24%] w-[260px] h-[260px] rounded-full backdrop-blur-2xl glass-orb-3 opacity-45"></div>
+  </div>
+
+  <!-- Верхняя панель уровня аккаунта -->
+  <header class="fixed top-0 left-0 right-0 z-40 h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
+    <div class="h-full w-full px-4 sm:px-6 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-3 sm:gap-6 min-w-0 flex-1">
+        <div class="flex items-center gap-2 shrink-0">
+          <span class="font-label text-label-sm text-primary">◈</span>
+          <span class="font-label text-label-lg text-primary font-medium">uwuwu</span>
+        </div>
+        <nav class="flex items-center gap-1 overflow-x-auto min-w-0">
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../projects/index.html">Проекты</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../devices/index.html">Устройства</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../experience/index.html">Опыт</a>
+          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium whitespace-nowrap shrink-0" href="../oauth_clients/index.html">OAuth клиенты</a>
+        </nav>
+      </div>
+      <a href="../login/index.html" aria-label="Выйти" class="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+        <span class="material-symbols-outlined text-[16px]">logout</span>
+        <span class="hidden sm:inline">Выйти</span>
+      </a>
+    </div>
+  </header>
+
+  <main class="w-full pt-12 min-h-screen relative z-10">
+    <div class="w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+        <div class="flex flex-col gap-1">
+          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
+            <span class="text-primary">⌘</span>
+            <span>MCP // OAUTH КЛИЕНТЫ</span>
+            <span class="text-secondary">⟐</span>
+          </div>
+          <div class="flex items-center gap-3 flex-wrap">
+            <h1 class="glitch-title font-headline text-headline-lg text-on-surface tracking-tight font-semibold" data-text="OAuth клиенты">OAuth клиенты</h1>
+            <span id="clients-count" class="px-2.5 py-0.5 rounded-full bg-surface-container border border-outline-variant font-label text-label-md text-on-surface-variant whitespace-nowrap">3 клиента</span>
+          </div>
+        </div>
+        <button onclick="openClientModal()" type="button" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0 self-start sm:self-auto">
+          <span class="material-symbols-outlined text-[18px]">add</span>
+          <span>Новый клиент</span>
+        </button>
+      </div>
+
+      <div id="clients-list" class="flex flex-col gap-3"></div>
+    </div>
+  </main>
+
+  <!-- Модалка регистрации / редактирования OAuth клиента -->
+  <div id="client-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="client-modal-heading">
+    <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+        <h2 id="client-modal-heading" class="font-headline text-headline-md text-on-surface font-medium">Новый OAuth клиент</h2>
+        <button onclick="closeClientModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+
+      <form onsubmit="submitClient(event)" class="p-6 flex flex-col gap-4">
+        <div class="flex flex-col gap-1.5">
+          <label for="client-name-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название агента</label>
+          <input id="client-name-input" type="text" required placeholder="Например: Gemini CLI" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Доступ</span>
+          <div class="px-3 py-2 bg-surface-container-low border border-outline-variant flex items-center justify-between">
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full border border-secondary/40 bg-secondary/10 font-label text-label-sm text-secondary">tool:write</span>
+            <span class="font-label text-label-sm text-on-surface-variant">Единственный доступ</span>
+          </div>
+        </div>
+
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5">
+          <button onclick="closeClientModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            Отмена
+          </button>
+          <button id="client-submit-btn" type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            Зарегистрировать
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Модалка одноразового показа client_secret -->
+  <div id="secret-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="secret-modal-heading">
+    <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[20px] text-primary">verified_user</span>
+          <h2 id="secret-modal-heading" class="font-headline text-headline-md text-on-surface font-medium">OAuth клиент создан</h2>
+        </div>
+        <button onclick="closeSecretModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+
+      <div class="p-6 flex flex-col gap-4">
+        <div class="px-3.5 py-2.5 border border-primary/35 bg-primary/10 text-body-sm text-primary flex items-center gap-2">
+          <span class="material-symbols-outlined text-[18px] shrink-0">info</span>
+          <span>Секрет показывается один раз — сохраните его сейчас для настройки MCP-агента.</span>
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Client ID</span>
+          <div class="flex items-center justify-between gap-2 px-3 py-2 bg-surface-container-low border border-outline-variant">
+            <span id="created-client-id" class="font-label text-label-md text-on-surface truncate"></span>
+            <button type="button" onclick="copyTextFromEl('created-client-id', this)" class="inline-flex items-center gap-1 px-2 py-0.5 bg-surface border border-outline-variant hover:border-primary/50 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer shrink-0">
+              <span>Копировать</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Client Secret</span>
+          <div class="flex items-center justify-between gap-2 px-3 py-2 bg-surface-container-low border border-outline-variant">
+            <span id="created-client-secret" class="font-label text-label-md text-primary truncate"></span>
+            <button type="button" onclick="copyTextFromEl('created-client-secret', this)" class="inline-flex items-center gap-1 px-2 py-0.5 bg-surface border border-outline-variant hover:border-primary/50 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer shrink-0">
+              <span>Копировать</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-end">
+          <button onclick="closeSecretModal()" type="button" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            Готово
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CLIENTS = [
+      {
+        id: 1,
+        name: 'Gemini CLI',
+        clientId: 'uwu_gemini_8f42a1',
+        scopes: ['tool:write'],
+        lastUsed: '4 мин назад',
+        active: true
+      },
+      {
+        id: 2,
+        name: 'Muse Agent',
+        clientId: 'uwu_muse_3c91e0',
+        scopes: ['tool:write'],
+        lastUsed: '28 мин назад',
+        active: true
+      },
+      {
+        id: 3,
+        name: 'Grok Runner',
+        clientId: 'uwu_grok_7b14d9',
+        scopes: ['tool:write'],
+        lastUsed: '3 дня назад',
+        active: false
+      }
+    ];
+
+    let editingClientId = null;
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderClients() {
+      const list = document.getElementById('clients-list');
+      const countEl = document.getElementById('clients-count');
+      const n = CLIENTS.length;
+      const word = n === 1 ? 'клиент' : (n >= 2 && n <= 4 ? 'клиента' : 'клиентов');
+      countEl.textContent = `${n} ${word}`;
+
+      if (n === 0) {
+        list.innerHTML = `<div class="py-12 text-center border border-outline-variant bg-surface-container/60 text-body-sm text-on-surface-variant">Нет зарегистрированных OAuth клиентов</div>`;
+        return;
+      }
+
+      list.innerHTML = CLIENTS.map(c => {
+        const statusPill = c.active
+          ? `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-primary/40 bg-primary/10 font-label text-label-sm text-primary"><span class="w-1.5 h-1.5 rounded-full bg-primary"></span>активен</span>`
+          : `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-outline-variant bg-surface-container-low font-label text-label-sm text-on-surface-variant"><span class="w-1.5 h-1.5 rounded-full bg-on-surface-variant"></span>отключён</span>`;
+
+        const scopePills = c.scopes.map(s =>
+          `<span class="inline-flex items-center px-2 py-0.5 rounded-full border border-secondary/40 bg-secondary/10 font-label text-label-sm text-secondary">${escapeHtml(s)}</span>`
+        ).join('');
+
+        return `
+          <article class="cyber-card bg-surface-container/80 backdrop-blur-md border border-outline-variant px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="min-w-0 flex flex-col gap-1.5">
+              <div class="flex items-center gap-2.5 flex-wrap">
+                <span class="material-symbols-outlined text-[18px] ${c.active ? 'text-primary' : 'text-on-surface-variant'}">key</span>
+                <h2 class="font-headline text-headline-md text-on-surface font-medium">${escapeHtml(c.name)}</h2>
+                ${statusPill}
+              </div>
+              <div class="flex items-center gap-2 flex-wrap font-label text-label-sm text-on-surface-variant pt-0.5">
+                <button type="button" onclick="copyClientId('${escapeHtml(c.clientId)}', this)" title="Скопировать Client ID" class="inline-flex items-center gap-1 px-2 py-0.5 bg-surface-container-low border border-outline-variant hover:border-primary/50 text-on-surface transition-colors cursor-pointer">
+                  <span>${escapeHtml(c.clientId)}</span>
+                  <span class="material-symbols-outlined text-[13px] text-on-surface-variant">content_copy</span>
+                </button>
+                ${scopePills}
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="hidden md:inline font-label text-label-sm text-on-surface-variant pr-1">${escapeHtml(c.lastUsed)}</span>
+              <button onclick="toggleClientActive(${c.id})" type="button" title="${c.active ? 'Отключить' : 'Включить'}" aria-label="${c.active ? 'Отключить' : 'Включить'} ${escapeHtml(c.name)}" class="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+                <span class="material-symbols-outlined text-[18px]">${c.active ? 'pause_circle' : 'play_circle'}</span>
+              </button>
+              <button onclick="openClientModal(${c.id})" type="button" title="Редактировать" aria-label="Редактировать ${escapeHtml(c.name)}" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+                <span class="material-symbols-outlined text-[18px]">edit</span>
+              </button>
+              <button onclick="deleteClient(${c.id})" type="button" title="Отозвать" aria-label="Отозвать ${escapeHtml(c.name)}" class="p-1.5 text-on-surface-variant hover:text-error hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+                <span class="material-symbols-outlined text-[18px]">delete</span>
+              </button>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    function copyClientId(id, btn) {
+      if (navigator.clipboard) navigator.clipboard.writeText(id).catch(() => {});
+      const span = btn.querySelector('span');
+      const prev = span.textContent;
+      span.textContent = 'скопировано';
+      setTimeout(() => { span.textContent = prev; }, 1200);
+    }
+
+    function toggleClientActive(id) {
+      const client = CLIENTS.find(c => c.id === id);
+      if (client) {
+        client.active = !client.active;
+        renderClients();
+      }
+    }
+
+    function deleteClient(id) {
+      const idx = CLIENTS.findIndex(c => c.id === id);
+      if (idx !== -1) {
+        CLIENTS.splice(idx, 1);
+        renderClients();
+      }
+    }
+
+    function openClientModal(id = null) {
+      editingClientId = id;
+      const modal = document.getElementById('client-modal');
+      const heading = document.getElementById('client-modal-heading');
+      const submitBtn = document.getElementById('client-submit-btn');
+      const nameInput = document.getElementById('client-name-input');
+
+      if (id !== null) {
+        const client = CLIENTS.find(c => c.id === id);
+        if (!client) return;
+        heading.textContent = 'Редактировать OAuth клиента';
+        submitBtn.textContent = 'Сохранить';
+        nameInput.value = client.name;
+      } else {
+        heading.textContent = 'Новый OAuth клиент';
+        submitBtn.textContent = 'Зарегистрировать';
+        nameInput.value = '';
+      }
+
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      nameInput.focus();
+    }
+
+    function closeClientModal() {
+      editingClientId = null;
+      const modal = document.getElementById('client-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function submitClient(event) {
+      event.preventDefault();
+      const name = document.getElementById('client-name-input').value.trim();
+      if (!name) return;
+
+      let createdClient = null;
+      if (editingClientId !== null) {
+        const client = CLIENTS.find(c => c.id === editingClientId);
+        if (client) {
+          client.name = name;
+        }
+      } else {
+        const nextId = CLIENTS.length ? Math.max(...CLIENTS.map(c => c.id)) + 1 : 1;
+        const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 8) || 'mcp';
+        const rand = Math.random().toString(16).slice(2, 8);
+        createdClient = {
+          id: nextId,
+          name,
+          clientId: `uwu_${slug}_${rand}`,
+          scopes: ['tool:write'],
+          lastUsed: 'только что',
+          active: true
+        };
+        CLIENTS.unshift(createdClient);
+      }
+
+      closeClientModal();
+      renderClients();
+      if (createdClient) {
+        openSecretModal(createdClient.clientId);
+      }
+    }
+
+    function openSecretModal(clientId) {
+      const secret = 'uwu_sec_' + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
+      document.getElementById('created-client-id').textContent = clientId;
+      document.getElementById('created-client-secret').textContent = secret;
+      const modal = document.getElementById('secret-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeSecretModal() {
+      const modal = document.getElementById('secret-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function copyTextFromEl(elId, btn) {
+      const text = document.getElementById(elId).textContent;
+      if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+      const span = btn.querySelector('span');
+      const prev = span.textContent;
+      span.textContent = 'Скопировано';
+      setTimeout(() => { span.textContent = prev; }, 1200);
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeClientModal();
+        closeSecretModal();
+      }
+    });
+
+    renderClients();
+  </script>
+</body></html>

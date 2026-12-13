@@ -1,0 +1,16 @@
+{
+ "projectId": "3911757777371676503",
+ "syncedAt": "2026-12-13T02:07:07.947327+00:00",
+ "screens": {
+  "screens/login/index.html": {
+   "sourceUri": "screens/login/index.html",
+   "title": "uwuwu — Вход в систему",
+   "etag": "W/\"1797125630896617000\"",
+   "width": 1280,
+   "height": 1024,
+   "html": "screens/login/index.html",
+   "png": "screens/login/index.png",
+   "htmlSha256": "9d1015f217f66b6ea72ca86a27b07bb0ec99fd196ccd0de8aec3bec7b873eb02"
+  }
+ }
+}
