@@ -13,18 +13,26 @@ enum RowAction {
     Delete,
 }
 
-/// Центрированная колонка страниц «Цели»/«Расписание» (max-w-5xl макета).
-pub(crate) fn page_column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    let w = ui.available_width().min(1024.0);
-    let side = ((ui.available_width() - w) / 2.0).max(0.0);
-    ui.horizontal_top(|ui| {
-        ui.add_space(side);
-        ui.allocate_ui_with_layout(
-            egui::vec2(w, ui.available_height()),
-            egui::Layout::top_down(egui::Align::Min),
-            add,
-        );
-    });
+/// Центрированная колонка страниц «Цели»/«Расписание»/карточки внутри
+/// единого страничного скролла (#2397-3, слово владельца: нужен только
+/// общий скролл у края окна, а не локальный у колонки макета): сам
+/// ScrollArea занимает всю ширину панели, его полоса — у края окна;
+/// центрирование (max-w-5xl макета) делается внутри скролла.
+pub(crate) fn page_scroll(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ScrollArea::vertical()
+        .id_salt(salt.to_string())
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let w = ui.available_width().min(1024.0);
+            let side = ((ui.available_width() - w) / 2.0).max(0.0);
+            ui.horizontal_top(|ui| {
+                ui.add_space(side);
+                ui.vertical(|ui| {
+                    ui.set_width(w);
+                    add(ui);
+                });
+            });
+        });
 }
 
 /// Шапка страницы списка: eyebrow, заголовок со счётчиком, первичная кнопка.
@@ -91,36 +99,28 @@ impl App {
             .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
             .show(ui, |ui| {
                 crate::backdrop::paint(ui.painter(), ui.max_rect());
-                page_column(ui, |ui| {
-                    // Единый страничный скролл (#2397): шапка и список едут
-                    // вместе; прежде скролился только список под шапкой.
-                    ScrollArea::vertical()
-                        .id_salt("goals-page-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            let count_text =
-                                widgets::plural(self.goals.len(), "цель", "цели", "целей");
-                            if page_header(
-                                ui,
-                                PageHead {
-                                    glyph: "◈",
-                                    eyebrow: "OBJECTIVES  //  ВЕКТОРЫ РАЗВИТИЯ",
-                                    title: "Цели",
-                                    count_text,
-                                    button_text: "+  Новая цель",
-                                    button_name: "＋ Цель",
-                                },
-                            ) {
-                                self.goal_modal = GoalModal {
-                                    open: true,
-                                    id: None,
-                                    title: String::new(),
-                                    body: String::new(),
-                                    status: "open".into(),
-                                };
-                            }
-                            self.goals_list(ui);
-                        });
+                page_scroll(ui, "goals-page-scroll", |ui| {
+                    let count_text = widgets::plural(self.goals.len(), "цель", "цели", "целей");
+                    if page_header(
+                        ui,
+                        PageHead {
+                            glyph: "◈",
+                            eyebrow: "OBJECTIVES  //  ВЕКТОРЫ РАЗВИТИЯ",
+                            title: "Цели",
+                            count_text,
+                            button_text: "+  Новая цель",
+                            button_name: "＋ Цель",
+                        },
+                    ) {
+                        self.goal_modal = GoalModal {
+                            open: true,
+                            id: None,
+                            title: String::new(),
+                            body: String::new(),
+                            status: "open".into(),
+                        };
+                    }
+                    self.goals_list(ui);
                 });
             });
     }
@@ -258,39 +258,31 @@ impl App {
             .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
             .show(ui, |ui| {
                 crate::backdrop::paint(ui.painter(), ui.max_rect());
-                page_column(ui, |ui| {
-                    // Единый страничный скролл (#2397): шапка и список едут
-                    // вместе; прежде скролился только список под шапкой.
-                    ScrollArea::vertical()
-                        .id_salt("crons-page-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            let count_text =
-                                widgets::plural(self.crons.len(), "задача", "задачи", "задач");
-                            if page_header(
-                                ui,
-                                PageHead {
-                                    glyph: "⌘",
-                                    eyebrow: "CRON  //  ПЛАНИРОВЩИК ЗАДАЧ",
-                                    title: "Расписание",
-                                    count_text,
-                                    button_text: "+  Добавить",
-                                    button_name: "＋ Расписание",
-                                },
-                            ) {
-                                self.cron_modal = CronModal {
-                                    open: true,
-                                    name: String::new(),
-                                    editing: false,
-                                    title: String::new(),
-                                    schedule: String::new(),
-                                    project: self.project.clone(),
-                                    agent: "developer".into(),
-                                    body: String::new(),
-                                };
-                            }
-                            self.crons_list(ui);
-                        });
+                page_scroll(ui, "crons-page-scroll", |ui| {
+                    let count_text = widgets::plural(self.crons.len(), "задача", "задачи", "задач");
+                    if page_header(
+                        ui,
+                        PageHead {
+                            glyph: "⌘",
+                            eyebrow: "CRON  //  ПЛАНИРОВЩИК ЗАДАЧ",
+                            title: "Расписание",
+                            count_text,
+                            button_text: "+  Добавить",
+                            button_name: "＋ Расписание",
+                        },
+                    ) {
+                        self.cron_modal = CronModal {
+                            open: true,
+                            name: String::new(),
+                            editing: false,
+                            title: String::new(),
+                            schedule: String::new(),
+                            project: self.project.clone(),
+                            agent: "developer".into(),
+                            body: String::new(),
+                        };
+                    }
+                    self.crons_list(ui);
                 });
             });
     }
