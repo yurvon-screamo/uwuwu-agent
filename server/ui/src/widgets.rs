@@ -623,9 +623,10 @@ pub fn modal_window(
             ui.painter().rect_filled(
                 rect,
                 CornerRadius::ZERO,
-                // Дим подложки смягчён до эталонного (A3 #2425);
-                // backdrop-blur у egui нет — остаток фиксируем в теле.
-                Color32::from_rgba_unmultiplied(0, 0, 0, 165),
+                // Дим 70% как в эталоне (bg-black/70): подложка поверх
+                // светящегося фона даёт глубину; размытия уже
+                // нарисованного кадра у egui нет — граница #2441.
+                Color32::from_rgba_unmultiplied(0, 0, 0, 179),
             );
             // Клик уходит в подложку, а не в приложение под модалкой.
             ui.allocate_rect(rect, Sense::click_and_drag());
@@ -636,7 +637,7 @@ pub fn modal_window(
         return outcome;
     }
     let frame = egui::Frame::new()
-        .fill(theme::alpha(theme::SURFACE, 252))
+        .fill(theme::alpha(theme::SURFACE, 242))
         .stroke(Stroke::new(1.0, theme::BORDER))
         .corner_radius(CornerRadius::ZERO)
         .inner_margin(Margin::ZERO)

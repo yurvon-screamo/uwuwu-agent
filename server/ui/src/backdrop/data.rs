@@ -1,0 +1,97 @@
+//! Данные атмосферы (#2441): стопы и геометрия орб из CSS эталонов
+//! Stitch. Вынесено из backdrop.rs под размерный канон 200 строк.
+
+use crate::theme::{alpha as al, LAVENDER, MINT, SKY, TEXT};
+use egui::Color32;
+
+/// Референс композиции эталона (PNG доски 1280x1024).
+const REF_SIDE: f32 = 1280.0;
+/// Нижняя граница радиуса стеклянных орб на узких вьюпортах (#2441).
+const GLASS_MIN_RADIUS: f32 = 64.0;
+
+/// Стоп градиента: доля радиуса + цвет (альфа включает opacity элемента).
+pub(super) type Stop = (f32, Color32);
+
+/// Профиль диска эталона: плато 10% до 0.55, спад к прозрачному краю.
+pub(super) fn disc_stops(color: Color32) -> [Stop; 4] {
+    [
+        (0.0, al(color, 26)),
+        (0.55, al(color, 26)),
+        (0.80, al(color, 13)),
+        (1.0, al(color, 0)),
+    ]
+}
+
+/// Стеклянные орбы: альфа стопов CSS × opacity элемента (50/45/45%).
+pub(super) fn glass_stops(which: u8) -> [Stop; 4] {
+    match which {
+        1 => [
+            (0.0, al(TEXT, 20)),
+            (0.36, al(MINT, 26)),
+            (0.70, al(SKY, 8)),
+            (1.0, al(SKY, 0)),
+        ],
+        2 => [
+            (0.0, al(TEXT, 16)),
+            (0.38, al(SKY, 23)),
+            (0.72, al(LAVENDER, 9)),
+            (1.0, al(LAVENDER, 0)),
+        ],
+        _ => [
+            (0.0, al(TEXT, 14)),
+            (0.40, al(LAVENDER, 21)),
+            (0.74, al(MINT, 7)),
+            (1.0, al(MINT, 0)),
+        ],
+    }
+}
+
+/// Хвост стеклянного орба: градиент эталона сжат в радиус 1/1.4, за
+/// его краем — гало box-shadow эталона (blur 70-90px, цвет сечения
+/// орба, альфа 10% → 0 к краю меша). Подбор по паре факт↔эталон (#2441).
+const GLASS_TAIL: f32 = 1.4;
+
+fn glass_tail(stops: [Stop; 4], mid: Color32) -> Vec<Stop> {
+    let mut out: Vec<Stop> = stops.iter().map(|&(f, c)| (f / GLASS_TAIL, c)).collect();
+    let last = out.len() - 1;
+    out[last] = (out[last].0, al(mid, 10));
+    out.push((1.0, al(mid, 0)));
+    out
+}
+
+/// Геометрия шести орб (fx, fy, css_r): диски, затем стеклянные.
+pub(super) const ORB_GEOM: [(f32, f32, f32); 6] = [
+    (0.283, 0.129, 260.0),
+    (0.745, 0.524, 250.0),
+    (0.488, 0.891, 240.0),
+    (0.712, 0.285, 190.0),
+    (0.245, 0.576, 160.0),
+    (0.659, 0.793, 130.0),
+];
+
+/// Орбы вьюпорта (fx, fy, радиус, стопы): радиус css_r * max(w,h)/1280,
+/// стеклянным пол 64pt. Чистая функция — на ней гейты NFT-1 (#2441).
+pub(super) fn orb_specs(w: f32, h: f32) -> Vec<(f32, f32, f32, Vec<Stop>)> {
+    let s = w.max(h) / REF_SIDE;
+    ORB_GEOM
+        .iter()
+        .enumerate()
+        .map(|(i, &(fx, fy, css_r))| {
+            let (stops, glass) = match i {
+                0 => (disc_stops(MINT).to_vec(), false),
+                1 => (disc_stops(SKY).to_vec(), false),
+                2 => (disc_stops(LAVENDER).to_vec(), false),
+                3 => (glass_tail(glass_stops(1), MINT), true),
+                4 => (glass_tail(glass_stops(2), SKY), true),
+                _ => (glass_tail(glass_stops(3), LAVENDER), true),
+            };
+            let r = css_r * s;
+            let r = if glass {
+                r.max(GLASS_MIN_RADIUS) * GLASS_TAIL
+            } else {
+                r
+            };
+            (fx, fy, r, stops)
+        })
+        .collect()
+}
