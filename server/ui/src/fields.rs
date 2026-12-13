@@ -36,11 +36,9 @@ pub(crate) fn text_combo(
     if !options.contains(value) {
         options.insert(0, value.clone());
     }
-    let selected = options
-        .iter()
-        .find(|o| *o == value.as_str())
-        .cloned()
-        .unwrap_or_else(|| value.clone());
+    // Значение гарантировано в списке: отсутствующее вставлено первым
+    // выше, поэтому поиск с fallback здесь был бы мёртвой веткой.
+    let selected = value.clone();
     let resp = egui::ComboBox::from_id_salt(cfg.id)
         .selected_text(selected)
         .width(cfg.width)

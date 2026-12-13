@@ -52,7 +52,7 @@ pub fn danger_delete_button(ui: &mut egui::Ui, visible: bool, label: &str) -> bo
 /// Красная первичная кнопка удаления (E4 #2425): иконка корзины тонкими
 /// штрихами слева от текста, как в эталоне task_delete_confirm; пейтер,
 /// а не шрифтовая пиктограмма (гарантии глифа в egui нет, в этом же модуле).
-pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
+pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: bool) -> bool {
     // Кастомный виджет, а не Button с наложенной иконкой: центрированный
     // текст стандартной кнопки не оставляет места иконке слева.
     let font_id = egui::TextStyle::Button.resolve(ui.style());
@@ -62,7 +62,7 @@ pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> bo
     let (icon_w, gap, pad) = (14.0, 8.0, 12.0);
     let size = egui::vec2(pad + icon_w + gap + galley.size().x + pad, 34.0);
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let resp = resp.accessible_name(text);
+    let resp = resp.accessible_name(name);
     // Опасная кнопка всегда красная; enabled гейтит только клик:
     // у удаления primary_enabled всегда true (см. reason_modal).
     let fg = theme::ERROR;

@@ -338,7 +338,7 @@ pub fn primary_button_enabled(
     danger: bool,
 ) -> bool {
     if danger {
-        return crate::icons::danger_primary_button(ui, text, enabled);
+        return crate::icons::danger_primary_button(ui, text, name.unwrap_or(text), enabled);
     }
     let btn = egui::Button::new(RichText::new(text).strong().color(theme::ON_MINT))
         .fill(theme::MINT)
