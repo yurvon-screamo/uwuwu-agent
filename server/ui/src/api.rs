@@ -51,12 +51,35 @@ impl MockHandle {
 }
 
 pub enum Msg {
-    Projects(Vec<String>),
+    Projects(Vec<ProjectRow>),
     Board(Vec<TaskRow>),
     Card(Box<TaskCard>),
     Goals(Vec<GoalRow>),
     Crons(Vec<CronRow>),
     Done(Result<Value, String>),
+    /// Ответ экрана входа (#2416): Err — человеческий текст ошибки
+    /// для формы, не статус-строка workspace.
+    Login(Result<(), String>),
+    /// Выход выполнен (#2416): экран логина, поля очищены.
+    LoggedOut,
+}
+
+/// Строка общего списка проектов (#2416): имя и описание с сервера
+/// (у конфиг-проектов описание пустое до реестра #2424).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ProjectRow {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+impl ProjectRow {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            description: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -208,18 +231,85 @@ impl Api {
             Self::stub(tx);
         }
     }
+
+    /// Вход из экрана логина (#2416): мок записывает запрос как
+    /// wasm-транспорт, ответ инжектит тест каналом Msg::Login.
+    pub fn spawn_login(&self, tx: Sender<Msg>, password: String) {
+        if !self.record(
+            "POST",
+            "/login".into(),
+            serde_json::json!({ "password": password }),
+        ) {
+            let _ = tx.send(Msg::Login(Err(
+                "native transport removed (#2363): интерфейс работает только в браузере".into(),
+            )));
+        }
+    }
+
+    pub fn spawn_logout(&self, tx: Sender<Msg>) {
+        if !self.record("POST", "/logout".into(), serde_json::json!({})) {
+            let _ = tx.send(Msg::LoggedOut);
+        }
+    }
 }
 
 /// Разборы ответов REST: единственный потребитель — wasm-транспорт.
-pub fn parse_projects(v: &Value) -> Vec<String> {
+pub fn parse_projects(v: &Value) -> Vec<ProjectRow> {
     v["projects"]
         .as_array()
         .map(|a| {
             a.iter()
-                .filter_map(|p| p["name"].as_str().map(|s| s.to_string()))
+                .filter_map(|p| {
+                    let name = p["name"].as_str()?;
+                    Some(ProjectRow {
+                        name: name.to_string(),
+                        description: p["description"].as_str().unwrap_or("").to_string(),
+                    })
+                })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Разбор транспортной строки `HTTP <status>: <тело>` (#2416):
+/// статус (0 — не HTTP-ошибка) и поле `error` JSON-тела, если есть.
+fn http_error_parts(err: &str) -> (u32, Option<String>) {
+    let status: u32 = err
+        .strip_prefix("HTTP ")
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|s| s.trim_end_matches(':').parse().ok())
+        .unwrap_or(0);
+    let body = err.split_once(": ").map(|x| x.1).unwrap_or("");
+    let json_error = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v["error"].as_str().map(|s| s.to_string()));
+    (status, json_error)
+}
+
+/// Человеческий текст ошибки входа (#2416): экран входа показывает
+/// поле `error` JSON-тела сервера, для известных статусов — свою
+/// формулировку, иначе сырую строку.
+pub fn login_error_text(err: &str) -> String {
+    let (status, json_error) = http_error_parts(err);
+    match status {
+        429 => "Слишком много попыток входа. Повторите позже.".into(),
+        401 => json_error.unwrap_or_else(|| "Неверный пароль".into()),
+        503 => json_error.unwrap_or_else(|| "Логин на этом сервере не настроен.".into()),
+        0 => err.to_string(),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка входа (HTTP {status})")),
+    }
+}
+
+/// Человеческий текст ошибки загрузки списка проектов (#2416, ревью):
+/// тем же приёмом, что вход, но формулировки про список, а не логин.
+pub fn projects_error_text(err: &str) -> String {
+    let (status, json_error) = http_error_parts(err);
+    match status {
+        503 => "Список проектов временно недоступен.".into(),
+        404 => "Список проектов на этом сервере недоступен.".into(),
+        0 => err.to_string(),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка загрузки списка (HTTP {status})")),
+    }
 }
 
 pub fn parse_board(v: &Value) -> Result<Vec<TaskRow>, String> {
@@ -236,4 +326,48 @@ pub fn parse_goals(v: &Value) -> Result<Vec<GoalRow>, String> {
 
 pub fn parse_crons(v: &Value) -> Result<Vec<CronRow>, String> {
     serde_json::from_value(v["crons"].clone()).map_err(|e| format!("crons: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{login_error_text, parse_projects, projects_error_text};
+
+    /// #2416: форма списка на клиенте — имя обязательно, описание
+    /// по умолчанию пустое (конфиг-проекты до реестра #2424).
+    #[test]
+    fn parse_projects_shape() {
+        let v = serde_json::json!({
+            "projects": [
+                {"name": "uwuwu", "description": ""},
+                {"name": "foilcap", "description": "Второй контур"},
+                {"description": "без имени"}
+            ]
+        });
+        let rows = parse_projects(&v);
+        assert_eq!(rows.len(), 2, "строка без имени отброшена: {rows:?}");
+        assert_eq!(rows[0].name, "uwuwu");
+        assert_eq!(rows[1].description, "Второй контур");
+        assert_eq!(parse_projects(&serde_json::json!({})).len(), 0);
+    }
+
+    /// #2416: человеческие тексты ошибок обоих экранов по статусам
+    /// и JSON-`error` тела; не-HTTP строка проходит как есть.
+    #[test]
+    fn human_error_texts_by_status() {
+        assert_eq!(
+            login_error_text("HTTP 401: {\"error\":\"Неверный пароль\"}"),
+            "Неверный пароль"
+        );
+        assert!(login_error_text("HTTP 429: {\"error\":\"rate limited\"}")
+            .contains("Слишком много попыток"));
+        assert_eq!(
+            projects_error_text("HTTP 503: ui unavailable in memory mode"),
+            "Список проектов временно недоступен."
+        );
+        assert_eq!(
+            projects_error_text("HTTP 404: ui unavailable in memory mode"),
+            "Список проектов на этом сервере недоступен."
+        );
+        assert_eq!(projects_error_text("сеть недоступна"), "сеть недоступна");
+    }
 }

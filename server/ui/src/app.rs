@@ -1,6 +1,6 @@
 //! Приложение UI задач (#1531 С7 v1): доска, карточка, цели, расписание.
 
-use crate::api::{Api, CronRow, GoalRow, Msg, TaskCard, TaskRow};
+use crate::api::{Api, CronRow, GoalRow, Msg, ProjectRow, TaskCard, TaskRow};
 use crate::theme;
 use egui::RichText;
 use std::sync::mpsc::{Receiver, Sender};
@@ -70,6 +70,25 @@ pub(crate) enum Tab {
     Schedule,
 }
 
+/// Экран приложения (#2416): вход, общий список проектов, workspace
+/// проекта с вкладками Tab. Старт — Projects: первый ответ 401
+/// уводит на Login, успешный список остаётся на Projects.
+#[derive(PartialEq, Clone, Copy)]
+pub(crate) enum Screen {
+    Login,
+    Projects,
+    Workspace,
+}
+
+/// Состояние загрузки общего списка проектов (#2416, C3): ошибка
+/// видна текстом с повтором, пустое состояние при Loading не вспыхивает.
+#[derive(PartialEq)]
+pub(crate) enum ProjectsLoad {
+    Loading,
+    Loaded,
+    Failed(String),
+}
+
 pub(crate) struct NewTaskModal {
     pub(crate) open: bool,
     pub(crate) title: String,
@@ -125,8 +144,15 @@ pub struct App {
     pub(crate) api: Api,
     pub(crate) tx_clone: Sender<Msg>,
     pub(crate) rx: Receiver<Msg>,
-    pub(crate) projects: Vec<String>,
+    pub(crate) projects: Vec<ProjectRow>,
     pub(crate) project: String,
+    pub(crate) screen: Screen,
+    pub(crate) projects_load: ProjectsLoad,
+    pub(crate) projects_in_flight: bool,
+    pub(crate) login_password: String,
+    pub(crate) login_error: Option<String>,
+    pub(crate) login_pending: bool,
+    pub(crate) project_selector_open: bool,
     pub(crate) tab: Tab,
     pub(crate) board: Vec<TaskRow>,
     pub(crate) card: Option<TaskCard>,
@@ -161,12 +187,19 @@ impl App {
         cc: &eframe::CreationContext<'_>,
     ) -> Self {
         theme::apply(&cc.egui_ctx);
-        let app = Self {
+        let mut app = Self {
             api,
             tx_clone: tx,
             rx,
             projects: Vec::new(),
             project: "uwuwu".into(),
+            screen: Screen::Projects,
+            projects_load: ProjectsLoad::Loading,
+            projects_in_flight: false,
+            login_password: String::new(),
+            login_error: None,
+            login_pending: false,
+            project_selector_open: false,
             tab: Tab::Board,
             board: Vec::new(),
             card: None,
@@ -224,8 +257,55 @@ impl App {
         app
     }
 
-    fn refresh_projects(&self) {
+    pub(crate) fn refresh_projects(&mut self) {
+        self.projects_in_flight = true;
         self.api.spawn_projects(self.tx());
+    }
+
+    /// Имена проектов списком (потребители поля Vec<ProjectRow>).
+    pub(crate) fn project_names(&self) -> Vec<String> {
+        self.projects.iter().map(|p| p.name.clone()).collect()
+    }
+
+    /// Проект по умолчанию после прихода списка (#2416): uwuwu, если
+    /// есть, иначе первый; текущий выбор не трогаем, пока он в списке.
+    pub(crate) fn ensure_default_project(&mut self) {
+        if self.projects.iter().any(|p| p.name == self.project) {
+            return;
+        }
+        if let Some(uwuwu) = self.projects.iter().find(|p| p.name == "uwuwu") {
+            self.project = uwuwu.name.clone();
+        } else if let Some(first) = self.projects.first() {
+            self.project = first.name.clone();
+        }
+    }
+
+    /// Открыть доску проекта с общего списка (#2416): workspace,
+    /// вкладка Доска, карточка сброшена; доска грузится при открытии.
+    pub(crate) fn open_project(&mut self, name: String) {
+        self.project = name;
+        self.screen = Screen::Workspace;
+        self.tab = Tab::Board;
+        self.card = None;
+        self.project_selector_open = false;
+        self.refresh_board();
+    }
+
+    /// Кука истекла (#2416, C2): любой экран, кроме Login, уходит на
+    /// экран входа; полётные флаги и черновики сброшены, поле пароля
+    /// пусто (старый ввод не показываем), ошибка нейтральна.
+    pub(crate) fn enter_login_on_401(&mut self) {
+        self.screen = Screen::Login;
+        self.login_pending = false;
+        self.login_error = None;
+        self.login_password.clear();
+        self.save_pending = None;
+        self.poll_in_flight = false;
+        self.projects_in_flight = false;
+        self.awaiting_comment = false;
+        self.card = None;
+        self.project_selector_open = false;
+        self.projects_load = ProjectsLoad::Loading;
     }
     pub(crate) fn refresh_board(&self) {
         self.api.spawn_board(self.tx(), self.project.clone());
@@ -233,7 +313,7 @@ impl App {
     pub(crate) fn refresh_goals(&self) {
         self.api.spawn_goals(self.tx(), self.project.clone());
     }
-    fn refresh_crons(&self) {
+    pub(crate) fn refresh_crons(&self) {
         self.api.spawn_crons(self.tx());
     }
     pub(crate) fn tx(&self) -> Sender<Msg> {
@@ -244,12 +324,16 @@ impl App {
     /// (#2392): пришедшие данные не должны трогать ввод владельца; после
     /// закрытия следующий же кадр делает пропущенный опрос.
     fn auto_poll_blocked(&self) -> bool {
-        self.new_task.open
-            || self.goal_modal.open
-            || self.cron_modal.open
-            || self.reason_modal.open
-            || self.save_pending.is_some()
-            || self.awaiting_comment
+        [
+            self.new_task.open,
+            self.goal_modal.open,
+            self.cron_modal.open,
+            self.reason_modal.open,
+            self.save_pending.is_some(),
+            self.awaiting_comment,
+            self.login_pending,
+        ]
+        .contains(&true)
     }
 
     /// Тик short polling (#2392): раз в POLL_INTERVAL_SECS перечитывает
@@ -263,6 +347,17 @@ impl App {
             return;
         }
         self.last_poll_at = Some(now);
+        // Экран проектов (#2416): автоопрос перечитывает список
+        // (в т.ч. повтор после Failed); Login опрос не делает.
+        match self.screen {
+            Screen::Login => return,
+            Screen::Projects => {
+                self.poll_in_flight = true;
+                self.refresh_projects();
+                return;
+            }
+            Screen::Workspace => {}
+        }
         self.poll_in_flight = true;
         match self.tab {
             Tab::Board => {
@@ -280,15 +375,9 @@ impl App {
     fn poll(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                Msg::Projects(list) => {
-                    if !list.is_empty() {
-                        self.projects = list;
-                        if !self.projects.contains(&self.project) {
-                            self.project = self.projects[0].clone();
-                        }
-                        self.refresh_board();
-                    }
-                }
+                Msg::Projects(list) => self.on_projects_list(list),
+                Msg::Login(result) => self.on_login_result(result),
+                Msg::LoggedOut => self.on_logged_out(),
                 Msg::Board(rows) => {
                     self.board = rows;
                     self.poll_in_flight = false;
@@ -306,45 +395,16 @@ impl App {
                     self.crons = c;
                     self.poll_in_flight = false;
                 }
-                Msg::Done(Ok(_)) => {
-                    self.status_line = "Готово".into();
-                    if self.awaiting_comment {
-                        self.comment_text.clear();
-                        self.reply_to = None;
-                        self.awaiting_comment = false;
-                    }
-                    // Модалка сохранения закрывается только по успеху (#2368).
-                    match self.save_pending.take() {
-                        Some(SaveKind::NewTask) => self.new_task.open = false,
-                        Some(SaveKind::Goal) => self.goal_modal.open = false,
-                        Some(SaveKind::Cron) => self.cron_modal.open = false,
-                        Some(SaveKind::Reason) => {
-                            if self.reason_modal.action == "delete" {
-                                self.card = None;
-                            }
-                            self.reason_modal.open = false;
-                        }
-                        None => {}
-                    }
-                    // После любой мутации перечитываем все списки (#2368):
-                    // иначе цели/кроны обновлялись только перезагрузкой.
-                    self.refresh_board();
-                    self.refresh_goals();
-                    self.refresh_crons();
-                    if let Some(card) = &self.card {
-                        let n = card.number;
-                        self.api.spawn_card(self.tx(), n);
-                    }
-                }
+                Msg::Done(Ok(_)) => self.on_done_ok(),
                 Msg::Done(Err(e)) => {
-                    self.awaiting_comment = false;
-                    self.save_pending = None;
-                    if self.poll_in_flight {
-                        // Ошибка автоопроса (#2392): молча, следующий цикл
-                        // пробует снова; статус-строка не шумит.
-                        self.poll_in_flight = false;
-                    } else {
-                        self.status_line = format!("Ошибка: {e}");
+                    if let Some(e) = self.on_done_error(e) {
+                        if self.poll_in_flight {
+                            // Ошибка автоопроса (#2392): молча, следующий цикл
+                            // пробует снова; статус-строка не шумит.
+                            self.poll_in_flight = false;
+                        } else {
+                            self.status_line = format!("Ошибка: {e}");
+                        }
                     }
                 }
             }
@@ -477,7 +537,8 @@ fn project_label(name: &str) -> egui::text::LayoutJob {
     };
     push(&mut job, "◈ ", theme::MINT);
     push(&mut job, &name.to_uppercase(), theme::MINT);
-    // Шеврон рисует сам ComboBox — текстовый не нужен (двойной).
+    // Кастомный попап (#2416) рисует шеврон сам — ComboBox больше нет.
+    push(&mut job, " ▾", theme::TEXT_DIM);
     job
 }
 
@@ -497,24 +558,65 @@ impl App {
             style.visuals.widgets.hovered.weak_bg_fill = theme::alpha(theme::SURFACE_HIGHEST, 180);
             style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, theme::MINT);
             style.spacing.button_padding = egui::vec2(10.0, 5.0);
-            let resp = egui::ComboBox::from_id_salt("project_combo")
-                .selected_text(project_label(&current))
-                .width(150.0)
-                .show_ui(ui, |ui| {
-                    for p in self.projects.clone() {
-                        // Ромб-префикс макета у пунктов переключателя (#2370).
-                        let item = egui::RichText::new(format!("◈ {p}")).monospace();
-                        if ui.selectable_label(p == current, item).clicked() {
-                            self.project = p;
-                            self.card = None;
-                            self.refresh_board();
-                            self.refresh_goals();
-                        }
-                    }
-                })
-                .response;
-            resp.accessible_name("Проект");
+            // Кастомный попап вместо ComboBox (#2416): ComboBox не
+            // открывается в egui_kittest — снятие project-selector-popup
+            // требует детерминированного Area-попапа под кнопкой.
+            let btn = egui::Button::new(project_label(&current)).min_size(egui::vec2(150.0, 0.0));
+            let resp = ui.add(btn);
+            resp.clone().accessible_name("Проект");
+            if resp.clicked() {
+                let was = self.project_selector_open;
+                self.project_selector_open = !was;
+            }
+            if self.project_selector_open {
+                self.project_selector_popup(ui, &resp);
+            }
         });
+    }
+
+    /// Попап переключателя проектов (#2416): Area под кнопкой,
+    /// ◈ + имя у пунктов, галочка у текущего; клик выбирает и
+    /// закрывает, клик вне попапа (и не по кнопке) закрывает.
+    fn project_selector_popup(&mut self, ui: &mut egui::Ui, button: &egui::Response) {
+        let current = self.project.clone();
+        let pos = egui::pos2(button.rect.left(), button.rect.bottom() + 4.0);
+        let mut chosen: Option<String> = None;
+        let popup = egui::Area::new(egui::Id::unique("project_selector_popup"))
+            .fixed_pos(pos)
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::new()
+                    .fill(theme::SURFACE_HIGH)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .inner_margin(egui::Margin::same(6))
+                    .corner_radius(egui::CornerRadius::same(6))
+                    .show(ui, |ui| {
+                        ui.set_width(220.0);
+                        ui.vertical(|ui| {
+                            chosen = popup_items(ui, &self.project_names(), &current);
+                        });
+                    })
+                    .response
+                    .rect
+            });
+        if let Some(p) = chosen {
+            self.project = p;
+            self.card = None;
+            self.project_selector_open = false;
+            self.refresh_board();
+            self.refresh_goals();
+            return;
+        }
+        // Клик вне попапа и кнопки закрывает (#2416).
+        let clicked_outside = ui.ctx().input(|i| {
+            i.pointer.any_click()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|pos| !popup.inner.contains(pos) && !button.rect.contains(pos))
+        });
+        if clicked_outside {
+            self.project_selector_open = false;
+        }
     }
 
     fn tabs_row(&mut self, ui: &mut egui::Ui) {
@@ -542,6 +644,20 @@ impl App {
                     Tab::Schedule => self.refresh_crons(),
                 }
             }
+        }
+    }
+
+    /// Кнопка возврата на общий список проектов (#2416).
+    fn projects_button(&mut self, ui: &mut egui::Ui) {
+        let btn = egui::Button::new(RichText::new("Проекты").color(theme::TEXT_DIM))
+            .fill(egui::Color32::TRANSPARENT)
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(egui::CornerRadius::ZERO);
+        if ui.add(btn).clicked() {
+            self.screen = Screen::Projects;
+            self.project_selector_open = false;
+            self.card = None;
+            self.refresh_projects();
         }
     }
 
@@ -581,6 +697,7 @@ impl App {
                 // Узкий экран (#2368): две строки вместо одной переполненной.
                 if ui.available_width() < 900.0 {
                     ui.horizontal(|ui| {
+                        self.projects_button(ui);
                         self.project_combo(ui);
                     });
                     ui.horizontal(|ui| {
@@ -592,6 +709,7 @@ impl App {
                     return;
                 }
                 ui.horizontal(|ui| {
+                    self.projects_button(ui);
                     self.project_combo(ui);
                     ui.separator();
                     self.tabs_row(ui);
@@ -603,28 +721,107 @@ impl App {
     }
 }
 
+/// Пункты попапа переключателя (#2416): выбранный проект, если кликнут.
+/// Глифа ✓ в шрифте UI нет (тофу на снимке) — текущий пункт метит ●.
+fn popup_items(ui: &mut egui::Ui, names: &[String], current: &str) -> Option<String> {
+    let mut chosen = None;
+    for p in names {
+        let is_current = p == current;
+        let mark = if is_current { "● " } else { "  " };
+        let item = egui::RichText::new(format!("{mark}◈ {p}"))
+            .monospace()
+            .color(theme::TEXT);
+        if ui.selectable_label(is_current, item).clicked() {
+            chosen = Some(p.clone());
+        }
+    }
+    chosen
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll();
         let now = ui.ctx().input(|i| i.time);
         self.tick_poll(now);
-        self.top_bar(ui);
-        match self.tab {
-            Tab::Board => self.board_view(ui),
-            Tab::Goals => self.goals_view(ui),
-            Tab::Schedule => self.schedule_view(ui),
+        // Экраны (#2416): Login без top_bar и модалок, Projects со
+        // своей шапкой, Workspace — прежний контур доски целиком.
+        match self.screen {
+            Screen::Login => self.login_view(ui),
+            Screen::Projects => {
+                self.projects_top_bar(ui);
+                self.projects_view(ui);
+            }
+            Screen::Workspace => {
+                self.top_bar(ui);
+                match self.tab {
+                    Tab::Board => self.board_view(ui),
+                    Tab::Goals => self.goals_view(ui),
+                    Tab::Schedule => self.schedule_view(ui),
+                }
+                self.modals(ui.ctx());
+            }
         }
-        self.modals(ui.ctx());
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(200));
     }
 }
 
 impl App {
+    /// База workspace-сидов (#2416): один проект uwuwu, экран Workspace,
+    /// список Loaded — прежние снапшоты досок остаются workspace-экраном.
+    fn debug_workspace_seed(&mut self) {
+        self.projects = vec![ProjectRow::new("uwuwu")];
+        self.screen = Screen::Workspace;
+        self.projects_load = ProjectsLoad::Loaded;
+        self.project_selector_open = false;
+    }
+
+    /// Предзаполнить пароль экрана входа (#2416): password-поле не
+    /// отдаёт значение в accesskit, ввод через type_text не пинится.
+    pub fn debug_fill_login_password(&mut self, password: &str) {
+        self.login_password = password.to_string();
+    }
+
+    /// Сид экрана входа (#2416): error пустой строки — без ошибки.
+    pub fn debug_open_login(&mut self, error: &str) {
+        self.screen = Screen::Login;
+        self.login_pending = false;
+        self.login_password = String::new();
+        self.login_error = if error.is_empty() {
+            None
+        } else {
+            Some(error.to_string())
+        };
+    }
+
+    /// Сид общего списка проектов (#2416).
+    pub fn debug_open_projects(&mut self, rows: Vec<ProjectRow>) {
+        self.projects = rows;
+        self.screen = Screen::Projects;
+        self.projects_load = ProjectsLoad::Loaded;
+        self.projects_in_flight = false;
+        self.ensure_default_project();
+    }
+
+    /// Сид ошибки загрузки списка проектов (#2416, C3).
+    pub fn debug_open_projects_error(&mut self, error: &str) {
+        self.projects = Vec::new();
+        self.screen = Screen::Projects;
+        self.projects_load = ProjectsLoad::Failed(error.to_string());
+        self.projects_in_flight = false;
+    }
+
+    /// Сид открытого попапа переключателя (#2416): детерминированное
+    /// состояние вместо клика по ComboBox в kittest.
+    pub fn debug_open_project_selector(&mut self) {
+        self.screen = Screen::Workspace;
+        self.project_selector_open = true;
+    }
+
     /// Тестовый сид доски для снапшотов (kittest).
     pub fn debug_seed_board(&mut self, rows: Vec<TaskRow>) {
         self.board = rows;
-        self.projects = vec!["uwuwu".to_string()];
+        self.debug_workspace_seed();
     }
 
     /// Сид доски с явным флагом детализации «В работе» (#2371).
@@ -637,14 +834,14 @@ impl App {
 
     /// Сид открытой карточки задачи (#2371/#2370).
     pub fn debug_seed_card(&mut self, card: TaskCard) {
-        self.projects = vec!["uwuwu".to_string()];
+        self.debug_workspace_seed();
         self.tab = Tab::Board;
         self.card = Some(card);
     }
 
     /// Сид вкладки «Цели» (#2371).
     pub fn debug_seed_goals(&mut self, rows: Vec<GoalRow>) {
-        self.projects = vec!["uwuwu".to_string()];
+        self.debug_workspace_seed();
         self.goals = rows;
         self.tab = Tab::Goals;
         self.card = None;
@@ -652,7 +849,7 @@ impl App {
 
     /// Сид вкладки «Расписание» (#2371).
     pub fn debug_seed_crons(&mut self, rows: Vec<CronRow>) {
-        self.projects = vec!["uwuwu".to_string()];
+        self.debug_workspace_seed();
         self.crons = rows;
         self.tab = Tab::Schedule;
         self.card = None;
@@ -668,14 +865,14 @@ impl App {
     /// Остальные поля — дефолты создания; пустая строка даёт тест
     /// недоступности кнопки «Создать».
     pub fn debug_open_new_task(&mut self, title: &str) {
-        self.projects = vec!["uwuwu".to_string()];
+        self.debug_workspace_seed();
         self.new_task.open = true;
         self.new_task.title = title.to_string();
     }
 
     /// Открыть модалку причины с заданным действием и текстом (#2395).
     pub fn debug_open_reason(&mut self, action: &str, number: i64, reason: &str) {
-        self.projects = vec!["uwuwu".to_string()];
+        self.debug_workspace_seed();
         self.reason_modal = ReasonModal {
             open: true,
             action: action.into(),
@@ -687,7 +884,7 @@ impl App {
 
     /// Открыть модалку новой цели пустой (#2391, S4).
     pub fn debug_open_new_goal(&mut self) {
-        self.projects = vec!["uwuwu".to_string()];
+        self.debug_workspace_seed();
         self.goal_modal = GoalModal {
             open: true,
             id: None,
@@ -699,7 +896,7 @@ impl App {
 
     /// Открыть модалку правки цели по строке (#2391, S4).
     pub fn debug_open_goal(&mut self, row: crate::api::GoalRow) {
-        self.projects = vec!["uwuwu".to_string()];
+        self.debug_workspace_seed();
         self.goal_modal = GoalModal {
             open: true,
             id: Some(row.id),
@@ -711,7 +908,7 @@ impl App {
 
     /// Открыть модалку нового крона пустой (#2391, S4).
     pub fn debug_open_new_cron(&mut self) {
-        self.projects = vec!["uwuwu".to_string()];
+        self.debug_workspace_seed();
         self.cron_modal = CronModal {
             open: true,
             name: String::new(),
@@ -726,7 +923,7 @@ impl App {
 
     /// Открыть модалку правки крона по строке (#2391, S4).
     pub fn debug_open_cron(&mut self, row: crate::api::CronRow) {
-        self.projects = vec!["uwuwu".to_string()];
+        self.debug_workspace_seed();
         self.cron_modal = CronModal {
             open: true,
             name: row.name,
@@ -742,11 +939,15 @@ impl App {
     /// Задать список проектов для селектора (#2391, S4): сиды по
     /// умолчанию ставят один проект uwuwu, сценарию селектора нужен
     /// второй.
-    pub fn debug_seed_projects(&mut self, projects: Vec<String>) {
+    pub fn debug_seed_projects(&mut self, projects: Vec<ProjectRow>) {
         self.projects = projects;
+        self.ensure_default_project();
     }
 
     pub fn debug_open_reason_reopen(&mut self, number: i64) {
+        // Модалка живёт на workspace-экране (#2416): сид обязан туда
+        // поставить, иначе на стартовом экране Projects её не видно.
+        self.debug_workspace_seed();
         self.reason_modal = ReasonModal {
             open: true,
             action: "reopen".into(),

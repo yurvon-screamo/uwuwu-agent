@@ -4,7 +4,9 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use crate::api::{parse_board, parse_card, parse_crons, parse_goals, parse_projects, Api, Msg};
+use crate::api::{
+    login_error_text, parse_board, parse_card, parse_crons, parse_goals, parse_projects, Api, Msg,
+};
 use serde_json::Value;
 use std::future::Future;
 use std::sync::mpsc::Sender;
@@ -129,6 +131,30 @@ impl Api {
         let api = self.clone();
         go(tx, async move {
             Msg::Done(request(&api, &method, &path, Some(body)).await)
+        });
+    }
+
+    /// Вход (#2416): JSON POST /login той же кукой гейта; ошибка —
+    /// человеческий текст для экрана входа, не HTTP-строка.
+    pub fn spawn_login(&self, tx: Sender<Msg>, password: String) {
+        let api = self.clone();
+        go(tx, async move {
+            let body = serde_json::json!({ "password": password });
+            match request(&api, "POST", "/login", Some(body)).await {
+                Ok(_) => Msg::Login(Ok(())),
+                Err(e) => Msg::Login(Err(login_error_text(&e))),
+            }
+        });
+    }
+
+    /// Выход (#2416): сброс куки на сервере; экран логина — в любом
+    /// случае (локально кука уже мертва для fetch после Max-Age=0,
+    /// а при недоступном сервере очистка полей важнее репортов).
+    pub fn spawn_logout(&self, tx: Sender<Msg>) {
+        let api = self.clone();
+        go(tx, async move {
+            let _ = request(&api, "POST", "/logout", Some(serde_json::json!({}))).await;
+            Msg::LoggedOut
         });
     }
 }

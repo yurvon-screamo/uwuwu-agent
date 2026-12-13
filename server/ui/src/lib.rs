@@ -1,6 +1,7 @@
 pub mod api;
 pub mod app;
 pub mod app_board;
+pub mod app_screens;
 pub mod app_views;
 pub mod backdrop;
 pub mod card;

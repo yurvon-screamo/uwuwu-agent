@@ -10,7 +10,7 @@ mod limit;
 mod pages;
 mod policy;
 mod redb_tokens;
-mod routes;
+pub(crate) mod routes;
 mod service;
 mod sessions;
 mod store;
@@ -37,7 +37,7 @@ mod tests_store;
 #[cfg(test)]
 mod tests_tokens;
 
-use limit::IpLimiter;
+pub(crate) use limit::IpLimiter;
 use oauth_as::{AuthorizationServer, GrantType, RegistrationConfig, ScopeSet, ServerConfig};
 use policy::AllowlistPolicy;
 use sessions::Sessions;
