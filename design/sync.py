@@ -35,7 +35,6 @@ import os
 import re
 import select
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -45,6 +44,8 @@ from pathlib import Path, PurePosixPath
 
 MCP_V2_URL = "https://stitch.googleapis.com/mcp/v2"
 DEFAULT_PROJECT_ID = "3911757777371676503"  # uwuwu.agent
+SCREENS_PREFIX = "screens/"
+HTML_SUFFIX = ".html"
 
 
 def api_key() -> str:
@@ -73,6 +74,8 @@ class Mcp:
         self.key = key
 
     def call(self, name: str, arguments: dict, timeout: int = 120):
+        if not MCP_V2_URL.startswith("https://"):
+            raise RuntimeError(f"refusing non-https MCP endpoint: {MCP_V2_URL}")
         body = json.dumps(
             {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
              "params": {"name": name, "arguments": arguments}}
@@ -81,7 +84,7 @@ class Mcp:
         req.add_header("Content-Type", "application/json")
         req.add_header("Accept", "application/json, text/event-stream")
         req.add_header("X-Goog-Api-Key", self.key)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 -- fixed https endpoint constant, guarded above
             raw = resp.read().decode(errors="replace")
         for line in reversed(raw.splitlines()):
             line = line.strip()
@@ -126,6 +129,43 @@ def entry_path(entry: dict) -> str:
     return entry.get("path") or entry.get("sourceUri") or entry.get("name") or ""
 
 
+def _page_token(payload) -> str | None:
+    return payload.get("nextPageToken") if isinstance(payload, dict) else None
+
+
+def _list_directory(mcp: Mcp, project_id: str, directory: str) -> list:
+    """All entries of one VFS directory, following pagination."""
+    args = {"projectId": project_id, "pageSize": 200}
+    if directory:
+        args["directoryPath"] = directory
+    payload = mcp.call("file_list", args)
+    entries = list_values(payload, "fileEntries", "files", "entries")
+    token = _page_token(payload)
+    while token:
+        page = mcp.call("file_list", {**args, "pageToken": token})
+        entries += list_values(page, "fileEntries", "files", "entries")
+        token = _page_token(page)
+    return entries
+
+
+def _entry_is_dir(entry: dict, path: str) -> bool:
+    return (
+        entry.get("isDirectory") is True
+        or entry.get("type") == "DIRECTORY"
+        or "." not in PurePosixPath(path).name
+    )
+
+
+def _classify_entries(entries: list, queue: list[str], files: list[str]) -> None:
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        path = entry_path(entry)
+        if not path:
+            continue
+        (queue if _entry_is_dir(entry, path) else files).append(path)
+
+
 def walk_files(mcp: Mcp, project_id: str) -> list[str]:
     """All VFS file paths via recursive file_list (dirs have no dot in basename)."""
     files: list[str] = []
@@ -136,36 +176,12 @@ def walk_files(mcp: Mcp, project_id: str) -> list[str]:
         if directory in visited:
             continue
         visited.add(directory)
-        args = {"projectId": project_id, "pageSize": 200}
-        if directory:
-            args["directoryPath"] = directory
         try:
-            payload = mcp.call("file_list", args)
+            entries = _list_directory(mcp, project_id, directory)
         except Exception as exc:  # not a directory / leaf entry
             print(f"warning: file_list({directory!r}) failed: {exc}", file=sys.stderr)
             continue
-        entries = list_values(payload, "fileEntries", "files", "entries")
-        token = payload.get("nextPageToken") if isinstance(payload, dict) else None
-        while token:
-            page = mcp.call("file_list", {**args, "pageToken": token})
-            entries += list_values(page, "fileEntries", "files", "entries")
-            token = page.get("nextPageToken") if isinstance(page, dict) else None
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            path = entry_path(entry)
-            if not path:
-                continue
-            basename = PurePosixPath(path).name
-            is_dir = (
-                entry.get("isDirectory") is True
-                or entry.get("type") == "DIRECTORY"
-                or "." not in basename
-            )
-            if is_dir:
-                queue.append(path)
-            else:
-                files.append(path)
+        _classify_entries(entries, queue, files)
     return sorted(set(files))
 
 
@@ -292,31 +308,42 @@ class ChromiumCDP:
             raise
         return self
 
-    def __exit__(self, *exc: object) -> None:
-        if self.pid is not None:
-            try:
-                os.kill(self.pid, 15)  # SIGTERM
-            except ProcessLookupError:
-                pass
-            deadline = time.monotonic() + 5
-            reaped = False
-            while time.monotonic() < deadline and not reaped:
-                done, _ = os.waitpid(self.pid, os.WNOHANG)
-                reaped = done == self.pid
-                if not reaped:
-                    time.sleep(0.1)
-            if not reaped:
-                try:
-                    os.kill(self.pid, 9)  # SIGKILL
-                    os.waitpid(self.pid, 0)
-                except (ProcessLookupError, ChildProcessError):
-                    pass
+    def _reap(self, timeout: float) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            done, _ = os.waitpid(self.pid, os.WNOHANG)  # type: ignore[arg-type]
+            if done == self.pid:
+                return True
+            time.sleep(0.1)
+        return False
+
+    def _terminate_browser(self) -> None:
+        if self.pid is None:
+            return
+        try:
+            os.kill(self.pid, 15)  # SIGTERM
+        except ProcessLookupError:
+            return
+        if self._reap(timeout=5):
+            return
+        try:
+            os.kill(self.pid, 9)  # SIGKILL
+            os.waitpid(self.pid, 0)
+        except (ProcessLookupError, ChildProcessError):
+            pass
+
+    def _close_pipes(self) -> None:
         for fd in (self._wfd, self._rfd):
-            if fd is not None:
-                try:
-                    os.close(fd)
-                except OSError:
-                    pass
+            if fd is None:
+                continue
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def __exit__(self, *exc: object) -> None:
+        self._terminate_browser()
+        self._close_pipes()
         if self._profile:
             shutil.rmtree(self._profile, ignore_errors=True)
 
@@ -388,12 +415,138 @@ class ChromiumCDP:
                          "document.fonts.ready.then(() => document.fonts.status) : 'loaded'",
                         "awaitPromise": True, "timeout": 10000},
                        session=True, timeout=15)
-        except Exception:
-            pass  # fonts settle is best-effort; screenshot below still captures layout
+        except Exception as exc:
+            # fonts settle is best-effort; screenshot below still captures layout
+            print(f"warning: fonts.ready settle failed for {html}: {exc}",
+                  file=sys.stderr)
         time.sleep(0.3)  # Tailwind Play CDN injects generated styles around load
         shot = self._call("Page.captureScreenshot", {"format": "png"}, session=True)
         png.parent.mkdir(parents=True, exist_ok=True)
         png.write_bytes(base64.b64decode(shot["data"]))
+
+
+def collect_plan(mcp: Mcp, project_id: str, only: str):
+    """Canvas screens + download list for one project (prints the plan)."""
+    canvas = mcp.call("canvas_list", {"projectId": project_id, "pageSize": 200})
+    nodes = list_values(canvas, "nodes", "canvasNodes", "items", "screens")
+    canvas_by_uri = {
+        n["sourceUri"]: n for n in nodes
+        if isinstance(n, dict)
+        and str(n.get("sourceUri", "")).startswith(SCREENS_PREFIX)
+        and str(n.get("sourceUri", "")).endswith(HTML_SUFFIX)
+    }
+    print(f"project {project_id}: {len(nodes)} canvas nodes, "
+          f"{len(canvas_by_uri)} screens on canvas")
+    all_files = walk_files(mcp, project_id)
+    html_count = sum(1 for p in all_files if p.endswith(HTML_SUFFIX))
+    print(f"VFS files: {len(all_files)} ({html_count} html)")
+    # Only screens placed on the canvas are synced. screens/*.html files that
+    # exist in the VFS but have no canvas node (old variants carried over by
+    # project remix/migration, invisible in the Stitch UI) are ignored:
+    # not downloaded, not rendered, not in manifest/INDEX.
+    screen_files = [p for p in all_files
+                    if p.startswith(SCREENS_PREFIX) and p.endswith(HTML_SUFFIX)
+                    and p in canvas_by_uri]
+    ignored = [p for p in all_files
+               if p.startswith(SCREENS_PREFIX) and p.endswith(HTML_SUFFIX)
+               and p not in canvas_by_uri]
+    screens = []
+    for uri in screen_files:
+        node = canvas_by_uri[uri]
+        screens.append({
+            "sourceUri": uri,
+            "title": node.get("title") or uri,
+            "etag": node.get("etag"),
+            "width": node.get("width") or 1280,
+            "height": node.get("height") or 1024,
+            "canvasNode": True,
+        })
+    print(f"screen files to render: {len(screens)} "
+          f"({len(ignored)} non-canvas VFS files ignored)")
+    if only:
+        screens = [s for s in screens if only in str(s.get("sourceUri", ""))]
+        print(f"--only {only!r}: {len(screens)} screens to render")
+    download_paths = [p for p in all_files if p not in ignored]
+    return screens, download_paths, set(canvas_by_uri)
+
+
+def load_manifest(manifest_path: Path) -> dict:
+    if not manifest_path.exists():
+        return {}
+    try:
+        return json.loads(manifest_path.read_text(encoding="utf-8")).get("screens", {})
+    except (OSError, ValueError):
+        return {}
+
+
+def prune_manifest(old_manifest: dict, canvas_uris: set[str]) -> dict:
+    """Entries for screens outside this run survive (--only), orphans do not."""
+    return {
+        uri: entry for uri, entry in old_manifest.items()
+        if not (uri.startswith(SCREENS_PREFIX) and uri.endswith(HTML_SUFFIX)
+                and uri not in canvas_uris)
+    }
+
+
+def build_jobs(screens: list[dict], out_dir: Path, old_manifest: dict,
+               new_manifest: dict, force: bool, no_render: bool):
+    """Manifest entries for this run's screens + render jobs for changed ones."""
+    jobs: list[tuple[str, Path, Path, int, int]] = []
+    skipped = 0
+    for node in screens:
+        uri = node["sourceUri"]
+        html_path = safe_join(out_dir, uri)
+        png_path = html_path.with_suffix(".png")
+        digest = hashlib.sha256(html_path.read_bytes()).hexdigest() if html_path.exists() else ""
+        width = int(node.get("width") or 1280)
+        height = int(node.get("height") or 1024)
+        new_manifest[uri] = {
+            "sourceUri": uri,
+            "title": node.get("title"),
+            "etag": node.get("etag"),
+            "width": width,
+            "height": height,
+            "html": uri,
+            "png": str(png_path.relative_to(out_dir)) if not no_render else None,
+            "htmlSha256": digest,
+            "canvasNode": bool(node.get("canvasNode")),
+        }
+        if no_render:
+            continue
+        unchanged = (
+            not force
+            and png_path.exists()
+            and old_manifest.get(uri, {}).get("htmlSha256") == digest
+        )
+        if unchanged:
+            skipped += 1
+            print(f"skip (unchanged) {uri}")
+            continue
+        jobs.append((uri, html_path, png_path, width, height))
+    return jobs, skipped
+
+
+def run_jobs(chromium_binary: str, jobs: list[tuple[str, Path, Path, int, int]]):
+    """Render all jobs sequentially in ONE Chromium process (shared HTTP cache)."""
+    rendered = 0
+    failed: list[tuple[str, str]] = []
+    try:
+        with ChromiumCDP(chromium_binary) as browser:
+            for uri, html_path, png_path, width, height in jobs:
+                try:
+                    browser.render(html_path, png_path, width, height)
+                    rendered += 1
+                    print(f"rendered {uri} -> {png_path}")
+                except Exception as exc:
+                    failed.append((uri, str(exc)[:160]))
+                    print(f"FAIL {uri}: {exc}", file=sys.stderr)
+    except Exception as exc:
+        failed_uris = {u for u, _ in failed}
+        for uri, *_ in jobs:
+            if uri not in failed_uris:
+                failed.append((uri, f"browser start failed: {exc}"[:160]))
+        print(f"FAIL chromium launch: {exc}", file=sys.stderr)
+    return rendered, failed
 
 
 def main() -> int:
@@ -411,50 +564,8 @@ def main() -> int:
     out_dir = Path(args.out)
     mcp = Mcp(api_key())
 
-    canvas = mcp.call("canvas_list", {"projectId": args.project, "pageSize": 200})
-    nodes = list_values(canvas, "nodes", "canvasNodes", "items", "screens")
-    canvas_by_uri = {
-        n["sourceUri"]: n for n in nodes
-        if isinstance(n, dict)
-        and str(n.get("sourceUri", "")).startswith("screens/")
-        and str(n.get("sourceUri", "")).endswith(".html")
-    }
-    print(f"project {args.project}: {len(nodes)} canvas nodes, "
-          f"{len(canvas_by_uri)} screens on canvas")
+    screens, download_paths, canvas_uris = collect_plan(mcp, args.project, args.only)
 
-    all_files = walk_files(mcp, args.project)
-    html_count = sum(1 for p in all_files if p.endswith(".html"))
-    print(f"VFS files: {len(all_files)} ({html_count} html)")
-
-    # Only screens placed on the canvas are synced. screens/*.html files that
-    # exist in the VFS but have no canvas node (old variants carried over by
-    # project remix/migration, invisible in the Stitch UI) are ignored:
-    # not downloaded, not rendered, not in manifest/INDEX.
-    screen_files = [p for p in all_files
-                    if p.startswith("screens/") and p.endswith(".html")
-                    and p in canvas_by_uri]
-    ignored = [p for p in all_files
-               if p.startswith("screens/") and p.endswith(".html")
-               and p not in canvas_by_uri]
-    screens = []
-    for uri in screen_files:
-        node = canvas_by_uri[uri]
-        screens.append({
-            "sourceUri": uri,
-            "title": node.get("title") or uri,
-            "etag": node.get("etag"),
-            "width": node.get("width") or 1280,
-            "height": node.get("height") or 1024,
-            "canvasNode": True,
-        })
-    print(f"screen files to render: {len(screens)} "
-          f"({len(ignored)} non-canvas VFS files ignored)")
-
-    if args.only:
-        screens = [s for s in screens if args.only in str(s.get("sourceUri", ""))]
-        print(f"--only {args.only!r}: {len(screens)} screens to render")
-
-    download_paths = [p for p in all_files if p not in ignored]
     if args.dry_run:
         for path in download_paths:
             print(f"  would download {path}")
@@ -467,73 +578,13 @@ def main() -> int:
     print(f"downloaded {len(download_paths)} VFS files into {out_dir}/")
 
     manifest_path = out_dir / "manifest.json"
-    old_manifest = {}
-    if manifest_path.exists():
-        try:
-            old_manifest = json.loads(manifest_path.read_text(encoding="utf-8")).get("screens", {})
-        except (OSError, ValueError):
-            old_manifest = {}
-
-    chromium = None if args.no_render else find_chromium(args.chromium)
-    rendered, skipped, failed = 0, 0, []
-    # keep entries for screens outside this run (--only) so manifest/index stay
-    # complete, but prune entries that are no longer canvas screens (orphans)
-    new_manifest: dict[str, dict] = {
-        uri: entry for uri, entry in old_manifest.items()
-        if not (uri.startswith("screens/") and uri.endswith(".html")
-                and uri not in canvas_by_uri)
-    }
-    jobs: list[tuple[str, Path, Path, int, int]] = []
-    for node in screens:
-        uri = node["sourceUri"]
-        html_path = safe_join(out_dir, uri)
-        png_path = html_path.with_suffix(".png")
-        digest = hashlib.sha256(html_path.read_bytes()).hexdigest() if html_path.exists() else ""
-        width = int(node.get("width") or 1280)
-        height = int(node.get("height") or 1024)
-        entry = {
-            "sourceUri": uri,
-            "title": node.get("title"),
-            "etag": node.get("etag"),
-            "width": width,
-            "height": height,
-            "html": uri,
-            "png": str(png_path.relative_to(out_dir)) if not args.no_render else None,
-            "htmlSha256": digest,
-            "canvasNode": bool(node.get("canvasNode")),
-        }
-        new_manifest[uri] = entry
-        if args.no_render:
-            continue
-        unchanged = (
-            not args.force
-            and png_path.exists()
-            and old_manifest.get(uri, {}).get("htmlSha256") == digest
-        )
-        if unchanged:
-            skipped += 1
-            print(f"skip (unchanged) {uri}")
-            continue
-        jobs.append((uri, html_path, png_path, width, height))
-
+    old_manifest = load_manifest(manifest_path)
+    new_manifest = prune_manifest(old_manifest, canvas_uris)
+    jobs, skipped = build_jobs(screens, out_dir, old_manifest, new_manifest,
+                               args.force, args.no_render)
+    rendered, failed = 0, []
     if jobs:
-        # ONE Chromium process renders everything sequentially: its HTTP cache
-        # (Tailwind CDN, fonts) is shared across screens within the run.
-        try:
-            with ChromiumCDP(chromium) as browser:  # type: ignore[arg-type]
-                for uri, html_path, png_path, width, height in jobs:
-                    try:
-                        browser.render(html_path, png_path, width, height)
-                        rendered += 1
-                        print(f"rendered {uri} -> {png_path}")
-                    except Exception as exc:
-                        failed.append((uri, str(exc)[:160]))
-                        print(f"FAIL {uri}: {exc}", file=sys.stderr)
-        except Exception as exc:
-            for uri, *_ in jobs:
-                if all(u != uri for u, _ in failed) and rendered == 0:
-                    failed.append((uri, f"browser start failed: {exc}"[:160]))
-            print(f"FAIL chromium launch: {exc}", file=sys.stderr)
+        rendered, failed = run_jobs(find_chromium(args.chromium), jobs)
 
     synced_at = datetime.now(timezone.utc).isoformat()
     manifest = {
