@@ -40,8 +40,11 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
         return;
     };
     let (tables, version) = tables_and_version(&pg.pool).await;
-    assert_eq!(tables, 12, "V1-V8 применились на пустой БД");
-    assert_eq!(version, 8, "версия схемы V8 (comment channels, #2399)");
+    assert_eq!(tables, 12, "V1-V9 применились на пустой БД");
+    assert_eq!(
+        version, 9,
+        "версия схемы V9 (comment channels, #2399; V8 — closed_at, #2410)"
+    );
 
     db::migrations::migrate(&pg.url)
         .await
@@ -145,12 +148,12 @@ async fn parallel_migrations_converge() {
     b.expect("второй прогон под тем же lock");
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(tables, 12);
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     pg.cleanup().await;
 }
 
-/// Бэкфилл каналов V8 (#2399 UC-2) на заполненной до-миграционной
-/// схеме: симуляция апгрейда (колонка снята, история V8 удалена,
+/// Бэкфилл каналов V9 (#2399 UC-2) на заполненной до-миграционной
+/// схеме: симуляция апгрейда (колонка снята, история V9 удалена,
 /// легаси-комменты с reply_to-цепочкой на месте) — миграция обязана
 /// разложить каналы по actor_kind и не потерять треды.
 #[tokio::test]
@@ -163,11 +166,11 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
         client
             .execute("ALTER TABLE task_comments DROP COLUMN channel", &[])
             .await
-            .expect("снять колонку канала (состояние V7)");
+            .expect("снять колонку канала (состояние V8)");
         client
-            .execute("DELETE FROM refinery_schema_history WHERE version = 8", &[])
+            .execute("DELETE FROM refinery_schema_history WHERE version = 9", &[])
             .await
-            .expect("история V8 снята");
+            .expect("история V9 снята");
         client
             .execute(
                 "INSERT INTO tasks (number, project, title, status) VALUES (2399, 'uwuwu', 'probe', 'In Progress')",
@@ -221,7 +224,7 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
     }
     db::migrations::migrate(&pg.url)
         .await
-        .expect("миграция V8 на заполненную схему");
+        .expect("миграция V9 на заполненную схему");
     let client = pg.pool.get().await.expect("client");
     let rows = client
         .query(

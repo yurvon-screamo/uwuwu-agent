@@ -209,7 +209,7 @@ impl PostgresBoard {
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         tx.execute(
-            "UPDATE tasks SET status = COALESCE(prev_status, 'Todo'), prev_status = NULL, updated_at = now() WHERE number = $1 AND status = 'Deleted'",
+            "UPDATE tasks SET status = COALESCE(prev_status, 'Todo'), closed_at = CASE WHEN COALESCE(prev_status, 'Todo') = 'Done' THEN COALESCE(closed_at, now()) ELSE NULL END, prev_status = NULL, updated_at = now() WHERE number = $1 AND status = 'Deleted'",
             &[&(number as i64)],
         )
         .await

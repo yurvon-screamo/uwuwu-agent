@@ -161,6 +161,9 @@ impl TaskWriteUseCase {
 /// базовые рёбра NA→In Progress/Analys без ответа писателем не
 /// пропускаются вовсе, с ответом цель обязана совпасть с prev; prev
 /// неизвестен (легаси-строки до трекинга) — прежний resume-набор.
+/// Prev вне resume-множества (Done/Deleted — строка заходила в NA из
+/// терминального статуса) тоже читается как неизвестный (#2410):
+/// иначе такой строке некуда выйти вообще, а не только в источник.
 pub(super) fn canon_verdict(
     current: Status,
     to: Status,
@@ -174,8 +177,8 @@ pub(super) fn canon_verdict(
         if !answered {
             return None;
         }
-        return match prev {
-            Some(source) => (to == source && Status::can_resume_after_answer(to)).then_some(true),
+        return match prev.filter(|p| Status::can_resume_after_answer(*p)) {
+            Some(source) => (to == source).then_some(true),
             None => Status::can_resume_after_answer(to).then_some(true),
         };
     }
@@ -250,6 +253,33 @@ mod tests {
             canon_verdict(S::NeedsAttention, S::Testing, false, full, answer, None),
             Some(true),
             "легаси без prev: resume-набор как раньше"
+        );
+        // #2410: prev=Done (строка заходила в NA из терминального
+        // статуса) — невалидный источник: фолбэк на resume-набор,
+        // а не глухой отказ на все цели.
+        assert_eq!(
+            canon_verdict(
+                S::NeedsAttention,
+                S::Testing,
+                false,
+                full,
+                answer,
+                Some(S::Done)
+            ),
+            Some(true),
+            "prev=Done читается как неизвестный источник"
+        );
+        assert_eq!(
+            canon_verdict(
+                S::NeedsAttention,
+                S::Done,
+                false,
+                full,
+                answer,
+                Some(S::Done)
+            ),
+            None,
+            "Done не входит в resume-набор и с фолбэком"
         );
     }
 }

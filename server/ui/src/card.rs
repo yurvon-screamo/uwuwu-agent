@@ -35,6 +35,7 @@ impl App {
             action: "reopen".into(),
             number: card.number,
             reason: String::new(),
+            target: String::new(),
         };
     }
 
@@ -44,7 +45,9 @@ impl App {
     /// вернуть в работу и закрыть; Done — только вернуть в работу.
     /// Стиль кнопок — макет (#2370); удаление — тихой текстовой справа.
     fn card_header(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        ui.horizontal(|ui| {
+        // horizontal_wrapped (#2409): ряд действий переносится на узкой
+        // ширине вместо наезда на «Удалить» у правого края.
+        ui.horizontal_wrapped(|ui| {
             let show_close = self.status_primary(ui, card);
             if show_close {
                 self.close_button(ui, card);
@@ -61,6 +64,7 @@ impl App {
                         action: "delete".into(),
                         number: card.number,
                         reason: String::new(),
+                        target: String::new(),
                     };
                 }
                 if card.status == "Deleted"
@@ -85,6 +89,21 @@ impl App {
     /// Из Needs attention — только в стадию-источник и через причину.
     /// Возвращает true — показать «Закрыть» (список владельца).
     fn status_primary(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> bool {
+        // NA без prev (#2409): одна кнопка — выбор стадии внутри модалки
+        // причины (resume-набор остаётся доступен, ряда из девяти
+        // статусов в шапке больше нет).
+        if card.status == "Needs attention" && prev_of(card).is_none() {
+            if crate::widgets::primary_button(ui, "В работу") {
+                self.reason_modal = ReasonModal {
+                    open: true,
+                    action: "status:".into(),
+                    number: card.number,
+                    reason: String::new(),
+                    target: String::new(),
+                };
+            }
+            return true;
+        }
         let mut first = true;
         for to in transition_targets(card) {
             let name = status_name(to);
@@ -102,6 +121,7 @@ impl App {
                         action: format!("status:{name}"),
                         number: card.number,
                         reason: String::new(),
+                        target: String::new(),
                     };
                 } else {
                     self.params_patch(card, serde_json::json!({ "status": name }));
@@ -125,7 +145,28 @@ impl App {
         crate::widgets::pill(ui, status_label(&card.status), &theme::pill(accent));
     }
 
-    fn params_patch(&self, card: &crate::api::TaskCard, body: serde_json::Value) {
+    fn params_patch(&self, card: &crate::api::TaskCard, mut body: serde_json::Value) {
+        // Выход из Analys (#2412, скрин владельца): гейт сервера требует
+        // явные Priority/Automerge, а UI пустой приоритет показывает как
+        // «Средний» — добиваем отображаемые значения в тот же PATCH
+        // (гейт «заполни и перейди» одним вызовом разрешает), иначе клик
+        // по статус-кнопке упирался в отказ при выбранном «Среднем».
+        if card.status == "Analys"
+            && body.get("status").and_then(|s| s.as_str()) != Some("Deleted")
+            && body.get("status").is_some()
+        {
+            if let Some(obj) = body.as_object_mut() {
+                obj.entry("priority").or_insert_with(|| {
+                    serde_json::json!(if card.priority.is_empty() {
+                        "medium"
+                    } else {
+                        card.priority.as_str()
+                    })
+                });
+                obj.entry("automerge")
+                    .or_insert_with(|| serde_json::json!(card.automerge));
+            }
+        }
         self.api.spawn_send(
             self.tx(),
             "PATCH".into(),
@@ -467,7 +508,7 @@ fn status_of(raw: &str) -> Option<uwuwu_domain::Status> {
         .map(|(s, _)| *s)
 }
 
-fn status_name(s: uwuwu_domain::Status) -> &'static str {
+pub(crate) fn status_name(s: uwuwu_domain::Status) -> &'static str {
     STATUS_PAIRS
         .iter()
         .find(|(st, _)| *st == s)
@@ -475,30 +516,42 @@ fn status_name(s: uwuwu_domain::Status) -> &'static str {
         .unwrap_or("—")
 }
 
+/// Все resume-стадии из Needs attention (#2409): список выбора в
+/// модалке причины для легаси-строк без prev_status.
+pub(crate) fn resume_targets() -> Vec<uwuwu_domain::Status> {
+    use uwuwu_domain::Status as S;
+    STATUS_PAIRS
+        .iter()
+        .map(|(s, _)| *s)
+        .filter(|s| S::can_resume_after_answer(*s))
+        .collect()
+}
+
+/// Стадия-источник из prev_status карточки, если записана и валидна
+/// как цель возврата (#2409/#2410): prev вне resume-множества
+/// (Done/Deleted) читается как отсутствие источника — пикер
+/// в модалке, зеркаля серверный гард.
+pub(crate) fn prev_of(card: &crate::api::TaskCard) -> Option<uwuwu_domain::Status> {
+    card.prev_status
+        .as_deref()
+        .and_then(status_of)
+        .filter(|p| uwuwu_domain::Status::can_resume_after_answer(*p))
+}
+
 /// Легальные цели перехода из текущего статуса (#2373): канон домена
 /// (`can_transition_with` с direct/depth строки), минус вход в Needs
 /// attention (агентский вопрос, не кнопка владельца) и минус Deleted
 /// (её ведёт «Удалить» с подтверждением). Из Needs attention — только
-/// стадия-источник (сервер форсит то же); без prev — resume-набор.
+/// стадия-источник (сервер форсит то же); без prev кнопок в шапке нет —
+/// выбор стадии живёт в модалке причины (#2409, жалоба «миллиард
+/// статусов»): одна кнопка «В работу» открывает пикер.
 fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> {
     use uwuwu_domain::Status as S;
     let Some(current) = status_of(&card.status) else {
         return Vec::new();
     };
     if current == S::NeedsAttention {
-        if let Some(prev) = card
-            .prev_status
-            .as_deref()
-            .and_then(status_of)
-            .filter(|p| *p != S::NeedsAttention)
-        {
-            return vec![prev];
-        }
-        return STATUS_PAIRS
-            .iter()
-            .map(|(s, _)| *s)
-            .filter(|s| S::can_resume_after_answer(*s))
-            .collect();
+        return prev_of(card).into_iter().collect();
     }
     let depth = match card.depth.as_str() {
         "lite" => uwuwu_domain::Depth::Lite,

@@ -367,12 +367,32 @@ impl App {
             a if a.starts_with("status:") => "Причина выхода из Needs attention",
             _ => "Вернуть в работу",
         };
+        let picker_ready =
+            self.reason_modal.action != "status:" || !self.reason_modal.target.is_empty();
         let outcome = widgets::modal_window(
             ctx,
             title,
             &mut self.reason_modal.open,
             560.0,
             |ui, _out| {
+                // Пикер стадии (#2409): NA без prev_status — выбор из
+                // resume-набора внутри модалки, а не девяти кнопок в шапке.
+                if self.reason_modal.action == "status:" {
+                    field(ui, "Стадия возврата", |ui, _lab| {
+                        for to in crate::card::resume_targets() {
+                            let name = crate::card::status_name(to);
+                            if ui
+                                .selectable_label(
+                                    self.reason_modal.target == name,
+                                    crate::app_board::status_label(name),
+                                )
+                                .clicked()
+                            {
+                                self.reason_modal.target = name.to_string();
+                            }
+                        }
+                    });
+                }
                 field(ui, "Укажите причину", |ui, _lab| {
                     ui.add_sized(
                         [ui.available_width(), 110.0],
@@ -389,7 +409,10 @@ impl App {
                     widgets::FooterCfg {
                         primary_text: "Подтвердить",
                         primary_name: None,
-                        primary_enabled: true,
+                        // Пикер без выбранной стадии не подтверждается (#2409);
+                        // picker_ready — снимок до отрисовки тела, кнопка
+                        // догонит выбранную стадию следующим кадром.
+                        primary_enabled: picker_ready,
                     },
                     |_| {},
                 );
@@ -397,8 +420,12 @@ impl App {
         );
         if outcome.primary {
             self.save_pending = Some(SaveKind::Reason);
-            if let Some(target) = self.reason_modal.action.strip_prefix("status:") {
-                let target = target.to_string();
+            if let Some(raw_target) = self.reason_modal.action.strip_prefix("status:") {
+                let target = if raw_target.is_empty() {
+                    self.reason_modal.target.clone()
+                } else {
+                    raw_target.to_string()
+                };
                 self.api.spawn_send(
                     self.tx(),
                     "PATCH".into(),

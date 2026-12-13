@@ -31,8 +31,9 @@ async fn reviewer_spawns_for_review_analys_wave() {
 }
 
 #[tokio::test]
-async fn reviewer_alive_skip_and_cooldown() {
-    // парность: живой ревьювер — спавна нет («живой» = ход в полёте, #1231)
+async fn reviewer_wave_runs_despite_busy_reviewer_and_cooldown() {
+    // Парность со снятием гарда (#2413): живой busy-ревьювер волну
+    // больше не блокирует; кулдаун по строке ниже работает как раньше.
     let state = Arc::new(MemState(Mutex::default()));
     let sessions = Arc::new(FakeSessions::with_live("analyst-reviewer"));
     sessions
@@ -40,8 +41,16 @@ async fn reviewer_alive_skip_and_cooldown() {
         .lock()
         .unwrap()
         .push("ses_live_analyst-reviewer".into());
-    let (u, _) = review_uc(vec![titled(1, "x", Status::ReviewAnalys)], state, sessions);
-    assert_eq!(u.tick().await.unwrap(), 0);
+    let (u, _) = review_uc(
+        vec![titled(1, "x", Status::ReviewAnalys)],
+        state,
+        sessions.clone(),
+    );
+    assert_eq!(
+        u.tick().await.unwrap(),
+        1,
+        "волна идёт поверх busy-ревьювера"
+    );
 
     // кулдаун по строке
     let inner = MemStateInner {
