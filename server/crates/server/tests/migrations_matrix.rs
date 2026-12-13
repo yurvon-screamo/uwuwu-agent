@@ -42,11 +42,11 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(
         tables, 13,
-        "V1-V11 применились на пустой БД (V8 closed_at, V10 вложения, V11 каналы после renumber #2448)"
+        "V1-V11 применились на пустой БД (V8 closed_at, V11 каналы — ренамбер V9 в ea0aa411, V10 вложения)"
     );
     assert_eq!(
         version, 11,
-        "версия схемы V11 (comment_channels renumbered V9→V11, #2448; V10 — attachments, #2374)"
+        "версия схемы V11 (attachments V10, #2374; каналы V11 — ренамбер V9, #2399)"
     );
 
     db::migrations::migrate(&pg.url)

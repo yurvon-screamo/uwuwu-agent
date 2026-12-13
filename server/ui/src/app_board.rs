@@ -27,8 +27,9 @@ pub(crate) fn status_label(s: &str) -> &str {
     }
 }
 
-/// Пилюли карточки доски (#2370): короткие подписи макета (фича, баг,
-/// средний, обычная) с его же цветами; пилюля стадии — из серверного
+/// Пилюли карточки доски (#2370): короткие подписи (Фича, Баг,
+/// Средний, Обычная — единый словарь с селектами, #2443) и его же
+/// цвета; пилюля стадии — из серверного
 /// слота, а когда его нет — из статуса (C2 #2425): эталон показывает
 /// стадию на каждой карточке «В работе».
 fn card_pills(t: &TaskRow) -> Vec<(String, theme::Pill)> {
@@ -145,9 +146,32 @@ impl App {
             .show(ui, |ui| {
                 crate::backdrop::paint(ui.painter(), ui.max_rect());
                 // Поля доски макета (#2370): колонки не упираются в края экрана.
+                // Тоггл детализации — отдельной строкой над доской (#2443):
+                // раньше кнопка жила в заголовке одной колонки и читалась
+                // как локальный фильтр, хотя перестраивает всю сетку.
                 let (c, t) = egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(12, 0))
-                    .show(ui, |ui| self.board_columns(ui, &columns_data, detail))
+                    .show(ui, |ui| {
+                        let mut toolbar_toggle = false;
+                        ui.horizontal(|ui| {
+                            let (label, name) = if detail {
+                                ("Свернуть этапы ⌄", "Свернуть")
+                            } else {
+                                ("Развернуть этапы ↕", "Развернуть")
+                            };
+                            let btn =
+                                egui::Button::new(RichText::new(label).color(theme::MINT).small())
+                                    .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                                    .corner_radius(egui::CornerRadius::ZERO);
+                            if ui.add(btn).accessible_name(name).clicked() {
+                                toolbar_toggle = true;
+                            }
+                        });
+                        ui.add_space(8.0);
+                        let (c, t) = self.board_columns(ui, &columns_data, detail);
+                        (c, t || toolbar_toggle)
+                    })
                     .inner;
                 clicked = c;
                 toggle_detail = t;
@@ -274,79 +298,57 @@ impl App {
 
     /// Заголовок колонки доски: имя, счётчик; на «В работе» (а в детальном
     /// виде — на первой её подколонке) кнопка группировки (#2368).
-    fn column_header(col: &mut egui::Ui, name: &str, count: usize, detail: bool) -> bool {
+    fn column_header(col: &mut egui::Ui, name: &str, count: usize, _detail: bool) -> bool {
+        // Одна строка всегда (#2443): счётчик закреплён справа сверху и
+        // не «прыгает» на вторую строку за длинным именем; имя при этом
+        // ограничено шириной с вычетом счётчика и переносится само.
+        // Тоггл детализации живёт над доской (board_view), не здесь.
         let danger = name == "Требует внимания";
-        let toggle_point = name == "В работе" || (detail && name == "Проработка плана");
-        // Узкая (детальная) колонка: имя и контролы в две строки —
-        // одна строка на ~130pt наезжает на соседей (ревью #2370).
-        let narrow = col.available_width() < 190.0;
-        let mut toggled = false;
-        let render_toggle = |col: &mut egui::Ui| -> bool {
-            if !toggle_point {
-                return false;
-            }
-            let label = if detail {
-                "Свернуть ⌄"
-            } else {
-                "Развернуть ↕"
-            };
-            let btn = egui::Button::new(RichText::new(label).color(theme::MINT).small())
-                .fill(theme::alpha(theme::SURFACE_HIGH, 150))
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::ZERO);
-            let resp = col.add(btn);
-            let resp = resp.accessible_name(if detail {
-                "Свернуть"
-            } else {
-                "Развернуть"
-            });
-            resp.clicked()
-        };
-        let chip = |col: &mut egui::Ui| {
-            crate::widgets::count_chip(
-                col,
-                &count.to_string(),
-                if danger {
-                    theme::ERROR
-                } else {
-                    theme::TEXT_DIM
-                },
-            );
-        };
-        let name_label = |col: &mut egui::Ui| {
-            col.label(
-                RichText::new(if danger {
-                    format!("● {name}")
-                } else {
-                    name.to_string()
-                })
-                .strong()
-                .color(if danger { theme::ERROR } else { theme::TEXT }),
-            );
-        };
-        if narrow {
-            // Вертикально: имя переносом по ширине колонки, контролы ниже.
-            name_label(col);
-            col.horizontal(|col| {
-                if render_toggle(col) {
-                    toggled = true;
-                }
-                col.with_layout(egui::Layout::right_to_left(egui::Align::Center), |col| {
-                    chip(col);
-                });
-            });
+        let title = if danger {
+            format!("● {name}")
         } else {
-            col.horizontal(|col| {
-                name_label(col);
-                col.with_layout(egui::Layout::right_to_left(egui::Align::Center), |col| {
-                    chip(col);
-                    if render_toggle(col) {
-                        toggled = true;
+            name.to_string()
+        };
+        // Ширина счётчика: цифра моношириной 12pt + поля пилюли (~6×2).
+        let chip_w = 14.0 + 8.0 * count.to_string().len() as f32;
+        let title_w = (col.available_width() - chip_w - 8.0).max(60.0);
+        // Grid, а не horizontal со scope (#2443, доказано снимком
+        // board-detail): scope с set_max_width внутри horizontal_top
+        // растягивал счётчик-пилюлю на весь рост колонки. Ячейка Grid
+        // с set_max_width враппит заголовок честно (прецедент params_pr).
+        egui::Grid::new(("column_header", name))
+            .num_columns(2)
+            .spacing([8.0, 0.0])
+            .show(col, |col| {
+                col.scope(|col| {
+                    // set_width (не max): ячейка занимает title_w целиком,
+                    // и чип счётчика встаёт у правого края колонки, а не
+                    // сразу за коротким именем (ревью #2443 L2).
+                    col.set_width(title_w);
+                    let resp = col.add(
+                        egui::Label::new(RichText::new(title).strong().color(if danger {
+                            theme::ERROR
+                        } else {
+                            theme::TEXT
+                        }))
+                        .wrap_mode(egui::TextWrapMode::Wrap),
+                    );
+                    if danger {
+                        resp.on_hover_text(name);
                     }
                 });
+                crate::widgets::count_chip(
+                    col,
+                    &count.to_string(),
+                    if danger {
+                        theme::ERROR
+                    } else {
+                        theme::TEXT_DIM
+                    },
+                );
+                col.end_row();
             });
-        }
-        toggled
+        false
     }
 
     /// Рамка колонки макета (#2370): полупрозрачная панель, у красной
@@ -399,6 +401,16 @@ impl App {
             // Мобильный стек: колонка по контенту, не на весь вьюпорт.
             .auto_shrink([!fill_height, !fill_height])
             .show(ui, |ui| {
+                if rows.is_empty() && fill_height {
+                    // Пустая высокая колонка (#2443): приглушённая метка
+                    // вверху, чтобы туннель не читался как сломанный рендер.
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new("Пусто")
+                            .small()
+                            .color(theme::alpha(theme::TEXT_DIM, 160)),
+                    );
+                }
                 if rows.is_empty() && !fill_height {
                     // Пустая колонка мобильного стека — компактный отступ
                     // вместо лейбла по центру (C3 #2421: эталон пустые
@@ -426,38 +438,49 @@ impl App {
         let mut clicked: Option<i64> = None;
         let mut toggle_detail = false;
         let min_col_w = 205.0;
-        ScrollArea::horizontal()
-            .id_salt("board-detail-h")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                        let (c, t) = ui
-                            .allocate_ui_with_layout(
-                                egui::vec2(min_col_w, ui.available_height()),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    Self::column_frame(
-                                        ui,
-                                        ColumnCfg {
-                                            name,
-                                            salt: format!("board-col-{ci}"),
-                                            detail,
-                                            fill_height: true,
-                                        },
-                                        rows,
-                                    )
-                                },
-                            )
-                            .inner;
-                        if let Some(n) = c {
-                            clicked = Some(n);
+        // Полоса видна в покое (#2443, ревью C1): одного AlwaysVisible
+        // мало — floating-стиль egui рисует ручку с dormant-альфой 0.
+        // Сплошная (не floating) полоса всегда непрозрачна.
+        ui.scope(|ui| {
+            let st = ui.style_mut();
+            st.spacing.scroll.floating = false;
+            st.spacing.scroll.bar_width = 10.0;
+            ScrollArea::horizontal()
+                .id_salt("board-detail-h")
+                .scroll_bar_visibility(
+                    egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                )
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                            let (c, t) = ui
+                                .allocate_ui_with_layout(
+                                    egui::vec2(min_col_w, ui.available_height()),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        Self::column_frame(
+                                            ui,
+                                            ColumnCfg {
+                                                name,
+                                                salt: format!("board-col-{ci}"),
+                                                detail,
+                                                fill_height: true,
+                                            },
+                                            rows,
+                                        )
+                                    },
+                                )
+                                .inner;
+                            if let Some(n) = c {
+                                clicked = Some(n);
+                            }
+                            toggle_detail |= t;
+                            ui.add_space(8.0);
                         }
-                        toggle_detail |= t;
-                        ui.add_space(8.0);
-                    }
+                    });
                 });
-            });
+        });
         (clicked, toggle_detail)
     }
 

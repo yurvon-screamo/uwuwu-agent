@@ -4,7 +4,9 @@ use super::app::{
     enum_combo_w, App, ComboCfg, SaveKind, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS,
     PRIORITY_OPTIONS,
 };
-use crate::fields::{enum_field, field, panel_checkbox, text_combo, text_field, EnumFieldCfg};
+use crate::fields::{
+    enum_field, field, panel_checkbox, text_combo, text_field, EnumFieldCfg, TextFieldCfg,
+};
 use crate::widgets;
 
 impl App {
@@ -36,7 +38,16 @@ impl App {
             &mut self.new_task.open,
             640.0,
             |ui, _out| {
-                text_field(ui, "Название", &mut self.new_task.title, false, true);
+                text_field(
+                    ui,
+                    TextFieldCfg {
+                        label: "Название",
+                        mono: false,
+                        enabled: true,
+                        hint: "Название новой задачи",
+                    },
+                    &mut self.new_task.title,
+                );
                 // Сетка макета (E1 #2425): Тип+Глубина+Приоритет /
                 // Сложность+Автомерж.
                 ui.columns(3, |cols| {
@@ -125,10 +136,11 @@ impl App {
                         crate::attach::AttachTarget::NewStatement,
                         &attach_ctx,
                         crate::attach::AttachFieldCfg {
-                            hint: "",
+                            hint: "Опишите задачу: контекст, цель, критерии готовности",
                             rows: 5,
                             height: Some(180.0),
                             mono: false,
+                            attach_button: true,
                         },
                     );
                 });
@@ -141,10 +153,11 @@ impl App {
                         crate::attach::AttachTarget::NewResult,
                         &attach_ctx,
                         crate::attach::AttachFieldCfg {
-                            hint: "",
+                            hint: "Необязательный итог или ожидаемый результат",
                             rows: 3,
                             height: Some(90.0),
                             mono: false,
+                            attach_button: true,
                         },
                     );
                 });
@@ -205,7 +218,16 @@ impl App {
                     },
                     &mut self.goal_modal.status,
                 );
-                text_field(ui, "Название", &mut self.goal_modal.title, false, true);
+                text_field(
+                    ui,
+                    TextFieldCfg {
+                        label: "Название",
+                        mono: false,
+                        enabled: true,
+                        hint: "Название цели",
+                    },
+                    &mut self.goal_modal.title,
+                );
                 field(ui, "Описание", |ui, _lab| {
                     crate::attach::attach_field_widget(
                         ui,
@@ -215,10 +237,11 @@ impl App {
                         crate::attach::AttachTarget::GoalBody,
                         &attach_ctx,
                         crate::attach::AttachFieldCfg {
-                            hint: "",
+                            hint: "Описание цели",
                             rows: 4,
                             height: Some(120.0),
                             mono: false,
+                            attach_button: false,
                         },
                     );
                 });
@@ -300,7 +323,10 @@ impl App {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.cron_modal.schedule)
                             .font(egui::FontId::monospace(13.0))
-                            .hint_text("cron-expr, интервал 30m, daily 09:00")
+                            .hint_text(
+                                egui::RichText::new("cron-expr, интервал 30m, daily 09:00")
+                                    .color(crate::theme::TEXT_DIM),
+                            )
                             .desired_width(f32::INFINITY),
                     )
                     .labelled_by(lab);
@@ -314,10 +340,11 @@ impl App {
                         crate::attach::AttachTarget::CronBody,
                         &attach_ctx,
                         crate::attach::AttachFieldCfg {
-                            hint: "",
+                            hint: "Инструкция для агента по расписанию",
                             rows: 4,
                             height: Some(120.0),
                             mono: true,
+                            attach_button: false,
                         },
                     );
                 });
@@ -347,8 +374,26 @@ impl App {
     /// неизменяемо (ключ записи) — поле задизейблено, как в эталоне.
     fn cron_title_name(ui: &mut egui::Ui, title: &mut String, name: &mut String, editing: bool) {
         ui.columns(2, |cols| {
-            text_field(&mut cols[0], "Название", title, false, true);
-            text_field(&mut cols[1], "Имя", name, true, !editing);
+            text_field(
+                &mut cols[0],
+                TextFieldCfg {
+                    label: "Название",
+                    mono: false,
+                    enabled: true,
+                    hint: "Название задачи",
+                },
+                title,
+            );
+            text_field(
+                &mut cols[1],
+                TextFieldCfg {
+                    label: "Имя",
+                    mono: true,
+                    enabled: !editing,
+                    hint: "cron-имя",
+                },
+                name,
+            );
         });
     }
 
@@ -461,10 +506,11 @@ impl App {
                             crate::attach::AttachTarget::Reason,
                             &attach_ctx,
                             crate::attach::AttachFieldCfg {
-                                hint: "",
+                                hint: "Укажите причину",
                                 rows: 4,
                                 height: Some(110.0),
                                 mono: false,
+                                attach_button: false,
                             },
                         );
                     },
@@ -513,30 +559,44 @@ impl App {
     /// `reason_modal.open`, и метод `&mut self` там недоступен.
     fn reason_picker(ui: &mut egui::Ui, target: &mut String) {
         field(ui, "Стадия возврата", |ui, _lab| {
-            for to in crate::card::resume_targets() {
-                let name = crate::card::status_name(to);
-                if ui
-                    .selectable_label(*target == name, crate::app_board::status_label(name))
-                    .clicked()
-                {
-                    *target = name.to_string();
-                }
-            }
-        });
-    }
-
-    /// Название удаляемой задачи над причиной (E4 #2421): плашка под
-    /// заголовком модалки.
-    fn reason_delete_card(ui: &mut egui::Ui, title: Option<&str>) {
-        if let Some(title) = title {
+            // Рамка списка и радио-маркеры (#2443): голый selectable_label
+            // без выбора неотличим от статичного текста.
             egui::Frame::new()
                 .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
                 .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(4))
+                .corner_radius(egui::CornerRadius::ZERO)
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
-                    ui.label(egui::RichText::new(title).color(crate::theme::TEXT_DIM));
+                    ui.set_width(ui.available_width());
+                    for to in crate::card::resume_targets() {
+                        let name = crate::card::status_name(to);
+                        let selected = *target == name;
+                        let mark = if selected { "●  " } else { "○  " };
+                        let label = format!("{mark}{}", crate::app_board::status_label(name));
+                        let resp = ui.selectable_label(selected, label);
+                        // Доступное имя — чистая подпись стадии: тесты
+                        // кликают пункт по имени «Дизайн» (#2443).
+                        resp.clone()
+                            .accessible_name(crate::app_board::status_label(name));
+                        if resp.clicked() {
+                            *target = name.to_string();
+                        }
+                    }
                 });
+        });
+    }
+
+    /// Название удаляемой задачи над причиной (E4 #2421): подпись
+    /// контекста без рамки поля ввода (#2443) — read-only заголовок
+    /// не должен выглядеть как редактируемый инпут.
+    fn reason_delete_card(ui: &mut egui::Ui, title: Option<&str>) {
+        if let Some(title) = title {
+            crate::widgets::field_label(ui, "Удаляемая задача");
+            ui.add_space(4.0);
+            crate::widgets::wrap_label(
+                ui,
+                egui::RichText::new(crate::widgets::soft_breaks(title)).strong(),
+            );
             ui.add_space(12.0);
         }
     }
