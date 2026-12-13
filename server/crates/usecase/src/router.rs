@@ -5,7 +5,7 @@
 
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::ports::{AgentSessionGateway, AssistantReply, SessionInfo};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 /// Число busy-сессий union-скана — занятые слоты единого капа (#1231).
@@ -157,6 +157,13 @@ impl SessionRouter {
     /// первый успех выигрывает (MCP session_export без привязки к проекту).
     /// Все исполнители ответили неудачей — Err перечисляет причины КАЖДОГО
     /// (диагностика: красный дефолт не маскируется «нет сессии» на остальных).
+    ///
+    /// Префиксная ветка (#2429): точный экспорт ведёт себя как раньше
+    /// пословно; только при полном отказе веера вход `ses_` + не меньше
+    /// 8 символов после `ses_` скан-список резолвится в единственный
+    /// живой id. Короткий префикс отказывается без скана (антидамп),
+    /// неоднозначный — со списком id кандидатов, неполный скан не
+    /// выбирает молча.
     pub async fn export_session_any(&self, session: &str) -> UsecaseResult<String> {
         let mut failures: Vec<String> = Vec::new();
         for (name, gateway) in &self.all {
@@ -165,10 +172,82 @@ impl SessionRouter {
                 Err(e) => failures.push(format!("«{name}»: {e}")),
             }
         }
-        Err(UsecaseError::Session(format!(
+        let exact_err = UsecaseError::Session(format!(
             "export_session {session} — executors: {}",
             failures.join("; ")
+        ));
+        let full_id = match self.resolve_unique_prefix(session).await {
+            Ok(Some(full_id)) => full_id,
+            Ok(None) => return Err(exact_err),
+            Err(e) => return Err(e),
+        };
+        let mut failures: Vec<String> = Vec::new();
+        for (name, gateway) in &self.all {
+            match gateway.export_session(&full_id).await {
+                Ok(text) => return Ok(text),
+                Err(e) => failures.push(format!("«{name}»: {e}")),
+            }
+        }
+        Err(UsecaseError::Session(format!(
+            "export_session {full_id} — executors: {}",
+            failures.join("; ")
         )))
+    }
+
+    /// Префиксный резолв после отказа точного веера (#2429): `Ok(Some(id))`
+    /// — единственный кандидат полного скана, `Ok(None)` — вызывающий
+    /// возвращает прежнюю ошибку точного веера (вход без `ses_`, ноль
+    /// кандидатов при полном скане, кандидат равен входу — шаг 5 имеет
+    /// приоритет над неполным сканом, шаг 6), `Err` — именованные отказы
+    /// префиксной ветки (короткий/неоднозначный/неполный скан).
+    async fn resolve_unique_prefix(&self, session: &str) -> UsecaseResult<Option<String>> {
+        let Some(suffix) = session.strip_prefix("ses_") else {
+            return Ok(None);
+        };
+        if suffix.chars().count() < 8 {
+            return Err(UsecaseError::Session(format!(
+                "export_session {session}: prefix too short — a ses_ prefix needs at least \
+                 8 chars after ses_ (or pass the full session id)"
+            )));
+        }
+        let mut candidates: BTreeSet<String> = BTreeSet::new();
+        let mut unavailable: Vec<String> = Vec::new();
+        for (name, list) in self.list_sessions_per_executor().await {
+            match list {
+                Ok(sessions) => {
+                    candidates.extend(
+                        sessions
+                            .into_iter()
+                            .map(|s| s.id)
+                            .filter(|id| id.starts_with(session)),
+                    );
+                }
+                Err(_) => unavailable.push(name),
+            }
+        }
+        if candidates.contains(session) || (candidates.is_empty() && unavailable.is_empty()) {
+            return Ok(None);
+        }
+        let known: Vec<String> = candidates.into_iter().collect();
+        if known.len() > 1 {
+            return Err(UsecaseError::Session(format!(
+                "export_session {session}: ambiguous prefix — candidates: {}",
+                known.join(", ")
+            )));
+        }
+        if !unavailable.is_empty() {
+            return Err(UsecaseError::Session(format!(
+                "export_session {session}: prefix scan incomplete — executors unavailable: {}; \
+                 known candidates: {}",
+                unavailable.join(", "),
+                if known.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    known.join(", ")
+                }
+            )));
+        }
+        Ok(known.into_iter().next())
     }
 
     /// Проба живых джобов сессии с веером по исполнителям (#2150): сессия

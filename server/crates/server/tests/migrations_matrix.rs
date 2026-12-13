@@ -42,11 +42,11 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(
         tables, 13,
-        "V1-V10 применились на пустой БД (V8 closed_at, V9 каналы, V10 вложения)"
+        "V1-V11 применились на пустой БД (V8 closed_at, V11 каналы — ренамбер V9 в ea0aa411, V10 вложения)"
     );
     assert_eq!(
-        version, 10,
-        "версия схемы V10 (attachments, #2374; V9 — каналы #2399)"
+        version, 11,
+        "версия схемы V11 (attachments V10, #2374; каналы V11 — ренамбер V9, #2399)"
     );
 
     db::migrations::migrate(&pg.url)
@@ -151,7 +151,7 @@ async fn parallel_migrations_converge() {
     b.expect("второй прогон под тем же lock");
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(tables, 13);
-    assert_eq!(version, 10);
+    assert_eq!(version, 11);
     pg.cleanup().await;
 }
 
