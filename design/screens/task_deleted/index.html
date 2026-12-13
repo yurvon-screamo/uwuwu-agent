@@ -1,0 +1,791 @@
+<!DOCTYPE html><html class="dark" lang="ru"><head><meta charset="utf-8"><meta content="width=device-width, initial-scale=1.0" name="viewport"><title>uwuwu — Задача #1831</title><link href="https://fonts.googleapis.com" rel="preconnect"><link crossorigin href="https://fonts.gstatic.com" rel="preconnect"><link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"><style>html,body{margin:0;padding:0;background-color:#0b0d0e;color:#edf0f3;}body{overscroll-behavior:none;}::-webkit-scrollbar{display:none;}.material-symbols-outlined{font-variation-settings:'FILL' 0,'wght' 350,'GRAD' 0,'opsz' 20;}
+    .glass-orb-1 {
+      background: radial-gradient(circle at 32% 28%, rgba(237, 240, 243, 0.16) 0%, rgba(143, 209, 181, 0.20) 36%, rgba(126, 182, 247, 0.06) 70%, transparent 100%);
+      box-shadow: inset 0 0 64px rgba(143, 209, 181, 0.16), 0 0 90px rgba(143, 209, 181, 0.10);
+      filter: blur(2px);
+    }
+
+    .glass-orb-2 {
+      background: radial-gradient(circle at 68% 30%, rgba(237, 240, 243, 0.14) 0%, rgba(126, 182, 247, 0.20) 38%, rgba(196, 165, 245, 0.08) 72%, transparent 100%);
+      box-shadow: inset 0 0 56px rgba(126, 182, 247, 0.16), 0 0 80px rgba(126, 182, 247, 0.10);
+      filter: blur(3px);
+    }
+
+    .glass-orb-3 {
+      background: radial-gradient(circle at 40% 35%, rgba(237, 240, 243, 0.12) 0%, rgba(196, 165, 245, 0.18) 40%, rgba(143, 209, 181, 0.06) 74%, transparent 100%);
+      box-shadow: inset 0 0 48px rgba(196, 165, 245, 0.14), 0 0 70px rgba(196, 165, 245, 0.10);
+      filter: blur(2.5px);
+    }</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config" src="../../tailwind.config.js"></script></head><body class="bg-surface font-body text-body-md text-on-surface min-h-screen antialiased selection:bg-primary/20 selection:text-primary relative">  <div class="fixed inset-0 pointer-events-none overflow-hidden z-0">
+    <div class="absolute -top-32 left-[8%] w-[520px] h-[520px] rounded-full bg-primary/10 blur-[120px]"></div>
+    <div class="absolute top-[28%] right-[6%] w-[500px] h-[500px] rounded-full bg-secondary/10 blur-[125px]"></div>
+    <div class="absolute -bottom-32 left-[30%] w-[480px] h-[480px] rounded-full bg-tertiary/10 blur-[125px]"></div>
+    <div class="absolute top-[10%] right-[14%] w-[380px] h-[380px] rounded-full backdrop-blur-2xl glass-orb-1 opacity-50"></div>
+    <div class="absolute top-[42%] left-[12%] w-[320px] h-[320px] rounded-full backdrop-blur-2xl glass-orb-2 opacity-45"></div>
+    <div class="absolute bottom-[8%] right-[24%] w-[260px] h-[260px] rounded-full backdrop-blur-2xl glass-orb-3 opacity-45"></div>
+  </div><header class="fixed top-0 left-0 right-0 z-40 h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant"><div class="h-full w-full px-6 flex items-center justify-between"><div class="flex items-center gap-6"><div class="relative" id="project-switcher-wrap"><button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer" type="button"><span class="font-label text-label-sm text-primary">◈</span><span id="active-project-name" class="font-label text-label-lg text-primary font-medium">uwuwu</span><span class="material-symbols-outlined text-[15px] text-outline">expand_more</span></button><div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-52 bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl z-50 py-1" role="listbox" aria-label="Выбор проекта"><button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer"><span class="flex items-center gap-2"><span>◈</span><span>uwuwu</span></span><span class="material-symbols-outlined text-[15px]">check</span></button><button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"><span class="flex items-center gap-2"><span class="text-outline">◈</span><span>ai-toolbox</span></span></button><button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"><span class="flex items-center gap-2"><span class="text-outline">◈</span><span>true-washing</span></span></button></div></div><nav class="flex items-center gap-1"><a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a><a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a><a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a><a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../docs/index.html">Документация</a></nav></div></div></header><main class="w-full min-h-screen pt-12 relative z-10"><div class="flex flex-col w-full">
+<div class="max-w-5xl w-full mx-auto px-6 py-8">
+<!-- Навигация назад на доску -->
+<div class="mb-4">
+<a class="inline-flex items-center gap-1.5 text-on-surface-variant hover:text-primary transition-colors font-label text-label-md" data-path="board" href="../4b3de0d42bb54959aa234eec46e724df/index.html">
+<span class="material-symbols-outlined text-[15px]">arrow_back</span>
+<span>Доска</span>
+</a>
+</div>
+
+<div class="flex flex-col gap-6 w-full">
+  <!-- Шапка задачи -->
+  <div class="flex flex-col gap-3 w-full">
+    <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
+      <span class="text-primary">◈</span>
+      <span>TASK // ЗАДАЧА-1831</span>
+      <span class="text-secondary">⟐</span>
+    </div>
+    <h1 class="font-headline text-headline-lg text-on-surface tracking-tight">Баг: gate_http_timeout_secs = 20000 — секунды записаны как миллисекунды, таймаут opencode-гейта 20 с → 5,5 ч</h1>
+    <div id="task-actions-bar" class="flex flex-wrap items-center gap-2"></div>
+  </div>
+
+  <!-- Первый ряд: Итог (полной высоты) + Параметры -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch w-full">
+    <div class="lg:col-span-7 bg-surface-container/80 backdrop-blur-md border border-outline-variant p-5 flex flex-col gap-3 h-full">
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-outline-variant">
+        <h2 class="font-label text-label-md text-primary tracking-wider uppercase">Итог</h2>
+        <label class="inline-flex items-center gap-1 px-2 py-0.5 bg-surface-container-low border border-outline-variant hover:border-primary/50 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer">
+          <span class="material-symbols-outlined text-[14px]">attach_file</span>
+          <span>Вложение</span>
+          <input type="file" multiple class="hidden" onchange="addSectionFiles('summary', this.files)">
+        </label>
+      </div>
+      <div class="flex flex-col gap-4 font-body text-body-md text-on-surface-variant leading-relaxed">
+        <p class="text-on-surface">
+          Дефект закрыт: <code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant">gate_http_timeout_secs</code> снова задаётся в секундах (<code class="font-label text-label-md text-on-surface bg-surface-container-low px-1 py-0.5 border border-outline-variant">20000 → 20</code>, как до коммита <span class="font-label text-label-md text-secondary">#1726</span>). Таймаут HTTP-клиента opencode вернулся с ~5,5 ч к 20 с — зависший запрос больше не подвешивает однопоточный <code class="font-label text-label-md text-on-surface bg-surface-container-low px-1 py-0.5 border border-outline-variant">tick_loop</code> на полдня.
+        </p>
+        <div>
+          <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Что проверено в PR</h3>
+          <ul class="list-disc pl-5 flex flex-col gap-1.5">
+            <li>Значение <code class="font-label text-label-md text-on-surface">20</code> обновлено во всех семи конфигах и носителях.</li>
+            <li>Добавлена валидация коридора секунд на старте раннера.</li>
+            <li>Поведенческий тест обрыва зависшего эндпоинта за 20 с.</li>
+          </ul>
+        </div>
+        <div id="summary-attachments" class="pt-2 border-t border-outline-variant/70 flex flex-col gap-2.5"></div>
+      </div>
+    </div>
+
+    <div class="lg:col-span-5 bg-surface-container border border-outline-variant p-5 flex flex-col gap-3 h-full">
+      <div class="flex items-center justify-between pb-2 border-b border-outline-variant">
+        <span class="font-label text-label-md text-outline uppercase tracking-wider">Параметры</span>
+        <span class="font-label text-label-sm text-primary">ЗАДАЧА-1831</span>
+      </div>
+      <div class="flex flex-col gap-1">
+        <div class="flex items-center justify-between py-1.5 bg-surface-container-low px-3 border border-outline-variant">
+          <span class="font-label text-label-md text-on-surface-variant">Статус</span>
+          <span id="task-status-badge" class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-error/15 border border-error/45 text-error text-[11px] font-medium leading-tight">Требует внимания</span>
+        </div>
+        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
+          <span class="font-label text-label-md text-on-surface-variant">Тип</span>
+          <select aria-label="Тип задачи" class="px-2.5 py-0.5 rounded-full bg-error/15 border border-error/45 text-error text-[11px] font-medium leading-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <option>Функция</option>
+            <option selected>Баг</option>
+            <option>Исследование</option>
+            <option>Документация</option>
+            <option>Прочее</option>
+            <option>Рефакторинг</option>
+            <option>Тесты</option>
+            <option>Инфраструктура</option>
+          </select>
+        </div>
+        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
+          <span class="font-label text-label-md text-on-surface-variant">Глубина</span>
+          <select aria-label="Глубина проработки" class="px-2.5 py-0.5 rounded-full bg-primary/15 border border-primary/40 text-primary text-[11px] font-medium leading-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <option selected>Полный</option>
+            <option>Упрощённый</option>
+            <option>Быстрый</option>
+          </select>
+        </div>
+        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
+          <span class="font-label text-label-md text-on-surface-variant">Приоритет</span>
+          <select aria-label="Приоритет задачи" class="px-2.5 py-0.5 rounded-full bg-error/15 border border-error/45 text-error text-[11px] font-medium leading-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <option selected>высокий</option>
+            <option>средний</option>
+            <option>низкий</option>
+          </select>
+        </div>
+        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
+          <span class="font-label text-label-md text-on-surface-variant">Сложность</span>
+          <select aria-label="Сложность задачи" class="px-2.5 py-0.5 rounded-full bg-surface-container-highest/50 border border-outline-variant text-on-surface-variant text-[11px] font-medium leading-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <option>простая</option>
+            <option selected>обычная</option>
+            <option>сложная</option>
+          </select>
+        </div>
+        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
+          <span class="font-label text-label-md text-on-surface-variant">Прямая</span>
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border bg-surface-container/80 border-outline-variant/80 text-on-surface-variant">нет</span>
+        </div>
+        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
+          <span class="font-label text-label-md text-on-surface-variant">Автомерж</span>
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border bg-success/15 border-success/40 text-success">да</span>
+        </div>
+        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
+          <span class="font-label text-label-md text-on-surface-variant">Ветка</span>
+          <span class="font-label text-label-md text-secondary">work/task-1831</span>
+        </div>
+        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
+          <span class="font-label text-label-md text-on-surface-variant">PR</span>
+          <span class="font-label text-label-md text-primary hover:underline cursor-pointer">uwuwu-agent#567</span>
+        </div>
+        <div class="flex items-center justify-between py-1.5 px-3 hover:bg-surface-container-high transition-colors">
+          <span class="font-label text-label-md text-on-surface-variant">Факт-трек</span>
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border bg-surface-container/80 border-outline-variant/80 text-on-surface-variant">нет</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Постановка (длинная, в формате Markdown) -->
+  <section class="bg-surface-container border border-outline-variant p-6 flex flex-col gap-4 w-full">
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-outline-variant">
+      <div class="flex items-center gap-3">
+        <h2 class="font-label text-label-md text-secondary tracking-wider uppercase">Постановка</h2>
+        <span class="font-label text-label-sm text-on-surface-variant">аудит #1726</span>
+      </div>
+      <label class="inline-flex items-center gap-1 px-2.5 py-1 bg-surface-container-low border border-outline-variant hover:border-primary/50 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer">
+        <span class="material-symbols-outlined text-[14px]">attach_file</span>
+        <span>Вложение</span>
+        <input type="file" multiple class="hidden" onchange="addSectionFiles('spec', this.files)">
+      </label>
+    </div>
+    <div class="flex flex-col gap-4 font-body text-body-md text-on-surface-variant leading-relaxed">
+      <div>
+        <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Контекст</h3>
+        <p>Ночной аудит кода <code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant">uwuwu-agent</code> обнаружил ошибку размерности в проводке конфигурации из задачи <span class="font-label text-label-md text-secondary">#1726</span>: при переносе настроек гейта значение таймаута было записано в поле с суффиксом <code class="font-label text-label-md text-on-surface bg-surface-container-low px-1 py-0.5 border border-outline-variant">_secs</code> в миллисекундах (<code class="font-label text-label-md text-error bg-surface-container-low px-1 py-0.5 border border-outline-variant">20000</code> вместо <code class="font-label text-label-md text-success bg-surface-container-low px-1 py-0.5 border border-outline-variant">20</code>).</p>
+      </div>
+      <div>
+        <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Последствия в рантайме</h3>
+        <ul class="list-disc pl-5 flex flex-col gap-1.5">
+          <li>Поведение сервера изменилось молча без ошибок парсинга конфига на старте.</li>
+          <li>Фактический таймаут HTTP-клиента <code class="font-label text-label-md text-on-surface bg-surface-container-low px-1 py-0.5 border border-outline-variant">opencode</code> вырос с 20 секунд до ~5,5 часов (<code class="font-label text-label-md text-on-surface">20000 с</code>).</li>
+          <li>При любом подвисании внешнего эндпоинта однопоточный <code class="font-label text-label-md text-on-surface bg-surface-container-low px-1 py-0.5 border border-outline-variant">tick_loop</code> блокируется и останавливает обработку всей очереди задач.</li>
+        </ul>
+      </div>
+      <div class="bg-surface-container-lowest border border-outline-variant p-4 font-label text-label-md overflow-x-auto">
+        <div class="text-outline mb-1"># config/gates.toml</div>
+        <div class="text-error">- gate_http_timeout_secs = 20000  # ~5.5 часов</div>
+        <div class="text-success">+ gate_http_timeout_secs = 20     # 20 секунд</div>
+      </div>
+      <div>
+        <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Критерии приёмки</h3>
+        <ul class="list-disc pl-5 flex flex-col gap-1.5">
+          <li>Исправить значение на <code class="font-label text-label-md text-on-surface">20</code> во всех семи конфигурационных файлах и шаблонах деплоя.</li>
+          <li>Добавить проверку допустимого диапазона (<code class="font-label text-label-md text-on-surface">1..=300</code> сек) при инициализации клиента.</li>
+          <li>Написать интеграционный тест с моком зависшего HTTP-ответа, подтверждающий отмену по таймауту.</li>
+        </ul>
+      </div>
+      <div id="spec-attachments" class="pt-3 border-t border-outline-variant/70 flex flex-col gap-2.5"></div>
+    </div>
+  </section>
+
+  <!-- Комментарии по вкладкам -->
+  <section class="flex flex-col gap-4 w-full">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <h2 class="font-headline text-headline-md text-on-surface font-medium">Комментарии</h2>
+        <span id="comments-total-count" class="px-2 py-0.5 bg-surface-container-high border border-outline-variant text-on-surface-variant font-label text-label-sm">11</span>
+      </div>
+      <span class="font-label text-label-sm text-on-surface-variant">по времени</span>
+    </div>
+
+    <div id="comment-tabs" class="flex flex-wrap items-center gap-1.5 pb-3 border-b border-outline-variant" role="tablist" aria-label="Категории комментариев"></div>
+
+    <div id="comments-list" class="flex flex-col gap-2.5"></div>
+
+    <form id="comment-form" onsubmit="submitComment(event)" class="bg-surface-container border border-outline-variant p-4 flex flex-col gap-3">
+      <textarea id="comment-input" rows="3" placeholder="Написать комментарий..." onkeydown="handleCommentKeydown(event)" class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none"></textarea>
+      <div id="comment-pending-attachments" class="hidden flex-wrap gap-2"></div>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <label class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-surface-container-low border border-outline-variant hover:border-primary/50 text-body-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer">
+          <span class="material-symbols-outlined text-[16px]">attach_file</span>
+          <span>Прикрепить файл или картинку</span>
+          <input type="file" multiple class="hidden" onchange="addPendingCommentFiles(this.files)">
+        </label>
+        <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+          <span class="material-symbols-outlined text-[16px]">send</span>
+          <span>Отправить</span>
+        </button>
+      </div>
+    </form>
+  </section>
+</div>
+</div>
+</div></main>
+
+  <!-- Модальное окно ввода причины действия -->
+  <div id="reason-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="reason-modal-title">
+    <div class="w-full max-w-md bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+        <h3 id="reason-modal-title" class="font-headline text-headline-md text-on-surface font-medium">Причина действия</h3>
+        <button onclick="closeReasonModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+      <form onsubmit="submitReasonAction(event)" class="p-6 flex flex-col gap-4">
+        <div class="flex flex-col gap-1.5">
+          <label for="action-reason-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Укажите причину</label>
+          <textarea id="action-reason-input" rows="4" required placeholder="Опишите причину перехода, чтобы зафиксировать в комментариях..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none"></textarea>
+        </div>
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5">
+          <button onclick="closeReasonModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            Отмена
+          </button>
+          <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            Подтвердить
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const STATUS_ACTIONS = {
+      analytics: [],
+      in_progress: [],
+      on_hold: [
+        { id: 'take_in_work', label: 'Взять в работу', nextStatus: 'in_progress', requiresReason: false, variant: 'primary', icon: 'play_arrow' },
+        { id: 'return_analytics', label: 'Вернуть аналитику на доп. проработку', nextStatus: 'analytics', requiresReason: true, variant: 'secondary', icon: 'replay' },
+        { id: 'cancel', label: 'Отменить', nextStatus: 'done', requiresReason: true, variant: 'danger', icon: 'cancel' }
+      ],
+      todo: [
+        { id: 'take_in_work', label: 'Взять в работу', nextStatus: 'in_progress', requiresReason: false, variant: 'primary', icon: 'play_arrow' },
+        { id: 'return_analytics', label: 'Вернуть аналитику на доп. проработку', nextStatus: 'analytics', requiresReason: true, variant: 'secondary', icon: 'replay' },
+        { id: 'cancel', label: 'Отменить', nextStatus: 'done', requiresReason: true, variant: 'danger', icon: 'cancel' }
+      ],
+      needs_attention: [
+        { id: 'return_in_work', label: 'Вернуть в работу', nextStatus: 'in_progress', requiresReason: true, variant: 'primary', icon: 'play_arrow' },
+        { id: 'close', label: 'Закрыть', nextStatus: 'done', requiresReason: true, variant: 'danger', icon: 'check_circle' }
+      ],
+      done: [
+        { id: 'return_in_work', label: 'Вернуть в работу', nextStatus: 'in_progress', requiresReason: true, variant: 'secondary', icon: 'replay' }
+      ],
+      deleted: [
+        { id: 'restore', label: 'Восстановить', nextStatus: 'todo', requiresReason: false, variant: 'primary', icon: 'restore_from_trash' }
+      ]
+    };
+
+    let currentStatus = 'deleted';
+    let pendingAction = null;
+
+    function buttonClass(variant) {
+      if (variant === 'primary') {
+        return 'bg-primary text-on-primary font-medium hover:opacity-90';
+      }
+      if (variant === 'danger') {
+        return 'bg-error/10 border border-error/40 text-error hover:bg-error/20';
+      }
+      return 'bg-surface-container border border-outline-variant text-on-surface hover:border-outline hover:bg-surface-container-high';
+    }
+
+    const STATUS_LABELS = {
+      analytics: 'Аналитика',
+      on_hold: 'На паузе',
+      todo: 'К выполнению',
+      in_progress: 'В работе',
+      needs_attention: 'Требует внимания',
+      done: 'Готово',
+      deleted: 'Удалена'
+    };
+
+    function updateStatusBadgeStyle(status) {
+      const badge = document.getElementById('task-status-badge');
+      if (!badge) return;
+      badge.textContent = STATUS_LABELS[status] || status;
+      const base = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium leading-tight border';
+      if (status === 'needs_attention' || status === 'deleted') {
+        badge.className = `${base} bg-error/15 border-error/45 text-error`;
+      } else if (status === 'done') {
+        badge.className = `${base} bg-success/15 border-success/40 text-success`;
+      } else if (status === 'in_progress') {
+        badge.className = `${base} bg-primary/15 border-primary/40 text-primary`;
+      } else {
+        badge.className = `${base} bg-surface-container-highest border-outline-variant text-on-surface`;
+      }
+    }
+
+    function renderActions() {
+      const bar = document.getElementById('task-actions-bar');
+      const actions = STATUS_ACTIONS[currentStatus] || [];
+      if (actions.length === 0) {
+        bar.innerHTML = '';
+        bar.classList.add('hidden');
+        return;
+      }
+      bar.classList.remove('hidden');
+      bar.innerHTML = actions.map(act => `
+        <button
+          type="button"
+          onclick="triggerAction('${act.id}')"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 font-body text-body-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer ${buttonClass(act.variant)}">
+          <span class="material-symbols-outlined text-[16px]">${act.icon}</span>
+          <span>${act.label}</span>
+        </button>
+      `).join('');
+    }
+
+    function onStatusChange(newStatus) {
+      currentStatus = newStatus;
+      updateStatusBadgeStyle(currentStatus);
+      renderActions();
+    }
+
+    function triggerAction(actionId) {
+      const actions = STATUS_ACTIONS[currentStatus] || [];
+      const act = actions.find(a => a.id === actionId);
+      if (!act) return;
+
+      if (act.requiresReason) {
+        pendingAction = act;
+        document.getElementById('reason-modal-title').textContent = act.label;
+        document.getElementById('action-reason-input').value = '';
+        document.getElementById('reason-modal').classList.remove('hidden');
+        document.getElementById('reason-modal').classList.add('flex');
+        document.getElementById('action-reason-input').focus();
+      } else {
+        onStatusChange(act.nextStatus);
+      }
+    }
+
+    function closeReasonModal() {
+      pendingAction = null;
+      document.getElementById('reason-modal').classList.add('hidden');
+      document.getElementById('reason-modal').classList.remove('flex');
+    }
+
+    function submitReasonAction(event) {
+      event.preventDefault();
+      if (!pendingAction) return;
+      const next = pendingAction.nextStatus;
+      closeReasonModal();
+      onStatusChange(next);
+    }
+
+    const COMMENT_TABS = [
+      { id: 'user', label: 'Коммуникация с юзером' },
+      { id: 'design', label: 'Системный дизайн' },
+      { id: 'dev', label: 'Разработка' },
+      { id: 'testing', label: 'Тестирование' },
+      { id: 'analytics', label: 'Аналитика' }
+    ];
+
+    const COMMENTS = [
+      {
+        tab: 'user',
+        role: 'Бот-разработчик',
+        icon: 'smart_toy',
+        badgeClass: 'bg-primary/15 border-primary/40 text-primary',
+        time: '2026-12-01 18:49',
+        html: 'Прошу владельца перевести задачу #1831 в «В работе» вручную — вердикт круга 2 уже в отчёте, из этого сеанса переход невозможен: uwuwu MCP после рестарта отвечает 401.',
+        attachments: [
+          { type: 'image', name: 'mcp-401-restart-trace.jpg', url: '../../images/timeout_trace.jpg', size: '1280×720' },
+          { type: 'file', name: 'opencode-401-trace.log', size: '42 КБ' }
+        ]
+      },
+      {
+        tab: 'user',
+        role: 'Мониторинг зависаний',
+        icon: 'schedule',
+        badgeClass: 'bg-error/15 border-error/40 text-error',
+        time: '2026-12-01 19:21',
+        html: 'Обнаружено зависание: сессия проверки молчит 27 мин при живом процессе. Задача переведена в «Требует внимания».'
+      },
+      {
+        tab: 'design',
+        role: 'Архитектор',
+        icon: 'architecture',
+        badgeClass: 'bg-secondary/15 border-secondary/40 text-secondary',
+        time: '2026-12-01 09:10',
+        html: 'План: перевести <code class="font-label text-label-sm text-on-surface">gate_http_timeout_secs</code> на явный диапазон <code class="font-label text-label-sm text-on-surface">1..=300</code> во всех 7 конфигах и добавить стартовую валидацию в раннере.'
+      },
+      {
+        tab: 'design',
+        role: 'Ревьюер плана',
+        icon: 'fact_check',
+        badgeClass: 'bg-tertiary/15 border-tertiary/40 text-tertiary',
+        time: '2026-12-01 09:28',
+        html: 'Ревью плана: approve. Замечание учтено — проверить также деплой-шаблоны Helm и systemd-юнит.'
+      },
+      {
+        tab: 'dev',
+        role: 'Мониторинг зависаний',
+        icon: 'schedule',
+        badgeClass: 'bg-error/15 border-error/40 text-error',
+        time: '2026-12-01 11:14',
+        html: 'Автопинг: сессия разработки молчит 60 мин на этапе «В работе» — похоже, шаг завершился без смены статуса.'
+      },
+      {
+        tab: 'dev',
+        role: 'Бот-разработчик',
+        icon: 'smart_toy',
+        badgeClass: 'bg-primary/15 border-primary/40 text-primary',
+        time: '2026-12-01 13:34',
+        html: 'PR: <span class="font-label text-label-md text-primary">uwuwu-agent#567</span>. Что проверить: <code class="font-label text-label-sm text-on-surface">gate_http_timeout_secs</code> 20000 → 20 во всех семи носителях + ограничение диапазона секунд + поведенческий тест зависшего эндпоинта.'
+      },
+      {
+        tab: 'dev',
+        role: 'Код-ревьюер',
+        icon: 'verified',
+        badgeClass: 'bg-tertiary/15 border-tertiary/40 text-tertiary',
+        time: '2026-12-01 13:51',
+        html: 'Ревью кода, круг 1. Статус: нужны правки — 6 находок (0 критичных, 2 средних, 4 мелких). Сам фикс верный и минимальный, претензий к нему нет.'
+      },
+      {
+        tab: 'dev',
+        role: 'Код-ревьюер',
+        icon: 'verified',
+        badgeClass: 'bg-tertiary/15 border-tertiary/40 text-tertiary',
+        time: '2026-12-01 14:17',
+        html: 'Ревью кода, круг 2 — достройка фикс-класса. Статус: нужны правки — 4 находки (0 критичных, 1 средняя, 3 мелких).'
+      },
+      {
+        tab: 'testing',
+        role: 'Тестировщик',
+        icon: 'bug_report',
+        badgeClass: 'bg-primary/15 border-primary/40 text-primary',
+        time: '2026-12-01 16:05',
+        html: 'Прогнал интеграционный тест с зависшим эндпоинтом: клиент обрывает соединение ровно через 20 с, <code class="font-label text-label-sm text-on-surface">tick_loop</code> не блокируется.'
+      },
+      {
+        tab: 'testing',
+        role: 'Ревьюер тестирования',
+        icon: 'verified',
+        badgeClass: 'bg-tertiary/15 border-tertiary/40 text-tertiary',
+        time: '2026-12-01 18:26',
+        html: 'Ревью тестирования: нужны правки — проверить граничный кейс старта раннера с <code class="font-label text-label-sm text-on-surface">gate_http_timeout_secs = 0</code>.'
+      },
+      {
+        tab: 'analytics',
+        role: 'Аналитик',
+        icon: 'psychology',
+        badgeClass: 'bg-secondary/15 border-secondary/40 text-secondary',
+        time: '2026-12-01 08:25',
+        html: 'Ревью аналитики (круг 1): approve → К выполнению.'
+      }
+    ];
+
+    let activeCommentTab = 'user';
+
+    function selectCommentTab(tabId) {
+      activeCommentTab = tabId;
+      renderComments();
+    }
+
+    function renderComments() {
+      const tabsEl = document.getElementById('comment-tabs');
+      const listEl = document.getElementById('comments-list');
+      const totalEl = document.getElementById('comments-total-count');
+      if (totalEl) totalEl.textContent = COMMENTS.length;
+
+      tabsEl.innerHTML = COMMENT_TABS.map(tab => {
+        const count = COMMENTS.filter(c => c.tab === tab.id).length;
+        const isActive = tab.id === activeCommentTab;
+        return `
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${isActive ? 'true' : 'false'}"
+            onclick="selectCommentTab('${tab.id}')"
+            class="inline-flex items-center gap-2 px-3 py-1.5 border font-body text-body-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer ${
+ isActive
+ ? 'bg-surface-container-highest text-on-surface border-outline-variant font-medium'
+ : 'bg-transparent text-on-surface-variant border-transparent hover:text-on-surface hover:bg-surface-container-high'
+ }">
+            <span>${tab.label}</span>
+            <span class="font-label text-[11px] px-1.5 py-0.5 bg-surface-container-low border border-outline-variant text-outline">${count}</span>
+          </button>
+        `;
+      }).join('');
+
+      const filtered = COMMENTS.filter(c => c.tab === activeCommentTab);
+      if (filtered.length === 0) {
+        listEl.innerHTML = `
+          <div class="bg-surface-container border border-outline-variant p-6 text-center text-body-sm text-outline">
+            В этой вкладке пока нет комментариев
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = filtered.map(c => `
+        <div class="bg-surface-container border border-outline-variant p-4 flex items-start gap-3">
+          <div title="${c.role}" class="w-7 h-7 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${c.badgeClass}">
+            <span class="material-symbols-outlined text-[16px]">${c.icon}</span>
+          </div>
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="font-label text-label-sm text-on-surface font-medium">${c.role}</span>
+              <span class="font-label text-label-sm text-outline">${c.time}</span>
+            </div>
+            <p class="font-body text-body-md text-on-surface">${c.html}</p>
+            ${renderAttachmentList(c.attachments || [], false)}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    const SECTION_ATTACHMENTS = {
+      summary: [
+        { type: 'image', name: 'timeout-after-fix.jpg', url: '../../images/timeout_trace.jpg', size: '1280×720' },
+        { type: 'file', name: 'gate-timeout-report.json', size: '18 КБ' }
+      ],
+      spec: [
+        { type: 'image', name: 'tick-loop-gate-flow.jpg', url: '../../images/pipeline_diagram.jpg', size: '1280×720' },
+        { type: 'file', name: 'gates.toml', size: '2.4 КБ' }
+      ]
+    };
+    let pendingCommentAttachments = [];
+
+    function formatBytes(bytes) {
+      if (!bytes) return '—';
+      if (bytes < 1024) return `${bytes} Б`;
+      if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+    }
+
+    function fileToAttachment(file) {
+      const isImg = file.type && file.type.startsWith('image/');
+      return {
+        type: isImg ? 'image' : 'file',
+        name: file.name,
+        url: isImg ? URL.createObjectURL(file) : '#',
+        size: formatBytes(file.size)
+      };
+    }
+
+    function addSectionFiles(sectionKey, fileList) {
+      Array.from(fileList || []).forEach(f => SECTION_ATTACHMENTS[sectionKey].push(fileToAttachment(f)));
+      renderSectionAttachments(sectionKey);
+    }
+
+    function removeSectionFile(sectionKey, index) {
+      SECTION_ATTACHMENTS[sectionKey].splice(index, 1);
+      renderSectionAttachments(sectionKey);
+    }
+
+    function addPendingCommentFiles(fileList) {
+      Array.from(fileList || []).forEach(f => pendingCommentAttachments.push(fileToAttachment(f)));
+      renderPendingCommentAttachments();
+    }
+
+    function removePendingCommentFile(index) {
+      pendingCommentAttachments.splice(index, 1);
+      renderPendingCommentAttachments();
+    }
+
+    function renderPendingCommentAttachments() {
+      const wrap = document.getElementById('comment-pending-attachments');
+      if (!wrap) return;
+      if (pendingCommentAttachments.length === 0) {
+        wrap.classList.add('hidden');
+        wrap.classList.remove('flex');
+        wrap.innerHTML = '';
+        return;
+      }
+      wrap.classList.remove('hidden');
+      wrap.classList.add('flex');
+      wrap.innerHTML = pendingCommentAttachments.map((att, idx) => att.type === 'image' ? `
+        <div class="bg-surface-container-low border border-outline-variant p-1.5 flex items-center gap-2 max-w-[220px]">
+          <img src="${escapeHtml(att.url)}" alt="${escapeHtml(att.name)}" class="w-10 h-8 object-cover border border-outline-variant shrink-0">
+          <span class="font-label text-[11px] text-on-surface truncate">${escapeHtml(att.name)}</span>
+          <button type="button" onclick="removePendingCommentFile(${idx})" aria-label="Удалить" class="p-0.5 text-on-surface-variant hover:text-error cursor-pointer shrink-0">
+            <span class="material-symbols-outlined text-[14px]">close</span>
+          </button>
+        </div>
+      ` : `
+        <div class="bg-surface-container-low border border-outline-variant px-2.5 py-1.5 flex items-center gap-2 max-w-[220px]">
+          <span class="material-symbols-outlined text-[15px] text-secondary shrink-0">description</span>
+          <span class="font-label text-[11px] text-on-surface truncate">${escapeHtml(att.name)}</span>
+          <button type="button" onclick="removePendingCommentFile(${idx})" aria-label="Удалить" class="p-0.5 text-on-surface-variant hover:text-error cursor-pointer shrink-0">
+            <span class="material-symbols-outlined text-[14px]">close</span>
+          </button>
+        </div>
+      `).join('');
+    }
+
+    function renderAttachmentList(items, removableKey) {
+      if (!items || items.length === 0) return '';
+      const images = items.map((att, idx) => ({ att, idx })).filter(x => x.att.type === 'image');
+      const files = items.map((att, idx) => ({ att, idx })).filter(x => x.att.type !== 'image');
+
+      let html = '<div class="mt-2.5 flex flex-col gap-2">';
+      if (images.length > 0) {
+        html += `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">`;
+        html += images.map(({ att, idx }) => `
+          <div class="bg-surface-container-lowest border border-outline-variant overflow-hidden group">
+            <button type="button" onclick="openImageLightbox('${escapeHtml(att.url)}', '${escapeHtml(att.name)}')" class="block w-full text-left cursor-zoom-in focus:outline-none">
+              <img src="${escapeHtml(att.url)}" alt="${escapeHtml(att.name)}" class="w-full h-40 object-cover block">
+            </button>
+            <div class="px-2.5 py-1.5 border-t border-outline-variant flex items-center justify-between gap-2">
+              <span class="font-label text-[11px] text-on-surface-variant truncate">${escapeHtml(att.name)}</span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="font-label text-[11px] text-primary">${escapeHtml(att.size)}</span>
+                ${removableKey ? `<button type="button" onclick="removeSectionFile('${removableKey}', ${idx})" aria-label="Удалить" class="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"><span class="material-symbols-outlined text-[14px]">close</span></button>` : ''}
+              </div>
+            </div>
+          </div>
+        `).join('');
+        html += `</div>`;
+      }
+      if (files.length > 0) {
+        html += `<div class="flex flex-col gap-1.5">`;
+        html += files.map(({ att, idx }) => `
+          <div class="bg-surface-container-low border border-outline-variant px-3 py-2 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="material-symbols-outlined text-[17px] text-secondary shrink-0">description</span>
+              <span class="font-label text-label-sm text-on-surface truncate">${escapeHtml(att.name)}</span>
+              <span class="font-label text-[11px] text-on-surface-variant shrink-0">${escapeHtml(att.size)}</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="downloadMockFile('${escapeHtml(att.name)}')" class="inline-flex items-center gap-1 px-2 py-1 bg-surface-container border border-outline-variant hover:border-primary/50 font-label text-[11px] text-on-surface hover:text-primary transition-colors cursor-pointer">
+                <span class="material-symbols-outlined text-[14px]">download</span>
+                <span>Скачать</span>
+              </button>
+              ${removableKey ? `<button type="button" onclick="removeSectionFile('${removableKey}', ${idx})" aria-label="Удалить" class="p-1 text-on-surface-variant hover:text-error cursor-pointer"><span class="material-symbols-outlined text-[14px]">close</span></button>` : ''}
+            </div>
+          </div>
+        `).join('');
+        html += `</div>`;
+      }
+      html += '</div>';
+      return html;
+    }
+
+    function renderSectionAttachments(sectionKey) {
+      const el = document.getElementById(`${sectionKey}-attachments`);
+      if (!el) return;
+      el.innerHTML = renderAttachmentList(SECTION_ATTACHMENTS[sectionKey], sectionKey);
+    }
+
+    function openImageLightbox(url, title) {
+      const box = document.getElementById('image-lightbox');
+      if (!box) return;
+      document.getElementById('lightbox-img').src = url;
+      document.getElementById('lightbox-caption').textContent = title;
+      box.classList.remove('hidden');
+      box.classList.add('flex');
+    }
+
+    function closeImageLightbox() {
+      const box = document.getElementById('image-lightbox');
+      if (!box) return;
+      box.classList.add('hidden');
+      box.classList.remove('flex');
+    }
+
+    function downloadMockFile(name) {
+      const blob = new Blob([`# ${name}\nMock attachment content`], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
+    function submitComment(event) {
+      event.preventDefault();
+      const input = document.getElementById('comment-input');
+      const text = input.value.trim();
+      if (!text && pendingCommentAttachments.length === 0) return;
+
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      const time = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+
+      COMMENTS.push({
+        tab: activeCommentTab,
+        role: 'Владелец',
+        icon: 'person',
+        badgeClass: 'bg-primary/15 border-primary/40 text-primary',
+        time,
+        html: escapeHtml(text || 'Прикреплены файлы').replace(/\n/g, '<br>'),
+        attachments: [...pendingCommentAttachments]
+      });
+
+      input.value = '';
+      pendingCommentAttachments = [];
+      renderPendingCommentAttachments();
+      renderComments();
+    }
+
+    function handleCommentKeydown(event) {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        event.preventDefault();
+        document.getElementById('comment-form').requestSubmit();
+      }
+    }
+
+    function toggleProjectMenu(event) {
+      event.stopPropagation();
+      const menu = document.getElementById('project-switcher-menu');
+      const btn = document.getElementById('project-switcher-btn');
+      const isOpen = !menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', isOpen);
+      btn.setAttribute('aria-expanded', String(!isOpen));
+    }
+
+    function selectProject(name) {
+      document.getElementById('active-project-name').textContent = name;
+      document.querySelectorAll('#project-switcher-menu button[data-project]').forEach(el => {
+        const active = el.dataset.project === name;
+        el.className = active
+          ? 'w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer'
+          : 'w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer';
+        el.innerHTML = active
+          ? `<span class="flex items-center gap-2"><span>◈</span><span>${el.dataset.project}</span></span><span class="material-symbols-outlined text-[15px]">check</span>`
+          : `<span class="flex items-center gap-2"><span class="text-outline">◈</span><span>${el.dataset.project}</span></span>`;
+      });
+      document.getElementById('project-switcher-menu').classList.add('hidden');
+      document.getElementById('project-switcher-btn').setAttribute('aria-expanded', 'false');
+    }
+
+    document.addEventListener('click', (e) => {
+      const wrap = document.getElementById('project-switcher-wrap');
+      const menu = document.getElementById('project-switcher-menu');
+      if (wrap && menu && !wrap.contains(e.target)) {
+        menu.classList.add('hidden');
+        document.getElementById('project-switcher-btn').setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeReasonModal();
+        const menu = document.getElementById('project-switcher-menu');
+        if (menu) menu.classList.add('hidden');
+      }
+    });
+
+    updateStatusBadgeStyle(currentStatus);
+    renderActions();
+    renderSectionAttachments('summary');
+    renderSectionAttachments('spec');
+    renderComments();
+  </script>
+
+  <div id="image-lightbox" onclick="closeImageLightbox()" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm items-center justify-center p-4">
+    <div onclick="event.stopPropagation()" class="max-w-4xl w-full bg-surface-container border border-outline-variant shadow-2xl overflow-hidden">
+      <div class="px-4 py-2.5 border-b border-outline-variant flex items-center justify-between">
+        <span id="lightbox-caption" class="font-label text-label-sm text-on-surface truncate"></span>
+        <button type="button" onclick="closeImageLightbox()" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <img id="lightbox-img" src="" alt="" class="w-full max-h-[75vh] object-contain bg-surface-container-lowest">
+    </div>
+  </div>
+</body></html>
