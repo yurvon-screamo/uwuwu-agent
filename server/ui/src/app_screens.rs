@@ -122,12 +122,18 @@ impl App {
         self.save_pending = None;
         self.poll_in_flight = false;
         self.projects_in_flight = false;
+        self.devices_in_flight = false;
         self.awaiting_comment = false;
         self.comment_text.clear();
         self.reply_to = None;
         self.card = None;
         self.project_selector_open = false;
         self.projects_load = ProjectsLoad::Loading;
+        self.devices_load = super::app::DevicesLoad::Loading;
+        self.device_modal.open = false;
+        self.device_modal.error = None;
+        self.device_disconnect.open = false;
+        self.device_disconnect.error = None;
         self.registered_secret = None;
         self.delete_confirm = None;
         self.connection_modal.open = false;
@@ -148,6 +154,7 @@ impl App {
             self.enter_login_on_401();
             return None;
         }
+        let pending = self.save_pending;
         self.awaiting_comment = false;
         // Ошибка контура подключений (#2375): модалка остаётся
         // открытой с вводом целым, текст ошибки живёт в ней.
@@ -160,12 +167,29 @@ impl App {
             return None;
         }
         self.save_pending = None;
+        // Мутации устройств (#2415): ошибка поглощается в поле текста
+        // внутри окна (status_line на глобальном экране нет): окно
+        // остаётся открыто с вводом целым, видна причина отказа.
+        match pending {
+            Some(SaveKind::Device) => {
+                self.device_modal.error = Some(crate::api::device_mutation_error_text(&e));
+                return None;
+            }
+            Some(SaveKind::DeviceDisconnect) => {
+                self.device_disconnect.error = Some(crate::api::device_mutation_error_text(&e));
+                return None;
+            }
+            _ => {}
+        }
         if self.screen == Screen::Projects && self.projects_in_flight {
             self.projects_in_flight = false;
             self.poll_in_flight = false;
             self.projects_load = ProjectsLoad::Failed(e);
             return None;
         }
+        // Ошибки чтения списка устройств идут отдельным каналом
+        // Msg::DevicesFailed (#2415 раунд ревью): сюда не попадают
+        // и save_pending мутаций не трогают.
         Some(e)
     }
 
@@ -181,7 +205,8 @@ impl App {
             self.reply_to = None;
             self.awaiting_comment = false;
         }
-        match self.save_pending.take() {
+        let kind = self.save_pending.take();
+        match kind {
             Some(SaveKind::NewTask) => {
                 self.new_task.open = false;
                 self.new_task.attach_statement.clear();
@@ -202,6 +227,18 @@ impl App {
                 self.reason_modal.open = false;
                 self.reason_modal.attach.clear();
             }
+            // Подключение/редактирование и отключение (#2415):
+            // окно закрывается только по Done(Ok) — сюда попадаем
+            // только с успехом; список устройств перечитывается
+            // ниже по варианту вида.
+            Some(SaveKind::Device) => {
+                self.device_modal.open = false;
+                self.device_modal.error = None;
+            }
+            Some(SaveKind::DeviceDisconnect) => {
+                self.device_disconnect.open = false;
+                self.device_disconnect.error = None;
+            }
             // Регистрация подключения завершается Msg::Registered,
             // а не Done: ветка страхует от закрытого совпадения.
             Some(SaveKind::Connection) => {}
@@ -215,16 +252,25 @@ impl App {
         self.refresh_board();
         self.refresh_goals();
         self.refresh_crons();
+        // Перечитывание списка устройств — только после своей
+        // успешной мутации (точка из плана #2415).
+        if matches!(
+            kind,
+            Some(SaveKind::Device) | Some(SaveKind::DeviceDisconnect)
+        ) {
+            self.refresh_devices();
+        }
         if let Some(card) = &self.card {
             let n = card.number;
             self.api.spawn_card(self.tx(), n);
         }
     }
 
-    /// Шапка экрана проектов (#2416): ◈ uwuwu, «Проекты» активной,
-    /// «Выйти» справа. Пункты Устройства/Опыт/OAuth не рендерятся
-    /// мёртвыми кнопками — это контуры #2415/#2414/#2375.
-    pub(crate) fn projects_top_bar(&mut self, ui: &mut egui::Ui) {
+    /// Шапка глобальных экранов (#2416, #2415): ◈ uwuwu, пункты
+    /// «Проекты»/«Устройства» с активным по текущему экрану,
+    /// «Выйти» справа. Пункты Опыт/OAuth не рендерятся мёртвыми
+    /// кнопками — это контуры #2414/#2375.
+    pub(crate) fn projects_top_bar(&mut self, ui: &mut egui::Ui, devices_active: bool) {
         egui::Panel::top("projects_top")
             .frame(
                 egui::Frame::new()
@@ -253,11 +299,26 @@ impl App {
                             .color(theme::MINT),
                     );
                     ui.separator();
-                    let btn = egui::Button::new(RichText::new("Проекты").color(theme::TEXT))
-                        .fill(theme::SURFACE_HIGHEST)
-                        .stroke(egui::Stroke::NONE)
-                        .corner_radius(egui::CornerRadius::ZERO);
-                    ui.add(btn);
+                    let nav = |ui: &mut egui::Ui, text: &str, active: bool| {
+                        let (fill, fg) = if active {
+                            (theme::SURFACE_HIGHEST, theme::TEXT)
+                        } else {
+                            (egui::Color32::TRANSPARENT, theme::TEXT_DIM)
+                        };
+                        let btn = egui::Button::new(RichText::new(text).color(fg))
+                            .fill(fill)
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(egui::CornerRadius::ZERO);
+                        ui.add(btn).clicked()
+                    };
+                    if nav(ui, "Проекты", !devices_active) && devices_active {
+                        self.screen = Screen::Projects;
+                        self.projects_load = ProjectsLoad::Loading;
+                        self.refresh_projects();
+                    }
+                    if nav(ui, "Устройства", devices_active) && !devices_active {
+                        self.open_devices();
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let out = egui::Button::new(RichText::new("Выйти").color(theme::TEXT_DIM))
                             .fill(egui::Color32::TRANSPARENT)

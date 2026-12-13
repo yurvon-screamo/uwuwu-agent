@@ -15,6 +15,8 @@ impl App {
         self.goal_modal(ctx);
         self.cron_modal(ctx);
         self.reason_modal(ctx);
+        self.device_modal(ctx);
+        self.device_disconnect_modal(ctx);
         self.connection_register_modal(ctx);
         self.connection_delete_modal(ctx);
     }
