@@ -224,6 +224,84 @@ async fn automerge_merge_failure_bounces_with_counter() {
     );
 }
 
+/// Гонка мержа (#2440, инстанс #2425): первая проба — зелёный Open,
+/// merge-API отвечает 405 «already in progress», перепроба видит
+/// Merged — bounce нет, строка остаётся в Review.
+struct RaceProbe {
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait]
+impl PrGateway for RaceProbe {
+    async fn probe(
+        &self,
+        _repo: &str,
+        _pr: Option<&str>,
+        _branch: Option<&str>,
+    ) -> crate::error::UsecaseResult<PrProbe> {
+        let n = self.calls.fetch_add(1, Ordering::Relaxed);
+        let state = if n == 0 {
+            PrState::Open {
+                mergeable: true,
+                ci_green: true,
+                base_fresh: true,
+            }
+        } else {
+            PrState::Merged
+        };
+        Ok(PrProbe {
+            state,
+            url: Some("https://github.com/a/c/pull/84".into()),
+        })
+    }
+
+    async fn merge(&self, _repo: &str, _pr: &str) -> crate::error::UsecaseResult<()> {
+        Err(UsecaseError::Pr(
+            "merge #84: HTTP 405 Method Not Allowed: Merge already in progress".into(),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn automerge_merge_race_already_merged_no_bounce() {
+    // #2440: 405 гонки мержа + перепроба Merged — не bounce, строка в Review.
+    let mut t = task(84, Status::UserReview);
+    carrier(&mut t, 84, true);
+    let board = Arc::new(FakeBoard {
+        rows: vec![t].into(),
+        log: Mutex::default(),
+        comments: vec![],
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
+    });
+    let sessions: Arc<dyn crate::ports::AgentSessionGateway> = Arc::new(FakeSessions::new());
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sessions)),
+        prs: Arc::new(RaceProbe {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        }),
+        clock: Arc::new(FixedClock),
+        state: Arc::new(MemState(Mutex::default())),
+        models: Arc::new(crate::spawn_models::models_fixture()),
+        boot_ms: 0,
+        quota: None,
+    };
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.automerge_bounced, 0, "гонка мержа — не bounce (#2440)");
+    assert_eq!(out.automerge_accepted, 0, "мерж не наш — не accepted");
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.contains("status#84")),
+        "статус не тронут: {log:?}"
+    );
+}
+
 #[tokio::test]
 async fn automerge_red_ci_bounces_to_in_progress() {
     let mut t = task(4, Status::UserReview);

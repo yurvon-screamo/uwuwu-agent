@@ -193,7 +193,7 @@ async fn groups_top_down(world: &mut UiWorld) {
         "На паузе",
         "К выполнению",
         "В работе",
-        "● Требуется внимания",
+        "● Требует внимания",
         "Готово",
     ];
     let tops: Vec<f32> = headers

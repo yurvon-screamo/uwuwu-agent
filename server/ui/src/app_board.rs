@@ -20,7 +20,7 @@ pub(crate) fn status_label(s: &str) -> &str {
         "Testing review" => "Ревью тестов",
         "Review" => "Проверка владельцем",
         "Done" => "Готово",
-        "Needs attention" => "Требуется внимание",
+        "Needs attention" => "Требует внимания",
         "Wait" => "Пауза",
         "Deleted" => "Удалена",
         _ => s,
@@ -28,8 +28,9 @@ pub(crate) fn status_label(s: &str) -> &str {
 }
 
 /// Пилюли карточки доски (#2370): короткие подписи макета (фича, баг,
-/// средний, обычная) с его же цветами; пилюля стадии — только когда
-/// слот есть: статус без слота не дублируем (колонка показывает группу).
+/// средний, обычная) с его же цветами; пилюля стадии — из серверного
+/// слота, а когда его нет — из статуса (C2 #2425): эталон показывает
+/// стадию на каждой карточке «В работе».
 fn card_pills(t: &TaskRow) -> Vec<(String, theme::Pill)> {
     let prio_raw = if t.priority.is_empty() {
         "medium"
@@ -52,8 +53,26 @@ fn card_pills(t: &TaskRow) -> Vec<(String, theme::Pill)> {
     ];
     if let Some(s) = &t.stage_slot {
         items.push((stage_label(s).to_string(), theme::pill(theme::SKY)));
+    } else if let Some(slot) = stage_slot_of(&t.status) {
+        // C2 (#2421): серверный слот может отсутствовать у сидов и старых
+        // строк — эталон показывает пилюлю стадии на каждой карточке
+        // «В работе», выводим её из статуса.
+        items.push((stage_label(slot).to_string(), theme::pill(theme::SKY)));
     }
     items
+}
+
+/// Слот стадии по статусу группы «В работе» (пилюля макета, C2 #2421).
+fn stage_slot_of(status: &str) -> Option<&'static str> {
+    match status {
+        "Design" => Some("design"),
+        "Plan review" => Some("plan-review"),
+        "In Progress" => Some("dev"),
+        "Result review" => Some("result-review"),
+        "Testing" => Some("test"),
+        "Testing review" => Some("test-review"),
+        _ => None,
+    }
 }
 
 /// Параметры рамки колонки доски (имя, соль скролла, режим, заполнение).
@@ -77,7 +96,16 @@ fn board_columns_data(board: &[TaskRow], detail: bool) -> Vec<(String, Vec<TaskR
         if detail && *name == "В работе" {
             for st in *statuses {
                 out.push((
-                    (*st).to_string(),
+                    // Подколонка детали — подпись стадии макета
+                    // («Проработка плана», «Разработка»), не сырое имя
+                    // статуса (C5 #2425): эталон board_expanded называет
+                    // стадии так, а status_label дал бы «В работе» —
+                    // имя самой группы, и кнопка сворачивания наехала
+                    // бы на вторую колонку.
+                    stage_slot_of(st)
+                        .map(stage_label)
+                        .unwrap_or_else(|| status_label(st))
+                        .to_string(),
                     board.iter().filter(|t| t.status == *st).cloned().collect(),
                 ));
             }
@@ -146,7 +174,9 @@ impl App {
         let danger = t.status == "Needs attention";
         let (fill, stroke_c) = if danger {
             (
-                egui::Color32::from_rgba_unmultiplied(44, 24, 27, 195),
+                // Оттенок колонки внимания — к эталонному (28,30,35):
+                // краснит рамкой, а не заливкой (A4 #2425).
+                egui::Color32::from_rgba_unmultiplied(34, 28, 30, 195),
                 theme::alpha(theme::ERROR, 170),
             )
         } else {
@@ -245,8 +275,8 @@ impl App {
     /// Заголовок колонки доски: имя, счётчик; на «В работе» (а в детальном
     /// виде — на первой её подколонке) кнопка группировки (#2368).
     fn column_header(col: &mut egui::Ui, name: &str, count: usize, detail: bool) -> bool {
-        let danger = name == "Требуется внимания";
-        let toggle_point = name == "В работе" || (detail && name == "Design");
+        let danger = name == "Требует внимания";
+        let toggle_point = name == "В работе" || (detail && name == "Проработка плана");
         // Узкая (детальная) колонка: имя и контролы в две строки —
         // одна строка на ~130pt наезжает на соседей (ревью #2370).
         let narrow = col.available_width() < 190.0;
@@ -328,14 +358,17 @@ impl App {
             detail,
             fill_height,
         } = cfg;
-        let danger = name == "Требуется внимания";
+        let danger = name == "Требует внимания";
         let (fill, stroke) = if danger {
             (
-                egui::Color32::from_rgba_unmultiplied(26, 15, 17, 150),
+                egui::Color32::from_rgba_unmultiplied(28, 24, 26, 140),
                 theme::alpha(theme::ERROR, 170),
             )
         } else {
-            (theme::alpha(theme::SURFACE_LOW, 150), theme::BORDER)
+            (
+                theme::alpha(theme::SURFACE_LOW, 110),
+                theme::alpha(theme::BORDER, 180),
+            )
         };
         let mut clicked: Option<i64> = None;
         let mut toggled = false;
@@ -352,8 +385,8 @@ impl App {
         (clicked, toggled)
     }
 
-    /// Скролл карточек колонки; пустая колонка — «пусто» по центру
-    /// (десктоп) или компактной строкой (мобильный стек).
+    /// Скролл карточек колонки; пустая колонка — без лейбла (C3 #2421,
+    /// эталон пустые колонки оставляет чистыми).
     fn column_cards(
         ui: &mut egui::Ui,
         salt: String,
@@ -366,19 +399,11 @@ impl App {
             // Мобильный стек: колонка по контенту, не на весь вьюпорт.
             .auto_shrink([!fill_height, !fill_height])
             .show(ui, |ui| {
-                if rows.is_empty() {
-                    ui.vertical_centered(|ui| {
-                        let sp = if fill_height {
-                            (ui.available_height() * 0.35).max(0.0)
-                        } else {
-                            8.0
-                        };
-                        ui.add_space(sp);
-                        ui.label(RichText::new("пусто").color(theme::TEXT_DIM));
-                        if !fill_height {
-                            ui.add_space(8.0);
-                        }
-                    });
+                if rows.is_empty() && !fill_height {
+                    // Пустая колонка мобильного стека — компактный отступ
+                    // вместо лейбла по центру (C3 #2421: эталон пустые
+                    // колонки оставляет чистыми).
+                    ui.add_space(16.0);
                 }
                 for t in rows {
                     if Self::board_card(ui, t) {
@@ -436,6 +461,31 @@ impl App {
         (clicked, toggle_detail)
     }
 
+    /// Одна колонка вертикального стека доски (узкий/планшетный экран):
+    /// рамка колонки + отступ стека. Единая точка обеих веток стека —
+    /// телефонной и двухколоночной (ревью #2425: тела циклов не двоить).
+    fn stack_column(
+        &mut self,
+        ui: &mut egui::Ui,
+        ci: usize,
+        name: &str,
+        rows: &[TaskRow],
+        detail: bool,
+    ) -> (Option<i64>, bool) {
+        let (c, t) = Self::column_frame(
+            ui,
+            ColumnCfg {
+                name,
+                salt: format!("board-stack-{ci}"),
+                detail,
+                fill_height: false,
+            },
+            rows,
+        );
+        ui.add_space(12.0);
+        (c, t)
+    }
+
     /// Колонки доски: заголовки и карточки; возвращает (кликнутую, тоггл детализации).
     fn board_columns(
         &mut self,
@@ -443,42 +493,62 @@ impl App {
         columns_data: &[(String, Vec<TaskRow>)],
         detail: bool,
     ) -> (Option<i64>, bool) {
-        let mut clicked: Option<i64> = None;
-        let mut toggle_detail = false;
         // Узкий экран (#2368): колонки сжимаются до букв на строку —
-        // группы идут вертикальным стеком на всю ширину.
+        // группы идут вертикальным стеком на всю ширину. Планшетная зона
+        // (C4 #2421, эталон board_tablet): две колонки сеткой вместо
+        // одного стека; телефонная (<560) остаётся одним стеком.
         if ui.available_width() < 900.0 {
-            ScrollArea::vertical()
-                .id_salt("board-stack")
-                .show(ui, |ui| {
-                    for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                        let (c, t) = Self::column_frame(
-                            ui,
-                            ColumnCfg {
-                                name,
-                                salt: format!("board-stack-{ci}"),
-                                detail,
-                                fill_height: false,
-                            },
-                            rows,
-                        );
-                        if let Some(n) = c {
-                            clicked = Some(n);
-                        }
-                        toggle_detail |= t;
-                        ui.add_space(12.0);
-                    }
-                });
-            return (clicked, toggle_detail);
+            return self.board_stack(ui, columns_data, detail);
         }
         if detail && (columns_data.len() as f32 * 205.0) > ui.available_width() {
             return self.board_detail_scroll(ui, columns_data, detail);
         }
+        Self::board_wide(ui, columns_data, detail)
+    }
+
+    /// Вертикальный стек доски: две колонки сеткой на планшете, один
+    /// столбец на телефоне; тело цикла — общий `stack_column`.
+    fn board_stack(
+        &mut self,
+        ui: &mut egui::Ui,
+        columns_data: &[(String, Vec<TaskRow>)],
+        detail: bool,
+    ) -> (Option<i64>, bool) {
+        let mut clicked: Option<i64> = None;
+        let mut toggle_detail = false;
+        let two_col = ui.available_width() >= 560.0;
+        ScrollArea::vertical()
+            .id_salt("board-stack")
+            .show(ui, |ui| {
+                if two_col {
+                    ui.columns(2, |cols| {
+                        for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                            let res = self.stack_column(&mut cols[ci % 2], ci, name, rows, detail);
+                            Self::absorb(&mut clicked, &mut toggle_detail, res);
+                        }
+                    });
+                } else {
+                    for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                        let res = self.stack_column(ui, ci, name, rows, detail);
+                        Self::absorb(&mut clicked, &mut toggle_detail, res);
+                    }
+                }
+            });
+        (clicked, toggle_detail)
+    }
+
+    /// Широкая сетка доски: колонка на группу, во всю высоту.
+    fn board_wide(
+        ui: &mut egui::Ui,
+        columns_data: &[(String, Vec<TaskRow>)],
+        detail: bool,
+    ) -> (Option<i64>, bool) {
+        let mut clicked: Option<i64> = None;
+        let mut toggle_detail = false;
         ui.columns(columns_data.len(), |cols| {
             for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                let col = &mut cols[ci];
-                let (c, t) = Self::column_frame(
-                    col,
+                let res = Self::column_frame(
+                    &mut cols[ci],
                     ColumnCfg {
                         name,
                         salt: format!("board-col-{ci}"),
@@ -487,12 +557,17 @@ impl App {
                     },
                     rows,
                 );
-                if let Some(n) = c {
-                    clicked = Some(n);
-                }
-                toggle_detail |= t;
+                Self::absorb(&mut clicked, &mut toggle_detail, res);
             }
         });
         (clicked, toggle_detail)
+    }
+
+    /// Слияние результата одной колонки в общий исход стека/сетки.
+    fn absorb(clicked: &mut Option<i64>, toggle_detail: &mut bool, res: (Option<i64>, bool)) {
+        if let Some(n) = res.0 {
+            *clicked = Some(n);
+        }
+        *toggle_detail |= res.1;
     }
 }

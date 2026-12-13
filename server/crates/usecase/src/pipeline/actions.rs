@@ -1200,9 +1200,32 @@ impl TickUseCase {
                         Ok(true)
                     }
                     Err(e) => {
-                        self.bounce(board, task, &format!("merge failed: {e}"), out)
-                            .await?;
-                        Ok(false)
+                        // #2440 (инстанс #2425): merge-API может отказать
+                        // гонкой уже идущего мержа («405 Merge already in
+                        // progress») — мерж по факту состоялся. Перепроба
+                        // перед bounce: Merged/Pending — не отказ, строка
+                        // остаётся в Review (следующий тик добьёт факт);
+                        // прочие исходы — bounce с исходной причиной.
+                        let reprobe = self
+                            .prs
+                            .probe(&board.repo, Some(url), task.branch().map(|b| b.as_str()))
+                            .await;
+                        match reprobe {
+                            Ok(p) if matches!(p.state, PrState::Merged | PrState::Pending) => {
+                                tracing::info!(
+                                    event = "automerge.merge_race_resolved",
+                                    number = task.number(),
+                                    state = ?p.state,
+                                    "Automerge: отказ мержа оказался гонкой — перепроба не bounce"
+                                );
+                                Ok(false)
+                            }
+                            _ => {
+                                self.bounce(board, task, &format!("merge failed: {e}"), out)
+                                    .await?;
+                                Ok(false)
+                            }
+                        }
                     }
                 }
             }

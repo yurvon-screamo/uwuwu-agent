@@ -58,7 +58,7 @@ impl App {
         } else {
             "Войти"
         };
-        let clicked = widgets::primary_button_enabled(ui, text, can, None);
+        let clicked = widgets::primary_button_enabled(ui, text, can, None, false);
         if clicked || (enter && can) {
             self.submit_login();
         }

@@ -1,0 +1,97 @@
+//! Пейтер-иконки макета (#2425): карандаш/корзина тонкими штрихами —
+//! шрифтовые пиктограммы в egui не гарантированы. Выделено из widgets
+//! ревью кода #2425: единственные вызывающие иконок строк — списки
+//! целей и расписания (app_views).
+
+use crate::theme;
+use egui::{Align2, Color32, CornerRadius, Pos2, Sense, Stroke};
+
+/// Иконочная кнопка строки макета (F1 #2421). Доступное имя —
+/// подпись вызывающего (тесты кликают по нему).
+pub fn icon_button(ui: &mut egui::Ui, delete: bool, name: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(24.0, 20.0), Sense::click());
+    let resp = resp.accessible_name(name);
+    let hovered = resp.hovered();
+    let clicked = resp.clicked();
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let color = if hovered {
+        theme::MINT
+    } else {
+        theme::TEXT_DIM
+    };
+    let stroke = Stroke::new(1.2, color);
+    let p = ui.painter();
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x, rect.top() + y);
+    if delete {
+        // Корзина: ручка, крышка, корпус трапецией, две внутренние линии.
+        p.line_segment([at(9.0, 3.0), at(15.0, 3.0)], stroke);
+        p.line_segment([at(4.0, 6.0), at(20.0, 6.0)], stroke);
+        p.line_segment([at(6.5, 6.0), at(8.0, 17.0)], stroke);
+        p.line_segment([at(17.5, 6.0), at(16.0, 17.0)], stroke);
+        p.line_segment([at(8.0, 17.0), at(16.0, 17.0)], stroke);
+        p.line_segment([at(10.5, 9.0), at(11.0, 14.0)], stroke);
+        p.line_segment([at(13.5, 9.0), at(13.0, 14.0)], stroke);
+    } else {
+        // Карандаш: корпус по диагонали, кончик, резинка на срезе.
+        p.line_segment([at(7.0, 13.0), at(16.0, 4.0)], stroke);
+        p.line_segment([at(9.0, 15.0), at(18.0, 6.0)], stroke);
+        p.line_segment([at(16.0, 4.0), at(18.0, 6.0)], stroke);
+        p.line_segment([at(7.0, 13.0), at(9.0, 15.0)], stroke);
+        p.line_segment([at(7.0, 13.0), at(5.0, 17.0)], stroke);
+        p.line_segment([at(9.0, 15.0), at(5.0, 17.0)], stroke);
+    }
+    clicked
+}
+
+/// Опасная кнопка футера модалки («Удалить…») видна только когда есть
+/// что удалять (редактируемая запись): вызовы в футерах целей/крона.
+pub fn danger_delete_button(ui: &mut egui::Ui, visible: bool, label: &str) -> bool {
+    visible && crate::widgets::danger_button(ui, label, None)
+}
+
+/// Красная первичная кнопка удаления (E4 #2425): иконка корзины тонкими
+/// штрихами слева от текста, как в эталоне task_delete_confirm; пейтер,
+/// а не шрифтовая пиктограмма (гарантии глифа в egui нет, в этом же модуле).
+pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: bool) -> bool {
+    // Кастомный виджет, а не Button с наложенной иконкой: центрированный
+    // текст стандартной кнопки не оставляет места иконке слева.
+    let font_id = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui
+        .ctx()
+        .fonts_mut(|f| f.layout_no_wrap(text.to_string(), font_id.clone(), Color32::WHITE));
+    let (icon_w, gap, pad) = (14.0, 8.0, 12.0);
+    let size = egui::vec2(pad + icon_w + gap + galley.size().x + pad, 34.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let resp = resp.accessible_name(name);
+    // Опасная кнопка всегда красная; enabled гейтит только клик:
+    // у удаления primary_enabled всегда true (см. reason_modal).
+    let fg = theme::ERROR;
+    let p = ui.painter();
+    p.rect(
+        rect,
+        CornerRadius::same(6),
+        theme::alpha(theme::ERROR, 24),
+        Stroke::new(1.0, theme::alpha(theme::ERROR, 180)),
+        egui::StrokeKind::Inside,
+    );
+    p.text(
+        Pos2::new(rect.left() + pad + icon_w + gap, rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        font_id,
+        fg,
+    );
+    let (left, top) = (rect.left() + pad, rect.center().y - 7.0);
+    let at = |x: f32, y: f32| Pos2::new(left + x, top + y);
+    let stroke = Stroke::new(1.2, fg);
+    p.line_segment([at(4.0, 0.0), at(10.0, 0.0)], stroke);
+    p.line_segment([at(0.0, 3.0), at(14.0, 3.0)], stroke);
+    p.line_segment([at(2.0, 3.0), at(3.0, 14.0)], stroke);
+    p.line_segment([at(12.0, 3.0), at(11.0, 14.0)], stroke);
+    p.line_segment([at(3.0, 14.0), at(11.0, 14.0)], stroke);
+    p.line_segment([at(5.5, 6.0), at(6.0, 11.0)], stroke);
+    p.line_segment([at(8.5, 6.0), at(8.0, 11.0)], stroke);
+    let clicked = enabled && resp.clicked();
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    clicked
+}
