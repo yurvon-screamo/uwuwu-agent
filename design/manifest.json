@@ -1,6 +1,6 @@
 {
  "projectId": "3911757777371676503",
- "syncedAt": "2026-12-13T02:17:18.268495+00:00",
+ "syncedAt": "2026-12-13T02:21:00.087842+00:00",
  "screens": {
   "screens/38a5a34f182140f9b2c8da7ce9acce08/index.html": {
    "sourceUri": "screens/38a5a34f182140f9b2c8da7ce9acce08/index.html",
@@ -291,6 +291,96 @@
    "html": "screens/board_empty/index.html",
    "png": "screens/board_empty/index.png",
    "htmlSha256": "c7ad466aa1474ca12aabc98b6d7589b90ffa53a09fa0055b7f1eb548836052c9"
+  },
+  "screens/experience_edit/index.html": {
+   "sourceUri": "screens/experience_edit/index.html",
+   "title": "uwuwu — Опыт (Редактирование)",
+   "etag": "W/\"1797128350532539000\"",
+   "width": 1280,
+   "height": 1024,
+   "html": "screens/experience_edit/index.html",
+   "png": "screens/experience_edit/index.png",
+   "htmlSha256": "4c7d937e4446907b1979eb36fe4cfa09d874910620675a255884761168f0e6ef"
+  },
+  "screens/experience_new_empty/index.html": {
+   "sourceUri": "screens/experience_new_empty/index.html",
+   "title": "uwuwu — Опыт (Новый документ)",
+   "etag": "W/\"1797128350532539000\"",
+   "width": 1280,
+   "height": 1024,
+   "html": "screens/experience_new_empty/index.html",
+   "png": "screens/experience_new_empty/index.png",
+   "htmlSha256": "e0200419c5429aa1586377e099e59cad4b354e18eb1bac1d19dd615502f09f12"
+  },
+  "screens/goals_empty/index.html": {
+   "sourceUri": "screens/goals_empty/index.html",
+   "title": "uwuwu — Цели (Пусто)",
+   "etag": "W/\"1797128350532539000\"",
+   "width": 1280,
+   "height": 1024,
+   "html": "screens/goals_empty/index.html",
+   "png": "screens/goals_empty/index.png",
+   "htmlSha256": "db4c43301d118c5b4011f9744e4ce37b3e75ae3ade63035836e73d7c22f71007"
+  },
+  "screens/schedule_empty/index.html": {
+   "sourceUri": "screens/schedule_empty/index.html",
+   "title": "uwuwu — Расписание (Пусто)",
+   "etag": "W/\"1797128350532539000\"",
+   "width": 1280,
+   "height": 1024,
+   "html": "screens/schedule_empty/index.html",
+   "png": "screens/schedule_empty/index.png",
+   "htmlSha256": "648916bb3b35c2a900cd39ee66dd3075d5968f5080a459051b289a47681b5cf6"
+  },
+  "screens/login_mobile/index.html": {
+   "sourceUri": "screens/login_mobile/index.html",
+   "title": "uwuwu — Вход (Мобильный)",
+   "etag": "W/\"1797128350532539000\"",
+   "width": 390,
+   "height": 884,
+   "html": "screens/login_mobile/index.html",
+   "png": "screens/login_mobile/index.png",
+   "htmlSha256": "ae090931a0edd842be49e1e8ccc130581bb37f20e335d0c6bc68ed6f749048b0"
+  },
+  "screens/projects_mobile/index.html": {
+   "sourceUri": "screens/projects_mobile/index.html",
+   "title": "uwuwu — Проекты (Мобильный)",
+   "etag": "W/\"1797128350532539000\"",
+   "width": 390,
+   "height": 884,
+   "html": "screens/projects_mobile/index.html",
+   "png": "screens/projects_mobile/index.png",
+   "htmlSha256": "1f4863f6cd8d720cd2407659e54299cf5a1b8a657c2aaff55c168da203576ade"
+  },
+  "screens/devices_mobile/index.html": {
+   "sourceUri": "screens/devices_mobile/index.html",
+   "title": "uwuwu — Устройства (Мобильный)",
+   "etag": "W/\"1797128350532539000\"",
+   "width": 390,
+   "height": 884,
+   "html": "screens/devices_mobile/index.html",
+   "png": "screens/devices_mobile/index.png",
+   "htmlSha256": "49e681a38d707bcb55033b8150e300d063e0a9a9d281fc750cbb44b9cf540556"
+  },
+  "screens/oauth_clients_mobile/index.html": {
+   "sourceUri": "screens/oauth_clients_mobile/index.html",
+   "title": "uwuwu — OAuth клиенты (Мобильный)",
+   "etag": "W/\"1797128350532539000\"",
+   "width": 390,
+   "height": 884,
+   "html": "screens/oauth_clients_mobile/index.html",
+   "png": "screens/oauth_clients_mobile/index.png",
+   "htmlSha256": "1ad5f69fcab29817ff2a86d45526d17a5c07dcb9be9e290fd011ad3a93ee1f74"
+  },
+  "screens/board_mobile/index.html": {
+   "sourceUri": "screens/board_mobile/index.html",
+   "title": "uwuwu — Доска (Мобильный)",
+   "etag": "W/\"1797128350532539000\"",
+   "width": 390,
+   "height": 884,
+   "html": "screens/board_mobile/index.html",
+   "png": "screens/board_mobile/index.png",
+   "htmlSha256": "f3ca7e0bd179a6de45c37e24f89ca58a3b4c10d34b54bad80ec283dd6a793bfa"
   }
  }
 }

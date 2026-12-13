@@ -33,6 +33,8 @@ HTML (хэш в `manifest.json`).
 
 ## Что где лежит
 
+- `INDEX.md` — автогенерируемая галерея: все экраны с PNG в одном файле
+  (пересобирается каждым запуском `sync.py`, вручную не править).
 - `screens/<slug>/index.html` — исходник экрана из Stitch (путь = `sourceUri`).
 - `screens/<slug>/index.png` — наш рендер этого HTML (эталон-картинка).
 - `components/`, `tailwind.config.js`, `DESIGN.md` — прочее из VFS проекта, как отдаёт Stitch.

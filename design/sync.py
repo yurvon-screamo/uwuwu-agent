@@ -199,6 +199,37 @@ def find_chromium(explicit: str | None) -> str:
     raise SystemExit("no chromium binary found (install chromium or pass --chromium)")
 
 
+def write_index(out_dir: Path, project_id: str, synced_at: str,
+                screens: dict[str, dict]) -> Path:
+    """Auto-generated gallery: every screen with its PNG in one markdown file."""
+    lines = [
+        "# Эталоны Stitch — все экраны",
+        "",
+        f"Автосборка `design/sync.py` (проект `{project_id}`, синк {synced_at}).",
+        "Файл генерируется при каждом запуске скрипта — правки вручную сотрутся.",
+        f"Экранов: {len(screens)}.",
+        "",
+    ]
+    for uri in sorted(screens):
+        entry = screens[uri]
+        title = entry.get("title") or uri
+        png_rel = entry.get("png")
+        lines.append(f"## {title}")
+        lines.append("")
+        if png_rel and (out_dir / png_rel).exists():
+            lines.append(f"![{title}]({png_rel})")
+            lines.append("")
+        lines.append(f"- HTML: [`{uri}`]({uri})")
+        lines.append(f"- Размер ноды: {entry.get('width')}x{entry.get('height')}")
+        if entry.get("etag"):
+            lines.append(f"- etag ноды: `{entry['etag']}`")
+        lines.append(f"- sha256 HTML: `{str(entry.get('htmlSha256', ''))[:12]}...`")
+        lines.append("")
+    index_path = out_dir / "INDEX.md"
+    index_path.write_text("\n".join(lines), encoding="utf-8")
+    return index_path
+
+
 def render_one(chromium: str, html: Path, png: Path, width: int, height: int) -> None:
     cmd = [
         chromium, "--headless", "--disable-gpu", "--no-sandbox",
@@ -265,7 +296,8 @@ def main() -> int:
 
     chromium = None if args.no_render else find_chromium(args.chromium)
     rendered, skipped, failed = 0, 0, []
-    new_manifest: dict[str, dict] = {}
+    # keep entries for screens outside this run (--only) so manifest/index stay complete
+    new_manifest: dict[str, dict] = dict(old_manifest)
     for node in screens:
         uri = node["sourceUri"]
         html_path = safe_join(out_dir, uri)
@@ -303,16 +335,18 @@ def main() -> int:
             failed.append((uri, str(exc)[:160]))
             print(f"FAIL {uri}: {exc}", file=sys.stderr)
 
+    synced_at = datetime.now(timezone.utc).isoformat()
     manifest = {
         "projectId": args.project,
-        "syncedAt": datetime.now(timezone.utc).isoformat(),
+        "syncedAt": synced_at,
         "screens": new_manifest,
     }
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    index_path = write_index(out_dir, args.project, synced_at, new_manifest)
 
     print(f"done: rendered={rendered} skipped={skipped} failed={len(failed)} "
-          f"manifest={manifest_path}")
+          f"manifest={manifest_path} index={index_path}")
     for uri, why in failed:
         print(f"  FAILED {uri}: {why}")
     return 1 if failed else 0

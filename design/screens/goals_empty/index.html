@@ -1,0 +1,413 @@
+<!DOCTYPE html><html class="dark" lang="ru"><head>
+  <meta charset="utf-8">
+  <meta content="width=device-width, initial-scale=1.0" name="viewport">
+  <title>uwuwu — Цели (Пусто)</title>
+  <link href="https://fonts.googleapis.com" rel="preconnect">
+  <link crossorigin href="https://fonts.gstatic.com" rel="preconnect">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+  <style>
+    html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
+    body { overscroll-behavior: none; }
+    ::-webkit-scrollbar { display: none; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 20; }
+    .glass-orb-1 {
+      background: radial-gradient(circle at 32% 28%, rgba(237, 240, 243, 0.16) 0%, rgba(143, 209, 181, 0.20) 36%, rgba(126, 182, 247, 0.06) 70%, transparent 100%);
+      box-shadow: inset 0 0 64px rgba(143, 209, 181, 0.16), 0 0 90px rgba(143, 209, 181, 0.10);
+      filter: blur(2px);
+    }
+
+    .glass-orb-2 {
+      background: radial-gradient(circle at 68% 30%, rgba(237, 240, 243, 0.14) 0%, rgba(126, 182, 247, 0.20) 38%, rgba(196, 165, 245, 0.08) 72%, transparent 100%);
+      box-shadow: inset 0 0 56px rgba(126, 182, 247, 0.16), 0 0 80px rgba(126, 182, 247, 0.10);
+      filter: blur(3px);
+    }
+
+    .glass-orb-3 {
+      background: radial-gradient(circle at 40% 35%, rgba(237, 240, 243, 0.12) 0%, rgba(196, 165, 245, 0.18) 40%, rgba(143, 209, 181, 0.06) 74%, transparent 100%);
+      box-shadow: inset 0 0 48px rgba(196, 165, 245, 0.14), 0 0 70px rgba(196, 165, 245, 0.10);
+      filter: blur(2.5px);
+    }
+
+    .glitch-title {
+      position: relative;
+      display: inline-block;
+    }
+    .glitch-title::before,
+    .glitch-title::after {
+      content: attr(data-text);
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      opacity: 0;
+    }
+    .glitch-title::before {
+      color: #8fd1b5;
+      animation: glitch-clip-1 5.5s infinite linear;
+    }
+    .glitch-title::after {
+      color: #7eb6f7;
+      animation: glitch-clip-2 5.5s infinite linear;
+    }
+    .glitch-title:hover::before,
+    .glitch-title:hover::after {
+      opacity: 0.75;
+    }
+
+    @keyframes glitch-clip-1 {
+      0%, 91%, 100% { opacity: 0; transform: translate(0); clip-path: inset(0 0 0 0); }
+      92% { opacity: 0.8; transform: translate(-2px, 1px); clip-path: inset(12% 0 58% 0); }
+      94% { opacity: 0.8; transform: translate(2px, -1px); clip-path: inset(62% 0 10% 0); }
+      96% { opacity: 0; transform: translate(0); }
+    }
+    @keyframes glitch-clip-2 {
+      0%, 92%, 100% { opacity: 0; transform: translate(0); clip-path: inset(0 0 0 0); }
+      93% { opacity: 0.75; transform: translate(2px, -1px); clip-path: inset(40% 0 30% 0); }
+      95% { opacity: 0.75; transform: translate(-2px, 1px); clip-path: inset(8% 0 70% 0); }
+      97% { opacity: 0; transform: translate(0); }
+    }
+
+    @keyframes card-enter {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .cyber-card {
+      animation: card-enter 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+      position: relative;
+      overflow: hidden;
+    }
+    .cyber-card::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: linear-gradient(to bottom, transparent, #8fd1b5, #7eb6f7, transparent);
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+    .cyber-card:hover::before {
+      opacity: 1;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .glitch-title::before, .glitch-title::after { animation: none; }
+      .cyber-card { animation: none; }
+    }
+  </style>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+</head>
+<body class="bg-surface font-body text-body-md text-on-surface antialiased min-h-screen selection:bg-primary/20 selection:text-primary relative">
+
+    <div class="fixed inset-0 pointer-events-none overflow-hidden z-0">
+    <div class="absolute -top-32 left-[8%] w-[520px] h-[520px] rounded-full bg-primary/10 blur-[120px]"></div>
+    <div class="absolute top-[28%] right-[6%] w-[500px] h-[500px] rounded-full bg-secondary/10 blur-[125px]"></div>
+    <div class="absolute -bottom-32 left-[30%] w-[480px] h-[480px] rounded-full bg-tertiary/10 blur-[125px]"></div>
+    <div class="absolute top-[10%] right-[14%] w-[380px] h-[380px] rounded-full backdrop-blur-2xl glass-orb-1 opacity-50"></div>
+    <div class="absolute top-[42%] left-[12%] w-[320px] h-[320px] rounded-full backdrop-blur-2xl glass-orb-2 opacity-45"></div>
+    <div class="absolute bottom-[8%] right-[24%] w-[260px] h-[260px] rounded-full backdrop-blur-2xl glass-orb-3 opacity-45"></div>
+  </div>
+
+  <header class="fixed top-0 left-0 right-0 z-40 h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
+    <div class="h-full w-full px-6 flex items-center justify-between">
+      <div class="flex items-center gap-6">
+        <div class="relative" id="project-switcher-wrap">
+          <button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer" type="button">
+            <span class="font-label text-label-sm text-primary">◈</span>
+            <span id="active-project-name" class="font-label text-label-lg text-primary font-medium">uwuwu</span>
+            <span class="material-symbols-outlined text-[15px] text-outline">expand_more</span>
+          </button>
+          <div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-52 bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl z-50 py-1" role="listbox" aria-label="Выбор проекта">
+            <button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer">
+              <span class="flex items-center gap-2"><span>◈</span><span>uwuwu</span></span>
+              <span class="material-symbols-outlined text-[15px]">check</span>
+            </button>
+            <button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+              <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>ai-toolbox</span></span>
+            </button>
+            <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+              <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>true-washing</span></span>
+            </button>
+          </div>
+        </div>
+        <nav class="flex items-center gap-1">
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
+          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../docs/index.html">Документация</a>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <main class="w-full min-h-screen pt-12 relative z-10">
+    <div class="w-full max-w-5xl mx-auto px-6 py-8">
+      <header class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+        <div class="flex flex-col gap-1">
+          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
+            <span class="text-primary">◈</span>
+            <span>OBJECTIVES // ВЕКТОРЫ РАЗВИТИЯ</span>
+            <span class="text-secondary">⟐</span>
+          </div>
+          <div class="flex items-baseline gap-3">
+            <h1 class="glitch-title font-headline text-headline-lg text-on-surface font-semibold tracking-tight" data-text="Цели">Цели</h1>
+            <span id="goals-count" class="font-label text-label-md text-secondary px-2 py-0.5 bg-surface-container/80 border border-outline-variant">2 цели</span>
+          </div>
+        </div>
+        <button onclick="openGoalModal()" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0">
+          <span class="material-symbols-outlined text-[18px]">add</span>
+          <span>Новая цель</span>
+        </button>
+      </header>
+
+      <div id="goals-list" class="flex flex-col gap-3"></div>
+    </div>
+  </main>
+
+  <!-- Модальное окно создания / редактирования цели -->
+  <div id="goal-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="goal-modal-heading">
+    <div class="w-full max-w-xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+        <h2 id="goal-modal-heading" class="font-headline text-headline-md text-on-surface font-medium">Новая цель</h2>
+        <button onclick="closeGoalModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+
+      <form id="goal-form" onsubmit="submitGoal(event)" class="p-6 flex flex-col gap-4">
+        <div class="flex flex-col gap-1.5">
+          <label for="goal-status-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Статус</label>
+          <select id="goal-status-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+            <option value="В работе">В работе</option>
+            <option value="Активна">Активна</option>
+            <option value="На паузе">На паузе</option>
+            <option value="Достигнута">Достигнута</option>
+          </select>
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <label for="goal-title-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
+          <input id="goal-title-input" type="text" required placeholder="Короткая формулировка цели..." class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <label for="goal-desc-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Описание</label>
+          <textarea id="goal-desc-input" rows="4" required placeholder="Зачем нужна эта цель и какой результат ожидается..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none"></textarea>
+        </div>
+
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-between gap-2.5">
+          <button id="goal-delete-btn" onclick="deleteCurrentGoal()" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-2 bg-error/10 border border-error/40 text-body-sm text-error hover:bg-error/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <span class="material-symbols-outlined text-[16px]">delete</span>
+            <span>Удалить цель</span>
+          </button>
+          <div class="flex items-center gap-2.5 ml-auto">
+            <button onclick="closeGoalModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+              Отмена
+            </button>
+            <button id="goal-submit-btn" type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+              Создать цель
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const GOALS = [];
+
+    let editingGoalId = null;
+
+    function statusPillClass(status) {
+      if (status === 'В работе') return 'bg-primary/15 text-primary border-primary/40';
+      if (status === 'Активна') return 'bg-success/15 text-success border-success/40';
+      if (status === 'Достигнута') return 'bg-secondary/15 text-secondary border-secondary/40';
+      return 'bg-surface-container-highest/50 border-outline-variant text-on-surface-variant';
+    }
+
+    function pluralizeGoals(n) {
+      const mod10 = n % 10;
+      const mod100 = n % 100;
+      if (mod10 === 1 && mod100 !== 11) return `${n} цель`;
+      if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return `${n} цели`;
+      return `${n} целей`;
+    }
+
+    function renderGoals() {
+      const list = document.getElementById('goals-list');
+      const countEl = document.getElementById('goals-count');
+      if (countEl) countEl.textContent = pluralizeGoals(GOALS.length);
+      if (GOALS.length === 0) {
+        list.innerHTML = `
+          <div class="bg-surface-container/75 backdrop-blur-md border border-outline-variant px-6 py-16 flex flex-col items-center text-center gap-4">
+            <div class="w-11 h-11 bg-surface-container-low border border-outline-variant flex items-center justify-center text-primary">
+              <span class="font-label text-label-lg">✦</span>
+            </div>
+            <div class="flex flex-col gap-1 max-w-md">
+              <h2 class="font-headline text-headline-md text-on-surface font-medium">Целей пока нет</h2>
+              <p class="text-body-sm text-on-surface-variant leading-relaxed">
+                Зафиксируйте стратегические векторы развития проекта, чтобы агенты и задачи держали общий фокус.
+              </p>
+            </div>
+            <button onclick="openGoalModal()" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity cursor-pointer">
+              <span class="material-symbols-outlined text-[18px]">add</span>
+              <span>Новая цель</span>
+            </button>
+          </div>
+        `;
+        return;
+      }
+      list.innerHTML = GOALS.map((goal, idx) => `
+        <article style="animation-delay: ${idx * 45}ms" class="cyber-card group bg-surface-container/80 backdrop-blur-md border border-outline-variant p-5 transition-all duration-200 hover:border-primary/45 hover:bg-surface-container-high/85">
+          <div class="flex flex-col gap-2.5">
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <span class="font-label text-label-md text-primary/80 group-hover:text-primary transition-colors">${goal.glyph}</span>
+                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border ${statusPillClass(goal.status)}">${goal.status}</span>
+              </div>
+              <div class="flex items-center gap-1">
+                <button onclick="openGoalModal(${goal.id})" type="button" title="Редактировать" aria-label="Редактировать цель" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+                  <span class="material-symbols-outlined text-[17px]">edit</span>
+                </button>
+                <button onclick="deleteGoal(${goal.id})" type="button" title="Удалить" aria-label="Удалить цель" class="p-1.5 text-on-surface-variant hover:text-error hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+                  <span class="material-symbols-outlined text-[17px]">delete</span>
+                </button>
+              </div>
+            </div>
+            <h2 class="font-headline text-headline-md text-on-surface font-medium leading-snug">
+              ${goal.title}
+            </h2>
+            <p class="font-body text-body-md text-on-surface-variant leading-relaxed">
+              ${goal.description}
+            </p>
+          </div>
+        </article>
+      `).join('');
+    }
+
+    function openGoalModal(goalId = null) {
+      editingGoalId = goalId;
+      const modal = document.getElementById('goal-modal');
+      const heading = document.getElementById('goal-modal-heading');
+      const submitBtn = document.getElementById('goal-submit-btn');
+      const deleteBtn = document.getElementById('goal-delete-btn');
+      const statusInput = document.getElementById('goal-status-input');
+      const titleInput = document.getElementById('goal-title-input');
+      const descInput = document.getElementById('goal-desc-input');
+
+      if (goalId !== null) {
+        const goal = GOALS.find(g => g.id === goalId);
+        if (!goal) return;
+        heading.textContent = 'Редактировать цель';
+        submitBtn.textContent = 'Сохранить';
+        deleteBtn.classList.remove('hidden');
+        statusInput.value = goal.status;
+        titleInput.value = goal.title;
+        descInput.value = goal.description;
+      } else {
+        heading.textContent = 'Новая цель';
+        submitBtn.textContent = 'Создать цель';
+        deleteBtn.classList.add('hidden');
+        statusInput.value = 'Активна';
+        titleInput.value = '';
+        descInput.value = '';
+      }
+
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      titleInput.focus();
+    }
+
+    function closeGoalModal() {
+      editingGoalId = null;
+      const modal = document.getElementById('goal-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function deleteGoal(goalId) {
+      const idx = GOALS.findIndex(g => g.id === goalId);
+      if (idx !== -1) {
+        GOALS.splice(idx, 1);
+        renderGoals();
+      }
+    }
+
+    function deleteCurrentGoal() {
+      if (editingGoalId !== null) {
+        const id = editingGoalId;
+        closeGoalModal();
+        deleteGoal(id);
+      }
+    }
+
+    function submitGoal(event) {
+      event.preventDefault();
+      const status = document.getElementById('goal-status-input').value;
+      const title = document.getElementById('goal-title-input').value.trim();
+      const description = document.getElementById('goal-desc-input').value.trim();
+      if (!title || !description) return;
+
+      if (editingGoalId !== null) {
+        const idx = GOALS.findIndex(g => g.id === editingGoalId);
+        if (idx !== -1) {
+          GOALS[idx] = { ...GOALS[idx], status, title, description };
+        }
+      } else {
+        const nextId = GOALS.length ? Math.max(...GOALS.map(g => g.id)) + 1 : 1;
+        GOALS.push({ id: nextId, glyph: '◈', status, title, description });
+      }
+
+      closeGoalModal();
+      renderGoals();
+    }
+
+    function toggleProjectMenu(event) {
+      event.stopPropagation();
+      const menu = document.getElementById('project-switcher-menu');
+      const btn = document.getElementById('project-switcher-btn');
+      const isOpen = !menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', isOpen);
+      btn.setAttribute('aria-expanded', String(!isOpen));
+    }
+
+    function selectProject(name) {
+      document.getElementById('active-project-name').textContent = name;
+      document.querySelectorAll('#project-switcher-menu button[data-project]').forEach(el => {
+        const active = el.dataset.project === name;
+        el.className = active
+          ? 'w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer'
+          : 'w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer';
+        el.innerHTML = active
+          ? `<span class="flex items-center gap-2"><span>◈</span><span>${el.dataset.project}</span></span><span class="material-symbols-outlined text-[15px]">check</span>`
+          : `<span class="flex items-center gap-2"><span class="text-outline">◈</span><span>${el.dataset.project}</span></span>`;
+      });
+      document.getElementById('project-switcher-menu').classList.add('hidden');
+      document.getElementById('project-switcher-btn').setAttribute('aria-expanded', 'false');
+    }
+
+    document.addEventListener('click', (e) => {
+      const wrap = document.getElementById('project-switcher-wrap');
+      const menu = document.getElementById('project-switcher-menu');
+      if (wrap && menu && !wrap.contains(e.target)) {
+        menu.classList.add('hidden');
+        document.getElementById('project-switcher-btn').setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeGoalModal();
+        const menu = document.getElementById('project-switcher-menu');
+        if (menu) menu.classList.add('hidden');
+      }
+    });
+
+    renderGoals();
+  </script>
+</body></html>
