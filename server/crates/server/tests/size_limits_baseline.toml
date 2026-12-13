@@ -66,7 +66,7 @@
 "server/crates/server/tests/dependency_pins.rs" = 322
 "server/crates/server/tests/executor_form_contract.rs" = 528
 "server/crates/server/tests/mcp_2270_stand_e2e.rs" = 954
-"server/crates/server/tests/migrations_matrix.rs" = 297
+"server/crates/server/tests/migrations_matrix.rs" = 296
 "server/crates/server/tests/mock_route_coverage.rs" = 261
 "server/crates/server/tests/model_alias_stand_e2e.rs" = 203
 "server/crates/server/tests/oauth_stand_e2e.rs" = 438

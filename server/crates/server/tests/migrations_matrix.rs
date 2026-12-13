@@ -47,7 +47,6 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
     assert_eq!(
         version, 12,
         "версия схемы V12 (devices, #2415; каналы V11, attachments V10)"
-
     );
 
     db::migrations::migrate(&pg.url)
