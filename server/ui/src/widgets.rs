@@ -76,202 +76,342 @@ pub(crate) fn percent_decode_display(url: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-pub fn soft_breaks_markdown(md: &str) -> String {
-    fn emit_link(out: &mut String, url: &str) {
-        out.push('[');
-        out.push_str(&soft_breaks(&percent_decode_display(url)));
-        out.push_str("](<");
-        out.push_str(url);
-        out.push_str(">)");
+/// Хвостовая обрезка токена (#2453): пунктуация `. , ; : ! ?` и
+/// несбалансированная `)` снимаются с конца. Общий помощник веток
+/// bare-URL и path-like; сам хвост вызывающий печатает отдельно.
+fn trim_token_tail(token: &str) -> &str {
+    let mut trimmed = token;
+    while let Some(last) = trimmed.chars().last() {
+        let unbalanced_paren =
+            last == ')' && trimmed.matches(')').count() > trimmed.matches('(').count();
+        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?') || unbalanced_paren {
+            trimmed = &trimmed[..trimmed.len() - last.len_utf8()];
+        } else {
+            break;
+        }
     }
-    let mut out = String::with_capacity(md.len() + 16);
-    let mut word = 0usize;
-    let mut chars = md.chars().peekable();
-    let mut in_link_dest = false;
-    let mut in_code = false;
-    let mut in_fence = false;
-    let mut in_link_text = false;
-    let mut at_token_start = true;
-    let mut at_line_start = true;
-    while let Some(ch) = chars.next() {
-        if in_link_dest {
-            out.push(ch);
-            if ch == ')' {
-                in_link_dest = false;
-                word = 0;
-                at_token_start = false;
-            }
-            at_line_start = ch == '\n';
-            continue;
-        }
-        if at_line_start && ch == '`' && chars.peek() == Some(&'`') {
-            let mut peek2 = chars.clone();
-            peek2.next();
-            if peek2.peek() == Some(&'`') {
-                chars.next();
-                chars.next();
-                out.push_str("```");
-                in_fence = !in_fence;
-                at_line_start = false;
-                at_token_start = false;
-                continue;
-            }
-        }
-        if !in_fence && ch == '`' {
-            push_soft_break(&mut out, ch, &mut word);
-            in_code = !in_code;
-            at_token_start = false;
-            at_line_start = false;
-            continue;
-        }
-        if !in_fence && !in_code && ch == '<' && !in_link_text {
-            let ahead: String = chars
-                .clone()
-                .take_while(|c| *c != '>' && !c.is_whitespace())
-                .take(220)
-                .collect();
-            if ahead.contains("://") {
-                for _ in 0..ahead.chars().count() {
-                    chars.next();
-                }
-                chars.next(); // закрывающий '>'
-                emit_link(&mut out, &ahead);
-                word = 0;
-                at_token_start = false;
-                at_line_start = false;
-                continue;
-            }
-        }
-        if !in_fence && !in_code && !in_link_text && at_token_start && (ch == 'h' || ch == 'w') {
-            let rest: String = chars
-                .clone()
-                .take_while(|c| !c.is_whitespace() && *c != '<')
-                .take(500)
-                .collect();
-            let full = format!("{ch}{rest}");
-            if full.starts_with("http://")
-                || full.starts_with("https://")
-                || full.starts_with("www.")
-            {
-                let mut trimmed = full.as_str();
-                while let Some(last) = trimmed.chars().last() {
-                    let unbalanced_paren =
-                        last == ')' && trimmed.matches(')').count() > trimmed.matches('(').count();
-                    if matches!(last, '.' | ',' | ';' | ':' | '!' | '?') || unbalanced_paren {
-                        trimmed = &trimmed[..trimmed.len() - last.len_utf8()];
-                    } else {
-                        break;
-                    }
-                }
-                if trimmed.chars().count() >= 8 {
-                    for _ in 1..trimmed.chars().count() {
-                        chars.next();
-                    }
-                    let href = if let Some(stripped) = trimmed.strip_prefix("www.") {
-                        format!("https://www.{stripped}")
-                    } else {
-                        trimmed.to_string()
-                    };
-                    emit_link(&mut out, &href);
-                    out.push_str(&full[trimmed.len()..]);
-                    word = 0;
-                    at_token_start = false;
-                    at_line_start = false;
-                    continue;
-                }
-            }
-        }
-        if !in_fence && !in_code && ch == '[' && !in_link_text {
-            // Явная ссылка, у которой видимый текст — сам URL (#2443):
-            // выглядываем до ']' и, если текст начинается с http(s)://
-            // или www., декодируем percent-encoded его целиком, иначе
-            // кириллица в тексте ссылки остаётся сырыми %D0… строками.
-            let ahead: String = chars.clone().take_while(|c| *c != ']').take(500).collect();
-            if ahead.starts_with("http://")
-                || ahead.starts_with("https://")
-                || ahead.starts_with("www.")
-            {
-                out.push('[');
-                out.push_str(&soft_breaks(&percent_decode_display(&ahead)));
-                for _ in 0..ahead.chars().count() {
-                    chars.next();
-                }
-                in_link_text = true;
-                at_token_start = false;
-                at_line_start = false;
-                continue;
-            }
-        }
-        // #2449: длинные plain-токены путей/ключей (без схемы — ветка URL
-        // выше их не берёт) — явная ссылка: линковый виджет врапается
-        // внутри колонки, plain-текст commonmark'а уезжал влево за панель
-        // (скрин владельца #2441). Href без схемы — фрагмент: клик никуда
-        // не ведёт, токен не обязан быть URL.
-        if !in_fence && !in_code && !in_link_text && at_token_start && ch.is_alphanumeric() {
-            let rest: String = chars
-                .clone()
-                .take_while(|c| !c.is_whitespace() && *c != '<' && *c != ']')
-                .take(500)
-                .collect();
-            let full = format!("{ch}{rest}");
-            let mut trimmed = full.as_str();
-            while let Some(last) = trimmed.chars().last() {
-                let unbalanced_paren =
-                    last == ')' && trimmed.matches(')').count() > trimmed.matches('(').count();
-                if matches!(last, '.' | ',' | ';' | ':' | '!' | '?') || unbalanced_paren {
-                    trimmed = &trimmed[..trimmed.len() - last.len_utf8()];
-                } else {
-                    break;
-                }
-            }
-            let path_like = trimmed.chars().count() >= 32
-                && trimmed.matches('/').count() >= 2
-                && trimmed
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || "/._~%&#?=@:+-,;()[]{}!$*'\"".contains(c));
-            if path_like {
-                for _ in 1..trimmed.chars().count() {
-                    chars.next();
-                }
-                let href = if trimmed.contains("://") {
-                    trimmed.to_string()
-                } else {
-                    format!("#{trimmed}")
-                };
-                out.push('[');
-                out.push_str(&soft_breaks(trimmed));
-                out.push_str("](<");
-                out.push_str(&href);
-                out.push_str(">)");
-                out.push_str(&full[trimmed.len()..]);
-                word = 0;
-                at_token_start = false;
-                at_line_start = false;
-                continue;
-            }
-        }
-        if !in_fence && !in_code {
-            if ch == '[' {
-                in_link_text = true;
-            } else if ch == ']' {
-                in_link_text = false;
-            }
-        }
-        if ch == '(' && out.ends_with(']') && !in_code && !in_fence {
-            out.push(ch);
-            in_link_dest = true;
-            word = 0;
-            at_token_start = false;
-            at_line_start = false;
-            continue;
-        }
-        push_soft_break(&mut out, ch, &mut word);
-        at_token_start = ch.is_whitespace();
-        at_line_start = ch == '\n';
-    }
-    out
+    trimmed
 }
 
+/// Префикс URL-формы токена (#2453): общий для bare-URL и явной ссылки,
+/// у которой видимый текст — сам URL.
+fn has_url_prefix(token: &str) -> bool {
+    token.starts_with("http://") || token.starts_with("https://") || token.starts_with("www.")
+}
+
+/// Потребление уже просмотренных символов из peekable-итератора (#2453).
+fn consume_chars(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, count: usize) {
+    for _ in 0..count {
+        chars.next();
+    }
+}
+
+/// Печать явной ссылки `[видимый](<href>)` (#2453): видимый текст подаётся
+/// готовым снаружи — декодированный или сырой, решает вызывающая ветка.
+fn push_link(out: &mut String, visible: &str, href: &str) {
+    out.push('[');
+    out.push_str(visible);
+    out.push_str("](<");
+    out.push_str(href);
+    out.push_str(">)");
+}
+
+/// Явная форма из URL (#2453): видимый текст — percent-декодированный и
+/// мягко разорванный, href дословен.
+fn emit_link(out: &mut String, url: &str) {
+    let visible = soft_breaks(&percent_decode_display(url));
+    push_link(out, &visible, url);
+}
+
+/// Сканер markdown-текста (#2453): состояние одной функции
+/// `soft_breaks_markdown` разнесено по шагам-триггерам в прежнем порядке
+/// диспетчеризации. Публичный контракт — обёртка внизу, поведение —
+/// посимвольно как до распиловки (характеризация в тестах файла).
+struct SoftBreakScanner<'a> {
+    chars: std::iter::Peekable<std::str::Chars<'a>>,
+    out: String,
+    word: usize,
+    in_link_dest: bool,
+    in_code: bool,
+    in_fence: bool,
+    in_link_text: bool,
+    at_token_start: bool,
+    at_line_start: bool,
+}
+
+impl<'a> SoftBreakScanner<'a> {
+    fn new(md: &'a str) -> Self {
+        Self {
+            chars: md.chars().peekable(),
+            out: String::with_capacity(md.len() + 16),
+            word: 0,
+            in_link_dest: false,
+            in_code: false,
+            in_fence: false,
+            in_link_text: false,
+            at_token_start: true,
+            at_line_start: true,
+        }
+    }
+
+    fn run(mut self) -> String {
+        while let Some(ch) = self.chars.next() {
+            if self.step_link_dest(ch) {
+                continue;
+            }
+            if self.step_code(ch) {
+                continue;
+            }
+            if self.step_link_forms(ch) {
+                continue;
+            }
+            if self.step_path_like(ch) {
+                continue;
+            }
+            self.track_link_text(ch);
+            if self.step_link_dest_entry(ch) {
+                continue;
+            }
+            self.default_step(ch);
+        }
+        self.out
+    }
+
+    /// Срез 3 (#2453): группа «код и fence» (пункты 2–3 контракта) —
+    /// последовательный поддиспетчер в прежнем порядке.
+    fn step_code(&mut self, ch: char) -> bool {
+        if self.step_fence(ch) {
+            return true;
+        }
+        self.step_inline_code(ch)
+    }
+
+    /// Срез 3 (#2453): группа «формы ссылок» (пункты 4–6 контракта) —
+    /// последовательный поддиспетчер в прежнем порядке.
+    fn step_link_forms(&mut self, ch: char) -> bool {
+        if self.step_autolink(ch) {
+            return true;
+        }
+        if self.step_bare_url(ch) {
+            return true;
+        }
+        self.step_explicit_url_text(ch)
+    }
+
+    /// Пункт 1 контракта: внутри destination символа копируются дословно;
+    /// первая `)` закрывает его.
+    fn step_link_dest(&mut self, ch: char) -> bool {
+        if !self.in_link_dest {
+            return false;
+        }
+        self.out.push(ch);
+        if ch == ')' {
+            self.in_link_dest = false;
+            self.word = 0;
+            self.at_token_start = false;
+        }
+        self.at_line_start = ch == '\n';
+        true
+    }
+
+    /// Пункт 2 контракта: fence из трёх backtick в начале строки.
+    fn step_fence(&mut self, ch: char) -> bool {
+        if !(self.at_line_start && ch == '`' && self.chars.peek() == Some(&'`')) {
+            return false;
+        }
+        let mut peek2 = self.chars.clone();
+        peek2.next();
+        if peek2.peek() != Some(&'`') {
+            return false;
+        }
+        self.chars.next();
+        self.chars.next();
+        self.out.push_str("```");
+        self.in_fence = !self.in_fence;
+        self.mark_terminal();
+        true
+    }
+
+    /// Пункт 3 контракта: inline-code backtick вне fence.
+    fn step_inline_code(&mut self, ch: char) -> bool {
+        if self.in_fence || ch != '`' {
+            return false;
+        }
+        push_soft_break(&mut self.out, ch, &mut self.word);
+        self.in_code = !self.in_code;
+        self.mark_terminal();
+        true
+    }
+
+    /// Пункт 4 контракта: автолинк `<…://…>` в явную форму.
+    fn step_autolink(&mut self, ch: char) -> bool {
+        if self.in_fence || self.in_code || ch != '<' || self.in_link_text {
+            return false;
+        }
+        let ahead: String = self
+            .chars
+            .clone()
+            .take_while(|c| *c != '>' && !c.is_whitespace())
+            .take(220)
+            .collect();
+        if !ahead.contains("://") {
+            return false;
+        }
+        consume_chars(&mut self.chars, ahead.chars().count());
+        self.chars.next(); // закрывающий '>'
+        emit_link(&mut self.out, &ahead);
+        self.reset_word_terminal();
+        true
+    }
+
+    /// Пункт 5 контракта: bare-URL с начала токена. Потребляется только
+    /// обрезанная длина: хвост печатается после ссылки и остаётся в
+    /// итераторе (существующее поведение, пин в тестах).
+    fn step_bare_url(&mut self, ch: char) -> bool {
+        if !self.bare_guard(ch) {
+            return false;
+        }
+        let rest: String = self
+            .chars
+            .clone()
+            .take_while(|c| !c.is_whitespace() && *c != '<')
+            .take(500)
+            .collect();
+        let full = format!("{ch}{rest}");
+        if !has_url_prefix(&full) {
+            return false;
+        }
+        let trimmed = trim_token_tail(&full);
+        if trimmed.chars().count() < 8 {
+            return false;
+        }
+        consume_chars(&mut self.chars, trimmed.chars().count() - 1);
+        let href = match trimmed.strip_prefix("www.") {
+            Some(stripped) => format!("https://www.{stripped}"),
+            None => trimmed.to_string(),
+        };
+        emit_link(&mut self.out, &href);
+        self.out.push_str(&full[trimmed.len()..]);
+        self.reset_word_terminal();
+        true
+    }
+
+    /// Пункт 6 контракта: явная ссылка с URL-текстом; `]` не потребляется,
+    /// `word` не сбрасывается (факт исходного кода).
+    fn step_explicit_url_text(&mut self, ch: char) -> bool {
+        if self.in_fence || self.in_code || ch != '[' || self.in_link_text {
+            return false;
+        }
+        let ahead: String = self
+            .chars
+            .clone()
+            .take_while(|c| *c != ']')
+            .take(500)
+            .collect();
+        if !has_url_prefix(&ahead) {
+            return false;
+        }
+        self.out.push('[');
+        self.out
+            .push_str(&soft_breaks(&percent_decode_display(&ahead)));
+        consume_chars(&mut self.chars, ahead.chars().count());
+        self.in_link_text = true;
+        self.mark_terminal();
+        true
+    }
+
+    /// Пункт 7 контракта: длинный path-like plain-токен в явную ссылку
+    /// с фрагмент-href; семантика хвоста — как в пункте 5.
+    fn step_path_like(&mut self, ch: char) -> bool {
+        if !self.token_start_guard() || !ch.is_alphanumeric() {
+            return false;
+        }
+        let rest: String = self
+            .chars
+            .clone()
+            .take_while(|c| !c.is_whitespace() && *c != '<' && *c != ']')
+            .take(500)
+            .collect();
+        let full = format!("{ch}{rest}");
+        let trimmed = trim_token_tail(&full);
+        if !Self::is_path_like(trimmed) {
+            return false;
+        }
+        consume_chars(&mut self.chars, trimmed.chars().count() - 1);
+        let href = if trimmed.contains("://") {
+            trimmed.to_string()
+        } else {
+            format!("#{trimmed}")
+        };
+        let visible = soft_breaks(trimmed);
+        push_link(&mut self.out, &visible, &href);
+        self.out.push_str(&full[trimmed.len()..]);
+        self.reset_word_terminal();
+        true
+    }
+
+    fn is_path_like(trimmed: &str) -> bool {
+        trimmed.chars().count() >= 32
+            && trimmed.matches('/').count() >= 2
+            && trimmed
+                .chars()
+                .all(|c| c.is_alphanumeric() || "/._~%&#?=@:+-,;()[]{}!$*'\"".contains(c))
+    }
+
+    /// Пункт 8 контракта: трекинг текста ссылки, нетерминальный шаг —
+    /// текущий символ после него проходит дефолт.
+    fn track_link_text(&mut self, ch: char) {
+        if self.in_fence || self.in_code {
+            return;
+        }
+        if ch == '[' {
+            self.in_link_text = true;
+        } else if ch == ']' {
+            self.in_link_text = false;
+        }
+    }
+
+    /// Пункт 9 контракта: `(` после `]` открывает destination.
+    fn step_link_dest_entry(&mut self, ch: char) -> bool {
+        if ch != '(' || !self.out.ends_with(']') || self.in_code || self.in_fence {
+            return false;
+        }
+        self.out.push(ch);
+        self.in_link_dest = true;
+        self.reset_word_terminal();
+        true
+    }
+
+    /// Пункт 10 контракта: дефолт — мягкий разрыв и взведение флагов
+    /// начала токена/строки.
+    fn default_step(&mut self, ch: char) {
+        push_soft_break(&mut self.out, ch, &mut self.word);
+        self.at_token_start = ch.is_whitespace();
+        self.at_line_start = ch == '\n';
+    }
+
+    fn bare_guard(&self, ch: char) -> bool {
+        self.token_start_guard() && (ch == 'h' || ch == 'w')
+    }
+
+    fn token_start_guard(&self) -> bool {
+        !self.in_fence && !self.in_code && !self.in_link_text && self.at_token_start
+    }
+
+    fn mark_terminal(&mut self) {
+        self.at_token_start = false;
+        self.at_line_start = false;
+    }
+
+    fn reset_word_terminal(&mut self) {
+        self.word = 0;
+        self.mark_terminal();
+    }
+}
+
+pub fn soft_breaks_markdown(md: &str) -> String {
+    SoftBreakScanner::new(md).run()
+}
 /// Лейбл с Wrap для текста после [`soft_breaks`]: перенос по пробелам
 /// и мягким точкам, без разрыва обычных слов.
 pub fn wrap_label(ui: &mut egui::Ui, text: RichText) -> egui::Response {
