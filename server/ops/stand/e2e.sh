@@ -21,8 +21,7 @@
 #     (spawn.held_blind_scan, спавнов 0), после возврата исполнителя
 #     спавн происходит.
 #   фаза 7 (gate-заглушка #1160), фаза 8 (преемпшен CUP #1259),
-#   фаза 9 (клин холодного ящика #1293): observe логирует кандидатов,
-#     live архивирует; kill-switch без sweep_days.
+#   фаза 9 (клин холодного ящика #1293) удалена: фича вырезана из носителя (#1531), скрипт фазу не гоняет (#2434).
 #   фаза 10 (дример #1306): revival отдрименной сессии → wakeup ТОЙ ЖЕ
 #     дример-сессии (ADR-005 1:1), без revival — тишина; watermark+линк
 #     в state.json.
@@ -776,123 +775,6 @@ wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
 say "фаза 8 ок: понижение приоритета отдало слот (2046 abort+delete, 2048 заспавнен); #1412: волна 2 (2048 гасится 2049), жертва возвращается plain-спавном, эскалаций нет"
 
-say "фаза 9: клин холодного ящика #1293 — observe логирует кандидатов, live архивирует"
-CONFIG_SWEEP="$RUN_DIR/config.sweep.toml"
-cat > "$CONFIG_SWEEP" <<EOF
-mode = "live"
-poll_sec = 10
-sweep_days = 7
-port = $PORT_SRV
-
-[hub]
-repo = "yurvon-screamo/uwuwu-hub"
-driver = "memory"
-
-[executor]
-name = "local-mock"
-url = "http://127.0.0.1:$PORT_MOCK"
-
-[policy]
-cup = 1
-peak = { enabled = false, start_min = 0, end_min = 0 }
-
-[[project]]
-name = "uwuwu"
-board = "Задачи uwuwu"
-repo = "yurvon-screamo/uwuwu-agent"
-checkout = "/home/operator/uwuwu-agent"
-env_root = "/home/operator/agents-env"
-EOF
-stand_append_runtime_sections "$CONFIG_SWEEP"
-stand_append_oauth_section "$CONFIG_SWEEP" "$PORT_SRV"
-# 2049 закрыта 14 суток назад (кандидат), 2050 — сутки назад (свежая);
-# done-сиды не занимают слоты CUP — мок-исполнитель не нужен живым ходам,
-# но sidecar sweeper дергает только хаб (без исполнителя)
-rm -f "$STATE"
-LOG_SRV_SWEEP="$RUN_DIR/server-sweep.log"
-MOCK_MODE=idle MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=100 \
-  "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
-MOCK_PID=$!
-sleep 1
-# 9a: observe — внутренний гейт клина: кандидаты в логе, строка на доске
-UWUWU_SERVER_CONFIG=$CONFIG_SWEEP UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=observe \
-  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
-  UWUWU_MOCK_SEED="Задачи uwuwu:2049:Done:low:14;Задачи uwuwu:2050:Done:low:1" \
-  RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_SWEEP" 2>&1 &
-SRV_PID=$!
-stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
-SEEN=0
-while [ $SEEN -lt 10 ]; do
-  SEEN=$((SEEN + 1))
-  sleep 4
-  grep -q '"event":"sweep.observe"' "$LOG_SRV_SWEEP" && break
-done
-grep -q '"event":"sweep.observe"' "$LOG_SRV_SWEEP" \
-  || fail "observe-клин не показал кандидатов (внутренний гейт слепой)"
-mcp task_list '{"project":"uwuwu"}' | grep -q '2049' \
-  || fail "observe-клин мутировал: 2049 исчезла из task_list в observe"
-say "9a ок: observe показал кандидата и не мутировал"
-# 9b: live — архивация: 2049 уходит из снапшота, 2050 остаётся
-kill "$SRV_PID" 2>/dev/null || true
-wait "$SRV_PID" 2>/dev/null || true
-rm -f "$STATE"
-UWUWU_SERVER_CONFIG=$CONFIG_SWEEP UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=live \
-  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
-  UWUWU_MOCK_SEED="Задачи uwuwu:2049:Done:low:14;Задачи uwuwu:2050:Done:low:1" \
-  RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_SWEEP" 2>&1 &
-SRV_PID=$!
-stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
-SEEN=0
-while [ $SEEN -lt 10 ]; do
-  SEEN=$((SEEN + 1))
-  sleep 4
-  grep -q '"event":"sweep.completed"' "$LOG_SRV_SWEEP" && break
-done
-grep -q '"event":"sweep.completed"' "$LOG_SRV_SWEEP" \
-  || fail "live-клин не отчитался проходом (sweep.completed нет за 40с)"
-SWEEP_LIST=$(mcp task_list '{"project":"uwuwu"}')
-echo "$SWEEP_LIST" | grep -q '2049' \
-  && fail "live-клин не сработал: 2049 осталась в task_list"
-echo "$SWEEP_LIST" | grep -q '2050' \
-  || fail "live-клин переложил свежую: 2050 исчезла из task_list"
-grep -q '"event":"sweep.failed"' "$LOG_SRV_SWEEP" \
-  && fail "sweep.failed в фазе 9 — архивация мок-хаба не удалась"
-# pid-scoped зачистка
-kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
-wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
-SRV_PID=""; MOCK_PID=""
-say "фаза 9 ок: 2049 ушла в архив и из task_list, 2050 свежая осталась"
-
-say "фаза 9c: kill-switch — явный sweep_days = 0: клина нет"
-CONFIG_NOSWEEP="$RUN_DIR/config.nosweep.toml"
-sed 's/^sweep_days = .*/sweep_days = 0/' "$CONFIG_SWEEP" > "$CONFIG_NOSWEEP"
-rm -f "$STATE"
-LOG_SRV_NOSWEEP="$RUN_DIR/server-nosweep.log"
-MOCK_MODE=idle MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=100 \
-  "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
-MOCK_PID=$!
-sleep 1
-UWUWU_SERVER_CONFIG=$CONFIG_NOSWEEP UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
-  UWUWU_SERVER_MODE=live \
-  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
-  UWUWU_MOCK_SEED="Задачи uwuwu:2051:Done:low:14" \
-  RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_NOSWEEP" 2>&1 &
-SRV_PID=$!
-stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
-# 4 тика: sweep_days=0 обязан держать сайдкар выключенным структурно
-sleep 45
-grep -aq '"event":"sweep.' "$LOG_SRV_NOSWEEP" \
-  && fail "kill-switch сломан: sweep-события при sweep_days=0"
-NOSWEEP_LIST=$(mcp task_list '{"project":"uwuwu"}')
-echo "$NOSWEEP_LIST" | grep -q '2051' \
-  || fail "клин без конфига снёс строку 2051 (serde-дефолт 0 = агрессивный клин)"
-kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
-wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
-SRV_PID=""; MOCK_PID=""
-say "фаза 9c ок: sweep_days = 0 — sweeper структурно выключен, 2051 на доске"
-
 say "фаза 10: дример #1306 — revival отдрименной сессии даёт повторный прогон в ту же дример-сессию (ADR-005 1:1)"
 # Свой стек: свежий мок (agent — ходы завершаются с outcome+токенами),
 # свежий state. Время — стендовой ручкой /age (updated_ms -= ms): сессия
@@ -915,6 +797,16 @@ UWUWU_SERVER_CONFIG=$CONFIG UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PO
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_DREAM" 2>&1 &
 SRV_PID=$!
 stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
+# Сид дримера обязан отработать ДО создания рабочей сессии: иначе первый
+# же проход помечает её с состаренным updated_ms, и кандидат недостижим
+# (гонка #2434: сид в сайдкаре второго тика).
+SEEN=0
+while [ $SEEN -lt 6 ]; do
+  grep -q '"event":"dreamer.sessions_seeded"' "$LOG_SRV_DREAM" && break
+  SEEN=$((SEEN + 1)); sleep 5
+done
+grep -q '"event":"dreamer.sessions_seeded"' "$LOG_SRV_DREAM" \
+  || fail "сид дримера не отработал до создания рабочей сессии"
 # юзер: рабочая сессия отработала (финал, токены > 0)
 WORK_RESP=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT_MOCK/api/session" \
   -H 'Content-Type: application/json' -d '{"title":"dream-work-1306"}')
@@ -1281,7 +1173,7 @@ MOCK_MODE=idle MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=100 \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 sleep 1
-UWUWU_SERVER_CONFIG="$CONFIG_EGC.obs" UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG="$CONFIG_EGC.obs" UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$EGC_SEED" RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_EGC" 2>&1 &
 SRV_PID=$!
@@ -1311,7 +1203,7 @@ MOCK_MODE=idle MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=100 MOCK_CMD_DELAY_MS=25000 \
 MOCK_PID=$!
 sleep 1
 T14B_START=$(date +%s)
-UWUWU_SERVER_CONFIG="$CONFIG_EGC" UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG="$CONFIG_EGC" UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$EGC_SEED" RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_EGC" 2>&1 &
 SRV_PID=$!
@@ -1754,4 +1646,4 @@ wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
 say "фаза 19 ок: 6 раундов считаются, 7-й паркует с дайджестом без 8-го раунда; [judge]+GEMINI_API_KEY не оживают"
 
-say "ИТОГ: E2E зелёный (observe-чистота + полный цикл с ре-энтри и семейство-непрерывностью сессий #1237 + мульти-экзекьютор + гард #1163 + self-эхо в прод-геометрии #1237 + слепой hold #1263 + преемпшен CUP #1259 + давка-волна #1412 + клин #1293 + дример #1306 + phantom-квитанции #1331 + lost-сессия #1288: десинк-парковка + lost-resurrection + env-gc #1431 + мастер-сессии и компакт #1607 + ответ владельца из NA #1619 + вердикт-канал счётчика #1837 + кап 7 и модель вне контура #1884); логи: $RUN_DIR"
+say "ИТОГ: E2E зелёный (observe-чистота + полный цикл с ре-энтри и семейство-непрерывностью сессий #1237 + мульти-экзекьютор + гард #1163 + self-эхо в прод-геометрии #1237 + слепой hold #1263 + преемпшен CUP #1259 + давка-волна #1412 + дример #1306 + phantom-квитанции #1331 + lost-сессия #1288: десинк-парковка + lost-resurrection + env-gc #1431 + мастер-сессии и компакт #1607 + ответ владельца из NA #1619 + вердикт-канал счётчика #1837 + кап 7 и модель вне контура #1884); логи: $RUN_DIR"
