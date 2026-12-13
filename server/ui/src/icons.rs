@@ -14,8 +14,14 @@ pub fn icon_button(ui: &mut egui::Ui, delete: bool, name: &str) -> bool {
     let hovered = resp.hovered();
     let clicked = resp.clicked();
     resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    // Удаление при наведении — error (тихая кнопка макета #2415),
+    // прочие иконки — mint.
     let color = if hovered {
-        theme::MINT
+        if delete {
+            theme::ERROR
+        } else {
+            theme::MINT
+        }
     } else {
         theme::TEXT_DIM
     };
@@ -41,6 +47,27 @@ pub fn icon_button(ui: &mut egui::Ui, delete: bool, name: &str) -> bool {
         p.line_segment([at(9.0, 15.0), at(5.0, 17.0)], stroke);
     }
     clicked
+}
+
+/// Иконка устройства макета (#2415): стек серверных блоков тонкими
+/// штрихами (аналог dns в макете); размер — вызывающий (строка/пустое
+/// состояние). Пейтер, а не шрифтовая пиктограмма (гарантии глифа нет).
+pub fn device_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let color = theme::TEXT_DIM;
+    let stroke = Stroke::new(1.2, color);
+    let p = ui.painter();
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    for top in [4.0, 10.0, 16.0] {
+        p.rect_stroke(
+            egui::Rect::from_min_max(at(3.0, top), at(21.0, top + 4.0)),
+            egui::CornerRadius::same(1),
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+        p.circle_filled(at(6.5, top + 2.0), 0.9 * unit.max(0.6), theme::MINT);
+    }
 }
 
 /// Опасная кнопка футера модалки («Удалить…») видна только когда есть

@@ -1,6 +1,6 @@
 //! Приложение UI задач (#1531 С7 v1): доска, карточка, цели, расписание.
 
-use crate::api::{Api, CronRow, GoalRow, Msg, ProjectRow, TaskCard, TaskRow};
+use crate::api::{Api, CronRow, DeviceRow, GoalRow, Msg, ProjectRow, TaskCard, TaskRow};
 use crate::theme;
 use egui::RichText;
 use std::sync::mpsc::{Receiver, Sender};
@@ -78,12 +78,23 @@ pub(crate) enum Screen {
     Login,
     Projects,
     Workspace,
+    Devices,
 }
 
 /// Состояние загрузки общего списка проектов (#2416, C3): ошибка
 /// видна текстом с повтором, пустое состояние при Loading не вспыхивает.
 #[derive(PartialEq)]
 pub(crate) enum ProjectsLoad {
+    Loading,
+    Loaded,
+    Failed(String),
+}
+
+/// Состояние загрузки списка устройств (#2415): как у проектов —
+/// ошибка видна текстом с повтором, пустое состояние при сбое
+/// чтения не вспыхивает и не маскирует ошибку под «пусто».
+#[derive(PartialEq)]
+pub(crate) enum DevicesLoad {
     Loading,
     Loaded,
     Failed(String),
@@ -112,6 +123,25 @@ pub(crate) struct GoalModal {
     pub(crate) title: String,
     pub(crate) body: String,
     pub(crate) status: String,
+}
+
+/// Модалка подключения/редактирования устройства (#2415):
+/// `error` — текст отказа сохранения внутри окна, не `status_line`.
+pub(crate) struct DeviceModal {
+    pub(crate) open: bool,
+    pub(crate) id: Option<i64>,
+    pub(crate) name: String,
+    pub(crate) spec: String,
+    pub(crate) error: Option<String>,
+}
+
+/// Подтверждение жёсткого отключения устройства (#2415): кого
+/// отключаем и текст ошибки удаления внутри окна.
+pub(crate) struct DeviceDisconnect {
+    pub(crate) open: bool,
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) error: Option<String>,
 }
 
 pub(crate) struct CronModal {
@@ -143,6 +173,8 @@ pub(crate) enum SaveKind {
     Goal,
     Cron,
     Reason,
+    Device,
+    DeviceDisconnect,
 }
 
 pub struct App {
@@ -163,6 +195,13 @@ pub struct App {
     pub(crate) card: Option<TaskCard>,
     pub(crate) goals: Vec<GoalRow>,
     pub(crate) crons: Vec<CronRow>,
+    pub(crate) devices: Vec<DeviceRow>,
+    pub(crate) devices_load: DevicesLoad,
+    pub(crate) devices_in_flight: bool,
+    /// Детерминированное «сейчас» сидов (#2415): None в проде.
+    pub(crate) devices_now_ms: Option<i64>,
+    pub(crate) device_modal: DeviceModal,
+    pub(crate) device_disconnect: DeviceDisconnect,
     pub(crate) comment_text: String,
     pub(crate) comment_attach: crate::attach::AttachState,
     pub(crate) attach_focus: Option<crate::attach::AttachTarget>,
@@ -219,6 +258,23 @@ impl App {
             card: None,
             goals: Vec::new(),
             crons: Vec::new(),
+            devices: Vec::new(),
+            devices_load: DevicesLoad::Loading,
+            devices_in_flight: false,
+            devices_now_ms: None,
+            device_modal: DeviceModal {
+                open: false,
+                id: None,
+                name: String::new(),
+                spec: String::new(),
+                error: None,
+            },
+            device_disconnect: DeviceDisconnect {
+                open: false,
+                id: 0,
+                name: String::new(),
+                error: None,
+            },
             comment_text: String::new(),
             comment_attach: Default::default(),
             attach_focus: None,
@@ -324,10 +380,12 @@ impl App {
         self.save_pending = None;
         self.poll_in_flight = false;
         self.projects_in_flight = false;
+        self.devices_in_flight = false;
         self.awaiting_comment = false;
         self.card = None;
         self.project_selector_open = false;
         self.projects_load = ProjectsLoad::Loading;
+        self.devices_load = DevicesLoad::Loading;
     }
     pub(crate) fn refresh_board(&self) {
         self.api.spawn_board(self.tx(), self.project.clone());
@@ -337,6 +395,35 @@ impl App {
     }
     pub(crate) fn refresh_crons(&self) {
         self.api.spawn_crons(self.tx());
+    }
+    /// Перечитать список устройств без сброса Loaded (опрос и
+    /// перечитывание после мутации не моргают списком).
+    pub(crate) fn refresh_devices(&mut self) {
+        self.devices_in_flight = true;
+        self.api.spawn_devices(self.tx());
+    }
+    /// Вход на экран устройств (#2415): Loading и чтение списка.
+    pub(crate) fn open_devices(&mut self) {
+        self.screen = Screen::Devices;
+        self.devices_load = DevicesLoad::Loading;
+        self.refresh_devices();
+    }
+    /// Пришёл список устройств (#2415): Loaded, полётные флаги сняты.
+    pub(crate) fn on_devices_list(&mut self, list: Vec<DeviceRow>) {
+        self.devices_in_flight = false;
+        self.poll_in_flight = false;
+        self.devices = list;
+        self.devices_load = DevicesLoad::Loaded;
+    }
+    /// «Сейчас» для относительного времени устройств (#2415):
+    /// сид-оверрайд у снапшотов, иначе системное время.
+    pub(crate) fn devices_now(&self) -> i64 {
+        self.devices_now_ms.unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or_default()
+        })
     }
     pub(crate) fn tx(&self) -> Sender<Msg> {
         self.tx_clone.clone()
@@ -351,6 +438,8 @@ impl App {
             self.goal_modal.open,
             self.cron_modal.open,
             self.reason_modal.open,
+            self.device_modal.open,
+            self.device_disconnect.open,
             self.save_pending.is_some(),
             self.awaiting_comment,
             self.login_pending,
@@ -376,6 +465,11 @@ impl App {
             Screen::Projects => {
                 self.poll_in_flight = true;
                 self.refresh_projects();
+                return;
+            }
+            Screen::Devices => {
+                self.poll_in_flight = true;
+                self.refresh_devices();
                 return;
             }
             Screen::Workspace => {}
@@ -417,6 +511,7 @@ impl App {
                     self.crons = c;
                     self.poll_in_flight = false;
                 }
+                Msg::Devices(d) => self.on_devices_list(d),
                 Msg::AttachFile { name, bytes } => {
                     self.on_attach_file(name, bytes);
                 }
@@ -798,8 +893,13 @@ impl eframe::App for App {
         match self.screen {
             Screen::Login => self.login_view(ui),
             Screen::Projects => {
-                self.projects_top_bar(ui);
+                self.projects_top_bar(ui, false);
                 self.projects_view(ui);
+            }
+            Screen::Devices => {
+                self.projects_top_bar(ui, true);
+                self.devices_view(ui);
+                self.modals(ui.ctx());
             }
             Screen::Workspace => {
                 self.top_bar(ui);
@@ -997,6 +1097,57 @@ impl App {
     pub fn debug_seed_projects(&mut self, projects: Vec<ProjectRow>) {
         self.projects = projects;
         self.ensure_default_project();
+    }
+
+    /// Сид экрана устройств (#2415): Loaded с заданными строками,
+    /// «сейчас» зафиксировано на DEBUG_DEVICES_NOW_MS.
+    pub fn debug_seed_devices(&mut self, rows: Vec<DeviceRow>) {
+        self.devices = rows;
+        self.screen = Screen::Devices;
+        self.devices_load = DevicesLoad::Loaded;
+        self.devices_in_flight = false;
+        self.devices_now_ms = Some(crate::api::DEBUG_DEVICES_NOW_MS);
+    }
+
+    /// Сид ошибки чтения списка устройств (#2415, C3-аналог проектов).
+    pub fn debug_open_devices_error(&mut self, error: &str) {
+        self.devices = Vec::new();
+        self.screen = Screen::Devices;
+        self.devices_load = DevicesLoad::Failed(error.to_string());
+        self.devices_in_flight = false;
+        self.devices_now_ms = Some(crate::api::DEBUG_DEVICES_NOW_MS);
+    }
+
+    /// Открыть модалку подключения поверх списка (#2415).
+    pub fn debug_open_new_device(&mut self) {
+        self.device_modal = DeviceModal {
+            open: true,
+            id: None,
+            name: String::new(),
+            spec: String::new(),
+            error: None,
+        };
+    }
+
+    /// Открыть модалку редактирования устройства (#2415).
+    pub fn debug_open_device(&mut self, row: DeviceRow) {
+        self.device_modal = DeviceModal {
+            open: true,
+            id: Some(row.id),
+            name: row.name,
+            spec: row.spec,
+            error: None,
+        };
+    }
+
+    /// Открыть подтверждение отключения устройства (#2415).
+    pub fn debug_open_device_disconnect(&mut self, row: DeviceRow) {
+        self.device_disconnect = DeviceDisconnect {
+            open: true,
+            id: row.id,
+            name: row.name,
+            error: None,
+        };
     }
 
     pub fn debug_open_reason_reopen(&mut self, number: i64) {
