@@ -202,6 +202,10 @@ fn register_failure_keeps_modal_and_input() {
         ui.has_value("Тестовое подключение"),
         "введённое имя не потеряно"
     );
+    assert!(
+        ui.has_value("https://example.com/callback"),
+        "redirect URI — предмет отказа по политике — не потерян"
+    );
 }
 
 /// Экран ошибки загрузки (#2375): «Повторить» заново читает список.

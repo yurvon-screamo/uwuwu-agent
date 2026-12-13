@@ -273,7 +273,17 @@ async fn admin_scope_above_ceiling_is_human_400() {
     let (status, v) = body_json(res).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
     let text = v["error"].as_str().expect("человеческий текст ошибки");
-    assert!(!text.is_empty() && !text.contains("401"), "{v}");
+    // Текст именно ветки invalid_client_metadata (ревью тестов):
+    // подмена её на текст политики обязана краснить этот тест —
+    // три текста отказов различимы, а не «непустой и без 401».
+    assert!(
+        text.contains("Недопустимые параметры подключения"),
+        "текст ветки метаданных: {v}"
+    );
+    assert!(
+        !text.contains("политику сервера"),
+        "отказ скоупов не маскируется под политику URI: {v}"
+    );
     // Реестр не изменился: запись не создана.
     let res = app
         .clone()
@@ -327,6 +337,20 @@ async fn admin_oauth_unavailable_is_404_behind_gate() {
         (
             "GET",
             "/api/oauth-clients",
+            None,
+            false,
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "POST",
+            "/api/oauth-clients",
+            Some(r#"{"redirect_uris":["https://example.com/cb"]}"#),
+            false,
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "DELETE",
+            "/api/oauth-clients/whatever",
             None,
             false,
             StatusCode::UNAUTHORIZED,
