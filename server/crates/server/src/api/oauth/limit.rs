@@ -48,6 +48,13 @@ impl IpLimiter {
             Ok(())
         }
     }
+
+    /// Сброс окна одного IP (успешный вход веб-UI, #2383): счётчик
+    /// снят, следующее окно начнётся с ближайшей попытки.
+    pub fn reset(&self, ip: &str) {
+        let mut hits = self.hits.lock().expect("ip limiter lock");
+        hits.remove(ip);
+    }
 }
 
 #[cfg(test)]
@@ -72,6 +79,17 @@ mod tests {
         clock.advance_ms(16 * 60_000);
         assert!(lim.check("b").is_ok(), "протухшее окно a подметено");
         assert_eq!(lim.hits.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn reset_clears_window_for_ip() {
+        let clock = std::sync::Arc::new(FakeClock::new(0));
+        let lim = limiter(1, &clock);
+        assert!(lim.check("a").is_ok());
+        assert!(lim.check("a").is_err());
+        lim.reset("a");
+        assert!(lim.check("a").is_ok(), "сброс открывает новое окно");
+        assert!(lim.check("b").is_ok(), "соседний IP reset не трогает");
     }
 
     #[test]

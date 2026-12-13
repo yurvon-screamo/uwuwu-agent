@@ -214,7 +214,7 @@ if source "$STAND_DIR/stand_config.sh" && stand_append_runtime_sections "$PROBE_
   # обязательной — красит, лишняя (утечка секции активации или мусора) —
   # красит тоже; списки missing/leaked не нужны.
   got="$(grep -oE '^\[[^]]+\]' "$PROBE_CFG" | sed 's/^\[\(.*\)\]$/\1/' | sort)"
-  want="$(printf '%s\n' executor.model_aliases executor.models search pipeline api github blob | sort)"
+  want="$(printf '%s\n' db executor.model_aliases executor.models search pipeline api github blob | sort)"
   if [ "$got" = "$want" ]; then
     ok "срез стенда: множество секций == allow-list validate_runtime, активации нет"
   else

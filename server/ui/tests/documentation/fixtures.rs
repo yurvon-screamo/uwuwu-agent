@@ -85,9 +85,19 @@ pub fn build(name: &str, ui: &mut UiTest) {
             app.debug_seed_card(card);
         }),
         "two-projects" => ui.seed(|app| {
-            app.debug_seed_projects(vec!["uwuwu".into(), "foilcap".into()]);
             app.debug_seed_board(board_rows());
+            app.debug_seed_projects(vec![
+                uwuwu_ui::api::ProjectRow::new("uwuwu"),
+                uwuwu_ui::api::ProjectRow::new("foilcap"),
+            ]);
         }),
+        "projects" => ui.seed(|app| seed_for_screen(app, "projects")),
+        "projects-empty" => ui.seed(|app| seed_for_screen(app, "projects-empty")),
+        "projects-error" => ui.seed(|app| seed_for_screen(app, "projects-error")),
+        "login" => ui.seed(|app| seed_for_screen(app, "login")),
+        "login-filled" => ui.seed(|app| seed_for_screen(app, "login-filled")),
+        "login-error" => ui.seed(|app| seed_for_screen(app, "login-error")),
+        "project-selector" => ui.seed(|app| seed_for_screen(app, "project-selector")),
         "new-task" => ui.seed(|app| app.debug_open_new_task("Название новой задачи")),
         "new-task-empty" => ui.seed(|app| app.debug_open_new_task("")),
         "goals" => ui.seed(|app| seed_for_screen(app, "goals")),

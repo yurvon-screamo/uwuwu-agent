@@ -3,9 +3,8 @@
 //! build.rs). Статика не гейтится: секретов в коде нет, данные —
 //! за /api/* под кукой oc_gate (#2318) как раньше.
 
-use super::http::{gate_ok, AppState};
+use super::http::AppState;
 use axum::body::Body;
-use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -30,14 +29,11 @@ fn serve(bytes: &'static [u8], content_type: &'static str) -> Response {
     (StatusCode::OK, headers, Body::from(bytes)).into_response()
 }
 
-async fn index(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    // Без куки гейта при настроенном гейте — на форму логина (#2366);
-    // ассеты и API гейтятся как раньше, статика сама секретов не несёт.
-    if state.gate_cookie.is_some() && !gate_ok(&state, &headers) {
-        let mut h = HeaderMap::new();
-        h.insert(header::LOCATION, "/login".parse().unwrap());
-        return (StatusCode::FOUND, h, "").into_response();
-    }
+/// Корень отдаётся безусловно (#2416): экран логина — часть общего
+/// UI, шелл без куки показывает его сам (первый /api/* ответит 401,
+/// клиент уведёт на экран Login). Гейт на /api/* не тронут; статика
+/// секретов не несёт.
+async fn index() -> Response {
     serve(INDEX, "text/html; charset=utf-8")
 }
 
@@ -97,12 +93,22 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
+    fn web_login_limiter() -> Arc<super::super::oauth::IpLimiter> {
+        Arc::new(super::super::oauth::IpLimiter::new(
+            10,
+            15 * 60_000,
+            Arc::new(super::super::oauth::support::FakeClock::new(0))
+                as Arc<dyn uwuwu_usecase::Clock>,
+        ))
+    }
+
     fn app() -> Router {
         let state = Arc::new(AppState {
             mode: "test",
             wiki_db: None,
             gate_cookie: None,
             login_password: None,
+            web_login_limiter: web_login_limiter(),
             ui: None,
         });
         router(state.clone()).with_state(state)
@@ -153,6 +159,7 @@ mod tests {
             wiki_db: None,
             gate_cookie: None,
             login_password: None,
+            web_login_limiter: web_login_limiter(),
             ui: None,
         });
         let full = crate::api::http_router(state);
@@ -177,33 +184,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn root_without_gate_cookie_redirects_to_login() {
+    async fn root_without_gate_cookie_serves_shell() {
+        // #2416: шелл безусловен — экран логина рисует само приложение
+        // по первому 401 на /api/*; с кукой — тот же шелл.
         let state = Arc::new(AppState {
             mode: "test",
             wiki_db: None,
             gate_cookie: Some(Arc::new("oc_gate=xyz".into())),
             login_password: None,
+            web_login_limiter: web_login_limiter(),
             ui: None,
         });
         let full = crate::api::http_router(state);
-        let res = full
-            .clone()
-            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::FOUND);
-        assert_eq!(res.headers().get(header::LOCATION).unwrap(), "/login");
-        let res = full
-            .oneshot(
-                Request::builder()
-                    .uri("/")
-                    .header("cookie", "oc_gate=xyz")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
+        for cookie in [None, Some("oc_gate=xyz")] {
+            let mut req = Request::builder().uri("/");
+            if let Some(c) = cookie {
+                req = req.header("cookie", c);
+            }
+            let res = full
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "cookie={cookie:?}");
+        }
     }
 
     #[tokio::test]

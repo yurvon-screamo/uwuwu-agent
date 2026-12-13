@@ -29,7 +29,7 @@ const EV_SPAWNED: &str = "analys_review.spawned";
 const EV_REUSED: &str = "analys_review.reused";
 const EV_COMPACTED: &str = "analys_review.compacted";
 const PROJECT: &str = "stand";
-const BOARD: &str = "stand";
+const BOARD: &str = "Задачи stand";
 const MODEL: &str = "zai-coding-plan/glm-5.4#high";
 
 /// Env мока волны (режим agent): общий харнес ставит plain/500 и

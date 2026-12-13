@@ -1,4 +1,5 @@
 use super::factories::{board_rows, comment_row, cron_row, goal_row, task_card, task_row};
+use uwuwu_ui::api::ProjectRow;
 use uwuwu_ui::app::App;
 
 /// Сид экрана по имени из инвентаря — общий для снапшотов и захвата
@@ -115,6 +116,29 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             "board/repo_write2w_patch_cells: DIRTY/FOREIGN-остатков-и-мусора",
             "Needs attention",
         )]),
+        // Экраны #2416: общий список проектов, вход, попап переключателя.
+        "projects" => app.debug_open_projects(vec![
+            ProjectRow::new("uwuwu"),
+            ProjectRow {
+                name: "foilcap".into(),
+                description: "Второй контур фабрики".into(),
+            },
+        ]),
+        "projects-empty" => app.debug_open_projects(vec![]),
+        "projects-error" => {
+            app.debug_open_projects_error("HTTP 503: ui unavailable in memory mode")
+        }
+        "login" => app.debug_open_login(""),
+        "login-filled" => {
+            app.debug_open_login("");
+            app.debug_fill_login_password("секрет");
+        }
+        "login-error" => app.debug_open_login("Неверный пароль"),
+        "project-selector" => {
+            app.debug_seed_board(board_rows());
+            app.debug_seed_projects(vec![ProjectRow::new("uwuwu"), ProjectRow::new("foilcap")]);
+            app.debug_open_project_selector();
+        }
         other => panic!("неизвестный экран инвентаря: {other}"),
     }
 }

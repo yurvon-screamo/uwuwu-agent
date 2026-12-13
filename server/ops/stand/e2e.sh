@@ -53,18 +53,20 @@
 # e2e.sh (MOCK2_PORT — второй мок фазы 3) — занятость на зовущем.
 set -euo pipefail
 
-cd "$(dirname "$0")/../.."   # server/
+# STAND_DIR до cd: source ниже по относительному dirname $0 после cd указывал в server/server/... и падал (#2434)
+STAND_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$STAND_DIR/../.."   # server/
 
 # Срез секций рантайма — общий хелпер stand_config.sh (#1822): allow-list
 # обязательных секций validate_runtime; секции активации ([quota] и
 # следующие) в конфиг стенда не едут — стенды «без GitHub/LLM». Гард
 # #1837 (секция уже в цели — не дописывать) живёт в хелпере.
 # shellcheck disable=SC1091
-source "$(dirname "$0")/stand_config.sh"
+source "$STAND_DIR/stand_config.sh"
 # stand_ports.sh подключается по пути рантайма ($(dirname "$0")) — статически
 # не следует; сам файл валиден отдельно (SC1091 off на этой строке, #1304)
 # shellcheck disable=SC1091
-source "$(dirname "$0")/stand_ports.sh"
+source "$STAND_DIR/stand_ports.sh"
 # Порты: оверрайд задан — как есть; не задан — свободные из пробы-бинда
 # (подбор в переменную: отказ stand_pick_ports роняет прогон здесь —
 # set -e на присваивании; пустые порты дальше не едут).

@@ -11,6 +11,8 @@
 # complexity 11, cron 82, depth_route 121 rc101, env_gc 34, mcp_2270 1 rc101,
 # model_alias 91 rc101, oauth 1, question 30 rc101, quota >60 (прерван),
 # wakeup_model 70 rc101. Сумма smoke: 149 c.
+# quota: фаза возобновления ждёт TTL кэша пробы (300 c) — полный прогон
+# длиннее 300 c, поэтому CI-таймаут стенда 600 c (шаг stand-e2e в ci.yml).
 analyst_review_wave_stand_e2e full
 background_job_suppress_stand_e2e smoke
 body_history_stand_e2e smoke
