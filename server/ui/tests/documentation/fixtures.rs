@@ -42,6 +42,7 @@ pub fn build(name: &str, ui: &mut UiTest) {
         }
         "board-long-token" => ui.seed(|app| seed_for_screen(app, "board-long-token")),
         "board-card-na-picker" => ui.seed(|app| seed_for_screen(app, "card-na-picker")),
+        "card-long-key" => ui.seed(|app| seed_for_screen(app, "card-long-key")),
         "goal-new" => ui.seed(|app| app.debug_open_new_goal()),
         "goal-edit" => ui.seed(|app| {
             app.debug_seed_goals(vec![goal_row(1, "Довести UI до тестового контура", "open")]);

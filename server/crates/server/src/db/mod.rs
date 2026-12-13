@@ -34,6 +34,10 @@ pub fn open_pool(database_url: &str) -> UsecaseResult<Pool> {
         .builder(tokio_postgres::NoTls)
         .map_err(map_err)?
         .max_size(uwuwu_usecase::runtime_values::db_pool_size())
+        // #2448: без wait-таймаута исчерпание пула вешает все аутентифицированные
+        // пути навсегда и молча (инцидент 2026-12-14: доска/MCP висели при
+        // полностью idle PG). Таймаут превращает это в громкую ошибку Timeout.
+        .wait_timeout(Some(Duration::from_secs(15)))
         .runtime(Runtime::Tokio1)
         .build()
         .map_err(map_err)?;
