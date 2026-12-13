@@ -13,17 +13,26 @@ enum RowAction {
     Delete,
 }
 
+/// Ширина контентной колонки под экран (#2400, скрин владельца: на
+/// широком экране контент был островом 1024px по центру): кап растёт
+/// с окном — 1024 на обычных ширинах, ~72% окна на широких, потолок
+/// 2400, чтобы строки не становились бесконечно длинными.
+pub(crate) fn content_width(avail: f32) -> f32 {
+    let cap = (avail * 0.72).clamp(1024.0, 2400.0);
+    avail.min(cap)
+}
+
 /// Центрированная колонка страниц «Цели»/«Расписание»/карточки внутри
 /// единого страничного скролла (#2397-3, слово владельца: нужен только
 /// общий скролл у края окна, а не локальный у колонки макета): сам
 /// ScrollArea занимает всю ширину панели, его полоса — у края окна;
-/// центрирование (max-w-5xl макета) делается внутри скролла.
+/// центрирование делается внутри скролла, ширина — [`content_width`].
 pub(crate) fn page_scroll(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut egui::Ui)) {
     ScrollArea::vertical()
         .id_salt(salt.to_string())
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let w = ui.available_width().min(1024.0);
+            let w = content_width(ui.available_width());
             let side = ((ui.available_width() - w) / 2.0).max(0.0);
             ui.horizontal_top(|ui| {
                 ui.add_space(side);
@@ -325,5 +334,23 @@ impl App {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_width_adapts_to_screen() {
+        // Мобильная и обычная ширины: контент на всю доступную.
+        assert_eq!(content_width(390.0), 390.0);
+        assert_eq!(content_width(1024.0), 1024.0);
+        // 1440: кап 1036.8 — близко к прежнему макетному 1024.
+        assert!((content_width(1440.0) - 1036.8).abs() < 0.1);
+        // Широкие экраны: колонка растёт с окном…
+        assert!((content_width(2560.0) - 1843.2).abs() < 0.1);
+        // …но не бесконечно: потолок 2400.
+        assert_eq!(content_width(5120.0), 2400.0);
     }
 }

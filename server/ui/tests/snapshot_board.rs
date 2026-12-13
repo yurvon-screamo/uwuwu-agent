@@ -63,3 +63,25 @@ fn board_card_snapshot() {
         "board-card",
     );
 }
+
+/// Широкий экран (#2400, скрин владельца): контентная колонка растёт
+/// с окном, а не островом 1024px по центру пустого пространства.
+#[test]
+fn board_card_wide_snapshot() {
+    run_snapshot(
+        egui::vec2(2560.0, 1440.0),
+        |app| {
+            let mut card = task_card(
+                2359,
+                "env-gc: окружения закрытых строк с untracked-грязью молча копятся до ENOSPC хоста",
+            );
+            card.status = "Needs attention".into();
+            card.kind = Some("infrastructure".into());
+            card.priority = "high".into();
+            card.statement = "## Постановка\n\nПолный текст постановки задачи здесь.".into();
+            card.result = "Итог коротко: причина найдена, фикс описан.".into();
+            app.debug_seed_card(card);
+        },
+        "board-card-wide",
+    );
+}
