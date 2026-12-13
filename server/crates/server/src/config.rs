@@ -410,6 +410,12 @@ pub struct ApiCfg {
     pub goal_gist_glyphs: usize,
     pub person_slug: String,
     pub post_retention_days: u64,
+    /// Лимитер POST /login веб-UI (#2383): неудачных попыток за окно
+    /// на IP (дефолт — как у OAuth-логина, 10/15).
+    #[serde(default = "default_oauth_limit")]
+    pub web_login_limit: u32,
+    #[serde(default = "default_oauth_window_min")]
+    pub web_login_window_min: u64,
 }
 
 /// REST-клиенты GitHub/Gitea.
@@ -904,6 +910,8 @@ impl Config {
             ("title_max_chars", a.title_max_chars > 0),
             ("goal_gist_glyphs", a.goal_gist_glyphs > 0),
             ("post_retention_days", a.post_retention_days > 0),
+            ("web_login_limit", a.web_login_limit > 0),
+            ("web_login_window_min", a.web_login_window_min > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
@@ -2048,6 +2056,8 @@ env_root = "/tmp/env"
             ("verify_attempts", "pipeline"),
             ("verify_gql_attempts", "github"),
             ("verify_gql_pause_ms", "github"),
+            ("web_login_limit", "api"),
+            ("web_login_window_min", "api"),
         ] {
             let err = load_with_override(key, section, toml::Value::Integer(0))
                 .expect_err("нуль ключа отклонён на загрузке");

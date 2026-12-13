@@ -206,6 +206,8 @@ title_max_chars = 120
 goal_gist_glyphs = 120
 person_slug = "person/README"
 post_retention_days = 7
+web_login_limit = 10
+web_login_window_min = 15
 
 [github]
 http_timeout_secs = 120

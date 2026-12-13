@@ -15,6 +15,12 @@ fn app(password: Option<&str>) -> Router {
         wiki_db: None,
         gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
         login_password: password.map(|p| Arc::new(p.into())),
+        web_login_limiter: Arc::new(crate::api::oauth::IpLimiter::new(
+            10,
+            15 * 60_000,
+            Arc::new(crate::api::oauth::support::FakeClock::new(0))
+                as Arc<dyn uwuwu_usecase::Clock>,
+        )),
         ui: None,
     });
     router(state.clone()).with_state(state)

@@ -97,12 +97,22 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
+    fn web_login_limiter() -> Arc<super::super::oauth::IpLimiter> {
+        Arc::new(super::super::oauth::IpLimiter::new(
+            10,
+            15 * 60_000,
+            Arc::new(super::super::oauth::support::FakeClock::new(0))
+                as Arc<dyn uwuwu_usecase::Clock>,
+        ))
+    }
+
     fn app() -> Router {
         let state = Arc::new(AppState {
             mode: "test",
             wiki_db: None,
             gate_cookie: None,
             login_password: None,
+            web_login_limiter: web_login_limiter(),
             ui: None,
         });
         router(state.clone()).with_state(state)
@@ -153,6 +163,7 @@ mod tests {
             wiki_db: None,
             gate_cookie: None,
             login_password: None,
+            web_login_limiter: web_login_limiter(),
             ui: None,
         });
         let full = crate::api::http_router(state);
@@ -183,6 +194,7 @@ mod tests {
             wiki_db: None,
             gate_cookie: Some(Arc::new("oc_gate=xyz".into())),
             login_password: None,
+            web_login_limiter: web_login_limiter(),
             ui: None,
         });
         let full = crate::api::http_router(state);
