@@ -836,11 +836,34 @@ pub struct IssueDigest {
     pub body: String,
 }
 
+/// Комментарий задачи для семантического индекса (uwuwu#2367):
+/// дословные решения живут в комментариях — поиск обязан их видеть.
+#[derive(Debug, Clone)]
+pub struct IssueCommentDigest {
+    pub comment_id: i64,
+    pub number: u64,
+    pub actor_kind: String,
+    pub actor_ref: Option<String>,
+    /// День создания в UTC (YYYY-MM-DD) — часть шапки чанка.
+    pub created_day: String,
+    pub body: String,
+}
+
 /// Источник задач для индексации поиска (реализация — hub; memory-стенд — нет).
 #[async_trait]
 pub trait IssueIndexSource: Send + Sync {
     /// Последние задачи репо-хаба (новейшие первыми), до limit.
     async fn recent_issues(&self, limit: usize) -> UsecaseResult<Vec<IssueDigest>>;
+
+    /// Непроиндексированные комментарии (слага ещё нет в индексе),
+    /// новейшие первыми, до limit. Дефолт — пусто: старые консьюмеры
+    /// (живой пробник, memory-путь) поведение не меняют.
+    async fn pending_issue_comments(
+        &self,
+        _limit: usize,
+    ) -> UsecaseResult<Vec<IssueCommentDigest>> {
+        Ok(Vec::new())
+    }
 }
 
 /// Метка дример-обработки сессии (#1306, инвариант 1:1 — ADR-005):
