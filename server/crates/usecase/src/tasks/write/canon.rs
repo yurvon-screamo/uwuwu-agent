@@ -324,10 +324,7 @@ impl TaskWriteUseCase {
             } else {
                 "; lite/fast row: the test contour is closed — the next stage is Result review; the jump to Review is direct-only"
             }
-        } else if fresh == Status::NeedsAttention
-            && !uwuwu_domain::Status::can_transition(fresh, to)
-            && no_owner_word
-        {
+        } else if fresh == Status::NeedsAttention && no_owner_word {
             // #1619: самообучающий отказ доезжает до живого агента, даже
             // если его сессия заспавнена до деплоя новой клаузы промпта.
             "; Needs attention → source stage requires owner_answer (the verbatim owner reply, fixed in the body/thread first)"

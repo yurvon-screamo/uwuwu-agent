@@ -1,0 +1,755 @@
+<!DOCTYPE html><html class="dark" lang="ru"><head>
+  <meta charset="utf-8">
+  <meta content="width=device-width, initial-scale=1.0" name="viewport">
+  <title>uwuwu — Документация (Редактирование)</title>
+  <link href="https://fonts.googleapis.com" rel="preconnect">
+  <link crossorigin href="https://fonts.gstatic.com" rel="preconnect">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+  <style>
+    html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
+    body { overscroll-behavior: none; }
+    ::-webkit-scrollbar { width: 5px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b0d0e; }
+    ::-webkit-scrollbar-thumb { background: #262b30; }
+    ::-webkit-scrollbar-thumb:hover { background: #363d44; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 20; }
+    .glass-orb-1 {
+      background: radial-gradient(circle at 32% 28%, rgba(237, 240, 243, 0.16) 0%, rgba(143, 209, 181, 0.20) 36%, rgba(126, 182, 247, 0.06) 70%, transparent 100%);
+      box-shadow: inset 0 0 64px rgba(143, 209, 181, 0.16), 0 0 90px rgba(143, 209, 181, 0.10);
+      filter: blur(2px);
+    }
+
+    .glass-orb-2 {
+      background: radial-gradient(circle at 68% 30%, rgba(237, 240, 243, 0.14) 0%, rgba(126, 182, 247, 0.20) 38%, rgba(196, 165, 245, 0.08) 72%, transparent 100%);
+      box-shadow: inset 0 0 56px rgba(126, 182, 247, 0.16), 0 0 80px rgba(126, 182, 247, 0.10);
+      filter: blur(3px);
+    }
+
+    .glass-orb-3 {
+      background: radial-gradient(circle at 40% 35%, rgba(237, 240, 243, 0.12) 0%, rgba(196, 165, 245, 0.18) 40%, rgba(143, 209, 181, 0.06) 74%, transparent 100%);
+      box-shadow: inset 0 0 48px rgba(196, 165, 245, 0.14), 0 0 70px rgba(196, 165, 245, 0.10);
+      filter: blur(2.5px);
+    }
+
+    .glitch-title {
+      position: relative;
+      display: inline-block;
+    }
+    .glitch-title::before,
+    .glitch-title::after {
+      content: attr(data-text);
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      opacity: 0;
+    }
+    .glitch-title::before {
+      color: #8fd1b5;
+      animation: glitch-clip-1 5.5s infinite linear;
+    }
+    .glitch-title::after {
+      color: #7eb6f7;
+      animation: glitch-clip-2 5.5s infinite linear;
+    }
+    .glitch-title:hover::before,
+    .glitch-title:hover::after {
+      opacity: 0.75;
+    }
+
+    @keyframes glitch-clip-1 {
+      0%, 91%, 100% { opacity: 0; transform: translate(0); clip-path: inset(0 0 0 0); }
+      92% { opacity: 0.8; transform: translate(-2px, 1px); clip-path: inset(12% 0 58% 0); }
+      94% { opacity: 0.8; transform: translate(2px, -1px); clip-path: inset(62% 0 10% 0); }
+      96% { opacity: 0; transform: translate(0); }
+    }
+    @keyframes glitch-clip-2 {
+      0%, 92%, 100% { opacity: 0; transform: translate(0); clip-path: inset(0 0 0 0); }
+      93% { opacity: 0.75; transform: translate(2px, -1px); clip-path: inset(40% 0 30% 0); }
+      95% { opacity: 0.75; transform: translate(-2px, 1px); clip-path: inset(8% 0 70% 0); }
+      97% { opacity: 0; transform: translate(0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .glitch-title::before, .glitch-title::after { animation: none; }
+    }
+  </style>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+</head>
+<body class="bg-surface font-body text-body-md text-on-surface antialiased min-h-screen selection:bg-primary/20 selection:text-primary relative">
+
+    <div class="fixed inset-0 pointer-events-none overflow-hidden z-0">
+    <div class="absolute -top-32 left-[8%] w-[520px] h-[520px] rounded-full bg-primary/10 blur-[120px]"></div>
+    <div class="absolute top-[28%] right-[6%] w-[500px] h-[500px] rounded-full bg-secondary/10 blur-[125px]"></div>
+    <div class="absolute -bottom-32 left-[30%] w-[480px] h-[480px] rounded-full bg-tertiary/10 blur-[125px]"></div>
+    <div class="absolute top-[10%] right-[14%] w-[380px] h-[380px] rounded-full backdrop-blur-2xl glass-orb-1 opacity-50"></div>
+    <div class="absolute top-[42%] left-[12%] w-[320px] h-[320px] rounded-full backdrop-blur-2xl glass-orb-2 opacity-45"></div>
+    <div class="absolute bottom-[8%] right-[24%] w-[260px] h-[260px] rounded-full backdrop-blur-2xl glass-orb-3 opacity-45"></div>
+  </div>
+
+  <header class="fixed top-0 left-0 right-0 z-40 h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
+    <div class="h-full w-full px-6 flex items-center justify-between">
+      <div class="flex items-center gap-6">
+        <div class="relative" id="project-switcher-wrap">
+          <button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer" type="button">
+            <span class="font-label text-label-sm text-primary">◈</span>
+            <span id="active-project-name" class="font-label text-label-lg text-primary font-medium">uwuwu</span>
+            <span class="material-symbols-outlined text-[15px] text-outline">expand_more</span>
+          </button>
+          <div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-52 bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl z-50 py-1" role="listbox" aria-label="Выбор проекта">
+            <button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer">
+              <span class="flex items-center gap-2"><span>◈</span><span>uwuwu</span></span>
+              <span class="material-symbols-outlined text-[15px]">check</span>
+            </button>
+            <button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+              <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>ai-toolbox</span></span>
+            </button>
+            <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+              <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>true-washing</span></span>
+            </button>
+            <div class="my-1 border-t border-outline-variant"></div>
+            <a href="../projects/index.html" class="w-full px-3 py-2 flex items-center gap-2 text-left font-body text-body-sm text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors">
+              <span class="material-symbols-outlined text-[15px]">arrow_back</span>
+              <span>Все проекты</span>
+            </a>
+          </div>
+        </div>
+        <nav class="flex items-center gap-1">
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
+          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium" href="../docs/index.html">Документация</a>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <main class="w-full pt-12 min-h-screen relative z-10">
+    <div class="w-full max-w-5xl mx-auto px-6 py-8">
+      <div class="relative flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+        <div class="flex flex-col gap-1">
+          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
+            <span class="text-primary">⌘</span>
+            <span>DOCS // БАЗА ЗНАНИЙ ПРОЕКТА</span>
+            <span class="text-secondary">⟐</span>
+          </div>
+          <div class="flex items-baseline gap-3">
+            <h1 class="glitch-title font-headline text-headline-lg text-on-surface tracking-tight font-semibold" data-text="Документация">Документация</h1>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <!-- Левая колонка: компактное дерево документов -->
+        <aside class="lg:col-span-4 bg-surface-container-low/80 backdrop-blur-md border border-outline-variant">
+          <div class="group px-3 py-2 border-b border-outline-variant flex items-center justify-between">
+            <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Структура</span>
+            <button type="button" onclick="createDocInFolder('')" title="Новый документ в корне" aria-label="Новый документ в корне" class="p-0.5 text-on-surface-variant hover:text-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer">
+              <span class="material-symbols-outlined text-[15px] block">add</span>
+            </button>
+          </div>
+          <div id="docs-tree" class="py-1.5 max-h-[640px] overflow-y-auto select-none"></div>
+        </aside>
+
+        <!-- Правая колонка: просмотр выбранного документа -->
+        <section id="doc-viewer" class="lg:col-span-8 bg-surface-container/80 backdrop-blur-md border border-outline-variant p-6 flex flex-col gap-5"></section>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const DOCS = [
+      {
+        id: 1,
+        title: 'Архитектура конвейера uwuwu',
+        path: 'pipeline/architecture.md',
+        updated: '12.12 14:20',
+        raw: '## Обзор\nКонвейер uwuwu работает поверх однопоточного tick_loop, который опрашивает доску и запускает изолированные воркеры по этапам.\n\n## Этапы выполнения\n- Аналитика и проработка плана до старта кода\n- Разработка в отдельной ветке work/task-ID\n- Автоматические гейты: ревью кода и тестирование\n\n```toml\n[runner]\nmax_parallel_workers = 4\ntick_interval_secs = 15\n```',
+        html: `
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Обзор</h3>
+            <p>Конвейер <code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant">uwuwu</code> работает поверх однопоточного <code class="font-label text-label-md text-on-surface bg-surface-container-low px-1 py-0.5 border border-outline-variant">tick_loop</code>, который опрашивает доску и запускает изолированные воркеры по этапам.</p>
+          </div>
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Этапы выполнения</h3>
+            <ul class="list-disc pl-5 flex flex-col gap-1.5">
+              <li>Аналитика и проработка плана до старта разработки.</li>
+              <li>Разработка в отдельной ветке <code class="font-label text-label-md text-secondary bg-surface-container-low px-1 py-0.5 border border-outline-variant">work/task-ID</code>.</li>
+              <li>Автоматические гейты: ревью плана, ревью кода и интеграционное тестирование.</li>
+            </ul>
+          </div>
+          <div class="bg-surface-container-lowest border border-outline-variant p-4 font-label text-label-md overflow-x-auto">
+            <div class="text-outline mb-1"># config/runner.toml</div>
+            <div class="text-primary">[runner]</div>
+            <div class="text-on-surface">max_parallel_workers = 4</div>
+            <div class="text-on-surface">tick_interval_secs = 15</div>
+          </div>
+        `,
+        attachments: [
+          { type: 'image', name: 'pipeline-architecture.jpg', url: '../../images/pipeline_diagram.jpg', size: '1280×720' },
+          { type: 'file', name: 'runner.toml', size: '1.8 КБ' }
+        ]
+      },
+      {
+        id: 2,
+        title: 'Цикл tick_loop и воркеры',
+        path: 'pipeline/runner/tick-loop.md',
+        updated: '11.12 16:45',
+        raw: '## Однопоточный цикл\ntick_loop опрашивает доску каждые 15 секунд и диспетчеризует изолированные воркеры.',
+        html: `
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Однопоточный цикл</h3>
+            <p><code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant">tick_loop</code> опрашивает доску каждые 15 секунд и диспетчеризует изолированные воркеры.</p>
+          </div>
+        `
+      },
+      {
+        id: 3,
+        title: 'Гейты и таймауты HTTP-клиента',
+        path: 'gates/timeouts.md',
+        updated: '11.12 19:05',
+        raw: '## Лимиты времени\nВсе таймауты в config/gates.toml задаются строго в секундах (суффикс _secs).\n\n- gate_http_timeout_secs: 1..=300 (по умолчанию 20)\n- stall_detect_mins: 27 мин молчания переводят задачу в «Требует внимания»',
+        html: `
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Лимиты времени</h3>
+            <p>Все таймауты в <code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant">config/gates.toml</code> задаются строго в секундах (суффикс <code class="font-label text-label-md text-on-surface bg-surface-container-low px-1 py-0.5 border border-outline-variant">_secs</code>) и валидируются на старте раннера.</p>
+          </div>
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Контрольные пороги</h3>
+            <ul class="list-disc pl-5 flex flex-col gap-1.5">
+              <li><code class="font-label text-label-md text-on-surface">gate_http_timeout_secs</code>: допустимый коридор <code class="font-label text-label-md text-success">1..=300</code> (базово <code class="font-label text-label-md text-on-surface">20</code>).</li>
+              <li><code class="font-label text-label-md text-on-surface">stall_detect_mins</code>: через 27 минут тишины при живом процессе задача переводится в «Требует внимания».</li>
+            </ul>
+          </div>
+        `
+      },
+      {
+        id: 4,
+        title: 'Регламент ревью и автомерж',
+        path: 'gates/review/automerge.md',
+        updated: '08.12 16:15',
+        raw: '## Правила прохождения\nАвтомерж разрешён при прохождении всех гейтов без критичных и средних находок. Low-only замечания не двигают счётчик раундов.',
+        html: `
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Критерии автомержа</h3>
+            <p>Ветка с флагом <code class="font-label text-label-md text-success bg-surface-container-low px-1 py-0.5 border border-outline-variant">автомерж: да</code> вливается автоматически после approve на этапе проверки тестирования.</p>
+          </div>
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Счётчик раундов</h3>
+            <p>Вердикт с одними мелкими замечаниями не увеличивает счётчик раундов доработки и не блокирует кап политик.</p>
+          </div>
+        `
+      },
+      {
+        id: 5,
+        title: 'Протокол MCP-сервера и OAuth',
+        path: 'mcp/oauth.md',
+        updated: '10.12 11:40',
+        raw: '## OAuth и токены\nMCP-сервер поддерживает Dynamic Client Registration и эндпоинты authorize/token. При ответе 401 воркер выполняет однократный рестарт сессии.',
+        html: `
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">OAuth и обновление токенов</h3>
+            <p>MCP-сервер поддерживает Dynamic Client Registration и стандартную пару эндпоинтов <code class="font-label text-label-md text-secondary bg-surface-container-low px-1 py-0.5 border border-outline-variant">/authorize</code> + <code class="font-label text-label-md text-secondary bg-surface-container-low px-1 py-0.5 border border-outline-variant">/token</code>.</p>
+          </div>
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Обработка 401</h3>
+            <p>При получении <code class="font-label text-label-md text-error bg-surface-container-low px-1 py-0.5 border border-outline-variant">401 Unauthorized</code> воркер инициирует рестарт сессии и повторяет запрос с обновлённым токеном.</p>
+          </div>
+        `
+      },
+      {
+        id: 6,
+        title: 'Ночное расписание и dogfooding',
+        path: 'runbooks/nightly-schedule.md',
+        updated: '05.12 09:30',
+        raw: '## Регулярные задачи\nНочной аудит кода и утренний разбор дрим-сессий запускаются через планировщик задач. Платформа развивает саму себя в режиме dogfooding.',
+        html: `
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Регулярные прогоны</h3>
+            <p>Ночные аудиты кода, просмотр ошибок Sentry и еженедельная компактизация базы знаний запускаются по крон-выражениям из вкладки «Расписание».</p>
+          </div>
+        `
+      }
+    ];
+
+    let activeDocId = 1;
+    let draftAttachments = null;
+    let editingDocId = 1;
+    const expandedFolders = new Set(['pipeline', 'pipeline/runner', 'gates', 'gates/review']);
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function markdownToHtml(text) {
+      return text.split('\n\n').map(block => {
+        const trimmed = block.trim();
+        if (trimmed.startsWith('## ')) {
+          return `<h3 class="font-headline text-headline-sm text-on-surface font-medium">${escapeHtml(trimmed.slice(3))}</h3>`;
+        }
+        return `<p>${escapeHtml(trimmed).replace(/\n/g, '<br>')}</p>`;
+      }).join('');
+    }
+
+    function buildTree(docs) {
+      const root = { folders: {}, files: [] };
+      docs.forEach(doc => {
+        const parts = doc.path.split('/').filter(Boolean);
+        let node = root;
+        for (let i = 0; i < parts.length - 1; i++) {
+          const seg = parts[i];
+          if (!node.folders[seg]) node.folders[seg] = { folders: {}, files: [] };
+          node = node.folders[seg];
+        }
+        node.files.push({ name: parts[parts.length - 1] || doc.title, doc });
+      });
+      return root;
+    }
+
+    function toggleFolder(folderPath) {
+      if (expandedFolders.has(folderPath)) {
+        expandedFolders.delete(folderPath);
+      } else {
+        expandedFolders.add(folderPath);
+      }
+      renderDocsTree();
+    }
+
+    function renderTreeNode(node, prefix, depth) {
+      let html = '';
+      const folderNames = Object.keys(node.folders).sort();
+      folderNames.forEach(name => {
+        const folderPath = prefix ? `${prefix}/${name}` : name;
+        const isOpen = expandedFolders.has(folderPath);
+        const padLeft = depth * 14 + 8;
+        html += `
+          <div class="group flex items-center hover:bg-surface-container-high/60 transition-colors">
+            <button
+              type="button"
+              onclick="toggleFolder('${escapeHtml(folderPath)}')"
+              style="padding-left: ${padLeft}px"
+              class="flex-1 min-w-0 pr-1.5 py-1.5 flex items-center gap-1.5 text-left font-label text-label-md text-on-surface-variant group-hover:text-on-surface cursor-pointer">
+              <span class="material-symbols-outlined text-[16px] text-outline shrink-0">${isOpen ? 'expand_more' : 'chevron_right'}</span>
+              <span class="material-symbols-outlined text-[16px] text-secondary shrink-0">${isOpen ? 'folder_open' : 'folder'}</span>
+              <span class="truncate">${escapeHtml(name)}</span>
+            </button>
+            <button
+              type="button"
+              onclick="event.stopPropagation(); createDocInFolder('${escapeHtml(folderPath)}')"
+              title="Новый документ в ${escapeHtml(folderPath)}"
+              aria-label="Новый документ в папке ${escapeHtml(folderPath)}"
+              class="mr-2 p-0.5 text-on-surface-variant hover:text-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer shrink-0">
+              <span class="material-symbols-outlined text-[15px] block">add</span>
+            </button>
+          </div>
+        `;
+        if (isOpen) {
+          html += renderTreeNode(node.folders[name], folderPath, depth + 1);
+        }
+      });
+
+      node.files.sort((a, b) => a.name.localeCompare(b.name)).forEach(({ name, doc }) => {
+        const isActive = doc.id === activeDocId;
+        const padLeft = depth * 14 + 26;
+        const rowClass = isActive
+          ? 'bg-surface-container-high border-l-2 border-l-primary text-on-surface font-medium'
+          : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/50';
+        html += `
+          <button
+            type="button"
+            onclick="selectDoc(${doc.id})"
+            style="padding-left: ${padLeft}px"
+            title="${escapeHtml(doc.title)}"
+            class="w-full pr-3 py-1.5 flex items-center gap-1.5 text-left font-label text-label-md transition-colors cursor-pointer ${rowClass}">
+            <span class="material-symbols-outlined text-[15px] ${isActive ? 'text-primary' : 'text-outline'} shrink-0">description</span>
+            <span class="truncate">${escapeHtml(name)}</span>
+          </button>
+        `;
+        if (doc.attachments && doc.attachments.length > 0) {
+          const attPad = padLeft + 18;
+          doc.attachments.forEach(att => {
+            const isImg = att.type === 'image';
+            const iconName = isImg ? 'image' : 'attach_file';
+            const iconColor = isImg ? 'text-primary/80' : 'text-secondary/80';
+            const action = isImg
+              ? `selectDoc(${doc.id}); openImageLightbox('${escapeHtml(att.url)}', '${escapeHtml(att.name)}')`
+              : `downloadMockFile('${escapeHtml(att.name)}')`;
+            html += `
+              <button
+                type="button"
+                onclick="${action}"
+                style="padding-left: ${attPad}px"
+                title="${escapeHtml(att.name)} (${escapeHtml(att.size)})"
+                class="w-full pr-3 py-1 flex items-center gap-1.5 text-left font-label text-label-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/40 transition-colors cursor-pointer">
+                <span class="material-symbols-outlined text-[14px] ${iconColor} shrink-0">${iconName}</span>
+                <span class="truncate">${escapeHtml(att.name)}</span>
+              </button>
+            `;
+          });
+        }
+      });
+
+      return html;
+    }
+
+    function selectDoc(id) {
+      activeDocId = id;
+      editingDocId = null;
+      renderDocsTree();
+      renderDocViewer();
+    }
+
+    function renderDocsTree() {
+      const treeEl = document.getElementById('docs-tree');
+      if (DOCS.length === 0) {
+        treeEl.innerHTML = `<div class="px-3 py-4 text-center text-body-sm text-outline">Пусто</div>`;
+        return;
+      }
+      const tree = buildTree(DOCS);
+      treeEl.innerHTML = renderTreeNode(tree, '', 0);
+    }
+
+    function renderDocViewer() {
+      const viewer = document.getElementById('doc-viewer');
+      const doc = DOCS.find(d => d.id === activeDocId) || DOCS[0];
+
+      if (!doc) {
+        viewer.innerHTML = `
+          <div class="py-12 text-center text-body-sm text-on-surface-variant">
+            Документов пока нет
+          </div>
+        `;
+        return;
+      }
+
+      if (editingDocId === doc.id) {
+        viewer.innerHTML = `
+          <form onsubmit="saveInlineDoc(event)" class="flex flex-col gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-4 border-b border-outline-variant">
+              <div class="flex flex-col gap-1.5">
+                <label for="inline-doc-title" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Заголовок</label>
+                <input id="inline-doc-title" type="text" required value="${escapeHtml(doc.title)}" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+              </div>
+              <div class="flex flex-col gap-1.5">
+                <label for="inline-doc-path" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Путь</label>
+                <input id="inline-doc-path" type="text" required value="${escapeHtml(doc.path)}" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+              </div>
+            </div>
+            <textarea id="inline-doc-body" rows="10" placeholder="Содержимое документа..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-y">${escapeHtml(doc.raw)}</textarea>
+            <div class="flex flex-col gap-2 pt-2 border-t border-outline-variant">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Вложения</span>
+                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container-low border border-outline-variant hover:border-primary/50 text-body-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer">
+                  <span class="material-symbols-outlined text-[15px]">attach_file</span>
+                  <span>Прикрепить файл или картинку</span>
+                  <input type="file" multiple class="hidden" onchange="addDraftDocFiles(this.files)">
+                </label>
+              </div>
+              <div id="doc-draft-attachments">${renderDocAttachments(draftAttachments !== null ? draftAttachments : (doc.attachments || []), true)}</div>
+            </div>
+            <div class="flex items-center justify-end gap-2.5">
+              <button type="button" onclick="cancelEditDoc()" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">Отмена</button>
+              <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity cursor-pointer">Сохранить</button>
+            </div>
+          </form>
+        `;
+        return;
+      }
+
+      const bodyContent = doc.raw.trim()
+        ? doc.html
+        : `<p class="text-on-surface-variant italic">Пустой документ</p>`;
+
+      viewer.innerHTML = `
+        <div class="flex items-start justify-between gap-4 pb-4 border-b border-outline-variant">
+          <div class="min-w-0 flex flex-col gap-1">
+            <div class="flex items-center gap-2 font-label text-label-sm text-on-surface-variant">
+              <span class="text-primary">${escapeHtml(doc.path)}</span>
+              <span>·</span>
+              <span>обновлён ${escapeHtml(doc.updated)}</span>
+            </div>
+            <h2 class="font-headline text-headline-md text-on-surface font-medium leading-snug">${escapeHtml(doc.title)}</h2>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button onclick="startEditDoc(${doc.id})" type="button" title="Редактировать" aria-label="Редактировать документ" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+              <span class="material-symbols-outlined text-[18px]">edit</span>
+            </button>
+            <button onclick="deleteDoc(${doc.id})" type="button" title="Удалить" aria-label="Удалить документ" class="p-1.5 text-on-surface-variant hover:text-error hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+              <span class="material-symbols-outlined text-[18px]">delete</span>
+            </button>
+          </div>
+        </div>
+        <div class="flex flex-col gap-4 font-body text-body-md text-on-surface-variant leading-relaxed">
+          ${bodyContent}
+        </div>
+        ${(doc.attachments && doc.attachments.length) ? `<div class="pt-4 border-t border-outline-variant flex flex-col gap-2.5"><span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Вложения</span>${renderDocAttachments(doc.attachments, false)}</div>` : ''}
+      `;
+    }
+
+    function createDocInFolder(folderPrefix = '') {
+      const prefix = folderPrefix ? `${folderPrefix}/` : '';
+      let index = 1;
+      let candidate = `${prefix}новый-документ.md`;
+      while (DOCS.some(d => d.path === candidate)) {
+        index += 1;
+        candidate = `${prefix}новый-документ-${index}.md`;
+      }
+
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      const updated = `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+
+      const parts = candidate.split('/').filter(Boolean);
+      let acc = '';
+      for (let i = 0; i < parts.length - 1; i++) {
+        acc = acc ? `${acc}/${parts[i]}` : parts[i];
+        expandedFolders.add(acc);
+      }
+
+      const nextId = DOCS.length ? Math.max(...DOCS.map(d => d.id)) + 1 : 1;
+      DOCS.unshift({
+        id: nextId,
+        title: 'Новый документ',
+        path: candidate,
+        updated,
+        raw: '',
+        html: ''
+      });
+
+      activeDocId = nextId;
+      editingDocId = null;
+      renderDocsTree();
+      renderDocViewer();
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes) return '—';
+      if (bytes < 1024) return `${bytes} Б`;
+      if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+    }
+
+    function renderDocAttachments(items, editable) {
+      if (!items || items.length === 0) {
+        return editable ? '<p class="text-body-sm text-on-surface-variant italic">Файлы и картинки не прикреплены</p>' : '';
+      }
+      const images = items.map((att, idx) => ({ att, idx })).filter(x => x.att.type === 'image');
+      const files = items.map((att, idx) => ({ att, idx })).filter(x => x.att.type !== 'image');
+      let html = '<div class="flex flex-col gap-2.5">';
+      if (images.length > 0) {
+        html += '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">';
+        html += images.map(({ att, idx }) => `
+          <div class="bg-surface-container-lowest border border-outline-variant overflow-hidden">
+            <button type="button" onclick="openImageLightbox('${escapeHtml(att.url)}', '${escapeHtml(att.name)}')" class="block w-full text-left cursor-zoom-in focus:outline-none">
+              <img src="${escapeHtml(att.url)}" alt="${escapeHtml(att.name)}" class="w-full h-40 object-cover block">
+            </button>
+            <div class="px-2.5 py-1.5 border-t border-outline-variant flex items-center justify-between gap-2">
+              <span class="font-label text-[11px] text-on-surface-variant truncate">${escapeHtml(att.name)}</span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="font-label text-[11px] text-primary">${escapeHtml(att.size)}</span>
+                ${editable ? `<button type="button" onclick="removeDraftDocFile(${idx})" aria-label="Удалить" class="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"><span class="material-symbols-outlined text-[14px]">close</span></button>` : ''}
+              </div>
+            </div>
+          </div>
+        `).join('');
+        html += '</div>';
+      }
+      if (files.length > 0) {
+        html += '<div class="flex flex-col gap-1.5">';
+        html += files.map(({ att, idx }) => `
+          <div class="bg-surface-container-low border border-outline-variant px-3 py-2 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="material-symbols-outlined text-[17px] text-secondary shrink-0">description</span>
+              <span class="font-label text-label-sm text-on-surface truncate">${escapeHtml(att.name)}</span>
+              <span class="font-label text-[11px] text-on-surface-variant shrink-0">${escapeHtml(att.size)}</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${!editable ? `<button type="button" onclick="downloadMockFile('${escapeHtml(att.name)}')" class="inline-flex items-center gap-1 px-2 py-1 bg-surface-container border border-outline-variant hover:border-primary/50 font-label text-[11px] text-on-surface hover:text-primary transition-colors cursor-pointer"><span class="material-symbols-outlined text-[14px]">download</span><span>Скачать</span></button>` : `<button type="button" onclick="removeDraftDocFile(${idx})" aria-label="Удалить" class="p-1 text-on-surface-variant hover:text-error cursor-pointer"><span class="material-symbols-outlined text-[14px]">close</span></button>`}
+            </div>
+          </div>
+        `).join('');
+        html += '</div>';
+      }
+      html += '</div>';
+      return html;
+    }
+
+    function addDraftDocFiles(fileList) {
+      if (draftAttachments === null) {
+        const doc = DOCS.find(d => d.id === editingDocId);
+        draftAttachments = doc && doc.attachments ? [...doc.attachments] : [];
+      }
+      Array.from(fileList || []).forEach(f => {
+        const isImg = f.type && f.type.startsWith('image/');
+        draftAttachments.push({
+          type: isImg ? 'image' : 'file',
+          name: f.name,
+          url: isImg ? URL.createObjectURL(f) : '#',
+          size: formatBytes(f.size)
+        });
+      });
+      const box = document.getElementById('doc-draft-attachments');
+      if (box) box.innerHTML = renderDocAttachments(draftAttachments, true);
+    }
+
+    function removeDraftDocFile(idx) {
+      if (draftAttachments === null) {
+        const doc = DOCS.find(d => d.id === editingDocId);
+        draftAttachments = doc && doc.attachments ? [...doc.attachments] : [];
+      }
+      draftAttachments.splice(idx, 1);
+      const box = document.getElementById('doc-draft-attachments');
+      if (box) box.innerHTML = renderDocAttachments(draftAttachments, true);
+    }
+
+    function openImageLightbox(url, title) {
+      const box = document.getElementById('image-lightbox');
+      if (!box) return;
+      document.getElementById('lightbox-img').src = url;
+      document.getElementById('lightbox-caption').textContent = title;
+      box.classList.remove('hidden');
+      box.classList.add('flex');
+    }
+
+    function closeImageLightbox() {
+      const box = document.getElementById('image-lightbox');
+      if (!box) return;
+      box.classList.add('hidden');
+      box.classList.remove('flex');
+    }
+
+    function downloadMockFile(name) {
+      const blob = new Blob([`# ${name}\nMock attachment content`], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
+    function startEditDoc(id) {
+      editingDocId = id;
+      const doc = DOCS.find(d => d.id === id);
+      draftAttachments = doc && doc.attachments ? [...doc.attachments] : [];
+      renderDocViewer();
+      const input = document.getElementById('inline-doc-title');
+      if (input) input.focus();
+    }
+
+    function cancelEditDoc() {
+      editingDocId = null;
+      draftAttachments = null;
+      renderDocViewer();
+    }
+
+    function saveInlineDoc(event) {
+      event.preventDefault();
+      const title = document.getElementById('inline-doc-title').value.trim();
+      const path = document.getElementById('inline-doc-path').value.trim();
+      const raw = document.getElementById('inline-doc-body').value;
+      if (!title || !path) return;
+
+      const doc = DOCS.find(d => d.id === editingDocId);
+      if (doc) {
+        const now = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        doc.title = title;
+        doc.path = path;
+        doc.raw = raw;
+        doc.html = raw.trim() ? markdownToHtml(raw) : '';
+        if (draftAttachments !== null) doc.attachments = [...draftAttachments];
+        draftAttachments = null;
+        doc.updated = `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+
+        const parts = path.split('/').filter(Boolean);
+        let acc = '';
+        for (let i = 0; i < parts.length - 1; i++) {
+          acc = acc ? `${acc}/${parts[i]}` : parts[i];
+          expandedFolders.add(acc);
+        }
+      }
+
+      editingDocId = null;
+      renderDocsTree();
+      renderDocViewer();
+    }
+
+    function deleteDoc(id) {
+      const idx = DOCS.findIndex(d => d.id === id);
+      if (idx !== -1) {
+        DOCS.splice(idx, 1);
+        if (activeDocId === id) {
+          activeDocId = DOCS[0]?.id ?? null;
+        }
+        if (editingDocId === id) {
+          editingDocId = null;
+        }
+        renderDocsTree();
+        renderDocViewer();
+      }
+    }
+
+    function toggleProjectMenu(event) {
+      event.stopPropagation();
+      const menu = document.getElementById('project-switcher-menu');
+      const btn = document.getElementById('project-switcher-btn');
+      const isOpen = !menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', isOpen);
+      btn.setAttribute('aria-expanded', String(!isOpen));
+    }
+
+    function selectProject(name) {
+      document.getElementById('active-project-name').textContent = name;
+      document.querySelectorAll('#project-switcher-menu button[data-project]').forEach(el => {
+        const active = el.dataset.project === name;
+        el.className = active
+          ? 'w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer'
+          : 'w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer';
+        el.innerHTML = active
+          ? `<span class="flex items-center gap-2"><span>◈</span><span>${el.dataset.project}</span></span><span class="material-symbols-outlined text-[15px]">check</span>`
+          : `<span class="flex items-center gap-2"><span class="text-outline">◈</span><span>${el.dataset.project}</span></span>`;
+      });
+      document.getElementById('project-switcher-menu').classList.add('hidden');
+      document.getElementById('project-switcher-btn').setAttribute('aria-expanded', 'false');
+    }
+
+    document.addEventListener('click', (e) => {
+      const wrap = document.getElementById('project-switcher-wrap');
+      const menu = document.getElementById('project-switcher-menu');
+      if (wrap && menu && !wrap.contains(e.target)) {
+        menu.classList.add('hidden');
+        document.getElementById('project-switcher-btn').setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (editingDocId !== null) cancelEditDoc();
+        const menu = document.getElementById('project-switcher-menu');
+        if (menu) menu.classList.add('hidden');
+      }
+    });
+
+    renderDocsTree();
+    renderDocViewer();
+  </script>
+  <div id="image-lightbox" onclick="closeImageLightbox()" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm items-center justify-center p-4">
+    <div onclick="event.stopPropagation()" class="max-w-4xl w-full bg-surface-container border border-outline-variant shadow-2xl overflow-hidden">
+      <div class="px-4 py-2.5 border-b border-outline-variant flex items-center justify-between">
+        <span id="lightbox-caption" class="font-label text-label-sm text-on-surface truncate"></span>
+        <button type="button" onclick="closeImageLightbox()" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <img id="lightbox-img" src="" alt="" class="w-full max-h-[75vh] object-contain bg-surface-container-lowest">
+    </div>
+  </div>
+</body></html>

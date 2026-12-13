@@ -1,0 +1,60 @@
+//! Фикстуры сценариев: сиды поверх готовых `debug_seed_*` и фабрик
+//! common (#2371). Неизвестное имя — громкая паника: опечатка не должна
+//! снимать другой экран под чужим именем (контракт foilcap).
+
+use crate::common::{board_rows, cron_row, goal_row, seed_for_screen, task_card, task_row, UiTest};
+pub const LONG_TITLE: &str = "env-gc: окружения закрытых строк с untracked-грязью молча копятся \
+до ENOSPC хоста (инстанс #2355) — эскалация DIRTY/FOREIGN-остатков и страж диска";
+
+pub fn build(name: &str, ui: &mut UiTest) {
+    match name {
+        "board" => ui.seed(|app| app.debug_seed_board(board_rows())),
+        "board-mobile" => ui.seed(|app| seed_for_screen(app, "board-mobile")),
+        "card" => ui.seed(|app| seed_for_screen(app, "card")),
+        "empty-card" => ui.seed(|app| app.debug_seed_card(task_card(42, "Пустая карточка"))),
+        "card-params-empty" => ui.seed(|app| {
+            let mut card = task_card(2371, "Карточка с пустыми параметрами");
+            card.kind = None;
+            card.priority = String::new();
+            card.complexity = String::new();
+            card.depth = String::new();
+            app.debug_seed_card(card);
+        }),
+        "close-card" => ui.seed(|app| {
+            let mut card = task_card(2371, "Тестовая экосистема веб-UI");
+            card.status = "Todo".into();
+            app.debug_seed_card(card);
+        }),
+        "new-task" => ui.seed(|app| app.debug_open_new_task("Название новой задачи")),
+        "new-task-empty" => ui.seed(|app| app.debug_open_new_task("")),
+        "goals" => ui.seed(|app| seed_for_screen(app, "goals")),
+        "schedule" => ui.seed(|app| seed_for_screen(app, "schedule")),
+        "board-detail" => ui.seed(|app| seed_for_screen(app, "board-detail")),
+        "goals-board" => ui.seed(|app| {
+            app.debug_seed_goals(vec![
+                goal_row(1, "Довести UI до тестового контура", "open"),
+                goal_row(2, "Закрыть серию жалоб на мобильный стек", "closed"),
+            ]);
+            app.debug_seed_board(board_rows());
+        }),
+        "schedule-board" => ui.seed(|app| {
+            app.debug_seed_crons(vec![
+                cron_row("night-check", "Ночная проверка", "daily 03:00"),
+                cron_row("hourly-sync", "Часовой синк", "60m"),
+            ]);
+            app.debug_seed_board(board_rows());
+        }),
+        "long-titles" => ui.seed(|app| {
+            app.debug_seed_board(vec![
+                task_row(2359, LONG_TITLE, "Analys"),
+                task_row(2400, LONG_TITLE, "Done"),
+            ])
+        }),
+        other => panic!("неизвестная фикстура {other}"),
+    }
+}
+
+/// Сид по умолчанию для состояния без фикстуры (`Дано состояние …`).
+pub fn build_default(ui: &mut UiTest) {
+    build("board", ui);
+}

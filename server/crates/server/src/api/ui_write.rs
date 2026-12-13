@@ -109,6 +109,10 @@ pub(crate) async fn patch_task(
             Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
         };
     }
+    // Текст ответа до мутации: после успешного перехода записывается
+    // комментарием владельца (#2395, слово владельца: ответы из модалок —
+    // его комментарий, а не молчаливый гейт).
+    let answer_text = b.owner_answer.clone();
     let patch = TaskPatch {
         status,
         branch: b.branch,
@@ -124,7 +128,20 @@ pub(crate) async fn patch_task(
         verdict: None,
     };
     match crate::board::scoped_actor("owner", ui.writer.edit(&project, n as u64, patch)).await {
-        Ok(_) => ok(json!({ "number": n, "updated": true })),
+        Ok(receipt) => {
+            if !receipt.owner_answer_ignored {
+                if let Some(text) = answer_text.filter(|t| !t.trim().is_empty()) {
+                    if let Err(e) = ui.pg.post_comment_as(n as u64, &text, "owner", None).await {
+                        return ok(json!({
+                            "number": n,
+                            "updated": true,
+                            "reason_warning": format!("причина не записана: {e}"),
+                        }));
+                    }
+                }
+            }
+            ok(json!({ "number": n, "updated": true }))
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }

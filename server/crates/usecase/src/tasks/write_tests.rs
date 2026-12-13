@@ -1059,11 +1059,21 @@ fn create_body_strips_crlf_card_header() {
 
 /// Дисплей-шапка task_get срезается на границе записи (fm-стек
 /// инцидента #1331: агент копирует вывод task_get назад в task_body).
-/// Все четыре формы рендера — актуальная (#1604+#1631, fact_track и
-/// body_bytes) и три легаси (#1631+, #1271+, до #1271).
+/// Все семь форм рендера — актуальная (#2373, 11 ключей со
+/// statement/result_bytes) и легаси (#2163 depth-9, #1689..#2163
+/// fact_track-9, #1604+#1631 без complexity, #1631.., #1271.., до #1271).
 #[test]
 fn task_get_display_header_is_stripped() {
-    // актуальный рендер (#1604+#1631): 8 ключей, body_bytes последним
+    // актуальный рендер (#2373): 11 ключей, result_bytes последним
+    let md_cur = "--- fm ---\nbranch: work/task-2373\npr: —\nautomerge: true\ndirect: false\ndepth: full\ncomplexity: regular\ntype: refactoring\nbody_hash: 9de430c691c92328\nbody_bytes: 36\nstatement_bytes: 30\nresult_bytes: 0\n\n## Постановка\nтекст";
+    assert_eq!(strip_task_get_header(md_cur), "## Постановка\nтекст");
+    // легаси #2163..#2373: depth + complexity, без statement/result
+    let md_depth9 = "--- fm ---\nbranch: work/task-2163\npr: —\nautomerge: true\ndirect: false\ndepth: full\ncomplexity: regular\ntype: feature\nbody_hash: 9de430c691c92328\nbody_bytes: 36\n\n## Постановка\nтекст";
+    assert_eq!(strip_task_get_header(md_depth9), "## Постановка\nтекст");
+    // легаси #1689..#2163: fact_track + complexity, без depth
+    let md_ft9 = "--- fm ---\nbranch: work/task-1689\npr: —\nautomerge: true\ndirect: false\nfact_track: full\ncomplexity: regular\ntype: bug\nbody_hash: 9de430c691c92328\nbody_bytes: 36\n\n## Постановка\nтекст";
+    assert_eq!(strip_task_get_header(md_ft9), "## Постановка\nтекст");
+    // рендер (#1604+#1631): 8 ключей, body_bytes последним
     let md = "--- fm ---\nbranch: work/task-1604\npr: —\nautomerge: true\ndirect: false\nfact_track: false\ntype: bug\nbody_hash: 9de430c691c92328\nbody_bytes: 36\n\n## Постановка\nтекст";
     assert_eq!(strip_task_get_header(md), "## Постановка\nтекст");
     // легаси #1631..#1604: 7 ключей, fact_track без body_bytes

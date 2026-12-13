@@ -30,6 +30,18 @@ fn markers_in(card: &str) -> Vec<u32> {
     found.into_iter().map(|(_, i)| i).collect()
 }
 
+/// Срез тела карточки: заявленный body_bytes и начало тела после
+/// fm-блока (последняя fm-строка — result_bytes, рендер #2373).
+/// Та же идиома, что declared_body_start в api tools_tests.
+fn declared_body_start(card: &str) -> (usize, usize) {
+    let start = card.find("body_bytes: ").expect("fm") + "body_bytes: ".len();
+    let line_end = start + card[start..].find('\n').expect("конец строки");
+    let declared: usize = card[start..line_end].parse().expect("целое");
+    let last = card.find("result_bytes: ").expect("fm несёт result_bytes") + "result_bytes: ".len();
+    let fm_end = last + card[last..].find('\n').expect("конец строки result_bytes");
+    (declared, fm_end + 2)
+}
+
 #[tokio::test]
 async fn comments_window_over_the_wire() {
     if !e2e_enabled() {
@@ -194,10 +206,8 @@ async fn comments_window_over_the_wire() {
     let tail_at = card
         .find("\n\n--- comments (shown 5 of 120; offset 115) ---")
         .expect("заголовок старейшего окна");
-    let start = card.find("body_bytes: ").expect("fm") + "body_bytes: ".len();
-    let line_end = start + card[start..].find('\n').expect("конец строки");
-    let declared: usize = card[start..line_end].parse().expect("целое");
-    assert_eq!(card[line_end + 2..tail_at].len(), declared, "тело: {card}");
+    let (declared, body_at) = declared_body_start(&card);
+    assert_eq!(card[body_at..tail_at].len(), declared, "тело: {card}");
 
     // Окно за концом ленты называет границы, а не молчит.
     let (is_error, card) = get_window(

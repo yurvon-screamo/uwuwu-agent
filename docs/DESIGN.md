@@ -121,3 +121,7 @@ Prod-ready dark developer-tool design system for the **uwuwu** AI Agent Pipeline
 - **Do:** Link `../../tailwind.config.js` after the Tailwind Play CDN script and keep `class="dark"` on `<html>`.
 - **Do:** Pair `focus:outline-none` with `focus-visible:ring-2 focus-visible:ring-primary` on all interactive controls.
 - **Don't:** Duplicate the active project name (already selected in the top-left switcher) as tags inside task/schedule cards, or use inconsistent modal/list patterns.
+
+## egui rendition notes (#2370)
+
+The live GUI is egui/wasm (`server/ui`), not the CSS prototype these screens were designed in. The atmosphere layers are reproduced natively: the dot-matrix grid, mint/sky radial ambient glows and scanlines are painted under translucent panels (`backdrop.rs`), so they read through cards and the top bar. Two CSS effects have no egui equivalent and are approximated: backdrop blur behind modals (dim overlay plus a near-opaque modal surface instead) and the `.glitch-title` flicker (title is static). The sans font stays Inter in place of Geist (see `server/ui/FONTS.md`); Geist Mono is used as-is. Fields the concept screens omit but the server contract requires are kept and styled in the same system: task Тип/Глубина/Итог at creation, the cron Имя/Проект/Агент/Инструкция fields, goal statuses `open`/`closed` (В работе/Достигнута) instead of the concept's В работе/Активна pair.

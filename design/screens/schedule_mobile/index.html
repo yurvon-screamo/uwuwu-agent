@@ -1,0 +1,406 @@
+<!DOCTYPE html><html class="dark" lang="ru"><head>
+  <meta charset="utf-8">
+  <meta content="width=device-width, initial-scale=1.0" name="viewport">
+  <title>uwuwu — Расписание (Мобильный)</title>
+  <link href="https://fonts.googleapis.com" rel="preconnect">
+  <link crossorigin href="https://fonts.gstatic.com" rel="preconnect">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+  <style>
+    html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
+    body { overscroll-behavior: none; }
+    ::-webkit-scrollbar { display: none; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 20; }
+    .glass-orb-1 {
+      background: radial-gradient(circle at 32% 28%, rgba(237, 240, 243, 0.16) 0%, rgba(143, 209, 181, 0.20) 36%, rgba(126, 182, 247, 0.06) 70%, transparent 100%);
+      box-shadow: inset 0 0 64px rgba(143, 209, 181, 0.16), 0 0 90px rgba(143, 209, 181, 0.10);
+      filter: blur(2px);
+    }
+
+    .glass-orb-2 {
+      background: radial-gradient(circle at 68% 30%, rgba(237, 240, 243, 0.14) 0%, rgba(126, 182, 247, 0.20) 38%, rgba(196, 165, 245, 0.08) 72%, transparent 100%);
+      box-shadow: inset 0 0 56px rgba(126, 182, 247, 0.16), 0 0 80px rgba(126, 182, 247, 0.10);
+      filter: blur(3px);
+    }
+
+    .glass-orb-3 {
+      background: radial-gradient(circle at 40% 35%, rgba(237, 240, 243, 0.12) 0%, rgba(196, 165, 245, 0.18) 40%, rgba(143, 209, 181, 0.06) 74%, transparent 100%);
+      box-shadow: inset 0 0 48px rgba(196, 165, 245, 0.14), 0 0 70px rgba(196, 165, 245, 0.10);
+      filter: blur(2.5px);
+    }
+
+    .glitch-title {
+      position: relative;
+      display: inline-block;
+    }
+    .glitch-title::before,
+    .glitch-title::after {
+      content: attr(data-text);
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      opacity: 0;
+    }
+    .glitch-title::before {
+      color: #8fd1b5;
+      animation: glitch-clip-1 5.5s infinite linear;
+    }
+    .glitch-title::after {
+      color: #7eb6f7;
+      animation: glitch-clip-2 5.5s infinite linear;
+    }
+    .glitch-title:hover::before,
+    .glitch-title:hover::after {
+      opacity: 0.75;
+    }
+
+    @keyframes glitch-clip-1 {
+      0%, 91%, 100% { opacity: 0; transform: translate(0); clip-path: inset(0 0 0 0); }
+      92% { opacity: 0.8; transform: translate(-2px, 1px); clip-path: inset(12% 0 58% 0); }
+      94% { opacity: 0.8; transform: translate(2px, -1px); clip-path: inset(62% 0 10% 0); }
+      96% { opacity: 0; transform: translate(0); }
+    }
+    @keyframes glitch-clip-2 {
+      0%, 92%, 100% { opacity: 0; transform: translate(0); clip-path: inset(0 0 0 0); }
+      93% { opacity: 0.75; transform: translate(2px, -1px); clip-path: inset(40% 0 30% 0); }
+      95% { opacity: 0.75; transform: translate(-2px, 1px); clip-path: inset(8% 0 70% 0); }
+      97% { opacity: 0; transform: translate(0); }
+    }
+
+    @keyframes card-enter {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .cyber-card {
+      animation: card-enter 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+      position: relative;
+      overflow: hidden;
+    }
+    .cyber-card::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: linear-gradient(to bottom, transparent, #8fd1b5, #7eb6f7, transparent);
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+    .cyber-card:hover::before {
+      opacity: 1;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .glitch-title::before, .glitch-title::after { animation: none; }
+      .cyber-card { animation: none; }
+    }
+  </style>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+</head>
+<body class="bg-surface font-body text-body-md text-on-surface antialiased min-h-screen selection:bg-primary/20 selection:text-primary relative">
+
+    <div class="fixed inset-0 pointer-events-none overflow-hidden z-0">
+    <div class="absolute -top-32 left-[8%] w-[520px] h-[520px] rounded-full bg-primary/10 blur-[120px]"></div>
+    <div class="absolute top-[28%] right-[6%] w-[500px] h-[500px] rounded-full bg-secondary/10 blur-[125px]"></div>
+    <div class="absolute -bottom-32 left-[30%] w-[480px] h-[480px] rounded-full bg-tertiary/10 blur-[125px]"></div>
+    <div class="absolute top-[10%] right-[14%] w-[380px] h-[380px] rounded-full backdrop-blur-2xl glass-orb-1 opacity-50"></div>
+    <div class="absolute top-[42%] left-[12%] w-[320px] h-[320px] rounded-full backdrop-blur-2xl glass-orb-2 opacity-45"></div>
+    <div class="absolute bottom-[8%] right-[24%] w-[260px] h-[260px] rounded-full backdrop-blur-2xl glass-orb-3 opacity-45"></div>
+  </div>
+
+  <header class="fixed top-0 left-0 right-0 z-40 h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
+    <div class="h-full w-full px-6 flex items-center justify-between">
+      <div class="flex items-center gap-6">
+        <div class="relative" id="project-switcher-wrap">
+          <button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer" type="button">
+            <span class="font-label text-label-sm text-primary">◈</span>
+            <span id="active-project-name" class="font-label text-label-lg text-primary font-medium">uwuwu</span>
+            <span class="material-symbols-outlined text-[15px] text-outline">expand_more</span>
+          </button>
+          <div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-52 bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl z-50 py-1" role="listbox" aria-label="Выбор проекта">
+            <button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer">
+              <span class="flex items-center gap-2"><span>◈</span><span>uwuwu</span></span>
+              <span class="material-symbols-outlined text-[15px]">check</span>
+            </button>
+            <button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+              <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>ai-toolbox</span></span>
+            </button>
+            <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+              <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>true-washing</span></span>
+            </button>
+            <div class="my-1 border-t border-outline-variant"></div>
+            <a href="../projects/index.html" class="w-full px-3 py-2 flex items-center gap-2 text-left font-body text-body-sm text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors">
+              <span class="material-symbols-outlined text-[15px]">arrow_back</span>
+              <span>Все проекты</span>
+            </a>
+          </div>
+        </div>
+        <nav class="flex items-center gap-1">
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
+          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../docs/index.html">Документация</a>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <main class="w-full pt-12 min-h-screen relative z-10">
+    <div class="w-full max-w-5xl mx-auto px-6 py-8">
+      <div class="relative flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+        <div class="flex flex-col gap-1">
+          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
+            <span class="text-primary">⌘</span>
+            <span>CRON // ПЛАНИРОВЩИК ЗАДАЧ</span>
+            <span class="text-secondary">⟐</span>
+          </div>
+          <div class="flex items-baseline gap-3">
+            <h1 class="glitch-title font-headline text-headline-lg text-on-surface tracking-tight font-semibold" data-text="Расписание">Расписание</h1>
+            <span id="crons-count" class="font-label text-label-md text-secondary px-2 py-0.5 bg-surface-container/80 border border-outline-variant">8 задач</span>
+          </div>
+        </div>
+        <button onclick="openCronModal()" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0">
+          <span class="material-symbols-outlined text-[18px]">add</span>
+          <span>Добавить</span>
+        </button>
+      </div>
+
+      <div id="crons-list" class="flex flex-col gap-2"></div>
+    </div>
+  </main>
+
+  <!-- Модалка создания / редактирования -->
+  <div id="cron-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="cron-modal-heading">
+    <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+        <h2 id="cron-modal-heading" class="font-headline text-headline-md text-on-surface font-medium">Новая задача по расписанию</h2>
+        <button onclick="closeCronModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+
+      <form id="cron-form" onsubmit="submitCron(event)" class="p-6 flex flex-col gap-4">
+        <div class="flex flex-col gap-1.5">
+          <label for="cron-title-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
+          <input id="cron-title-input" type="text" required placeholder="Например: Ночной аудит логов" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <label for="cron-expr-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Крон</label>
+          <input id="cron-expr-input" type="text" required placeholder="0 3 * * *" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+        </div>
+
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-between gap-2.5">
+          <button id="cron-delete-btn" onclick="deleteCurrentCron()" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-2 bg-error/10 border border-error/40 text-body-sm text-error hover:bg-error/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <span class="material-symbols-outlined text-[16px]">delete</span>
+            <span>Удалить</span>
+          </button>
+          <div class="flex items-center gap-2.5 ml-auto">
+            <button onclick="closeCronModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+              Отмена
+            </button>
+            <button id="cron-submit-btn" type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+              Добавить
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const CRONS = [
+      { id: 1, glyph: '⟳', title: 'Loop: надёжность конвейера', cron: '*/15 * * * *', lastRun: '01.12 08:32', nextRun: '01.12 08:45' },
+      { id: 2, glyph: '◈', title: 'QA: еженедельный аудит кода ai-toolbox', cron: '0 3 * * 1', lastRun: '28.11 03:04', nextRun: '05.12 03:00' },
+      { id: 3, glyph: '◈', title: 'QA: недельный аудит кода true-washing', cron: '30 2 * * 0', lastRun: '30.11 02:35', nextRun: '07.12 02:30' },
+      { id: 4, glyph: '◈', title: 'QA: ночной аудит кода uwuwu-agent', cron: '30 1 * * *', lastRun: '01.12 01:32', nextRun: '02.12 01:30' },
+      { id: 5, glyph: '⟐', title: 'Sentry: ночной просмотр — ошибки, логи, завод задач', cron: '0 5 * * *', lastRun: '01.12 05:02', nextRun: '02.12 05:00' },
+      { id: 6, glyph: '✦', title: 'Дример дримеров: аудит дрим-сессий за сутки', cron: '30 7 * * *', lastRun: '01.12 07:33', nextRun: '02.12 07:30' },
+      { id: 7, glyph: '⌖', title: 'Еженедельная чистка и компактизация персоны владельца', cron: '0 6 * * 6,0', lastRun: '28.11 06:02', nextRun: '05.12 06:00' },
+      { id: 8, glyph: '⌘', title: 'Ретроспектива ZCode: пересмотр вердикта по рантайму', cron: '0 12 1 * *', lastRun: 'никогда', nextRun: '01.01 12:00' }
+    ];
+
+    let editingId = null;
+
+    function pluralizeTasks(n) {
+      const mod10 = n % 10;
+      const mod100 = n % 100;
+      if (mod10 === 1 && mod100 !== 11) return `${n} задача`;
+      if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return `${n} задачи`;
+      return `${n} задач`;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderCrons() {
+      const list = document.getElementById('crons-list');
+      const countEl = document.getElementById('crons-count');
+      countEl.textContent = pluralizeTasks(CRONS.length);
+
+      if (CRONS.length === 0) {
+        list.innerHTML = `
+          <div class="bg-surface-container/80 backdrop-blur-md border border-outline-variant p-8 text-center text-body-sm text-outline">
+            Запланированных задач пока нет
+          </div>
+        `;
+        return;
+      }
+
+      list.innerHTML = CRONS.map((item, idx) => `
+        <article style="animation-delay: ${idx * 40}ms" class="cyber-card group bg-surface-container/80 backdrop-blur-md border border-outline-variant px-4 py-3 transition-all duration-200 hover:border-primary/45 hover:bg-surface-container-high/85">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0 flex flex-col gap-1.5">
+              <div class="flex items-center gap-2">
+                <span class="font-label text-label-md text-primary/80 group-hover:text-primary transition-colors">${item.glyph}</span>
+                <h2 class="font-body text-body-md text-on-surface font-medium leading-snug">
+                  ${escapeHtml(item.title)}
+                </h2>
+              </div>
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-label-sm font-label text-on-surface-variant pl-5">
+                <code class="px-1.5 py-0.5 bg-surface-container-low/90 border border-outline-variant group-hover:border-primary/40 text-primary transition-colors">${escapeHtml(item.cron)}</code>
+                <span>Прошлый: <span class="text-on-surface-variant">${escapeHtml(item.lastRun)}</span></span>
+                <span>Следующий: <span class="text-on-surface">${escapeHtml(item.nextRun)}</span></span>
+              </div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button onclick="openCronModal(${item.id})" type="button" title="Редактировать" aria-label="Редактировать задачу" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+                <span class="material-symbols-outlined text-[17px]">edit</span>
+              </button>
+              <button onclick="deleteCron(${item.id})" type="button" title="Удалить" aria-label="Удалить задачу" class="p-1.5 text-on-surface-variant hover:text-error hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+                <span class="material-symbols-outlined text-[17px]">delete</span>
+              </button>
+            </div>
+          </div>
+        </article>
+      `).join('');
+    }
+
+    function openCronModal(id = null) {
+      editingId = id;
+      const modal = document.getElementById('cron-modal');
+      const heading = document.getElementById('cron-modal-heading');
+      const submitBtn = document.getElementById('cron-submit-btn');
+      const deleteBtn = document.getElementById('cron-delete-btn');
+      const titleInput = document.getElementById('cron-title-input');
+      const exprInput = document.getElementById('cron-expr-input');
+
+      if (id !== null) {
+        const item = CRONS.find(c => c.id === id);
+        if (!item) return;
+        heading.textContent = 'Редактировать задачу';
+        submitBtn.textContent = 'Сохранить';
+        deleteBtn.classList.remove('hidden');
+        titleInput.value = item.title;
+        exprInput.value = item.cron;
+      } else {
+        heading.textContent = 'Новая задача по расписанию';
+        submitBtn.textContent = 'Добавить';
+        deleteBtn.classList.add('hidden');
+        titleInput.value = '';
+        exprInput.value = '';
+      }
+
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      titleInput.focus();
+    }
+
+    function closeCronModal() {
+      const modal = document.getElementById('cron-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      editingId = null;
+    }
+
+    function submitCron(event) {
+      event.preventDefault();
+      const title = document.getElementById('cron-title-input').value.trim();
+      const cron = document.getElementById('cron-expr-input').value.trim();
+      if (!title || !cron) return;
+
+      if (editingId !== null) {
+        const item = CRONS.find(c => c.id === editingId);
+        if (item) {
+          item.title = title;
+          item.cron = cron;
+        }
+      } else {
+        const nextId = CRONS.length ? Math.max(...CRONS.map(c => c.id)) + 1 : 1;
+        CRONS.unshift({ id: nextId, glyph: '◈', title, cron, lastRun: 'никогда', nextRun: 'скоро' });
+      }
+
+      closeCronModal();
+      renderCrons();
+    }
+
+    function deleteCron(id) {
+      const idx = CRONS.findIndex(c => c.id === id);
+      if (idx !== -1) {
+        CRONS.splice(idx, 1);
+        renderCrons();
+      }
+    }
+
+    function deleteCurrentCron() {
+      if (editingId !== null) {
+        const id = editingId;
+        closeCronModal();
+        deleteCron(id);
+      }
+    }
+
+    function toggleProjectMenu(event) {
+      event.stopPropagation();
+      const menu = document.getElementById('project-switcher-menu');
+      const btn = document.getElementById('project-switcher-btn');
+      const isOpen = !menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', isOpen);
+      btn.setAttribute('aria-expanded', String(!isOpen));
+    }
+
+    function selectProject(name) {
+      document.getElementById('active-project-name').textContent = name;
+      document.querySelectorAll('#project-switcher-menu button[data-project]').forEach(el => {
+        const active = el.dataset.project === name;
+        el.className = active
+          ? 'w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer'
+          : 'w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer';
+        el.innerHTML = active
+          ? `<span class="flex items-center gap-2"><span>◈</span><span>${el.dataset.project}</span></span><span class="material-symbols-outlined text-[15px]">check</span>`
+          : `<span class="flex items-center gap-2"><span class="text-outline">◈</span><span>${el.dataset.project}</span></span>`;
+      });
+      document.getElementById('project-switcher-menu').classList.add('hidden');
+      document.getElementById('project-switcher-btn').setAttribute('aria-expanded', 'false');
+    }
+
+    document.addEventListener('click', (e) => {
+      const wrap = document.getElementById('project-switcher-wrap');
+      const menu = document.getElementById('project-switcher-menu');
+      if (wrap && menu && !wrap.contains(e.target)) {
+        menu.classList.add('hidden');
+        document.getElementById('project-switcher-btn').setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeCronModal();
+        const menu = document.getElementById('project-switcher-menu');
+        if (menu) menu.classList.add('hidden');
+      }
+    });
+
+    renderCrons();
+  </script>
+</body></html>

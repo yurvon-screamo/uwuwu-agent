@@ -40,7 +40,8 @@ async fn reason_comment(
     if let Some(text) = reason.filter(|r| !r.trim().is_empty()) {
         if let Err(e) = ui_state
             .pg
-            .post_comment_as(n as u64, text, "system", None)
+            // Ответ владельца из модалки — его комментарий (#2395), не system.
+            .post_comment_as(n as u64, text, "owner", None)
             .await
         {
             return Err(Box::new(err(
@@ -107,6 +108,7 @@ pub(crate) async fn delete_task(
     State(state): State<Arc<AppState>>,
     Path(n): Path<i64>,
     headers: HeaderMap,
+    body: Option<Json<ReasonBody>>,
 ) -> axum::response::Response {
     if !gate(&state, &headers) {
         return err(StatusCode::UNAUTHORIZED, "unauthorized");
@@ -115,6 +117,17 @@ pub(crate) async fn delete_task(
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
     match ui.pg.soft_delete(n as u64, "owner").await {
+        Ok(Repair::Done) => {
+            let reason = body.and_then(|b| b.0.reason);
+            match reason_comment(&ui, n, reason.as_deref()).await {
+                Ok(()) => repair_response(n, Repair::Done, "Deleted"),
+                Err(_) => ok(json!({
+                    "number": n,
+                    "status": "Deleted",
+                    "reason_warning": "причина удаления не записана",
+                })),
+            }
+        }
         Ok(r) => repair_response(n, r, "Deleted"),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
