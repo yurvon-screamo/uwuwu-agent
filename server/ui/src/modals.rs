@@ -310,7 +310,7 @@ impl App {
         ui: &mut egui::Ui,
         project: &mut String,
         agent: &mut String,
-        projects: &[String],
+        projects: &[crate::api::ProjectRow],
     ) {
         ui.columns(2, |cols| {
             field(&mut cols[0], "Проект", |ui, lab| {
@@ -323,7 +323,7 @@ impl App {
                         label_id: Some(lab),
                     },
                     project,
-                    projects.to_vec(),
+                    projects.iter().map(|p| p.name.clone()).collect(),
                 );
             });
             field(&mut cols[1], "Агент", |ui, lab| {
