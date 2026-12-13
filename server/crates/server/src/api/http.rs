@@ -21,6 +21,8 @@ pub struct AppState {
     /// Пароль формы логина веб-UI (#2366): env UWUWU_OPENCODE_PASSWORD;
     /// None — логин отключён (честный 503 на POST /login).
     pub login_password: Option<Arc<String>>,
+    /// Лимитер попыток POST /login веб-UI (#2383): per-IP окно из [api].
+    pub web_login_limiter: Arc<super::oauth::IpLimiter>,
     /// REST UI (#1531); None — memory-стенд.
     pub ui: Option<Arc<super::ui::UiState>>,
 }
@@ -322,6 +324,11 @@ mod tests {
             wiki_db: None,
             gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
             login_password: None,
+            web_login_limiter: Arc::new(super::super::oauth::IpLimiter::new(
+                10,
+                15 * 60_000,
+                Arc::new(super::super::oauth::support::FakeClock::new(0)),
+            )),
             ui: None,
         });
         router(state)
