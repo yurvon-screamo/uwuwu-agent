@@ -95,11 +95,16 @@ fn board_columns_data(board: &[TaskRow], detail: bool) -> Vec<(String, Vec<TaskR
         if detail && *name == "В работе" {
             for st in *statuses {
                 out.push((
-                    // Подколонка детали — человеческая подпись стадии
-                    // макета («Проработка плана»), не сырое имя статуса
-                    // (C5 #2425): эталон board_expanded называет стадии
-                    // по-русски, факт показывал Design/Plan review/…
-                    status_label(st).to_string(),
+                    // Подколонка детали — подпись стадии макета
+                    // («Проработка плана», «Разработка»), не сырое имя
+                    // статуса (C5 #2425): эталон board_expanded называет
+                    // стадии так, а status_label дал бы «В работе» —
+                    // имя самой группы, и кнопка сворачивания наехала
+                    // бы на вторую колонку.
+                    stage_slot_of(st)
+                        .map(stage_label)
+                        .unwrap_or_else(|| status_label(st))
+                        .to_string(),
                     board.iter().filter(|t| t.status == *st).cloned().collect(),
                 ));
             }
@@ -270,7 +275,7 @@ impl App {
     /// виде — на первой её подколонке) кнопка группировки (#2368).
     fn column_header(col: &mut egui::Ui, name: &str, count: usize, detail: bool) -> bool {
         let danger = name == "Требует внимания";
-        let toggle_point = name == "В работе" || (detail && name == "Дизайн");
+        let toggle_point = name == "В работе" || (detail && name == "Проработка плана");
         // Узкая (детальная) колонка: имя и контролы в две строки —
         // одна строка на ~130pt наезжает на соседей (ревью #2370).
         let narrow = col.available_width() < 190.0;
@@ -359,7 +364,10 @@ impl App {
                 theme::alpha(theme::ERROR, 170),
             )
         } else {
-            (theme::alpha(theme::SURFACE_LOW, 110), theme::alpha(theme::BORDER, 180))
+            (
+                theme::alpha(theme::SURFACE_LOW, 110),
+                theme::alpha(theme::BORDER, 180),
+            )
         };
         let mut clicked: Option<i64> = None;
         let mut toggled = false;

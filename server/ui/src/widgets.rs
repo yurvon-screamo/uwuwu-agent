@@ -611,12 +611,11 @@ pub fn modal_footer(
         left(ui);
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
             let clicked = if cfg.danger_primary {
-                let btn = egui::Button::new(
-                    RichText::new(cfg.primary_text).strong().color(theme::ERROR),
-                )
-                .fill(theme::alpha(theme::ERROR, 24))
-                .stroke(Stroke::new(1.0, theme::alpha(theme::ERROR, 180)))
-                .min_size(egui::vec2(0.0, 34.0));
+                let btn =
+                    egui::Button::new(RichText::new(cfg.primary_text).strong().color(theme::ERROR))
+                        .fill(theme::alpha(theme::ERROR, 24))
+                        .stroke(Stroke::new(1.0, theme::alpha(theme::ERROR, 180)))
+                        .min_size(egui::vec2(0.0, 34.0));
                 ui.add_enabled(cfg.primary_enabled, btn).clicked()
             } else {
                 primary_button_enabled(ui, cfg.primary_text, cfg.primary_enabled, cfg.primary_name)

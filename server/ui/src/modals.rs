@@ -19,12 +19,7 @@ fn field(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui, egui:
 /// Комбобокс со списком известных значений (E3 #2421: проект/агент
 /// расписания — выбор, а не свободный текст); текущее значение вне
 /// списка подмешивается первым, чтобы поле не теряло смысл.
-fn text_combo(
-    ui: &mut egui::Ui,
-    cfg: ComboCfg,
-    value: &mut String,
-    mut options: Vec<String>,
-) {
+fn text_combo(ui: &mut egui::Ui, cfg: ComboCfg, value: &mut String, mut options: Vec<String>) {
     if !options.contains(value) {
         options.insert(0, value.clone());
     }
@@ -107,34 +102,92 @@ impl App {
                 ui.columns(3, |cols| {
                     field(&mut cols[0], "Тип", |ui, lab| {
                         let w = ui.available_width();
-                        enum_combo_w(ui, ComboCfg { id: "new_task_kind", width: w, label_id: Some(lab) }, &mut self.new_task.kind, &KIND_OPTIONS);
+                        enum_combo_w(
+                            ui,
+                            ComboCfg {
+                                id: "new_task_kind",
+                                width: w,
+                                label_id: Some(lab),
+                            },
+                            &mut self.new_task.kind,
+                            &KIND_OPTIONS,
+                        );
                     });
                     field(&mut cols[1], "Глубина", |ui, lab| {
                         ui.add_enabled_ui(depth_on, |ui| {
                             let w = ui.available_width();
-                            enum_combo_w(ui, ComboCfg { id: "new_task_depth", width: w, label_id: Some(lab) }, &mut self.new_task.depth, &DEPTH_OPTIONS);
+                            enum_combo_w(
+                                ui,
+                                ComboCfg {
+                                    id: "new_task_depth",
+                                    width: w,
+                                    label_id: Some(lab),
+                                },
+                                &mut self.new_task.depth,
+                                &DEPTH_OPTIONS,
+                            );
                         });
                     });
                     field(&mut cols[2], "Приоритет", |ui, lab| {
                         let w = ui.available_width();
-                        enum_combo_w(ui, ComboCfg { id: "new_task_priority", width: w, label_id: Some(lab) }, &mut self.new_task.priority, &PRIORITY_OPTIONS);
+                        enum_combo_w(
+                            ui,
+                            ComboCfg {
+                                id: "new_task_priority",
+                                width: w,
+                                label_id: Some(lab),
+                            },
+                            &mut self.new_task.priority,
+                            &PRIORITY_OPTIONS,
+                        );
                     });
                 });
                 ui.columns(2, |cols| {
                     field(&mut cols[0], "Сложность", |ui, lab| {
                         let w = ui.available_width();
-                        enum_combo_w(ui, ComboCfg { id: "new_task_complexity", width: w, label_id: Some(lab) }, &mut self.new_task.complexity, &COMPLEXITY_OPTIONS);
+                        enum_combo_w(
+                            ui,
+                            ComboCfg {
+                                id: "new_task_complexity",
+                                width: w,
+                                label_id: Some(lab),
+                            },
+                            &mut self.new_task.complexity,
+                            &COMPLEXITY_OPTIONS,
+                        );
                     });
                     field(&mut cols[1], "Автомерж", |ui, lab| {
-                        let mut am = if self.new_task.automerge { "да" } else { "нет" }.to_string();
+                        let mut am = if self.new_task.automerge {
+                            "да"
+                        } else {
+                            "нет"
+                        }
+                        .to_string();
                         let w = ui.available_width();
-                        enum_combo_w(ui, ComboCfg { id: "new_task_automerge", width: w, label_id: Some(lab) }, &mut am, &[("да", "да"), ("нет", "нет")]);
+                        enum_combo_w(
+                            ui,
+                            ComboCfg {
+                                id: "new_task_automerge",
+                                width: w,
+                                label_id: Some(lab),
+                            },
+                            &mut am,
+                            &[("да", "да"), ("нет", "нет")],
+                        );
                         self.new_task.automerge = am == "да";
                     });
                 });
                 ui.columns(2, |cols| {
-                    panel_checkbox(&mut cols[0], &mut self.new_task.direct, "Прямая задача (сразу в работе)");
-                    panel_checkbox(&mut cols[1], &mut self.new_task.draft, "Черновик (вне пайплайна до подъёма владельцем)");
+                    panel_checkbox(
+                        &mut cols[0],
+                        &mut self.new_task.direct,
+                        "Прямая задача (сразу в работе)",
+                    );
+                    panel_checkbox(
+                        &mut cols[1],
+                        &mut self.new_task.draft,
+                        "Черновик (вне пайплайна до подъёма владельцем)",
+                    );
                 });
                 ui.add_space(12.0);
                 field(ui, "Постановка", |ui, lab| {
@@ -467,13 +520,14 @@ impl App {
                         "Укажите причину"
                     },
                     |ui, _lab| {
-                    ui.add_sized(
-                        [ui.available_width(), 110.0],
-                        egui::TextEdit::multiline(&mut self.reason_modal.reason)
-                            .desired_width(f32::INFINITY),
-                    )
-                    .accessible_name("Причина");
-                });
+                        ui.add_sized(
+                            [ui.available_width(), 110.0],
+                            egui::TextEdit::multiline(&mut self.reason_modal.reason)
+                                .desired_width(f32::INFINITY),
+                        )
+                        .accessible_name("Причина");
+                    },
+                );
             },
             |ui, out| {
                 widgets::modal_footer(
@@ -482,7 +536,11 @@ impl App {
                     widgets::FooterCfg {
                         // E4 #2425: удаление — красная кнопка с именем
                         // действия, прочие причины — mint-подтверждение.
-                        primary_text: if delete { "Удалить задачу" } else { "Подтвердить" },
+                        primary_text: if delete {
+                            "Удалить задачу"
+                        } else {
+                            "Подтвердить"
+                        },
                         primary_name: None,
                         danger_primary: delete,
                         // Пикер без выбранной стадии не подтверждается (#2409);

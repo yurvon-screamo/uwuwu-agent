@@ -241,8 +241,8 @@ impl App {
                 // Шаг строк макета ~26px (D1 #2425): глобальная высота
                 // контролов 34pt здесь сужается локально; шеврон
                 // комбобокса красится override-цветом в цвет поля.
-                st.spacing.interact_size.y = 24.0;
-                st.spacing.button_padding = egui::vec2(10.0, 3.0);
+                st.spacing.interact_size.y = 20.0;
+                st.spacing.button_padding = egui::vec2(10.0, 2.0);
                 st.visuals.override_text_color = Some(color);
                 let (bg, border) = (theme::alpha(color, 26), theme::alpha(color, 150));
                 for w in [
@@ -282,7 +282,9 @@ impl App {
                 value(ui, lab_id);
             });
         });
-        ui.add_space(5.0);
+        // Отрицательный шаг (D1 #2425): стек egui добавляет на строку
+        // ~19px сверху дефолтных интервалов; цель — шаг ~26px макета.
+        ui.add_space(-9.0);
     }
 
     /// Панель «Параметры» макета (#2370): статус и enum-поля редактируемы
@@ -294,6 +296,9 @@ impl App {
             .corner_radius(egui::CornerRadius::ZERO)
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
+                // Шаг строк макета ~26px (D1 #2425): вертикальный
+                // интервал дефолтного стека egui съедал ~17px на строку.
+                ui.spacing_mut().item_spacing.y = 1.0;
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("ПАРАМЕТРЫ")
