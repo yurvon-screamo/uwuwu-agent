@@ -1174,6 +1174,164 @@ mod tests {
         );
     }
 
+    #[test]
+    fn soft_breaks_markdown_exact_outputs() {
+        // Характеризация #2453 (срез 0): точные выводы по пунктам контракта
+        // 1-10 диспетчеризации. Ожидания сняты с кода до распиловки;
+        // распил обязан сохранить их посимвольно, включая удвоение хвоста
+        // в ветках bare-URL и path-like (пункты 5 и 7).
+        let cases: &[(&str, &str)] = &[
+            // Пункты 1+9: destination копируется дословно, без ZWSP.
+            (
+                "[текст](https://example.com/a_very_long_destination_path_here) конец",
+                "[текст](https://example.com/a_very_long_destination_path_here) конец",
+            ),
+            // Пункт 1: первая `)` закрывает destination даже при вложенной `(`;
+            // остаток идёт обычной веткой (здесь вывод случайно совпадает со входом).
+            (
+                "[t](https://example.com/a(b)c) хвост",
+                "[t](https://example.com/a(b)c) хвост",
+            ),
+            (
+                "[текст](https://example.com/a_(b)) хвост",
+                "[текст](https://example.com/a_(b)) хвост",
+            ),
+            // Пункт 1: заголовок с пробелом внутри destination — тоже дословно.
+            (
+                "[t](https://example.com/a very_long_title_here) хвост",
+                "[t](https://example.com/a very_long_title_here) хвост",
+            ),
+            // Пункты 8+9: обычный текст ссылки не переписывается.
+            (
+                "[обычный текст](https://example.com/destination) конец",
+                "[обычный текст](https://example.com/destination) конец",
+            ),
+            // Пункт 2: fence в начале строки подавляет конверсии внутри.
+            (
+                "```\nhttps://example.com/very_long_url_here\n```\nтекст",
+                "```\nhttps://\u{200b}example.\u{200b}com/very_\u{200b}long_url_\u{200b}here\n```\nтекст",
+            ),
+            // Пункт 2: второй fence снова включает подавление.
+            (
+                "```\nкод\n```\nтекст\n```\nhttps://example.com/very_long_url_here\n```",
+                "```\nкод\n```\nтекст\n```\nhttps://\u{200b}example.\u{200b}com/very_\u{200b}long_url_\u{200b}here\n```",
+            ),
+            // Пункт 2: fence, начавшийся в начале строки, затем конверсия после закрытия.
+            (
+                "```\nкод https://example.com/very_long_url_here внутри\n```\nпосле https://example.com/very_long_url_here",
+                "```\nкод https://\u{200b}example.\u{200b}com/very_\u{200b}long_url_\u{200b}here внутри\n```\nпосле [https://\u{200b}example.\u{200b}com/very_\u{200b}long_url_\u{200b}here](<https://example.com/very_long_url_here>)",
+            ),
+            // Пункт 2: fence внутри блока кода с явной ссылкой — без конверсий.
+            (
+                "```\n[https://example.com/very_long_path_here](https://example.com/x)\n```",
+                "```\n[https:/\u{200b}/example.\u{200b}com/very_\u{200b}long_path_\u{200b}here](https:/\u{200b}/example.\u{200b}com/x)\n```",
+            ),
+            // Fence-последовательность не в начале строки идёт в inline-code ветку.
+            (
+                "текст ```код https://example.com/very_long_url_here``` конец",
+                "текст ```код https://\u{200b}example.\u{200b}com/very_\u{200b}long_url_\u{200b}here``` конец",
+            ),
+            // Пункт 3: inline-code подавляет конверсии.
+            (
+                "`https://example.com/very_long_url_here` текст",
+                "`https:/\u{200b}/example.\u{200b}com/very_\u{200b}long_url_\u{200b}here` текст",
+            ),
+            // Пункт 4: автолинк переписывается в явную форму.
+            (
+                "текст <https://example.com/a_very_long_path_here> конец",
+                "текст [https://\u{200b}example.\u{200b}com/a_very_\u{200b}long_path_\u{200b}here](<https://example.com/a_very_long_path_here>) конец",
+            ),
+            // Пункт 4: без `://` автолинк не конвертируется.
+            (
+                "текст <not-a-url_here> конец",
+                "текст <not-a-url_\u{200b}here> конец",
+            ),
+            // Пункт 5: bare-URL.
+            (
+                "см https://example.com/a_very_long_path/with_segments конец",
+                "см [https://\u{200b}example.\u{200b}com/a_very_\u{200b}long_path/\u{200b}with_segments](<https://example.com/a_very_long_path/with_segments>) конец",
+            ),
+            // Пункт 5: www. получает https:// в href.
+            (
+                "см www.example.com/a_very_long_path_here конец",
+                "см [https://\u{200b}www.example.\u{200b}com/a_very_\u{200b}long_path_\u{200b}here](<https://www.example.com/a_very_long_path_here>) конец",
+            ),
+            // Пункт 5: percent-декод видимого текста, href дословен.
+            (
+                "см https://example.com/%D0%90%D0%B9%D1%82%D0%B8 конец",
+                "см [https://\u{200b}example.\u{200b}com/Айти](<https://example.com/%D0%90%D0%B9%D1%82%D0%B8>) конец",
+            ),
+            // Пункт 5, граница: короче 8 после обрезки — не конвертируется.
+            ("см www.ab конец", "см www.ab конец"),
+            // Пункт 5, хвост: финальная точка печатается дважды (сырая + повторный проход дефолта).
+            (
+                "см https://example.com/a_very_long_path_here.",
+                "см [https://\u{200b}example.\u{200b}com/a_very_\u{200b}long_path_\u{200b}here](<https://example.com/a_very_long_path_here>)..",
+            ),
+            // Пункт 5, хвост: финальный `!` — тоже дважды.
+            (
+                "см https://example.com/a_very_long_path_here!",
+                "см [https://\u{200b}example.\u{200b}com/a_very_\u{200b}long_path_\u{200b}here](<https://example.com/a_very_long_path_here>)!!",
+            ),
+            // Пункт 5: сбалансированная скобка хвостом не режется.
+            (
+                "см https://example.com/a_(b) конец",
+                "см [https://\u{200b}example.\u{200b}com/a_(b)](<https://example.com/a_(b)>) конец",
+            ),
+            // Пункт 5: точка в конце предложения после пробела — не часть токена, дубля нет.
+            (
+                "текст https://example.com/a_very_long_path/with_segments конец.",
+                "текст [https://\u{200b}example.\u{200b}com/a_very_\u{200b}long_path/\u{200b}with_segments](<https://example.com/a_very_long_path/with_segments>) конец.",
+            ),
+            // Пункт 6: явная ссылка с URL-текстом, текст декодирован.
+            (
+                "[https://example.com/%D0%90%D0%B9%D1%82%D0%B8](https://example.com/%D0%90%D0%B9%D1%82%D0%B8)",
+                "[https://\u{200b}example.\u{200b}com/Айти](https://example.com/%D0%90%D0%B9%D1%82%D0%B8)",
+            ),
+            // Пункт 7: path-like ключ, href-фрагмент.
+            (
+                "ключ blobs/uwuwu/2441/6557a286-ca6d-4871-9e3a-7dc0baff2ae3-board-empty-2441.png конец",
+                "ключ [blobs/uwuwu/\u{200b}2441/6557a286-\u{200b}ca6d-4871-\u{200b}9e3a-7dc0baff2ae\u{200b}3-board-\u{200b}empty-2441.\u{200b}png](<#blobs/uwuwu/2441/6557a286-ca6d-4871-9e3a-7dc0baff2ae3-board-empty-2441.png>) конец",
+            ),
+            // Пункт 7: кириллический токен с двумя `/` и длиной от 32 — тоже path-like.
+            (
+                "оченьдлинноеслово/разделитель/сновадлинноеслово дальше",
+                "[оченьдлинноеслов\u{200b}о/разделитель/\u{200b}сновадлинноеслов\u{200b}о](<#оченьдлинноеслово/разделитель/сновадлинноеслово>) дальше",
+            ),
+            // Пункт 7, граница: короче 32 — не конвертируется.
+            ("путь aa/bb/cc конец", "путь aa/bb/cc конец"),
+            // Пункт 7, граница: запрещённый символ `^` в наборе — не конвертируется, остаётся дефолт.
+            (
+                "токен aaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbb^cccc/dddd конец",
+                "токен aaaaaaaaaaaaaaaa\u{200b}/bbbbbbbbbbbbbbb\u{200b}bbb^cccc/\u{200b}dddd конец",
+            ),
+            // Пункт 7, хвост `);` — дважды: сырой после ссылки и повторный проход дефолта.
+            (
+                "(ключ blobs/uwuwu/2441/6557a286-ca6d-4871-9e3a-7dc0baff2ae3-board-empty-2441.png); карточка",
+                "(ключ [blobs/uwuwu/\u{200b}2441/6557a286-\u{200b}ca6d-4871-\u{200b}9e3a-7dc0baff2ae\u{200b}3-board-\u{200b}empty-2441.\u{200b}png](<#blobs/uwuwu/2441/6557a286-ca6d-4871-9e3a-7dc0baff2ae3-board-empty-2441.png>));); карточка",
+            ),
+            // Пункт 8: внутри текста ссылки bare-URL не конвертируется.
+            (
+                "[текст https://example.com/very_long_path_here](https://example.com/x)",
+                "[текст https://\u{200b}example.\u{200b}com/very_\u{200b}long_path_\u{200b}here](https://example.com/x)",
+            ),
+            // Пункт 8 нетерминален: `[]https://…` не конвертируется, дефолт после скобок снимает at_token_start.
+            (
+                "[]https://example.com/very_long_path_here",
+                "[]https:/\u{200b}/example.\u{200b}com/very_\u{200b}long_path_\u{200b}here",
+            ),
+            // URL не с начала токена не конвертируется (bare-ветка требует at_token_start).
+            ("xhttps://e.co/ab", "xhttps:/\u{200b}/e.co/ab"),
+            // Пункт 10: дефолт вставляет ZWSP в длинный plain-токен.
+            (
+                "_____оченьдлинноеслово_____ещёдлинноеслово",
+                "_____оченьдлинно\u{200b}еслово__\u{200b}___ещёдлинноесло\u{200b}во",
+            ),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(soft_breaks_markdown(input), *expected, "вход: {input:?}");
+        }
+    }
     // Длина = числу символов: ширина текста в тестах упаковки известна точно.
     fn char_w(s: &str) -> f32 {
         s.chars().count() as f32
