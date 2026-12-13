@@ -52,7 +52,7 @@
 "server/crates/server/src/state_pg.rs" = 237
 "server/crates/server/src/task_env_sh_tests.rs" = 520
 "server/crates/server/src/wiki/postgres_wiki.rs" = 301
-"server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 268
+"server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 270
 "server/crates/server/tests/board_pg_contract.rs" = 750
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
 "server/crates/server/tests/common/mod.rs" = 201
@@ -69,7 +69,7 @@
 "server/crates/server/tests/mock_route_coverage.rs" = 261
 "server/crates/server/tests/model_alias_stand_e2e.rs" = 203
 "server/crates/server/tests/oauth_stand_e2e.rs" = 438
-"server/crates/server/tests/question_stand_e2e.rs" = 527
+"server/crates/server/tests/question_stand_e2e.rs" = 545
 "server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 360
 "server/crates/server/tests/semantic_comments.rs" = 484
 "server/crates/server/tests/semantic_contract.rs" = 706

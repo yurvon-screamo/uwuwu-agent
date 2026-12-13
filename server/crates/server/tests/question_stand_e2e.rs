@@ -129,6 +129,24 @@ fn tick_count(log: &Path) -> usize {
 /// Внешняя сессия на моке, видимая union-скану: создаётся и получает
 /// завершённый ход (idle-проба доставки требует finished-ответа).
 async fn create_session(http: &reqwest::Client, mock_port: u16, dir: &Path, title: &str) -> String {
+    // Мок стартует после сервера стенда; первый POST может обогнать
+    // его bind — ждём готовности порта вместо гонки (#2434).
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let ready = http
+            .get(format!("http://127.0.0.1:{mock_port}/api/session?limit=1"))
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await;
+        if ready.is_ok() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "мок не поднялся за 15с на порту {mock_port}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
     let resp = http
         .post(format!("http://127.0.0.1:{mock_port}/api/session"))
         .json(&json!({

@@ -257,6 +257,7 @@ checkout = "/home/operator/uwuwu-agent"
 env_root = "/home/operator/agents-env"
 EOF
 stand_append_runtime_sections "$CONFIG_BOUND"
+stand_append_oauth_section "$CONFIG_BOUND" "$PORT_SRV"
 LOG_MOCK_BOUND="$RUN_DIR/mock-boundary.log"
 LOG_SRV_BOUND="$RUN_DIR/server-boundary.log"
 MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
@@ -311,6 +312,7 @@ CONFIG_MULTI="$RUN_DIR/config.memory-multi.toml"
 sed -e "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|" \
     -e "s|http://127.0.0.1:8098|http://127.0.0.1:$MOCK2_PORT|" \
     ops/config.memory-multi.toml > "$CONFIG_MULTI"
+stand_append_oauth_section "$CONFIG_MULTI" "$PORT_SRV"
 # мок-1 (дефолтный executor): agent-режим — ведёт uwuwu-цикл до Review
 MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
   MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=300 MOCK_VERDICTS="result:approve" \
@@ -332,6 +334,7 @@ sleep 1
 CONFIG_MULTI="$RUN_DIR/config-memory-multi.toml"
 sed "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|; s|http://127.0.0.1:8098|http://127.0.0.1:$MOCK2_PORT|" \
   ops/config.memory-multi.toml > "$CONFIG_MULTI"
+stand_append_oauth_section "$CONFIG_MULTI" "$PORT_SRV"
 UWUWU_SERVER_CONFIG=$CONFIG_MULTI UWUWU_HUB_DRIVER=memory UWUWU_SERVER_MODE=live PORT=$PORT_SRV \
   UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_N:Design;Задачи game-project-mock:2047:Design" \
@@ -457,6 +460,7 @@ print(row.get('id',''))")
 CONFIG_P4="$RUN_DIR/config-memory-p4.toml"
 sed "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|; s|http://127.0.0.1:8090|http://127.0.0.1:$PORT_SRV|" \
   ops/config.memory.toml > "$CONFIG_P4"
+stand_append_oauth_section "$CONFIG_P4" "$PORT_SRV"
 UWUWU_SERVER_CONFIG=$CONFIG_P4 UWUWU_HUB_DRIVER=memory PORT=$PORT_SRV UWUWU_SERVER_MODE=live \
   UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:In Progress" RUST_LOG=info \
@@ -670,6 +674,7 @@ checkout = "/home/operator/uwuwu-agent"
 env_root = "/home/operator/agents-env"
 EOF
 stand_append_runtime_sections "$CONFIG_PREEMPT"
+stand_append_oauth_section "$CONFIG_PREEMPT" "$PORT_SRV"
 rm -f "$STATE"
 LOG_SRV_PRE="$RUN_DIR/server-preempt.log"
 MOCK_MODE=busy MOCK_PORT=$PORT_MOCK MOCK_STEP_MS=1500 \
@@ -799,6 +804,7 @@ checkout = "/home/operator/uwuwu-agent"
 env_root = "/home/operator/agents-env"
 EOF
 stand_append_runtime_sections "$CONFIG_SWEEP"
+stand_append_oauth_section "$CONFIG_SWEEP" "$PORT_SRV"
 # 2049 закрыта 14 суток назад (кандидат), 2050 — сутки назад (свежая);
 # done-сиды не занимают слоты CUP — мок-исполнитель не нужен живым ходам,
 # но sidecar sweeper дергает только хаб (без исполнителя)
@@ -1264,6 +1270,7 @@ checkout = "/home/operator/uwuwu-agent"
 env_root = "/home/operator/agents-env"
 EOF
 stand_append_runtime_sections "$CONFIG_EGC"
+stand_append_oauth_section "$CONFIG_EGC" "$PORT_SRV"
 EGC_SEED="Задачи uwuwu:2060:Done:low:3;Задачи uwuwu:2061:Done:low:0;Задачи uwuwu:2062:Done:low:3"
 
 # 14a: observe-гейт (env_gc_observe = true): кандидаты в логе, команд нет
