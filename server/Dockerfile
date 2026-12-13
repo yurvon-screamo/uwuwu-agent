@@ -45,8 +45,10 @@ COPY config.toml /app/config.toml
 WORKDIR /app
 ENV UWUWU_SERVER_CONFIG=/app/config.toml
 EXPOSE 8090
-# Healthcheck: HTTP-порт жив. /health под bearer-гейтом (401 без токена) —
-# платформенный HTTP-healthcheck не подошёл бы, проверяем TCP; bash /dev/tcp.
+# Healthcheck контейнера: TCP-порт жив. Основной платформенный хелфчек —
+# Railway HTTP GET /health (healthcheckPath сервиса, #2445): деплой без
+# ответа /health не становится SUCCESS (инцидент #2444: crash-loop
+# числился успешным). TCP здесь — лишь локальный/container-уровень.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/8090' || exit 1
 # CMD через thp_off (срез A #1294): prctl PR_SET_THP_DISABLE переживает
