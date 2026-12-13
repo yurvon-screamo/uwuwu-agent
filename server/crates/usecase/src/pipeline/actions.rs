@@ -1037,14 +1037,26 @@ impl TickUseCase {
         out: &mut TickOutcome,
     ) -> UsecaseResult<bool> {
         use crate::ports::PrState;
-        let probe = self
+        let probe = match self
             .prs
             .probe(
                 &board.repo,
                 task.pr().map(|u| u.as_str()),
                 task.branch().map(|b| b.as_str()),
             )
-            .await?;
+            .await
+        {
+            Ok(probe) => probe,
+            Err(e) => {
+                // #2422 (слово владельца): проба отказала — строку в
+                // In Progress, а не вечный Review с одним комментом.
+                // Транзиентность отказа неважна: разработчик чинит на
+                // месте и возвращает строку в ревью сам.
+                self.bounce(board, task, &format!("probe refused: {e}"), out)
+                    .await?;
+                return Ok(false);
+            }
+        };
         if probe.state == PrState::Pending {
             tracing::info!(
                 event = "automerge.pending",
