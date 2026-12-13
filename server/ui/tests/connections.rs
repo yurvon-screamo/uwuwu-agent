@@ -91,6 +91,141 @@ fn registered_reopens_modal_after_close_in_flight() {
     );
 }
 
+/// Удаление с подтверждением (#2375): первичная кнопка модалки
+/// уходит DELETE по client_id; Done(Ok) закрывает подтверждение
+/// и перечитывает список.
+#[test]
+fn delete_confirm_sends_delete_and_done_closes() {
+    let mut ui = UiTest::new(DESKTOP);
+    ui.seed(|app| {
+        app.debug_seed_connections(vec![connection_row(
+            "client-alpha",
+            "Основной клиент",
+            true,
+        )]);
+        app.debug_open_connection_delete("client-alpha", "Основной клиент");
+    });
+    ui.settle();
+    // Заголовок модалки и первичная кнопка носят один текст;
+    // кнопка — в футере, ниже заголовка (accesskit-роли Node не отдаёт).
+    {
+        use egui_kittest::kittest::Queryable;
+        let node = ui
+            .harness
+            .query_all_by_label("Удалить подключение")
+            .max_by(|a, b| a.rect().min.y.partial_cmp(&b.rect().min.y).unwrap())
+            .expect("кнопка подтверждения удаления");
+        node.click();
+    }
+    ui.settle();
+    assert!(
+        ui.request_paths()
+            .iter()
+            .any(|p| p == "DELETE /api/oauth-clients/client-alpha"),
+        "подтверждение уходит DELETE: {:?}",
+        ui.request_paths()
+    );
+    ui.inject(Msg::Done(Ok(serde_json::json!({ "ok": true }))));
+    ui.settle();
+    assert!(
+        !ui.has_label_contains("Токены подключения будут отозваны"),
+        "Done(Ok) закрыл подтверждение удаления"
+    );
+    assert!(
+        ui.request_paths()
+            .iter()
+            .any(|p| p == "GET /api/oauth-clients"),
+        "после удаления список перечитывается: {:?}",
+        ui.request_paths()
+    );
+}
+
+/// Отмена подтверждения (#2375): DELETE не уходит, модалка
+/// закрывается, строка остаётся.
+#[test]
+fn delete_cancel_sends_nothing() {
+    let mut ui = UiTest::new(DESKTOP);
+    ui.seed(|app| {
+        app.debug_seed_connections(vec![connection_row(
+            "client-alpha",
+            "Основной клиент",
+            true,
+        )]);
+        app.debug_open_connection_delete("client-alpha", "Основной клиент");
+    });
+    ui.settle();
+    ui.click_label("Отмена");
+    assert!(
+        !ui.request_paths().iter().any(|p| p.starts_with("DELETE")),
+        "отмена не удаляет: {:?}",
+        ui.request_paths()
+    );
+    assert!(
+        !ui.has_label_contains("Токены подключения будут отозваны"),
+        "модалка закрыта после отмены"
+    );
+    assert!(
+        ui.has_label_contains("Основной клиент"),
+        "строка подключения осталась в списке"
+    );
+}
+
+/// Отказ регистрации (#2375, табличный сценарий): Done(Err)
+/// держит модалку открытой, ввод цел, текст ошибки сервера
+/// виден внутри модалки.
+#[test]
+fn register_failure_keeps_modal_and_input() {
+    let mut ui = UiTest::new(DESKTOP);
+    ui.seed(|app| {
+        app.debug_seed_connections(vec![]);
+        app.debug_open_connection_register();
+    });
+    ui.settle();
+    ui.click_label("Зарегистрировать");
+    ui.inject(Msg::Done(Err(
+        "HTTP 400: {\"error\":\"Адрес переадресации не проходит политику сервера\"}".to_string(),
+    )));
+    ui.settle();
+    assert!(
+        ui.has_label_contains("политику сервера"),
+        "текст отказа виден в модалке"
+    );
+    assert!(
+        !ui.has_label_contains("HTTP 400"),
+        "сырой статус не протекает в статус-строку: ошибка живёт в модалке"
+    );
+    assert!(
+        ui.has_label_contains("Зарегистрировать"),
+        "модалка осталась открытой после отказа"
+    );
+    assert!(
+        ui.has_value("Тестовое подключение"),
+        "введённое имя не потеряно"
+    );
+}
+
+/// Экран ошибки загрузки (#2375): «Повторить» заново читает список.
+#[test]
+fn failed_list_retry_reloads() {
+    let mut ui = UiTest::new(DESKTOP);
+    ui.seed(|app| {
+        app.debug_open_connections_error("Контур OAuth на этом сервере недоступен.");
+    });
+    ui.settle();
+    assert!(
+        ui.has_label_contains("недоступен"),
+        "текст ошибки виден до повтора"
+    );
+    ui.click_label("Повторить");
+    assert!(
+        ui.request_paths()
+            .iter()
+            .any(|p| p == "GET /api/oauth-clients"),
+        "повтор читает список заново: {:?}",
+        ui.request_paths()
+    );
+}
+
 #[test]
 fn open_register_modal_blocks_poll() {
     let mut ui = UiTest::new(DESKTOP);

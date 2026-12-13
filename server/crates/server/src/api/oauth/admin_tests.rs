@@ -251,3 +251,88 @@ async fn admin_cap_is_conflict() {
         "подстрока cap — ещё не кап (ревью #2375)"
     );
 }
+
+/// Скоупы вне потолка конфига (#2375, таблица С1): отказ —
+/// 400 человеческим текстом, а не 401/500, и запись в реестре
+/// не создаётся. Сценарий «отказы регистрации различимы» из
+/// тела задачи, которого у разработчика не было.
+#[tokio::test]
+async fn admin_scope_above_ceiling_is_human_400() {
+    let holder = crate::api::oauth::support::test_dir("admin-scopes-2375");
+    let (app, _state) = stand(&holder.path().join("state.json")).await;
+    let res = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            "/api/oauth-clients",
+            true,
+            Some(r#"{"redirect_uris":["https://example.com/cb"],"scopes":"admin:super"}"#),
+        ))
+        .await
+        .unwrap();
+    let (status, v) = body_json(res).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+    let text = v["error"].as_str().expect("человеческий текст ошибки");
+    assert!(!text.is_empty() && !text.contains("401"), "{v}");
+    // Реестр не изменился: запись не создана.
+    let res = app
+        .clone()
+        .oneshot(req("GET", "/api/oauth-clients", true, None))
+        .await
+        .unwrap();
+    let (_, v) = body_json(res).await;
+    assert_eq!(v["clients"].as_array().unwrap().len(), 0, "{v}");
+}
+
+/// Контур без секции oauth (поле None, #2375 С1): за кукой гейта
+/// все три маршрута отвечают 404 «oauth unavailable», а без куки
+/// по-прежнему 401 — гейт старше недоступности.
+#[tokio::test]
+async fn admin_oauth_unavailable_is_404_behind_gate() {
+    let clock: Arc<dyn uwuwu_usecase::Clock> =
+        Arc::new(crate::api::oauth::support::FakeClock::new(1_000));
+    let state = Arc::new(AppState {
+        mode: "observe",
+        wiki_db: None,
+        gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
+        login_password: None,
+        web_login_limiter: Arc::new(crate::api::oauth::IpLimiter::new(10, 15 * 60_000, clock)),
+        ui: None,
+        attachments: None,
+        oauth: None,
+    });
+    let app = crate::api::http::router(state);
+    for (m, u, b, cookie, want) in [
+        (
+            "GET",
+            "/api/oauth-clients",
+            None,
+            true,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "POST",
+            "/api/oauth-clients",
+            Some(r#"{"redirect_uris":["https://example.com/cb"]}"#),
+            true,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "DELETE",
+            "/api/oauth-clients/whatever",
+            None,
+            true,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "GET",
+            "/api/oauth-clients",
+            None,
+            false,
+            StatusCode::UNAUTHORIZED,
+        ),
+    ] {
+        let res = app.clone().oneshot(req(m, u, cookie, b)).await.unwrap();
+        assert_eq!(res.status(), want, "{m} {u} cookie={cookie}");
+    }
+}
