@@ -14,6 +14,7 @@ pub(crate) mod ui_attachments;
 pub(crate) mod ui_card;
 pub(crate) mod ui_comment;
 pub(crate) mod ui_crons;
+pub(crate) mod ui_devices;
 pub(crate) mod ui_goals;
 pub(crate) mod ui_repair;
 pub(crate) mod ui_write;

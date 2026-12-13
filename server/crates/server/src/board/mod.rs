@@ -5,6 +5,7 @@
 pub mod attachments;
 pub mod comments_channel;
 pub mod fields;
+pub mod fields_devices;
 pub mod fields_goals;
 pub mod fields_store;
 pub mod repo;
