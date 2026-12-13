@@ -32,17 +32,11 @@ fn schedule_ui(size: egui::Vec2, crons: Vec<uwuwu_ui::api::CronRow>) -> UiTest {
 fn assert_inside(ui: &UiTest, viewport: egui::Vec2, label: &str) {
     let rect = ui.rect_label(label);
     assert!(
-        rect.left() >= -1.0 && rect.right() <= viewport.x + 1.0,
-        "«{label}» срезано краем вьюпорта: left={} right={} width={}",
-        rect.left(),
-        rect.right(),
-        viewport.x
-    );
-    assert!(
-        rect.top() >= -1.0 && rect.bottom() <= viewport.y + 1.0,
-        "«{label}» вне вьюпорта по вертикали: top={} bottom={}",
-        rect.top(),
-        rect.bottom()
+        rect.left() >= -1.0
+            && rect.right() <= viewport.x + 1.0
+            && rect.top() >= -1.0
+            && rect.bottom() <= viewport.y + 1.0,
+        "«{label}» срезано краем вьюпорта {viewport:?}: {rect:?}"
     );
 }
 
