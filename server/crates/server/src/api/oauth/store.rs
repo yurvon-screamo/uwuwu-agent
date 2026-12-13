@@ -106,6 +106,15 @@ impl FileClientStore {
         }
     }
 
+    /// Список регистраций из файла под тем же `write_lock`, что
+    /// запись и удаление (#2375): чтение из стора, а не из файла
+    /// в обход памяти.
+    pub async fn list_clients(&self) -> Result<Vec<super::file::ClientRow>, StorageError> {
+        let _guard = self.write_lock.lock().await;
+        let file = read_clients(&self.path).map_err(logged)?;
+        Ok(file.clients.into_values().collect())
+    }
+
     /// Свип под уже взятым локом: общую точку вызывают put и sweep.
     /// Чистит файл и память разом — иначе «просрочка» живёт в inner.
     pub(crate) async fn sweep_locked(&self) -> Result<(), StorageError> {

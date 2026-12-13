@@ -1,4 +1,19 @@
-use uwuwu_ui::api::{AttachmentRow, CommentRow, CronRow, GoalRow, TaskCard, TaskRow};
+use uwuwu_ui::api::{
+    AttachmentRow, CommentRow, ConnectionRow, CronRow, GoalRow, TaskCard, TaskRow,
+};
+
+pub fn connection_row(client_id: &str, name: &str, authorized: bool) -> ConnectionRow {
+    ConnectionRow {
+        client_id: client_id.into(),
+        name: name.into(),
+        redirect_uris: vec!["https://example.com/callback".into()],
+        allowed_scopes: vec!["mcp:tools".into()],
+        default_scopes: vec!["mcp:tools".into()],
+        grant_types: vec!["authorization_code".into(), "refresh_token".into()],
+        authorized,
+        updated_ms: 1_700_000_000_000,
+    }
+}
 
 pub fn task_row(number: i64, title: &str, status: &str) -> TaskRow {
     TaskRow {

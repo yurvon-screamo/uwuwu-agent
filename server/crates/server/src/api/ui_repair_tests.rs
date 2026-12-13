@@ -128,6 +128,7 @@ async fn delete_with_attachment_links_to_task_and_reason_comment() {
             )),
             ui: Some(ui_state),
             attachments: Some(att.clone()),
+            oauth: None,
         });
         let app = crate::api::http::router(state);
         let url_text = att.public_url(&placed.id).expect("url");
