@@ -29,6 +29,8 @@ const EV_SPAWNED: &str = "analys_review.spawned";
 const EV_REUSED: &str = "analys_review.reused";
 const EV_COMPACTED: &str = "analys_review.compacted";
 const PROJECT: &str = "stand";
+/// Доска стенда: дефолт конфига — «Задачи {project}» (config.rs); сид-тег
+/// обязан совпадать с именем доски, иначе строка невидима (#2434).
 const BOARD: &str = "Задачи stand";
 const MODEL: &str = "zai-coding-plan/glm-5.4#high";
 
