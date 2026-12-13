@@ -411,12 +411,36 @@ pub async fn spawn_stand_tweaked(
         .stderr(Stdio::from(mock_log))
         .spawn()
         .expect("spawn mock_opencode");
+    // Как и у сервера выше, мок под KillOnDrop до передачи в Stand:
+    // падение этой пробы при unwind не оставляет мока-сироты.
+    let mut mock_guard = KillOnDrop { child: Some(mock) };
+    // Готовность мока: spawn() не означает bind — первые обращения стенда
+    // к моку (создание внешней сессии #2007) иначе упираются в
+    // connection refused гонкой старта. Проба — листинг сессий.
+    let mock_deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let ready = http
+            .get(format!("http://127.0.0.1:{mock_port}/api/session?limit=1"))
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok_and(|resp| resp.status().is_success());
+        if ready {
+            break;
+        }
+        assert!(
+            Instant::now() < mock_deadline,
+            "мок стенда не поднялся\n{}",
+            log_tail(&dir.join("mock.log"))
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 
     // Дальше владение у Stand: гарды снимаются, дети переезжают в него.
     keep_guard.armed = false;
     Stand {
         dir: dir.to_path_buf(),
-        mock,
+        mock: mock_guard.child.take().expect("мок ещё под гардом"),
         server: server_guard.child.take().expect("server ещё под гардом"),
         port: server_port,
         mock_port,

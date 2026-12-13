@@ -14,6 +14,11 @@ fn app_with(att: Arc<AttachmentUseCase>) -> axum::Router {
         wiki_db: None,
         gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
         login_password: None,
+        web_login_limiter: Arc::new(crate::api::oauth::IpLimiter::new(
+            10,
+            900_000,
+            Arc::new(crate::clock::SystemClock),
+        )),
         ui: None,
         attachments: Some(att),
     });

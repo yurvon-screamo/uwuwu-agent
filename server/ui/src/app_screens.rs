@@ -1,0 +1,377 @@
+//! Экраны Login и Projects общего UI (#2416): вход частью приложения
+//! (не отдельный HTML) и общий список проектов по макету Stitch.
+//! Данные реальные (NFT-1): поле «Логин», счётчик попыток и бейдж
+//! «активен» не рендерятся — таких данных у сервера нет (план #2416).
+
+use super::app::{App, ProjectsLoad, Screen};
+use crate::app_views::content_width;
+use crate::theme;
+use crate::widgets;
+use egui::{RichText, ScrollArea};
+
+impl App {
+    /// Экран входа (#2416): центрированная панель, только пароль
+    /// (под паролем бэкенд знает пароль из env), Enter отправляет.
+    pub(crate) fn login_view(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme::BG))
+            .show(ui, |ui| {
+                crate::backdrop::paint(ui.painter(), ui.max_rect());
+                ui.vertical(|ui| {
+                    ui.add_space((ui.available_height() * 0.28).clamp(16.0, 220.0));
+                    // Центрирование колонки по образцу page_scroll (#2416):
+                    // vertical_centered ширину вложенного vertical не держит.
+                    let w = 360.0f32.min(ui.available_width());
+                    let side = ((ui.available_width() - w) / 2.0).max(0.0);
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(side);
+                        ui.vertical(|ui| {
+                            ui.set_width(w);
+                            widgets::eyebrow(ui, "◈", "UWUWU");
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("Вход").size(28.0).strong().color(theme::TEXT));
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("Пароль открывает интерфейс.").color(theme::TEXT_DIM),
+                            );
+                            ui.add_space(16.0);
+                            self.login_form(ui);
+                        });
+                    });
+                });
+            });
+    }
+
+    /// Поле пароля, кнопка и ошибка экрана входа (#2416).
+    fn login_form(&mut self, ui: &mut egui::Ui) {
+        let lab = widgets::field_label(ui, "Пароль");
+        let edit = egui::TextEdit::singleline(&mut self.login_password)
+            .password(true)
+            .hint_text("Пароль")
+            .desired_width(f32::INFINITY);
+        let resp = ui.add(edit).labelled_by(lab.id);
+        let enter = resp.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter));
+        ui.add_space(12.0);
+        let can = !self.login_password.is_empty() && !self.login_pending;
+        let text = if self.login_pending {
+            "Вход…"
+        } else {
+            "Войти"
+        };
+        let clicked = widgets::primary_button_enabled(ui, text, can, None);
+        if clicked || (enter && can) {
+            self.submit_login();
+        }
+        if let Some(err) = &self.login_error {
+            ui.add_space(10.0);
+            ui.label(RichText::new(err.clone()).color(theme::ERROR));
+        }
+    }
+
+    fn submit_login(&mut self) {
+        if self.login_password.is_empty() || self.login_pending {
+            return;
+        }
+        self.login_pending = true;
+        self.login_error = None;
+        let password = self.login_password.clone();
+        self.api.spawn_login(self.tx(), password);
+    }
+
+    /// Пришёл список проектов (#2416): Loaded, проект по умолчанию;
+    /// доска грузится при открытии проекта, не фоном под списком.
+    pub(crate) fn on_projects_list(&mut self, list: Vec<crate::api::ProjectRow>) {
+        self.projects_in_flight = false;
+        self.poll_in_flight = false;
+        self.projects = list;
+        self.projects_load = ProjectsLoad::Loaded;
+        self.ensure_default_project();
+        if self.screen == Screen::Workspace {
+            self.refresh_board();
+        }
+    }
+
+    /// Ответ экрана входа (#2416): успех уводит в список проектов
+    /// с перечитыванием, ошибка остаётся текстом под формой.
+    pub(crate) fn on_login_result(&mut self, result: Result<(), String>) {
+        self.login_pending = false;
+        match result {
+            Ok(()) => {
+                self.login_error = None;
+                self.login_password.clear();
+                self.screen = Screen::Projects;
+                self.projects_load = ProjectsLoad::Loading;
+                self.refresh_projects();
+            }
+            Err(e) => {
+                self.login_error = Some(e);
+                self.screen = Screen::Login;
+            }
+        }
+    }
+
+    /// Выход выполнен (#2416): экран логина, поля и полётные флаги
+    /// очищены, следующий вход перечитает список с Loading.
+    pub(crate) fn on_logged_out(&mut self) {
+        self.screen = Screen::Login;
+        self.login_pending = false;
+        self.login_error = None;
+        self.login_password.clear();
+        self.save_pending = None;
+        self.poll_in_flight = false;
+        self.projects_in_flight = false;
+        self.awaiting_comment = false;
+        self.comment_text.clear();
+        self.reply_to = None;
+        self.card = None;
+        self.project_selector_open = false;
+        self.projects_load = ProjectsLoad::Loading;
+    }
+
+    /// Ошибка Done(Err) (#2416): Some(ошибка) — не обработана здесь,
+    /// вызывающий решает про автоопрос/статус-строку; None — поглощена.
+    /// Центральный 401-контур (C2) поглощает всё, кроме экрана Login.
+    /// Ошибка списка поглощается только на экране Projects: инвариант —
+    /// там в полёте только само чтение списка (доска/мутации живут в
+    /// Workspace), поэтому чужие флаги по одному bool не сбрасываются
+    /// (ревью #2416, Low про гонку флагов).
+    pub(crate) fn on_done_error(&mut self, e: String) -> Option<String> {
+        if e.starts_with("HTTP 401") && self.screen != Screen::Login {
+            self.enter_login_on_401();
+            return None;
+        }
+        self.awaiting_comment = false;
+        self.save_pending = None;
+        if self.screen == Screen::Projects && self.projects_in_flight {
+            self.projects_in_flight = false;
+            self.poll_in_flight = false;
+            self.projects_load = ProjectsLoad::Failed(e);
+            return None;
+        }
+        Some(e)
+    }
+
+    /// Успешная мутация (#2368/#2416): модалка сохранения закрывается
+    /// только по успеху, все списки перечитываются. Вынесено из poll
+    /// в app_screens, чтобы вернуть poll под порог сложности qlty.
+    pub(crate) fn on_done_ok(&mut self) {
+        use super::app::SaveKind;
+        self.status_line = "Готово".into();
+        if self.awaiting_comment {
+            self.comment_text.clear();
+            self.comment_attach.clear();
+            self.reply_to = None;
+            self.awaiting_comment = false;
+        }
+        match self.save_pending.take() {
+            Some(SaveKind::NewTask) => {
+                self.new_task.open = false;
+                self.new_task.attach_statement.clear();
+                self.new_task.attach_result.clear();
+            }
+            Some(SaveKind::Goal) => {
+                self.goal_modal.open = false;
+                self.goal_modal.attach.clear();
+            }
+            Some(SaveKind::Cron) => {
+                self.cron_modal.open = false;
+                self.cron_modal.attach.clear();
+            }
+            Some(SaveKind::Reason) => {
+                if self.reason_modal.action == "delete" {
+                    self.card = None;
+                }
+                self.reason_modal.open = false;
+                self.reason_modal.attach.clear();
+            }
+            None => {}
+        }
+        self.refresh_board();
+        self.refresh_goals();
+        self.refresh_crons();
+        if let Some(card) = &self.card {
+            let n = card.number;
+            self.api.spawn_card(self.tx(), n);
+        }
+    }
+
+    /// Шапка экрана проектов (#2416): ◈ uwuwu, «Проекты» активной,
+    /// «Выйти» справа. Пункты Устройства/Опыт/OAuth не рендерятся
+    /// мёртвыми кнопками — это контуры #2415/#2414/#2375.
+    pub(crate) fn projects_top_bar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("projects_top")
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::alpha(theme::SURFACE_LOW, 217))
+                    .inner_margin(egui::Margin::symmetric(16, 10)),
+            )
+            .show(ui, |ui| {
+                crate::backdrop::paint(ui.painter(), ui.max_rect());
+                ui.painter().rect_filled(
+                    ui.max_rect(),
+                    egui::CornerRadius::ZERO,
+                    theme::alpha(theme::SURFACE_LOW, 175),
+                );
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("◈ ")
+                            .monospace()
+                            .size(15.0)
+                            .color(theme::MINT),
+                    );
+                    ui.label(
+                        RichText::new("UWUWU")
+                            .monospace()
+                            .size(15.0)
+                            .strong()
+                            .color(theme::MINT),
+                    );
+                    ui.separator();
+                    let btn = egui::Button::new(RichText::new("Проекты").color(theme::TEXT))
+                        .fill(theme::SURFACE_HIGHEST)
+                        .stroke(egui::Stroke::NONE)
+                        .corner_radius(egui::CornerRadius::ZERO);
+                    ui.add(btn);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let out = egui::Button::new(RichText::new("Выйти").color(theme::TEXT_DIM))
+                            .fill(egui::Color32::TRANSPARENT)
+                            .stroke(egui::Stroke::NONE);
+                        if ui.add(out).clicked() {
+                            self.api.spawn_logout(self.tx());
+                        }
+                    });
+                });
+            });
+    }
+
+    /// Общий список проектов (#2416): заголовок со счётчиком, сетка
+    /// карточек в ScrollArea; состояния Loading/Failed/пусто — по C3.
+    pub(crate) fn projects_view(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
+            .show(ui, |ui| {
+                crate::backdrop::paint(ui.painter(), ui.max_rect());
+                ScrollArea::vertical()
+                    .id_salt("projects_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let w = content_width(ui.available_width());
+                        let side = ((ui.available_width() - w) / 2.0).max(0.0);
+                        ui.horizontal_top(|ui| {
+                            ui.add_space(side);
+                            ui.vertical(|ui| {
+                                ui.set_width(w);
+                                self.projects_body(ui);
+                            });
+                        });
+                    });
+            });
+    }
+
+    fn projects_body(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(20.0);
+        widgets::eyebrow(ui, "◈", "ПРОЕКТЫ");
+        ui.add_space(6.0);
+        match &self.projects_load {
+            ProjectsLoad::Loading => {
+                ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
+            }
+            ProjectsLoad::Failed(e) => {
+                // Человеческий текст, не сырая транспортная строка (ревью #2416).
+                let err = crate::api::projects_error_text(e);
+                ui.label(RichText::new(err).color(theme::ERROR));
+                ui.add_space(10.0);
+                if widgets::ghost_button(ui, "Повторить") {
+                    self.projects_load = ProjectsLoad::Loading;
+                    self.refresh_projects();
+                }
+            }
+            ProjectsLoad::Loaded => {
+                let n = self.projects.len();
+                ui.label(
+                    RichText::new(widgets::plural(n, "проект", "проекта", "проектов"))
+                        .size(24.0)
+                        .strong()
+                        .color(theme::TEXT),
+                );
+                ui.add_space(16.0);
+                if n == 0 {
+                    self.projects_empty(ui);
+                } else {
+                    self.projects_grid(ui);
+                }
+            }
+        }
+    }
+
+    /// Пустое состояние (#2416): без кнопки создания — модалка и
+    /// реестр проектов — объём #2424.
+    fn projects_empty(&self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(40.0);
+            ui.label(RichText::new("◈").monospace().size(32.0).color(theme::MINT));
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new("Нет активных проектов")
+                    .size(18.0)
+                    .strong()
+                    .color(theme::TEXT),
+            );
+            ui.add_space(6.0);
+            ui.label(RichText::new("Проекты настраиваются на сервере").color(theme::TEXT_DIM));
+        });
+    }
+
+    fn projects_grid(&mut self, ui: &mut egui::Ui) {
+        let cols = if ui.available_width() >= 900.0 { 2 } else { 1 };
+        let cell_w = (ui.available_width() - 16.0 * (cols as f32 - 1.0)) / cols as f32;
+        let projects = self.projects.clone();
+        let mut opened: Option<String> = None;
+        egui::Grid::new("projects_grid")
+            .num_columns(cols)
+            .spacing([16.0, 16.0])
+            .show(ui, |ui| {
+                for (i, p) in projects.iter().enumerate() {
+                    // Карточка — Frame на всю ячейку с левой подписью и
+                    // паддингом макета (#2416 Low-раунд): egui Button
+                    // центрирует текст, а клик по всей площади карточки
+                    // даёт interact по rect фрейма поверх подписи.
+                    let label = RichText::new(projects_card_label(p))
+                        .monospace()
+                        .color(theme::TEXT);
+                    let inner = egui::Frame::new()
+                        .fill(theme::SURFACE)
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .inner_margin(egui::Margin::same(16))
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .show(ui, |ui| {
+                            ui.set_width(cell_w - 32.0);
+                            ui.set_min_height(20.0);
+                            ui.selectable_label(false, label).clicked()
+                        });
+                    let frame_clicked = inner.response.interact(egui::Sense::click()).clicked();
+                    if inner.inner || frame_clicked {
+                        opened = Some(p.name.clone());
+                    }
+                    // end_row безусловен по последней колонке: в одноколоночной
+                    // сетке Grid сам строку не переносит (H1 ревью #2416).
+                    if (i + 1) % cols == 0 {
+                        ui.end_row();
+                    }
+                }
+            });
+        if let Some(name) = opened {
+            self.open_project(name);
+        }
+    }
+}
+
+/// Подпись карточки проекта: ◈ + имя моношириной, описание — строкой
+/// ниже приглушённым (пустое у конфиг-проектов не рендерится в текст).
+fn projects_card_label(p: &crate::api::ProjectRow) -> String {
+    if p.description.is_empty() {
+        format!("◈ {}", p.name)
+    } else {
+        format!("◈ {}\n{}", p.name, p.description)
+    }
+}

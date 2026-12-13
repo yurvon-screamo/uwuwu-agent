@@ -32,6 +32,25 @@ mod ui_attachments {
     }
     use axum::response::IntoResponse as _;
 }
+/// Заглушка зеркала oauth (#2383): AppState держит IpLimiter, тесты
+/// маршрута вики лимитер не дёргают — конструктор пустой.
+#[allow(dead_code)]
+mod oauth {
+    pub struct IpLimiter {}
+    impl IpLimiter {
+        pub fn new<T>(_limit: u32, _window_ms: u64, _clock: std::sync::Arc<T>) -> Self {
+            Self {}
+        }
+    }
+    pub mod support {
+        pub struct FakeClock {}
+        impl FakeClock {
+            pub fn new(_start_ms: u64) -> Self {
+                Self {}
+            }
+        }
+    }
+}
 /// Заглушка зеркала login-роутов (#2366): тесты маршрута вики UI не трогают.
 #[allow(dead_code)]
 mod login {
@@ -92,6 +111,7 @@ async fn seeded_app() -> Option<(axum::Router, search::support::PgTest)> {
         wiki_db: Some(pg.pool.clone()),
         gate_cookie: Some(Arc::new("oc_gate=xyz".into())),
         login_password: None,
+        web_login_limiter: Arc::new(oauth::IpLimiter {}),
         ui: None,
         attachments: None,
     });

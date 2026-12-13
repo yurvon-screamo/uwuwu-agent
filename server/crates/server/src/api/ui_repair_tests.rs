@@ -121,6 +121,11 @@ async fn delete_with_attachment_links_to_task_and_reason_comment() {
             wiki_db: None,
             gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
             login_password: None,
+            web_login_limiter: Arc::new(crate::api::oauth::IpLimiter::new(
+                10,
+                900_000,
+                Arc::new(crate::clock::SystemClock),
+            )),
             ui: Some(ui_state),
             attachments: Some(att.clone()),
         });

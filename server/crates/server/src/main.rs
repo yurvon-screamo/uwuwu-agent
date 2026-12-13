@@ -955,6 +955,11 @@ async fn run(
         wiki_db: wiki_pool.clone(),
         gate_cookie: secrets.opencode_gate_cookie.clone().map(Arc::new),
         login_password: secrets.opencode_password.clone().map(Arc::new),
+        web_login_limiter: Arc::new(api::oauth::IpLimiter::new(
+            cfg.api.web_login_limit,
+            cfg.api.web_login_window_min.saturating_mul(60_000),
+            clock.clone(),
+        )),
         ui: ui_state,
         attachments: attachments_ready.then(|| attachments_usecase.clone()),
     });
