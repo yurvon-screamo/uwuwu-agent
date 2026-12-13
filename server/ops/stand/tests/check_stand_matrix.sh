@@ -14,8 +14,14 @@ TESTS_DIR="$ROOT/server/crates/server/tests"
 actual="$(find "$TESTS_DIR" -maxdepth 1 -name '*_stand_e2e.rs' -printf '%f\n' 2>/dev/null | sed 's/\.rs$//' | sort)"
 listed="$(awk 'NF && $1 !~ /^#/ {print $1}' "$MATRIX" | sort)"
 tiers_bad="$(awk 'NF && $1 !~ /^#/ && $2 != "smoke" && $2 != "full" {print $0}' "$MATRIX")"
+fields_bad="$(awk 'NF && $1 !~ /^#/ && NF != 2 {print $0}' "$MATRIX")"
 
 fail=0
+if [ -n "$fields_bad" ]; then
+  echo "строки матрицы не формата «stem tier» (ровно два поля):" >&2
+  echo "$fields_bad" >&2
+  fail=1
+fi
 if [ -n "$tiers_bad" ]; then
   echo "строки матрицы с tier вне smoke/full:" >&2
   echo "$tiers_bad" >&2
