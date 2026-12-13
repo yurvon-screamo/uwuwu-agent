@@ -46,6 +46,86 @@ fn base_fresh_transient_statuses_are_infrastructure_only() {
 }
 
 #[test]
+fn decode_response_gherr_failures_are_pr_transient() {
+    // #2466 (тестер): gherr-классифицированный отказ на границе
+    // GitHub-адаптера (403 permission, 429 secondary, 403 core) —
+    // PrTransient: проба не узнала состояние PR, bounce ложен.
+    // Мутация-пин: возврат ветки в Pr краснит этот тест, хотя
+    // classify_probe_status и usecase-фейки остаются зелёными.
+    use reqwest::header::{HeaderMap, HeaderValue};
+    use reqwest::StatusCode;
+
+    let headers = |pairs: &[(&'static str, &'static str)]| -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, HeaderValue::from_str(v).unwrap());
+        }
+        h
+    };
+    let cases: Vec<(StatusCode, HeaderMap, &str)> = vec![
+        (
+            StatusCode::FORBIDDEN,
+            headers(&[]),
+            "HTTP 403 (not rate limit)",
+        ),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            headers(&[("retry-after", "120")]),
+            "Retry-After 120s",
+        ),
+        (
+            StatusCode::FORBIDDEN,
+            headers(&[
+                ("x-ratelimit-remaining", "0"),
+                ("x-ratelimit-reset", "1893456000"),
+            ]),
+            "rate limit (core)",
+        ),
+    ];
+    for (status, hdrs, needle) in cases {
+        let err = decode_response(status, hdrs, "{}".to_string(), "pr gate pulls/748")
+            .expect_err("gherr-отказ — ошибка адаптера");
+        assert!(
+            err.is_pr_transient(),
+            "status={status}: ожидался PrTransient, получено {err:?}"
+        );
+        assert!(
+            err.to_string().contains("pr gate pulls/748") && err.to_string().contains(needle),
+            "причина gherr доходит до текста ошибки: {err}"
+        );
+    }
+}
+
+#[test]
+fn decode_response_passes_non_gherr_statuses_to_caller_classification() {
+    // #2466 (тестер): не-gherr статусы (401/500) decode_response не
+    // превращает в ошибку — их классифицирует вызывающая проба
+    // (classify_probe_status → PrTransient в probe_pull). Ошибка Pr
+    // прямо здесь вернула бы ложный bounce инстанса #2391.
+    use reqwest::header::HeaderMap;
+    use reqwest::StatusCode;
+    use serde_json::json;
+
+    let value = decode_response(
+        StatusCode::UNAUTHORIZED,
+        HeaderMap::new(),
+        "{\"message\":\"Bad credentials\"}".to_string(),
+        "pr gate pulls/748",
+    )
+    .expect("401 без gherr-признаков декодируется вызывающему");
+    assert_eq!(value, json!({ "message": "Bad credentials" }));
+
+    let empty = decode_response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        HeaderMap::new(),
+        String::new(),
+        "pr gate pulls/748",
+    )
+    .expect("пустое тело 500 декодируется вызывающему");
+    assert_eq!(empty, serde_json::Value::Null);
+}
+
+#[test]
 fn pick_branch_pr_prefers_open_over_closed() {
     // #1519, ревью Common: state=all — открытый PR предпочтительнее
     // закрытых/смерженных предшественников той же ветки
