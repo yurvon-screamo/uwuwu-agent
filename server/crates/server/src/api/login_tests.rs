@@ -66,8 +66,10 @@ async fn form_and_wrong_and_right_password() {
         )
         .await
         .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    assert!(body_text(res).await.contains("name=\"password\""));
+    // #2416: отдельного HTML-документа логина больше нет — GET /login
+    // редиректит на `/` (шелл покажет экран входа или приложение).
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+    assert_eq!(res.headers().get(header::LOCATION).unwrap(), "/");
 
     let res = app(Some("секрет"))
         .oneshot(
@@ -201,6 +203,149 @@ async fn window_expiry_reopens_login() {
         StatusCode::SEE_OTHER,
         "окно истекло — сверка снова работает"
     );
+}
+
+async fn post_json(app: &Router, body: &str, ip: &str) -> axum::http::Response<Body> {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/login")
+                .header("content-type", "application/json")
+                .header("x-real-ip", ip)
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+/// #2416, таблица JSON-контракта: успех с кукой и next, 401 на
+/// неверном/пустом пароле без куки, 400 на битом JSON и
+/// нестроковом/отсутствующем password, sanitize next.
+#[tokio::test]
+async fn json_login_contract() {
+    let res = post_json(&app(Some("sekret")), r#"{"password":"sekret"}"#, "1.2.3.4").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let set_cookie = res
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(set_cookie.starts_with("oc_gate="), "{set_cookie}");
+    assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
+    let text = body_text(res).await;
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["next"], "/", "next по умолчанию — корень: {text}");
+
+    let res = post_json(
+        &app(Some("sekret")),
+        r#"{"password":"sekret","next":"/board"}"#,
+        "1.2.3.4",
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let text = body_text(res).await;
+    assert!(
+        text.contains("\"next\":\"/board\""),
+        "допустимый next сохранён: {text}"
+    );
+
+    let res = post_json(
+        &app(Some("sekret")),
+        r#"{"password":"sekret","next":"//evil.example"}"#,
+        "1.2.3.4",
+    )
+    .await;
+    let text = body_text(res).await;
+    assert!(
+        text.contains("\"next\":\"/\""),
+        "внешний next срезан до корня: {text}"
+    );
+
+    for body in [r#"{"password":"wrong"}"#, r#"{"password":""}"#] {
+        let res = post_json(&app(Some("sekret")), body, "1.2.3.4").await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{body}");
+        assert!(res.headers().get(header::SET_COOKIE).is_none(), "{body}");
+        let text = body_text(res).await;
+        assert!(
+            text.contains("Неверный пароль"),
+            "401 текстом ошибки: {text}"
+        );
+    }
+
+    for body in ["{not json", r#"{"next":"/"}"#, r#"{"password":123}"#] {
+        let res = post_json(&app(Some("sekret")), body, "1.2.3.4").await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{body}");
+        let text = body_text(res).await;
+        assert!(text.contains("bad request"), "400: {text}");
+    }
+}
+
+/// #2416 + #2383: JSON-ветка и форма делят один инстанс лимитера —
+/// исчерпание окна формой блокирует JSON и наоборот (429 + Retry-After).
+#[tokio::test]
+async fn json_login_shares_limiter_with_form() {
+    let app = app_with_limiter(Some("sekret"), 1, 15 * 60_000, Arc::new(FakeClock::new(0)));
+    assert_eq!(
+        post_password(&app, "wrong", "9.9.9.9").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let res = post_json(&app, r#"{"password":"sekret"}"#, "9.9.9.9").await;
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        res.headers()
+            .get(header::RETRY_AFTER)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "900"
+    );
+    let text = body_text(res).await;
+    assert!(text.contains("rate limited"), "429 JSON-телом: {text}");
+    // JSON-попытка с другого IP доходит до сверки и сбрасывает окно.
+    let res = post_json(&app, r#"{"password":"sekret"}"#, "8.8.8.8").await;
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+/// #2416: JSON-логин без настройки на сервере — честный 503.
+#[tokio::test]
+async fn json_login_unconfigured_is_503() {
+    let res = post_json(&app(None), r#"{"password":"x"}"#, "1.2.3.4").await;
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let text = body_text(res).await;
+    assert!(text.contains("не настроен"), "{text}");
+}
+
+/// #2416: POST /logout сбрасывает куку гейта (Max-Age=0, те же атрибуты).
+#[tokio::test]
+async fn logout_clears_gate_cookie() {
+    let res = app(Some("sekret"))
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/logout")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let set_cookie = res
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(set_cookie.starts_with("oc_gate=;"), "{set_cookie}");
+    assert!(set_cookie.contains("Max-Age=0"), "{set_cookie}");
+    assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
+    assert!(set_cookie.contains("Path=/"), "{set_cookie}");
+    let text = body_text(res).await;
+    assert!(text.contains("\"ok\":true"), "{text}");
 }
 
 #[tokio::test]

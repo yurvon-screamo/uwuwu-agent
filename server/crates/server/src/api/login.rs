@@ -3,7 +3,7 @@
 //! дальше браузер шлёт её same-origin fetch как раньше. Без пароля
 //! или гейта на сервере — честный 503, вход никак не выдать.
 
-use super::http::{gate_ok, AppState};
+use super::http::AppState;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{header, Extensions, HeaderMap, StatusCode};
@@ -71,6 +71,48 @@ fn redirect(location: &str) -> Response {
     (StatusCode::SEE_OTHER, h, "").into_response()
 }
 
+fn json_response(status: StatusCode, value: serde_json::Value) -> Response {
+    let mut h = HeaderMap::new();
+    h.insert(
+        header::CONTENT_TYPE,
+        "application/json".parse().unwrap(),
+    );
+    (status, h, serde_json::to_string(&value).unwrap()).into_response()
+}
+
+/// Значение Set-Cookie гейта (#2416): `cookie` — полный префикс
+/// `oc_gate=<значение>` из AppState; очистка — пустое значение и
+/// Max-Age=0 при тех же Path/HttpOnly/Secure/SameSite.
+fn cookie_header(cookie: &str, clear: bool) -> String {
+    if clear {
+        let name = cookie.split('=').next().unwrap_or("oc_gate");
+        format!("{name}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0")
+    } else {
+        format!("{cookie}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000")
+    }
+}
+
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.contains("application/json"))
+}
+
+/// Разбор JSON-ветки логина (#2416): `{password: string, next?: string}`.
+/// Битый JSON и отсутствующее/нестроковое поле password — None (400);
+/// нестроковый next игнорируется ("/"), как мусорный next формы.
+fn parse_json_login(body: &[u8]) -> Option<(String, String)> {
+    let v: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let password = v.get("password")?.as_str()?.to_string();
+    let next = v
+        .get("next")
+        .and_then(|n| n.as_str())
+        .unwrap_or("/")
+        .to_string();
+    Some((password, sanitize_next(&next)))
+}
+
 fn pct_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -106,11 +148,33 @@ fn parse_form(body: &[u8]) -> (String, String) {
     (password, sanitize_next(&next))
 }
 
-async fn login_page(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if gate_ok(&state, &headers) {
-        return redirect("/");
-    }
-    page(StatusCode::OK, form_page("/", false))
+/// Экран логина теперь часть общего UI (#2416): отдельный HTML-документ
+/// исчез, GET /login всегда редиректит на `/` — шелл либо покажет
+/// приложение (кука есть), либо экран входа. Маршрут сохранён для
+/// старых ссылок/закладок.
+async fn login_page() -> Response {
+    redirect("/")
+}
+
+/// Выход из приложения (#2416): сброс куки гейта тем же набором
+/// атрибутов, JSON 200 для UI. Идемпотентно: без настроенного гейта
+/// имя куки по умолчанию, ответа всё равно 200.
+async fn logout(State(state): State<Arc<AppState>>) -> Response {
+    let cookie = state
+        .gate_cookie
+        .as_ref()
+        .map(|c| c.as_str().to_string())
+        .unwrap_or_else(|| "oc_gate=".into());
+    let mut h = HeaderMap::new();
+    h.insert(
+        header::SET_COOKIE,
+        cookie_header(&cookie, true).parse().unwrap(),
+    );
+    h.insert(
+        header::CONTENT_TYPE,
+        "application/json".parse().unwrap(),
+    );
+    (StatusCode::OK, h, "{\"ok\":true}").into_response()
 }
 
 async fn login_submit(
@@ -119,11 +183,23 @@ async fn login_submit(
     extensions: Extensions,
     body: Bytes,
 ) -> Response {
+    // JSON-ветка (#2416) — вход из экрана общего UI; форма (без
+    // Content-Type: application/json) — прежний HTML-контур, обе ветки
+    // делят парсер пароля, куку и один инстанс лимитера (#2383, C1).
+    let json_branch = is_json(&headers);
     let (Some(expected), Some(cookie)) = (&state.login_password, &state.gate_cookie) else {
-        return page(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "<!doctype html><title>uwuwu</title><p>Логин на этом сервере не настроен.</p>".into(),
-        );
+        return if json_branch {
+            json_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                serde_json::json!({ "error": "Логин на этом сервере не настроен." }),
+            )
+        } else {
+            page(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "<!doctype html><title>uwuwu</title><p>Логин на этом сервере не настроен.</p>"
+                    .into(),
+            )
+        };
     };
     // Лимит попыток (#2383) считается до сверки пароля: попытка сверх
     // окна на IP — 429 даже с верным паролем, успех сбрасывает счётчик.
@@ -132,25 +208,70 @@ async fn login_submit(
         tracing::warn!(event = "webui.login_limited", ip = %ip, "лимит попыток веб-логина");
         let mut h = HeaderMap::new();
         h.insert(header::RETRY_AFTER, retry.to_string().parse().unwrap());
+        if json_branch {
+            h.insert(
+                header::CONTENT_TYPE,
+                "application/json".parse().unwrap(),
+            );
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                h,
+                "{\"error\":\"rate limited\"}",
+            )
+                .into_response();
+        }
         return (StatusCode::TOO_MANY_REQUESTS, h, "rate limited").into_response();
     }
-    let (password, next) = parse_form(&body);
+    let (password, next) = if json_branch {
+        match parse_json_login(&body) {
+            Some(parsed) => parsed,
+            None => {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    serde_json::json!({ "error": "bad request" }),
+                )
+            }
+        }
+    } else {
+        parse_form(&body)
+    };
     let ok = password.len() == expected.len()
         && bool::from(password.as_bytes().ct_eq(expected.as_bytes()));
     if !ok {
-        return page(StatusCode::UNAUTHORIZED, form_page(&next, true));
+        return if json_branch {
+            json_response(
+                StatusCode::UNAUTHORIZED,
+                serde_json::json!({ "error": "Неверный пароль" }),
+            )
+        } else {
+            page(StatusCode::UNAUTHORIZED, form_page(&next, true))
+        };
     }
     state.web_login_limiter.reset(&ip);
+    if json_branch {
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::SET_COOKIE,
+            cookie_header(cookie.as_str(), false).parse().unwrap(),
+        );
+        h.insert(
+            header::CONTENT_TYPE,
+            "application/json".parse().unwrap(),
+        );
+        let body_out = serde_json::json!({ "ok": true, "next": next }).to_string();
+        return (StatusCode::OK, h, body_out).into_response();
+    }
     let mut h = HeaderMap::new();
     h.insert(header::LOCATION, next.parse().unwrap());
-    let value = format!(
-        "{}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000",
-        cookie.as_str()
+    h.insert(
+        header::SET_COOKIE,
+        cookie_header(cookie.as_str(), false).parse().unwrap(),
     );
-    h.insert(header::SET_COOKIE, value.parse().unwrap());
     (StatusCode::SEE_OTHER, h, "").into_response()
 }
 
 pub fn router(_state: Arc<AppState>) -> Router<Arc<AppState>> {
-    Router::new().route("/login", get(login_page).post(login_submit))
+    Router::new()
+        .route("/login", get(login_page).post(login_submit))
+        .route("/logout", axum::routing::post(logout))
 }

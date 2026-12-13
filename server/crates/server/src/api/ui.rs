@@ -100,10 +100,15 @@ async fn list_projects(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
+    // Форма {name, description} (#2416): у конфиг-проектов описание
+    // пустое (реестр наполняет #2424); несколько досок одного проекта
+    // не плодят дублей в общем списке.
+    let mut seen = std::collections::BTreeSet::new();
     let projects: Vec<Value> = ui
         .boards
         .iter()
-        .map(|(p, _)| json!({ "name": p }))
+        .filter(|(p, _)| seen.insert(p.clone()))
+        .map(|(p, _)| json!({ "name": p, "description": "" }))
         .collect();
     ok(json!({ "projects": projects }))
 }
