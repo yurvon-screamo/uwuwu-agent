@@ -1,48 +1,8 @@
 # Эталоны Stitch — все экраны
 
-Автосборка `design/sync.py` (проект `3911757777371676503`, синк 2026-12-13T02:45:02.163273+00:00).
+Автосборка `design/sync.py` (проект `3911757777371676503`, синк 2026-12-13T02:49:28.011683+00:00).
 Файл генерируется при каждом запуске скрипта — правки вручную сотрутся.
-Экранов: 58.
-
-## screens/032ebad8344e489f98a7890c69bc27ec/index.html
-
-![screens/032ebad8344e489f98a7890c69bc27ec/index.html](screens/032ebad8344e489f98a7890c69bc27ec/index.png)
-
-- HTML: [`screens/032ebad8344e489f98a7890c69bc27ec/index.html`](screens/032ebad8344e489f98a7890c69bc27ec/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `4fc01a73c8ab...`
-
-## screens/16d574bd8a38472f9348707f4c2a1ce1/index.html
-
-![screens/16d574bd8a38472f9348707f4c2a1ce1/index.html](screens/16d574bd8a38472f9348707f4c2a1ce1/index.png)
-
-- HTML: [`screens/16d574bd8a38472f9348707f4c2a1ce1/index.html`](screens/16d574bd8a38472f9348707f4c2a1ce1/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `01e1c4e046b0...`
-
-## screens/1ecd7d040f3545aaaba17a855da329b7/index.html
-
-![screens/1ecd7d040f3545aaaba17a855da329b7/index.html](screens/1ecd7d040f3545aaaba17a855da329b7/index.png)
-
-- HTML: [`screens/1ecd7d040f3545aaaba17a855da329b7/index.html`](screens/1ecd7d040f3545aaaba17a855da329b7/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `67d7cdfc21b0...`
-
-## screens/26c98a6b9d084167a2e1be7eeefe2c6c/index.html
-
-![screens/26c98a6b9d084167a2e1be7eeefe2c6c/index.html](screens/26c98a6b9d084167a2e1be7eeefe2c6c/index.png)
-
-- HTML: [`screens/26c98a6b9d084167a2e1be7eeefe2c6c/index.html`](screens/26c98a6b9d084167a2e1be7eeefe2c6c/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `36291f208162...`
-
-## screens/34dc5d9e92a642a2a8c0fb001f91ad25/index.html
-
-![screens/34dc5d9e92a642a2a8c0fb001f91ad25/index.html](screens/34dc5d9e92a642a2a8c0fb001f91ad25/index.png)
-
-- HTML: [`screens/34dc5d9e92a642a2a8c0fb001f91ad25/index.html`](screens/34dc5d9e92a642a2a8c0fb001f91ad25/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `c14ef0523527...`
+Экранов: 43.
 
 ## uwuwu — Задача #1831
 
@@ -62,38 +22,6 @@
 - etag ноды: `W/"1797128869216616000"`
 - sha256 HTML: `b52cc4de8e3f...`
 
-## screens/55433a2e84ab49839f0163d9e42a3b04/index.html
-
-![screens/55433a2e84ab49839f0163d9e42a3b04/index.html](screens/55433a2e84ab49839f0163d9e42a3b04/index.png)
-
-- HTML: [`screens/55433a2e84ab49839f0163d9e42a3b04/index.html`](screens/55433a2e84ab49839f0163d9e42a3b04/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `b27a90dd0e60...`
-
-## screens/616c4fa015154c4488b394848b28b4d5/index.html
-
-![screens/616c4fa015154c4488b394848b28b4d5/index.html](screens/616c4fa015154c4488b394848b28b4d5/index.png)
-
-- HTML: [`screens/616c4fa015154c4488b394848b28b4d5/index.html`](screens/616c4fa015154c4488b394848b28b4d5/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `010a0845ccd1...`
-
-## screens/6e73ad3e58ce4105ad653c7de931674e/index.html
-
-![screens/6e73ad3e58ce4105ad653c7de931674e/index.html](screens/6e73ad3e58ce4105ad653c7de931674e/index.png)
-
-- HTML: [`screens/6e73ad3e58ce4105ad653c7de931674e/index.html`](screens/6e73ad3e58ce4105ad653c7de931674e/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `f6b291ed1646...`
-
-## screens/7056582793304c2fa7e3f80eaf5030f4/index.html
-
-![screens/7056582793304c2fa7e3f80eaf5030f4/index.html](screens/7056582793304c2fa7e3f80eaf5030f4/index.png)
-
-- HTML: [`screens/7056582793304c2fa7e3f80eaf5030f4/index.html`](screens/7056582793304c2fa7e3f80eaf5030f4/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `b833eae48006...`
-
 ## uwuwu — Цели
 
 ![uwuwu — Цели](screens/749eadc1a04a4963adaebe674f3ee699/index.png)
@@ -103,22 +31,6 @@
 - etag ноды: `W/"1797128871757268000"`
 - sha256 HTML: `b915dcd36c25...`
 
-## screens/90681f9636ba4bce838094862e6ff17e/index.html
-
-![screens/90681f9636ba4bce838094862e6ff17e/index.html](screens/90681f9636ba4bce838094862e6ff17e/index.png)
-
-- HTML: [`screens/90681f9636ba4bce838094862e6ff17e/index.html`](screens/90681f9636ba4bce838094862e6ff17e/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `26635b97ec4a...`
-
-## screens/97e1deaa73884c7b9497d0833ef9c9ee/index.html
-
-![screens/97e1deaa73884c7b9497d0833ef9c9ee/index.html](screens/97e1deaa73884c7b9497d0833ef9c9ee/index.png)
-
-- HTML: [`screens/97e1deaa73884c7b9497d0833ef9c9ee/index.html`](screens/97e1deaa73884c7b9497d0833ef9c9ee/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `7be966ae10a1...`
-
 ## uwuwu — Расписание
 
 ![uwuwu — Расписание](screens/981be185f7734375a8c894e38a6ccc36/index.png)
@@ -127,14 +39,6 @@
 - Размер ноды: 1280x1024
 - etag ноды: `W/"1797128872718029000"`
 - sha256 HTML: `f5a7d2a4bd2e...`
-
-## screens/b75fa42d86964af589458900dde3678e/index.html
-
-![screens/b75fa42d86964af589458900dde3678e/index.html](screens/b75fa42d86964af589458900dde3678e/index.png)
-
-- HTML: [`screens/b75fa42d86964af589458900dde3678e/index.html`](screens/b75fa42d86964af589458900dde3678e/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `ada786784a1c...`
 
 ## uwuwu — Доска (Пусто)
 
@@ -288,22 +192,6 @@
 - Размер ноды: 1280x1024
 - etag ноды: `W/"1797128866938661000"`
 - sha256 HTML: `e0200419c542...`
-
-## screens/f083f3177bf044afb69f938a7bf9c843/index.html
-
-![screens/f083f3177bf044afb69f938a7bf9c843/index.html](screens/f083f3177bf044afb69f938a7bf9c843/index.png)
-
-- HTML: [`screens/f083f3177bf044afb69f938a7bf9c843/index.html`](screens/f083f3177bf044afb69f938a7bf9c843/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `1a4dc3d59832...`
-
-## screens/fbf7f040d92241029434932d64e6828b/index.html
-
-![screens/fbf7f040d92241029434932d64e6828b/index.html](screens/fbf7f040d92241029434932d64e6828b/index.png)
-
-- HTML: [`screens/fbf7f040d92241029434932d64e6828b/index.html`](screens/fbf7f040d92241029434932d64e6828b/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `7d109ec910ce...`
 
 ## uwuwu — Создание и редактирование цели
 
@@ -484,14 +372,6 @@
 - Размер ноды: 1280x1024
 - etag ноды: `W/"1797128872974601000"`
 - sha256 HTML: `c9f7f8862205...`
-
-## screens/schedule_sandbox/index.html
-
-![screens/schedule_sandbox/index.html](screens/schedule_sandbox/index.png)
-
-- HTML: [`screens/schedule_sandbox/index.html`](screens/schedule_sandbox/index.html)
-- Размер ноды: 1280x1024
-- sha256 HTML: `a02355dc49b7...`
 
 ## uwuwu — Задача #1831 (Мобильный)
 

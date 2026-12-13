@@ -7,8 +7,9 @@ tailwind.config.js, DESIGN.md, ...). Mirroring everything matters: screens
 reference ../../tailwind.config.js, and without the design tokens their
 renders come out unstyled (white inputs, missing pill fills). DESIGN_V2
 screens have no stored screenshot file (the canvas renders their HTML live),
-so after downloading this script renders every screens/*.html file in the
-VFS (canvas nodes at node size, orphan files at 1280x1024) sequentially in ONE
+so after downloading this script renders every canvas screen (screens/*.html
+files that have a canvas node; non-canvas VFS leftovers are ignored)
+sequentially in ONE
 headless Chromium process (CDP over --remote-debugging-pipe; its HTTP cache
 serves the CDN/fonts across screens) and caches the PNG next to the HTML.
 Rendering needs
@@ -425,39 +426,45 @@ def main() -> int:
     html_count = sum(1 for p in all_files if p.endswith(".html"))
     print(f"VFS files: {len(all_files)} ({html_count} html)")
 
-    # Render EVERY screens/*.html file in the VFS, not just canvas nodes:
-    # orphan files (old variants left in VFS, not placed on the canvas) get a
-    # PNG too, at the default 1280x1024 (no node geometry exists for them).
+    # Only screens placed on the canvas are synced. screens/*.html files that
+    # exist in the VFS but have no canvas node (old variants carried over by
+    # project remix/migration, invisible in the Stitch UI) are ignored:
+    # not downloaded, not rendered, not in manifest/INDEX.
     screen_files = [p for p in all_files
-                    if p.startswith("screens/") and p.endswith(".html")]
+                    if p.startswith("screens/") and p.endswith(".html")
+                    and p in canvas_by_uri]
+    ignored = [p for p in all_files
+               if p.startswith("screens/") and p.endswith(".html")
+               and p not in canvas_by_uri]
     screens = []
     for uri in screen_files:
-        node = canvas_by_uri.get(uri, {})
+        node = canvas_by_uri[uri]
         screens.append({
             "sourceUri": uri,
             "title": node.get("title") or uri,
             "etag": node.get("etag"),
             "width": node.get("width") or 1280,
             "height": node.get("height") or 1024,
-            "canvasNode": uri in canvas_by_uri,
+            "canvasNode": True,
         })
-    orphans = sum(1 for s in screens if not s["canvasNode"])
-    print(f"screen files to render: {len(screens)} ({orphans} not on canvas)")
+    print(f"screen files to render: {len(screens)} "
+          f"({len(ignored)} non-canvas VFS files ignored)")
 
     if args.only:
         screens = [s for s in screens if args.only in str(s.get("sourceUri", ""))]
         print(f"--only {args.only!r}: {len(screens)} screens to render")
 
+    download_paths = [p for p in all_files if p not in ignored]
     if args.dry_run:
-        for path in all_files:
+        for path in download_paths:
             print(f"  would download {path}")
         for node in screens:
             uri = node["sourceUri"]
             print(f"  would render {uri} -> {Path(uri).with_suffix('.png')}")
         return 0
 
-    download_files(mcp, args.project, all_files, out_dir)
-    print(f"downloaded {len(all_files)} VFS files into {out_dir}/")
+    download_files(mcp, args.project, download_paths, out_dir)
+    print(f"downloaded {len(download_paths)} VFS files into {out_dir}/")
 
     manifest_path = out_dir / "manifest.json"
     old_manifest = {}
@@ -469,8 +476,13 @@ def main() -> int:
 
     chromium = None if args.no_render else find_chromium(args.chromium)
     rendered, skipped, failed = 0, 0, []
-    # keep entries for screens outside this run (--only) so manifest/index stay complete
-    new_manifest: dict[str, dict] = dict(old_manifest)
+    # keep entries for screens outside this run (--only) so manifest/index stay
+    # complete, but prune entries that are no longer canvas screens (orphans)
+    new_manifest: dict[str, dict] = {
+        uri: entry for uri, entry in old_manifest.items()
+        if not (uri.startswith("screens/") and uri.endswith(".html")
+                and uri not in canvas_by_uri)
+    }
     jobs: list[tuple[str, Path, Path, int, int]] = []
     for node in screens:
         uri = node["sourceUri"]
