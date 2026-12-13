@@ -1,21 +1,21 @@
 {
  "projectId": "3911757777371676503",
- "syncedAt": "2026-12-13T02:21:00.087842+00:00",
+ "syncedAt": "2026-12-13T02:33:27.910515+00:00",
  "screens": {
   "screens/38a5a34f182140f9b2c8da7ce9acce08/index.html": {
    "sourceUri": "screens/38a5a34f182140f9b2c8da7ce9acce08/index.html",
    "title": "uwuwu — Задача #1831",
-   "etag": "W/\"1797125635967435000\"",
+   "etag": "W/\"1797128870900324000\"",
    "width": 1280,
-   "height": 1681,
+   "height": 2475,
    "html": "screens/38a5a34f182140f9b2c8da7ce9acce08/index.html",
    "png": "screens/38a5a34f182140f9b2c8da7ce9acce08/index.png",
-   "htmlSha256": "ebce5af5d9c79e813e173a8250081ded2bb9bf3907f912a8f36c52769c969eaf"
+   "htmlSha256": "7c2d66ec530cd5af7a970ded6cb14fdac066e5e7a142f638b42a271799515020"
   },
   "screens/4b3de0d42bb54959aa234eec46e724df/index.html": {
    "sourceUri": "screens/4b3de0d42bb54959aa234eec46e724df/index.html",
    "title": "uwuwu — Доска",
-   "etag": "W/\"1797125635094199000\"",
+   "etag": "W/\"1797128869216616000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/4b3de0d42bb54959aa234eec46e724df/index.html",
@@ -25,37 +25,37 @@
   "screens/749eadc1a04a4963adaebe674f3ee699/index.html": {
    "sourceUri": "screens/749eadc1a04a4963adaebe674f3ee699/index.html",
    "title": "uwuwu — Цели",
-   "etag": "W/\"1797125636271061000\"",
+   "etag": "W/\"1797128871757268000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/749eadc1a04a4963adaebe674f3ee699/index.html",
    "png": "screens/749eadc1a04a4963adaebe674f3ee699/index.png",
-   "htmlSha256": "8e9c8383fdd1153770e8898e57d07642d16800f6ec644daded89eb27c23c564f"
+   "htmlSha256": "b915dcd36c2515038c6228bc7e47b74107b9729d808ed15a5ebee12b4b521bc2"
   },
   "screens/981be185f7734375a8c894e38a6ccc36/index.html": {
    "sourceUri": "screens/981be185f7734375a8c894e38a6ccc36/index.html",
    "title": "uwuwu — Расписание",
-   "etag": "W/\"1797125636638036000\"",
+   "etag": "W/\"1797128872718029000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/981be185f7734375a8c894e38a6ccc36/index.html",
    "png": "screens/981be185f7734375a8c894e38a6ccc36/index.png",
-   "htmlSha256": "8f385f7341070145d18ff81c86995ea50e16d69eda27e5a2e5e24d282461af36"
+   "htmlSha256": "f5a7d2a4bd2ed37e55227f6203f6c038abc09f37a869e31d4327bce65010e4a7"
   },
   "screens/create_task_modal/index.html": {
    "sourceUri": "screens/create_task_modal/index.html",
    "title": "uwuwu — Новая задача",
-   "etag": "W/\"1797125635754214000\"",
+   "etag": "W/\"1797128870044942000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/create_task_modal/index.html",
    "png": "screens/create_task_modal/index.png",
-   "htmlSha256": "eb962084c5269c4f452bd47198365b0d01be11976879d2c542eeeae9e6e3850c"
+   "htmlSha256": "7e0511469550fde6e573341264345a78ea9ac3b63d6822ceccdecc80e98a2a19"
   },
   "screens/goal_modal/index.html": {
    "sourceUri": "screens/goal_modal/index.html",
    "title": "uwuwu — Создание и редактирование цели",
-   "etag": "W/\"1797125636448494000\"",
+   "etag": "W/\"1797128872006730000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/goal_modal/index.html",
@@ -65,7 +65,7 @@
   "screens/schedule_modal/index.html": {
    "sourceUri": "screens/schedule_modal/index.html",
    "title": "uwuwu — Создание и редактирование расписания",
-   "etag": "W/\"1797125636829091000\"",
+   "etag": "W/\"1797128872974601000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/schedule_modal/index.html",
@@ -75,7 +75,7 @@
   "screens/board_expanded/index.html": {
    "sourceUri": "screens/board_expanded/index.html",
    "title": "uwuwu — Доска (В работе раскрыто)",
-   "etag": "W/\"1797125635242406000\"",
+   "etag": "W/\"1797128869448982000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/board_expanded/index.html",
@@ -85,17 +85,17 @@
   "screens/task_reason_modal/index.html": {
    "sourceUri": "screens/task_reason_modal/index.html",
    "title": "uwuwu — Причина действия",
-   "etag": "W/\"1797125636130100000\"",
+   "etag": "W/\"1797128871107686000\"",
    "width": 1280,
-   "height": 1681,
+   "height": 2475,
    "html": "screens/task_reason_modal/index.html",
    "png": "screens/task_reason_modal/index.png",
-   "htmlSha256": "b69f5a94a696c0a77262959f83df6e3293ce600db293cc8be6846e7461b6bd82"
+   "htmlSha256": "42c82b3c34b44c94f8551c0f3dc78a70ec1f9c822f0cee56204b0b5172180ce3"
   },
   "screens/project_switcher_open/index.html": {
    "sourceUri": "screens/project_switcher_open/index.html",
    "title": "uwuwu — Переключатель проектов",
-   "etag": "W/\"1797125635414898000\"",
+   "etag": "W/\"1797128869815598000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/project_switcher_open/index.html",
@@ -105,47 +105,47 @@
   "screens/docs/index.html": {
    "sourceUri": "screens/docs/index.html",
    "title": "uwuwu — Документация",
-   "etag": "W/\"1797125636977865000\"",
+   "etag": "W/\"1797128873591556000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/docs/index.html",
    "png": "screens/docs/index.png",
-   "htmlSha256": "f857ee6fdd2f6f54756b3288796580b5c7935cff047fe7e85b79f906169bcce9"
+   "htmlSha256": "f8a4c98118752a2adef662cd47844002a04f26453070957b71521320c698e3c5"
   },
   "screens/docs_edit/index.html": {
    "sourceUri": "screens/docs_edit/index.html",
    "title": "uwuwu — Документация (Редактирование)",
-   "etag": "W/\"1797125637156561000\"",
+   "etag": "W/\"1797128873842833000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/docs_edit/index.html",
    "png": "screens/docs_edit/index.png",
-   "htmlSha256": "e68a277c03bd548b7cde468b2c24d0ff877d74ffe70c483266197a9dccf03348"
+   "htmlSha256": "d0010678bc70939028f91cd00ae4ae39a19b71d24fcb908c045187a2f9e2b864"
   },
   "screens/docs_new_empty/index.html": {
    "sourceUri": "screens/docs_new_empty/index.html",
    "title": "uwuwu — Документация (Новый документ)",
-   "etag": "W/\"1797125637484369000\"",
+   "etag": "W/\"1797128874241353000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/docs_new_empty/index.html",
    "png": "screens/docs_new_empty/index.png",
-   "htmlSha256": "bacf845f8188641fab50ec0dc6d66563fb599c26d124d89b1a27425c0d9889a0"
+   "htmlSha256": "171326a216eb09b599a5c19216e0c680d1755aa21d816795af6b8dda851f9935"
   },
   "screens/login/index.html": {
    "sourceUri": "screens/login/index.html",
    "title": "uwuwu — Вход в систему",
-   "etag": "W/\"1797125630896617000\"",
+   "etag": "W/\"1797128863326380000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/login/index.html",
    "png": "screens/login/index.png",
-   "htmlSha256": "9d1015f217f66b6ea72ca86a27b07bb0ec99fd196ccd0de8aec3bec7b873eb02"
+   "htmlSha256": "b88805e50a9f18456d9ce3493c01410eb5c0cc7b63468b313d269443483f40bf"
   },
   "screens/projects/index.html": {
    "sourceUri": "screens/projects/index.html",
    "title": "uwuwu — Проекты",
-   "etag": "W/\"1797125631459027000\"",
+   "etag": "W/\"1797128864069145000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/projects/index.html",
@@ -155,7 +155,7 @@
   "screens/devices/index.html": {
    "sourceUri": "screens/devices/index.html",
    "title": "uwuwu — Устройства",
-   "etag": "W/\"1797125632182896000\"",
+   "etag": "W/\"1797128865130090000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/devices/index.html",
@@ -165,17 +165,17 @@
   "screens/experience/index.html": {
    "sourceUri": "screens/experience/index.html",
    "title": "uwuwu — Опыт",
-   "etag": "W/\"1797125633296981000\"",
+   "etag": "W/\"1797128866320757000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/experience/index.html",
    "png": "screens/experience/index.png",
-   "htmlSha256": "0ab1585b919cda10a1c63da84b396393573a531f33d10b75936171ba13607892"
+   "htmlSha256": "cfb095fe0e16743bb2c9fbd536f920e31256fb559ec2312f98ee7ae1f292af45"
   },
   "screens/oauth_clients/index.html": {
    "sourceUri": "screens/oauth_clients/index.html",
    "title": "uwuwu — OAuth клиенты",
-   "etag": "W/\"1797125633622362000\"",
+   "etag": "W/\"1797128867521222000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/oauth_clients/index.html",
@@ -185,7 +185,7 @@
   "screens/login_error/index.html": {
    "sourceUri": "screens/login_error/index.html",
    "title": "uwuwu — Вход (Ошибка)",
-   "etag": "W/\"1797125631098248000\"",
+   "etag": "W/\"1797128863570754000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/login_error/index.html",
@@ -195,7 +195,7 @@
   "screens/projects_modal/index.html": {
    "sourceUri": "screens/projects_modal/index.html",
    "title": "uwuwu — Новый проект (Модалка)",
-   "etag": "W/\"1797125631842864000\"",
+   "etag": "W/\"1797128864319002000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/projects_modal/index.html",
@@ -205,7 +205,7 @@
   "screens/devices_modal/index.html": {
    "sourceUri": "screens/devices_modal/index.html",
    "title": "uwuwu — Подключение устройства (Модалка)",
-   "etag": "W/\"1797125632535494000\"",
+   "etag": "W/\"1797128865364362000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/devices_modal/index.html",
@@ -215,7 +215,7 @@
   "screens/oauth_client_modal/index.html": {
    "sourceUri": "screens/oauth_client_modal/index.html",
    "title": "uwuwu — Новый OAuth клиент (Модалка)",
-   "etag": "W/\"1797125633988411000\"",
+   "etag": "W/\"1797128867753178000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/oauth_client_modal/index.html",
@@ -225,7 +225,7 @@
   "screens/oauth_client_secret/index.html": {
    "sourceUri": "screens/oauth_client_secret/index.html",
    "title": "uwuwu — OAuth клиент (Секрет)",
-   "etag": "W/\"1797125634357636000\"",
+   "etag": "W/\"1797128867985572000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/oauth_client_secret/index.html",
@@ -235,7 +235,7 @@
   "screens/devices_disconnect_confirm/index.html": {
    "sourceUri": "screens/devices_disconnect_confirm/index.html",
    "title": "uwuwu — Отключение устройства (Подтверждение)",
-   "etag": "W/\"1797125632738263000\"",
+   "etag": "W/\"1797128865602761000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/devices_disconnect_confirm/index.html",
@@ -245,7 +245,7 @@
   "screens/oauth_client_revoke_confirm/index.html": {
    "sourceUri": "screens/oauth_client_revoke_confirm/index.html",
    "title": "uwuwu — Отзыв OAuth клиента (Подтверждение)",
-   "etag": "W/\"1797125634724660000\"",
+   "etag": "W/\"1797128868218693000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/oauth_client_revoke_confirm/index.html",
@@ -255,7 +255,7 @@
   "screens/devices_empty/index.html": {
    "sourceUri": "screens/devices_empty/index.html",
    "title": "uwuwu — Устройства (Пусто)",
-   "etag": "W/\"1797125633081886000\"",
+   "etag": "W/\"1797128865843813000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/devices_empty/index.html",
@@ -265,7 +265,7 @@
   "screens/oauth_clients_empty/index.html": {
    "sourceUri": "screens/oauth_clients_empty/index.html",
    "title": "uwuwu — OAuth клиенты (Пусто)",
-   "etag": "W/\"1797125634942521000\"",
+   "etag": "W/\"1797128868433765000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/oauth_clients_empty/index.html",
@@ -275,7 +275,7 @@
   "screens/projects_empty/index.html": {
    "sourceUri": "screens/projects_empty/index.html",
    "title": "uwuwu — Проекты (Пусто)",
-   "etag": "W/\"1797125826900448000\"",
+   "etag": "W/\"1797128864674583000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/projects_empty/index.html",
@@ -285,7 +285,7 @@
   "screens/board_empty/index.html": {
    "sourceUri": "screens/board_empty/index.html",
    "title": "uwuwu — Доска (Пусто)",
-   "etag": "W/\"1797125826900448000\"",
+   "etag": "W/\"1797128870428446000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/board_empty/index.html",
@@ -295,17 +295,17 @@
   "screens/experience_edit/index.html": {
    "sourceUri": "screens/experience_edit/index.html",
    "title": "uwuwu — Опыт (Редактирование)",
-   "etag": "W/\"1797128350532539000\"",
+   "etag": "W/\"1797128866564718000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/experience_edit/index.html",
    "png": "screens/experience_edit/index.png",
-   "htmlSha256": "4c7d937e4446907b1979eb36fe4cfa09d874910620675a255884761168f0e6ef"
+   "htmlSha256": "f5e95b1ad22a05986e85d17f047c1f9bfee1f381a7b6d2e84b28fb235eb03534"
   },
   "screens/experience_new_empty/index.html": {
    "sourceUri": "screens/experience_new_empty/index.html",
    "title": "uwuwu — Опыт (Новый документ)",
-   "etag": "W/\"1797128350532539000\"",
+   "etag": "W/\"1797128866938661000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/experience_new_empty/index.html",
@@ -315,37 +315,37 @@
   "screens/goals_empty/index.html": {
    "sourceUri": "screens/goals_empty/index.html",
    "title": "uwuwu — Цели (Пусто)",
-   "etag": "W/\"1797128350532539000\"",
+   "etag": "W/\"1797128872245379000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/goals_empty/index.html",
    "png": "screens/goals_empty/index.png",
-   "htmlSha256": "db4c43301d118c5b4011f9744e4ce37b3e75ae3ade63035836e73d7c22f71007"
+   "htmlSha256": "174a42950d5929ca64b969732e4d7c5efd574da3be16d93df99db39be35f52e2"
   },
   "screens/schedule_empty/index.html": {
    "sourceUri": "screens/schedule_empty/index.html",
    "title": "uwuwu — Расписание (Пусто)",
-   "etag": "W/\"1797128350532539000\"",
+   "etag": "W/\"1797128873147949000\"",
    "width": 1280,
    "height": 1024,
    "html": "screens/schedule_empty/index.html",
    "png": "screens/schedule_empty/index.png",
-   "htmlSha256": "648916bb3b35c2a900cd39ee66dd3075d5968f5080a459051b289a47681b5cf6"
+   "htmlSha256": "2479197a6c78c85827b577aa25929c3c1812dbdb2257ecc03878ecfcc30f1a43"
   },
   "screens/login_mobile/index.html": {
    "sourceUri": "screens/login_mobile/index.html",
    "title": "uwuwu — Вход (Мобильный)",
-   "etag": "W/\"1797128350532539000\"",
+   "etag": "W/\"1797128863831121000\"",
    "width": 390,
    "height": 884,
    "html": "screens/login_mobile/index.html",
    "png": "screens/login_mobile/index.png",
-   "htmlSha256": "ae090931a0edd842be49e1e8ccc130581bb37f20e335d0c6bc68ed6f749048b0"
+   "htmlSha256": "2e6991c68543724814e54a24f16a52a8bd691ac371a62cb041c71dea0b54ae29"
   },
   "screens/projects_mobile/index.html": {
    "sourceUri": "screens/projects_mobile/index.html",
    "title": "uwuwu — Проекты (Мобильный)",
-   "etag": "W/\"1797128350532539000\"",
+   "etag": "W/\"1797128864915580000\"",
    "width": 390,
    "height": 884,
    "html": "screens/projects_mobile/index.html",
@@ -355,7 +355,7 @@
   "screens/devices_mobile/index.html": {
    "sourceUri": "screens/devices_mobile/index.html",
    "title": "uwuwu — Устройства (Мобильный)",
-   "etag": "W/\"1797128350532539000\"",
+   "etag": "W/\"1797128866080994000\"",
    "width": 390,
    "height": 884,
    "html": "screens/devices_mobile/index.html",
@@ -365,7 +365,7 @@
   "screens/oauth_clients_mobile/index.html": {
    "sourceUri": "screens/oauth_clients_mobile/index.html",
    "title": "uwuwu — OAuth клиенты (Мобильный)",
-   "etag": "W/\"1797128350532539000\"",
+   "etag": "W/\"1797128868831696000\"",
    "width": 390,
    "height": 884,
    "html": "screens/oauth_clients_mobile/index.html",
@@ -375,12 +375,62 @@
   "screens/board_mobile/index.html": {
    "sourceUri": "screens/board_mobile/index.html",
    "title": "uwuwu — Доска (Мобильный)",
-   "etag": "W/\"1797128350532539000\"",
+   "etag": "W/\"1797128870660765000\"",
    "width": 390,
    "height": 884,
    "html": "screens/board_mobile/index.html",
    "png": "screens/board_mobile/index.png",
    "htmlSha256": "f3ca7e0bd179a6de45c37e24f89ca58a3b4c10d34b54bad80ec283dd6a793bfa"
+  },
+  "screens/experience_mobile/index.html": {
+   "sourceUri": "screens/experience_mobile/index.html",
+   "title": "uwuwu — Опыт (Мобильный)",
+   "etag": "W/\"1797128867287047000\"",
+   "width": 390,
+   "height": 1331,
+   "html": "screens/experience_mobile/index.html",
+   "png": "screens/experience_mobile/index.png",
+   "htmlSha256": "4f8c19d853f1ab7c3bfc78aa4eab4b74f1776a93ca8e6543ff7ab8b18d338911"
+  },
+  "screens/task_mobile/index.html": {
+   "sourceUri": "screens/task_mobile/index.html",
+   "title": "uwuwu — Задача #1831 (Мобильный)",
+   "etag": "W/\"1797128871324202000\"",
+   "width": 390,
+   "height": 3696,
+   "html": "screens/task_mobile/index.html",
+   "png": "screens/task_mobile/index.png",
+   "htmlSha256": "526d9c6fa1101832bda83bd32e1a08093ad516520bf02b7627563a45357074d5"
+  },
+  "screens/goals_mobile/index.html": {
+   "sourceUri": "screens/goals_mobile/index.html",
+   "title": "uwuwu — Цели (Мобильный)",
+   "etag": "W/\"1797128872472179000\"",
+   "width": 390,
+   "height": 884,
+   "html": "screens/goals_mobile/index.html",
+   "png": "screens/goals_mobile/index.png",
+   "htmlSha256": "862ccf2284441173ca87b2441e470114ef4f13c8552dc7b46453c4fb85150c4a"
+  },
+  "screens/schedule_mobile/index.html": {
+   "sourceUri": "screens/schedule_mobile/index.html",
+   "title": "uwuwu — Расписание (Мобильный)",
+   "etag": "W/\"1797128873362273000\"",
+   "width": 390,
+   "height": 1173,
+   "html": "screens/schedule_mobile/index.html",
+   "png": "screens/schedule_mobile/index.png",
+   "htmlSha256": "dff99acb07c587feadf1c0ac6e9baba5a403891430922df8eca35f124936a1cd"
+  },
+  "screens/docs_mobile/index.html": {
+   "sourceUri": "screens/docs_mobile/index.html",
+   "title": "uwuwu — Документация (Мобильный)",
+   "etag": "W/\"1797128874493528000\"",
+   "width": 390,
+   "height": 1489,
+   "html": "screens/docs_mobile/index.html",
+   "png": "screens/docs_mobile/index.png",
+   "htmlSha256": "25ff4c2d045dfc41e9243ed9419141488221e1b144a89e1c5b330a1630a5d933"
   }
  }
 }

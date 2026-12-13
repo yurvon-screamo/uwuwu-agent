@@ -7,8 +7,10 @@ tailwind.config.js, DESIGN.md, ...). Mirroring everything matters: screens
 reference ../../tailwind.config.js, and without the design tokens their
 renders come out unstyled (white inputs, missing pill fills). DESIGN_V2
 screens have no stored screenshot file (the canvas renders their HTML live),
-so after downloading this script renders every screen sequentially with
-headless Chromium and caches the PNG next to the HTML. Rendering needs
+so after downloading this script renders every screen sequentially in ONE
+headless Chromium process (CDP over --remote-debugging-pipe; its HTTP cache
+serves the CDN/fonts across screens) and caches the PNG next to the HTML.
+Rendering needs
 network access (Tailwind CDN + Google Fonts referenced by the screens).
 Re-runs skip screens whose HTML hash is unchanged (design/manifest.json).
 
@@ -29,9 +31,12 @@ import hashlib
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -230,16 +235,163 @@ def write_index(out_dir: Path, project_id: str, synced_at: str,
     return index_path
 
 
-def render_one(chromium: str, html: Path, png: Path, width: int, height: int) -> None:
-    cmd = [
-        chromium, "--headless", "--disable-gpu", "--no-sandbox",
-        "--hide-scrollbars",
-        f"--window-size={width},{height}",
-        "--virtual-time-budget=20000",
-        f"--screenshot={png}", html.resolve().as_uri(),
-    ]
-    subprocess.run(cmd, check=True, timeout=120,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+class ChromiumCDP:
+    """One Chromium process for all renders, driven over CDP (--remote-debugging-pipe).
+
+    A single browser keeps its HTTP cache (Tailwind CDN, Google Fonts) across
+    screens, so the expensive downloads happen once per run instead of per
+    screen. Protocol: JSON messages terminated by NUL on fds 3 (commands in)
+    and 4 (responses/events out). Stdlib only.
+    """
+
+    def __init__(self, binary: str) -> None:
+        self.binary = binary
+        self.pid: int | None = None
+        self.session_id: str | None = None
+        self._next_id = 1
+        self._buf = b""
+        self._events: list[dict] = []
+        self._wfd: int | None = None
+        self._rfd: int | None = None
+        self._profile: str | None = None
+
+    def __enter__(self) -> "ChromiumCDP":
+        self._profile = tempfile.mkdtemp(prefix="stitch-sync-chromium-")
+        cmd_r, cmd_w = os.pipe()
+        resp_r, resp_w = os.pipe()
+        null_fd = os.open(os.devnull, os.O_RDWR)
+        # posix_spawn dup2 actions put the pipe ends on fds 3/4 in the child.
+        # (subprocess preexec/pass_fds interop was verified to close them.)
+        actions = [
+            (os.POSIX_SPAWN_DUP2, cmd_r, 3),
+            (os.POSIX_SPAWN_DUP2, resp_w, 4),
+            (os.POSIX_SPAWN_DUP2, null_fd, 0),
+            (os.POSIX_SPAWN_DUP2, null_fd, 1),
+            (os.POSIX_SPAWN_DUP2, null_fd, 2),
+        ]
+        argv = [self.binary, "--headless", "--disable-gpu", "--no-sandbox",
+                "--no-zygote", "--hide-scrollbars", "--remote-debugging-pipe",
+                f"--user-data-dir={self._profile}", "about:blank"]
+        self.pid = os.posix_spawnp(self.binary, argv, os.environ,
+                                   file_actions=actions)
+        os.close(cmd_r)
+        os.close(resp_w)
+        os.close(null_fd)
+        self._wfd, self._rfd = cmd_w, resp_r
+        os.set_blocking(resp_r, False)
+        try:
+            target = self._call("Target.createTarget", {"url": "about:blank"})["targetId"]
+            self.session_id = self._call(
+                "Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
+            self._call("Page.enable", {}, session=True)
+            self._call("Runtime.enable", {}, session=True)
+        except Exception:
+            self.__exit__()  # __enter__ failed: do not leak browser/profile/fds
+            raise
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self.pid is not None:
+            try:
+                os.kill(self.pid, 15)  # SIGTERM
+            except ProcessLookupError:
+                pass
+            deadline = time.monotonic() + 5
+            reaped = False
+            while time.monotonic() < deadline and not reaped:
+                done, _ = os.waitpid(self.pid, os.WNOHANG)
+                reaped = done == self.pid
+                if not reaped:
+                    time.sleep(0.1)
+            if not reaped:
+                try:
+                    os.kill(self.pid, 9)  # SIGKILL
+                    os.waitpid(self.pid, 0)
+                except (ProcessLookupError, ChildProcessError):
+                    pass
+        for fd in (self._wfd, self._rfd):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        if self._profile:
+            shutil.rmtree(self._profile, ignore_errors=True)
+
+    def _send(self, obj: dict) -> None:
+        data = json.dumps(obj).encode() + b"\x00"
+        view = memoryview(data)
+        while view:
+            written = os.write(self._wfd, view)  # type: ignore[arg-type]
+            view = view[written:]
+
+    def _read_one(self, timeout: float) -> dict:
+        deadline = time.monotonic() + timeout
+        while b"\x00" not in self._buf:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("timed out waiting for Chromium CDP message")
+            ready, _, _ = select.select([self._rfd], [], [], remaining)  # type: ignore[arg-type]
+            if not ready:
+                continue
+            chunk = os.read(self._rfd, 65536)  # type: ignore[arg-type]
+            if not chunk:
+                raise RuntimeError("Chromium CDP pipe closed (browser died)")
+            self._buf += chunk
+        raw, self._buf = self._buf.split(b"\x00", 1)
+        return json.loads(raw)
+
+    def _call(self, method: str, params: dict, session: bool = False,
+              timeout: float = 60) -> dict:
+        msg_id = self._next_id
+        self._next_id += 1
+        obj: dict = {"id": msg_id, "method": method, "params": params}
+        if session:
+            obj["sessionId"] = self.session_id
+        self._send(obj)
+        while True:
+            msg = self._read_one(timeout)
+            if msg.get("id") == msg_id:
+                if "error" in msg:
+                    raise RuntimeError(f"CDP {method} failed: {msg['error']}")
+                return msg.get("result", {})
+            self._events.append(msg)
+
+    def _wait_event(self, method: str, timeout: float = 60) -> None:
+        for i, event in enumerate(self._events):
+            if event.get("method") == method:
+                del self._events[i]
+                return
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"timed out waiting for {method}")
+            msg = self._read_one(remaining)
+            if msg.get("method") == method:
+                return
+            self._events.append(msg)
+
+    def render(self, html: Path, png: Path, width: int, height: int) -> None:
+        self._call("Emulation.setDeviceMetricsOverride",
+                   {"width": width, "height": height,
+                    "deviceScaleFactor": 1, "mobile": False}, session=True)
+        self._events = [e for e in self._events
+                        if e.get("method") != "Page.loadEventFired"]
+        self._call("Page.navigate", {"url": html.resolve().as_uri()}, session=True)
+        self._wait_event("Page.loadEventFired", timeout=60)
+        try:
+            self._call("Runtime.evaluate",
+                       {"expression": "document.fonts ? "
+                         "document.fonts.ready.then(() => document.fonts.status) : 'loaded'",
+                        "awaitPromise": True, "timeout": 10000},
+                       session=True, timeout=15)
+        except Exception:
+            pass  # fonts settle is best-effort; screenshot below still captures layout
+        time.sleep(0.3)  # Tailwind Play CDN injects generated styles around load
+        shot = self._call("Page.captureScreenshot", {"format": "png"}, session=True)
+        png.parent.mkdir(parents=True, exist_ok=True)
+        png.write_bytes(base64.b64decode(shot["data"]))
 
 
 def main() -> int:
@@ -298,6 +450,7 @@ def main() -> int:
     rendered, skipped, failed = 0, 0, []
     # keep entries for screens outside this run (--only) so manifest/index stay complete
     new_manifest: dict[str, dict] = dict(old_manifest)
+    jobs: list[tuple[str, Path, Path, int, int]] = []
     for node in screens:
         uri = node["sourceUri"]
         html_path = safe_join(out_dir, uri)
@@ -327,13 +480,26 @@ def main() -> int:
             skipped += 1
             print(f"skip (unchanged) {uri}")
             continue
+        jobs.append((uri, html_path, png_path, width, height))
+
+    if jobs:
+        # ONE Chromium process renders everything sequentially: its HTTP cache
+        # (Tailwind CDN, fonts) is shared across screens within the run.
         try:
-            render_one(chromium, html_path, png_path, width, height)  # type: ignore[arg-type]
-            rendered += 1
-            print(f"rendered {uri} -> {png_path}")
+            with ChromiumCDP(chromium) as browser:  # type: ignore[arg-type]
+                for uri, html_path, png_path, width, height in jobs:
+                    try:
+                        browser.render(html_path, png_path, width, height)
+                        rendered += 1
+                        print(f"rendered {uri} -> {png_path}")
+                    except Exception as exc:
+                        failed.append((uri, str(exc)[:160]))
+                        print(f"FAIL {uri}: {exc}", file=sys.stderr)
         except Exception as exc:
-            failed.append((uri, str(exc)[:160]))
-            print(f"FAIL {uri}: {exc}", file=sys.stderr)
+            for uri, *_ in jobs:
+                if all(u != uri for u, _ in failed) and rendered == 0:
+                    failed.append((uri, f"browser start failed: {exc}"[:160]))
+            print(f"FAIL chromium launch: {exc}", file=sys.stderr)
 
     synced_at = datetime.now(timezone.utc).isoformat()
     manifest = {

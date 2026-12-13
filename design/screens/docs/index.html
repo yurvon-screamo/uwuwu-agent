@@ -111,6 +111,11 @@
             <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
               <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>true-washing</span></span>
             </button>
+            <div class="my-1 border-t border-outline-variant"></div>
+            <a href="../projects/index.html" class="w-full px-3 py-2 flex items-center gap-2 text-left font-body text-body-sm text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors">
+              <span class="material-symbols-outlined text-[15px]">arrow_back</span>
+              <span>Все проекты</span>
+            </a>
           </div>
         </div>
         <nav class="flex items-center gap-1">
@@ -183,7 +188,11 @@
             <div class="text-on-surface">max_parallel_workers = 4</div>
             <div class="text-on-surface">tick_interval_secs = 15</div>
           </div>
-        `
+        `,
+        attachments: [
+          { type: 'image', name: 'pipeline-architecture.jpg', url: '../../images/pipeline_diagram.jpg', size: '1280×720' },
+          { type: 'file', name: 'runner.toml', size: '1.8 КБ' }
+        ]
       },
       {
         id: 2,
@@ -268,6 +277,7 @@
     ];
 
     let activeDocId = 1;
+    let draftAttachments = null;
     let editingDocId = null;
     const expandedFolders = new Set(['pipeline', 'pipeline/runner', 'gates', 'gates/review']);
 
@@ -411,7 +421,18 @@
                 <input id="inline-doc-path" type="text" required value="${escapeHtml(doc.path)}" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
               </div>
             </div>
-            <textarea id="inline-doc-body" rows="12" placeholder="Содержимое документа..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-y">${escapeHtml(doc.raw)}</textarea>
+            <textarea id="inline-doc-body" rows="10" placeholder="Содержимое документа..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-y">${escapeHtml(doc.raw)}</textarea>
+            <div class="flex flex-col gap-2 pt-2 border-t border-outline-variant">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Вложения</span>
+                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container-low border border-outline-variant hover:border-primary/50 text-body-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer">
+                  <span class="material-symbols-outlined text-[15px]">attach_file</span>
+                  <span>Прикрепить файл или картинку</span>
+                  <input type="file" multiple class="hidden" onchange="addDraftDocFiles(this.files)">
+                </label>
+              </div>
+              <div id="doc-draft-attachments">${renderDocAttachments(draftAttachments !== null ? draftAttachments : (doc.attachments || []), true)}</div>
+            </div>
             <div class="flex items-center justify-end gap-2.5">
               <button type="button" onclick="cancelEditDoc()" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">Отмена</button>
               <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity cursor-pointer">Сохранить</button>
@@ -447,6 +468,7 @@
         <div class="flex flex-col gap-4 font-body text-body-md text-on-surface-variant leading-relaxed">
           ${bodyContent}
         </div>
+        ${(doc.attachments && doc.attachments.length) ? `<div class="pt-4 border-t border-outline-variant flex flex-col gap-2.5"><span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Вложения</span>${renderDocAttachments(doc.attachments, false)}</div>` : ''}
       `;
     }
 
@@ -486,8 +508,115 @@
       renderDocViewer();
     }
 
+    function formatBytes(bytes) {
+      if (!bytes) return '—';
+      if (bytes < 1024) return `${bytes} Б`;
+      if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+    }
+
+    function renderDocAttachments(items, editable) {
+      if (!items || items.length === 0) {
+        return editable ? '<p class="text-body-sm text-on-surface-variant italic">Файлы и картинки не прикреплены</p>' : '';
+      }
+      const images = items.map((att, idx) => ({ att, idx })).filter(x => x.att.type === 'image');
+      const files = items.map((att, idx) => ({ att, idx })).filter(x => x.att.type !== 'image');
+      let html = '<div class="flex flex-col gap-2.5">';
+      if (images.length > 0) {
+        html += '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">';
+        html += images.map(({ att, idx }) => `
+          <div class="bg-surface-container-lowest border border-outline-variant overflow-hidden">
+            <button type="button" onclick="openImageLightbox('${escapeHtml(att.url)}', '${escapeHtml(att.name)}')" class="block w-full text-left cursor-zoom-in focus:outline-none">
+              <img src="${escapeHtml(att.url)}" alt="${escapeHtml(att.name)}" class="w-full h-40 object-cover block">
+            </button>
+            <div class="px-2.5 py-1.5 border-t border-outline-variant flex items-center justify-between gap-2">
+              <span class="font-label text-[11px] text-on-surface-variant truncate">${escapeHtml(att.name)}</span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="font-label text-[11px] text-primary">${escapeHtml(att.size)}</span>
+                ${editable ? `<button type="button" onclick="removeDraftDocFile(${idx})" aria-label="Удалить" class="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"><span class="material-symbols-outlined text-[14px]">close</span></button>` : ''}
+              </div>
+            </div>
+          </div>
+        `).join('');
+        html += '</div>';
+      }
+      if (files.length > 0) {
+        html += '<div class="flex flex-col gap-1.5">';
+        html += files.map(({ att, idx }) => `
+          <div class="bg-surface-container-low border border-outline-variant px-3 py-2 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="material-symbols-outlined text-[17px] text-secondary shrink-0">description</span>
+              <span class="font-label text-label-sm text-on-surface truncate">${escapeHtml(att.name)}</span>
+              <span class="font-label text-[11px] text-on-surface-variant shrink-0">${escapeHtml(att.size)}</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${!editable ? `<button type="button" onclick="downloadMockFile('${escapeHtml(att.name)}')" class="inline-flex items-center gap-1 px-2 py-1 bg-surface-container border border-outline-variant hover:border-primary/50 font-label text-[11px] text-on-surface hover:text-primary transition-colors cursor-pointer"><span class="material-symbols-outlined text-[14px]">download</span><span>Скачать</span></button>` : `<button type="button" onclick="removeDraftDocFile(${idx})" aria-label="Удалить" class="p-1 text-on-surface-variant hover:text-error cursor-pointer"><span class="material-symbols-outlined text-[14px]">close</span></button>`}
+            </div>
+          </div>
+        `).join('');
+        html += '</div>';
+      }
+      html += '</div>';
+      return html;
+    }
+
+    function addDraftDocFiles(fileList) {
+      if (draftAttachments === null) {
+        const doc = DOCS.find(d => d.id === editingDocId);
+        draftAttachments = doc && doc.attachments ? [...doc.attachments] : [];
+      }
+      Array.from(fileList || []).forEach(f => {
+        const isImg = f.type && f.type.startsWith('image/');
+        draftAttachments.push({
+          type: isImg ? 'image' : 'file',
+          name: f.name,
+          url: isImg ? URL.createObjectURL(f) : '#',
+          size: formatBytes(f.size)
+        });
+      });
+      const box = document.getElementById('doc-draft-attachments');
+      if (box) box.innerHTML = renderDocAttachments(draftAttachments, true);
+    }
+
+    function removeDraftDocFile(idx) {
+      if (draftAttachments === null) {
+        const doc = DOCS.find(d => d.id === editingDocId);
+        draftAttachments = doc && doc.attachments ? [...doc.attachments] : [];
+      }
+      draftAttachments.splice(idx, 1);
+      const box = document.getElementById('doc-draft-attachments');
+      if (box) box.innerHTML = renderDocAttachments(draftAttachments, true);
+    }
+
+    function openImageLightbox(url, title) {
+      const box = document.getElementById('image-lightbox');
+      if (!box) return;
+      document.getElementById('lightbox-img').src = url;
+      document.getElementById('lightbox-caption').textContent = title;
+      box.classList.remove('hidden');
+      box.classList.add('flex');
+    }
+
+    function closeImageLightbox() {
+      const box = document.getElementById('image-lightbox');
+      if (!box) return;
+      box.classList.add('hidden');
+      box.classList.remove('flex');
+    }
+
+    function downloadMockFile(name) {
+      const blob = new Blob([`# ${name}\nMock attachment content`], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
     function startEditDoc(id) {
       editingDocId = id;
+      const doc = DOCS.find(d => d.id === id);
+      draftAttachments = doc && doc.attachments ? [...doc.attachments] : [];
       renderDocViewer();
       const input = document.getElementById('inline-doc-title');
       if (input) input.focus();
@@ -495,6 +624,7 @@
 
     function cancelEditDoc() {
       editingDocId = null;
+      draftAttachments = null;
       renderDocViewer();
     }
 
@@ -513,6 +643,8 @@
         doc.path = path;
         doc.raw = raw;
         doc.html = raw.trim() ? markdownToHtml(raw) : '';
+        if (draftAttachments !== null) doc.attachments = [...draftAttachments];
+        draftAttachments = null;
         doc.updated = `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 
         const parts = path.split('/').filter(Boolean);
@@ -587,4 +719,15 @@
     renderDocsTree();
     renderDocViewer();
   </script>
+  <div id="image-lightbox" onclick="closeImageLightbox()" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm items-center justify-center p-4">
+    <div onclick="event.stopPropagation()" class="max-w-4xl w-full bg-surface-container border border-outline-variant shadow-2xl overflow-hidden">
+      <div class="px-4 py-2.5 border-b border-outline-variant flex items-center justify-between">
+        <span id="lightbox-caption" class="font-label text-label-sm text-on-surface truncate"></span>
+        <button type="button" onclick="closeImageLightbox()" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <img id="lightbox-img" src="" alt="" class="w-full max-h-[75vh] object-contain bg-surface-container-lowest">
+    </div>
+  </div>
 </body></html>

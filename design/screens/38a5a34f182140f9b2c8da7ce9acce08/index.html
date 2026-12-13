@@ -47,8 +47,13 @@
   <!-- Первый ряд: Итог (полной высоты) + Параметры -->
   <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch w-full">
     <div class="lg:col-span-7 bg-surface-container/80 backdrop-blur-md border border-outline-variant p-5 flex flex-col gap-3 h-full">
-      <div class="flex items-center justify-between pb-2 border-b border-outline-variant">
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-outline-variant">
         <h2 class="font-label text-label-md text-primary tracking-wider uppercase">Итог</h2>
+        <label class="inline-flex items-center gap-1 px-2 py-0.5 bg-surface-container-low border border-outline-variant hover:border-primary/50 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer">
+          <span class="material-symbols-outlined text-[14px]">attach_file</span>
+          <span>Вложение</span>
+          <input type="file" multiple class="hidden" onchange="addSectionFiles('summary', this.files)">
+        </label>
       </div>
       <div class="flex flex-col gap-4 font-body text-body-md text-on-surface-variant leading-relaxed">
         <p class="text-on-surface">
@@ -62,6 +67,7 @@
             <li>Поведенческий тест обрыва зависшего эндпоинта за 20 с.</li>
           </ul>
         </div>
+        <div id="summary-attachments" class="pt-2 border-t border-outline-variant/70 flex flex-col gap-2.5"></div>
       </div>
     </div>
 
@@ -116,9 +122,16 @@
 
   <!-- Постановка (длинная, в формате Markdown) -->
   <section class="bg-surface-container border border-outline-variant p-6 flex flex-col gap-4 w-full">
-    <div class="flex items-center justify-between pb-3 border-b border-outline-variant">
-      <h2 class="font-label text-label-md text-secondary tracking-wider uppercase">Постановка</h2>
-      <span class="font-label text-label-sm text-outline">аудит #1726</span>
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-outline-variant">
+      <div class="flex items-center gap-3">
+        <h2 class="font-label text-label-md text-secondary tracking-wider uppercase">Постановка</h2>
+        <span class="font-label text-label-sm text-on-surface-variant">аудит #1726</span>
+      </div>
+      <label class="inline-flex items-center gap-1 px-2.5 py-1 bg-surface-container-low border border-outline-variant hover:border-primary/50 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer">
+        <span class="material-symbols-outlined text-[14px]">attach_file</span>
+        <span>Вложение</span>
+        <input type="file" multiple class="hidden" onchange="addSectionFiles('spec', this.files)">
+      </label>
     </div>
     <div class="flex flex-col gap-4 font-body text-body-md text-on-surface-variant leading-relaxed">
       <div>
@@ -146,6 +159,7 @@
           <li>Написать интеграционный тест с моком зависшего HTTP-ответа, подтверждающий отмену по таймауту.</li>
         </ul>
       </div>
+      <div id="spec-attachments" class="pt-3 border-t border-outline-variant/70 flex flex-col gap-2.5"></div>
     </div>
   </section>
 
@@ -164,8 +178,14 @@
     <div id="comments-list" class="flex flex-col gap-2.5"></div>
 
     <form id="comment-form" onsubmit="submitComment(event)" class="bg-surface-container border border-outline-variant p-4 flex flex-col gap-3">
-      <textarea id="comment-input" rows="3" required placeholder="Написать комментарий..." onkeydown="handleCommentKeydown(event)" class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none"></textarea>
-      <div class="flex items-center justify-end">
+      <textarea id="comment-input" rows="3" placeholder="Написать комментарий..." onkeydown="handleCommentKeydown(event)" class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none"></textarea>
+      <div id="comment-pending-attachments" class="hidden flex-wrap gap-2"></div>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <label class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-surface-container-low border border-outline-variant hover:border-primary/50 text-body-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer">
+          <span class="material-symbols-outlined text-[16px]">attach_file</span>
+          <span>Прикрепить файл или картинку</span>
+          <input type="file" multiple class="hidden" onchange="addPendingCommentFiles(this.files)">
+        </label>
         <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
           <span class="material-symbols-outlined text-[16px]">send</span>
           <span>Отправить</span>
@@ -327,7 +347,11 @@
         icon: 'smart_toy',
         badgeClass: 'bg-primary/15 border-primary/40 text-primary',
         time: '2026-12-01 18:49',
-        html: 'Прошу владельца перевести задачу #1831 в «В работе» вручную — вердикт круга 2 уже в отчёте, из этого сеанса переход невозможен: uwuwu MCP после рестарта отвечает 401.'
+        html: 'Прошу владельца перевести задачу #1831 в «В работе» вручную — вердикт круга 2 уже в отчёте, из этого сеанса переход невозможен: uwuwu MCP после рестарта отвечает 401.',
+        attachments: [
+          { type: 'image', name: 'mcp-401-restart-trace.jpg', url: '../../images/timeout_trace.jpg', size: '1280×720' },
+          { type: 'file', name: 'opencode-401-trace.log', size: '42 КБ' }
+        ]
       },
       {
         tab: 'user',
@@ -465,6 +489,7 @@
               <span class="font-label text-label-sm text-outline">${c.time}</span>
             </div>
             <p class="font-body text-body-md text-on-surface">${c.html}</p>
+            ${renderAttachmentList(c.attachments || [], false)}
           </div>
         </div>
       `).join('');
@@ -478,11 +503,169 @@
         .replace(/"/g, '&quot;');
     }
 
+    const SECTION_ATTACHMENTS = {
+      summary: [
+        { type: 'image', name: 'timeout-after-fix.jpg', url: '../../images/timeout_trace.jpg', size: '1280×720' },
+        { type: 'file', name: 'gate-timeout-report.json', size: '18 КБ' }
+      ],
+      spec: [
+        { type: 'image', name: 'tick-loop-gate-flow.jpg', url: '../../images/pipeline_diagram.jpg', size: '1280×720' },
+        { type: 'file', name: 'gates.toml', size: '2.4 КБ' }
+      ]
+    };
+    let pendingCommentAttachments = [];
+
+    function formatBytes(bytes) {
+      if (!bytes) return '—';
+      if (bytes < 1024) return `${bytes} Б`;
+      if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+    }
+
+    function fileToAttachment(file) {
+      const isImg = file.type && file.type.startsWith('image/');
+      return {
+        type: isImg ? 'image' : 'file',
+        name: file.name,
+        url: isImg ? URL.createObjectURL(file) : '#',
+        size: formatBytes(file.size)
+      };
+    }
+
+    function addSectionFiles(sectionKey, fileList) {
+      Array.from(fileList || []).forEach(f => SECTION_ATTACHMENTS[sectionKey].push(fileToAttachment(f)));
+      renderSectionAttachments(sectionKey);
+    }
+
+    function removeSectionFile(sectionKey, index) {
+      SECTION_ATTACHMENTS[sectionKey].splice(index, 1);
+      renderSectionAttachments(sectionKey);
+    }
+
+    function addPendingCommentFiles(fileList) {
+      Array.from(fileList || []).forEach(f => pendingCommentAttachments.push(fileToAttachment(f)));
+      renderPendingCommentAttachments();
+    }
+
+    function removePendingCommentFile(index) {
+      pendingCommentAttachments.splice(index, 1);
+      renderPendingCommentAttachments();
+    }
+
+    function renderPendingCommentAttachments() {
+      const wrap = document.getElementById('comment-pending-attachments');
+      if (!wrap) return;
+      if (pendingCommentAttachments.length === 0) {
+        wrap.classList.add('hidden');
+        wrap.classList.remove('flex');
+        wrap.innerHTML = '';
+        return;
+      }
+      wrap.classList.remove('hidden');
+      wrap.classList.add('flex');
+      wrap.innerHTML = pendingCommentAttachments.map((att, idx) => att.type === 'image' ? `
+        <div class="bg-surface-container-low border border-outline-variant p-1.5 flex items-center gap-2 max-w-[220px]">
+          <img src="${escapeHtml(att.url)}" alt="${escapeHtml(att.name)}" class="w-10 h-8 object-cover border border-outline-variant shrink-0">
+          <span class="font-label text-[11px] text-on-surface truncate">${escapeHtml(att.name)}</span>
+          <button type="button" onclick="removePendingCommentFile(${idx})" aria-label="Удалить" class="p-0.5 text-on-surface-variant hover:text-error cursor-pointer shrink-0">
+            <span class="material-symbols-outlined text-[14px]">close</span>
+          </button>
+        </div>
+      ` : `
+        <div class="bg-surface-container-low border border-outline-variant px-2.5 py-1.5 flex items-center gap-2 max-w-[220px]">
+          <span class="material-symbols-outlined text-[15px] text-secondary shrink-0">description</span>
+          <span class="font-label text-[11px] text-on-surface truncate">${escapeHtml(att.name)}</span>
+          <button type="button" onclick="removePendingCommentFile(${idx})" aria-label="Удалить" class="p-0.5 text-on-surface-variant hover:text-error cursor-pointer shrink-0">
+            <span class="material-symbols-outlined text-[14px]">close</span>
+          </button>
+        </div>
+      `).join('');
+    }
+
+    function renderAttachmentList(items, removableKey) {
+      if (!items || items.length === 0) return '';
+      const images = items.map((att, idx) => ({ att, idx })).filter(x => x.att.type === 'image');
+      const files = items.map((att, idx) => ({ att, idx })).filter(x => x.att.type !== 'image');
+
+      let html = '<div class="mt-2.5 flex flex-col gap-2">';
+      if (images.length > 0) {
+        html += `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">`;
+        html += images.map(({ att, idx }) => `
+          <div class="bg-surface-container-lowest border border-outline-variant overflow-hidden group">
+            <button type="button" onclick="openImageLightbox('${escapeHtml(att.url)}', '${escapeHtml(att.name)}')" class="block w-full text-left cursor-zoom-in focus:outline-none">
+              <img src="${escapeHtml(att.url)}" alt="${escapeHtml(att.name)}" class="w-full h-40 object-cover block">
+            </button>
+            <div class="px-2.5 py-1.5 border-t border-outline-variant flex items-center justify-between gap-2">
+              <span class="font-label text-[11px] text-on-surface-variant truncate">${escapeHtml(att.name)}</span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="font-label text-[11px] text-primary">${escapeHtml(att.size)}</span>
+                ${removableKey ? `<button type="button" onclick="removeSectionFile('${removableKey}', ${idx})" aria-label="Удалить" class="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"><span class="material-symbols-outlined text-[14px]">close</span></button>` : ''}
+              </div>
+            </div>
+          </div>
+        `).join('');
+        html += `</div>`;
+      }
+      if (files.length > 0) {
+        html += `<div class="flex flex-col gap-1.5">`;
+        html += files.map(({ att, idx }) => `
+          <div class="bg-surface-container-low border border-outline-variant px-3 py-2 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="material-symbols-outlined text-[17px] text-secondary shrink-0">description</span>
+              <span class="font-label text-label-sm text-on-surface truncate">${escapeHtml(att.name)}</span>
+              <span class="font-label text-[11px] text-on-surface-variant shrink-0">${escapeHtml(att.size)}</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="downloadMockFile('${escapeHtml(att.name)}')" class="inline-flex items-center gap-1 px-2 py-1 bg-surface-container border border-outline-variant hover:border-primary/50 font-label text-[11px] text-on-surface hover:text-primary transition-colors cursor-pointer">
+                <span class="material-symbols-outlined text-[14px]">download</span>
+                <span>Скачать</span>
+              </button>
+              ${removableKey ? `<button type="button" onclick="removeSectionFile('${removableKey}', ${idx})" aria-label="Удалить" class="p-1 text-on-surface-variant hover:text-error cursor-pointer"><span class="material-symbols-outlined text-[14px]">close</span></button>` : ''}
+            </div>
+          </div>
+        `).join('');
+        html += `</div>`;
+      }
+      html += '</div>';
+      return html;
+    }
+
+    function renderSectionAttachments(sectionKey) {
+      const el = document.getElementById(`${sectionKey}-attachments`);
+      if (!el) return;
+      el.innerHTML = renderAttachmentList(SECTION_ATTACHMENTS[sectionKey], sectionKey);
+    }
+
+    function openImageLightbox(url, title) {
+      const box = document.getElementById('image-lightbox');
+      if (!box) return;
+      document.getElementById('lightbox-img').src = url;
+      document.getElementById('lightbox-caption').textContent = title;
+      box.classList.remove('hidden');
+      box.classList.add('flex');
+    }
+
+    function closeImageLightbox() {
+      const box = document.getElementById('image-lightbox');
+      if (!box) return;
+      box.classList.add('hidden');
+      box.classList.remove('flex');
+    }
+
+    function downloadMockFile(name) {
+      const blob = new Blob([`# ${name}\nMock attachment content`], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
     function submitComment(event) {
       event.preventDefault();
       const input = document.getElementById('comment-input');
       const text = input.value.trim();
-      if (!text) return;
+      if (!text && pendingCommentAttachments.length === 0) return;
 
       const now = new Date();
       const pad = n => String(n).padStart(2, '0');
@@ -494,10 +677,13 @@
         icon: 'person',
         badgeClass: 'bg-primary/15 border-primary/40 text-primary',
         time,
-        html: escapeHtml(text).replace(/\n/g, '<br>')
+        html: escapeHtml(text || 'Прикреплены файлы').replace(/\n/g, '<br>'),
+        attachments: [...pendingCommentAttachments]
       });
 
       input.value = '';
+      pendingCommentAttachments = [];
+      renderPendingCommentAttachments();
       renderComments();
     }
 
@@ -551,7 +737,20 @@
 
     updateStatusBadgeStyle(currentStatus);
     renderActions();
+    renderSectionAttachments('summary');
+    renderSectionAttachments('spec');
     renderComments();
   </script>
 
+  <div id="image-lightbox" onclick="closeImageLightbox()" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm items-center justify-center p-4">
+    <div onclick="event.stopPropagation()" class="max-w-4xl w-full bg-surface-container border border-outline-variant shadow-2xl overflow-hidden">
+      <div class="px-4 py-2.5 border-b border-outline-variant flex items-center justify-between">
+        <span id="lightbox-caption" class="font-label text-label-sm text-on-surface truncate"></span>
+        <button type="button" onclick="closeImageLightbox()" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface cursor-pointer">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <img id="lightbox-img" src="" alt="" class="w-full max-h-[75vh] object-contain bg-surface-container-lowest">
+    </div>
+  </div>
 </body></html>

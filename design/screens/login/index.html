@@ -157,6 +157,7 @@
       const box = document.getElementById('login-feedback');
       box.textContent = `Доступ подтверждён: ${email}`;
       box.className = 'px-3 py-2 border border-primary/40 bg-primary/10 text-primary text-body-sm font-label';
+      setTimeout(() => { window.location.href = '../projects/index.html'; }, 350);
     }
   </script>
 </body></html>

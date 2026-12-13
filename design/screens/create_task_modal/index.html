@@ -59,8 +59,8 @@
         <span class="material-symbols-outlined text-[15px] text-outline">expand_more</span>
       </button>
       <nav class="flex items-center gap-1">
-        <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium" href="#">Доска</a>
-        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant" href="#">Цели</a>
+        <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
+        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
         <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
         <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant" href="../docs/index.html">Документация</a>
       </nav>
@@ -123,12 +123,12 @@
     <div class="w-full max-w-2xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden">
       <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
         <h1 class="font-headline text-headline-md text-on-surface font-medium" id="create-task-heading">Новая задача</h1>
-        <button type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+        <a href="../4b3de0d42bb54959aa234eec46e724df/index.html" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
           <span class="material-symbols-outlined text-[20px]">close</span>
-        </button>
+        </a>
       </div>
 
-      <form class="p-6 flex flex-col gap-4">
+      <form onsubmit="event.preventDefault(); window.location.href='../4b3de0d42bb54959aa234eec46e724df/index.html';" class="p-6 flex flex-col gap-4">
         <div class="flex flex-col gap-1.5">
           <label for="modal-task-title" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
           <input id="modal-task-title" type="text" value="Ограничить таймаут вебхуков GitHub до 15 секунд" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
@@ -162,7 +162,7 @@
 
         <div class="flex flex-col gap-1.5">
           <label for="modal-task-spec" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Постановка</label>
-          <textarea id="modal-task-spec" rows="7" class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface leading-relaxed focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none">## Контекст
+          <textarea id="modal-task-spec" rows="6" class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface leading-relaxed focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none">## Контекст
 При деградации GitHub API воркер ждёт ответа по сокету до системного таймаута, из-за чего задерживается очередь событий.
 
 ## Критерии приёмки
@@ -170,10 +170,45 @@
 - Добавить тест на отмену зависшего запроса</textarea>
         </div>
 
+        <div class="flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Вложения к постановке</span>
+            <label class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container-low border border-outline-variant hover:border-primary/50 text-body-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer">
+              <span class="material-symbols-outlined text-[15px]">attach_file</span>
+              <span>Прикрепить файл или картинку</span>
+              <input type="file" multiple class="hidden" onchange="addCreateTaskFiles(this.files)">
+            </label>
+          </div>
+          <div id="create-task-attachments" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div class="bg-surface-container-low border border-outline-variant p-2 flex items-center gap-2.5">
+              <img src="../../images/timeout_trace.jpg" alt="webhook-timeout-spike.jpg" class="w-14 h-10 object-cover border border-outline-variant shrink-0">
+              <div class="min-w-0 flex-1">
+                <div class="font-label text-label-sm text-on-surface truncate">webhook-timeout-spike.jpg</div>
+                <div class="font-label text-[11px] text-primary">Картинка · инлайн</div>
+              </div>
+              <button type="button" onclick="this.parentElement.remove()" aria-label="Удалить вложение" class="p-1 text-on-surface-variant hover:text-error cursor-pointer">
+                <span class="material-symbols-outlined text-[15px]">close</span>
+              </button>
+            </div>
+            <div class="bg-surface-container-low border border-outline-variant p-2 flex items-center gap-2.5">
+              <div class="w-10 h-10 bg-surface-container border border-outline-variant flex items-center justify-center text-secondary shrink-0">
+                <span class="material-symbols-outlined text-[18px]">description</span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="font-label text-label-sm text-on-surface truncate">github-webhook-504.log</div>
+                <div class="font-label text-[11px] text-on-surface-variant">14 КБ · по загрузке</div>
+              </div>
+              <button type="button" onclick="this.parentElement.remove()" aria-label="Удалить вложение" class="p-1 text-on-surface-variant hover:text-error cursor-pointer">
+                <span class="material-symbols-outlined text-[15px]">close</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5">
-          <button type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+          <a href="../4b3de0d42bb54959aa234eec46e724df/index.html" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
             Отмена
-          </button>
+          </a>
           <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
             Создать задачу
           </button>
