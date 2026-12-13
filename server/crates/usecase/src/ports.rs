@@ -953,6 +953,14 @@ pub trait TickStateStore: Send + Sync {
     /// же парой — новый эпизод и новое объяснение. Ключ — строка доски.
     fn class_conflict_explained(&self, board: &str, number: u64) -> bool;
     fn set_class_conflict_explained(&self, board: &str, number: u64, explained: bool);
+    /// Маркер эпизода отказа автомерж-пробы (#2382): Some(ключ) — эпизод
+    /// открыт и уже опубликован в задачу; Some("") — эпизод закрыт
+    /// успешной пробой; None — маркера нет (легаси). Дефолт без носителя:
+    /// легаси-ветка дедупа по ленте.
+    fn automerge_probe_episode(&self, _board: &str, _number: u64) -> Option<String> {
+        None
+    }
+    fn set_automerge_probe_episode(&self, _board: &str, _number: u64, _value: Option<String>) {}
     /// Сброс кулдауна спавна слота: ячейка снята переходом — новый спавн
     /// раунда не ждёт кулдаун прошлого.
     fn clear_spawn_ms(&self, board: &str, number: u64, slot: Slot);
