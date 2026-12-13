@@ -34,6 +34,14 @@ async fn not_visible(world: &mut UiWorld, text: String) {
     );
 }
 
+#[cucumber::then(expr = "на экране нет точной метки {string}")]
+async fn not_exact_label(world: &mut UiWorld, text: String) {
+    assert!(
+        !world.ui().has_label(&text),
+        "есть точная метка, которой быть не должно: {text}"
+    );
+}
+
 #[cucumber::then(expr = "значение поля равно {string}")]
 async fn value_equals(world: &mut UiWorld, text: String) {
     assert!(world.ui().has_value(&text), "нет значения поля: {text}");
