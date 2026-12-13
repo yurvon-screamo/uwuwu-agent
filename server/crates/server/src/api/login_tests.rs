@@ -2,6 +2,8 @@
 
 use super::login::router;
 use crate::api::http::AppState;
+use crate::api::oauth::support::FakeClock;
+use crate::api::oauth::IpLimiter;
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
@@ -10,20 +12,43 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 fn app(password: Option<&str>) -> Router {
+    app_with_limiter(password, 10, 15 * 60_000, Arc::new(FakeClock::new(0)))
+}
+
+fn app_with_limiter(
+    password: Option<&str>,
+    limit: u32,
+    window_ms: u64,
+    clock: Arc<FakeClock>,
+) -> Router {
     let state = Arc::new(AppState {
         mode: "test",
         wiki_db: None,
         gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
         login_password: password.map(|p| Arc::new(p.into())),
-        web_login_limiter: Arc::new(crate::api::oauth::IpLimiter::new(
-            10,
-            15 * 60_000,
-            Arc::new(crate::api::oauth::support::FakeClock::new(0))
-                as Arc<dyn uwuwu_usecase::Clock>,
+        web_login_limiter: Arc::new(IpLimiter::new(
+            limit,
+            window_ms,
+            clock as Arc<dyn uwuwu_usecase::Clock>,
         )),
         ui: None,
     });
     router(state.clone()).with_state(state)
+}
+
+async fn post_password(app: &Router, field: &str, ip: &str) -> axum::http::Response<Body> {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/login")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("x-real-ip", ip)
+                .body(Body::from(format!("password={field}&next=/")))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
 }
 
 async fn body_text(res: axum::http::Response<Body>) -> String {
@@ -79,6 +104,99 @@ async fn form_and_wrong_and_right_password() {
         .unwrap();
     assert!(set_cookie.starts_with("oc_gate="), "{set_cookie}");
     assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
+}
+
+/// #2383: попытки 1..=L доходят до сверки (401), дальше — 429 без
+/// сверки: верный пароль внутри закрытого окна тоже получает 429.
+#[tokio::test]
+async fn limit_threshold_answers_429_even_for_correct_password() {
+    let app = app_with_limiter(Some("sekret"), 2, 15 * 60_000, Arc::new(FakeClock::new(0)));
+    let res = post_password(&app, "wrong", "1.2.3.4").await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let res = post_password(&app, "wrong", "1.2.3.4").await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let res = post_password(&app, "wrong", "1.2.3.4").await;
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        res.headers().get(header::RETRY_AFTER).unwrap().to_str().unwrap(),
+        "900",
+        "Retry-After — остаток окна в секундах"
+    );
+    assert_eq!(body_text(res).await, "rate limited");
+    let res = post_password(&app, "sekret", "1.2.3.4").await;
+    assert_eq!(
+        res.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "верный пароль окно не пробивает без сверки"
+    );
+}
+
+/// #2383: успешный вход сбрасывает счётчик IP — после него окно
+/// неудач начинается заново (без сброса третья попытка была бы 429).
+#[tokio::test]
+async fn success_resets_failure_counter() {
+    let app = app_with_limiter(Some("sekret"), 2, 15 * 60_000, Arc::new(FakeClock::new(0)));
+    assert_eq!(
+        post_password(&app, "wrong", "1.2.3.4").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post_password(&app, "sekret", "1.2.3.4").await.status(),
+        StatusCode::SEE_OTHER
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            post_password(&app, "wrong", "1.2.3.4").await.status(),
+            StatusCode::UNAUTHORIZED,
+            "счётчик после успеха растёт заново"
+        );
+    }
+    assert_eq!(
+        post_password(&app, "wrong", "1.2.3.4").await.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+/// #2383: лимит per-IP — чужой адрес со своим окном не заблокирован
+/// закрытым окном соседа.
+#[tokio::test]
+async fn limit_is_per_ip() {
+    let app = app_with_limiter(Some("sekret"), 1, 15 * 60_000, Arc::new(FakeClock::new(0)));
+    assert_eq!(
+        post_password(&app, "wrong", "1.1.1.1").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post_password(&app, "wrong", "1.1.1.1").await.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        post_password(&app, "wrong", "2.2.2.2").await.status(),
+        StatusCode::UNAUTHORIZED,
+        "другой IP — своё окно"
+    );
+}
+
+/// #2383: после конца окна попытки снова доходят до сверки —
+/// верный пароль проходит после паузы.
+#[tokio::test]
+async fn window_expiry_reopens_login() {
+    let clock = Arc::new(FakeClock::new(0));
+    let app = app_with_limiter(Some("sekret"), 1, 15 * 60_000, clock.clone());
+    assert_eq!(
+        post_password(&app, "wrong", "1.2.3.4").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post_password(&app, "sekret", "1.2.3.4").await.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    clock.advance_ms(16 * 60_000);
+    assert_eq!(
+        post_password(&app, "sekret", "1.2.3.4").await.status(),
+        StatusCode::SEE_OTHER,
+        "окно истекло — сверка снова работает"
+    );
 }
 
 #[tokio::test]
