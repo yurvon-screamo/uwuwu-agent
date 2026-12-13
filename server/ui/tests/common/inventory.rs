@@ -45,6 +45,18 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             card.result = "Итог коротко: причина найдена, фикс описан.\n\n<https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium>\n\n[https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium](https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium)".into();
             app.debug_seed_card(card);
         }
+        "board-narrow-long-titles" => app.debug_seed_board(vec![
+            task_row(
+                2359,
+                "env-gc: окружения закрытых строк с untracked-грязью молча копятся до ENOSPC хоста (инстанс #2355) — эскалация DIRTY/FOREIGN-остатков и страж диска",
+                "Needs attention",
+            ),
+            task_row(
+                2265,
+                "RU-интерфейс смешивает термины и единицы: «ON»/«KUN» рядом с «[онъёми]/[кунъёми], «10 МВ» рядом с «150 МБ», переводы в примерах счётных выведены одной строкой через дефисы (uwuwu#2247)",
+                "In Progress",
+            ),
+        ]),
         "board-card-wide" => {
             let mut card = task_card(
                 2359,

@@ -34,6 +34,9 @@ pub fn build(name: &str, ui: &mut UiTest) {
         }),
         "board-card" => ui.seed(|app| seed_for_screen(app, "board-card")),
         "board-card-wide" => ui.seed(|app| seed_for_screen(app, "board-card-wide")),
+        "board-narrow-long-titles" => {
+            ui.seed(|app| seed_for_screen(app, "board-narrow-long-titles"))
+        }
         "board-long-token" => ui.seed(|app| seed_for_screen(app, "board-long-token")),
         "goal-new" => ui.seed(|app| app.debug_open_new_goal()),
         "goal-edit" => ui.seed(|app| {
