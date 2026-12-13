@@ -27,6 +27,18 @@ fn hub() -> (Arc<ToolHub>, Arc<MemoryHub>) {
     )
 }
 
+/// Срез тела карточки task_get: заявленный body_bytes и начало тела
+/// (после fm-блока — последняя fm-строка result_bytes, рендер #2373,
+/// затем пустая строка). Единая точка идиомы для проб срезов тела.
+fn declared_body_start(card: &str) -> (usize, usize) {
+    let start = card.find("body_bytes: ").expect("fm несёт body_bytes") + "body_bytes: ".len();
+    let line_end = start + card[start..].find('\n').expect("конец строки body_bytes");
+    let declared: usize = card[start..line_end].parse().expect("body_bytes — целое");
+    let last = card.find("result_bytes: ").expect("fm несёт result_bytes") + "result_bytes: ".len();
+    let fm_end = last + card[last..].find('\n').expect("конец строки result_bytes");
+    (declared, fm_end + 2)
+}
+
 async fn call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String> {
     let msg = json!({ "params": { "name": name, "arguments": args } });
     match tools.call(&msg).await {
@@ -1620,15 +1632,16 @@ async fn task_edit_turns_an_existing_row_into_fast_depth() {
         .expect("task_get ок");
     assert!(card.contains("depth: fast"), "depth on carrier: {card}");
 
-    // возврат в работу (из NA — только с ключом владельца в источник)
-    // и укороченный контур с текущей стадии
+    // возврат в работу и укороченный контур с текущей стадии;
+    // выход из NA — только в стадию-источник (In Progress) и с ответом
+    // владельца (#2373)
     call(
         &tools,
         "task_edit",
-        json!({ "project": "uwuwu", "number": n, "status": "In Progress", "owner_answer": "владелец: ок" }),
+        json!({ "project": "uwuwu", "number": n, "status": "In Progress", "owner_answer": "владелец: возврат в работу" }),
     )
     .await
-    .expect("phase In Progress считает флаг с носителя");
+    .expect("выход из NA в стадию-источник с ответом");
     call(
         &tools,
         "task_edit",
@@ -2487,19 +2500,11 @@ async fn task_get_declares_body_bytes_and_comments_window_on_overflow() {
     // body_bytes == байтам UTF-8 среза тела между fm-блоком и заголовком
     // комментов. Носитель нормализует хвостовой перенос — входную строку
     // не считаем, сверяем то, что реально в выводе.
-    let start = card.find("body_bytes: ").expect("fm несёт body_bytes") + "body_bytes: ".len();
-    let line_end = start + card[start..].find('\n').expect("конец строки body_bytes");
-    let declared: usize = card[start..line_end].parse().expect("body_bytes — целое");
+    let (declared, body_at) = declared_body_start(&card);
     let boundary = format!("\n\n--- comments (latest {window} of 12) ---");
     let body_end = card.find(&boundary).expect("граница хвоста коментов");
-    // тело начинается после fm-блока: последняя fm-строка — result_bytes (#2373)
-    let rstart = card.find("result_bytes: ").expect("fm несёт result_bytes");
-    let rline_end = rstart
-        + card[rstart..]
-            .find('\n')
-            .expect("конец строки result_bytes");
     assert_eq!(
-        card[rline_end + 2..body_end].len(),
+        card[body_at..body_end].len(),
         declared,
         "срез тела == заявленному body_bytes: {card}"
     );
@@ -2633,21 +2638,8 @@ async fn task_get_comments_next_window_without_duplicates() {
         "database_id у каждого: {tail}"
     );
     // Тело режется как прежде: body_bytes сходится со срезом до маркера.
-    let start = second.find("body_bytes: ").expect("fm") + "body_bytes: ".len();
-    let line_end = start + second[start..].find('\n').expect("конец строки");
-    let declared: usize = second[start..line_end].parse().expect("целое");
-    let rstart = second
-        .find("result_bytes: ")
-        .expect("fm несёт result_bytes");
-    let rline_end = rstart
-        + second[rstart..]
-            .find('\n')
-            .expect("конец строки result_bytes");
-    assert_eq!(
-        second[rline_end + 2..tail_at].len(),
-        declared,
-        "тело: {second}"
-    );
+    let (declared, body_at) = declared_body_start(&second);
+    assert_eq!(second[body_at..tail_at].len(), declared, "тело: {second}");
 }
 
 /// #2331 (ревью, Low): мок-порт окна на ленте больше сотни — прямой
@@ -2861,15 +2853,8 @@ async fn task_get_body_bytes_counts_utf8_bytes_not_chars_on_astral_emoji() {
         !card.contains("--- comments"),
         "секции хвоста нет, срез до конца вывода: {card}"
     );
-    let start = card.find("body_bytes: ").expect("fm несёт body_bytes") + "body_bytes: ".len();
-    let line_end = start + card[start..].find('\n').expect("конец строки body_bytes");
-    let declared: usize = card[start..line_end].parse().expect("body_bytes — целое");
-    let rstart = card.find("result_bytes: ").expect("fm несёт result_bytes");
-    let rline_end = rstart
-        + card[rstart..]
-            .find('\n')
-            .expect("конец строки result_bytes");
-    let slice = &card[rline_end + 2..];
+    let (declared, body_at) = declared_body_start(&card);
+    let slice = &card[body_at..];
     assert_ne!(
         slice.chars().count(),
         slice.len(),
@@ -4683,8 +4668,7 @@ async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
     );
 }
 
-/// Строка в Needs attention для проб #1619: вопрос ушёл из In Progress
-/// (стадия-источник — единственная точка возврата с ключом владельца).
+/// Строка в Needs attention для проб #1619: вопрос ушёл из Design.
 async fn needs_attention_task(tools: &ToolHub) -> u64 {
     needs_attention_named(tools, "ответ через чат").await
 }
@@ -4711,9 +4695,9 @@ async fn needs_attention_named(tools: &ToolHub, title: &str) -> u64 {
     n
 }
 
-/// #1619: агент держит дословный ответ владельца и возвращает строку
-/// в стадию-источник (In Progress); прочие цели ключ не открывает —
-/// канон #2373: NA резолвит только в источник (инцидент #1607).
+/// #1619, красный тест: агент держит дословный ответ владельца и не может
+/// вернуть строку в стадию-источник — гард отказывает ребро
+/// Needs attention → Design (инцидент #1607).
 #[tokio::test]
 async fn task_edit_owner_answer_reopens_needs_attention() {
     let (tools, _memory) = hub();
@@ -4912,20 +4896,17 @@ async fn task_edit_owner_answer_lands_on_carrier() {
         uwuwu_domain::Status::InProgress,
         "носитель зафиксировал возврат"
     );
-    // Без ключа возврат из NA запрещён: ключ владельца обязателен
-    // и для ребра в стадию-источник (канон #2373).
-    let other = needs_attention_named(&tools, "ребро без ключа").await;
+    // Без ответа выход из NA закрыт вовсе (#2373): прежнее базовое ребро
+    // NA → InProgress без ключа больше не пропускается.
+    let other = needs_attention_named(&tools, "ребро без ключа закрыто").await;
     let err = call(
         &tools,
         "task_edit",
         json!({ "number": other, "status": "In Progress" }),
     )
     .await
-    .expect_err("без ключа NA не отпускает");
-    assert!(
-        err.contains("outside the pipeline canon"),
-        "отказ по канону NA: {err}"
-    );
+    .expect_err("без ответа NA не открывается");
+    assert!(err.contains("owner_answer"), "отказ учит ключу: {err}");
 }
 
 /// #1648: копия живого вывода task_get с хвостом комментов не несёт ленту

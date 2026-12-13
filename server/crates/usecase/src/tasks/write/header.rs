@@ -11,9 +11,10 @@
 /// («--- fm ---» внутри текста) не трогается. Зеркало рендера: рендер
 /// меняется — менять формы здесь; пин в tools_tests собран из
 /// реального рендера и краснеет при расхождении (#1604 — body_bytes;
-/// #1631 — fact_track; #2163 — depth; #2373 — statement/result).
-// Актуальный рендер (#2373): statement_bytes/result_bytes после
-// body_bytes; depth вместо fact_track, complexity между depth и type
+/// #1631 — fact_track; #2163 — depth).
+// Актуальный рендер (#2163): depth вместо fact_track, complexity
+// между depth и type; следом statement_bytes/result_bytes
+// (сплит statement/result, #2373) — зеркало рендера tools.rs.
 const KEYS: [&str; 11] = [
     "branch: ",
     "pr: ",
@@ -27,7 +28,7 @@ const KEYS: [&str; 11] = [
     "statement_bytes: ",
     "result_bytes: ",
 ];
-// Рендер #2163..#2373: девять ключей с depth, без statement/result
+// Легаси-рендер #2163..#2373: depth/complexity, без statement/result_bytes
 const LEGACY_KEYS_DEPTH_9: [&str; 9] = [
     "branch: ",
     "pr: ",
@@ -88,18 +89,21 @@ const LEGACY_KEYS_6: [&str; 6] = [
 // агентами из старых сессий и статей опыта — срезаются тоже)
 const LEGACY_KEYS_NO_TYPE: [&str; 5] =
     ["branch: ", "pr: ", "automerge: ", "direct: ", "body_hash: "];
+
 pub(crate) fn strip_task_get_header(md: &str) -> &str {
-    let key_sets: [&[&str]; 7] = [
-        &KEYS[..],
-        &LEGACY_KEYS_DEPTH_9[..],
-        &LEGACY_KEYS_FACT_TRACK_9[..],
-        &LEGACY_KEYS_8[..],
-        &LEGACY_KEYS[..],
-        &LEGACY_KEYS_6[..],
-        &LEGACY_KEYS_NO_TYPE[..],
-    ];
     let mut pos = md;
-    while let Some(rest) = strip_header_layer(pos, &key_sets) {
+    while let Some(rest) = strip_header_layer(
+        pos,
+        &[
+            &KEYS[..],
+            &LEGACY_KEYS_DEPTH_9[..],
+            &LEGACY_KEYS_FACT_TRACK_9[..],
+            &LEGACY_KEYS_8[..],
+            &LEGACY_KEYS[..],
+            &LEGACY_KEYS_6[..],
+            &LEGACY_KEYS_NO_TYPE[..],
+        ],
+    ) {
         pos = rest;
     }
     pos
