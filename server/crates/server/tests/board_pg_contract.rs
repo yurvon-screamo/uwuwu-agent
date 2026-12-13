@@ -608,3 +608,68 @@ async fn prev_status_tracks_needs_attention_source() {
     assert_eq!(prev, None, "выход из NA сжигает источник");
     cleanup(pool, dbname, admin).await;
 }
+
+/// #2410: обычный переход статуса синхронизирует closed_at — уход из
+/// Done чистит дату, иначе w_row_status читает строку как Done и гард
+/// режет любой выход (репро расхождения status/closed_at).
+#[tokio::test]
+async fn closed_at_tracks_done_transitions() {
+    let Some((board, pool, dbname, admin)) = pg_board("closedat").await else {
+        return;
+    };
+    async fn has_closed(pool: &deadpool_postgres::Pool, n: u64) -> bool {
+        let client = pool.get().await.expect("client");
+        client
+            .query_one(
+                "SELECT (closed_at IS NOT NULL) AS h FROM tasks WHERE number = $1",
+                &[&(n as i64)],
+            )
+            .await
+            .expect("row")
+            .get("h")
+    }
+    let n = board
+        .create_issue("Задачи uwuwu", "uwuwu", "Закрытие и NA", "текст", None)
+        .await
+        .expect("create");
+    board
+        .set_status("Задачи uwuwu", n, Status::Done)
+        .await
+        .expect("to done");
+    assert!(has_closed(&pool, n).await, "вход в Done ставит closed_at");
+    assert_eq!(
+        board.row_status("Задачи uwuwu", n).await.expect("status"),
+        Some(Status::Done)
+    );
+
+    board
+        .set_status("Задачи uwuwu", n, Status::NeedsAttention)
+        .await
+        .expect("to na");
+    assert!(
+        !has_closed(&pool, n).await,
+        "уход из Done чистит closed_at (инвариант #2410)"
+    );
+    assert_eq!(
+        board.row_status("Задачи uwuwu", n).await.expect("status"),
+        Some(Status::NeedsAttention),
+        "гард-чтение видит NA, а не форсит Done по старой дате"
+    );
+
+    // Restore из Deleted в Done сохраняет дату (prev=Done).
+    board
+        .set_status("Задачи uwuwu", n, Status::Done)
+        .await
+        .expect("done again");
+    board.soft_delete(n, "owner").await.expect("soft delete");
+    board.restore_row_repair(n, "owner").await.expect("restore");
+    assert!(
+        has_closed(&pool, n).await,
+        "restore в Done держит closed_at"
+    );
+    assert_eq!(
+        board.row_status("Задачи uwuwu", n).await.expect("status"),
+        Some(Status::Done)
+    );
+    cleanup(pool, dbname, admin).await;
+}
