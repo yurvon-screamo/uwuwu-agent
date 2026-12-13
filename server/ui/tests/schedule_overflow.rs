@@ -94,6 +94,53 @@ fn mobile_390_goals_header_button_inside() {
     assert_inside(&ui, MOBILE_390, "＋ Цель");
 }
 
+/// Точность замера кнопки у порога (план #2420, урок #2393):
+/// ширины 390/1440 границу не проверяют. Порог найден пробой на
+/// срезе 0 (наименьшая ширина с RTL-кнопкой в строке заголовка);
+/// пинятся обе стороны ±2px: недооценка ширины на стороне «плюс»
+/// оставит RTL-кнопку шире остатка — она пересечёт счётчик.
+fn assert_header_branch(ui: &UiTest, width: f32, btn: &str, chip: &str, same_row: bool) {
+    let viewport = egui::vec2(width, 900.0);
+    assert_inside(ui, viewport, btn);
+    let btn_rect = ui.rect_label(btn);
+    let chip_rect = ui.rect_label(chip);
+    assert!(
+        !btn_rect.intersects(chip_rect),
+        "кнопка шапки пересекает счётчик на ширине {width}: кнопка {btn_rect:?}, счётчик {chip_rect:?}"
+    );
+    if same_row {
+        assert!(
+            (btn_rect.top() - chip_rect.top()).abs() < 20.0,
+            "ширина {width} — сторона «влезает»: кнопка обязана быть в строке заголовка"
+        );
+    } else {
+        assert!(
+            btn_rect.top() > chip_rect.bottom(),
+            "ширина {width} — сторона «перенос»: кнопка обязана лежать целиком ниже заголовка"
+        );
+    }
+}
+
+#[test]
+fn schedule_header_button_threshold_both_sides() {
+    // Порог «Расписания» — 336px (проба среза 0).
+    for (width, same_row) in [(334.0, false), (338.0, true)] {
+        let ui = schedule_ui(egui::vec2(width, 900.0), vec![seeded_cron()]);
+        assert_header_branch(&ui, width, "＋ Расписание", "1 задача", same_row);
+    }
+}
+
+#[test]
+fn goals_header_button_threshold_both_sides() {
+    // Порог «Целей» — 245px: видимый текст другой, порог другой.
+    for (width, same_row) in [(243.0, false), (247.0, true)] {
+        let mut ui = UiTest::new(egui::vec2(width, 900.0));
+        ui.seed(|app| app.debug_seed_goals(vec![goal_row(1, "Цель-", "open")]));
+        ui.settle();
+        assert_header_branch(&ui, width, "＋ Цель", "1 цель", same_row);
+    }
+}
+
 #[test]
 fn desktop_schedule_header_and_meta_row_stay_one_line() {
     let ui = schedule_ui(DESKTOP, vec![seeded_cron()]);
