@@ -1,22 +1,26 @@
-//! Вкладка «Подключения» (#2375): клик грузит список, регистрация
-//! уходит постом и показывает секрет один раз, открытая модалка
-//! блокирует автоопрос.
+//! Экран «Подключения» (#2375, глобальный с #2476): вход из общей
+//! шапки грузит список, регистрация уходит постом и показывает
+//! секрет один раз, открытая модалка блокирует автоопрос.
 mod common;
 
 use common::{connection_row, UiTest, DESKTOP};
 use uwuwu_ui::api::Msg;
 
 #[test]
-fn tab_click_loads_connections_then_list_shows() {
+fn global_nav_click_loads_connections_then_list_shows() {
     let mut ui = UiTest::new(DESKTOP);
     ui.seed(|app| app.debug_seed_board(vec![]));
+    ui.settle();
+    // Вкладки в workspace больше нет (#2476): путь — Проекты (общая
+    // шапка) → Подключения, как у Устройств (#2415).
+    ui.click_label("Проекты");
     ui.settle();
     ui.click_label("Подключения");
     assert!(
         ui.request_paths()
             .iter()
             .any(|p| p == "GET /api/oauth-clients"),
-        "клик по вкладке читает список: {:?}",
+        "клик по пункту шапки читает список: {:?}",
         ui.request_paths()
     );
     ui.inject(Msg::Connections(vec![connection_row(
