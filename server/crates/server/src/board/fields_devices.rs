@@ -87,6 +87,8 @@ impl PostgresBoard {
 
     /// Правка имени/конфигурации; `last_seen_ms` не трогается (как
     /// в моке). Затронутый ряд обязателен, журнал — в той же транзакции.
+    /// Пустой патч (оба поля None) — существования достаточно:
+    /// событие без изменений не пишем (#2415 ревью).
     pub async fn edit_device(
         &self,
         id: i64,
@@ -96,6 +98,16 @@ impl PostgresBoard {
         let mut client = self.pool().get().await.map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
+        let exists = tx
+            .query_opt("SELECT 1 FROM devices WHERE id = $1", &[&id])
+            .await
+            .map_err(db::map_err)?;
+        if exists.is_none() {
+            return Ok(false);
+        }
+        if name.is_none() && spec.is_none() {
+            return Ok(true);
+        }
         if let Some(n) = name {
             tx.execute("UPDATE devices SET name = $1 WHERE id = $2", &[&n, &id])
                 .await
@@ -111,13 +123,6 @@ impl PostgresBoard {
             tx.execute("UPDATE devices SET spec = $1 WHERE id = $2", &[&s, &id])
                 .await
                 .map_err(db::map_err)?;
-        }
-        let exists = tx
-            .query_opt("SELECT 1 FROM devices WHERE id = $1", &[&id])
-            .await
-            .map_err(db::map_err)?;
-        if exists.is_none() {
-            return Ok(false);
         }
         super::event_as(
             &tx,

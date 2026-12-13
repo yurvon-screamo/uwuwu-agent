@@ -69,6 +69,29 @@ async fn devices_crud_duplicate_edit_heartbeat_delete() {
         .expect_err("duplicate rename must fail");
     assert!(dup_edit.to_string().contains(DEVICE_NAME_DUPLICATE));
 
+    // Пустой патч: ряд существует — Ok(true), но событие правки в
+    // журнал не пишется (нет изменений) (#2415 ревью).
+    let edit_events = |pool: &deadpool_postgres::Pool| {
+        let pool = pool.clone();
+        async move {
+            let client = pool.get().await.expect("client");
+            client
+                .query_one(
+                    "SELECT count(*) FROM task_events WHERE op = 'device_edit'",
+                    &[],
+                )
+                .await
+                .expect("events")
+                .get::<_, i64>(0)
+        }
+    };
+    let before = edit_events(&pool).await;
+    assert!(board
+        .edit_device(id1, None, None)
+        .await
+        .expect("empty patch on existing row"));
+    assert_eq!(edit_events(&pool).await, before, "пустой патч без события");
+
     // Отсутствующий id: правка и heartbeat — честное «нет».
     assert!(!board
         .edit_device(999_999, Some("x"), None)
