@@ -7,7 +7,8 @@ tailwind.config.js, DESIGN.md, ...). Mirroring everything matters: screens
 reference ../../tailwind.config.js, and without the design tokens their
 renders come out unstyled (white inputs, missing pill fills). DESIGN_V2
 screens have no stored screenshot file (the canvas renders their HTML live),
-so after downloading this script renders every screen sequentially in ONE
+so after downloading this script renders every screens/*.html file in the
+VFS (canvas nodes at node size, orphan files at 1280x1024) sequentially in ONE
 headless Chromium process (CDP over --remote-debugging-pipe; its HTTP cache
 serves the CDN/fonts across screens) and caches the PNG next to the HTML.
 Rendering needs
@@ -411,17 +412,37 @@ def main() -> int:
 
     canvas = mcp.call("canvas_list", {"projectId": args.project, "pageSize": 200})
     nodes = list_values(canvas, "nodes", "canvasNodes", "items", "screens")
-    screens = [
-        n for n in nodes
+    canvas_by_uri = {
+        n["sourceUri"]: n for n in nodes
         if isinstance(n, dict)
         and str(n.get("sourceUri", "")).startswith("screens/")
         and str(n.get("sourceUri", "")).endswith(".html")
-    ]
-    print(f"project {args.project}: {len(nodes)} canvas nodes, {len(screens)} screens")
+    }
+    print(f"project {args.project}: {len(nodes)} canvas nodes, "
+          f"{len(canvas_by_uri)} screens on canvas")
 
     all_files = walk_files(mcp, args.project)
     html_count = sum(1 for p in all_files if p.endswith(".html"))
     print(f"VFS files: {len(all_files)} ({html_count} html)")
+
+    # Render EVERY screens/*.html file in the VFS, not just canvas nodes:
+    # orphan files (old variants left in VFS, not placed on the canvas) get a
+    # PNG too, at the default 1280x1024 (no node geometry exists for them).
+    screen_files = [p for p in all_files
+                    if p.startswith("screens/") and p.endswith(".html")]
+    screens = []
+    for uri in screen_files:
+        node = canvas_by_uri.get(uri, {})
+        screens.append({
+            "sourceUri": uri,
+            "title": node.get("title") or uri,
+            "etag": node.get("etag"),
+            "width": node.get("width") or 1280,
+            "height": node.get("height") or 1024,
+            "canvasNode": uri in canvas_by_uri,
+        })
+    orphans = sum(1 for s in screens if not s["canvasNode"])
+    print(f"screen files to render: {len(screens)} ({orphans} not on canvas)")
 
     if args.only:
         screens = [s for s in screens if args.only in str(s.get("sourceUri", ""))]
@@ -467,6 +488,7 @@ def main() -> int:
             "html": uri,
             "png": str(png_path.relative_to(out_dir)) if not args.no_render else None,
             "htmlSha256": digest,
+            "canvasNode": bool(node.get("canvasNode")),
         }
         new_manifest[uri] = entry
         if args.no_render:
