@@ -1,4 +1,4 @@
-use super::inventory::{seed_for_screen, DocScreen};
+use super::inventory::seed_for_screen;
 use egui_kittest::{kittest::Queryable, Harness, SnapshotOptions};
 use std::sync::mpsc::{channel, Sender};
 use uwuwu_ui::{
@@ -109,14 +109,40 @@ impl UiTest {
         self.mock.clear();
     }
 
-    /// Документационный снимок текущего состояния в `tests/doc_screenshots/`
-    /// (cucumber-контур #2389): курсор убран, кадр досетлен, без адаптера —
-    /// честный скип вокруг вызова снапшота (NFT-1).
+    /// Документационный снимок текущего состояния в единый каталог
+    /// `tests/snapshots/` (#2391, S1): один производитель на имя —
+    /// общий `assert_snapshot` для cucumber-захвата и регрессионной
+    /// матрицы; без адаптера — скип только вне CI (NFT-1).
     pub fn doc_snapshot(&mut self, name: &str) {
-        self.harness.remove_cursor();
-        self.harness.run_steps(2);
-        let options = SnapshotOptions::new().output_path("tests/doc_screenshots");
-        snapshot_attempt(&mut self.harness, name, Some(&options));
+        assert_snapshot(&mut self.harness, name);
+    }
+
+    /// Шаг ввода текста (S4): фокус на поле по доступному имени, затем
+    /// `type_text` (Node egui_kittest шлёт Event Text) — образец foilcap.
+    pub fn type_into(&mut self, label: &str, text: &str) {
+        // Поля модалок подписаны капсом (field_label в widgets): лейбл
+        // узла — верхний регистр подписи; accessible_name полей формы
+        // комментария капса не имеет. Ищем оба написания.
+        let key = if self.harness.query_all_by_label(label).next().is_some() {
+            label.to_string()
+        } else {
+            label.to_uppercase()
+        };
+        self.harness.get_by_label(&key).focus();
+        self.harness.run();
+        self.harness.get_by_label(&key).type_text(text);
+        self.settle();
+        if !self.has_value(text) {
+            // Fallback плана (#2391, S4): тот же узел, доступностное действие.
+            self.harness
+                .get_by_label(&key)
+                .set_text_value_accesskit(text);
+            self.settle();
+        }
+        assert!(
+            self.has_value(text),
+            "ввод «{text}» не дошёл до поля «{label}» ни type_text, ни set_text_value_accesskit"
+        );
     }
 }
 
@@ -127,21 +153,17 @@ fn is_no_adapter(msg: &str) -> bool {
     msg.contains("adapter") || msg.contains("wgpu")
 }
 
-fn snapshot_attempt(
-    harness: &mut Harness<'static, App>,
-    name: &str,
-    options: Option<&SnapshotOptions>,
-) {
+fn snapshot_attempt(harness: &mut Harness<'static, App>, name: &str) {
+    let options = SnapshotOptions::new().output_path("tests/snapshots");
     let name_owned = name.to_string();
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match options {
-        Some(opts) => harness.try_snapshot_options(name_owned.clone(), opts),
-        None => harness.try_snapshot(name_owned.clone()),
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        harness.try_snapshot_options(name_owned.clone(), &options)
     }));
     match result {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
             let text = format!("{e}");
-            if is_no_adapter(&text) {
+            if is_no_adapter(&text) && !ci_env() {
                 eprintln!("snapshot пропущен: нет GPU-адаптера wgpu ({text})");
             } else {
                 panic!("snapshot {name} failed: {e}");
@@ -153,7 +175,7 @@ fn snapshot_attempt(
                 .cloned()
                 .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
                 .unwrap_or_default();
-            if is_no_adapter(&text) {
+            if is_no_adapter(&text) && !ci_env() {
                 eprintln!("snapshot пропущен: нет GPU-адаптера wgpu ({text})");
             } else {
                 std::panic::resume_unwind(payload);
@@ -162,21 +184,54 @@ fn snapshot_attempt(
     }
 }
 
-/// Снапшот матрицы: скип без адаптера — только вокруг вызова снапшота;
-/// сидирование и шаги выполняются всегда.
-pub fn run_snapshot(size: egui::Vec2, seed: impl FnOnce(&mut App), name: &str) {
-    let (mut harness, _inject, _mock) = build(size);
-    seed(harness.state_mut());
-    harness.run_steps(3);
-    snapshot_attempt(&mut harness, name, None);
+/// В CI отсутствие адаптера — красный снимок, не скип (#2391, S1):
+/// джоба ui ставит софтверный Vulkan (lavapipe), поэтому скип в CI
+/// означал бы ложную зелень.
+fn ci_env() -> bool {
+    std::env::var_os("CI").is_some()
 }
 
-/// Захват документационного PNG экрана из инвентаря в `tests/doc_screenshots/`.
-pub fn capture_doc(screen: &DocScreen) {
-    let (mut harness, _inject, _mock) = build(screen.size);
-    seed_for_screen(harness.state_mut(), screen.screen);
-    harness.run_steps(3);
+/// Единый производитель снимка на имя (#2391, S1): курсор убран,
+/// кадр досетлен десятью шагами (markdown с длинными URL из #2397
+/// доезжает по layout не с первого кадра, а число кадров до снимка
+/// у cucumber-пути и регрессионной матрицы разное — без запаса
+/// пиксели одного имени расходятся между путями), запись и
+/// сравнение — в `tests/snapshots/`; сид перед вызовом ставит
+/// вызывающий путь (захват — фикстура сценария, матрица — запись
+/// инвентаря).
+pub fn assert_snapshot(harness: &mut Harness<'static, App>, name: &str) {
+    harness.remove_cursor();
+    harness.run_steps(10);
+    snapshot_attempt(harness, name);
+}
+
+/// Регрессионный снимок по записи инвентаря (#2391, S2): имя, размер
+/// и сид — из `inventory.toml`, собственного сидирования в тестах
+/// не остаётся.
+pub fn run_snapshot_by_id(id: &str) {
+    let entry = super::inventory_entries()
+        .into_iter()
+        .find(|e| e.id == id)
+        .unwrap_or_else(|| panic!("запись инвентаря не найдена: {id}"));
+    let seed = entry
+        .seed
+        .clone()
+        .unwrap_or_else(|| panic!("у записи {id} нет поля seed"));
+    let (w, h) = entry
+        .viewport
+        .split_once('x')
+        .unwrap_or_else(|| panic!("viewport записи {id} не WIDTHxHEIGHT"));
+    let size = egui::vec2(
+        w.parse().expect("ширина viewport"),
+        h.parse().expect("высота viewport"),
+    );
+    let (mut harness, _inject, _mock) = build(size);
+    seed_for_screen(harness.state_mut(), &seed);
     harness.check_accessibility();
-    let options = SnapshotOptions::new().output_path("tests/doc_screenshots");
-    snapshot_attempt(&mut harness, screen.name, Some(&options));
+    let stem = entry
+        .screenshot
+        .as_deref()
+        .and_then(|s| s.strip_suffix(".png"))
+        .unwrap_or_else(|| panic!("у записи {id} нет снимка"));
+    assert_snapshot(&mut harness, stem);
 }

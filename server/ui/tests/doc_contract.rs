@@ -1,17 +1,43 @@
-//! Читающий контракт полноты документационного захвата (#2389):
-//! множество PNG в `tests/doc_screenshots/` точно равно инвентарю
-//! `DOC_SCREENS` из common и списку `screenshot` в
-//! `tests/documentation/inventory.toml` (единый парсер common);
-//! поля записи инвентаря сверяются: id = ствол снимка, viewport =
-//! размер DOC_SCREENS, setup встречается фикстурой в сценариях,
-//! feature непуста. Служебные файлы kittest отфильтрованы.
+//! Контракт полноты снимков против поверхности кода (#2391, S1/S2):
+//! множество PNG в едином `tests/snapshots/` точно равно записям
+//! screen/state инвентаря v2; поля записи сверяются по классам;
+//! варианты enum `Tab` и вызовы модалок продакшн-кода обязаны быть
+//! покрыты `cover`; ровно один `Window::new` — внутри `modal_window`;
+//! IHDR каждого PNG равен viewport записи; рядом с каждым feature —
+//! пользовательская проза по шаблону без технической лексики.
+//! Печатает число сверенных снимков и список записей gap.
 mod common;
-use common::{inventory_entries, DOC_SCREENS};
+use common::inventory_entries;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+fn manifest_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn src_text() -> String {
+    let mut text = String::new();
+    let dir = manifest_dir().join("src");
+    for entry in std::fs::read_dir(&dir).expect("каталог продакшн-кода существует")
+    {
+        let entry = entry.expect("запись каталога src");
+        if entry.path().extension().is_some_and(|e| e == "rs") {
+            let file = std::fs::read_to_string(entry.path()).expect("файл продакшн-кода читается");
+            // Тестовые модули в тех же файлах в поверхность продакшн-кода
+            // не входят: Window::new и source-символы меряются по прод-коду.
+            let prod = match file.find("\n#[cfg(test)]") {
+                Some(at) => &file[..at],
+                None => &file,
+            };
+            text.push_str(prod);
+            text.push('\n');
+        }
+    }
+    text
+}
+
 fn feature_text(feature: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let path = manifest_dir()
         .join("tests/documentation/features")
         .join(format!("{feature}.feature"));
     std::fs::read_to_string(&path)
@@ -29,11 +55,111 @@ fn snapshot_scenario_block(feature_text: &str, screenshot: &str) -> String {
         .to_string()
 }
 
+/// Варианты enum `Tab` из продакшн-кода (app.rs): строки блока между
+/// `enum Tab {` и закрывающей скобкой, обрезанные до первого пробела.
+fn tab_variants(src: &str) -> Vec<String> {
+    let start = src
+        .find("enum Tab {")
+        .expect("enum Tab существует в app.rs")
+        + "enum Tab {".len();
+    let block = &src[start..];
+    let end = block.find('}').expect("закрытие enum Tab");
+    block[..end]
+        .split(',')
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphabetic()))
+        .collect()
+}
+
+fn png_size(bytes: &[u8]) -> (u32, u32) {
+    assert!(bytes.len() >= 24, "PNG короче заголовка");
+    let w = u32::from_be_bytes(bytes[16..20].try_into().expect("IHDR width"));
+    let h = u32::from_be_bytes(bytes[20..24].try_into().expect("IHDR height"));
+    (w, h)
+}
+
 #[test]
-fn doc_screenshots_match_inventories_exactly() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/doc_screenshots");
+fn snapshots_match_inventory_and_code_surface() {
+    let entries = inventory_entries();
+    let src = src_text();
+
+    // Уникальность id/tag и tag == id.
+    let mut ids = BTreeSet::new();
+    for e in &entries {
+        assert!(ids.insert(e.id.clone()), "дубль id в инвентаре: {}", e.id);
+        assert_eq!(e.tag, e.id, "tag обязан равняться id: {}", e.id);
+        assert!(
+            ["fixture", "inject"].contains(&e.data.as_str()),
+            "data {} записи {} вне множества fixture/inject",
+            e.data,
+            e.id
+        );
+        assert!(
+            src.contains(&e.source),
+            "source {} записи {} не существует в продакшн-коде",
+            e.source,
+            e.id
+        );
+    }
+
+    // Поля по классам.
+    for e in &entries {
+        match e.class.as_str() {
+            "screen" | "state" => {
+                assert!(
+                    e.seed.is_some(),
+                    "seed обязателен для {}: {}",
+                    e.class,
+                    e.id
+                );
+                let shot = e
+                    .screenshot
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("screenshot обязателен для {}: {}", e.class, e.id));
+                assert_eq!(shot, &format!("{}.png", e.id), "имя снимка записи {}", e.id);
+                assert!(
+                    e.reason.is_none(),
+                    "reason запрещён для {}: {}",
+                    e.class,
+                    e.id
+                );
+                let viewport = e.viewport.clone();
+                let block = snapshot_scenario_block(&feature_text(&e.feature), shot);
+                assert!(
+                    block.contains(&format!("фикстура \"{}\"", e.setup)),
+                    "setup {} не та фикстура у сценария снимка {}",
+                    e.setup,
+                    e.id
+                );
+                let _ = viewport;
+            }
+            "no-visible-state" | "gap" => {
+                assert!(
+                    e.screenshot.is_none(),
+                    "screenshot запрещён для {}: {}",
+                    e.class,
+                    e.id
+                );
+                assert!(e.seed.is_none(), "seed запрещён для {}: {}", e.class, e.id);
+                assert!(
+                    e.reason.is_some(),
+                    "reason обязателен для {}: {}",
+                    e.class,
+                    e.id
+                );
+                assert_eq!(e.viewport, "-", "viewport без снимка — прочерк: {}", e.id);
+                if e.class == "no-visible-state" {
+                    assert_eq!(e.setup, "none", "setup no-visible-state — none: {}", e.id);
+                }
+            }
+            other => panic!("class {} записи {} вне множества", other, e.id),
+        }
+    }
+
+    // Каталог PNG ровно равен снимкам инвентаря; IHDR равен viewport.
+    let dir = manifest_dir().join("tests/snapshots");
     let mut actual: BTreeSet<String> = BTreeSet::new();
-    for entry in std::fs::read_dir(&dir).expect("каталог захвата существует")
+    for entry in std::fs::read_dir(&dir).expect("каталог снимков существует")
     {
         let entry = entry.expect("запись каталога");
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -50,45 +176,136 @@ fn doc_screenshots_match_inventories_exactly() {
         );
         actual.insert(name);
     }
-    let expected: BTreeSet<String> = DOC_SCREENS
+    let expected: BTreeSet<String> = entries
         .iter()
-        .map(|s| format!("{}.png", s.name))
+        .filter_map(|e| e.screenshot.clone())
         .collect();
-    assert_eq!(actual, expected, "PNG расходятся с DOC_SCREENS");
+    assert_eq!(actual, expected, "PNG расходятся с инвентарём v2");
 
-    let entries = inventory_entries();
-    let screens: BTreeSet<String> = entries.iter().map(|e| e.screenshot.clone()).collect();
-    assert_eq!(screens, expected, "inventory.toml расходится с DOC_SCREENS");
-
-    for entry in &entries {
-        let stem = entry
-            .screenshot
-            .strip_suffix(".png")
-            .expect("имя снимка с .png");
+    for e in entries.iter().filter(|e| e.screenshot.is_some()) {
+        let bytes = std::fs::read(dir.join(e.screenshot.as_ref().unwrap())).expect("PNG читается");
+        let (w, h) = png_size(&bytes);
+        let (ew, eh) = e
+            .viewport
+            .split_once('x')
+            .unwrap_or_else(|| panic!("viewport записи {} не WIDTHxHEIGHT", e.id));
         assert_eq!(
-            entry.id, stem,
-            "id записи расходится со снимком {}",
-            entry.screenshot
+            (w.to_string(), h.to_string()),
+            (ew.to_string(), eh.to_string()),
+            "IHDR снимка {} не равен viewport записи",
+            e.id
         );
+    }
+    eprintln!("doc_contract: сверено снимков: {}", expected.len());
+
+    // Поверхность кода: варианты Tab покрыты cover.
+    let covers: BTreeSet<String> = entries.iter().map(|e| e.cover.clone()).collect();
+    for variant in tab_variants(&src) {
         assert!(
-            ["screen", "state"].contains(&entry.class.as_str()),
-            "class {} вне множества screen/state: {}",
-            entry.id,
-            entry.class
+            covers.contains(&format!("Tab::{variant}")),
+            "вариант Tab::{variant} без покрытия в инвентаре"
         );
-        let screen = DOC_SCREENS
-            .iter()
-            .find(|s| s.name == stem)
-            .unwrap_or_else(|| panic!("экран {} вне DOC_SCREENS", entry.id));
-        let viewport = format!("{}x{}", screen.size.x as i32, screen.size.y as i32);
-        assert_eq!(entry.viewport, viewport, "viewport записи {}", entry.id);
-        // feature привязан к файлу, setup — к сценарию, делающему снимок.
-        let block = snapshot_scenario_block(&feature_text(&entry.feature), &entry.screenshot);
-        assert!(
-            block.contains(&format!("фикстура \"{}\"", entry.setup)),
-            "setup {} не та фикстура у сценария снимка {}",
-            entry.setup,
-            entry.id
+    }
+    // Вызовы модалок: ровно четыре modal_window в modals.rs, каждая
+    // функция покрыта своим cover.
+    let modals_src =
+        std::fs::read_to_string(manifest_dir().join("src/modals.rs")).expect("modals.rs читается");
+    let calls = modals_src.matches("modal_window(").count();
+    assert_eq!(
+        calls, 4,
+        "вызовов modal_window в modals.rs ровно четыре: {calls}"
+    );
+    for cover in ["modal:new-task", "modal:goal", "modal:cron", "modal:reason"] {
+        assert!(covers.contains(cover), "модалка без покрытия: {cover}");
+    }
+    // Ровно один Window::new по всему продакшн-коду, и он внутри тела
+    // определения modal_window (от её сигнатуры до следующей функции
+    // верхнего уровня того же файла) — порядок в тексте не засчитывается.
+    assert_eq!(
+        src.matches("Window::new").count(),
+        1,
+        "Window::new в продакшн-коде ровно один"
+    );
+    let widgets_src = std::fs::read_to_string(manifest_dir().join("src/widgets.rs"))
+        .expect("widgets.rs читается");
+    let window_at = widgets_src
+        .find("Window::new")
+        .expect("Window::new существует");
+    let modal_fn_at = widgets_src
+        .find("pub fn modal_window")
+        .expect("определение modal_window существует");
+    let after_fn = &widgets_src[modal_fn_at + "pub fn modal_window".len()..];
+    // Граница тела — следующая функция любого уровня видимости или
+    // начало #[cfg(test)]-модуля: Window::new ниже сигнатуры, но вне
+    // тела, гард не пропускает (остаток low раунда ревью фикса).
+    let next_fn_at = ["\npub fn ", "\npub(crate) fn ", "\nfn ", "\n#[cfg(test)]"]
+        .iter()
+        .filter_map(|needle| {
+            after_fn
+                .find(needle)
+                .map(|i| modal_fn_at + "pub fn modal_window".len() + i)
+        })
+        .min()
+        .unwrap_or(widgets_src.len());
+    assert!(
+        modal_fn_at < window_at && window_at < next_fn_at,
+        "Window::new обязан жить внутри тела modal_window"
+    );
+
+    // Список пробелов печатается с причинами (пусто — хорошо).
+    for e in entries.iter().filter(|e| e.class == "gap") {
+        eprintln!(
+            "doc_contract: пробел {} (setup {}): {}",
+            e.id,
+            e.setup,
+            e.reason.as_deref().unwrap_or_default()
         );
+    }
+}
+
+#[test]
+fn feature_prose_exists_without_technical_vocabulary() {
+    let features: BTreeSet<String> = inventory_entries()
+        .iter()
+        .map(|e| e.feature.clone())
+        .collect();
+    let forbidden = ["debug_", "harness", "kittest", "fixture"];
+    for feature in &features {
+        let path = manifest_dir()
+            .join("tests/documentation/features")
+            .join(format!("{feature}.md"));
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|_| {
+            panic!("пользовательская проза feature={feature} существует: {path:?}")
+        });
+        for heading in ["## Что это", "## Как пользоваться", "## Состояния"]
+        {
+            assert!(
+                text.contains(heading),
+                "шаблон прозы {feature}: нет заголовка {heading}"
+            );
+        }
+        for word in forbidden {
+            assert!(
+                !text.contains(word),
+                "проза {feature} содержит техническую лексику: {word}"
+            );
+        }
+        // Ссылки-картинки прозы резолвятся от md в существующие файлы:
+        // голое имя рядом с md битое при рендере репозитория.
+        let features_dir = manifest_dir().join("tests/documentation/features");
+        let mut rest = text.as_str();
+        while let Some(open) = rest.find("](") {
+            let after = &rest[open + 2..];
+            let Some(close) = after.find(')') else {
+                panic!("проза {feature}: незакрытая ссылка-картинка");
+            };
+            let target = &after[..close];
+            let resolved = features_dir.join(target);
+            assert!(
+                resolved.is_file(),
+                "проза {feature}: картинка {target} не резолвится из features/"
+            );
+            rest = &after[close + 1..];
+        }
     }
 }

@@ -58,6 +58,46 @@ async fn not_exact_label(world: &mut UiWorld, text: String) {
     );
 }
 
+/// Ввод текста в поле по доступному имени (#2391, S4): фокус, затем
+/// `type_text` (Node egui_kittest шлёт Event Text) — образец foilcap.
+#[cucumber::when(expr = "пользователь вводит {string} в поле {string}")]
+async fn type_into_field(world: &mut UiWorld, text: String, label: String) {
+    world.ui().type_into(&label, &text);
+}
+
+#[cucumber::then(expr = "сервер получил запрос {string} {string} с полем {string} равным {string}")]
+async fn request_field_equals(
+    world: &mut UiWorld,
+    method: String,
+    path: String,
+    key: String,
+    value: String,
+) {
+    let req = world
+        .ui()
+        .requests()
+        .into_iter()
+        .find(|r| r.method == method && r.path == path)
+        .unwrap_or_else(|| panic!("запрос {method} {path} не записан моком"));
+    let got = req.body.get(&key);
+    let ok = got.and_then(|v| v.as_str()).is_some_and(|s| s == value)
+        || got.is_some_and(|v| matches!(v, serde_json::Value::Bool(b) if b.to_string() == value));
+    assert!(
+        ok,
+        "поле {key} запроса {method} {path}: {got:?} != {value:?}"
+    );
+}
+
+#[cucumber::then(expr = "сервер получил запрос {string} {string}")]
+async fn request_method_path(world: &mut UiWorld, method: String, path: String) {
+    let needle = format!("{method} {path}");
+    let paths = world.ui().request_paths();
+    assert!(
+        paths.iter().any(|p| p == &needle),
+        "нет запроса {needle}: {paths:?}"
+    );
+}
+
 #[cucumber::then(expr = "значение поля равно {string}")]
 async fn value_equals(world: &mut UiWorld, text: String) {
     assert!(world.ui().has_value(&text), "нет значения поля: {text}");
