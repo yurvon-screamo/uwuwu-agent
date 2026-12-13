@@ -291,6 +291,47 @@ async fn export_prefix_incomplete_scan_refused() {
 }
 
 #[tokio::test]
+async fn export_prefix_no_candidates_incomplete_scan_refused() {
+    let router = two(FakeGw::serving("node-a", &[]), FakeGw::failing("node-b"));
+    let err = router
+        .export_session_any("ses_aaaaaaaa")
+        .await
+        .expect_err("ноль кандидатов при мёртвом исполнителе — отказ неполного скана")
+        .to_string();
+    assert!(err.contains("incomplete"), "{err}");
+    assert!(err.contains("node-b"), "{err}");
+    assert!(err.contains("(none)"), "{err}");
+}
+
+#[tokio::test]
+async fn export_ambiguous_prefix_wins_over_incomplete_scan() {
+    // Порядок веток: ambiguous (больше одного известного кандидата)
+    // проверяется раньше неполноты скана — при перестановке проверок
+    // этот пин упадёт на тексте ошибки.
+    let router = SessionRouter::new(
+        "node-a",
+        gw(FakeGw::serving("node-a", &["ses_aaaaaaaa111"])),
+        vec![
+            (
+                "node-b".to_string(),
+                gw(FakeGw::serving("node-b", &["ses_aaaaaaaa222"])),
+            ),
+            ("node-c".to_string(), gw(FakeGw::failing("node-c"))),
+        ],
+        HashMap::new(),
+    );
+    let err = router
+        .export_session_any("ses_aaaaaaaa")
+        .await
+        .expect_err("двое известных кандидатов — ambiguous, не incomplete")
+        .to_string();
+    assert!(err.contains("ambiguous"), "{err}");
+    assert!(err.contains("ses_aaaaaaaa111"), "{err}");
+    assert!(err.contains("ses_aaaaaaaa222"), "{err}");
+    assert!(!err.contains("incomplete"), "{err}");
+}
+
+#[tokio::test]
 async fn export_full_id_unchanged_when_list_down() {
     let mut a = FakeGw::serving("node-a", &["ses_aaaaaaaa111"]);
     a.list = None;
