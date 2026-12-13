@@ -1,0 +1,536 @@
+<!DOCTYPE html><html class="dark" lang="ru"><head>
+  <meta charset="utf-8">
+  <meta content="width=device-width, initial-scale=1.0" name="viewport">
+  <title>uwuwu — Опыт (Новый документ)</title>
+  <link href="https://fonts.googleapis.com" rel="preconnect">
+  <link crossorigin href="https://fonts.gstatic.com" rel="preconnect">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+  <style>
+    html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
+    body { overscroll-behavior: none; }
+    ::-webkit-scrollbar { width: 5px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b0d0e; }
+    ::-webkit-scrollbar-thumb { background: #262b30; }
+    ::-webkit-scrollbar-thumb:hover { background: #363d44; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 20; }
+
+    .glass-orb-1 {
+      background: radial-gradient(circle at 32% 28%, rgba(237, 240, 243, 0.16) 0%, rgba(143, 209, 181, 0.20) 36%, rgba(126, 182, 247, 0.06) 70%, transparent 100%);
+      box-shadow: inset 0 0 64px rgba(143, 209, 181, 0.16), 0 0 90px rgba(143, 209, 181, 0.10);
+      filter: blur(2px);
+    }
+
+    .glass-orb-2 {
+      background: radial-gradient(circle at 68% 30%, rgba(237, 240, 243, 0.14) 0%, rgba(126, 182, 247, 0.20) 38%, rgba(196, 165, 245, 0.08) 72%, transparent 100%);
+      box-shadow: inset 0 0 56px rgba(126, 182, 247, 0.16), 0 0 80px rgba(126, 182, 247, 0.10);
+      filter: blur(3px);
+    }
+
+    .glass-orb-3 {
+      background: radial-gradient(circle at 40% 35%, rgba(237, 240, 243, 0.12) 0%, rgba(196, 165, 245, 0.18) 40%, rgba(143, 209, 181, 0.06) 74%, transparent 100%);
+      box-shadow: inset 0 0 48px rgba(196, 165, 245, 0.14), 0 0 70px rgba(196, 165, 245, 0.10);
+      filter: blur(2.5px);
+    }
+
+    .glitch-title {
+      position: relative;
+      display: inline-block;
+    }
+    .glitch-title::before,
+    .glitch-title::after {
+      content: attr(data-text);
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      opacity: 0;
+    }
+    .glitch-title::before {
+      color: #8fd1b5;
+      animation: glitch-clip-1 5.5s infinite linear;
+    }
+    .glitch-title::after {
+      color: #7eb6f7;
+      animation: glitch-clip-2 5.5s infinite linear;
+    }
+    .glitch-title:hover::before,
+    .glitch-title:hover::after {
+      opacity: 0.75;
+    }
+
+    @keyframes glitch-clip-1 {
+      0%, 91%, 100% { opacity: 0; transform: translate(0); clip-path: inset(0 0 0 0); }
+      92% { opacity: 0.8; transform: translate(-2px, 1px); clip-path: inset(12% 0 58% 0); }
+      94% { opacity: 0.8; transform: translate(2px, -1px); clip-path: inset(62% 0 10% 0); }
+      96% { opacity: 0; transform: translate(0); }
+    }
+    @keyframes glitch-clip-2 {
+      0%, 92%, 100% { opacity: 0; transform: translate(0); clip-path: inset(0 0 0 0); }
+      93% { opacity: 0.75; transform: translate(2px, -1px); clip-path: inset(40% 0 30% 0); }
+      95% { opacity: 0.75; transform: translate(-2px, 1px); clip-path: inset(8% 0 70% 0); }
+      97% { opacity: 0; transform: translate(0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .glitch-title::before, .glitch-title::after { animation: none; }
+    }
+  </style>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+</head>
+<body class="bg-surface font-body text-body-md text-on-surface antialiased min-h-screen selection:bg-primary/20 selection:text-primary relative">
+
+  <div class="fixed inset-0 pointer-events-none overflow-hidden z-0">
+    <div class="absolute -top-32 left-[8%] w-[520px] h-[520px] rounded-full bg-primary/10 blur-[120px]"></div>
+    <div class="absolute top-[28%] right-[6%] w-[500px] h-[500px] rounded-full bg-secondary/10 blur-[125px]"></div>
+    <div class="absolute -bottom-32 left-[30%] w-[480px] h-[480px] rounded-full bg-tertiary/10 blur-[125px]"></div>
+    <div class="absolute top-[10%] right-[14%] w-[380px] h-[380px] rounded-full backdrop-blur-2xl glass-orb-1 opacity-50"></div>
+    <div class="absolute top-[42%] left-[12%] w-[320px] h-[320px] rounded-full backdrop-blur-2xl glass-orb-2 opacity-45"></div>
+    <div class="absolute bottom-[8%] right-[24%] w-[260px] h-[260px] rounded-full backdrop-blur-2xl glass-orb-3 opacity-45"></div>
+  </div>
+
+  <!-- Верхняя панель уровня аккаунта -->
+  <header class="fixed top-0 left-0 right-0 z-40 h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
+    <div class="h-full w-full px-4 sm:px-6 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-3 sm:gap-6 min-w-0 flex-1">
+        <div class="flex items-center gap-2 shrink-0">
+          <span class="font-label text-label-sm text-primary">◈</span>
+          <span class="font-label text-label-lg text-primary font-medium">uwuwu</span>
+        </div>
+        <nav class="flex items-center gap-1 overflow-x-auto min-w-0">
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../projects/index.html">Проекты</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../devices/index.html">Устройства</a>
+          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium whitespace-nowrap shrink-0" href="../experience/index.html">Опыт</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../oauth_clients/index.html">OAuth клиенты</a>
+        </nav>
+      </div>
+      <a href="../login/index.html" aria-label="Выйти" class="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+        <span class="material-symbols-outlined text-[16px]">logout</span>
+        <span class="hidden sm:inline">Выйти</span>
+      </a>
+    </div>
+  </header>
+
+  <main class="w-full pt-12 min-h-screen relative z-10">
+    <div class="w-full max-w-5xl mx-auto px-6 py-8">
+      <div class="relative flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+        <div class="flex flex-col gap-1">
+          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
+            <span class="text-primary">⌘</span>
+            <span>EXPERIENCE // ОБЩАЯ БАЗА ОПЫТА</span>
+            <span class="text-secondary">⟐</span>
+          </div>
+          <div class="flex items-baseline gap-3">
+            <h1 class="glitch-title font-headline text-headline-lg text-on-surface tracking-tight font-semibold" data-text="Опыт">Опыт</h1>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <!-- Левая колонка: дерево общего опыта -->
+        <aside class="lg:col-span-4 bg-surface-container-low/80 backdrop-blur-md border border-outline-variant">
+          <div class="group px-3 py-2 border-b border-outline-variant flex items-center justify-between">
+            <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Структура</span>
+            <button type="button" onclick="createDocInFolder('')" title="Новый документ в корне" aria-label="Новый документ в корне" class="p-0.5 text-on-surface-variant hover:text-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer">
+              <span class="material-symbols-outlined text-[15px] block">add</span>
+            </button>
+          </div>
+          <div id="docs-tree" class="py-1.5 max-h-[640px] overflow-y-auto select-none"></div>
+        </aside>
+
+        <!-- Правая колонка: просмотр выбранной заметки опыта -->
+        <section id="doc-viewer" class="lg:col-span-8 bg-surface-container/80 backdrop-blur-md border border-outline-variant p-6 flex flex-col gap-5"></section>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const DOCS = [
+      {
+        id: 1,
+        title: 'Обработка ошибок в Rust-сервисах',
+        path: 'patterns/rust/error-handling.md',
+        updated: '12.12 11:10',
+        raw: '## Принципы\nВнутри библиотечного кода используем типизированные перечисления через thiserror, на границе бинарников и HTTP-обработчиков — контекст через anyhow.\n\n## Антипаттерны\n- Не глотать ошибки в background-задачах без логирования\n- Не использовать unwrap() на данных из сети или БД',
+        html: `
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Принципы</h3>
+            <p>Внутри библиотечного кода используем типизированные перечисления через <code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant">thiserror</code>, а на границе бинарников и обработчиков — контекст с трассировкой причин.</p>
+          </div>
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Антипаттерны</h3>
+            <ul class="list-disc pl-5 flex flex-col gap-1.5">
+              <li>Не глотать ошибки в фоновых задачах без явного структурированного лога.</li>
+              <li>Исключить <code class="font-label text-label-md text-error bg-surface-container-low px-1 py-0.5 border border-outline-variant">unwrap()</code> при разборе внешних ответов и переменных окружения.</li>
+            </ul>
+          </div>
+        `
+      },
+      {
+        id: 2,
+        title: 'Таймауты и graceful shutdown в Tokio',
+        path: 'patterns/rust/async-timeouts.md',
+        updated: '10.12 17:40',
+        raw: '## Единицы измерения\nВсе таймауты в конфигах и переменных именуем с явным суффиксом (_secs, _ms), чтобы исключить перепутывание секунд и миллисекунд.',
+        html: `
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Единицы измерения</h3>
+            <p>Все таймауты в конфигах и структурах именуются с явным суффиксом (<code class="font-label text-label-md text-secondary bg-surface-container-low px-1 py-0.5 border border-outline-variant">_secs</code>, <code class="font-label text-label-md text-secondary bg-surface-container-low px-1 py-0.5 border border-outline-variant">_ms</code>), чтобы исключить ошибки масштаба на стыке слоёв.</p>
+          </div>
+        `
+      },
+      {
+        id: 3,
+        title: 'Разбор лимитов 429 на coding-plan',
+        path: 'postmortems/rate-limit-429.md',
+        updated: '09.12 14:25',
+        raw: '## Причина\nПри получении HTTP 429 воркер не должен уходить в stall-детект как зависший процесс — событие относится к внешнему квотированию.',
+        html: `
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Причина и вывод</h3>
+            <p>При получении <code class="font-label text-label-md text-error bg-surface-container-low px-1 py-0.5 border border-outline-variant">429 Too Many Requests</code> воркер переводится в управляемую паузу с backoff, а не в аварийный stall.</p>
+          </div>
+        `
+      },
+      {
+        id: 4,
+        title: 'Чек-лист ревью и критерии приёмки',
+        path: 'playbooks/code-review.md',
+        updated: '07.12 19:00',
+        raw: '## Порядок проверки\n1. Соответствие требованиям задачи без лишних правок\n2. Покрытие граничных случаев тестами\n3. Отсутствие регрессий в соседних модулях',
+        html: `
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Порядок проверки</h3>
+            <ul class="list-disc pl-5 flex flex-col gap-1.5">
+              <li>Соответствие контракту задачи без побочных изменений.</li>
+              <li>Покрытие граничных условий и негативных сценариев.</li>
+              <li>Отсутствие регрессий в смежных модулях.</li>
+            </ul>
+          </div>
+        `
+      },
+      {
+        id: 5,
+        title: 'Изоляция интеграционных тестов',
+        path: 'playbooks/testing/integration-isolation.md',
+        updated: '04.12 12:15',
+        raw: '## База и окружение\nКаждый тест поднимает собственный временный каталог и изолированную схему БД без общего состояния между прогонами.',
+        html: `
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Изоляция окружения</h3>
+            <p>Каждый интеграционный тест работает в собственном временном каталоге и не разделяет состояние файловой системы с параллельными тестами.</p>
+          </div>
+        `
+      },
+      {
+        id: 6,
+        title: 'Базовые ограничения автономных агентов',
+        path: 'prompts/agent-constraints.md',
+        updated: '02.12 10:05',
+        raw: '## Правила работы\nАгент работает только в выделенной ветке, фиксирует каждый шаг в отчёте и не меняет внешние секреты.',
+        html: `
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Ограничения</h3>
+            <p>Агент выполняет изменения строго в изолированной ветке задачи, проверяет сборку и тесты перед сдачей и не модифицирует внешние учётные данные.</p>
+          </div>
+        `
+      }
+    ];
+
+    let activeDocId = 1;
+    let editingDocId = null;
+    const expandedFolders = new Set(['patterns', 'patterns/rust', 'playbooks', 'playbooks/testing']);
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function markdownToHtml(text) {
+      return text.split('\n\n').map(block => {
+        const trimmed = block.trim();
+        if (trimmed.startsWith('## ')) {
+          return `<h3 class="font-headline text-headline-sm text-on-surface font-medium">${escapeHtml(trimmed.slice(3))}</h3>`;
+        }
+        if (trimmed.startsWith('```')) {
+          const lines = trimmed.split('\n');
+          const code = lines.slice(1, lines[lines.length - 1] === '```' ? -1 : undefined).join('\n');
+          return `<pre class="p-3.5 bg-surface-container-lowest border border-outline-variant font-label text-label-md text-on-surface overflow-x-auto"><code>${escapeHtml(code)}</code></pre>`;
+        }
+        if (trimmed.split('\n').every(l => l.trim().startsWith('- '))) {
+          const items = trimmed.split('\n').map(l => `<li>${escapeHtml(l.trim().slice(2))}</li>`).join('');
+          return `<ul class="list-disc pl-5 flex flex-col gap-1.5">${items}</ul>`;
+        }
+        return `<p>${escapeHtml(trimmed)}</p>`;
+      }).join('');
+    }
+
+    function buildTree(docs) {
+      const root = { folders: {}, files: [] };
+      docs.forEach(doc => {
+        const parts = doc.path.split('/').filter(Boolean);
+        let node = root;
+        for (let i = 0; i < parts.length - 1; i++) {
+          const seg = parts[i];
+          if (!node.folders[seg]) node.folders[seg] = { folders: {}, files: [] };
+          node = node.folders[seg];
+        }
+        node.files.push({ name: parts[parts.length - 1] || doc.title, doc });
+      });
+      return root;
+    }
+
+    function toggleFolder(folderPath) {
+      if (expandedFolders.has(folderPath)) {
+        expandedFolders.delete(folderPath);
+      } else {
+        expandedFolders.add(folderPath);
+      }
+      renderDocsTree();
+    }
+
+    function renderTreeNode(node, prefix, depth) {
+      let html = '';
+      const folderNames = Object.keys(node.folders).sort();
+      folderNames.forEach(name => {
+        const folderPath = prefix ? `${prefix}/${name}` : name;
+        const isOpen = expandedFolders.has(folderPath);
+        const padLeft = depth * 14 + 8;
+        html += `
+          <div class="group flex items-center hover:bg-surface-container-high/60 transition-colors">
+            <button
+              type="button"
+              onclick="toggleFolder('${escapeHtml(folderPath)}')"
+              style="padding-left: ${padLeft}px"
+              class="flex-1 min-w-0 pr-1.5 py-1.5 flex items-center gap-1.5 text-left font-label text-label-md text-on-surface-variant group-hover:text-on-surface cursor-pointer">
+              <span class="material-symbols-outlined text-[16px] text-outline shrink-0">${isOpen ? 'expand_more' : 'chevron_right'}</span>
+              <span class="material-symbols-outlined text-[16px] text-secondary shrink-0">${isOpen ? 'folder_open' : 'folder'}</span>
+              <span class="truncate">${escapeHtml(name)}</span>
+            </button>
+            <button
+              type="button"
+              onclick="event.stopPropagation(); createDocInFolder('${escapeHtml(folderPath)}')"
+              title="Новая запись в ${escapeHtml(folderPath)}"
+              aria-label="Новая запись в папке ${escapeHtml(folderPath)}"
+              class="mr-2 p-0.5 text-on-surface-variant hover:text-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer shrink-0">
+              <span class="material-symbols-outlined text-[15px] block">add</span>
+            </button>
+          </div>
+        `;
+        if (isOpen) {
+          html += renderTreeNode(node.folders[name], folderPath, depth + 1);
+        }
+      });
+
+      node.files.sort((a, b) => a.name.localeCompare(b.name)).forEach(({ name, doc }) => {
+        const isActive = doc.id === activeDocId;
+        const padLeft = depth * 14 + 26;
+        const rowClass = isActive
+          ? 'bg-surface-container-high border-l-2 border-l-primary text-on-surface font-medium'
+          : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/50';
+        html += `
+          <button
+            type="button"
+            onclick="selectDoc(${doc.id})"
+            style="padding-left: ${padLeft}px"
+            title="${escapeHtml(doc.title)}"
+            class="w-full pr-3 py-1.5 flex items-center gap-1.5 text-left font-label text-label-md transition-colors cursor-pointer ${rowClass}">
+            <span class="material-symbols-outlined text-[15px] ${isActive ? 'text-primary' : 'text-outline'} shrink-0">description</span>
+            <span class="truncate">${escapeHtml(name)}</span>
+          </button>
+        `;
+      });
+
+      return html;
+    }
+
+    function selectDoc(id) {
+      activeDocId = id;
+      editingDocId = null;
+      renderDocsTree();
+      renderDocViewer();
+    }
+
+    function renderDocsTree() {
+      const treeEl = document.getElementById('docs-tree');
+      if (DOCS.length === 0) {
+        treeEl.innerHTML = `<div class="px-3 py-4 text-center text-body-sm text-on-surface-variant">Пусто</div>`;
+        return;
+      }
+      const tree = buildTree(DOCS);
+      treeEl.innerHTML = renderTreeNode(tree, '', 0);
+    }
+
+    function renderDocViewer() {
+      const viewer = document.getElementById('doc-viewer');
+      const doc = DOCS.find(d => d.id === activeDocId) || DOCS[0];
+
+      if (!doc) {
+        viewer.innerHTML = `
+          <div class="py-12 text-center text-body-sm text-on-surface-variant">
+            Записей пока нет
+          </div>
+        `;
+        return;
+      }
+
+      if (editingDocId === doc.id) {
+        viewer.innerHTML = `
+          <form onsubmit="saveInlineDoc(event)" class="flex flex-col gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-4 border-b border-outline-variant">
+              <div class="flex flex-col gap-1.5">
+                <label for="inline-doc-title" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Заголовок</label>
+                <input id="inline-doc-title" type="text" required value="${escapeHtml(doc.title)}" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+              </div>
+              <div class="flex flex-col gap-1.5">
+                <label for="inline-doc-path" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Путь</label>
+                <input id="inline-doc-path" type="text" required value="${escapeHtml(doc.path)}" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+              </div>
+            </div>
+            <textarea id="inline-doc-body" rows="12" placeholder="Содержимое документа..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-y">${escapeHtml(doc.raw)}</textarea>
+            <div class="flex items-center justify-end gap-2.5">
+              <button type="button" onclick="cancelEditDoc()" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">Отмена</button>
+              <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity cursor-pointer">Сохранить</button>
+            </div>
+          </form>
+        `;
+        return;
+      }
+
+      const bodyContent = doc.raw.trim()
+        ? doc.html
+        : `<p class="text-on-surface-variant italic">Пустой документ</p>`;
+
+      viewer.innerHTML = `
+        <div class="flex items-start justify-between gap-4 pb-4 border-b border-outline-variant">
+          <div class="min-w-0 flex flex-col gap-1">
+            <div class="flex items-center gap-2 font-label text-label-sm text-on-surface-variant">
+              <span class="text-primary">${escapeHtml(doc.path)}</span>
+              <span>·</span>
+              <span>обновлён ${escapeHtml(doc.updated)}</span>
+            </div>
+            <h2 class="font-headline text-headline-md text-on-surface font-medium leading-snug">${escapeHtml(doc.title)}</h2>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button onclick="startEditDoc(${doc.id})" type="button" title="Редактировать" aria-label="Редактировать документ" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+              <span class="material-symbols-outlined text-[18px]">edit</span>
+            </button>
+            <button onclick="deleteDoc(${doc.id})" type="button" title="Удалить" aria-label="Удалить документ" class="p-1.5 text-on-surface-variant hover:text-error hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+              <span class="material-symbols-outlined text-[18px]">delete</span>
+            </button>
+          </div>
+        </div>
+        <div class="flex flex-col gap-4 font-body text-body-md text-on-surface-variant leading-relaxed">
+          ${bodyContent}
+        </div>
+      `;
+    }
+
+    function createDocInFolder(folderPrefix = '') {
+      const prefix = folderPrefix ? `${folderPrefix}/` : '';
+      let index = 1;
+      let candidate = `${prefix}новый-документ.md`;
+      while (DOCS.some(d => d.path === candidate)) {
+        index += 1;
+        candidate = `${prefix}новый-документ-${index}.md`;
+      }
+
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      const updated = `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+
+      const parts = candidate.split('/').filter(Boolean);
+      let acc = '';
+      for (let i = 0; i < parts.length - 1; i++) {
+        acc = acc ? `${acc}/${parts[i]}` : parts[i];
+        expandedFolders.add(acc);
+      }
+
+      const nextId = DOCS.length ? Math.max(...DOCS.map(d => d.id)) + 1 : 1;
+      DOCS.unshift({
+        id: nextId,
+        title: 'Новый документ',
+        path: candidate,
+        updated,
+        raw: '',
+        html: ''
+      });
+
+      activeDocId = nextId;
+      editingDocId = null;
+      renderDocsTree();
+      renderDocViewer();
+    }
+
+    function startEditDoc(id) {
+      editingDocId = id;
+      renderDocViewer();
+      const input = document.getElementById('inline-doc-title');
+      if (input) input.focus();
+    }
+
+    function cancelEditDoc() {
+      editingDocId = null;
+      renderDocViewer();
+    }
+
+    function saveInlineDoc(event) {
+      event.preventDefault();
+      const title = document.getElementById('inline-doc-title').value.trim();
+      const path = document.getElementById('inline-doc-path').value.trim();
+      const raw = document.getElementById('inline-doc-body').value;
+      if (!title || !path) return;
+
+      const doc = DOCS.find(d => d.id === editingDocId);
+      if (doc) {
+        const now = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        doc.title = title;
+        doc.path = path;
+        doc.raw = raw;
+        doc.html = raw.trim() ? markdownToHtml(raw) : '';
+        doc.updated = `${pad(now.getDate())}.${pad(now.getMonth() + 1)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+
+        const parts = path.split('/').filter(Boolean);
+        let acc = '';
+        for (let i = 0; i < parts.length - 1; i++) {
+          acc = acc ? `${acc}/${parts[i]}` : parts[i];
+          expandedFolders.add(acc);
+        }
+      }
+
+      editingDocId = null;
+      renderDocsTree();
+      renderDocViewer();
+    }
+
+    function deleteDoc(id) {
+      const idx = DOCS.findIndex(d => d.id === id);
+      if (idx !== -1) {
+        DOCS.splice(idx, 1);
+        if (activeDocId === id) {
+          activeDocId = DOCS[0]?.id ?? null;
+        }
+        if (editingDocId === id) {
+          editingDocId = null;
+        }
+        renderDocsTree();
+        renderDocViewer();
+      }
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && editingDocId !== null) {
+        cancelEditDoc();
+      }
+    });
+
+    createDocInFolder('patterns');
+  </script>
+</body></html>
