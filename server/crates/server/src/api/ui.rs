@@ -75,6 +75,18 @@ pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/crons/{name}",
             patch(super::ui_crons::edit_cron).delete(super::ui_crons::delete_cron),
         )
+        .route(
+            "/api/devices",
+            get(super::ui_devices::list_devices).post(super::ui_devices::create_device),
+        )
+        .route(
+            "/api/devices/{id}",
+            patch(super::ui_devices::edit_device).delete(super::ui_devices::delete_device),
+        )
+        .route(
+            "/api/devices/{id}/heartbeat",
+            post(super::ui_devices::heartbeat_device),
+        )
 }
 
 /// Роут-локальный кап тела upload (#2374): ровно `attachment_max_bytes`

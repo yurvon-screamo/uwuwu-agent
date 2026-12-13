@@ -111,6 +111,7 @@ mod tests {
             web_login_limiter: web_login_limiter(),
             ui: None,
             attachments: None,
+            oauth: None,
         });
         router(state.clone()).with_state(state)
     }
@@ -163,6 +164,7 @@ mod tests {
             web_login_limiter: web_login_limiter(),
             ui: None,
             attachments: None,
+            oauth: None,
         });
         let full = crate::api::http_router(state);
         for (uri, want) in [("/", StatusCode::OK), ("/health", StatusCode::OK)] {
@@ -197,6 +199,7 @@ mod tests {
             web_login_limiter: web_login_limiter(),
             ui: None,
             attachments: None,
+            oauth: None,
         });
         let full = crate::api::http_router(state);
         for cookie in [None, Some("oc_gate=xyz")] {

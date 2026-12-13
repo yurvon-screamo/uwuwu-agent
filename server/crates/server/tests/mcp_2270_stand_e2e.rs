@@ -232,6 +232,13 @@ async fn mcp_2270_paths_over_the_wire() {
         export_desc["inputSchema"]["properties"]["compact"].is_object(),
         "session_export принимает compact: {export_desc}"
     );
+    let session_desc = export_desc["inputSchema"]["properties"]["session"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        session_desc.contains("unique prefix") && session_desc.contains("ambiguous"),
+        "дескриптор session_export объявляет префиксную семантику (#2429): {session_desc}"
+    );
     assert!(
         by_name("docs_edit")["inputSchema"]["properties"]["old"].is_object(),
         "docs_edit в каталоге с якорем"

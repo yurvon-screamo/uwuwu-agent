@@ -563,7 +563,7 @@ pub fn tool_descriptors() -> Value {
              session (content for the dreamer/audit); current secret values \
              are replaced with <redacted> before delivery (#1892)",
             object(json!({
-                "session": string("session id (ses_…)"),
+                "session": string("session id (ses_…) or unique prefix (ses_ + at least 8 chars after ses_): an ambiguous prefix is refused with the candidate id list"),
                 "compact": json!({"type":"boolean","description":"true — compact projection (#2270): reasoning parts dropped, tool outputs and long tool-argument strings truncated at 2000 chars with a [truncated: showing 2000 of <N> chars] marker; info, roles, user/assistant texts and tool names preserved. Default false — the full dump verbatim"})
             }))
         ),

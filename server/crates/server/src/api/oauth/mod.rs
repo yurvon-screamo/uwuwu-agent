@@ -4,6 +4,7 @@
 //! Клиенты — файл, токены — redb поверх памяти (#2350); коды — память,
 //! рестарт их инвалидирует.
 
+mod admin;
 mod file;
 mod gate;
 mod limit;
@@ -17,6 +18,7 @@ mod store;
 mod store_impl;
 mod token_mirror;
 
+pub use admin::router as admin_router;
 pub use gate::{verdict_label, OauthGate, OauthVerdict};
 pub use store::FileClientStore;
 
@@ -70,7 +72,14 @@ pub async fn build_oauth(
     password: &str,
     clock: Arc<dyn uwuwu_usecase::Clock>,
     state_file: &std::path::Path,
-) -> Result<(axum::Router, Arc<OauthGate>), String> {
+) -> Result<
+    (
+        axum::Router,
+        Arc<OauthGate>,
+        Arc<AuthorizationServer<FileClientStore>>,
+    ),
+    String,
+> {
     if password.is_empty() {
         return Err("oauth: пустой пароль владельца (секрет обязателен)".to_string());
     }
@@ -147,6 +156,7 @@ pub async fn build_oauth(
         clock: clock.clone(),
     });
     service::spawn_sweeper(server.clone());
+    let for_admin = server.clone();
     let gate = Arc::new(OauthGate::new(server, cfg.resource.clone(), metadata_url));
-    Ok((routes::oauth_router(host), gate))
+    Ok((routes::oauth_router(host), gate, for_admin))
 }

@@ -56,6 +56,20 @@ pub enum Msg {
     Card(Box<TaskCard>),
     Goals(Vec<GoalRow>),
     Crons(Vec<CronRow>),
+    Devices(Vec<DeviceRow>),
+    /// Ошибка чтения списка устройств (#2415): отдельный канал,
+    /// чтобы сбой GET не поглощался веткой мутаций в `Done(Err)`.
+    DevicesFailed(String),
+    Connections(Vec<ConnectionRow>),
+    /// Ошибка чтения списка подключений (#2375): отдельный канал,
+    /// чтобы вкладка показала Failed-текст, а 401 ушёл на Login.
+    ConnectionsFailed(String),
+    /// Ответ регистрации пользователя из UI (#2375): секрет живёт
+    /// только здесь и в поле App до закрытия модалки.
+    Registered {
+        client_id: String,
+        client_secret: String,
+    },
     Done(Result<Value, String>),
     /// Файл из буфера обмена или файл-пикера (#2374): paste-слушатель
     /// wasm-транспорта читает байты и шлёт сюда; App маршрутизирует в
@@ -236,6 +250,21 @@ pub struct GoalRow {
     pub status: String,
 }
 
+/// Строка реестра устройств контура (#2415): статус `online`
+/// вычисляет сервер из `last_seen_ms`, клиент флаг не хранит.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct DeviceRow {
+    pub id: i64,
+    pub name: String,
+    pub spec: String,
+    pub online: bool,
+    pub last_seen_ms: i64,
+}
+
+/// Фиксированное «сейчас» сидов экрана устройств (#2415): снапшоты
+/// детерминированы, относительное время сидов считается от него.
+pub const DEBUG_DEVICES_NOW_MS: i64 = 1_800_000_000_000;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct CronRow {
     pub name: String,
@@ -246,6 +275,27 @@ pub struct CronRow {
     pub last_fire_ms: Option<i64>,
     pub next_fire_ms: Option<i64>,
     pub body: String,
+}
+
+/// Строка списка OAuth-подключений (#2375): зеркало DTO сервера,
+/// секретов в списке нет по построению.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ConnectionRow {
+    pub client_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub redirect_uris: Vec<String>,
+    #[serde(default)]
+    pub allowed_scopes: Vec<String>,
+    #[serde(default)]
+    pub default_scopes: Vec<String>,
+    #[serde(default)]
+    pub grant_types: Vec<String>,
+    #[serde(default)]
+    pub authorized: bool,
+    #[serde(default)]
+    pub updated_ms: u64,
 }
 
 impl Api {
@@ -319,6 +369,26 @@ impl Api {
 
     pub fn spawn_crons(&self, tx: Sender<Msg>) {
         if !self.record("GET", "/api/crons".into(), Value::Null) {
+            Self::stub(tx);
+        }
+    }
+
+    pub fn spawn_devices(&self, tx: Sender<Msg>) {
+        if !self.record("GET", "/api/devices".into(), Value::Null) {
+            Self::stub(tx);
+        }
+    }
+
+    pub fn spawn_connections(&self, tx: Sender<Msg>) {
+        if !self.record("GET", "/api/oauth-clients".into(), Value::Null) {
+            Self::stub(tx);
+        }
+    }
+
+    /// Регистрация подключения из UI (#2375): мок записывает
+    /// запрос, успех тест инжектит каналом Msg::Registered.
+    pub fn spawn_register_connection(&self, tx: Sender<Msg>, body: Value) {
+        if !self.record("POST", "/api/oauth-clients".into(), body) {
             Self::stub(tx);
         }
     }
@@ -454,9 +524,61 @@ pub fn parse_crons(v: &Value) -> Result<Vec<CronRow>, String> {
     serde_json::from_value(v["crons"].clone()).map_err(|e| format!("crons: {e}"))
 }
 
+pub fn parse_devices(v: &Value) -> Result<Vec<DeviceRow>, String> {
+    serde_json::from_value(v["devices"].clone()).map_err(|e| format!("devices: {e}"))
+}
+
+/// Человеческий текст ошибки чтения списка устройств (#2415):
+/// тем же приёмом, что список проектов (#2416).
+pub fn devices_error_text(err: &str) -> String {
+    let (status, json_error) = http_error_parts(err);
+    match status {
+        503 => "Список устройств временно недоступен.".into(),
+        404 => "Список устройств на этом сервере недоступен.".into(),
+        0 => err.to_string(),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка загрузки списка (HTTP {status})")),
+    }
+}
+
+/// Человеческий текст ошибки мутации устройства (#2415): модалка
+/// показывает его внутри окна, по кодам 400/404/409 — серверный
+/// `error` JSON-тела, иначе своя формулировка статуса.
+pub fn device_mutation_error_text(err: &str) -> String {
+    let (status, json_error) = http_error_parts(err);
+    match status {
+        409 => json_error.unwrap_or_else(|| "Устройство с таким именем уже подключено.".into()),
+        400 => json_error.unwrap_or_else(|| "Проверьте имя устройства и конфигурацию.".into()),
+        404 => "Устройство уже не в списке.".into(),
+        503 => "Список устройств временно недоступен.".into(),
+        0 => err.to_string(),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка сохранения (HTTP {status})")),
+    }
+}
+
+pub fn parse_connections(v: &Value) -> Result<Vec<ConnectionRow>, String> {
+    serde_json::from_value(v["clients"].clone()).map_err(|e| format!("connections: {e}"))
+}
+
+/// Человеческий текст ошибок контура подключений (#2375): тело
+/// сервера уже человеческое (таблица отказов S1), транспортная
+/// строка — запасной вариант для не-HTTP сбоев.
+pub fn connection_error_text(err: &str) -> String {
+    let (status, json_error) = http_error_parts(err);
+    match status {
+        404 => json_error
+            .filter(|e| e != "oauth unavailable")
+            .unwrap_or_else(|| "Контур OAuth на этом сервере недоступен.".into()),
+        0 => err.to_string(),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка подключений (HTTP {status})")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{login_error_text, parse_projects, projects_error_text};
+    use super::{
+        device_mutation_error_text, devices_error_text, login_error_text, parse_devices,
+        parse_projects, projects_error_text,
+    };
 
     /// #2416: форма списка на клиенте — имя обязательно, описание
     /// по умолчанию пустое (конфиг-проекты до реестра #2424).
@@ -495,5 +617,40 @@ mod tests {
             "Список проектов на этом сервере недоступен."
         );
         assert_eq!(projects_error_text("сеть недоступна"), "сеть недоступна");
+    }
+
+    /// #2415: форма списка устройств и тексты ошибок чтения/мутаций
+    /// по кодам; дубль имени (409) — серверный `error` как есть.
+    #[test]
+    fn devices_parse_and_error_texts() {
+        let v = serde_json::json!({
+            "devices": [
+                {"id": 3, "name": "worker-gpu-02", "spec": "Ubuntu 24.04 · 32 GB RAM", "online": true, "last_seen_ms": 1800000000000_i64},
+                {"id": 2, "name": "dev-thinkpad", "spec": "Arch Linux", "online": false, "last_seen_ms": 1}
+            ]
+        });
+        let rows = parse_devices(&v).expect("форма списка устройств");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "worker-gpu-02");
+        assert!(rows[0].online && !rows[1].online);
+        assert_eq!(
+            devices_error_text("HTTP 503: ui unavailable in memory mode"),
+            "Список устройств временно недоступен."
+        );
+        assert_eq!(
+            devices_error_text("HTTP 404: ui unavailable in memory mode"),
+            "Список устройств на этом сервере недоступен."
+        );
+        assert_eq!(
+            device_mutation_error_text(
+                "HTTP 409: {\"error\":\"Устройство с таким именем уже подключено.\"}"
+            ),
+            "Устройство с таким именем уже подключено."
+        );
+        assert_eq!(
+            device_mutation_error_text("HTTP 404: устройство #7"),
+            "Устройство уже не в списке."
+        );
+        assert!(device_mutation_error_text("HTTP 400: {}").contains("Проверьте имя устройства"));
     }
 }

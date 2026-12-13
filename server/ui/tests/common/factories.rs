@@ -1,6 +1,20 @@
 use uwuwu_ui::api::{
-    channel_of_actor, AttachmentRow, CommentRow, CronRow, GoalRow, TaskCard, TaskRow,
+    channel_of_actor, AttachmentRow, CommentRow, ConnectionRow, CronRow, DeviceRow, GoalRow,
+    TaskCard, TaskRow, DEBUG_DEVICES_NOW_MS,
 };
+
+pub fn connection_row(client_id: &str, name: &str, authorized: bool) -> ConnectionRow {
+    ConnectionRow {
+        client_id: client_id.into(),
+        name: name.into(),
+        redirect_uris: vec!["https://example.com/callback".into()],
+        allowed_scopes: vec!["mcp:tools".into()],
+        default_scopes: vec!["mcp:tools".into()],
+        grant_types: vec!["authorization_code".into(), "refresh_token".into()],
+        authorized,
+        updated_ms: 1_700_000_000_000,
+    }
+}
 
 pub fn task_row(number: i64, title: &str, status: &str) -> TaskRow {
     TaskRow {
@@ -94,6 +108,67 @@ pub fn cron_row(name: &str, title: &str, schedule: &str) -> CronRow {
         next_fire_ms: None,
         body: String::new(),
     }
+}
+
+/// Строка устройства сидов (#2415): возраст — от фиксированного
+/// «сейчас» сидов, относительное время детерминировано.
+pub fn device_row(id: i64, name: &str, spec: &str, online: bool, age_secs: i64) -> DeviceRow {
+    DeviceRow {
+        id,
+        name: name.into(),
+        spec: spec.into(),
+        online,
+        last_seen_ms: DEBUG_DEVICES_NOW_MS - age_secs * 1000,
+    }
+}
+
+/// Три устройства мока Stitch (#2415): детерминированное «виделось»
+/// — 12 сек / 1 мин / 2 дня, как в макете `devices`.
+pub fn device_rows() -> Vec<DeviceRow> {
+    vec![
+        device_row(
+            1,
+            "mac-studio-01",
+            "macOS 15.2 · Apple M2 Ultra · 64 GB",
+            true,
+            12,
+        ),
+        device_row(
+            2,
+            "linux-runner-eu",
+            "Ubuntu 24.04 LTS · AMD EPYC · 32 GB",
+            true,
+            70,
+        ),
+        device_row(
+            3,
+            "dev-thinkpad",
+            "Arch Linux · Ryzen 7 7840U · 32 GB",
+            false,
+            2 * 86_400 + 3_600,
+        ),
+    ]
+}
+
+/// Длинные значения без пробелов (#2415 приёмка): имя и конфигурация
+/// длинными токенами — класс, ловивший наезд на мобильной ширине.
+pub fn device_long_rows() -> Vec<DeviceRow> {
+    vec![
+        device_row(
+            1,
+            "worker-gpu-very-long-hostname-without-spaces-01.example.internal",
+            "Ubuntu-24.04-LTS·AMD-EPYC-9654·128GB-RAM·NVMe-2x3.84TB-RAID10",
+            true,
+            12,
+        ),
+        device_row(
+            2,
+            "backup-node-with-an-extremely-long-name-that-keeps-going-02",
+            "Debian-12·QEMU-KVM·8vCPU·64GB-RAM·virtio-scsi-disk-4TB",
+            false,
+            5 * 86_400,
+        ),
+    ]
 }
 
 /// Набор строк доски всех семи групп, включая Draft отдельной колонкой.

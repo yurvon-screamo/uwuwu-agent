@@ -40,6 +40,7 @@ only, so an unfixable hole in the sources is a verdict, not a speculation.
 - The elaboration artifact — **the reworked task body** (`task body
   --replace`) per the `~/uwuwu-agent/TASK-TEMPLATE.md` skeleton of the matching type; 🚩 flags of
   forks inside the body (an А/Б fork + an explicit recommendation).
+- Closing remarks after analytics review (uwuwu#2436): a claim «замечания закрыты» is invalid without a named list in the closing comment (channel analys, the same comment as the verdict), not in the body. Each line: remark (verbatim excerpt or ID) → body section → anchor. The anchor is a verbatim substring of the inserted text occurring **exactly once** in the body and inside the named section; a substring already present before the edit (a quote in the statement, a generic phrasing) does not count — extend the candidate with context until it occurs once. After writing the body, re-read it live via `task_get`, save it to a temp file and count each anchor (`grep -o` on the file: exactly 1) and its section (the anchor after the named section heading); the comment line carries «вхождений: 1, раздел: X». An eyes-only check without an anchor and a paraphrase of the remark do not count.
 - An attachment is a carrier only as an http(s) URL verified by GET; a file name
   (`image-….png`) is not evidence. A claim without a URL is not transferred into
   the statement — the row goes back for `blob_put` + GET or an honest

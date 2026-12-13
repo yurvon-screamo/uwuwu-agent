@@ -1,6 +1,8 @@
 //! Приложение UI задач (#1531 С7 v1): доска, карточка, цели, расписание.
 
-use crate::api::{Api, CronRow, GoalRow, Msg, ProjectRow, TaskCard, TaskRow};
+use crate::api::{
+    Api, ConnectionRow, CronRow, DeviceRow, GoalRow, Msg, ProjectRow, TaskCard, TaskRow,
+};
 use crate::theme;
 use egui::RichText;
 use std::sync::mpsc::{Receiver, Sender};
@@ -68,6 +70,7 @@ pub(crate) enum Tab {
     Board,
     Goals,
     Schedule,
+    Connections,
 }
 
 /// Экран приложения (#2416): вход, общий список проектов, workspace
@@ -78,6 +81,7 @@ pub(crate) enum Screen {
     Login,
     Projects,
     Workspace,
+    Devices,
 }
 
 /// Состояние загрузки общего списка проектов (#2416, C3): ошибка
@@ -89,6 +93,32 @@ pub(crate) enum ProjectsLoad {
     Failed(String),
 }
 
+/// Состояние загрузки списка устройств (#2415): как у проектов —
+/// ошибка видна текстом с повтором, пустое состояние при сбое
+/// чтения не вспыхивает и не маскирует ошибку под «пусто».
+#[derive(PartialEq)]
+pub(crate) enum DevicesLoad {
+    Loading,
+    Loaded,
+    Failed(String),
+}
+
+/// Состояние загрузки вкладки подключений (#2375): образец
+/// ProjectsLoad — пустой список при Loading не вспыхивает.
+#[derive(PartialEq)]
+pub(crate) enum ConnectionsLoad {
+    Loading,
+    Loaded,
+    Failed(String),
+}
+
+/// Модалка регистрации подключения (#2375): redirect URI построчно.
+pub(crate) struct ConnectionModal {
+    pub(crate) open: bool,
+    pub(crate) name: String,
+    pub(crate) redirect_uris: String,
+    pub(crate) scopes: String,
+}
 pub(crate) struct NewTaskModal {
     pub(crate) attach_statement: crate::attach::AttachState,
     pub(crate) attach_result: crate::attach::AttachState,
@@ -112,6 +142,25 @@ pub(crate) struct GoalModal {
     pub(crate) title: String,
     pub(crate) body: String,
     pub(crate) status: String,
+}
+
+/// Модалка подключения/редактирования устройства (#2415):
+/// `error` — текст отказа сохранения внутри окна, не `status_line`.
+pub(crate) struct DeviceModal {
+    pub(crate) open: bool,
+    pub(crate) id: Option<i64>,
+    pub(crate) name: String,
+    pub(crate) spec: String,
+    pub(crate) error: Option<String>,
+}
+
+/// Подтверждение жёсткого отключения устройства (#2415): кого
+/// отключаем и текст ошибки удаления внутри окна.
+pub(crate) struct DeviceDisconnect {
+    pub(crate) open: bool,
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) error: Option<String>,
 }
 
 pub(crate) struct CronModal {
@@ -143,6 +192,10 @@ pub(crate) enum SaveKind {
     Goal,
     Cron,
     Reason,
+    Device,
+    DeviceDisconnect,
+    Connection,
+    ConnectionDelete,
 }
 
 pub struct App {
@@ -163,6 +216,23 @@ pub struct App {
     pub(crate) card: Option<TaskCard>,
     pub(crate) goals: Vec<GoalRow>,
     pub(crate) crons: Vec<CronRow>,
+    pub(crate) devices: Vec<DeviceRow>,
+    pub(crate) devices_load: DevicesLoad,
+    pub(crate) devices_in_flight: bool,
+    /// Детерминированное «сейчас» сидов (#2415): None в проде.
+    pub(crate) devices_now_ms: Option<i64>,
+    pub(crate) device_modal: DeviceModal,
+    pub(crate) device_disconnect: DeviceDisconnect,
+    pub(crate) connections: Vec<ConnectionRow>,
+    pub(crate) connections_load: ConnectionsLoad,
+    pub(crate) connection_modal: ConnectionModal,
+    /// Секрет свежего подключения (#2375): только Msg::Registered
+    /// ставит; закрытие модалки, 401 и выход очищают.
+    pub(crate) registered_secret: Option<(String, String)>,
+    /// Подтверждение удаления подключения по образцу ReasonModal.
+    pub(crate) delete_confirm: Option<(String, String)>,
+    /// Текст ошибки последней регистрации/удаления в модалке (#2375).
+    pub(crate) connection_error: Option<String>,
     pub(crate) comment_text: String,
     pub(crate) comment_attach: crate::attach::AttachState,
     pub(crate) attach_focus: Option<crate::attach::AttachTarget>,
@@ -219,6 +289,34 @@ impl App {
             card: None,
             goals: Vec::new(),
             crons: Vec::new(),
+            devices: Vec::new(),
+            devices_load: DevicesLoad::Loading,
+            devices_in_flight: false,
+            devices_now_ms: None,
+            device_modal: DeviceModal {
+                open: false,
+                id: None,
+                name: String::new(),
+                spec: String::new(),
+                error: None,
+            },
+            device_disconnect: DeviceDisconnect {
+                open: false,
+                id: 0,
+                name: String::new(),
+                error: None,
+            },
+            connections: Vec::new(),
+            connections_load: ConnectionsLoad::Loading,
+            connection_modal: ConnectionModal {
+                open: false,
+                name: String::new(),
+                redirect_uris: String::new(),
+                scopes: String::new(),
+            },
+            registered_secret: None,
+            delete_confirm: None,
+            connection_error: None,
             comment_text: String::new(),
             comment_attach: Default::default(),
             attach_focus: None,
@@ -324,10 +422,25 @@ impl App {
         self.save_pending = None;
         self.poll_in_flight = false;
         self.projects_in_flight = false;
+        self.devices_in_flight = false;
         self.awaiting_comment = false;
         self.card = None;
         self.project_selector_open = false;
         self.projects_load = ProjectsLoad::Loading;
+        self.devices_load = DevicesLoad::Loading;
+        // Модалки устройств на экране входа не живут (#2415): прежний
+        // ввод с ошибкой не должен всплыть после повторного входа.
+        self.device_modal.open = false;
+        self.device_modal.error = None;
+        self.device_disconnect.open = false;
+        self.device_disconnect.error = None;
+        // Секрет подключений на экране входа не живёт (#2375): 401 сбрасывает
+        // показ секрета и модалки контура одним местом.
+        self.registered_secret = None;
+        self.delete_confirm = None;
+        self.connection_modal.open = false;
+        self.connection_error = None;
+        self.connections_load = ConnectionsLoad::Loading;
     }
     pub(crate) fn refresh_board(&self) {
         self.api.spawn_board(self.tx(), self.project.clone());
@@ -337,6 +450,56 @@ impl App {
     }
     pub(crate) fn refresh_crons(&self) {
         self.api.spawn_crons(self.tx());
+    }
+    /// Перечитать список устройств без сброса Loaded (опрос и
+    /// перечитывание после мутации не моргают списком).
+    pub(crate) fn refresh_devices(&mut self) {
+        self.devices_in_flight = true;
+        self.api.spawn_devices(self.tx());
+    }
+    /// Вход на экран устройств (#2415): Loading и чтение списка.
+    pub(crate) fn open_devices(&mut self) {
+        self.screen = Screen::Devices;
+        self.devices_load = DevicesLoad::Loading;
+        self.refresh_devices();
+    }
+    /// Пришёл список устройств (#2415): Loaded, полётные флаги сняты.
+    pub(crate) fn on_devices_list(&mut self, list: Vec<DeviceRow>) {
+        self.devices_in_flight = false;
+        self.poll_in_flight = false;
+        self.devices = list;
+        self.devices_load = DevicesLoad::Loaded;
+    }
+    /// Ошибка чтения списка устройств (#2415): отдельный канал
+    /// (как ConnectionsFailed #2375) — не трогает `save_pending`
+    /// модалок; 401 уводит на вход, иначе экран Failed с повтором.
+    pub(crate) fn on_devices_failed(&mut self, e: String) {
+        self.devices_in_flight = false;
+        self.poll_in_flight = false;
+        if e.starts_with("HTTP 401") && self.screen != Screen::Login {
+            self.enter_login_on_401();
+        } else {
+            self.devices_load = DevicesLoad::Failed(e);
+        }
+    }
+    /// «Сейчас» для относительного времени устройств (#2415):
+    /// сид-оверрайд у снапшотов, иначе системное время.
+    pub(crate) fn devices_now(&self) -> i64 {
+        self.devices_now_ms.unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or_default()
+        })
+    }
+    pub(crate) fn refresh_connections(&self) {
+        self.api.spawn_connections(self.tx());
+    }
+    /// Первая загрузка вкладки (#2375): клик по вкладке ставит
+    /// Loading, чтобы пустой список не вспыхнул до ответа.
+    pub(crate) fn load_connections(&mut self) {
+        self.connections_load = ConnectionsLoad::Loading;
+        self.refresh_connections();
     }
     pub(crate) fn tx(&self) -> Sender<Msg> {
         self.tx_clone.clone()
@@ -351,6 +514,10 @@ impl App {
             self.goal_modal.open,
             self.cron_modal.open,
             self.reason_modal.open,
+            self.device_modal.open,
+            self.device_disconnect.open,
+            self.connection_modal.open,
+            self.delete_confirm.is_some(),
             self.save_pending.is_some(),
             self.awaiting_comment,
             self.login_pending,
@@ -378,6 +545,11 @@ impl App {
                 self.refresh_projects();
                 return;
             }
+            Screen::Devices => {
+                self.poll_in_flight = true;
+                self.refresh_devices();
+                return;
+            }
             Screen::Workspace => {}
         }
         self.poll_in_flight = true;
@@ -391,11 +563,16 @@ impl App {
             }
             Tab::Goals => self.refresh_goals(),
             Tab::Schedule => self.refresh_crons(),
+            Tab::Connections => self.refresh_connections(),
         }
     }
 
     fn poll(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
+            // Контур подключений (#2375) вынесен в connections_view.
+            let Some(msg) = self.take_connection_msg(msg) else {
+                continue;
+            };
             match msg {
                 Msg::Projects(list) => self.on_projects_list(list),
                 Msg::Login(result) => self.on_login_result(result),
@@ -417,6 +594,10 @@ impl App {
                     self.crons = c;
                     self.poll_in_flight = false;
                 }
+                Msg::Devices(d) => self.on_devices_list(d),
+                Msg::DevicesFailed(e) => self.on_devices_failed(e),
+                // Варианты подключений разобраны take_connection_msg выше.
+                Msg::Connections(_) | Msg::ConnectionsFailed(_) | Msg::Registered { .. } => {}
                 Msg::AttachFile { name, bytes } => {
                     self.on_attach_file(name, bytes);
                 }
@@ -456,15 +637,17 @@ impl App {
     }
 }
 
+// Подписи опций дословно совпадают с пилюлями theme.rs (#2443 ревью
+// C2: доска и селекты раньше говорили разными словами об одном).
 pub(crate) const KIND_OPTIONS: [(&str, &str); 8] = [
-    ("feature", "Функция"),
+    ("feature", "Фича"),
     ("bug", "Баг"),
-    ("spike", "Исследование"),
-    ("docs", "Документация"),
+    ("spike", "Спайк"),
+    ("docs", "Док"),
     ("other", "Прочее"),
     ("refactoring", "Рефакторинг"),
     ("qa", "Тесты"),
-    ("infrastructure", "Инфраструктура"),
+    ("infrastructure", "Инфра"),
 ];
 pub(crate) const PRIORITY_OPTIONS: [(&str, &str); 3] = [
     ("high", "Высокий"),
@@ -473,8 +656,8 @@ pub(crate) const PRIORITY_OPTIONS: [(&str, &str); 3] = [
 ];
 pub(crate) const COMPLEXITY_OPTIONS: [(&str, &str); 3] = [
     ("regular", "Обычная"),
-    ("high", "Высокая"),
-    ("low", "Низкая"),
+    ("high", "Сложная"),
+    ("low", "Простая"),
 ];
 pub(crate) const DEPTH_OPTIONS: [(&str, &str); 3] = [
     ("full", "Полный"),
@@ -668,6 +851,7 @@ impl App {
             (Tab::Board, "Доска"),
             (Tab::Goals, "Цели"),
             (Tab::Schedule, "Расписание"),
+            (Tab::Connections, "Подключения"),
         ] {
             let active = self.tab == tab;
             let text =
@@ -686,6 +870,7 @@ impl App {
                     Tab::Board => self.refresh_board(),
                     Tab::Goals => self.refresh_goals(),
                     Tab::Schedule => self.refresh_crons(),
+                    Tab::Connections => self.load_connections(),
                 }
             }
         }
@@ -723,7 +908,12 @@ impl App {
             .frame(
                 egui::Frame::new()
                     .fill(theme::alpha(theme::SURFACE_LOW, 217))
-                    .inner_margin(egui::Margin::symmetric(16, 10)),
+                    // Узкий экран (#2443): поля шапки уже, иначе второй
+                    // этаж тулбара на 300pt не влезает.
+                    .inner_margin(egui::Margin::symmetric(
+                        if ui.available_width() < 620.0 { 8 } else { 16 },
+                        10,
+                    )),
             )
             .show(ui, |ui| {
                 // Полупрозрачная подложка поверх фоновой атмосферы:
@@ -746,15 +936,31 @@ impl App {
                 // Планшетный диапазон держит одну строку как эталон
                 // board_tablet (C4 #2425): переполнение начинается ~620.
                 if ui.available_width() < 620.0 {
-                    ui.horizontal(|ui| {
-                        self.projects_button(ui);
-                        self.project_combo(ui);
-                    });
-                    ui.horizontal(|ui| {
-                        self.tabs_row(ui);
-                    });
-                    ui.horizontal(|ui| {
-                        self.new_task_button(ui);
+                    // Два этажа вместо трёх (#2443): вкладки и первичное
+                    // действие делят вторую строку; паддинги кнопок на
+                    // узкой ширине сжаты, иначе на 300pt вторая строка
+                    // переполнялась и «Расписание» уезжало под кнопку
+                    // (доказано снимком board-300).
+                    ui.scope(|ui| {
+                        let st = ui.style_mut();
+                        st.spacing.button_padding = egui::vec2(3.0, 6.0);
+                        // Шрифт кнопок 13pt на узкой ширине: на 300pt
+                        // иначе вкладка «Расписание» не влезала целиком.
+                        st.text_styles
+                            .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+                        ui.horizontal(|ui| {
+                            self.projects_button(ui);
+                            self.project_combo(ui);
+                        });
+                        ui.horizontal(|ui| {
+                            self.tabs_row(ui);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    self.new_task_button(ui);
+                                },
+                            );
+                        });
                     });
                     return;
                 }
@@ -798,8 +1004,13 @@ impl eframe::App for App {
         match self.screen {
             Screen::Login => self.login_view(ui),
             Screen::Projects => {
-                self.projects_top_bar(ui);
+                self.projects_top_bar(ui, false);
                 self.projects_view(ui);
+            }
+            Screen::Devices => {
+                self.projects_top_bar(ui, true);
+                self.devices_view(ui);
+                self.modals(ui.ctx());
             }
             Screen::Workspace => {
                 self.top_bar(ui);
@@ -807,6 +1018,7 @@ impl eframe::App for App {
                     Tab::Board => self.board_view(ui),
                     Tab::Goals => self.goals_view(ui),
                     Tab::Schedule => self.schedule_view(ui),
+                    Tab::Connections => self.connections_view(ui),
                 }
                 self.modals(ui.ctx());
             }
@@ -999,6 +1211,104 @@ impl App {
         self.ensure_default_project();
     }
 
+    /// Сид экрана устройств (#2415): Loaded с заданными строками,
+    /// «сейчас» зафиксировано на DEBUG_DEVICES_NOW_MS.
+    pub fn debug_seed_devices(&mut self, rows: Vec<DeviceRow>) {
+        self.devices = rows;
+        self.screen = Screen::Devices;
+        self.devices_load = DevicesLoad::Loaded;
+        self.devices_in_flight = false;
+        self.devices_now_ms = Some(crate::api::DEBUG_DEVICES_NOW_MS);
+    }
+
+    /// Сид ошибки чтения списка устройств (#2415, C3-аналог проектов).
+    pub fn debug_open_devices_error(&mut self, error: &str) {
+        self.devices = Vec::new();
+        self.screen = Screen::Devices;
+        self.devices_load = DevicesLoad::Failed(error.to_string());
+        self.devices_in_flight = false;
+        self.devices_now_ms = Some(crate::api::DEBUG_DEVICES_NOW_MS);
+    }
+
+    /// Открыть модалку подключения поверх списка (#2415).
+    pub fn debug_open_new_device(&mut self) {
+        self.device_modal = DeviceModal {
+            open: true,
+            id: None,
+            name: String::new(),
+            spec: String::new(),
+            error: None,
+        };
+    }
+
+    /// Открыть модалку редактирования устройства (#2415).
+    pub fn debug_open_device(&mut self, row: DeviceRow) {
+        self.device_modal = DeviceModal {
+            open: true,
+            id: Some(row.id),
+            name: row.name,
+            spec: row.spec,
+            error: None,
+        };
+    }
+
+    /// Открыть подтверждение отключения устройства (#2415).
+    pub fn debug_open_device_disconnect(&mut self, row: DeviceRow) {
+        self.device_disconnect = DeviceDisconnect {
+            open: true,
+            id: row.id,
+            name: row.name,
+            error: None,
+        };
+    }
+
+    /// Сид вкладки «Подключения» (#2375).
+    pub fn debug_seed_connections(&mut self, rows: Vec<ConnectionRow>) {
+        self.debug_workspace_seed();
+        self.connections = rows;
+        self.connections_load = ConnectionsLoad::Loaded;
+        self.tab = Tab::Connections;
+        self.card = None;
+    }
+
+    /// Сид ошибки загрузки подключений (#2375).
+    pub fn debug_open_connections_error(&mut self, error: &str) {
+        self.debug_workspace_seed();
+        self.connections = Vec::new();
+        self.connections_load = ConnectionsLoad::Failed(error.to_string());
+        self.tab = Tab::Connections;
+        self.card = None;
+    }
+
+    /// Сид открытой модалки регистрации подключения (#2375).
+    pub fn debug_open_connection_register(&mut self) {
+        self.debug_workspace_seed();
+        self.connections_load = ConnectionsLoad::Loaded;
+        self.tab = Tab::Connections;
+        self.card = None;
+        self.connection_modal = ConnectionModal {
+            open: true,
+            name: "Тестовое подключение".into(),
+            redirect_uris: "https://example.com/callback".into(),
+            scopes: String::new(),
+        };
+        self.registered_secret = None;
+    }
+
+    /// Сид экрана показанного секрета (#2375).
+    pub fn debug_open_connection_registered(&mut self, client_id: &str, secret: &str) {
+        self.debug_open_connection_register();
+        self.registered_secret = Some((client_id.to_string(), secret.to_string()));
+    }
+
+    /// Сид подтверждения удаления подключения (#2375).
+    pub fn debug_open_connection_delete(&mut self, client_id: &str, name: &str) {
+        self.debug_workspace_seed();
+        self.tab = Tab::Connections;
+        self.card = None;
+        self.delete_confirm = Some((client_id.to_string(), name.to_string()));
+    }
+
     pub fn debug_open_reason_reopen(&mut self, number: i64) {
         // Модалка живёт на workspace-экране (#2416): сид обязан туда
         // поставить, иначе на стартовом экране Projects её не видно.
@@ -1030,6 +1340,21 @@ mod tests {
         assert_eq!(group_of("Review"), 6);
         assert_eq!(group_of("Needs attention"), 5);
         assert_eq!(group_of("Draft"), 0);
+    }
+
+    /// Единый словарь подписей (#2443 ревью C2): селекты и пилюли доски
+    /// не должны разойтись словами или регистром снова.
+    #[test]
+    fn options_match_pill_labels() {
+        for (v, label) in KIND_OPTIONS {
+            assert_eq!(theme::kind_pill(v).0, label, "kind {v}");
+        }
+        for (v, label) in PRIORITY_OPTIONS {
+            assert_eq!(theme::priority_pill(v).0, label, "priority {v}");
+        }
+        for (v, label) in COMPLEXITY_OPTIONS {
+            assert_eq!(theme::complexity_pill(v).0, label, "complexity {v}");
+        }
     }
 
     #[test]

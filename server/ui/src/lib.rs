@@ -1,12 +1,14 @@
 pub mod api;
 pub mod app;
 pub mod app_board;
+pub mod app_devices;
 pub mod app_screens;
 pub mod app_views;
 pub mod attach;
 pub mod backdrop;
 pub mod card;
 pub mod comments;
+pub mod connections_view;
 pub mod fields;
 pub mod icons;
 pub mod modals;

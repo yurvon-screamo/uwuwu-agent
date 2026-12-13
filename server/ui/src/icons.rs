@@ -14,8 +14,14 @@ pub fn icon_button(ui: &mut egui::Ui, delete: bool, name: &str) -> bool {
     let hovered = resp.hovered();
     let clicked = resp.clicked();
     resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    // Удаление при наведении — error (тихая кнопка макета #2415),
+    // прочие иконки — mint.
     let color = if hovered {
-        theme::MINT
+        if delete {
+            theme::ERROR
+        } else {
+            theme::MINT
+        }
     } else {
         theme::TEXT_DIM
     };
@@ -43,6 +49,49 @@ pub fn icon_button(ui: &mut egui::Ui, delete: bool, name: &str) -> bool {
     clicked
 }
 
+/// Иконка устройства макета (#2415): стек серверных блоков тонкими
+/// штрихами (аналог dns в макете); размер — вызывающий (строка/пустое
+/// состояние). Пейтер, а не шрифтовая пиктограмма (гарантии глифа нет).
+pub fn device_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let color = theme::TEXT_DIM;
+    let stroke = Stroke::new(1.2, color);
+    let p = ui.painter();
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    // Без субпиксельных кружков-точек: они растеризуются по-разному
+    // между GPU и lavapipe CI (#2415 ревью раунда: дифф снимка
+    // devices-mobile только на точках иконки).
+    for top in [4.0, 10.0, 16.0] {
+        p.rect_stroke(
+            egui::Rect::from_min_max(at(3.0, top), at(21.0, top + 4.0)),
+            egui::CornerRadius::same(1),
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// Warning-иконка подтверждения отключения (#2415, макет
+/// `devices_disconnect_confirm`): треугольник с восклицательным
+/// знаком токеном error. Пейтер, а не шрифтовый глиф (гарантии нет).
+pub fn warning_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.4 * unit.max(0.6), theme::ERROR);
+    let p = ui.painter();
+    let top = at(12.0, 3.0);
+    let left = at(3.0, 20.0);
+    let right = at(21.0, 20.0);
+    p.line_segment([top, left], stroke);
+    p.line_segment([left, right], stroke);
+    p.line_segment([right, top], stroke);
+    let bang = Stroke::new(1.6 * unit.max(0.6), theme::ERROR);
+    p.line_segment([at(12.0, 10.0), at(12.0, 15.5)], bang);
+    p.circle_filled(at(12.0, 18.0), 0.9 * unit.max(0.6), theme::ERROR);
+}
+
 /// Опасная кнопка футера модалки («Удалить…») видна только когда есть
 /// что удалять (редактируемая запись): вызовы в футерах целей/крона.
 pub fn danger_delete_button(ui: &mut egui::Ui, visible: bool, label: &str) -> bool {
@@ -63,15 +112,27 @@ pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     let size = egui::vec2(pad + icon_w + gap + galley.size().x + pad, 34.0);
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let resp = resp.accessible_name(name);
-    // Опасная кнопка всегда красная; enabled гейтит только клик:
-    // у удаления primary_enabled всегда true (см. reason_modal).
-    let fg = theme::ERROR;
+    // Disabled (#2443): приглушённая палитра вместо красного — иначе
+    // неактивная опасная кнопка выглядит доступной.
+    let (fg, fill, border_c) = if enabled {
+        (
+            theme::ERROR,
+            theme::alpha(theme::ERROR, 24),
+            theme::alpha(theme::ERROR, 180),
+        )
+    } else {
+        (
+            theme::TEXT_DIM,
+            theme::alpha(theme::SURFACE_HIGHEST, 160),
+            theme::BORDER,
+        )
+    };
     let p = ui.painter();
     p.rect(
         rect,
         CornerRadius::same(6),
-        theme::alpha(theme::ERROR, 24),
-        Stroke::new(1.0, theme::alpha(theme::ERROR, 180)),
+        fill,
+        Stroke::new(1.0, border_c),
         egui::StrokeKind::Inside,
     );
     p.text(
@@ -92,6 +153,11 @@ pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     p.line_segment([at(5.5, 6.0), at(6.0, 11.0)], stroke);
     p.line_segment([at(8.5, 6.0), at(8.0, 11.0)], stroke);
     let clicked = enabled && resp.clicked();
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    // Disabled не выглядит кликабельной (#2443 ревью L4).
+    resp.on_hover_cursor(if enabled {
+        egui::CursorIcon::PointingHand
+    } else {
+        egui::CursorIcon::Default
+    });
     clicked
 }

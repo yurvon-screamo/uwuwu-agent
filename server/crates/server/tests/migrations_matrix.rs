@@ -20,7 +20,7 @@ async fn tables_and_version(pool: &deadpool_postgres::Pool) -> (i64, i32) {
             "SELECT count(*) FROM information_schema.tables \
              WHERE table_schema = 'public' AND table_name IN \
              ('wiki_docs','wiki_doc_revisions','db_meta','search_chunks','search_meta',
-              'tasks','task_comments','task_body_revisions','task_sessions','task_events','goals','server_state','attachments')",
+              'tasks','task_comments','task_body_revisions','task_sessions','task_events','goals','server_state','attachments','devices')",
             &[],
         )
         .await
@@ -41,12 +41,12 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
     };
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(
-        tables, 13,
-        "V1-V10 применились на пустой БД (V8 closed_at, V9 каналы, V10 вложения)"
+        tables, 14,
+        "V1-V12 применились на пустой БД (V11 каналы — ренамбер V9 в ea0aa411, V10 вложения, V12 устройства)"
     );
     assert_eq!(
-        version, 10,
-        "версия схемы V10 (attachments, #2374; V9 — каналы #2399)"
+        version, 12,
+        "версия схемы V12 (devices, #2415; каналы V11, attachments V10)"
     );
 
     db::migrations::migrate(&pg.url)
@@ -139,7 +139,7 @@ async fn parallel_migrations_converge() {
             .await
             .ok();
         client
-            .execute("DROP TABLE attachments, search_chunks, search_meta, wiki_doc_revisions, wiki_docs, db_meta, task_comments, task_body_revisions, task_sessions, task_events, goals, tasks, server_state CASCADE", &[])
+            .execute("DROP TABLE attachments, devices, search_chunks, search_meta, wiki_doc_revisions, wiki_docs, db_meta, task_comments, task_body_revisions, task_sessions, task_events, goals, tasks, server_state CASCADE", &[])
             .await
             .expect("reset schema");
     }
@@ -150,13 +150,13 @@ async fn parallel_migrations_converge() {
     a.expect("первый прогон");
     b.expect("второй прогон под тем же lock");
     let (tables, version) = tables_and_version(&pg.pool).await;
-    assert_eq!(tables, 13);
-    assert_eq!(version, 10);
+    assert_eq!(tables, 14);
+    assert_eq!(version, 12);
     pg.cleanup().await;
 }
 
-/// Бэкфилл каналов V9 (#2399 UC-2) на заполненной до-миграционной
-/// схеме: симуляция апгрейда (колонка снята, история V9 удалена,
+/// Бэкфилл каналов V11 (#2399 UC-2; renumber с V9 — #2448) на заполненной до-миграционной
+/// схеме: симуляция апгрейда (колонка снята, история V11 удалена,
 /// легаси-комменты с reply_to-цепочкой на месте) — миграция обязана
 /// разложить каналы по actor_kind и не потерять треды.
 #[tokio::test]
@@ -170,20 +170,21 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
             .execute("ALTER TABLE task_comments DROP COLUMN channel", &[])
             .await
             .expect("снять колонку канала (состояние V8)");
-        // Refinery требует непрерывной истории: снять надо и V10
-        // вложений мастера, иначе удалённая строка V9 посреди истории —
-        // divergent. Таблицу вложений тоже сносим — V10 пересоздаст.
+        // Refinery требует непрерывной истории: снять надо и V10 вложений,
+        // и V11 каналов мастера — иначе удалённая строка посреди истории
+        // divergent. Таблицы вложений и устройств тоже сносим —
+        // V10/V12 пересоздадут.
         client
-            .execute("DROP TABLE attachments", &[])
+            .execute("DROP TABLE attachments, devices", &[])
             .await
-            .expect("снять таблицу вложений (состояние V8)");
+            .expect("снять таблицы вложений и устройств (состояние V8)");
         client
             .execute(
                 "DELETE FROM refinery_schema_history WHERE version >= 9",
                 &[],
             )
             .await
-            .expect("история V9+V10 снята");
+            .expect("история V9+V10+V11 снята");
         client
             .execute(
                 "INSERT INTO tasks (number, project, title, status) VALUES (2399, 'uwuwu', 'probe', 'In Progress')",
@@ -237,7 +238,7 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
     }
     db::migrations::migrate(&pg.url)
         .await
-        .expect("миграция V9 на заполненную схему");
+        .expect("миграция V11 на заполненную схему");
     let client = pg.pool.get().await.expect("client");
     let rows = client
         .query(

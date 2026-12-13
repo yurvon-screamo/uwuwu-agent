@@ -1,14 +1,14 @@
 //! Фоновая атмосфера Precision Dark (#2370, #2441): шесть радиальных
-//! свечений макета Stitch (стопы и геометрия из CSS — `data`), dot-grid
-//! 24px и scanlines поверх BG. Блюра нарисованного кадра у egui нет.
+//! свечений макета Stitch мешами по CSS-стопам (`data`) поверх BG.
+//! Dot-grid и scanlines удалены в #2443 (DESIGN.md их запрещает).
+//! Блюра нарисованного кадра у egui нет:.mesh повторяет картинку орб.
 
 use crate::theme;
 mod data;
 
 use data::{orb_specs, Stop};
-use egui::{Color32, CornerRadius, Mesh, Painter, Pos2, Rect, Stroke};
+use egui::{Color32, CornerRadius, Mesh, Painter, Pos2, Rect};
 
-const DOT_STEP: f32 = 24.0;
 /// Сегментов на кольцо и шаг колец долей радиуса (ступень не видна).
 const SEGMENTS: usize = 48;
 const RING_STEP: f32 = 1.0 / 16.0;
@@ -107,31 +107,6 @@ pub fn paint(painter: &Painter, rect: Rect) {
             (RING_STEP, SEGMENTS)
         };
         painter.add(orb_mesh(center, radius, &stops, step, segs));
-    }
-
-    // Dot-matrix: точки 1px каждые 24px, полупрозрачно — видны сквозь
-    // полупрозрачные панели, как в макете.
-    let dot = theme::alpha(theme::BORDER, 110);
-    let mut y = rect.top() + DOT_STEP * 0.5;
-    while y < rect.bottom() {
-        let mut x = rect.left() + DOT_STEP * 0.5;
-        while x < rect.right() {
-            painter.circle_filled(Pos2::new(x, y), 1.0, dot);
-            x += DOT_STEP;
-        }
-        y += DOT_STEP;
-    }
-
-    // Scanlines: горизонтальная волосная линия каждые 3px, почти
-    // прозрачная — фактура плёнки из DESIGN.md (`bg-scanlines`).
-    let line = theme::alpha(Color32::WHITE, 4);
-    let mut y = rect.top() + 1.5;
-    while y < rect.bottom() {
-        painter.line_segment(
-            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
-            Stroke::new(1.0, line),
-        );
-        y += 4.0;
     }
 }
 #[cfg(test)]

@@ -8,6 +8,11 @@ use super::store::{logged, FileClientStore};
 use oauth_as::{Client, ClientId, IssuedToken, RefreshTokenRecord, Storage, StorageError};
 use std::sync::Arc;
 
+/// Единственный текст ошибки капа (#2375): admin-различение ветки
+/// капа при гонке пре-чек/запись сверяется с этой константой
+/// точным равенством, а не подстрокой.
+pub(crate) const CAP_MESSAGE: &str = "oauth client cap reached";
+
 impl Storage for FileClientStore {
     oauth_as::delegate_storage! {
         to inner;
@@ -90,7 +95,7 @@ impl Storage for FileClientStore {
         // отказывать рабочей регистрации из-за чужого переподключения.
         if !file.clients.contains_key(filled.client_id.as_str()) && file.clients.len() >= self.cap {
             tracing::warn!(event = "oauth.client_cap", "кап регистраций достигнут");
-            return Err(StorageError::new("oauth client cap reached"));
+            return Err(StorageError::new(CAP_MESSAGE));
         }
         self.inner
             .put_client(filled.clone())

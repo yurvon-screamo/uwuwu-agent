@@ -167,6 +167,43 @@ references = ["screens/projects_mobile/index.png"]
 # фича: projects | снимок: projects-mobile.png
 
 [[state]]
+id = "devices-desktop"
+references = ["screens/devices/index.png"]
+# фича: devices | снимок: devices-desktop.png
+
+[[state]]
+id = "devices-empty"
+references = ["screens/devices_empty/index.png"]
+# фича: devices | снимок: devices-empty.png
+
+[[state]]
+id = "devices-error"
+reason = "состояния ошибки загрузки списка устройств в макетах нет; текст ошибки с повтором — по плану #2415 (образец projects-error)"
+
+[[state]]
+id = "devices-mobile"
+references = ["screens/devices_mobile/index.png"]
+# фича: devices | снимок: devices-mobile.png
+
+[[state]]
+id = "devices-mobile-long"
+reason = "длинные имя и конфигурация на мобильной ширине: отдельного эталона в макетах нет, та же строка, что screens/devices_mobile — состояние пинит приёмку #2415"
+
+[[state]]
+id = "devices-modal"
+references = ["screens/devices_modal/index.png"]
+# фича: devices | снимок: devices-modal.png
+
+[[state]]
+id = "devices-edit-modal"
+reason = "вариант редактирования модалки устройств: отдельного эталона нет, тот же хром, что screens/devices_modal (переиспользование модалки в макете)"
+
+[[state]]
+id = "devices-disconnect"
+references = ["screens/devices_disconnect_confirm/index.png"]
+# фича: devices | снимок: devices-disconnect.png
+
+[[state]]
 id = "login"
 references = ["screens/login/index.png"]
 # фича: login | снимок: login.png | поле логина и счётчик попыток не рендерятся (данных нет, NFT-1 #2416)
@@ -188,26 +225,6 @@ reason = "состояния контура нет: пустое/мобильн�
 [[design_only]]
 png = "screens/create_task_error/index.png"
 reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
-
-[[design_only]]
-png = "screens/devices/index.png"
-reason = "реализация экрана устройств — задача #2415"
-
-[[design_only]]
-png = "screens/devices_disconnect_confirm/index.png"
-reason = "реализация экрана устройств — задача #2415"
-
-[[design_only]]
-png = "screens/devices_empty/index.png"
-reason = "реализация экрана устройств — задача #2415"
-
-[[design_only]]
-png = "screens/devices_mobile/index.png"
-reason = "реализация экрана устройств — задача #2415"
-
-[[design_only]]
-png = "screens/devices_modal/index.png"
-reason = "реализация экрана устройств — задача #2415"
 
 [[design_only]]
 png = "screens/docs/index.png"
@@ -304,3 +321,24 @@ reason = "поведенческое состояние без снимка в �
 [[design_only]]
 png = "screens/topbar_status_error/index.png"
 reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
+[[state]]
+id = "connections-desktop"
+reason = "эталона вкладки подключений в макетах нет; вид собран по образцу расписания (задача #2375)"
+[[state]]
+id = "connections-empty"
+reason = "эталона вкладки подключений в макетах нет; вид собран по образцу расписания (задача #2375)"
+[[state]]
+id = "connections-error"
+reason = "эталона вкладки подключений в макетах нет; вид собран по образцу расписания (задача #2375)"
+[[state]]
+id = "connections-mobile"
+reason = "эталона вкладки подключений в макетах нет; вид собран по образцу расписания (задача #2375)"
+[[state]]
+id = "connection-register-modal"
+reason = "эталона модалки регистрации подключения в макетах нет; общий вид модалки — по образцу макета (#2375)"
+[[state]]
+id = "connection-registered-modal"
+reason = "эталона экрана показанного секрета в макетах нет (#2375)"
+[[state]]
+id = "connection-delete-modal"
+reason = "эталона подтверждения удаления подключения в макетах нет; общий вид — по task_delete_confirm (#2375)"
