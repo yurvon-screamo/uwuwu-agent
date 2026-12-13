@@ -145,7 +145,28 @@ impl App {
         crate::widgets::pill(ui, status_label(&card.status), &theme::pill(accent));
     }
 
-    fn params_patch(&self, card: &crate::api::TaskCard, body: serde_json::Value) {
+    fn params_patch(&self, card: &crate::api::TaskCard, mut body: serde_json::Value) {
+        // Выход из Analys (#2412, скрин владельца): гейт сервера требует
+        // явные Priority/Automerge, а UI пустой приоритет показывает как
+        // «Средний» — добиваем отображаемые значения в тот же PATCH
+        // (гейт «заполни и перейди» одним вызовом разрешает), иначе клик
+        // по статус-кнопке упирался в отказ при выбранном «Среднем».
+        if card.status == "Analys"
+            && body.get("status").and_then(|s| s.as_str()) != Some("Deleted")
+            && body.get("status").is_some()
+        {
+            if let Some(obj) = body.as_object_mut() {
+                obj.entry("priority").or_insert_with(|| {
+                    serde_json::json!(if card.priority.is_empty() {
+                        "medium"
+                    } else {
+                        card.priority.as_str()
+                    })
+                });
+                obj.entry("automerge")
+                    .or_insert_with(|| serde_json::json!(card.automerge));
+            }
+        }
         self.api.spawn_send(
             self.tx(),
             "PATCH".into(),
@@ -506,13 +527,15 @@ pub(crate) fn resume_targets() -> Vec<uwuwu_domain::Status> {
         .collect()
 }
 
-/// Стадия-источник из prev_status карточки, если записана (#2409).
+/// Стадия-источник из prev_status карточки, если записана и валидна
+/// как цель возврата (#2409/#2410): prev вне resume-множества
+/// (Done/Deleted) читается как отсутствие источника — пикер
+/// в модалке, зеркаля серверный гард.
 pub(crate) fn prev_of(card: &crate::api::TaskCard) -> Option<uwuwu_domain::Status> {
-    use uwuwu_domain::Status as S;
     card.prev_status
         .as_deref()
         .and_then(status_of)
-        .filter(|p| *p != S::NeedsAttention)
+        .filter(|p| uwuwu_domain::Status::can_resume_after_answer(*p))
 }
 
 /// Легальные цели перехода из текущего статуса (#2373): канон домена

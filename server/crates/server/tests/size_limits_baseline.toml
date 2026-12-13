@@ -5,7 +5,7 @@
 "server/crates/domain/src/guard.rs" = 285
 "server/crates/domain/src/pipeline.rs" = 917
 "server/crates/domain/src/question.rs" = 354
-"server/crates/domain/src/task.rs" = 1782
+"server/crates/domain/src/task.rs" = 1788
 "server/crates/server/src/api/collision_tests.rs" = 344
 "server/crates/server/src/api/http.rs" = 414
 "server/crates/server/src/api/mcp.rs" = 903
@@ -37,7 +37,7 @@
 "server/crates/server/src/github/prgate.rs" = 436
 "server/crates/server/src/github/prgate_tests.rs" = 466
 "server/crates/server/src/main.rs" = 1492
-"server/crates/server/src/mockhub.rs" = 2047
+"server/crates/server/src/mockhub.rs" = 2060
 "server/crates/server/src/prgate.rs" = 323
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 500
@@ -49,7 +49,7 @@
 "server/crates/server/src/task_env_sh_tests.rs" = 520
 "server/crates/server/src/wiki/postgres_wiki.rs" = 301
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 268
-"server/crates/server/tests/board_pg_contract.rs" = 610
+"server/crates/server/tests/board_pg_contract.rs" = 675
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
 "server/crates/server/tests/common/mod.rs" = 201
 "server/crates/server/tests/common/stand.rs" = 710
@@ -144,7 +144,7 @@
 "server/crates/usecase/src/tasks/views.rs" = 428
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
 "server/crates/usecase/src/tasks/write/canon.rs" = 357
-"server/crates/usecase/src/tasks/write/guards.rs" = 255
+"server/crates/usecase/src/tasks/write/guards.rs" = 285
 "server/crates/usecase/src/tasks/write_tests.rs" = 2660
 
 [[functions]]
