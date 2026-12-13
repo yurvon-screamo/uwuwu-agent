@@ -180,6 +180,13 @@ jobs:
           cache-on-failure: true
       - name: stand shell tests
         run: bash server/ops/stand/tests/stand_tests.sh
+      - name: stand matrix guard
+        run: bash server/ops/stand/tests/check_stand_matrix.sh
+      # Полный e2e.sh — только master-push (#2391, S3): фазы 3-19 в PR-CI
+      # не вводятся, их контур живёт здесь.
+      - name: stand full e2e (master only)
+        if: github.event_name == 'push'
+        run: bash server/ops/stand/e2e.sh
 
   scripts-shell:
     # strict-YAML-гейт шапок skills/*/SKILL.md (#2152) — ловит «двоеточие
@@ -221,8 +228,75 @@ jobs:
         run: cd server/ui && cargo clippy --all-targets -- -D warnings
       - name: cargo clippy (ui wasm)
         run: cd server/ui && cargo clippy --target wasm32-unknown-unknown --lib -- -D warnings
+      # Софтверный Vulkan (lavapipe): без адаптера снимковые тесты в CI
+      # краснеют, а не скипаются (#2391, S1) — скип без адаптера был
+      # ложной зеленью. Проба vulkaninfo в логе — доказательство адаптера.
+      - name: lavapipe (софтверный Vulkan)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools
+          vulkaninfo --summary | head -40
       - name: cargo test (ui)
         run: cd server/ui && cargo test
+
+  # Подготовка матрицы стендов (#2391, S3): единый источник —
+  # server/ops/stand/e2e-matrix.txt («stem пробел tier», # — комментарии).
+  # PR гоняет smoke, push в master и ручной запуск — все ярусы.
+  stand-prepare:
+    name: stand e2e matrix
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.stand == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Матрица из e2e-matrix.txt
+        id: matrix
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          rows = []
+          for line in open("server/ops/stand/e2e-matrix.txt", encoding="utf-8"):
+              line = line.strip()
+              if not line or line.startswith("#"):
+                  continue
+              stem, tier = line.split()
+              rows.append({"stem": stem, "tier": tier})
+          if os.environ.get("EVENT") == "pull_request":
+              rows = [r for r in rows if r["tier"] == "smoke"]
+          matrix = {"include": rows}
+          print("матрица:", json.dumps(matrix))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write("matrix=" + json.dumps(matrix) + "\n")
+          PY
+
+  stand-e2e:
+    name: stand e2e (${{ matrix.stem }})
+    needs: [changes, stand-prepare]
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.stand == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.stand-prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: server
+          shared-key: rust-ci-deps
+          cache-on-failure: true
+      - name: stand matrix guard
+        run: bash server/ops/stand/tests/check_stand_matrix.sh
+      - name: stand ${{ matrix.stem }}
+        run: |
+          cd server
+          UWUWU_E2E=1 timeout 300 cargo test --test '${{ matrix.stem }}'
 
   qlty:
     # всегда: qlty сам сканирует дифф изменённых строк (нативный upstream),
@@ -251,7 +325,7 @@ jobs:
   # (path-фильтр: область не затронута), сам ничего не исполняет.
   CI:
     name: CI
-    needs: [changes, fmt, rust, plugins, stand-shell, scripts-shell, ui, qlty]
+    needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, ui, qlty]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
@@ -263,11 +337,13 @@ jobs:
           RUST: ${{ needs.rust.result }}
           PLUGINS: ${{ needs.plugins.result }}
           STAND_SHELL: ${{ needs.stand-shell.result }}
+          STAND_PREPARE: ${{ needs.stand-prepare.result }}
+          STAND_E2E: ${{ needs.stand-e2e.result }}
           SCRIPTS_SHELL: ${{ needs.scripts-shell.result }}
           UI: ${{ needs.ui.result }}
           QLTY: ${{ needs.qlty.result }}
         run: |
-          for name in CHANGES FMT RUST PLUGINS STAND_SHELL SCRIPTS_SHELL UI QLTY; do
+          for name in CHANGES FMT RUST PLUGINS STAND_SHELL STAND_PREPARE STAND_E2E SCRIPTS_SHELL UI QLTY; do
             r="${!name}"
             case "$r" in
               success|skipped) ;;

@@ -1,67 +1,9 @@
 use super::factories::{board_rows, comment_row, cron_row, goal_row, task_card, task_row};
-use super::DESKTOP;
-use super::MOBILE;
 use uwuwu_ui::app::App;
 
-pub struct DocScreen {
-    pub name: &'static str,
-    pub caption: &'static str,
-    pub size: egui::Vec2,
-    pub screen: &'static str,
-}
-
-pub const DOC_SCREENS: &[DocScreen] = &[
-    DocScreen {
-        name: "board-empty",
-        caption: "Доска проекта: группы задач и счётчики",
-        size: DESKTOP,
-        screen: "board",
-    },
-    DocScreen {
-        name: "board-mobile",
-        caption: "Доска на мобильной ширине: группы стеком",
-        size: MOBILE,
-        screen: "board-mobile",
-    },
-    DocScreen {
-        name: "card-desktop",
-        caption: "Карточка задачи: параметры, постановка и комментарии",
-        size: DESKTOP,
-        screen: "card",
-    },
-    DocScreen {
-        name: "card-mobile",
-        caption: "Карточка задачи на мобильной ширине",
-        size: MOBILE,
-        screen: "card",
-    },
-    DocScreen {
-        name: "new-task-modal",
-        caption: "Модалка новой задачи",
-        size: DESKTOP,
-        screen: "new-task",
-    },
-    DocScreen {
-        name: "goals-desktop",
-        caption: "Вкладка «Цели»: открытая и достигнутая цели",
-        size: DESKTOP,
-        screen: "goals",
-    },
-    DocScreen {
-        name: "schedule-desktop",
-        caption: "Вкладка «Расписание»: кроны проекта",
-        size: DESKTOP,
-        screen: "schedule",
-    },
-    DocScreen {
-        name: "board-detail",
-        caption: "Детальный вид: «В работе» подколонками по статусам",
-        size: DESKTOP,
-        screen: "board-detail",
-    },
-];
-
-/// Сид экрана по имени из инвентаря — общий для снапшотов и захвата.
+/// Сид экрана по имени из инвентаря — общий для снапшотов и захвата
+/// (#2391, S2: константа DOC_SCREENS удалена, единственный источник —
+/// `inventory.toml`; имя сида — поле `seed` записи).
 pub fn seed_for_screen(app: &mut App, screen: &str) {
     match screen {
         "board" => app.debug_seed_board(board_rows()),
@@ -103,7 +45,62 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             ];
             app.debug_seed_card(card);
         }
+        "board-card" => {
+            let mut card = task_card(
+                2359,
+                "env-gc: окружения закрытых строк с untracked-грязью молча копятся до ENOSPC хоста",
+            );
+            card.status = "Needs attention".into();
+            card.kind = Some("infrastructure".into());
+            card.priority = "high".into();
+            card.branch = Some("work/task-2396-long-branch-name-bez-probelov".into());
+            card.pr = Some("https://agent.uwuwu.net/wiki/Experience/cli/Stitch%20MCP%20v2%20%D0%B8%20design-%D1%81%D0%B8%D0%BD%D0%BA%20%D1%8D%D1%82%D0%B0%D0%BB%D0%BE%D0%BD%D0%BE%D0%B2%20(DESIGN_V2,%20%D0%BE%D0%B4%D0%B8%D0%BD%20Chromium)".into());
+            card.statement = "## Постановка\n\nПолный текст постановки задачи здесь.".into();
+            card.result = "Итог коротко: причина найдена, фикс описан.\n\n<https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium>\n\n[https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium](https://example.com/wiki/Experience/cli/Stitch%20MCP%20v2%20и%20design-синк%20%D0%B4%D0%B5%D0%B7%D0%B0%D0%B9%D0%BD%D0%B0-Chromium)".into();
+            app.debug_seed_card(card);
+        }
+        "card-na-picker" => {
+            let mut card = task_card(
+                2359,
+                "env-gc: окружения закрытых строк с untracked-грязью молча копятся до ENOSPC хоста",
+            );
+            card.status = "Needs attention".into();
+            card.prev_status = None;
+            app.debug_seed_card(card);
+            app.debug_open_reason("status:", 2359, "");
+        }
+        "board-narrow-long-titles" => app.debug_seed_board(vec![
+            task_row(
+                2359,
+                "env-gc: окружения закрытых строк с untracked-грязью молча копятся до ENOSPC хоста (инстанс #2355) — эскалация DIRTY/FOREIGN-остатков и страж диска",
+                "Needs attention",
+            ),
+            task_row(
+                2265,
+                "RU-интерфейс смешивает термины и единицы: «ON»/«KUN» рядом с «[онъёми]/[кунъёми], «10 МВ» рядом с «150 МБ», переводы в примерах счётных выведены одной строкой через дефисы (uwuwu#2247)",
+                "In Progress",
+            ),
+        ]),
+        "board-card-wide" => {
+            let mut card = task_card(
+                2359,
+                "env-gc: окружения закрытых строк с untracked-грязью молча копятся до ENOSPC хоста",
+            );
+            card.status = "Needs attention".into();
+            card.kind = Some("infrastructure".into());
+            card.priority = "high".into();
+            card.statement = "## Постановка\n\nПолный текст постановки задачи здесь.".into();
+            card.result = "Итог коротко: причина найдена, фикс описан.".into();
+            app.debug_seed_card(card);
+        }
         "new-task" => app.debug_open_new_task("Название новой задачи"),
+        "goal-new" => app.debug_open_new_goal(),
+        "cron-new" => app.debug_open_new_cron(),
+        "reason-delete" => app.debug_open_reason(
+            "delete",
+            2371,
+            "Дублирует закрытую строку, причина указана владельцем.",
+        ),
         "goals" => app.debug_seed_goals(vec![
             goal_row(1, "Довести UI до тестового контура", "open"),
             goal_row(2, "Закрыть серию жалоб на мобильный стек", "closed"),
@@ -113,6 +110,11 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             cron_row("hourly-sync", "Часовой синк", "60m"),
         ]),
         "board-detail" => app.debug_seed_detail(board_rows(), true),
+        "board-long-token" => app.debug_seed_board(vec![task_row(
+            2399,
+            "board/repo_write2w_patch_cells: DIRTY/FOREIGN-остатков-и-мусора",
+            "Needs attention",
+        )]),
         other => panic!("неизвестный экран инвентаря: {other}"),
     }
 }

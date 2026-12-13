@@ -2,7 +2,9 @@
 //! common (#2371). Неизвестное имя — громкая паника: опечатка не должна
 //! снимать другой экран под чужим именем (контракт foilcap).
 
-use crate::common::{board_rows, cron_row, goal_row, seed_for_screen, task_card, task_row, UiTest};
+use crate::common::{
+    board_rows, comment_row, cron_row, goal_row, seed_for_screen, task_card, task_row, UiTest,
+};
 pub const LONG_TITLE: &str = "env-gc: окружения закрытых строк с untracked-грязью молча копятся \
 до ENOSPC хоста (инстанс #2355) — эскалация DIRTY/FOREIGN-остатков и страж диска";
 
@@ -24,6 +26,67 @@ pub fn build(name: &str, ui: &mut UiTest) {
             let mut card = task_card(2371, "Тестовая экосистема веб-UI");
             card.status = "Todo".into();
             app.debug_seed_card(card);
+        }),
+        "card-wait" => ui.seed(|app| {
+            let mut card = task_card(2371, "Тестовая экосистема веб-UI");
+            card.status = "Wait".into();
+            app.debug_seed_card(card);
+        }),
+        "card-comments" => ui.seed(|app| seed_for_screen(app, "card-comments")),
+        "board-card" => ui.seed(|app| seed_for_screen(app, "board-card")),
+        "board-card-wide" => ui.seed(|app| seed_for_screen(app, "board-card-wide")),
+        "board-narrow-long-titles" => {
+            ui.seed(|app| seed_for_screen(app, "board-narrow-long-titles"))
+        }
+        "board-long-token" => ui.seed(|app| seed_for_screen(app, "board-long-token")),
+        "board-card-na-picker" => ui.seed(|app| seed_for_screen(app, "card-na-picker")),
+        "goal-new" => ui.seed(|app| app.debug_open_new_goal()),
+        "goal-edit" => ui.seed(|app| {
+            app.debug_seed_goals(vec![goal_row(1, "Довести UI до тестового контура", "open")]);
+            app.debug_open_goal(goal_row(1, "Довести UI до тестового контура", "open"));
+        }),
+        "cron-new" => ui.seed(|app| app.debug_open_new_cron()),
+        "cron-edit" => ui.seed(|app| {
+            app.debug_seed_crons(vec![cron_row(
+                "night-check",
+                "Ночная проверка",
+                "daily 03:00",
+            )]);
+            app.debug_open_cron(cron_row("night-check", "Ночная проверка", "daily 03:00"));
+        }),
+        "reason-delete" => ui.seed(|app| {
+            seed_for_screen(app, "card");
+            app.debug_open_reason("delete", 2371, "Причина указана владельцем.");
+        }),
+        "card-todo" => ui.seed(|app| {
+            let mut card = task_card(2371, "Тестовая экосистема веб-UI");
+            card.status = "Todo".into();
+            app.debug_seed_card(card);
+        }),
+        "card-na" => ui.seed(|app| {
+            let mut card = task_card(2403, "Требует слова владельца");
+            card.status = "Needs attention".into();
+            card.prev_status = Some("In Progress".into());
+            card.comments = vec![comment_row(
+                1,
+                "developer",
+                "Первый комментарий в карточке.",
+            )];
+            app.debug_seed_card(card);
+        }),
+        "card-done" => ui.seed(|app| {
+            let mut card = task_card(2373, "Человеческие подписи статусов");
+            card.status = "Done".into();
+            app.debug_seed_card(card);
+        }),
+        "card-deleted" => ui.seed(|app| {
+            let mut card = task_card(2371, "Тестовая экосистема веб-UI");
+            card.status = "Deleted".into();
+            app.debug_seed_card(card);
+        }),
+        "two-projects" => ui.seed(|app| {
+            app.debug_seed_projects(vec!["uwuwu".into(), "foilcap".into()]);
+            app.debug_seed_board(board_rows());
         }),
         "new-task" => ui.seed(|app| app.debug_open_new_task("Название новой задачи")),
         "new-task-empty" => ui.seed(|app| app.debug_open_new_task("")),

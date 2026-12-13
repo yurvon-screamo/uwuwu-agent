@@ -18,8 +18,11 @@ pub mod inventory_file;
 
 pub use factories::*;
 pub use harness::*;
-pub use inventory::{seed_for_screen, DocScreen, DOC_SCREENS};
+pub use inventory::seed_for_screen;
 pub use inventory_file::{inventory_entries, inventory_screenshots};
 
 pub const DESKTOP: egui::Vec2 = egui::vec2(1440.0, 900.0);
 pub const MOBILE: egui::Vec2 = egui::vec2(461.0, 998.0);
+pub const TABLET: egui::Vec2 = egui::vec2(700.0, 900.0);
+pub const W380: egui::Vec2 = egui::vec2(380.0, 800.0);
+pub const W300: egui::Vec2 = egui::vec2(300.0, 700.0);
