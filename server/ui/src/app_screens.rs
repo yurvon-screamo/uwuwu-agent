@@ -130,7 +130,6 @@ impl App {
         self.delete_confirm = None;
         self.connection_modal.open = false;
         self.connection_error = None;
-        self.connections_in_flight = false;
         self.connections_load = super::app::ConnectionsLoad::Loading;
     }
 

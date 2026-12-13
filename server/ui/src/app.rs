@@ -185,7 +185,6 @@ pub struct App {
     pub(crate) crons: Vec<CronRow>,
     pub(crate) connections: Vec<ConnectionRow>,
     pub(crate) connections_load: ConnectionsLoad,
-    pub(crate) connections_in_flight: bool,
     pub(crate) connection_modal: ConnectionModal,
     /// Секрет свежего подключения (#2375): только Msg::Registered
     /// ставит; закрытие модалки, 401 и выход очищают.
@@ -252,7 +251,6 @@ impl App {
             crons: Vec::new(),
             connections: Vec::new(),
             connections_load: ConnectionsLoad::Loading,
-            connections_in_flight: false,
             connection_modal: ConnectionModal {
                 open: false,
                 name: String::new(),
@@ -377,7 +375,6 @@ impl App {
         self.delete_confirm = None;
         self.connection_modal.open = false;
         self.connection_error = None;
-        self.connections_in_flight = false;
         self.connections_load = ConnectionsLoad::Loading;
     }
     pub(crate) fn refresh_board(&self) {
@@ -389,8 +386,7 @@ impl App {
     pub(crate) fn refresh_crons(&self) {
         self.api.spawn_crons(self.tx());
     }
-    pub(crate) fn refresh_connections(&mut self) {
-        self.connections_in_flight = true;
+    pub(crate) fn refresh_connections(&self) {
         self.api.spawn_connections(self.tx());
     }
     /// Первая загрузка вкладки (#2375): клик по вкладке ставит
@@ -1086,7 +1082,6 @@ impl App {
         self.debug_workspace_seed();
         self.connections = Vec::new();
         self.connections_load = ConnectionsLoad::Failed(error.to_string());
-        self.connections_in_flight = false;
         self.tab = Tab::Connections;
         self.card = None;
     }

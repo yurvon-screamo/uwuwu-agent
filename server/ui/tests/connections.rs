@@ -66,6 +66,31 @@ fn register_shows_secret_once_and_close_clears() {
     );
 }
 
+/// Ревью #2375 (Common): закрытие формы во время полёта POST не
+/// должно терять единственный показ секрета — приход Registered
+/// открывает экран секрета обратно.
+#[test]
+fn registered_reopens_modal_after_close_in_flight() {
+    let mut ui = UiTest::new(DESKTOP);
+    ui.seed(|app| {
+        app.debug_seed_connections(vec![]);
+        app.debug_open_connection_register();
+    });
+    ui.settle();
+    ui.click_label("Зарегистрировать");
+    // POST в полёте (мок молчит) — владелец закрывает форму.
+    ui.click_label("Отмена");
+    ui.inject(Msg::Registered {
+        client_id: "client-new".into(),
+        client_secret: "test-secret-value".into(),
+    });
+    ui.settle();
+    assert!(
+        ui.has_label_contains("secret"),
+        "секрет показан, хотя форму закрыли в полёте"
+    );
+}
+
 #[test]
 fn open_register_modal_blocks_poll() {
     let mut ui = UiTest::new(DESKTOP);

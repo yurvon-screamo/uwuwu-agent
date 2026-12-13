@@ -137,8 +137,12 @@ const POLICY_TEXT: &str =
     "Адрес переадресации не проходит политику сервера: разрешены https, loopback и известные приложения.";
 const CAP_TEXT: &str = "Достигнут предел подключений (100). Удалите старое подключение.";
 
+/// Точное равенство константе стора, не подстрока (#2375 ревью):
+/// чужие сообщения со вхождением cap капом не считаются.
 fn is_cap_error(e: &oauth_as::StorageError) -> bool {
-    e.to_string().to_lowercase().contains("cap")
+    // Публичное поле, не Display: Display добавляет префикс
+    // «storage error: » и равенство по строке отображения не сойдётся.
+    e.0 == super::store_impl::CAP_MESSAGE
 }
 
 /// POST /api/oauth-clients: регистрация новым подключением
@@ -148,11 +152,18 @@ fn is_cap_error(e: &oauth_as::StorageError) -> bool {
 async fn register_connection(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Json(body): Json<RegisterBody>,
+    // Тело разбирается вручную после гейта (#2375 ревью): экстрактор
+    // Json отрабатывал до обработчика и отдавал 422 без куки вместо
+    // обещанных таблицей 401 на всех маршрутах.
+    body_bytes: axum::body::Bytes,
 ) -> Response {
     if let Some(r) = gate(&state, &headers) {
         return r;
     }
+    let body: RegisterBody = match serde_json::from_slice(&body_bytes) {
+        Ok(b) => b,
+        Err(_) => return err_response(StatusCode::BAD_REQUEST, "Некорректное тело запроса."),
+    };
     let server = match oauth_server(&state) {
         Ok(s) => s,
         Err(r) => return *r,

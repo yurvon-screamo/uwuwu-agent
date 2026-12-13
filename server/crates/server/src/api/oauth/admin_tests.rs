@@ -185,6 +185,26 @@ async fn admin_gate_list_register_delete() {
     assert_eq!(v["clients"].as_array().unwrap().len(), 0);
 }
 
+/// Гейт до тела (#2375 ревью): битый JSON без куки — 401 (не 422
+/// экстрактора), с кукой — честный 400.
+#[tokio::test]
+async fn admin_bad_json_gate_before_body() {
+    let holder = crate::api::oauth::support::test_dir("admin-badjson-2375");
+    let (app, _state) = stand(&holder.path().join("state.json")).await;
+    let res = app
+        .clone()
+        .oneshot(req("POST", "/api/oauth-clients", false, Some("{not json")))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let res = app
+        .clone()
+        .oneshot(req("POST", "/api/oauth-clients", true, Some("{not json")))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+}
+
 /// Ветка капа (#2375): пре-чек длины списка до регистрации
 /// даёт 409 с человеческим текстом, а не 500 и не 401.
 #[tokio::test]
@@ -226,4 +246,8 @@ async fn admin_cap_is_conflict() {
         "oauth client cap reached"
     )));
     assert!(!is_cap_error(&oauth_as::StorageError::new("disk full")));
+    assert!(
+        !is_cap_error(&oauth_as::StorageError::new("cap exceeded elsewhere")),
+        "подстрока cap — ещё не кап (ревью #2375)"
+    );
 }
