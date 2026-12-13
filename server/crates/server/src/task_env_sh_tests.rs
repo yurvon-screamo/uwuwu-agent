@@ -534,7 +534,10 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
     git_out(&fx.carrier, &["push", "-q", "origin", "master"]);
     git_out(&fx.carrier, &["fetch", "-q", "origin"]);
 
-    let env_root = fx.root.join("env");
+    // env_root с пробелом: путь драйвера в конфиг обязан быть закавычен,
+    // иначе best-effort вызов task-env молча не поставит драйвер (Low
+    // ревью раунда 3: регрессия квотинга тестами не ловилась).
+    let env_root = fx.root.join("env with space");
     let out = run_task_env(&env_root, &fx.carrier, "2465fx");
     assert!(
         out.status.success(),
@@ -543,9 +546,61 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
     );
     let repo = env_root.join("2465fx").join("repo");
     let (driver_cmd, _) = git_out(&repo, &["config", "merge.size-limits.driver"]);
+    let driver_cmd = driver_cmd.trim();
     assert!(
         driver_cmd.contains("size-limits-merge-driver.sh") && driver_cmd.contains("%O %A %B %L %P"),
         "конфиг драйвера установлен: {driver_cmd}"
+    );
+    assert!(
+        driver_cmd.starts_with('"'),
+        "путь с пробелом в конфиге закавычен: {driver_cmd}"
+    );
+    let quoted_path = driver_cmd
+        .trim_start_matches('"')
+        .split('"')
+        .next()
+        .expect("первый токен команды");
+    let driver_path = Path::new(quoted_path);
+    assert!(
+        driver_path.is_file(),
+        "путь из конфига указывает на файл: {}",
+        driver_path.display()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(
+            std::fs::metadata(driver_path)
+                .expect("метаданные драйвера")
+                .permissions()
+                .mode()
+                & 0o111
+                != 0,
+            "файл драйвера исполняемый: {}",
+            driver_path.display()
+        );
+    }
+
+    // Fallback установщика: целевой репозиторий без драйвера — путь берётся
+    // из места самого установщика, конфиг ставится в целевой репозиторий.
+    let plain = fx.root.join("plain repo");
+    std::fs::create_dir_all(&plain).expect("целевой каталог создан");
+    git_out(&plain, &["init", "-q", "-b", "master", "."]);
+    let installer = ops_src.join("install-size-limits-driver.sh");
+    let out = Command::new("bash")
+        .arg(&installer)
+        .arg(&plain)
+        .output()
+        .expect("установщик вызывается");
+    assert!(
+        out.status.success(),
+        "установщик на репозиторий без драйвера зелёный: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (fallback_cmd, _) = git_out(&plain, &["config", "merge.size-limits.driver"]);
+    assert!(
+        fallback_cmd.contains("size-limits-merge-driver.sh"),
+        "fallback-конфиг установлен в целевой репозиторий: {fallback_cmd}"
     );
     cleanup(fx);
 }
