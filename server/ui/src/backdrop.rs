@@ -99,9 +99,9 @@ pub fn paint(painter: &Painter, rect: Rect) {
     painter.rect_filled(rect, CornerRadius::ZERO, theme::BG);
     let w = rect.width();
     let h = rect.height();
-    for (i, (fx, fy, radius, stops)) in orb_specs(w, h).into_iter().enumerate() {
+    for (fx, fy, radius, stops, glass) in orb_specs(w, h) {
         let center = Pos2::new(rect.left() + w * fx, rect.top() + h * fy);
-        let (step, segs) = if i >= 3 {
+        let (step, segs) = if glass {
             (GLASS_RING_STEP, GLASS_SEGMENTS)
         } else {
             (RING_STEP, SEGMENTS)
@@ -153,8 +153,8 @@ mod tests {
         ];
         for (w, h) in viewports {
             let (mut vertices, mut area) = (0usize, 0.0f32);
-            for (i, (_, _, radius, stops)) in orb_specs(w, h).into_iter().enumerate() {
-                let (step, segs) = if i >= 3 {
+            for (_, _, radius, stops, glass) in orb_specs(w, h) {
+                let (step, segs) = if glass {
                     (GLASS_RING_STEP, GLASS_SEGMENTS)
                 } else {
                     (RING_STEP, SEGMENTS)
@@ -175,7 +175,10 @@ mod tests {
         assert_eq!(*alphas.last().unwrap(), 0);
         assert!(alphas[10] > 0, "плато до 0.55: {alphas:?}");
         // Стеклянные: альфа после пика не растёт — класс колец ревью (#2441).
-        for (i, (_, _, _, stops)) in orb_specs(1440.0, 900.0).iter().enumerate().skip(3) {
+        for (i, (_, _, _, stops, glass)) in orb_specs(1440.0, 900.0).iter().enumerate() {
+            if !glass {
+                continue;
+            }
             let prof: Vec<u8> = (0..=100)
                 .map(|k| stop_color(stops, k as f32 / 100.0).a())
                 .collect();

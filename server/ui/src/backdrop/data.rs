@@ -73,9 +73,10 @@ pub(super) const ORB_GEOM: [(f32, f32, f32); 6] = [
     (0.659, 0.793, 130.0),
 ];
 
-/// Орбы вьюпорта (fx, fy, радиус, стопы): радиус css_r * max(w,h)/1280,
-/// стеклянным пол 64pt. Чистая функция — на ней гейты NFT-1 (#2441).
-pub(super) fn orb_specs(w: f32, h: f32) -> Vec<(f32, f32, f32, Vec<Stop>)> {
+/// Орбы вьюпорта (fx, fy, радиус, стопы, стеклянный): радиус
+/// css_r * max(w,h)/1280, стеклянным пол 64pt и хвост ×1.4. Флаг
+/// семейства — единый источник для paint и юнит-гейтов (#2441).
+pub(super) fn orb_specs(w: f32, h: f32) -> Vec<(f32, f32, f32, Vec<Stop>, bool)> {
     let s = w.max(h) / REF_SIDE;
     ORB_GEOM
         .iter()
@@ -87,7 +88,8 @@ pub(super) fn orb_specs(w: f32, h: f32) -> Vec<(f32, f32, f32, Vec<Stop>)> {
                 2 => (disc_stops(LAVENDER).to_vec(), false),
                 3 => (glass_tail(glass_stops(1), MINT), true),
                 4 => (glass_tail(glass_stops(2), SKY), true),
-                _ => (glass_tail(glass_stops(3), LAVENDER), true),
+                5 => (glass_tail(glass_stops(3), LAVENDER), true),
+                other => unreachable!("orb_specs: индекс орба 0..=5, получен {other}"),
             };
             let r = css_r * s;
             let r = if glass {
@@ -95,7 +97,7 @@ pub(super) fn orb_specs(w: f32, h: f32) -> Vec<(f32, f32, f32, Vec<Stop>)> {
             } else {
                 r
             };
-            (fx, fy, r, stops)
+            (fx, fy, r, stops, glass)
         })
         .collect()
 }
