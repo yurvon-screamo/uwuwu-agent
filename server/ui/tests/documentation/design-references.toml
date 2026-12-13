@@ -98,6 +98,11 @@ references = ["screens/board_long_titles/index.png"]
 # фича: board | снимок: board-narrow-long-titles.png
 
 [[state]]
+id = "card-long-key"
+references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
+# фича: board | снимок: card-long-key.png | тот же экран карточки, длинный ключ пути в Итоге (#2449)
+
+[[state]]
 id = "board-card-wide"
 references = ["screens/task_wide/index.png"]
 # фича: board | снимок: board-card-wide.png

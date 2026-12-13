@@ -6,7 +6,7 @@
 use super::app::{App, ConnectionModal, ConnectionsLoad, SaveKind};
 use crate::api::ConnectionRow;
 use crate::app_views::page_scroll;
-use crate::fields::{field, text_field};
+use crate::fields::{field, text_field, TextFieldCfg};
 use crate::theme;
 use crate::widgets;
 use egui::RichText;
@@ -270,7 +270,16 @@ impl App {
                     ui.label(egui::RichText::new(err.clone()).color(crate::theme::ERROR));
                     ui.add_space(12.0);
                 }
-                text_field(ui, "Название", &mut self.connection_modal.name, false, true);
+                text_field(
+                    ui,
+                    TextFieldCfg {
+                        label: "Название",
+                        mono: false,
+                        enabled: true,
+                        hint: "Название подключения",
+                    },
+                    &mut self.connection_modal.name,
+                );
                 field(
                     ui,
                     "Адреса переадресации (по одному в строке)",
@@ -287,10 +296,13 @@ impl App {
                 );
                 text_field(
                     ui,
-                    "Скоупы (необязательно)",
+                    TextFieldCfg {
+                        label: "Скоупы (необязательно)",
+                        mono: true,
+                        enabled: true,
+                        hint: "mcp:tools",
+                    },
                     &mut self.connection_modal.scopes,
-                    true,
-                    true,
                 );
             },
             |ui, out| {
