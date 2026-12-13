@@ -99,7 +99,7 @@ impl PostgresBoard {
         }
         if let Some(v) = map.get("pr") {
             if let Some(p) = PrUrl::parse(v) {
-                let _ = self.set_pr("", number, &p).await;
+                self.set_pr("", number, &p).await?;
             }
         }
         Ok(())
