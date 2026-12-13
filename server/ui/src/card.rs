@@ -238,6 +238,12 @@ impl App {
         let resp = ui
             .scope(|ui| {
                 let st = ui.style_mut();
+                // Шаг строк макета ~26px (D1 #2425): глобальная высота
+                // контролов 34pt здесь сужается локально; шеврон
+                // комбобокса красится override-цветом в цвет поля.
+                st.spacing.interact_size.y = 24.0;
+                st.spacing.button_padding = egui::vec2(10.0, 3.0);
+                st.visuals.override_text_color = Some(color);
                 let (bg, border) = (theme::alpha(color, 26), theme::alpha(color, 150));
                 for w in [
                     &mut st.visuals.widgets.inactive,
@@ -322,6 +328,27 @@ impl App {
                         card.kind.clone().unwrap_or_else(|| "feature".into()),
                     );
                 });
+                let depth = if card.depth.is_empty() {
+                    "full".to_string()
+                } else {
+                    card.depth.clone()
+                };
+                // Порядок строк — эталон task_status_* (#2425): Статус,
+                // Тип, Глубина, Приоритет, Сложность, Прямая, Автомерж,
+                // Ветка, PR, Факт-трек.
+                Self::param_row(ui, "Глубина", |ui, lab| {
+                    self.params_enum(
+                        ui,
+                        card,
+                        EnumParamCfg {
+                            label_id: lab,
+                            id: "param_depth",
+                            field: "depth",
+                            opts: &DEPTH_OPTIONS,
+                        },
+                        depth.clone(),
+                    );
+                });
                 let prio = if card.priority.is_empty() {
                     "medium".to_string()
                 } else {
@@ -339,6 +366,50 @@ impl App {
                         },
                         prio,
                     );
+                });
+                let cx = if card.complexity.is_empty() {
+                    "regular".to_string()
+                } else {
+                    card.complexity.clone()
+                };
+                Self::param_row(ui, "Сложность", |ui, lab| {
+                    self.params_enum(
+                        ui,
+                        card,
+                        EnumParamCfg {
+                            label_id: lab,
+                            id: "param_complexity",
+                            field: "complexity",
+                            opts: &COMPLEXITY_OPTIONS,
+                        },
+                        cx,
+                    );
+                });
+                Self::param_row(ui, "Прямая", |ui, _lab| {
+                    if card.direct {
+                        crate::widgets::pill(ui, "да", &theme::pill(theme::MINT));
+                    } else {
+                        crate::widgets::pill(ui, "нет", &theme::pill_dim());
+                    }
+                });
+                Self::param_row(ui, "Автомерж", |ui, lab| {
+                    // Пилюля-переключатель макета (D3 #2421) вместо
+                    // чекбокса: клик переключает значение тем же PATCH.
+                    let (text, pill) = if card.automerge {
+                        ("да", theme::pill(theme::MINT))
+                    } else {
+                        ("нет", theme::pill_dim())
+                    };
+                    let btn = egui::Button::new(RichText::new(text).color(pill.fg))
+                        .fill(pill.bg)
+                        .stroke(egui::Stroke::new(1.0, pill.border))
+                        .corner_radius(egui::CornerRadius::same(12));
+                    if ui.add(btn).labelled_by(lab).clicked() {
+                        self.params_patch(
+                            card,
+                            serde_json::json!({ "automerge": !card.automerge }),
+                        );
+                    }
                 });
                 Self::param_row(ui, "Ветка", |ui, _lab| {
                     ui.scope(|ui| {
@@ -370,63 +441,12 @@ impl App {
                         ui.label(RichText::new("—").color(theme::TEXT_DIM));
                     }
                 });
-                Self::param_row(ui, "Автомерж", |ui, lab| {
-                    // Пилюля-переключатель макета (D3 #2421) вместо
-                    // чекбокса: клик переключает значение тем же PATCH.
-                    let (text, pill) = if card.automerge {
-                        ("да", theme::pill(theme::MINT))
-                    } else {
-                        ("нет", theme::pill_dim())
-                    };
-                    let btn = egui::Button::new(RichText::new(text).color(pill.fg))
-                        .fill(pill.bg)
-                        .stroke(egui::Stroke::new(1.0, pill.border))
-                        .corner_radius(egui::CornerRadius::same(12));
-                    if ui.add(btn).labelled_by(lab).clicked() {
-                        self.params_patch(
-                            card,
-                            serde_json::json!({ "automerge": !card.automerge }),
-                        );
-                    }
-                });
-                let cx = if card.complexity.is_empty() {
-                    "regular".to_string()
-                } else {
-                    card.complexity.clone()
-                };
-                Self::param_row(ui, "Сложность", |ui, lab| {
-                    self.params_enum(
-                        ui,
-                        card,
-                        EnumParamCfg {
-                            label_id: lab,
-                            id: "param_complexity",
-                            field: "complexity",
-                            opts: &COMPLEXITY_OPTIONS,
-                        },
-                        cx,
-                    );
-                });
-                let depth = if card.depth.is_empty() {
-                    "full".to_string()
-                } else {
-                    card.depth.clone()
-                };
-                Self::param_row(ui, "Глубина", |ui, lab| {
-                    self.params_enum(
-                        ui,
-                        card,
-                        EnumParamCfg {
-                            label_id: lab,
-                            id: "param_depth",
-                            field: "depth",
-                            opts: &DEPTH_OPTIONS,
-                        },
-                        depth,
-                    );
-                });
-                Self::param_row(ui, "Direct", |ui, _lab| {
-                    if card.direct {
+                // D2 #2425: строка «Факт-трек» макета. Сырьё домена —
+                // глубина: класс fact_track выведен, его наследник —
+                // depth fast (#2163); показываем производное, не поле
+                // которого в API больше нет.
+                Self::param_row(ui, "Факт-трек", |ui, _lab| {
+                    if card.depth == "fast" {
                         crate::widgets::pill(ui, "да", &theme::pill(theme::MINT));
                     } else {
                         crate::widgets::pill(ui, "нет", &theme::pill_dim());

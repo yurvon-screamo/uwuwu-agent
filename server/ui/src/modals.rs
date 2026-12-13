@@ -47,6 +47,30 @@ fn text_combo(
     }
 }
 
+/// Чекбокс-панель макета (E1 #2425): рамка на две колонки, белый
+/// квадрат вместо тёмного egui — локальный стиль только внутри панели.
+fn panel_checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) {
+    egui::Frame::new()
+        .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.scope(|ui| {
+                let st = ui.style_mut();
+                for w in [
+                    &mut st.visuals.widgets.inactive,
+                    &mut st.visuals.widgets.hovered,
+                ] {
+                    w.bg_fill = crate::theme::TEXT;
+                    w.weak_bg_fill = crate::theme::TEXT;
+                    w.corner_radius = egui::CornerRadius::same(2);
+                }
+                ui.checkbox(value, label);
+            });
+        });
+}
+
 impl App {
     pub(crate) fn modals(&mut self, ctx: &egui::Context) {
         self.new_task_modal(ctx);
@@ -78,104 +102,39 @@ impl App {
                     )
                     .labelled_by(lab);
                 });
-                ui.columns(2, |cols| {
+                // Сетка макета (E1 #2425): Тип+Глубина+Приоритет /
+                // Сложность+Автомерж.
+                ui.columns(3, |cols| {
                     field(&mut cols[0], "Тип", |ui, lab| {
-                        enum_combo_w(
-                            ui,
-                            ComboCfg {
-                                id: "new_task_kind",
-                                width: 280.0,
-                                label_id: Some(lab),
-                            },
-                            &mut self.new_task.kind,
-                            &KIND_OPTIONS,
-                        );
+                        let w = ui.available_width();
+                        enum_combo_w(ui, ComboCfg { id: "new_task_kind", width: w, label_id: Some(lab) }, &mut self.new_task.kind, &KIND_OPTIONS);
                     });
                     field(&mut cols[1], "Глубина", |ui, lab| {
                         ui.add_enabled_ui(depth_on, |ui| {
-                            enum_combo_w(
-                                ui,
-                                ComboCfg {
-                                    id: "new_task_depth",
-                                    width: 280.0,
-                                    label_id: Some(lab),
-                                },
-                                &mut self.new_task.depth,
-                                &DEPTH_OPTIONS,
-                            );
+                            let w = ui.available_width();
+                            enum_combo_w(ui, ComboCfg { id: "new_task_depth", width: w, label_id: Some(lab) }, &mut self.new_task.depth, &DEPTH_OPTIONS);
                         });
                     });
+                    field(&mut cols[2], "Приоритет", |ui, lab| {
+                        let w = ui.available_width();
+                        enum_combo_w(ui, ComboCfg { id: "new_task_priority", width: w, label_id: Some(lab) }, &mut self.new_task.priority, &PRIORITY_OPTIONS);
+                    });
                 });
-                ui.columns(3, |cols| {
-                    field(&mut cols[0], "Приоритет", |ui, lab| {
-                        enum_combo_w(
-                            ui,
-                            ComboCfg {
-                                id: "new_task_priority",
-                                width: 180.0,
-                                label_id: Some(lab),
-                            },
-                            &mut self.new_task.priority,
-                            &PRIORITY_OPTIONS,
-                        );
+                ui.columns(2, |cols| {
+                    field(&mut cols[0], "Сложность", |ui, lab| {
+                        let w = ui.available_width();
+                        enum_combo_w(ui, ComboCfg { id: "new_task_complexity", width: w, label_id: Some(lab) }, &mut self.new_task.complexity, &COMPLEXITY_OPTIONS);
                     });
-                    field(&mut cols[1], "Сложность", |ui, lab| {
-                        enum_combo_w(
-                            ui,
-                            ComboCfg {
-                                id: "new_task_complexity",
-                                width: 180.0,
-                                label_id: Some(lab),
-                            },
-                            &mut self.new_task.complexity,
-                            &COMPLEXITY_OPTIONS,
-                        );
-                    });
-                    field(&mut cols[2], "Автомерж", |ui, lab| {
-                        let mut am = if self.new_task.automerge {
-                            "да"
-                        } else {
-                            "нет"
-                        }
-                        .to_string();
-                        enum_combo_w(
-                            ui,
-                            ComboCfg {
-                                id: "new_task_automerge",
-                                width: 180.0,
-                                label_id: Some(lab),
-                            },
-                            &mut am,
-                            &[("да", "да"), ("нет", "нет")],
-                        );
+                    field(&mut cols[1], "Автомерж", |ui, lab| {
+                        let mut am = if self.new_task.automerge { "да" } else { "нет" }.to_string();
+                        let w = ui.available_width();
+                        enum_combo_w(ui, ComboCfg { id: "new_task_automerge", width: w, label_id: Some(lab) }, &mut am, &[("да", "да"), ("нет", "нет")]);
                         self.new_task.automerge = am == "да";
                     });
                 });
-                // Чекбоксы панелями макета (E1 #2421): пара рамок в две
-                // колонки вместо голых галочек стеком.
                 ui.columns(2, |cols| {
-                    egui::Frame::new()
-                        .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
-                        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(6))
-                        .inner_margin(egui::Margin::same(10))
-                        .show(&mut cols[0], |ui| {
-                            ui.checkbox(
-                                &mut self.new_task.direct,
-                                "Прямая задача (сразу в работе)",
-                            );
-                        });
-                    egui::Frame::new()
-                        .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
-                        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(6))
-                        .inner_margin(egui::Margin::same(10))
-                        .show(&mut cols[1], |ui| {
-                            ui.checkbox(
-                                &mut self.new_task.draft,
-                                "Черновик (вне пайплайна до подъёма владельцем)",
-                            );
-                        });
+                    panel_checkbox(&mut cols[0], &mut self.new_task.direct, "Прямая задача (сразу в работе)");
+                    panel_checkbox(&mut cols[1], &mut self.new_task.draft, "Черновик (вне пайплайна до подъёма владельцем)");
                 });
                 ui.add_space(12.0);
                 field(ui, "Постановка", |ui, lab| {
@@ -204,6 +163,7 @@ impl App {
                         primary_text: "Создать задачу",
                         primary_name: Some("Создать"),
                         primary_enabled: can_create,
+                        danger_primary: false,
                     },
                     |_| {},
                 );
@@ -270,6 +230,7 @@ impl App {
                         primary_text: "Сохранить",
                         primary_name: None,
                         primary_enabled: true,
+                        danger_primary: false,
                     },
                     |ui| {
                         if id.is_some() && widgets::danger_button(ui, "Удалить цель", None)
@@ -407,6 +368,7 @@ impl App {
                         primary_text: "Сохранить",
                         primary_name: None,
                         primary_enabled: true,
+                        danger_primary: false,
                     },
                     |ui| {
                         if editing && widgets::danger_button(ui, "Удалить", None) {
@@ -518,8 +480,11 @@ impl App {
                     ui,
                     out,
                     widgets::FooterCfg {
-                        primary_text: "Подтвердить",
+                        // E4 #2425: удаление — красная кнопка с именем
+                        // действия, прочие причины — mint-подтверждение.
+                        primary_text: if delete { "Удалить задачу" } else { "Подтвердить" },
                         primary_name: None,
+                        danger_primary: delete,
                         // Пикер без выбранной стадии не подтверждается (#2409);
                         // picker_ready — снимок до отрисовки тела, кнопка
                         // догонит выбранную стадию следующим кадром.

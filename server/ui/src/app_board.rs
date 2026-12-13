@@ -95,7 +95,11 @@ fn board_columns_data(board: &[TaskRow], detail: bool) -> Vec<(String, Vec<TaskR
         if detail && *name == "В работе" {
             for st in *statuses {
                 out.push((
-                    (*st).to_string(),
+                    // Подколонка детали — человеческая подпись стадии
+                    // макета («Проработка плана»), не сырое имя статуса
+                    // (C5 #2425): эталон board_expanded называет стадии
+                    // по-русски, факт показывал Design/Plan review/…
+                    status_label(st).to_string(),
                     board.iter().filter(|t| t.status == *st).cloned().collect(),
                 ));
             }
@@ -164,7 +168,9 @@ impl App {
         let danger = t.status == "Needs attention";
         let (fill, stroke_c) = if danger {
             (
-                egui::Color32::from_rgba_unmultiplied(44, 24, 27, 195),
+                // Оттенок колонки внимания — к эталонному (28,30,35):
+                // краснит рамкой, а не заливкой (A4 #2425).
+                egui::Color32::from_rgba_unmultiplied(34, 28, 30, 195),
                 theme::alpha(theme::ERROR, 170),
             )
         } else {
@@ -264,7 +270,7 @@ impl App {
     /// виде — на первой её подколонке) кнопка группировки (#2368).
     fn column_header(col: &mut egui::Ui, name: &str, count: usize, detail: bool) -> bool {
         let danger = name == "Требует внимания";
-        let toggle_point = name == "В работе" || (detail && name == "Design");
+        let toggle_point = name == "В работе" || (detail && name == "Дизайн");
         // Узкая (детальная) колонка: имя и контролы в две строки —
         // одна строка на ~130pt наезжает на соседей (ревью #2370).
         let narrow = col.available_width() < 190.0;
