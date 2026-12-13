@@ -207,7 +207,14 @@ mod tests {
         let full = Depth::Full;
         let answer = Some("владелец: продолжай");
         assert_eq!(
-            canon_verdict(S::NeedsAttention, S::Testing, false, full, answer, Some(S::Testing)),
+            canon_verdict(
+                S::NeedsAttention,
+                S::Testing,
+                false,
+                full,
+                answer,
+                Some(S::Testing)
+            ),
             Some(true)
         );
         assert_eq!(
@@ -223,7 +230,14 @@ mod tests {
             "чужая стадия при известном источнике запрещена"
         );
         assert_eq!(
-            canon_verdict(S::NeedsAttention, S::Testing, false, full, None, Some(S::Testing)),
+            canon_verdict(
+                S::NeedsAttention,
+                S::Testing,
+                false,
+                full,
+                None,
+                Some(S::Testing)
+            ),
             None,
             "без ответа даже в источник закрыто"
         );

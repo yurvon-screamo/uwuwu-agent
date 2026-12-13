@@ -1,0 +1,59 @@
+# Инвентарь документационных снимков (#2389): screenshot обязан быть
+# здесь, иначе шаг захвата паникует; docContract сверяет этот список
+# с DOC_SCREENS и с PNG в tests/doc_screenshots/ ровно.
+[[state]]
+id = "board-empty"
+feature = "board"
+class = "screen"
+setup = "board"
+viewport = "1440x900"
+screenshot = "board-empty.png"
+[[state]]
+id = "board-mobile"
+feature = "board"
+class = "screen"
+setup = "board-mobile"
+viewport = "461x998"
+screenshot = "board-mobile.png"
+[[state]]
+id = "card-desktop"
+feature = "card"
+class = "screen"
+setup = "card"
+viewport = "1440x900"
+screenshot = "card-desktop.png"
+[[state]]
+id = "card-mobile"
+feature = "card"
+class = "screen"
+setup = "card"
+viewport = "461x998"
+screenshot = "card-mobile.png"
+[[state]]
+id = "new-task-modal"
+feature = "modal"
+class = "screen"
+setup = "new-task"
+viewport = "1440x900"
+screenshot = "new-task-modal.png"
+[[state]]
+id = "goals-desktop"
+feature = "tabs"
+class = "screen"
+setup = "goals-board"
+viewport = "1440x900"
+screenshot = "goals-desktop.png"
+[[state]]
+id = "schedule-desktop"
+feature = "tabs"
+class = "screen"
+setup = "schedule-board"
+viewport = "1440x900"
+screenshot = "schedule-desktop.png"
+[[state]]
+id = "board-detail"
+feature = "board"
+class = "screen"
+setup = "board-detail"
+viewport = "1440x900"
+screenshot = "board-detail.png"
