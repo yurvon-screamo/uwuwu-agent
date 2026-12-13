@@ -204,37 +204,13 @@ reason = "реализация экрана устройств — задача 
 png = "screens/devices_modal/index.png"
 reason = "реализация экрана устройств — задача #2415"
 
-[[design_only]]
-png = "screens/docs/index.png"
-reason = "реализация вики в UI — задача #2414"
 
-[[design_only]]
-png = "screens/docs_edit/index.png"
-reason = "реализация вики в UI — задача #2414"
 
-[[design_only]]
-png = "screens/docs_mobile/index.png"
-reason = "реализация вики в UI — задача #2414"
 
-[[design_only]]
-png = "screens/docs_new_empty/index.png"
-reason = "реализация вики в UI — задача #2414"
 
-[[design_only]]
-png = "screens/experience/index.png"
-reason = "реализация вики в UI — задача #2414"
 
-[[design_only]]
-png = "screens/experience_edit/index.png"
-reason = "реализация вики в UI — задача #2414"
 
-[[design_only]]
-png = "screens/experience_mobile/index.png"
-reason = "реализация вики в UI — задача #2414"
 
-[[design_only]]
-png = "screens/experience_new_empty/index.png"
-reason = "реализация вики в UI — задача #2414"
 
 [[design_only]]
 png = "screens/goals_empty/index.png"
@@ -299,3 +275,43 @@ reason = "поведенческое состояние без снимка в �
 [[design_only]]
 png = "screens/topbar_status_error/index.png"
 reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
+
+[[state]]
+id = "docs-read"
+references = ["screens/docs/index.png"]
+
+[[state]]
+id = "docs-edit"
+references = ["screens/docs_edit/index.png"]
+
+[[state]]
+id = "docs-new"
+references = ["screens/docs_new_empty/index.png"]
+
+[[state]]
+id = "docs-empty"
+references = ["screens/docs/index.png"]
+
+[[state]]
+id = "docs-error"
+references = ["screens/docs/index.png"]
+
+[[state]]
+id = "docs-mobile"
+references = ["screens/docs_mobile/index.png"]
+
+[[state]]
+id = "experience-read"
+references = ["screens/experience/index.png"]
+
+[[state]]
+id = "experience-mobile"
+references = ["screens/experience_mobile/index.png"]
+
+[[state]]
+id = "experience-edit"
+references = ["screens/experience_edit/index.png"]
+
+[[state]]
+id = "experience-new"
+references = ["screens/experience_new_empty/index.png"]

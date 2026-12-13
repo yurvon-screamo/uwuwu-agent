@@ -1,16 +1,13 @@
 //! Пины общего пути записи (#2414): MCP-семантика FromSnapshot и
 //! UI-семантика ожидаемого sha/absence на одном in-memory носителе.
-
 use super::*;
-use crate::{DocSnapshot, PostCheck, UsecaseResult};
+use crate::{DocSnapshot, UsecaseResult};
 use std::collections::HashMap;
 use std::sync::Mutex;
-
 struct MemoryWiki {
     docs: Mutex<HashMap<String, (String, String)>>,
     writes: Mutex<Vec<(String, String, Option<String>)>>,
 }
-
 impl MemoryWiki {
     fn seeded() -> Self {
         let mut docs = HashMap::new();
@@ -27,10 +24,13 @@ impl MemoryWiki {
         }
     }
     fn content(&self, slug: &str) -> Option<String> {
-        self.docs.lock().expect("docs").get(slug).map(|d| d.0.clone())
+        self.docs
+            .lock()
+            .expect("docs")
+            .get(slug)
+            .map(|d| d.0.clone())
     }
 }
-
 #[async_trait::async_trait]
 impl WikiRepo for MemoryWiki {
     async fn read_doc(&self, slug: &str) -> UsecaseResult<Option<String>> {
@@ -53,7 +53,9 @@ impl WikiRepo for MemoryWiki {
             .lock()
             .expect("docs")
             .keys()
-            .filter(|s| prefix.is_empty() || s.as_str() == prefix || s.starts_with(&format!("{prefix}/")))
+            .filter(|s| {
+                prefix.is_empty() || s.as_str() == prefix || s.starts_with(&format!("{prefix}/"))
+            })
             .cloned()
             .collect())
     }
@@ -100,7 +102,6 @@ impl WikiRepo for MemoryWiki {
         })
     }
 }
-
 fn request(slug: &str, content: &str, expected: ExpectedSha) -> WriteRequest {
     WriteRequest {
         slug: slug.to_string(),
@@ -109,26 +110,30 @@ fn request(slug: &str, content: &str, expected: ExpectedSha) -> WriteRequest {
         expected,
     }
 }
-
 #[tokio::test]
 async fn snapshot_semantics_carry_fm_and_use_snapshot_sha() {
     let wiki = Arc::new(MemoryWiki::seeded());
     let uc = DocsWriteUseCase::new(wiki.clone());
     let out = uc
         .write(
-            request("Projects/uwuwu/Guide", "# новое\n", ExpectedSha::FromSnapshot),
+            request(
+                "Projects/uwuwu/Guide",
+                "# новое\n",
+                ExpectedSha::FromSnapshot,
+            ),
             "N",
         )
         .await
         .expect("write ok");
     assert_eq!(out.verdict, fm_guard::FmGuard::Carried);
     let written = wiki.content("Projects/uwuwu/Guide").expect("doc");
-    assert!(written.contains("custom: keep"), "{written}");
-    assert!(written.contains("lastmod: N"), "{written}");
+    assert!(
+        written.contains("custom: keep") && written.contains("lastmod: N"),
+        "{written}"
+    );
     let writes = wiki.writes.lock().expect("writes");
     assert_eq!(writes[0].2.as_deref(), Some("sha-1"));
 }
-
 #[tokio::test]
 async fn client_sha_mismatch_conflicts_before_write() {
     let wiki = Arc::new(MemoryWiki::seeded());
@@ -147,7 +152,6 @@ async fn client_sha_mismatch_conflicts_before_write() {
     assert!(matches!(err, DocsWriteError::Conflict { .. }), "{err:?}");
     assert!(wiki.writes.lock().expect("writes").is_empty());
 }
-
 #[tokio::test]
 async fn absent_expected_conflicts_when_doc_appeared() {
     let wiki = Arc::new(MemoryWiki::seeded());
@@ -161,7 +165,6 @@ async fn absent_expected_conflicts_when_doc_appeared() {
         .expect_err("conflict");
     assert!(matches!(err, DocsWriteError::Conflict { .. }), "{err:?}");
 }
-
 #[tokio::test]
 async fn create_new_doc_gets_canonical_header() {
     let wiki = Arc::new(MemoryWiki::seeded());
@@ -175,9 +178,11 @@ async fn create_new_doc_gets_canonical_header() {
         .expect("write ok");
     assert_eq!(out.verdict, fm_guard::FmGuard::Created);
     let written = wiki.content("Projects/uwuwu/New").expect("doc");
-    assert!(written.starts_with("---\ntitle: New\ndate: N\nlastmod: N\n---\n"), "{written}");
+    assert!(
+        written.starts_with("---\ntitle: New\ndate: N\nlastmod: N\n---\n"),
+        "{written}"
+    );
 }
-
 #[tokio::test]
 async fn empty_slug_and_root_prefix_refused() {
     let wiki = Arc::new(MemoryWiki::seeded());
@@ -192,5 +197,4 @@ async fn empty_slug_and_root_prefix_refused() {
         .await
         .expect_err("root");
     assert!(matches!(err, DocsWriteError::RootPrefix { .. }), "{err:?}");
-    let _ = PostCheck::ConfirmedAbsent;
 }

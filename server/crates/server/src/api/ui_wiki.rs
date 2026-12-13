@@ -4,6 +4,7 @@
 //! `DocsDeleteUseCase` с MCP, гарды в единственном экземпляре.
 
 use super::http::AppState;
+use super::ui_wiki_fm::{doc_title, fm_value};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use serde::Deserialize;
@@ -19,7 +20,11 @@ pub(crate) struct ListQuery {
 pub(crate) fn known_project(ui: &super::ui::UiState, slug: &str) -> Option<String> {
     let rest = slug.strip_prefix("Projects/")?;
     let project = rest.split('/').next()?;
-    ui.boards.iter().map(|(p, _)| p.as_str()).find(|p| *p == project).map(str::to_string)
+    ui.boards
+        .iter()
+        .map(|(p, _)| p.as_str())
+        .find(|p| *p == project)
+        .map(str::to_string)
 }
 
 /// Сегмент проекта для бэкапа/вложений из слага контекста.
@@ -45,17 +50,18 @@ pub(crate) fn allowed(ui: &super::ui::UiState, slug: &str) -> bool {
 
 fn allowed_prefix(ui: &super::ui::UiState, prefix: &str) -> bool {
     prefix == "Experience"
-        || (prefix.starts_with("Projects/")
-            && known_project(ui, &format!("{prefix}/x")).is_some())
+        || (prefix.starts_with("Projects/") && known_project(ui, &format!("{prefix}/x")).is_some())
 }
 
-pub(crate) fn gate_ui(state: &AppState, headers: &HeaderMap) -> Result<Arc<super::ui::UiState>, axum::response::Response> {
+pub(crate) fn gate_ui(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Arc<super::ui::UiState>, axum::response::Response> {
     if !super::ui::gate(state, headers) {
         return Err(super::ui::err(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
-    super::ui::ui(state).ok_or_else(|| {
-        super::ui::err(StatusCode::NOT_FOUND, "ui unavailable in memory mode")
-    })
+    super::ui::ui(state)
+        .ok_or_else(|| super::ui::err(StatusCode::NOT_FOUND, "ui unavailable in memory mode"))
 }
 
 pub(crate) async fn list_docs(
@@ -63,46 +69,27 @@ pub(crate) async fn list_docs(
     headers: HeaderMap,
     Query(q): Query<ListQuery>,
 ) -> axum::response::Response {
-    let ui = match gate_ui(&state, &headers) { Ok(u) => u, Err(r) => return r };
+    let ui = match gate_ui(&state, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
     let prefix = sanitize_slug(q.prefix.as_deref().unwrap_or(""));
     if !allowed_prefix(&ui, &prefix) {
-        return super::ui::err(StatusCode::FORBIDDEN, "wiki prefix outside Projects/Experience");
+        return super::ui::err(
+            StatusCode::FORBIDDEN,
+            "wiki prefix outside Projects/Experience",
+        );
     }
     match ui.wiki.list_docs(&prefix).await {
         Ok(docs) => {
-            let docs: Vec<String> = docs.into_iter().filter(|d| allowed(&ui, &sanitize_slug(d))).collect();
+            let docs: Vec<String> = docs
+                .into_iter()
+                .filter(|d| allowed(&ui, &sanitize_slug(d)))
+                .collect();
             super::ui::ok(json!({ "prefix": prefix, "docs": docs }))
         }
         Err(e) => super::ui::err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
-}
-
-/// Значение fm-поля верхней строки блока (без отступа), с распаковкой
-/// двойных кавычек канонической сериализации.
-fn fm_value(fm: &str, key: &str) -> Option<String> {
-    for line in fm.lines() {
-        if line.starts_with(' ') || line.starts_with('\t') { continue; }
-        let Some((k, v)) = line.split_once(':') else { continue };
-        if k.trim() != key { continue; }
-        let v = v.trim();
-        if let Some(inner) = v.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-            return Some(inner.replace("\\\"", "\"").replace("\\\\", "\\"));
-        }
-        return Some(v.to_string());
-    }
-    None
-}
-
-fn doc_title(fm: Option<&str>, body: &str, slug: &str) -> String {
-    if let Some(t) = fm.and_then(|b| fm_value(b, "title")).filter(|t| !t.trim().is_empty()) {
-        return t;
-    }
-    for line in body.lines() {
-        if let Some(h) = line.strip_prefix("# ") {
-            if !h.trim().is_empty() { return h.trim().to_string(); }
-        }
-    }
-    slug.rsplit('/').next().unwrap_or(slug).to_string()
 }
 
 pub(crate) async fn read_doc(
@@ -110,10 +97,16 @@ pub(crate) async fn read_doc(
     headers: HeaderMap,
     Path(slug): Path<String>,
 ) -> axum::response::Response {
-    let ui = match gate_ui(&state, &headers) { Ok(u) => u, Err(r) => return r };
+    let ui = match gate_ui(&state, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
     let slug = sanitize_slug(&slug);
     if !allowed(&ui, &slug) {
-        return super::ui::err(StatusCode::FORBIDDEN, "wiki slug outside Projects/Experience");
+        return super::ui::err(
+            StatusCode::FORBIDDEN,
+            "wiki slug outside Projects/Experience",
+        );
     }
     match ui.wiki.read_doc_snapshot(&slug).await {
         Ok(Some(snap)) => {
@@ -121,7 +114,8 @@ pub(crate) async fn read_doc(
                 Some((f, b)) => (Some(f.to_string()), b.trim_start_matches('\n').to_string()),
                 None => (None, snap.content.clone()),
             };
-            let updated = fm.as_deref()
+            let updated = fm
+                .as_deref()
                 .and_then(|f| fm_value(f, "lastmod").or_else(|| fm_value(f, "date")))
                 .unwrap_or_default();
             let title = doc_title(fm.as_deref(), &body, &slug);
@@ -134,7 +128,6 @@ pub(crate) async fn read_doc(
         Err(e) => super::ui::err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
-
 
 pub(crate) fn write_error(e: &DocsWriteError) -> axum::response::Response {
     match e {
@@ -158,7 +151,10 @@ pub(crate) fn write_error(e: &DocsWriteError) -> axum::response::Response {
         ),
         DocsWriteError::SuffixCollision { slug, candidates } => super::ui::err(
             StatusCode::UNPROCESSABLE_ENTITY,
-            &format!("refused: suffix-collision — «{slug}» collides with: {}", candidates.join(", ")),
+            &format!(
+                "refused: suffix-collision — «{slug}» collides with: {}",
+                candidates.join(", ")
+            ),
         ),
         DocsWriteError::Wiki(e) => match e {
             uwuwu_usecase::UsecaseError::RaceRef(r) => super::ui::err(
@@ -170,7 +166,6 @@ pub(crate) fn write_error(e: &DocsWriteError) -> axum::response::Response {
     }
 }
 
-
 #[cfg(test)]
 #[path = "ui_wiki_tests.rs"]
-mod ui_wiki_tests;
+pub(crate) mod ui_wiki_tests;

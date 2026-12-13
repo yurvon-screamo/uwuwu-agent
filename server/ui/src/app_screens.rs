@@ -196,9 +196,11 @@ impl App {
     }
 
     /// Шапка экрана проектов (#2416): ◈ uwuwu, «Проекты» активной,
-    /// «Выйти» справа. Пункты Устройства/Опыт/OAuth не рендерятся
-    /// мёртвыми кнопками — это контуры #2415/#2414/#2375.
-    pub(crate) fn projects_top_bar(&mut self, ui: &mut egui::Ui) {
+    /// «Выйти» справа. Пункт «Опыт» (#2414) ведёт на глобальный экран
+    /// опыта; `on_experience` красит «Опыт» активным на его экране.
+    /// Пункты Устройства/OAuth не рендерятся мёртвыми кнопками —
+    /// это контуры #2415/#2375.
+    pub(crate) fn projects_top_bar(&mut self, ui: &mut egui::Ui, on_experience: bool) {
         egui::Panel::top("projects_top")
             .frame(
                 egui::Frame::new()
@@ -227,11 +229,28 @@ impl App {
                             .color(theme::MINT),
                     );
                     ui.separator();
-                    let btn = egui::Button::new(RichText::new("Проекты").color(theme::TEXT))
-                        .fill(theme::SURFACE_HIGHEST)
+                    let nav = |ui: &mut egui::Ui, label: &str, active: bool| {
+                        let btn = egui::Button::new(RichText::new(label).color(if active {
+                            theme::TEXT
+                        } else {
+                            theme::TEXT_DIM
+                        }))
+                        .fill(if active {
+                            theme::SURFACE_HIGHEST
+                        } else {
+                            egui::Color32::TRANSPARENT
+                        })
                         .stroke(egui::Stroke::NONE)
                         .corner_radius(egui::CornerRadius::ZERO);
-                    ui.add(btn);
+                        ui.add(btn).clicked()
+                    };
+                    if nav(ui, "Проекты", !on_experience) && on_experience {
+                        self.screen = Screen::Projects;
+                        self.refresh_projects();
+                    }
+                    if nav(ui, "Опыт", on_experience) && !on_experience {
+                        self.screen = Screen::Experience;
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let out = egui::Button::new(RichText::new("Выйти").color(theme::TEXT_DIM))
                             .fill(egui::Color32::TRANSPARENT)

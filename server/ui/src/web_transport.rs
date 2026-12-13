@@ -5,7 +5,8 @@
 #![cfg(target_arch = "wasm32")]
 
 use crate::api::{
-    login_error_text, parse_board, parse_card, parse_crons, parse_goals, parse_projects, Api,
+    login_error_text, parse_board, parse_card, parse_crons, parse_goals, parse_projects,
+    parse_wiki_doc, parse_wiki_list, parse_wiki_saved, wiki_doc_path, wiki_list_path, Api,
     AttachReceipt, Msg,
 };
 use serde_json::Value;
@@ -187,6 +188,51 @@ impl Api {
         go(tx, async move {
             let _ = request(&api, "POST", "/logout", Some(serde_json::json!({}))).await;
             Msg::LoggedOut
+        });
+    }
+
+    /// Список слагов префикса вики (#2414).
+    pub fn spawn_wiki_list(&self, tx: Sender<Msg>, prefix: String) {
+        let api = self.clone();
+        go(tx, async move {
+            match request(&api, "GET", &wiki_list_path(&prefix), None).await {
+                Ok(v) => Msg::WikiList(Ok(parse_wiki_list(&v))),
+                Err(e) => Msg::WikiList(Err(e)),
+            }
+        });
+    }
+
+    pub fn spawn_wiki_doc(&self, tx: Sender<Msg>, slug: String) {
+        let api = self.clone();
+        go(tx, async move {
+            match request(&api, "GET", &wiki_doc_path(&slug), None).await {
+                Ok(v) => Msg::WikiDoc(parse_wiki_doc(&v)),
+                Err(e) => Msg::WikiDoc(Err(e)),
+            }
+        });
+    }
+
+    pub fn spawn_wiki_save(&self, tx: Sender<Msg>, slug: String, body: Value) {
+        let api = self.clone();
+        go(tx, async move {
+            let path = wiki_doc_path(&slug);
+            match request(&api, "PUT", &path, Some(body)).await {
+                Ok(v) => Msg::WikiSaved(Ok(parse_wiki_saved(&v))),
+                Err(e) => Msg::WikiSaved(Err(e)),
+            }
+        });
+    }
+
+    /// Удаление: DELETE с телом {expected_sha} (Low-2 плана #2414).
+    pub fn spawn_wiki_delete(&self, tx: Sender<Msg>, slug: String, expected_sha: String) {
+        let api = self.clone();
+        go(tx, async move {
+            let path = wiki_doc_path(&slug);
+            let body = serde_json::json!({ "expected_sha": expected_sha });
+            match request(&api, "DELETE", &path, Some(body)).await {
+                Ok(_) => Msg::WikiDeleted(Ok(slug)),
+                Err(e) => Msg::WikiDeleted(Err(e)),
+            }
         });
     }
 }

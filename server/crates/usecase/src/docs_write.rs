@@ -44,15 +44,25 @@ pub enum DocsWriteError {
     EmptySlug,
     /// Журнальный слаг: текст отказа `cron_journal::refuse`.
     JournalRefused(String),
-    RootPrefix { slug: String, candidates: Vec<String> },
-    ParentCollision { parent: String },
-    SuffixCollision { slug: String, candidates: Vec<String> },
+    RootPrefix {
+        slug: String,
+        candidates: Vec<String>,
+    },
+    ParentCollision {
+        parent: String,
+    },
+    SuffixCollision {
+        slug: String,
+        candidates: Vec<String>,
+    },
     /// Чтение текущего дока упало, а вход без fm: веткам Carried/Created
     /// док нужен, запись рвётся громко (прежняя ветка MCP).
     ReadFailed(String),
     /// Ожидаемый sha клиента не совпал с живым снимком (или документ
     /// появился при ожидаемом отсутствии).
-    Conflict { slug: String },
+    Conflict {
+        slug: String,
+    },
     /// Отказ адаптера записи (гонка ref, недоступность дерева коммита).
     Wiki(UsecaseError),
 }

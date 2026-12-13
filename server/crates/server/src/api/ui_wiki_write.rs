@@ -1,6 +1,4 @@
-//! Запись и удаление вики-UI (#2414): общий проверяемый путь с MCP
-//! (`DocsWriteUseCase`/`DocsDeleteUseCase`), allowlist — как в
-//! `ui_wiki` до чтения стора.
+//! Запись/удаление вики-UI (#2414): общий путь с MCP, allowlist — `ui_wiki`.
 
 use super::http::AppState;
 use super::ui_wiki::{allowed, context_project, gate_ui, write_error};
@@ -21,10 +19,9 @@ use uwuwu_usecase::{
 pub(crate) struct SaveBody {
     title: String,
     body: Option<String>,
-    /// Отсутствует — новый документ (ожидается отсутствие слага);
-    /// присутствует (даже пустой) — sha открытого документа.
+    /// Нет поля — новый документ; есть (даже пустой) — sha открытого.
     expected_sha: Option<String>,
-    /// Исходный слаг при перемещении сменой пути в форме.
+    /// Исходный слаг при перемещении сменой пути.
     move_from: Option<String>,
 }
 
@@ -69,23 +66,35 @@ pub(crate) async fn save_doc(
     Path(slug): Path<String>,
     axum::Json(b): axum::Json<SaveBody>,
 ) -> axum::response::Response {
-    let ui = match gate_ui(&state, &headers) { Ok(u) => u, Err(r) => return r };
+    let ui = match gate_ui(&state, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
     let slug = sanitize_slug(&slug);
     if !allowed(&ui, &slug) {
-        return super::ui::err(StatusCode::FORBIDDEN, "wiki slug outside Projects/Experience");
+        return super::ui::err(
+            StatusCode::FORBIDDEN,
+            "wiki slug outside Projects/Experience",
+        );
     }
     if b.title.trim().is_empty() {
         return super::ui::err(StatusCode::UNPROCESSABLE_ENTITY, "title is required");
     }
     let body = b.body.unwrap_or_default();
     let now = now_stamp();
-    let move_from = b.move_from.as_deref().map(sanitize_slug).filter(|s| !s.is_empty());
+    let move_from = b
+        .move_from
+        .as_deref()
+        .map(sanitize_slug)
+        .filter(|s| !s.is_empty());
     let is_move = move_from.as_deref().is_some_and(|f| f != slug);
     if is_move && !allowed(&ui, move_from.as_deref().expect("is_move")) {
-        return super::ui::err(StatusCode::FORBIDDEN, "wiki slug outside Projects/Experience");
+        return super::ui::err(
+            StatusCode::FORBIDDEN,
+            "wiki slug outside Projects/Experience",
+        );
     }
-    // Перемещение: цель — Absent, fm берётся от исходного документа;
-    // правка: Sha открытого, fm — от него же; создание: Absent, fm новый.
+    // Перемещение: цель Absent, fm — от исходника; правка: Sha, fm — свой.
     let expected = if is_move {
         ExpectedSha::Absent
     } else {
@@ -115,9 +124,7 @@ pub(crate) async fn save_doc(
     if let Err(e) = usecase.write(request, &now).await {
         return write_error(&e);
     }
-    // Перемещение: новый документ записан; старый сносится тем же
-    // общим путём с ожидаемым sha. Отказ удаления — честный ответ с
-    // warning, оба документа остаются в дереве (плановый половинчатый исход).
+    // Перемещение: новый записан; старый сносится общим путём. Отказ — warning.
     if let (Some(from), Some(sha)) = (&move_from, &b.expected_sha) {
         if *from != slug {
             let del = delete_common(&ui, from, sha).await;
@@ -154,7 +161,11 @@ async fn delete_common(
         twins: verdict.twins.clone(),
         expected_sha: Some(expected_sha.to_string()),
     };
-    usecase.delete(request).await.map(|_| ()).map_err(|e| e.to_string())
+    usecase
+        .delete(request)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 pub(crate) async fn delete_doc(
@@ -163,16 +174,24 @@ pub(crate) async fn delete_doc(
     Path(slug): Path<String>,
     axum::Json(b): axum::Json<DeleteBody>,
 ) -> axum::response::Response {
-    let ui = match gate_ui(&state, &headers) { Ok(u) => u, Err(r) => return r };
+    let ui = match gate_ui(&state, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
     let slug = sanitize_slug(&slug);
     if !allowed(&ui, &slug) {
-        return super::ui::err(StatusCode::FORBIDDEN, "wiki slug outside Projects/Experience");
+        return super::ui::err(
+            StatusCode::FORBIDDEN,
+            "wiki slug outside Projects/Experience",
+        );
     }
     match delete_common(&ui, &slug, &b.expected_sha).await {
         Ok(()) => super::ui::ok(json!({ "slug": slug, "deleted": true })),
-        Err(text) if text.contains("doc conflict") => {
-            super::ui::err(StatusCode::CONFLICT, &text)
-        }
+        Err(text) if text.contains("doc conflict") => super::ui::err(StatusCode::CONFLICT, &text),
         Err(text) => super::ui::err(StatusCode::UNPROCESSABLE_ENTITY, &text),
     }
 }
+
+#[cfg(test)]
+#[path = "ui_wiki_write_tests.rs"]
+mod ui_wiki_write_tests;

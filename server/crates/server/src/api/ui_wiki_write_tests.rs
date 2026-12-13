@@ -1,0 +1,84 @@
+//! Пробы записи/перемещения/удаления вики-UI (#2414) поверх
+//! MemoryWiki из `ui_wiki_tests`: гонки sha, fm, создание.
+
+use crate::api::ui_wiki::ui_wiki_tests::{call, stand};
+use crate::api::ui_wiki_testwiki::MemoryWiki;
+use axum::http::StatusCode;
+use serde_json::json;
+use std::sync::Arc;
+
+#[tokio::test]
+async fn wiki_save_edit_conflict_and_fm_preserved() {
+    let wiki = Arc::new(MemoryWiki::seeded());
+    let app = stand(wiki.clone());
+    let (st, v) = call(
+        &app,
+        "PUT",
+        "/api/wiki/docs/Projects/uwuwu/Guide",
+        Some(json!({"title":"Новое","body":"# Т\n","expected_sha":"stale"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+    let (st, v) = call(
+        &app,
+        "PUT",
+        "/api/wiki/docs/Projects/uwuwu/Guide",
+        Some(json!({"title":"Новое","body":"# Т\n","expected_sha":"sha-1"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let content = wiki.get("Projects/uwuwu/Guide").expect("doc").0;
+    assert!(content.contains("title: Новое"), "{content}");
+    assert!(content.contains("custom: keep"), "{content}");
+    assert!(!content.contains("lastmod: L\n"), "{content}");
+    let (st, _) = call(
+        &app,
+        "PUT",
+        "/api/wiki/docs/Projects/uwuwu/Guide",
+        Some(json!({"title":"  ","body":"x","expected_sha":"sha-1"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn wiki_create_move_delete() {
+    let wiki = Arc::new(MemoryWiki::seeded());
+    let app = stand(wiki.clone());
+    let (st, v) = call(
+        &app,
+        "PUT",
+        "/api/wiki/docs/Projects/uwuwu/New",
+        Some(json!({"title":"Создан","body":"текст\n"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let created = wiki.get("Projects/uwuwu/New").expect("new").0;
+    assert!(created.contains("title: Создан"), "{created}");
+    // Перемещение Guide -> Guide2 с fm исходника.
+    let (st, v) = call(&app, "PUT", "/api/wiki/docs/Projects/uwuwu/Guide2", Some(json!({"title":"Переехал","body":"# Т\n","expected_sha":"sha-1","move_from":"Projects/uwuwu/Guide"}))).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(wiki.get("Projects/uwuwu/Guide").is_none(), "старый снесён");
+    let moved = wiki.get("Projects/uwuwu/Guide2").expect("moved").0;
+    assert!(moved.contains("custom: keep"), "{moved}");
+    assert!(moved.contains("title: Переехал"), "{moved}");
+    // Удаление с чужим sha — конфликт; со своим — документ исчезает.
+    let sha = wiki.get("Projects/uwuwu/Guide2").expect("moved").1;
+    let (st, _) = call(
+        &app,
+        "DELETE",
+        "/api/wiki/docs/Projects/uwuwu/Guide2",
+        Some(json!({"expected_sha":"bogus"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    let (st, v) = call(
+        &app,
+        "DELETE",
+        "/api/wiki/docs/Projects/uwuwu/Guide2",
+        Some(json!({"expected_sha":sha})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(wiki.get("Projects/uwuwu/Guide2").is_none());
+}

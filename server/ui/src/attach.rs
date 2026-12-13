@@ -17,6 +17,8 @@ pub(crate) enum AttachTarget {
     GoalBody,
     CronBody,
     Reason,
+    /// Тело документа вики (#2414): paste уходит в открытую форму.
+    WikiBody,
 }
 
 impl AttachTarget {
@@ -28,6 +30,7 @@ impl AttachTarget {
             Self::GoalBody => "goal_body",
             Self::CronBody => "cron_body",
             Self::Reason => "reason",
+            Self::WikiBody => "wiki_body",
         }
     }
     pub(crate) fn from_key(key: &str) -> Option<Self> {
@@ -38,6 +41,7 @@ impl AttachTarget {
             "goal_body" => Self::GoalBody,
             "cron_body" => Self::CronBody,
             "reason" => Self::Reason,
+            "wiki_body" => Self::WikiBody,
             _ => return None,
         })
     }
@@ -146,6 +150,17 @@ impl App {
             AttachTarget::GoalBody => (&mut self.goal_modal.body, &mut self.goal_modal.attach),
             AttachTarget::CronBody => (&mut self.cron_modal.body, &mut self.cron_modal.attach),
             AttachTarget::Reason => (&mut self.reason_modal.reason, &mut self.reason_modal.attach),
+            AttachTarget::WikiBody => {
+                // Открытая форма вики любого контекста; без формы —
+                // пара комментария, исход загрузки сниппет не теряет.
+                if self.wiki_docs.editing.is_some() {
+                    self.wiki_docs.editing.as_mut().expect("editing").pair()
+                } else if self.wiki_exp.editing.is_some() {
+                    self.wiki_exp.editing.as_mut().expect("editing").pair()
+                } else {
+                    (&mut self.comment_text, &mut self.comment_attach)
+                }
+            }
         }
     }
 
@@ -167,6 +182,15 @@ impl App {
                     self.cron_modal.project.clone()
                 };
                 (None, p)
+            }
+            // Вики (#2414): сегмент контекста — проект доски для
+            // Документации и Experience для глобального раздела.
+            AttachTarget::WikiBody => {
+                if self.wiki_exp.editing.is_some() {
+                    (None, "Experience".to_string())
+                } else {
+                    (None, self.project.clone())
+                }
             }
             _ => (None, self.project.clone()),
         }
@@ -203,7 +227,9 @@ impl App {
     /// скрытую форму комментария за модалкой. Без модалки — в
     /// сфокусированное поле, иначе в форму комментария (главный UC-3).
     pub(crate) fn on_attach_file(&mut self, name: String, bytes: Vec<u8>) {
-        let target = if self.reason_modal.open {
+        let target = if self.wiki_docs.editing.is_some() || self.wiki_exp.editing.is_some() {
+            AttachTarget::WikiBody
+        } else if self.reason_modal.open {
             AttachTarget::Reason
         } else if self.new_task.open {
             // Двухпольная модалка (ревью раунда 2 Common-1): сфокусированное
@@ -261,7 +287,7 @@ impl App {
 
 /// Абсолютный URL для сниппета: относительный путь сервера дополняется
 /// origin окна (натив в тестах даёт пустой origin — путь как есть).
-fn absolute_url(url: &str) -> String {
+pub(crate) fn absolute_url(url: &str) -> String {
     if url.starts_with("http://") || url.starts_with("https://") {
         return url.to_string();
     }
@@ -344,6 +370,7 @@ pub(crate) fn attach_field_widget(
         AttachTarget::GoalBody => "Описание",
         AttachTarget::CronBody => "Инструкция",
         AttachTarget::Reason => "Причина",
+        AttachTarget::WikiBody => "Содержимое",
     });
     if resp.has_focus() {
         *focus = Some(target);

@@ -13,6 +13,7 @@ impl App {
         self.goal_modal(ctx);
         self.cron_modal(ctx);
         self.reason_modal(ctx);
+        self.wiki_modals(ctx);
     }
 
     fn new_task_modal(&mut self, ctx: &egui::Context) {

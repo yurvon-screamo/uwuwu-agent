@@ -22,6 +22,26 @@ pub fn apply(name: &str, ui: &mut UiTest) {
         // Msg::LoggedOut по тому же каналу, что боевой wire.
         "logged-out" => ui.inject(Msg::LoggedOut),
         "unauthorized" => ui.inject(Msg::Done(Err("HTTP 401: unauthorized".into()))),
+        // #2414: ответы вики-эндпоинтов тем же каналом, что боевой wire.
+        "wiki-list" => ui.inject(Msg::WikiList(Ok(vec![
+            "Projects/uwuwu/Guide/intro".into(),
+            "Projects/uwuwu/Alpha".into(),
+        ]))),
+        "wiki-doc" => ui.inject(Msg::WikiDoc(Ok(uwuwu_ui::wiki::WikiDoc {
+            slug: "Projects/uwuwu/Guide/intro".into(),
+            title: "Введение в контур".into(),
+            updated: "2026-12-13T10:20:00+09:00".into(),
+            body: "Текст из ответа сервера.".into(),
+            blob_sha: "sha-1".into(),
+        }))),
+        "wiki-saved" => ui.inject(Msg::WikiSaved(Ok(uwuwu_ui::api::WikiSaveOutcome {
+            slug: "Projects/uwuwu/Guide/intro".into(),
+            warning: None,
+        }))),
+        "wiki-save-conflict" => ui.inject(Msg::WikiSaved(Err(
+            "HTTP 409: {\"error\":\"doc изменился\" }".into(),
+        ))),
+        "wiki-deleted" => ui.inject(Msg::WikiDeleted(Ok("Projects/uwuwu/Guide/intro".into()))),
         other => panic!("неизвестное состояние {other}"),
     }
 }

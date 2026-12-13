@@ -68,6 +68,7 @@ pub(crate) enum Tab {
     Board,
     Goals,
     Schedule,
+    Docs,
 }
 
 /// Экран приложения (#2416): вход, общий список проектов, workspace
@@ -78,6 +79,7 @@ pub(crate) enum Screen {
     Login,
     Projects,
     Workspace,
+    Experience,
 }
 
 /// Состояние загрузки общего списка проектов (#2416, C3): ошибка
@@ -185,6 +187,10 @@ pub struct App {
     pub(crate) last_poll_at: Option<f64>,
     /// Автоопрос уже в полёте: второй не запускаем, его ошибку не шумим.
     pub(crate) poll_in_flight: bool,
+    /// Вики-контексты (#2414): Документация текущего проекта и
+    /// глобальный Опыт — одно состояние на контекст.
+    pub(crate) wiki_docs: crate::wiki::WikiState,
+    pub(crate) wiki_exp: crate::wiki::WikiState,
 }
 
 impl App {
@@ -274,6 +280,8 @@ impl App {
             detail_work: false,
             last_poll_at: None,
             poll_in_flight: false,
+            wiki_docs: crate::wiki::WikiState::default(),
+            wiki_exp: crate::wiki::WikiState::default(),
         };
         app.refresh_projects();
         app
@@ -328,6 +336,8 @@ impl App {
         self.card = None;
         self.project_selector_open = false;
         self.projects_load = ProjectsLoad::Loading;
+        self.wiki_docs = crate::wiki::WikiState::default();
+        self.wiki_exp = crate::wiki::WikiState::default();
     }
     pub(crate) fn refresh_board(&self) {
         self.api.spawn_board(self.tx(), self.project.clone());
@@ -354,6 +364,8 @@ impl App {
             self.save_pending.is_some(),
             self.awaiting_comment,
             self.login_pending,
+            self.wiki_docs.editing.is_some(),
+            self.wiki_exp.editing.is_some(),
         ]
         .contains(&true)
     }
@@ -378,6 +390,8 @@ impl App {
                 self.refresh_projects();
                 return;
             }
+            // Опыт (#2414): глобальный экран доску не опрашивает.
+            Screen::Experience => return,
             Screen::Workspace => {}
         }
         self.poll_in_flight = true;
@@ -391,6 +405,9 @@ impl App {
             }
             Tab::Goals => self.refresh_goals(),
             Tab::Schedule => self.refresh_crons(),
+            // Вики (#2414): автоопрос не перечитывает дерево — черновик
+            // и открытый снимок живут до явного перечитания/сохранения.
+            Tab::Docs => {}
         }
     }
 
@@ -417,6 +434,10 @@ impl App {
                     self.crons = c;
                     self.poll_in_flight = false;
                 }
+                Msg::WikiList(r) => self.on_wiki_list(r),
+                Msg::WikiDoc(r) => self.on_wiki_doc(r),
+                Msg::WikiSaved(r) => self.on_wiki_saved(r),
+                Msg::WikiDeleted(r) => self.on_wiki_deleted(r),
                 Msg::AttachFile { name, bytes } => {
                     self.on_attach_file(name, bytes);
                 }
@@ -668,6 +689,7 @@ impl App {
             (Tab::Board, "Доска"),
             (Tab::Goals, "Цели"),
             (Tab::Schedule, "Расписание"),
+            (Tab::Docs, "Документация"),
         ] {
             let active = self.tab == tab;
             let text =
@@ -686,6 +708,7 @@ impl App {
                     Tab::Board => self.refresh_board(),
                     Tab::Goals => self.refresh_goals(),
                     Tab::Schedule => self.refresh_crons(),
+                    Tab::Docs => {}
                 }
             }
         }
@@ -798,8 +821,12 @@ impl eframe::App for App {
         match self.screen {
             Screen::Login => self.login_view(ui),
             Screen::Projects => {
-                self.projects_top_bar(ui);
+                self.projects_top_bar(ui, false);
                 self.projects_view(ui);
+            }
+            Screen::Experience => {
+                self.projects_top_bar(ui, true);
+                self.experience_view(ui);
             }
             Screen::Workspace => {
                 self.top_bar(ui);
@@ -807,6 +834,7 @@ impl eframe::App for App {
                     Tab::Board => self.board_view(ui),
                     Tab::Goals => self.goals_view(ui),
                     Tab::Schedule => self.schedule_view(ui),
+                    Tab::Docs => self.wiki_docs_view(ui),
                 }
                 self.modals(ui.ctx());
             }
@@ -819,7 +847,7 @@ impl eframe::App for App {
 impl App {
     /// База workspace-сидов (#2416): один проект uwuwu, экран Workspace,
     /// список Loaded — прежние снапшоты досок остаются workspace-экраном.
-    fn debug_workspace_seed(&mut self) {
+    pub(crate) fn debug_workspace_seed(&mut self) {
         self.projects = vec![ProjectRow::new("uwuwu")];
         self.screen = Screen::Workspace;
         self.projects_load = ProjectsLoad::Loaded;
