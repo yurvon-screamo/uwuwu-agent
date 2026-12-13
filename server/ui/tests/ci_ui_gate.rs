@@ -11,6 +11,12 @@ fn workflow() -> String {
         .expect("ci.yml читается от корня репозитория")
 }
 
+fn ui_file(name: &str) -> String {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(manifest.join(name))
+        .unwrap_or_else(|_| panic!("{name} читается из server/ui"))
+}
+
 /// Текст job по имени: от `  <name>:` до следующего job того же уровня.
 fn job_block<'a>(yaml: &'a str, name: &str) -> &'a str {
     let start = yaml
@@ -53,7 +59,9 @@ fn ui_job_triggers_and_commands_are_pinned() {
         "run: cd server/ui && cargo clippy --target wasm32-unknown-unknown --lib -- -D warnings",
         "mesa-vulkan-drivers vulkan-tools",
         "vulkaninfo --summary",
-        "run: cd server/ui && cargo test",
+        "run: cd server/ui && cargo test --lib --test audit_2443_regressions",
+        "run: bash server/ui/snapshot-retry.test.sh",
+        "run: cd server/ui && bash snapshot-retry.sh cargo test --test snapshot_board --test snapshot_screens -- --test-threads=1",
     ] {
         assert!(ui.contains(needle), "job ui потерял: {needle:?}");
     }
@@ -64,6 +72,70 @@ fn ui_job_triggers_and_commands_are_pinned() {
         .find("cargo clippy --target wasm32-unknown-unknown --lib")
         .unwrap();
     assert!(target_at < clippy_wasm_at, "targets раньше clippy wasm");
+
+    // Полнота списков бинарей (#2470): каждый stem tests/*.rs обязан
+    // встречаться ровно в своём шаге — снимковые (snapshot_*, кроме
+    // snapshot_step_contract) в снимковом шаге через snapshot-retry,
+    // прочие в основном контуре; documentation и --lib — тоже там.
+    // Новый снимковый бинарь (напр. snapshot_wiki у #2414) без строки
+    // в снимковом шаге красит этот пин при любом порядке мержа.
+    let main_line = ui
+        .lines()
+        .find(|l| l.contains("cargo test --lib"))
+        .expect("основной контур ui не найден");
+    let snapshot_line = ui
+        .lines()
+        .find(|l| l.contains("bash snapshot-retry.sh cargo test"))
+        .expect("снимковый шаг ui не найден");
+    assert!(
+        main_line.contains("--test documentation"),
+        "documentation потерян из основного контура ui"
+    );
+    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut stems: Vec<String> = std::fs::read_dir(&tests_dir)
+        .expect("каталог tests читается")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+        .filter_map(|p| p.file_stem()?.to_str().map(str::to_string))
+        .collect();
+    stems.sort();
+    assert!(!stems.is_empty(), "stems тестов найдены");
+    for stem in &stems {
+        let needle = format!("--test {stem}");
+        if stem.starts_with("snapshot_") && stem != "snapshot_step_contract" {
+            assert!(
+                snapshot_line.contains(&needle),
+                "снимковый бинарь {stem} потерян из снимкового шага"
+            );
+            assert!(
+                !main_line.contains(&needle),
+                "снимковый бинарь {stem} дублируется в основном контуре"
+            );
+        } else {
+            assert!(
+                main_line.contains(&needle),
+                "тест {stem} потерян из основного контура ui"
+            );
+            assert!(
+                !snapshot_line.contains(&needle),
+                "тест {stem} лишний в снимковом шаге"
+            );
+        }
+    }
+
+    // Сигнатура повтора (#2470): скрипт и стенд держат дословную строку
+    // живого CI-лога; пин читает оба файла, расход формы ловится здесь,
+    // а не молчанием повтора в реальном CI.
+    let script = ui_file("snapshot-retry.sh");
+    assert!(
+        script.contains("signal: 11, SIGSEGV"),
+        "snapshot-retry.sh потерял сигнатуру SIGSEGV"
+    );
+    let stand = ui_file("snapshot-retry.test.sh");
+    assert!(
+        stand.contains("(signal: 11, SIGSEGV: invalid memory reference)"),
+        "snapshot-retry.test.sh потерял verbatim-фикстуру сигнатуры"
+    );
 
     // Область изменений: правки server/ui включают job ui.
     let changes = job_block(&yaml, "changes");
