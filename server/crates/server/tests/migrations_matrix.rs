@@ -42,11 +42,11 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(
         tables, 13,
-        "V1-V10 применились на пустой БД (V8 closed_at, V9 каналы, V10 вложения)"
+        "V1-V11 применились на пустой БД (V8 closed_at, V10 вложения, V11 каналы после renumber #2448)"
     );
     assert_eq!(
-        version, 10,
-        "версия схемы V10 (attachments, #2374; V9 — каналы #2399)"
+        version, 11,
+        "версия схемы V11 (comment_channels renumbered V9→V11, #2448; V10 — attachments, #2374)"
     );
 
     db::migrations::migrate(&pg.url)
@@ -151,7 +151,7 @@ async fn parallel_migrations_converge() {
     b.expect("второй прогон под тем же lock");
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(tables, 13);
-    assert_eq!(version, 10);
+    assert_eq!(version, 11);
     pg.cleanup().await;
 }
 
@@ -170,8 +170,8 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
             .execute("ALTER TABLE task_comments DROP COLUMN channel", &[])
             .await
             .expect("снять колонку канала (состояние V8)");
-        // Refinery требует непрерывной истории: снять надо и V10
-        // вложений мастера, иначе удалённая строка V9 посреди истории —
+        // Refinery требует непрерывной истории: снять надо и V10 вложений,
+        // и V11 каналов мастера — иначе удалённая строка посреди истории
         // divergent. Таблицу вложений тоже сносим — V10 пересоздаст.
         client
             .execute("DROP TABLE attachments", &[])
@@ -183,7 +183,7 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
                 &[],
             )
             .await
-            .expect("история V9+V10 снята");
+            .expect("история V9+V10+V11 снята");
         client
             .execute(
                 "INSERT INTO tasks (number, project, title, status) VALUES (2399, 'uwuwu', 'probe', 'In Progress')",
