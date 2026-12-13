@@ -374,25 +374,40 @@ pub(crate) const DEPTH_OPTIONS: [(&str, &str); 3] = [
     ("fast", "Быстрый"),
 ];
 
-/// Выпадашка enum-поля (#2368): в закрытом виде — та же подпись, что в списке.
-/// `label_id` — видимая подпись поля рядом (#2371): комбобокс получает
-/// доступное имя через `labelled_by`; без подписи имя даёт сам id.
-pub(crate) fn enum_combo(
+/// Выпадашка enum-поля (#2368/#2370/#2371): в закрытом виде — та же
+/// подпись, что в списке. `label_id` — видимая подпись поля рядом:
+/// комбобокс получает доступное имя через `labelled_by`; без подписи
+/// имя даёт сам id. Явная ширина — у `enum_combo_w` (колонки модалок).
+/// Параметры выпадашки: id соли, ширина и доступное имя через подпись.
+pub(crate) struct ComboCfg<'a> {
+    pub id: &'a str,
+    pub width: f32,
+    pub label_id: Option<egui::Id>,
+}
+
+pub(crate) fn enum_combo_w(
     ui: &mut egui::Ui,
-    id: &str,
+    cfg: ComboCfg,
     value: &mut String,
     opts: &[(&str, &str)],
-    label_id: Option<egui::Id>,
 ) {
+    let ComboCfg {
+        id,
+        width,
+        label_id,
+    } = cfg;
     let selected = opts
         .iter()
         .find(|(v, _)| *v == value.as_str())
         .map(|(_, l)| *l)
         .unwrap_or(value.as_str())
         .to_string();
+    // Ширина не больше доступной: колонки модалок уже́ заданной ширины
+    // на узком экране не должны вылезать за окно (ревью #2370).
+    let width = width.min(ui.available_width());
     let resp = egui::ComboBox::from_id_salt(id)
         .selected_text(selected)
-        .width(260.0)
+        .width(width)
         .show_ui(ui, |ui| {
             for (v, label) in opts {
                 ui.selectable_value(value, (*v).to_string(), *label);
@@ -410,13 +425,14 @@ pub(crate) fn enum_combo(
 }
 
 pub(crate) fn stage_label(slot: &str) -> &str {
+    // Подписи стадий — как на пилюлях макета (#2370).
     match slot {
-        "design" => "Дизайн",
+        "design" => "Проработка плана",
         "dev" => "Разработка",
-        "plan-review" => "Ревью плана",
-        "result-review" => "Ревью кода",
+        "plan-review" => "Проверка плана",
+        "result-review" => "Проверка кода",
         "test" => "Тестирование",
-        "test-review" => "Ревью тестов",
+        "test-review" => "Проверка тестов",
         _ => slot,
     }
 }
@@ -428,11 +444,37 @@ pub(crate) fn actor_label(kind: &str) -> &str {
         "design" => "Дизайн",
         "analyst" => "Аналитика",
         "tester" => "Тестирование",
-        "plan-reviewer" | "code-quality-reviewer" | "test-reviewer" => "Ревью",
+        "plan-reviewer" => "Ревью плана",
+        "code-quality-reviewer" => "Ревью кода",
+        "test-reviewer" => "Ревью тестов",
         "system" => "Система",
         "unknown" => "Легаси",
         _ => "Агент",
     }
+}
+
+/// Текст переключателя проектов макета: ◈ + ИМЯ ПРОЕКТА (mint) + шеврон.
+fn project_label(name: &str) -> egui::text::LayoutJob {
+    use egui::text::{ByteIndex, LayoutSection};
+    let fmt = |color| egui::TextFormat {
+        font_id: egui::FontId::monospace(13.0),
+        color,
+        ..Default::default()
+    };
+    let mut job = egui::text::LayoutJob::default();
+    let push = |job: &mut egui::text::LayoutJob, text: &str, color| {
+        let start = job.text.len();
+        job.text.push_str(text);
+        job.sections.push(LayoutSection {
+            leading_space: 0.0,
+            byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
+            format: fmt(color),
+        });
+    };
+    push(&mut job, "◈ ", theme::MINT);
+    push(&mut job, &name.to_uppercase(), theme::MINT);
+    // Шеврон рисует сам ComboBox — текстовый не нужен (двойной).
+    job
 }
 
 impl App {
@@ -440,21 +482,35 @@ impl App {
         let current = self.project.clone();
         // Видимая подпись «Проект» убрана по слову владельца (#2368) —
         // доступное имя отдаём только дереву доступности (#2371).
-        egui::ComboBox::from_id_salt("project_combo")
-            .selected_text(current.clone())
-            .width(160.0)
-            .show_ui(ui, |ui| {
-                for p in self.projects.clone() {
-                    if ui.selectable_label(p == current, &p).clicked() {
-                        self.project = p;
-                        self.card = None;
-                        self.refresh_board();
-                        self.refresh_goals();
+        // Компактный бокс переключателя макета: тёмная заливка, волосная
+        // рамка, поля кнопки меньше дефолтных (scoped-стиль, #2370).
+        ui.scope(|ui| {
+            let style = ui.style_mut();
+            style.visuals.widgets.inactive.bg_fill = theme::alpha(theme::FIELD_BG, 235);
+            style.visuals.widgets.inactive.weak_bg_fill = theme::alpha(theme::FIELD_BG, 235);
+            style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, theme::BORDER);
+            style.visuals.widgets.hovered.bg_fill = theme::alpha(theme::SURFACE_HIGHEST, 180);
+            style.visuals.widgets.hovered.weak_bg_fill = theme::alpha(theme::SURFACE_HIGHEST, 180);
+            style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, theme::MINT);
+            style.spacing.button_padding = egui::vec2(10.0, 5.0);
+            let resp = egui::ComboBox::from_id_salt("project_combo")
+                .selected_text(project_label(&current))
+                .width(150.0)
+                .show_ui(ui, |ui| {
+                    for p in self.projects.clone() {
+                        // Ромб-префикс макета у пунктов переключателя (#2370).
+                        let item = egui::RichText::new(format!("◈ {p}")).monospace();
+                        if ui.selectable_label(p == current, item).clicked() {
+                            self.project = p;
+                            self.card = None;
+                            self.refresh_board();
+                            self.refresh_goals();
+                        }
                     }
-                }
-            })
-            .response
-            .accessible_name("Проект");
+                })
+                .response;
+            resp.accessible_name("Проект");
+        });
     }
 
     fn tabs_row(&mut self, ui: &mut egui::Ui) {
@@ -463,7 +519,18 @@ impl App {
             (Tab::Goals, "Цели"),
             (Tab::Schedule, "Расписание"),
         ] {
-            if ui.selectable_label(self.tab == tab, name).clicked() {
+            let active = self.tab == tab;
+            let text =
+                RichText::new(name).color(if active { theme::TEXT } else { theme::TEXT_DIM });
+            let btn = egui::Button::new(text)
+                .fill(if active {
+                    theme::SURFACE_HIGHEST
+                } else {
+                    egui::Color32::TRANSPARENT
+                })
+                .stroke(egui::Stroke::NONE)
+                .corner_radius(egui::CornerRadius::ZERO);
+            if ui.add(btn).clicked() {
                 self.tab = tab;
                 match tab {
                     Tab::Board => self.refresh_board(),
@@ -475,10 +542,7 @@ impl App {
     }
 
     fn new_task_button(&mut self, ui: &mut egui::Ui) {
-        if ui
-            .button(RichText::new("＋ Новая задача").color(theme::MINT))
-            .clicked()
-        {
+        if crate::widgets::primary_button(ui, "+  Новая задача") {
             self.new_task.open = true;
         }
         if !self.status_line.is_empty() {
@@ -488,8 +552,28 @@ impl App {
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top")
-            .frame(egui::Frame::new().fill(theme::SURFACE_LOW))
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::alpha(theme::SURFACE_LOW, 217))
+                    .inner_margin(egui::Margin::symmetric(16, 10)),
+            )
             .show(ui, |ui| {
+                // Полупрозрачная подложка поверх фоновой атмосферы:
+                // точки и свечения просвечивают сквозь панель (#2370).
+                crate::backdrop::paint(ui.painter(), ui.max_rect());
+                ui.painter().rect_filled(
+                    ui.max_rect(),
+                    egui::CornerRadius::ZERO,
+                    theme::alpha(theme::SURFACE_LOW, 175),
+                );
+                let bottom = egui::pos2(ui.max_rect().right(), ui.max_rect().bottom() - 0.5);
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(ui.max_rect().left(), ui.max_rect().bottom() - 0.5),
+                        bottom,
+                    ],
+                    egui::Stroke::new(1.0, theme::BORDER),
+                );
                 // Узкий экран (#2368): две строки вместо одной переполненной.
                 if ui.available_width() < 900.0 {
                     ui.horizontal(|ui| {
@@ -547,7 +631,7 @@ impl App {
         self.card = None;
     }
 
-    /// Сид открытой карточки задачи (#2371).
+    /// Сид открытой карточки задачи (#2371/#2370).
     pub fn debug_seed_card(&mut self, card: TaskCard) {
         self.projects = vec!["uwuwu".to_string()];
         self.tab = Tab::Board;
@@ -583,6 +667,15 @@ impl App {
         self.projects = vec!["uwuwu".to_string()];
         self.new_task.open = true;
         self.new_task.title = title.to_string();
+    }
+
+    pub fn debug_open_reason_reopen(&mut self, number: i64) {
+        self.reason_modal = ReasonModal {
+            open: true,
+            action: "reopen".into(),
+            number,
+            reason: "МCP-сервер перезапущен, токен обновлён.".into(),
+        };
     }
 }
 

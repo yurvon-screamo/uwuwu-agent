@@ -26,6 +26,22 @@ async fn visible(world: &mut UiWorld, text: String) {
     );
 }
 
+/// Прокрутка ленты карточки к тексту (комментарии/постановка ниже
+/// фолда в дизайне #2370): сценарий сначала снимает снимок верха.
+#[cucumber::when(expr = "прокрутить к тексту {string}")]
+async fn scroll_to_text(world: &mut UiWorld, text: String) {
+    let node = world
+        .ui()
+        .harness
+        .query_all_by_label_contains(&text)
+        .next()
+        .unwrap_or_else(|| panic!("не видно: {text}"));
+    node.scroll_to_me();
+    // Плавная прокрутка ScrollArea доезжает за несколько кадров.
+    world.ui().harness.run_steps(60);
+    world.ui().settle();
+}
+
 #[cucumber::then(expr = "на экране не видно {string}")]
 async fn not_visible(world: &mut UiWorld, text: String) {
     assert!(
@@ -132,13 +148,13 @@ async fn title_inside_viewport(world: &mut UiWorld, text: String) {
 #[cucumber::then("заголовки групп идут сверху вниз")]
 async fn groups_top_down(world: &mut UiWorld) {
     let headers = [
-        "Черновики · 1",
-        "Аналитика · 1",
-        "На паузе · 1",
-        "К выполнению · 1",
-        "В работе · 1",
-        "Требуется внимания · 1",
-        "Готово · 1",
+        "Черновики",
+        "Аналитика",
+        "На паузе",
+        "К выполнению",
+        "В работе",
+        "● Требуется внимания",
+        "Готово",
     ];
     let tops: Vec<f32> = headers
         .iter()
@@ -158,7 +174,7 @@ async fn long_title_inside_column(world: &mut UiWorld) {
         .map(|n| n.rect())
         .collect();
     assert_eq!(titles.len(), 2, "обе длинные карточки в дереве");
-    let next_left = ui.rect_label("На паузе · 0").left();
+    let next_left = ui.rect_label("На паузе").left();
     let first = titles
         .iter()
         .min_by(|a, b| a.left().total_cmp(&b.left()))

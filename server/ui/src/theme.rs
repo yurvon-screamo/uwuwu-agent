@@ -1,4 +1,7 @@
 //! Токены «uwuwu Precision Dark» (DESIGN.md v2.3.0) в тему egui.
+//! Макет Stitch (#2370) читается через полупрозрачные поверхности поверх
+//! фоновой атмосферы (`backdrop`): dot-grid, radial glows, scanlines —
+//! те же слои, что `bg-cyber-grid` / `bg-scanlines` в CSS-оригинале.
 
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
 
@@ -8,12 +11,88 @@ pub const SURFACE: Color32 = Color32::from_rgb(0x16, 0x1a, 0x1d);
 pub const SURFACE_HIGH: Color32 = Color32::from_rgb(0x1e, 0x23, 0x27);
 pub const SURFACE_HIGHEST: Color32 = Color32::from_rgb(0x26, 0x2c, 0x31);
 pub const BORDER: Color32 = Color32::from_rgb(0x26, 0x2b, 0x30);
+/// Заливка полей ввода макета: почти чёрная, темнее панелей (secondary container).
+pub const FIELD_BG: Color32 = Color32::from_rgb(0x0d, 0x10, 0x13);
 pub const TEXT: Color32 = Color32::from_rgb(0xed, 0xf0, 0xf3);
 pub const TEXT_DIM: Color32 = Color32::from_rgb(0x9c, 0xa5, 0xaf);
 pub const MINT: Color32 = Color32::from_rgb(0x8f, 0xd1, 0xb5);
+pub const ON_MINT: Color32 = Color32::from_rgb(0x08, 0x24, 0x19);
 pub const SKY: Color32 = Color32::from_rgb(0x7e, 0xb6, 0xf7);
 pub const LAVENDER: Color32 = Color32::from_rgb(0xc4, 0xa5, 0xf5);
 pub const ERROR: Color32 = Color32::from_rgb(0xf8, 0x71, 0x71);
+pub const SUCCESS: Color32 = Color32::from_rgb(0x4a, 0xde, 0x80);
+
+/// Тот же цвет с заданной альфой (полупрозрачные слои макета).
+pub fn alpha(c: Color32, a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+}
+
+/// Пилюля макета: тёмный тонированный фон + рамка в цвет акцента,
+/// текст тем же акцентом (rounded-full — только пилюли, DESIGN.md).
+#[derive(Clone, Copy)]
+pub struct Pill {
+    pub fg: Color32,
+    pub bg: Color32,
+    pub border: Color32,
+}
+
+pub fn pill(fg: Color32) -> Pill {
+    Pill {
+        fg,
+        bg: alpha(fg, 26),
+        border: alpha(fg, 150),
+    }
+}
+
+/// Пилюля нейтрального ауры (сложность, счётчики): серый текст/рамка.
+pub fn pill_dim() -> Pill {
+    Pill {
+        fg: TEXT_DIM,
+        bg: alpha(SURFACE_HIGHEST, 120),
+        border: alpha(BORDER, 255),
+    }
+}
+
+pub fn priority_pill(priority: &str) -> (&'static str, Pill) {
+    match priority {
+        "high" => ("высокий", pill(ERROR)),
+        "low" => ("низкий", pill(SKY)),
+        _ => ("средний", pill_dim()),
+    }
+}
+
+pub fn kind_pill(kind: &str) -> (String, Pill) {
+    let (label, p): (&str, Pill) = match kind {
+        "feature" => ("фича", pill(MINT)),
+        "bug" => ("баг", pill(ERROR)),
+        "infrastructure" => ("инфра", pill(LAVENDER)),
+        "docs" => ("док", pill(SKY)),
+        "refactoring" => ("рефакторинг", pill(LAVENDER)),
+        "spike" => ("спайк", pill(SKY)),
+        "qa" => ("тесты", pill(MINT)),
+        _ => ("прочее", pill_dim()),
+    };
+    (label.to_string(), p)
+}
+
+pub fn complexity_pill(c: &str) -> (&'static str, Pill) {
+    match c {
+        "high" => ("сложная", pill_dim()),
+        "low" => ("простая", pill_dim()),
+        _ => ("обычная", pill_dim()),
+    }
+}
+
+/// Акцент статуса для пилюли/строки «Статус» в параметрах карточки.
+pub fn status_accent(status: &str) -> Color32 {
+    match status {
+        "Needs attention" => ERROR,
+        "Done" | "Review" => MINT,
+        "In Progress" | "Testing" | "Testing review" | "Result review" => SKY,
+        "Design" | "Plan review" => LAVENDER,
+        _ => TEXT_DIM,
+    }
+}
 
 pub fn apply(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
@@ -39,24 +118,48 @@ pub fn apply(ctx: &egui::Context) {
 
     let mut v = Visuals::dark();
     v.panel_fill = BG;
-    v.window_fill = SURFACE;
+    v.window_fill = alpha(SURFACE, 250);
     v.faint_bg_color = SURFACE_LOW;
-    v.extreme_bg_color = SURFACE_HIGHEST;
+    // Поля ввода макета — почти чёрные с волосной рамкой, не светло-серые.
+    // text_edit_bg_color задаём явно: TextEdit красится именно им.
+    v.extreme_bg_color = FIELD_BG;
+    v.text_edit_bg_color = Some(FIELD_BG);
     v.override_text_color = Some(TEXT);
     v.selection.bg_fill = MINT;
-    v.selection.stroke = Stroke::new(1.0, Color32::from_rgb(0x08, 0x24, 0x19));
-    v.widgets.noninteractive.bg_fill = SURFACE_LOW;
+    // Фокус поля: рамка selection.stroke — mint, как hover макета
+    // (тёмный ON_MINT на тёмном поле не читался).
+    v.selection.stroke = Stroke::new(1.0, MINT);
+    v.widgets.noninteractive.bg_fill = alpha(SURFACE_LOW, 215);
+    v.widgets.noninteractive.weak_bg_fill = alpha(SURFACE_LOW, 215);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    v.widgets.inactive.bg_fill = SURFACE;
+    // Неактивные контролы (комбо, кнопки без своей заливки) — тем же
+    // тёмным полем, что и ввод: серые бары egui в макете отсутствуют.
+    // Важно: ButtonStyle красит рамку из weak_bg_fill, не bg_fill.
+    v.widgets.inactive.bg_fill = alpha(FIELD_BG, 242);
+    v.widgets.inactive.weak_bg_fill = alpha(FIELD_BG, 242);
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
     v.widgets.inactive.corner_radius = CornerRadius::ZERO;
-    v.widgets.hovered.bg_fill = SURFACE_HIGH;
+    v.widgets.hovered.bg_fill = alpha(SURFACE_HIGH, 240);
+    v.widgets.hovered.weak_bg_fill = alpha(SURFACE_HIGH, 240);
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, MINT);
     v.widgets.hovered.corner_radius = CornerRadius::ZERO;
-    v.widgets.active.bg_fill = SURFACE_HIGHEST;
+    v.widgets.active.bg_fill = alpha(SURFACE_HIGH, 250);
+    v.widgets.active.weak_bg_fill = alpha(SURFACE_HIGH, 250);
     v.widgets.active.bg_stroke = Stroke::new(1.0, MINT);
     v.widgets.active.corner_radius = CornerRadius::ZERO;
+    v.widgets.open.bg_fill = alpha(FIELD_BG, 250);
+    v.widgets.open.weak_bg_fill = alpha(FIELD_BG, 250);
+    v.widgets.open.bg_stroke = Stroke::new(1.0, MINT);
+    v.widgets.open.corner_radius = CornerRadius::ZERO;
     v.window_corner_radius = CornerRadius::ZERO;
     v.menu_corner_radius = CornerRadius::ZERO;
     ctx.set_visuals(v);
+
+    // Высота контролов макета (~34pt полей/комбо вместо щели 20pt egui):
+    // interact_size.y тянет TextEdit и ComboBox, button_padding — их
+    // внутренние поля (у TextEdit inner_margin берётся оттуда же).
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        style.spacing.interact_size.y = 34.0;
+        style.spacing.button_padding = egui::vec2(10.0, 7.0);
+    });
 }
