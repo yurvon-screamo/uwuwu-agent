@@ -162,6 +162,39 @@ references = ["screens/projects_mobile/index.png"]
 # фича: projects | снимок: projects-mobile.png
 
 [[state]]
+id = "devices-desktop"
+references = ["screens/devices/index.png"]
+# фича: devices | снимок: devices-desktop.png
+
+[[state]]
+id = "devices-empty"
+references = ["screens/devices_empty/index.png"]
+# фича: devices | снимок: devices-empty.png
+
+[[state]]
+id = "devices-error"
+reason = "состояния ошибки загрузки списка устройств в макетах нет; текст ошибки с повтором — по плану #2415 (образец projects-error)"
+
+[[state]]
+id = "devices-mobile"
+references = ["screens/devices_mobile/index.png"]
+# фича: devices | снимок: devices-mobile.png
+
+[[state]]
+id = "devices-modal"
+references = ["screens/devices_modal/index.png"]
+# фича: devices | снимок: devices-modal.png
+
+[[state]]
+id = "devices-edit-modal"
+reason = "вариант редактирования модалки устройств: отдельного эталона нет, тот же хром, что screens/devices_modal (переиспользование модалки в макете)"
+
+[[state]]
+id = "devices-disconnect"
+references = ["screens/devices_disconnect_confirm/index.png"]
+# фича: devices | снимок: devices-disconnect.png
+
+[[state]]
 id = "login"
 references = ["screens/login/index.png"]
 # фича: login | снимок: login.png | поле логина и счётчик попыток не рендерятся (данных нет, NFT-1 #2416)
@@ -183,26 +216,6 @@ reason = "состояния контура нет: пустое/мобильн�
 [[design_only]]
 png = "screens/create_task_error/index.png"
 reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
-
-[[design_only]]
-png = "screens/devices/index.png"
-reason = "реализация экрана устройств — задача #2415"
-
-[[design_only]]
-png = "screens/devices_disconnect_confirm/index.png"
-reason = "реализация экрана устройств — задача #2415"
-
-[[design_only]]
-png = "screens/devices_empty/index.png"
-reason = "реализация экрана устройств — задача #2415"
-
-[[design_only]]
-png = "screens/devices_mobile/index.png"
-reason = "реализация экрана устройств — задача #2415"
-
-[[design_only]]
-png = "screens/devices_modal/index.png"
-reason = "реализация экрана устройств — задача #2415"
 
 [[design_only]]
 png = "screens/docs/index.png"

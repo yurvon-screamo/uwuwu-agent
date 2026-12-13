@@ -214,16 +214,24 @@ fn snapshots_match_inventory_and_code_surface() {
             "вариант Tab::{variant} без покрытия в инвентаре"
         );
     }
-    // Вызовы модалок: ровно четыре modal_window в modals.rs, каждая
+    // Вызовы модалок: ровно шесть modal_window в modals.rs (четыре
+    // прежних плюс устройство и его отключение, #2415), каждая
     // функция покрыта своим cover.
     let modals_src =
         std::fs::read_to_string(manifest_dir().join("src/modals.rs")).expect("modals.rs читается");
     let calls = modals_src.matches("modal_window(").count();
     assert_eq!(
-        calls, 4,
-        "вызовов modal_window в modals.rs ровно четыре: {calls}"
+        calls, 6,
+        "вызовов modal_window в modals.rs ровно шесть: {calls}"
     );
-    for cover in ["modal:new-task", "modal:goal", "modal:cron", "modal:reason"] {
+    for cover in [
+        "modal:new-task",
+        "modal:goal",
+        "modal:cron",
+        "modal:reason",
+        "modal:device",
+        "modal:device-disconnect",
+    ] {
         assert!(covers.contains(cover), "модалка без покрытия: {cover}");
     }
     // Ровно один Window::new по всему продакшн-коду, и он внутри тела

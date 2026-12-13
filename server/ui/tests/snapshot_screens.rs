@@ -95,3 +95,40 @@ fn login_mobile_snapshot() {
 fn project_selector_popup_snapshot() {
     run_snapshot_by_id("project-selector-popup");
 }
+
+// Экраны устройств (#2415): список, пусто, ошибка чтения,
+// мобильная ширина и три диалога поверх списка.
+#[test]
+fn devices_desktop_snapshot() {
+    run_snapshot_by_id("devices-desktop");
+}
+
+#[test]
+fn devices_empty_snapshot() {
+    run_snapshot_by_id("devices-empty");
+}
+
+#[test]
+fn devices_error_snapshot() {
+    run_snapshot_by_id("devices-error");
+}
+
+#[test]
+fn devices_mobile_snapshot() {
+    run_snapshot_by_id("devices-mobile");
+}
+
+#[test]
+fn devices_modal_snapshot() {
+    run_snapshot_by_id("devices-modal");
+}
+
+#[test]
+fn devices_edit_modal_snapshot() {
+    run_snapshot_by_id("devices-edit-modal");
+}
+
+#[test]
+fn devices_disconnect_snapshot() {
+    run_snapshot_by_id("devices-disconnect");
+}

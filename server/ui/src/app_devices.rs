@@ -85,8 +85,10 @@ impl App {
                 let count = widgets::plural(n, "устройство", "устройства", "устройств");
                 let mut connect = false;
                 ui.horizontal(|ui| {
+                    // Глифа ⟐ макета в шрифте UI нет (тофу, урок попапа
+                    // #2416): заголовок без него, как у целей.
                     ui.label(
-                        RichText::new("⟐ Устройства")
+                        RichText::new("Устройства")
                             .size(26.0)
                             .strong()
                             .color(theme::TEXT),
@@ -192,38 +194,25 @@ impl App {
             .corner_radius(egui::CornerRadius::ZERO)
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
+                // Две строки: имя+статус+иконки, ниже конфигурация и
+                // «виделось» на всю ширину — на мобильной ширине
+                // относительное время не наезжает на иконки (#2415).
                 ui.horizontal(|ui| {
                     crate::icons::device_icon(ui, 24.0);
                     ui.add_space(6.0);
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            widgets::wrap_label(
-                                ui,
-                                RichText::new(widgets::soft_breaks(&d.name))
-                                    .size(17.0)
-                                    .strong()
-                                    .color(theme::TEXT),
-                            );
-                            let (label, pill) = if d.online {
-                                ("онлайн", theme::pill(theme::MINT))
-                            } else {
-                                ("не в сети", theme::pill_dim())
-                            };
-                            widgets::pill(ui, label, &pill);
-                        });
-                        ui.add_space(4.0);
-                        ui.horizontal_wrapped(|ui| {
-                            widgets::wrap_label(
-                                ui,
-                                RichText::new(widgets::soft_breaks(&d.spec)).color(theme::TEXT_DIM),
-                            );
-                            ui.label(RichText::new("·").color(theme::TEXT_DIM));
-                            ui.label(
-                                RichText::new(relative_seen(d.last_seen_ms, now_ms))
-                                    .color(theme::TEXT_DIM),
-                            );
-                        });
-                    });
+                    widgets::wrap_label(
+                        ui,
+                        RichText::new(widgets::soft_breaks(&d.name))
+                            .size(17.0)
+                            .strong()
+                            .color(theme::TEXT),
+                    );
+                    let (label, pill) = if d.online {
+                        ("онлайн", theme::pill(theme::MINT))
+                    } else {
+                        ("не в сети", theme::pill_dim())
+                    };
+                    widgets::pill(ui, label, &pill);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if crate::icons::icon_button(
                             ui,
@@ -240,6 +229,17 @@ impl App {
                             action = DeviceAction::Edit;
                         }
                     });
+                });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    widgets::wrap_label(
+                        ui,
+                        RichText::new(widgets::soft_breaks(&d.spec)).color(theme::TEXT_DIM),
+                    );
+                    ui.label(RichText::new("·").color(theme::TEXT_DIM));
+                    ui.label(
+                        RichText::new(relative_seen(d.last_seen_ms, now_ms)).color(theme::TEXT_DIM),
+                    );
                 });
             });
         ui.add_space(10.0);

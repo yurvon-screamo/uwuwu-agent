@@ -15,6 +15,11 @@ pub fn apply(name: &str, ui: &mut UiTest) {
         }
         "save-error" => ui.inject(Msg::Done(Err("сервер недоступен".into()))),
         "save-ok" => ui.inject(Msg::Done(Ok(serde_json::json!({})))),
+        // #2415: дубль имени устройства — серверный 409 с его же
+        // текстом; модалка показывает причину внутри окна.
+        "device-duplicate-error" => ui.inject(Msg::Done(Err(
+            "HTTP 409: {\"error\":\"Устройство с таким именем уже подключено.\"}".into(),
+        ))),
         // #2416: успешный вход уводит в список проектов; 401 из
         // workspace — на экран логина (центральный контур C2).
         "login-ok" => ui.inject(Msg::Login(Ok(()))),
