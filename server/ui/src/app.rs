@@ -723,7 +723,12 @@ impl App {
             .frame(
                 egui::Frame::new()
                     .fill(theme::alpha(theme::SURFACE_LOW, 217))
-                    .inner_margin(egui::Margin::symmetric(16, 10)),
+                    // Узкий экран (#2443): поля шапки уже, иначе второй
+                    // этаж тулбара на 300pt не влезает.
+                    .inner_margin(egui::Margin::symmetric(
+                        if ui.available_width() < 620.0 { 8 } else { 16 },
+                        10,
+                    )),
             )
             .show(ui, |ui| {
                 // Полупрозрачная подложка поверх фоновой атмосферы:
@@ -746,15 +751,31 @@ impl App {
                 // Планшетный диапазон держит одну строку как эталон
                 // board_tablet (C4 #2425): переполнение начинается ~620.
                 if ui.available_width() < 620.0 {
-                    ui.horizontal(|ui| {
-                        self.projects_button(ui);
-                        self.project_combo(ui);
-                    });
-                    ui.horizontal(|ui| {
-                        self.tabs_row(ui);
-                    });
-                    ui.horizontal(|ui| {
-                        self.new_task_button(ui);
+                    // Два этажа вместо трёх (#2443): вкладки и первичное
+                    // действие делят вторую строку; паддинги кнопок на
+                    // узкой ширине сжаты, иначе на 300pt вторая строка
+                    // переполнялась и «Расписание» уезжало под кнопку
+                    // (доказано снимком board-300).
+                    ui.scope(|ui| {
+                        let st = ui.style_mut();
+                        st.spacing.button_padding = egui::vec2(3.0, 6.0);
+                        // Шрифт кнопок 13pt на узкой ширине: на 300pt
+                        // иначе вкладка «Расписание» не влезала целиком.
+                        st.text_styles
+                            .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+                        ui.horizontal(|ui| {
+                            self.projects_button(ui);
+                            self.project_combo(ui);
+                        });
+                        ui.horizontal(|ui| {
+                            self.tabs_row(ui);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    self.new_task_button(ui);
+                                },
+                            );
+                        });
                     });
                     return;
                 }

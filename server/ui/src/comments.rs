@@ -68,7 +68,7 @@ impl App {
         });
     }
 
-    /// Лента отфильтрованных комментариев; пустой фильтр — «пусто».
+    /// Лента отфильтрованных комментариев; пустой фильтр — пояснение.
     fn comments_list(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         let mut shown = 0usize;
         for c in &card.comments {
@@ -79,7 +79,7 @@ impl App {
             self.comment_item(ui, c);
         }
         if shown == 0 {
-            ui.label(RichText::new("пусто").color(theme::TEXT_DIM));
+            ui.label(RichText::new("Комментариев пока нет").color(theme::TEXT_DIM));
             ui.add_space(12.0);
         }
     }
@@ -119,6 +119,7 @@ impl App {
                         rows: 5,
                         height: None,
                         mono: false,
+                        attach_button: true,
                     },
                 );
                 ui.add_space(10.0);

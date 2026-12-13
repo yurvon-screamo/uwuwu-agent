@@ -1,7 +1,7 @@
-//! Токены «uwuwu Precision Dark» (DESIGN.md v2.3.0) в тему egui.
-//! Макет Stitch (#2370) читается через полупрозрачные поверхности поверх
-//! фоновой атмосферы (`backdrop`): dot-grid, radial glows, scanlines —
-//! те же слои, что `bg-cyber-grid` / `bg-scanlines` в CSS-оригинале.
+//! Токены «uwuwu Precision Dark» (DESIGN.md v2.4.0) в тему egui.
+//! Шрифты — Geist + JetBrains Mono по DESIGN.md (#2443, файлы и
+//! лицензии — FONTS.md); фоновую атмосферу рисует `backdrop` (только
+//! орбы: scanlines/dot-grid DESIGN.md запрещает).
 
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
 
@@ -97,23 +97,23 @@ pub fn status_accent(status: &str) -> Color32 {
 pub fn apply(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
-        "Inter".into(),
-        FontData::from_static(include_bytes!("../Inter.ttf")).into(),
+        "Geist".into(),
+        FontData::from_static(include_bytes!("../Geist.ttf")).into(),
     );
     fonts.font_data.insert(
-        "GeistMono".into(),
-        FontData::from_static(include_bytes!("../GeistMono.ttf")).into(),
+        "JetBrainsMono".into(),
+        FontData::from_static(include_bytes!("../JetBrainsMono.ttf")).into(),
     );
     fonts
         .families
         .entry(FontFamily::Proportional)
         .or_default()
-        .insert(0, "Inter".into());
+        .insert(0, "Geist".into());
     fonts
         .families
         .entry(FontFamily::Monospace)
         .or_default()
-        .insert(0, "GeistMono".into());
+        .insert(0, "JetBrainsMono".into());
     ctx.set_fonts(fonts);
 
     let mut v = Visuals::dark();

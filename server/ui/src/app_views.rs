@@ -106,7 +106,7 @@ impl App {
                         ui,
                         PageHead {
                             glyph: "◈",
-                            eyebrow: "OBJECTIVES  //  ВЕКТОРЫ РАЗВИТИЯ",
+                            eyebrow: "ВЕКТОРЫ РАЗВИТИЯ",
                             title: "Цели",
                             count_text,
                             button_text: "+  Новая цель",
@@ -133,7 +133,10 @@ impl App {
         {
             if self.goals.is_empty() {
                 ui.add_space(48.0);
-                ui.label(RichText::new("пусто").color(theme::TEXT_DIM));
+                ui.label(
+                    RichText::new("Пока пусто. Создайте первую цель кнопкой выше.")
+                        .color(theme::TEXT_DIM),
+                );
             }
             let mut edit: Option<GoalRow> = None;
             let mut del: Option<i64> = None;
@@ -217,17 +220,49 @@ impl App {
             egui::Stroke::new(1.0, theme::BORDER),
         )
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("◈").monospace().color(theme::MINT));
+            // Заголовок и иконки (#2443): на узкой ширине иконки — своей
+            // строкой справа над заголовком (гарантированно видны и
+            // кликабельны); ограничение ширины через scope в horizontal
+            // растягивало карточку на весь вьюпорт (доказано снимком).
+            if ui.available_width() < 420.0 {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("◈").monospace().color(theme::MINT));
+                    action = row_icons(
+                        ui,
+                        &format!("Редактировать расписание: {}", c.title),
+                        &format!("Удалить расписание: {}", c.title),
+                    );
+                });
+                ui.add_space(4.0);
                 widgets::wrap_label(ui, RichText::new(widgets::soft_breaks(&c.title)).strong());
-                action = row_icons(
-                    ui,
-                    &format!("Редактировать расписание: {}", c.title),
-                    &format!("Удалить расписание: {}", c.title),
+            } else {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("◈").monospace().color(theme::MINT));
+                    widgets::wrap_label(ui, RichText::new(widgets::soft_breaks(&c.title)).strong());
+                    action = row_icons(
+                        ui,
+                        &format!("Редактировать расписание: {}", c.title),
+                        &format!("Удалить расписание: {}", c.title),
+                    );
+                });
+            }
+            ui.add_space(8.0);
+            // Проект и агент (#2443): выбираются при создании, в списке
+            // раньше не показывались — контекст терялся.
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Проект:").color(theme::TEXT_DIM));
+                ui.label(RichText::new(&c.project).color(theme::TEXT));
+                ui.add_space(10.0);
+                ui.label(RichText::new("Агент:").color(theme::TEXT_DIM));
+                ui.label(
+                    RichText::new(crate::app::actor_label(
+                        c.agent.as_deref().unwrap_or("developer"),
+                    ))
+                    .color(theme::TEXT),
                 );
             });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
                 egui::Frame::new()
                     .fill(theme::alpha(theme::SURFACE_HIGHEST, 140))
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -272,7 +307,7 @@ impl App {
                         ui,
                         PageHead {
                             glyph: "⌘",
-                            eyebrow: "CRON  //  ПЛАНИРОВЩИК ЗАДАЧ",
+                            eyebrow: "ПЛАНИРОВЩИК ЗАДАЧ",
                             title: "Расписание",
                             count_text,
                             button_text: "+  Добавить",
@@ -302,7 +337,10 @@ impl App {
         {
             if self.crons.is_empty() {
                 ui.add_space(48.0);
-                ui.label(RichText::new("пусто").color(theme::TEXT_DIM));
+                ui.label(
+                    RichText::new("Пока пусто. Добавьте задачу кнопкой выше.")
+                        .color(theme::TEXT_DIM),
+                );
             }
             let mut edit: Option<CronRow> = None;
             let mut del: Option<String> = None;

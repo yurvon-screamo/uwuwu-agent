@@ -47,7 +47,9 @@ impl App {
         let lab = widgets::field_label(ui, "Пароль");
         let edit = egui::TextEdit::singleline(&mut self.login_password)
             .password(true)
-            .hint_text("Пароль")
+            // Приглушённая подсказка (#2443), иначе hint совпадает с
+            // введённым текстом по цвету и читается как значение.
+            .hint_text(egui::RichText::new("Пароль").color(theme::TEXT_DIM))
             .desired_width(f32::INFINITY);
         let resp = ui.add(edit).labelled_by(lab.id);
         let enter = resp.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter));
@@ -318,7 +320,12 @@ impl App {
                     .color(theme::TEXT),
             );
             ui.add_space(6.0);
-            ui.label(RichText::new("Проекты настраиваются на сервере").color(theme::TEXT_DIM));
+            ui.label(
+                RichText::new(
+                    "Проекты задаются в конфиге сервера: файл из UWUWU_SERVER_CONFIG, секции [[project]]",
+                )
+                .color(theme::TEXT_DIM),
+            );
         });
     }
 

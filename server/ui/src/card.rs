@@ -398,15 +398,16 @@ impl App {
     fn params_pr(ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         Self::param_row(ui, "PR", |ui, _lab| match &card.pr {
             Some(pr) => {
-                // Длинный URL рвётся по мягким точкам внутри ячейки
-                // (#2397-overflow-3, скрин владельца): голый hyperlink
-                // рисовал одну строку через всю страницу — Grid мерит
-                // ячейку по intrinsic-ширине ссылки, set_max_width
-                // заставляет Label враппиться в ячейке.
+                // Человекочитаемая подпись (#2443): полный URL с
+                // percent-encoded кириллицей занимал 5-6 строк;
+                // показываем «PR #N · owner/repo», ссылка ведёт на URL.
+                // Прочий длинный URL рвётся по мягким точкам внутри
+                // ячейки (#2397-overflow-3): set_max_width заставляет
+                // Label враппиться в ячейке.
                 ui.scope(|ui| {
                     ui.set_max_width(320.0);
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                    ui.hyperlink_to(crate::widgets::soft_breaks(pr), pr.clone())
+                    ui.hyperlink_to(crate::widgets::soft_breaks(&pr_link_label(pr)), pr.clone())
                         .rect
                 })
                 .inner
@@ -560,7 +561,7 @@ impl App {
                 return;
             }
             ui.add_space(10.0);
-            crate::widgets::eyebrow(ui, "◈", &format!("TASK  //  ЗАДАЧА-{}", card.number));
+            crate::widgets::eyebrow(ui, "◈", &format!("ЗАДАЧА-{}", card.number));
             ui.add_space(6.0);
             crate::widgets::wrap_label(
                 ui,
@@ -579,31 +580,13 @@ impl App {
                 card.result.clone()
             };
             if ui.available_width() >= 1000.0 {
-                // Две равные колонки (#2373): пропорциональную раскладку
-                // egui не умеет — scope с set_width ширину не держит.
-                // Панель «Итог» растягиваем до высоты «Параметров» (макет).
-                let mut itog_rect = egui::Rect::NOTHING;
-                let mut params_rect = egui::Rect::NOTHING;
+                // Две равные колонки (#2373). Панель «Итог» — естественной
+                // высоты (#2443): прежняя растяжка до высоты «Параметров»
+                // оставляла пустой чёрный прямоугольник под коротким итогом.
                 ui.columns(2, |cols| {
-                    itog_rect = self.section_panel(&mut cols[0], "Итог", &result_md);
-                    params_rect = self.card_params(&mut cols[1], &card);
+                    self.section_panel(&mut cols[0], "Итог", &result_md);
+                    self.card_params(&mut cols[1], &card);
                 });
-                if params_rect.height() > itog_rect.height() && itog_rect.is_finite() {
-                    let ext = egui::Rect::from_min_max(
-                        egui::pos2(itog_rect.left(), itog_rect.bottom()),
-                        egui::pos2(itog_rect.right(), params_rect.bottom()),
-                    );
-                    let painter = ui.painter();
-                    painter.rect_filled(
-                        ext,
-                        egui::CornerRadius::ZERO,
-                        theme::alpha(theme::SURFACE_LOW, 175),
-                    );
-                    let side = egui::Stroke::new(1.0, theme::BORDER);
-                    painter.line_segment([ext.left_top(), ext.left_bottom()], side);
-                    painter.line_segment([ext.right_top(), ext.right_bottom()], side);
-                    painter.line_segment([ext.left_bottom(), ext.right_bottom()], side);
-                }
             } else {
                 self.section_panel(ui, "Итог", &result_md);
                 ui.add_space(4.0);
@@ -636,6 +619,38 @@ const STATUS_PAIRS: [(uwuwu_domain::Status, &str); 15] = [
     (uwuwu_domain::Status::Wait, "Wait"),
     (uwuwu_domain::Status::Deleted, "Deleted"),
 ];
+
+/// Человекочитаемая подпись ссылки PR (#2443): «PR #2371 · owner/repo»
+/// из URL вида host/owner/repo/pull(s)/N; что не разобралось — URL
+/// целиком (разрыв по мягким точкам — у вызывающего).
+pub(crate) fn pr_link_label(url: &str) -> String {
+    let path = url
+        .split_once("://")
+        .map(|(_, rest)| rest.split_once('/').map(|(_, p)| p).unwrap_or(rest))
+        .unwrap_or(url)
+        .trim_matches('/');
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    for (i, seg) in segs.iter().enumerate() {
+        if (*seg == "pull" || *seg == "pulls") && i >= 2 {
+            if let Some(num) = segs.get(i + 1) {
+                if num.chars().all(|c| c.is_ascii_digit()) && !num.is_empty() {
+                    return format!("PR #{num} · {}/{}", segs[i - 2], segs[i - 1]);
+                }
+            }
+        }
+    }
+    // Прочий URL: декодированный (кириллица вместо %D0…) и обрезанный
+    // с многоточием в середине — полный текст остался в href (#2443).
+    let decoded = crate::widgets::percent_decode_display(url);
+    let chars: Vec<char> = decoded.chars().collect();
+    if chars.len() > 56 {
+        let head: String = chars[..38].iter().collect();
+        let tail: String = chars[chars.len() - 14..].iter().collect();
+        format!("{head}…{tail}")
+    } else {
+        decoded
+    }
+}
 
 /// Значение поля параметров или дефолт создания, когда поле пусто.
 fn param_or(value: &str, default: &str) -> String {
@@ -719,4 +734,27 @@ fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> 
             S::can_transition_with(current, *to, card.direct, depth)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pr_link_label;
+
+    #[test]
+    fn pr_link_label_shortens_pull_url() {
+        assert_eq!(
+            pr_link_label("https://github.com/yurvon-screamo/uwuwu-agent/pull/2371"),
+            "PR #2371 · yurvon-screamo/uwuwu-agent"
+        );
+        assert_eq!(
+            pr_link_label("https://git.example.com/owner/repo/pulls/42"),
+            "PR #42 · owner/repo"
+        );
+        // Не PR-URL — без изменений; относительный путь тоже разбирается.
+        assert_eq!(
+            pr_link_label("https://example.com/some/page"),
+            "https://example.com/some/page"
+        );
+        assert_eq!(pr_link_label("owner/repo/pull/7"), "PR #7 · owner/repo");
+    }
 }

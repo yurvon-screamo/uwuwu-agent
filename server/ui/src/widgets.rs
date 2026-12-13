@@ -47,10 +47,39 @@ pub fn soft_breaks(text: &str) -> String {
 /// (#2397-overflow-4, скрин владельца): родной autolink commonmark
 /// рисует первую строку ссылки уезжающей влево за панель, а явная
 /// форма врапается внутри (доказано снапшотом board-card).
+/// Человекочитаемый видимый текст ссылки (#2443): percent-encoded
+/// сегменты (%D0%90…) декодируются в UTF-8 для отображения; href при
+/// этом копируется дословно и переход не ломается.
+pub(crate) fn percent_decode_display(url: &str) -> String {
+    let bytes = url.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = |b: u8| -> Option<u8> {
+                match b {
+                    b'0'..=b'9' => Some(b - b'0'),
+                    b'a'..=b'f' => Some(b - b'a' + 10),
+                    b'A'..=b'F' => Some(b - b'A' + 10),
+                    _ => None,
+                }
+            };
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 pub fn soft_breaks_markdown(md: &str) -> String {
     fn emit_link(out: &mut String, url: &str) {
         out.push('[');
-        out.push_str(&soft_breaks(url));
+        out.push_str(&soft_breaks(&percent_decode_display(url)));
         out.push_str("](<");
         out.push_str(url);
         out.push_str(">)");
@@ -152,6 +181,27 @@ pub fn soft_breaks_markdown(md: &str) -> String {
                 }
             }
         }
+        if !in_fence && !in_code && ch == '[' && !in_link_text {
+            // Явная ссылка, у которой видимый текст — сам URL (#2443):
+            // выглядываем до ']' и, если текст начинается с http(s)://
+            // или www., декодируем percent-encoded его целиком, иначе
+            // кириллица в тексте ссылки остаётся сырыми %D0… строками.
+            let ahead: String = chars.clone().take_while(|c| *c != ']').take(500).collect();
+            if ahead.starts_with("http://")
+                || ahead.starts_with("https://")
+                || ahead.starts_with("www.")
+            {
+                out.push('[');
+                out.push_str(&soft_breaks(&percent_decode_display(&ahead)));
+                for _ in 0..ahead.chars().count() {
+                    chars.next();
+                }
+                in_link_text = true;
+                at_token_start = false;
+                at_line_start = false;
+                continue;
+            }
+        }
         if !in_fence && !in_code {
             if ch == '[' {
                 in_link_text = true;
@@ -199,7 +249,7 @@ pub fn pill(ui: &mut egui::Ui, text: &str, p: &Pill) -> egui::Response {
         .fill(p.bg)
         .stroke(Stroke::new(1.0, p.border))
         .corner_radius(CornerRadius::same(255))
-        .inner_margin(Margin::symmetric(8, 2))
+        .inner_margin(Margin::symmetric(8, 1))
         .show(ui, |ui| {
             // Extend: пилюля берёт естественную ширину текста, иначе в
             // horizontal_wrapped подпись ломается по буквам (#2370).
@@ -237,7 +287,7 @@ pub fn pill_pack(ui: &mut egui::Ui, max_w: f32, items: Vec<(String, Pill)>) {
             continue;
         }
         if i > 0 {
-            ui.add_space(6.0);
+            ui.add_space(4.0);
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -340,13 +390,27 @@ pub fn primary_button_enabled(
     if danger {
         return crate::icons::danger_primary_button(ui, text, name.unwrap_or(text), enabled);
     }
-    let btn = egui::Button::new(RichText::new(text).strong().color(theme::ON_MINT))
-        .fill(theme::MINT)
-        .stroke(Stroke::NONE)
+    // Disabled (#2443): add_enabled(false) глушит альфу MINT+ON_MINT в
+    // нечитаемое «болото» — рисуем явную приглушённую палитру и гейтим
+    // клик сами, виджет при этом остаётся доступным дереву.
+    let (fill, fg, stroke) = if enabled {
+        (theme::MINT, theme::ON_MINT, Stroke::NONE)
+    } else {
+        (
+            theme::alpha(theme::SURFACE_HIGHEST, 200),
+            theme::TEXT_DIM,
+            Stroke::new(1.0, theme::BORDER),
+        )
+    };
+    let btn = egui::Button::new(RichText::new(text).strong().color(fg))
+        .fill(fill)
+        .stroke(stroke)
         .corner_radius(CornerRadius::ZERO)
         .min_size(egui::vec2(0.0, 34.0));
-    let resp = ui.add_enabled(enabled, btn);
-    resp.accessible_name(name.unwrap_or(text)).clicked()
+    let resp = ui.add(btn);
+    let clicked = enabled && resp.clicked();
+    resp.accessible_name(name.unwrap_or(text));
+    clicked
 }
 
 /// Первичная кнопка с явным доступным именем (видимый текст — макетный).
@@ -623,9 +687,10 @@ pub fn modal_window(
             ui.painter().rect_filled(
                 rect,
                 CornerRadius::ZERO,
-                // Дим подложки смягчён до эталонного (A3 #2425);
-                // backdrop-blur у egui нет — остаток фиксируем в теле.
-                Color32::from_rgba_unmultiplied(0, 0, 0, 165),
+                // Дим подложки (#2443): альфа усилена с 165 — заголовки
+                // и счётчики доски просвечивали сквозь оверлей и
+                // отвлекали от диалога; backdrop-blur у egui нет.
+                Color32::from_rgba_unmultiplied(0, 0, 0, 205),
             );
             // Клик уходит в подложку, а не в приложение под модалкой.
             ui.allocate_rect(rect, Sense::click_and_drag());
@@ -743,6 +808,21 @@ mod tests {
             "хвостовая пунктуация не в href: {bare}"
         );
         assert_eq!(soft_breaks("короткое слово"), "короткое слово");
+        // Видимый текст bare-ссылки декодирован (#2443), href дословен.
+        let enc = soft_breaks_markdown("см. https://example.com/%D0%90%D0%B9%D1%82%D0%B8");
+        assert!(enc.contains("Айти"), "видимый текст декодирован: {enc}");
+        assert!(
+            enc.contains("](<https://example.com/%D0%90%D0%B9%D1%82%D0%B8>)"),
+            "href дословен: {enc}"
+        );
+        // Явная ссылка с URL-текстом: текст декодирован, dest дословен.
+        let expl =
+            soft_breaks_markdown("[https://example.com/%D0%90%D0%B9%D1%82%D0%B8](https://example.com/%D0%90%D0%B9%D1%82%D0%B8)");
+        assert!(expl.contains("Айти"), "явный текст декодирован: {expl}");
+        assert!(
+            expl.contains("](https://example.com/%D0%90%D0%B9%D1%82%D0%B8)"),
+            "явный href дословен: {expl}"
+        );
     }
 
     // Длина = числу символов: ширина текста в тестах упаковки известна точно.

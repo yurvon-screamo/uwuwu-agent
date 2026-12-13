@@ -55,16 +55,21 @@ pub(crate) fn text_combo(
 
 /// Однострочное текстовое поле модалки: подпись + ввод на всю ширину,
 /// опционально моноширинно и/или задизейблено (имя крона при правке).
+/// Подсказка (#2443) — явным приглушённым RichText: строковый hint
+/// красился override-цветом TEXT и не отличался от введённого текста.
 pub(crate) fn text_field(
     ui: &mut egui::Ui,
     label: &str,
     value: &mut String,
     mono: bool,
     enabled: bool,
+    hint: &str,
 ) {
     field(ui, label, |ui, lab| {
         ui.add_enabled_ui(enabled, |ui| {
-            let mut edit = egui::TextEdit::singleline(value).desired_width(f32::INFINITY);
+            let mut edit = egui::TextEdit::singleline(value)
+                .hint_text(egui::RichText::new(hint.to_string()).color(crate::theme::TEXT_DIM))
+                .desired_width(f32::INFINITY);
             if mono {
                 edit = edit.font(egui::FontId::monospace(13.0));
             }
