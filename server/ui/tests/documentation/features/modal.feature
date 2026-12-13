@@ -50,6 +50,8 @@
     Дано фикстура "goal-edit"
     Когда пользователь нажимает "Сохранить"
     Тогда сервер получил запрос "PATCH" "/api/projects/uwuwu/goals/1" с полем "title" равным "Довести UI до тестового контура"
+    И сервер получил запрос "PATCH" "/api/projects/uwuwu/goals/1" с полем "status" равным "open"
+    И сервер получил запрос "PATCH" "/api/projects/uwuwu/goals/1" с полем "body" равным ""
 
   Сценарий: удаление цели из модалки шлёт DELETE
     Дано фикстура "goal-edit"
@@ -68,6 +70,11 @@
     Дано фикстура "cron-edit"
     Когда пользователь нажимает "Сохранить"
     Тогда сервер получил запрос "PATCH" "/api/crons/night-check" с полем "title" равным "Ночная проверка"
+    И сервер получил запрос "PATCH" "/api/crons/night-check" с полем "name" равным "night-check"
+    И сервер получил запрос "PATCH" "/api/crons/night-check" с полем "schedule" равным "daily 03:00"
+    И сервер получил запрос "PATCH" "/api/crons/night-check" с полем "project" равным "uwuwu"
+    И сервер получил запрос "PATCH" "/api/crons/night-check" с полем "agent" равным "developer"
+    И сервер получил запрос "PATCH" "/api/crons/night-check" с полем "body" равным ""
 
   Сценарий: удаление крона из модалки шлёт DELETE
     Дано фикстура "cron-edit"

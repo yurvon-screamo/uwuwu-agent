@@ -22,9 +22,14 @@ fn src_text() -> String {
     {
         let entry = entry.expect("запись каталога src");
         if entry.path().extension().is_some_and(|e| e == "rs") {
-            text.push_str(
-                &std::fs::read_to_string(entry.path()).expect("файл продакшн-кода читается"),
-            );
+            let file = std::fs::read_to_string(entry.path()).expect("файл продакшн-кода читается");
+            // Тестовые модули в тех же файлах в поверхность продакшн-кода
+            // не входят: Window::new и source-символы меряются по прод-коду.
+            let prod = match file.find("\n#[cfg(test)]") {
+                Some(at) => &file[..at],
+                None => &file,
+            };
+            text.push_str(prod);
             text.push('\n');
         }
     }
@@ -230,10 +235,18 @@ fn snapshots_match_inventory_and_code_surface() {
         .find("pub fn modal_window")
         .expect("определение modal_window существует");
     let after_fn = &widgets_src[modal_fn_at + "pub fn modal_window".len()..];
-    let next_fn_at = after_fn
-        .find("\npub fn ")
-        .map(|i| modal_fn_at + "pub fn modal_window".len() + i)
-        .unwrap_or(widgets_src.len());
+    // Граница тела — следующая функция любого уровня видимости или
+    // начало #[cfg(test)]-модуля: Window::new ниже сигнатуры, но вне
+    // тела, гард не пропускает (остаток low раунда ревью фикса).
+    let next_fn_at = ["\npub fn ", "\npub(crate) fn ", "\nfn ", "\n#[cfg(test)]"]
+        .iter()
+        .filter_map(|needle| {
+            after_fn
+                .find(needle)
+                .map(|i| modal_fn_at + "pub fn modal_window".len() + i)
+        })
+        .min()
+        .unwrap_or_else(|| widgets_src.len());
     assert!(
         modal_fn_at < window_at && window_at < next_fn_at,
         "Window::new обязан жить внутри тела modal_window"
