@@ -726,6 +726,8 @@ async fn fast_track_from_draft_and_todo() {
             clock: Arc::new(SystemClock),
             writer,
         }),
+        prs: None,
+        project_repos: std::collections::HashMap::new(),
         wiki,
         sessions: sessions_router,
         search: Arc::new(SearchUseCase { semantic: None }),
@@ -6324,4 +6326,20 @@ async fn declared_return_form_matches_tool_call_reality() {
         receipt_number(&receipt) > 0,
         "квитанция без номера: {receipt}"
     );
+}
+
+#[tokio::test]
+async fn pr_status_without_project_repo_is_loud_refusal() {
+    // #2439: проект без repo в карте хаба — громкий отказ с подсказкой
+    // fallback, не тихая пустота; отказ проверяется до чтения карточки.
+    let (tools, _mem) = hub();
+    let err = call(
+        &tools,
+        "pr_status",
+        json!({ "number": 424242, "project": "uwuwu" }),
+    )
+    .await
+    .expect_err("без repo в карте — отказ");
+    assert!(err.contains("has no repo"), "{err}");
+    assert!(err.contains("fallback"), "{err}");
 }

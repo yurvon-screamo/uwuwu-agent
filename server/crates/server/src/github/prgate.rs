@@ -13,6 +13,9 @@ use uwuwu_usecase::{UsecaseError, UsecaseResult};
 pub struct GhPrGateway {
     token: String,
     http: reqwest::Client,
+    /// Общий defer-гейт квоты аккаунта (#2439): взводится по
+    /// Core/Secondary в `get`/`graphql`, замыкает `probe` в Deferred.
+    gate: std::sync::Arc<crate::gherr::RestDeferGate>,
 }
 
 /// owner/repo/number из URL PR (github.com/owner/repo/pull/N).
@@ -132,6 +135,13 @@ fn classify_base_fresh(pr: &Value, merge_parent: Option<&str>, current_tip: Opti
 
 impl GhPrGateway {
     pub fn new(token: String) -> Self {
+        Self::with_gate(
+            token,
+            std::sync::Arc::new(crate::gherr::RestDeferGate::new()),
+        )
+    }
+
+    pub fn with_gate(token: String, gate: std::sync::Arc<crate::gherr::RestDeferGate>) -> Self {
         Self {
             token,
             http: reqwest::Client::builder()
@@ -139,7 +149,16 @@ impl GhPrGateway {
                 .timeout(http_timeout())
                 .build()
                 .expect("reqwest client"),
+            gate,
         }
+    }
+
+    /// Взведение гейта из рантайм-backoff (`[github] gql_backoff_secs`,
+    /// #2439): Permission молчит внутри `arm`.
+    fn arm_gate(&self, fail: &crate::gherr::GhFail) {
+        let backoff =
+            std::time::Duration::from_secs(uwuwu_usecase::runtime_values::gql_backoff_secs());
+        self.gate.arm_with_warn(fail, backoff);
     }
 
     async fn get(&self, path: &str) -> UsecaseResult<(reqwest::StatusCode, Value)> {
@@ -153,6 +172,11 @@ impl GhPrGateway {
             .map_err(|e| UsecaseError::Pr(format!("transport {path}: {e}")))?;
         let status = resp.status();
         let headers = resp.headers().clone();
+        // Точка взведения гейта (#2439): классификация заголовков до
+        // декодера; дальше прежний путь ошибки через decode_response.
+        if let Some(fail) = crate::gherr::classify(status, &headers) {
+            self.arm_gate(&fail);
+        }
         let text = resp
             .text()
             .await
@@ -173,6 +197,9 @@ impl GhPrGateway {
             .map_err(|e| UsecaseError::Pr(format!("graphql transport: {e}")))?;
         let status = resp.status();
         let headers = resp.headers().clone();
+        if let Some(fail) = crate::gherr::classify(status, &headers) {
+            self.arm_gate(&fail);
+        }
         let text = resp
             .text()
             .await
@@ -182,6 +209,7 @@ impl GhPrGateway {
             return Err(UsecaseError::Pr(format!("pr gate graphql: HTTP {status}")));
         }
         if let Some(fail) = crate::gherr::classify_gql_errors(&body) {
+            self.arm_gate(&fail);
             return Err(UsecaseError::Pr(format!("pr gate graphql: {fail}")));
         }
         if let Some(errors) = body["errors"].as_array().filter(|e| !e.is_empty()) {
@@ -365,9 +393,9 @@ fn pick_branch_pr(items: &[(u64, bool)]) -> Option<u64> {
         .map(|(n, _)| *n)
 }
 
-#[async_trait]
-impl PrGateway for GhPrGateway {
-    async fn probe(
+impl GhPrGateway {
+    /// Внутренняя проба без defer-гейта: прежнее тело `probe` (#2439).
+    async fn probe_inner(
         &self,
         project_repo: &str,
         pr_url: Option<&str>,
@@ -397,7 +425,7 @@ impl PrGateway for GhPrGateway {
         })
     }
 
-    async fn merge(&self, project_repo: &str, pr_url: &str) -> UsecaseResult<()> {
+    async fn merge_inner(&self, project_repo: &str, pr_url: &str) -> UsecaseResult<()> {
         let Some((owner, repo, number)) = parse_pr_url(pr_url) else {
             return Err(UsecaseError::Pr(format!(
                 "мерж: PR-URL не парсится: {pr_url}"
@@ -428,6 +456,43 @@ impl PrGateway for GhPrGateway {
         }
         let _ = project_repo;
         Ok(())
+    }
+}
+
+#[async_trait]
+impl PrGateway for GhPrGateway {
+    /// Проба с defer-гейтом (#2439): взведённый гейт замыкает вход без
+    /// сети; Err при взведённом на момент возврата гейте превращается
+    /// в тот же `Deferred`. Гонка «Permission vs конкурентный arm»
+    /// принята осознанно: один тик ждёт вместо bounce, после reset
+    /// Permission выходит наружу.
+    async fn probe(
+        &self,
+        project_repo: &str,
+        pr_url: Option<&str>,
+        branch: Option<&str>,
+    ) -> UsecaseResult<PrProbe> {
+        let cell_url = pr_url.filter(|u| !u.is_empty()).map(str::to_string);
+        if let Some(state) = self.gate.deferred_state(std::time::Instant::now()) {
+            return Ok(PrProbe {
+                state,
+                url: cell_url,
+            });
+        }
+        match self.probe_inner(project_repo, pr_url, branch).await {
+            Ok(probe) => Ok(probe),
+            Err(e) => match self.gate.deferred_state(std::time::Instant::now()) {
+                Some(state) => Ok(PrProbe {
+                    state,
+                    url: cell_url,
+                }),
+                None => Err(e),
+            },
+        }
+    }
+
+    async fn merge(&self, project_repo: &str, pr_url: &str) -> UsecaseResult<()> {
+        self.merge_inner(project_repo, pr_url).await
     }
 }
 
