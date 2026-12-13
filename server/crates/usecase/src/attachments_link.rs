@@ -82,3 +82,7 @@ impl AttachmentUseCase {
             .collect())
     }
 }
+
+#[cfg(test)]
+#[path = "attachments_link_tests.rs"]
+mod attachments_link_tests;

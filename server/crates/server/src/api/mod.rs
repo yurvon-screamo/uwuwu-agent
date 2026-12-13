@@ -1,5 +1,6 @@
 //! HTTP/MCP-presentation: health/статус, JSON-RPC streamable HTTP, инструменты.
 
+pub(crate) mod attachment_ids;
 mod http;
 pub(crate) mod login;
 #[cfg(test)]
@@ -11,6 +12,7 @@ mod tools;
 pub mod ui;
 pub(crate) mod ui_attachments;
 pub(crate) mod ui_card;
+pub(crate) mod ui_comment;
 pub(crate) mod ui_crons;
 pub(crate) mod ui_goals;
 pub(crate) mod ui_repair;

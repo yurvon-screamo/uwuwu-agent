@@ -263,6 +263,10 @@ async fn read_bounded(
 mod s3_get_tests;
 
 #[cfg(test)]
+#[path = "s3_attachment_tests.rs"]
+mod s3_attachment_tests;
+
+#[cfg(test)]
 #[async_trait]
 impl BlobStore for MemoryBlobStore {
     async fn put(&self, key: &BlobKey, content_type: &str, bytes: &[u8]) -> UsecaseResult<()> {

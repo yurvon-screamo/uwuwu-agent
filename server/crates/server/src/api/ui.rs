@@ -40,7 +40,7 @@ pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route(
             "/api/tasks/{n}/comments",
-            post(super::ui_write::post_comment),
+            post(super::ui_comment::post_comment),
         )
         .route(
             "/api/attachments",
@@ -224,15 +224,11 @@ async fn create_task(
     };
     // Вложения: битые/чужие/привязанные id отклоняются до записи задачи
     // (#2374); привязка — тем же сабмитом сразу после создания.
-    let attachment_ids = match super::ui_attachments::parse_attachment_ids(&b.attachment_ids) {
-        Ok(ids) => ids,
-        Err(e) => return err(StatusCode::BAD_REQUEST, &e),
-    };
-    if let Err(resp) =
-        super::ui_attachments::validate_ids(&ui.attachments, &attachment_ids, &p).await
-    {
-        return resp;
-    }
+    let attachment_ids =
+        match super::attachment_ids::authorize_ids(&ui.attachments, &b.attachment_ids, &p).await {
+            Ok(ids) => ids,
+            Err(resp) => return resp,
+        };
     // Явные statement/result побеждают расщепление компонованного body (#2373).
     let (split_statement, split_result) =
         uwuwu_domain::split_body(b.body.as_deref().unwrap_or_default());
@@ -251,7 +247,7 @@ async fn create_task(
     match crate::board::scoped_actor("owner", ui.writer.create(&p, spec)).await {
         Ok(r) => {
             let mut body = json!({ "number": r.number, "status": "Analys" });
-            if let Some(warning) = super::ui_attachments::link_ids(
+            if let Some(warning) = super::attachment_ids::link_ids(
                 &ui.attachments,
                 &attachment_ids,
                 r.number as i64,

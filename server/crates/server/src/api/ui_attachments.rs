@@ -15,48 +15,6 @@ use std::sync::Arc;
 use uwuwu_domain::AttachmentId;
 use uwuwu_usecase::{AttachmentState, AttachmentUseCase, UsecaseError};
 
-/// Разбор `attachment_ids` пишущих путей: битый uuid — отказ до записи.
-pub(crate) fn parse_attachment_ids(raw: &Option<Vec<String>>) -> Result<Vec<AttachmentId>, String> {
-    let Some(raw) = raw else {
-        return Ok(Vec::new());
-    };
-    raw.iter()
-        .map(|s| AttachmentId::parse(s).ok_or_else(|| format!("attachment_id «{s}» is not a uuid")))
-        .collect()
-}
-
-/// Предварительная проверка ссылочности до мутации носителя (400).
-pub(crate) async fn validate_ids(
-    att: &AttachmentUseCase,
-    ids: &[AttachmentId],
-    project: &str,
-) -> Result<(), axum::response::Response> {
-    if ids.is_empty() {
-        return Ok(());
-    }
-    att.validate_linkable(ids, project)
-        .await
-        .map_err(|e| err(StatusCode::BAD_REQUEST, &e.to_string()))
-}
-
-/// Привязка после успешной записи носителя: отказ линковки не откатывает
-/// уже записанное (план, single-owner контур) — возвращается warning.
-pub(crate) async fn link_ids(
-    att: &AttachmentUseCase,
-    ids: &[AttachmentId],
-    task: i64,
-    comment: Option<i64>,
-    project: &str,
-) -> Option<String> {
-    if ids.is_empty() {
-        return None;
-    }
-    match att.link(ids, task, comment, project).await {
-        Ok(()) => None,
-        Err(e) => Some(format!("вложения не привязаны: {e}")),
-    }
-}
-
 fn percent_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for b in value.bytes() {

@@ -54,6 +54,39 @@ pub(crate) struct PatchTaskBody {
     attachment_ids: Option<Vec<String>>,
 }
 
+/// Строгая валидация полей патча до любых мутаций (Common-1 ревью):
+/// неизвестный статус/depth/kind отклоняется, а не молча теряется.
+fn validate_patch_fields(
+    b: &PatchTaskBody,
+) -> Result<
+    (
+        Option<Status>,
+        Option<uwuwu_domain::Depth>,
+        Option<uwuwu_domain::TaskType>,
+    ),
+    String,
+> {
+    let status = match b.status.as_deref() {
+        Some(raw) => match parse_status_strict(raw) {
+            Some(s) => Some(s),
+            None => return Err(format!("неизвестный статус «{raw}»")),
+        },
+        None => None,
+    };
+    let depth = match b.depth.as_deref() {
+        Some(raw) => Some(uwuwu_usecase::parse_depth_strict(raw)?),
+        None => None,
+    };
+    let kind = match b.kind.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => match uwuwu_usecase::parse_task_type(raw) {
+            Some(k) => Some(k),
+            None => return Err(format!("неизвестный тип «{raw}»")),
+        },
+        _ => None,
+    };
+    Ok((status, depth, kind))
+}
+
 pub(crate) async fn patch_task(
     State(state): State<Arc<AppState>>,
     Path(n): Path<i64>,
@@ -72,66 +105,22 @@ pub(crate) async fn patch_task(
     };
     // Вложения причины (#2374): проверка до любой мутации, привязка
     // после — к задаче и (если причина записана комментарием) к нему.
-    let attachment_ids = match super::ui_attachments::parse_attachment_ids(&b.attachment_ids) {
-        Ok(ids) => ids,
+    let attachment_ids =
+        match super::attachment_ids::authorize_ids(&ui.attachments, &b.attachment_ids, &project)
+            .await
+        {
+            Ok(ids) => ids,
+            Err(resp) => return resp,
+        };
+    let (status, depth, kind) = match validate_patch_fields(&b) {
+        Ok(v) => v,
         Err(e) => return err(StatusCode::BAD_REQUEST, &e),
-    };
-    if let Err(resp) =
-        super::ui_attachments::validate_ids(&ui.attachments, &attachment_ids, &project).await
-    {
-        return resp;
-    }
-    // Строгая валидация до любых мутаций (Common-1 ревью).
-    let status = match b.status.as_deref() {
-        Some(raw) => match parse_status_strict(raw) {
-            Some(s) => Some(s),
-            None => {
-                return err(
-                    StatusCode::BAD_REQUEST,
-                    &format!("неизвестный статус «{raw}»"),
-                )
-            }
-        },
-        None => None,
-    };
-    let depth = match b.depth.as_deref() {
-        Some(raw) => match uwuwu_usecase::parse_depth_strict(raw) {
-            Ok(d) => Some(d),
-            Err(e) => return err(StatusCode::BAD_REQUEST, &e),
-        },
-        None => None,
-    };
-    let kind = match b.kind.as_deref() {
-        Some(raw) if !raw.trim().is_empty() => match uwuwu_usecase::parse_task_type(raw) {
-            Some(k) => Some(k),
-            None => return err(StatusCode::BAD_REQUEST, &format!("неизвестный тип «{raw}»")),
-        },
-        _ => None,
     };
     if b.override_status == Some(true) {
         let Some(status) = status else {
             return err(StatusCode::BAD_REQUEST, "override_status без status");
         };
-        return match ui.pg.override_status(n as u64, status, "owner").await {
-            Ok(Repair::Done) => {
-                let mut body = json!({ "number": n, "status": uwuwu_usecase::status_name(status) });
-                if let Some(warning) = super::ui_attachments::link_ids(
-                    &ui.attachments,
-                    &attachment_ids,
-                    n,
-                    None,
-                    &project,
-                )
-                .await
-                {
-                    body["attachments_warning"] = json!(warning);
-                }
-                ok(body)
-            }
-            Ok(Repair::NotFound) => err(StatusCode::NOT_FOUND, &format!("task #{n}")),
-            Ok(_) => err(StatusCode::BAD_REQUEST, "override не применён"),
-            Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
-        };
+        return apply_override(&ui, n, status, &attachment_ids, &project).await;
     }
     // Текст ответа до мутации: после успешного перехода записывается
     // комментарием владельца (#2395, слово владельца: ответы из модалок —
@@ -156,10 +145,8 @@ pub(crate) async fn patch_task(
             let mut answer_comment: Option<i64> = None;
             if !receipt.owner_answer_ignored {
                 if let Some(text) = answer_text.filter(|t| !t.trim().is_empty()) {
-                    match ui.pg.post_comment_as(n as u64, &text, "owner", None).await {
-                        Ok(posted) => {
-                            answer_comment = posted.database_id.map(|v| v as i64);
-                        }
+                    match super::ui_comment::post_answer_comment(&ui, n, &text).await {
+                        Ok(id) => answer_comment = id,
                         Err(e) => {
                             return ok(json!({
                                 "number": n,
@@ -171,7 +158,7 @@ pub(crate) async fn patch_task(
                 }
             }
             let mut body = json!({ "number": n, "updated": true });
-            if let Some(warning) = super::ui_attachments::link_ids(
+            if let Some(warning) = super::attachment_ids::link_ids(
                 &ui.attachments,
                 &attachment_ids,
                 n,
@@ -188,71 +175,27 @@ pub(crate) async fn patch_task(
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub(crate) struct CommentBody {
-    text: String,
-    reply_to: Option<String>,
-    attachment_ids: Option<Vec<String>>,
-}
-
-pub(crate) async fn post_comment(
-    State(state): State<Arc<AppState>>,
-    Path(n): Path<i64>,
-    headers: HeaderMap,
-    Json(b): Json<CommentBody>,
+/// Override-ветка патча (#2374: вложения линкуются и здесь).
+async fn apply_override(
+    ui: &super::ui::UiState,
+    n: i64,
+    status: Status,
+    attachment_ids: &[uwuwu_domain::AttachmentId],
+    project: &str,
 ) -> axum::response::Response {
-    if !gate(&state, &headers) {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized");
-    }
-    let Some(ui) = ui(&state) else {
-        return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
-    };
-    let project = match project_of(&ui, n).await {
-        Some(p) => p,
-        None => return err(StatusCode::NOT_FOUND, &format!("task #{n}")),
-    };
-    // Вложения комментария (#2374): проверка до записи носителя.
-    let attachment_ids = match super::ui_attachments::parse_attachment_ids(&b.attachment_ids) {
-        Ok(ids) => ids,
-        Err(e) => return err(StatusCode::BAD_REQUEST, &e),
-    };
-    if let Err(resp) =
-        super::ui_attachments::validate_ids(&ui.attachments, &attachment_ids, &project).await
-    {
-        return resp;
-    }
-    let reply_to = match b.reply_to.as_deref() {
-        Some(raw) => match raw.trim().parse::<i64>() {
-            Ok(v) => Some(v),
-            Err(_) => {
-                return err(
-                    StatusCode::BAD_REQUEST,
-                    &format!("reply_to «{raw}» не является id комментария"),
-                )
-            }
-        },
-        None => None,
-    };
-    match ui
-        .pg
-        .post_comment_as(n as u64, &b.text, "owner", reply_to)
-        .await
-    {
-        Ok(posted) => {
-            let mut body = json!({ "id": posted.database_id, "node_id": posted.node_id });
-            if let Some(warning) = super::ui_attachments::link_ids(
-                &ui.attachments,
-                &attachment_ids,
-                n,
-                posted.database_id.map(|v| v as i64),
-                &project,
-            )
-            .await
+    match ui.pg.override_status(n as u64, status, "owner").await {
+        Ok(Repair::Done) => {
+            let mut body = json!({ "number": n, "status": uwuwu_usecase::status_name(status) });
+            if let Some(warning) =
+                super::attachment_ids::link_ids(&ui.attachments, attachment_ids, n, None, project)
+                    .await
             {
                 body["attachments_warning"] = json!(warning);
             }
             ok(body)
         }
-        Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
+        Ok(Repair::NotFound) => err(StatusCode::NOT_FOUND, &format!("task #{n}")),
+        Ok(_) => err(StatusCode::BAD_REQUEST, "override не применён"),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
