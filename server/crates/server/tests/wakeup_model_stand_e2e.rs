@@ -111,6 +111,41 @@ async fn session_model(http: &reqwest::Client, mock_port: u16, session: &str) ->
     resp.json::<Value>().await.expect("GET session JSON")["model"].clone()
 }
 
+/// Plain-ход мока завершается отложенной задачей (step_ms): она двигает
+/// updated_ms ВПЕРЁД после спавн-промпта. Комментарий, отправленный в
+/// это окно, навсегда младше активности — срез #1204 навсегда считает
+/// его своим эхом. Ждём устоявшейся активности (updated стабилен между
+/// двумя пробами), и только потом постим первый коммент.
+async fn wait_session_activity_settled(http: &reqwest::Client, mock_port: u16, session: &str) {
+    let mut last_updated: Option<u64> = None;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let resp = http
+            .get(format!(
+                "http://127.0.0.1:{mock_port}/api/session/{session}"
+            ))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .expect("GET session (activity settle)");
+        let updated = resp
+            .json::<Value>()
+            .await
+            .expect("GET session JSON (activity settle)")["time"]["updated"]
+            .as_u64()
+            .unwrap_or(0);
+        if last_updated == Some(updated) && updated > 0 {
+            return;
+        }
+        last_updated = Some(updated);
+        assert!(
+            Instant::now() < deadline,
+            "активность сессии не устоялась — plain-ход мока не завершён"
+        );
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+}
+
 #[tokio::test]
 async fn wakeup_switches_stale_live_session_model_before_prompt() {
     if !e2e_enabled() {
@@ -324,39 +359,7 @@ async fn wakeup_without_variant_does_not_loop_model_switch() {
         spawned["variant"], "default",
         "живая форма модели без #variant: {spawned}"
     );
-    // Plain-ход мока завершается отложенной задачей (step_ms): она двигает
-    // updated_ms ВПЕРЁД после спавн-промпта. Комментарий, отправленный в
-    // это окно, навсегда младше активности — срез #1204 навсегда считает
-    // его своим эхом. Ждём устоявшейся активности (updated стабилен
-    // между двумя пробами), и только потом постим первый коммент.
-    let mut last_updated: Option<u64> = None;
-    let settle_deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        let resp = http
-            .get(format!(
-                "http://127.0.0.1:{}/api/session/{session}",
-                stand.mock_port
-            ))
-            .timeout(Duration::from_secs(5))
-            .send()
-            .await
-            .expect("GET session (activity settle)");
-        let updated = resp
-            .json::<Value>()
-            .await
-            .expect("GET session JSON (activity settle)")["time"]["updated"]
-            .as_u64()
-            .unwrap_or(0);
-        if last_updated == Some(updated) && updated > 0 {
-            break;
-        }
-        last_updated = Some(updated);
-        assert!(
-            Instant::now() < settle_deadline,
-            "активность сессии не устоялась — plain-ход мока не завершён"
-        );
-        tokio::time::sleep(Duration::from_millis(700)).await;
-    }
+    wait_session_activity_settled(&http, stand.mock_port, &session).await;
 
     for text in ["первый коммент", "второй коммент"] {
         let comment = mcp_call(
