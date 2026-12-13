@@ -90,6 +90,18 @@ pub(crate) struct BoardQuery {
     closed: Option<String>,
 }
 
+/// Форма {name, description} общего списка (#2416): у конфиг-проектов
+/// описание пустое (реестр наполняет #2424); несколько досок одного
+/// проекта не плодят дублей в списке.
+fn project_rows(boards: &[(String, String)]) -> Vec<Value> {
+    let mut seen = std::collections::BTreeSet::new();
+    boards
+        .iter()
+        .filter(|(p, _)| seen.insert(p.clone()))
+        .map(|(p, _)| json!({ "name": p, "description": "" }))
+        .collect()
+}
+
 async fn list_projects(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -100,17 +112,7 @@ async fn list_projects(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    // Форма {name, description} (#2416): у конфиг-проектов описание
-    // пустое (реестр наполняет #2424); несколько досок одного проекта
-    // не плодят дублей в общем списке.
-    let mut seen = std::collections::BTreeSet::new();
-    let projects: Vec<Value> = ui
-        .boards
-        .iter()
-        .filter(|(p, _)| seen.insert(p.clone()))
-        .map(|(p, _)| json!({ "name": p, "description": "" }))
-        .collect();
-    ok(json!({ "projects": projects }))
+    ok(json!({ "projects": project_rows(&ui.boards) }))
 }
 
 async fn board_view(
@@ -237,4 +239,26 @@ pub(crate) async fn project_of(ui: &UiState, number: i64) -> Option<String> {
         .await
         .ok()??;
     Some(row.get("project"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::project_rows;
+
+    /// #2416: форма списка — оба поля, дубли досок одного проекта
+    /// схлопнуты, порядок первого появления сохранён.
+    #[test]
+    fn project_rows_shape_and_dedup() {
+        let boards = vec![
+            ("uwuwu".to_string(), "Задачи uwuwu".to_string()),
+            ("foilcap".to_string(), "Задачи foilcap".to_string()),
+            ("uwuwu".to_string(), "Вторая доска".to_string()),
+        ];
+        let rows = project_rows(&boards);
+        assert_eq!(rows.len(), 2, "дубль проекта схлопнут: {rows:?}");
+        assert_eq!(rows[0]["name"], "uwuwu");
+        assert_eq!(rows[0]["description"], "", "у конфиг-проекта пустое");
+        assert_eq!(rows[1]["name"], "foilcap");
+        assert_eq!(rows[1]["description"], "");
+    }
 }
