@@ -313,3 +313,7 @@ pub(crate) async fn abort_task(
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }
+
+#[cfg(test)]
+#[path = "ui_repair_tests.rs"]
+mod ui_repair_tests;

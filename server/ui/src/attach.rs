@@ -206,7 +206,12 @@ impl App {
         let target = if self.reason_modal.open {
             AttachTarget::Reason
         } else if self.new_task.open {
-            AttachTarget::NewStatement
+            // Двухпольная модалка (ревью раунда 2 Common-1): сфокусированное
+            // из её полей побеждает дефолт; фокус вне модалки — дефолт.
+            match self.attach_focus {
+                Some(t @ (AttachTarget::NewStatement | AttachTarget::NewResult)) => t,
+                _ => AttachTarget::NewStatement,
+            }
         } else if self.goal_modal.open {
             AttachTarget::GoalBody
         } else if self.cron_modal.open {
@@ -338,6 +343,9 @@ pub(crate) fn attach_field_widget(
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         if crate::widgets::ghost_button(ui, "Прикрепить файл") {
+            // Кнопка заявляет своё поле целью paste-маршрутизации:
+            // файл из пикера прилетит именно сюда, а не в дефолт (Common-1).
+            *focus = Some(target);
             #[cfg(target_arch = "wasm32")]
             crate::web_transport::open_file_picker(ctx.tx.clone());
         }

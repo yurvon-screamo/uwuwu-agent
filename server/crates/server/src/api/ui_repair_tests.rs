@@ -1,0 +1,165 @@
+//! Пин линковки вложений в repair-обработчиках (#2374 ревью Low-1):
+//! DELETE с причиной и attachment_ids линкует вложение к удалённой
+//! задаче и её комментарию-причине. Живой PostgreSQL из
+//! TEST_DATABASE_URL (как board_pg тесты); без него — скип вне CI.
+
+use crate::api::test_support::{
+    blob_limits, models_fixture, StubCronState, StubSessions, StubState, StubWiki,
+};
+use crate::api::ui::UiState;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use serde_json::json;
+use std::sync::Arc;
+use tower::ServiceExt;
+use uwuwu_usecase::{TaskBoardRepo, TaskWriteUseCase};
+
+fn stand_env() -> Option<String> {
+    match std::env::var("TEST_DATABASE_URL") {
+        Ok(v) if !v.trim().is_empty() => Some(v),
+        _ => {
+            if std::env::var_os("CI").is_some() {
+                panic!("TEST_DATABASE_URL обязателен под CI (PG-тесты #2374)");
+            }
+            None
+        }
+    }
+}
+
+#[tokio::test]
+async fn delete_with_attachment_links_to_task_and_reason_comment() {
+    let Some(url) = stand_env() else {
+        return;
+    };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dbname = format!("uwuwu_del_{}_{nanos}", std::process::id());
+    let admin = crate::db::open_pool(&url).expect("admin pool");
+    {
+        let client = admin.get().await.expect("admin client");
+        client
+            .execute(&format!("CREATE DATABASE \"{dbname}\""), &[])
+            .await
+            .expect("create test database");
+    }
+    admin.close();
+    let test_url = {
+        let (base, query) = match url.find('?') {
+            Some(i) => (&url[..i], &url[i..]),
+            None => (&url[..], ""),
+        };
+        format!(
+            "{}/{dbname}{query}",
+            &base[..base.rfind('/').expect("db path")]
+        )
+    };
+    crate::db::migrations::migrate(&test_url)
+        .await
+        .expect("миграции");
+    let pool = crate::db::open_pool(&test_url).expect("test pool");
+    let pg = Arc::new(crate::board::PostgresBoard::new(
+        pool.clone(),
+        vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+    ));
+
+    async {
+        let task = pg
+            .create_issue(
+                "Задачи uwuwu",
+                "uwuwu",
+                "Удаление с вложением",
+                "## Постановка\n\nТело.",
+                Some("Feature"),
+            )
+            .await
+            .expect("create task");
+        let store: Arc<dyn uwuwu_usecase::BlobStore> =
+            Arc::new(crate::s3::MemoryBlobStore::default());
+        let att = Arc::new(uwuwu_usecase::AttachmentUseCase::ready(
+            store,
+            pg.clone(),
+            blob_limits(),
+            "https://example.test".to_string(),
+        ));
+        let placed = att
+            .place("shot.png", b"\x89PNG-del", "uwuwu", None, "owner")
+            .await
+            .expect("place hanging");
+        let sessions = Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+            StubSessions,
+        )));
+        let clock: Arc<dyn uwuwu_usecase::Clock> = Arc::new(crate::clock::SystemClock);
+        let writer = Arc::new(TaskWriteUseCase {
+            board: pg.clone(),
+            fields: pg.clone(),
+            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+            clock: clock.clone(),
+            state: Arc::new(StubState),
+        });
+        let crons = Arc::new(uwuwu_usecase::CronUseCase::new(
+            Arc::new(StubWiki),
+            sessions.clone(),
+            clock.clone(),
+            Arc::new(models_fixture()),
+            Default::default(),
+            7,
+            Arc::new(StubCronState::default()),
+        ));
+        let ui_state = Arc::new(UiState {
+            pg: pg.clone(),
+            writer,
+            sessions,
+            wiki: Arc::new(StubWiki),
+            crons,
+            attachments: att.clone(),
+            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+        });
+        let state = Arc::new(crate::api::http::AppState {
+            mode: "test",
+            wiki_db: None,
+            gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
+            login_password: None,
+            ui: Some(ui_state),
+            attachments: Some(att.clone()),
+        });
+        let app = crate::api::http::router(state);
+        let url_text = att.public_url(&placed.id).expect("url");
+        let payload = json!({
+            "reason": format!("![shot.png]({url_text})"),
+            "attachment_ids": [placed.id.as_str()],
+        });
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/tasks/{task}"))
+                    .header("cookie", "oc_gate=test-hash")
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .expect("delete service");
+        assert_eq!(res.status(), StatusCode::OK, "delete с вложением");
+        let linked = att.list_for_task(task as i64).await.expect("list");
+        assert_eq!(linked.len(), 1, "вложение связано с удалённой задачей");
+        assert_eq!(linked[0].id, placed.id);
+        assert!(
+            linked[0].comment_id.is_some(),
+            "линковка к комментарию-причине"
+        );
+    }
+    .await;
+    if let Ok(admin) = crate::db::open_pool(&url) {
+        if let Ok(client) = admin.get().await {
+            let _ = client
+                .execute(
+                    &format!("DROP DATABASE IF EXISTS \"{dbname}\" WITH (FORCE)"),
+                    &[],
+                )
+                .await;
+        }
+    }
+}
