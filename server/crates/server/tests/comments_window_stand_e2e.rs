@@ -197,7 +197,12 @@ async fn comments_window_over_the_wire() {
     let start = card.find("body_bytes: ").expect("fm") + "body_bytes: ".len();
     let line_end = start + card[start..].find('\n').expect("конец строки");
     let declared: usize = card[start..line_end].parse().expect("целое");
-    assert_eq!(card[line_end + 2..tail_at].len(), declared, "тело: {card}");
+    let rstart = card.find("result_bytes: ").expect("fm несёт result_bytes");
+    let rline_end = rstart
+        + card[rstart..]
+            .find('\n')
+            .expect("конец строки result_bytes");
+    assert_eq!(card[rline_end + 2..tail_at].len(), declared, "тело: {card}");
 
     // Окно за концом ленты называет границы, а не молчит.
     let (is_error, card) = get_window(

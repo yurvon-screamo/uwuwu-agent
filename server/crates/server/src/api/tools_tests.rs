@@ -1620,16 +1620,22 @@ async fn task_edit_turns_an_existing_row_into_fast_depth() {
         .expect("task_get ок");
     assert!(card.contains("depth: fast"), "depth on carrier: {card}");
 
-    // возврат в работу и укороченный контур с текущей стадии
-    for status in ["In Progress", "Result review"] {
-        call(
-            &tools,
-            "task_edit",
-            json!({ "project": "uwuwu", "number": n, "status": status }),
-        )
-        .await
-        .expect("phase {status} считает флаг с носителя");
-    }
+    // возврат в работу (из NA — только с ключом владельца в источник)
+    // и укороченный контур с текущей стадии
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "In Progress", "owner_answer": "владелец: ок" }),
+    )
+    .await
+    .expect("phase In Progress считает флаг с носителя");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "Result review" }),
+    )
+    .await
+    .expect("phase Result review считает флаг с носителя");
     call(
         &tools,
         "task_edit",
@@ -2486,9 +2492,14 @@ async fn task_get_declares_body_bytes_and_comments_window_on_overflow() {
     let declared: usize = card[start..line_end].parse().expect("body_bytes — целое");
     let boundary = format!("\n\n--- comments (latest {window} of 12) ---");
     let body_end = card.find(&boundary).expect("граница хвоста коментов");
-    // после строки body_bytes в fm идёт пустая строка (\n\n) — тело с неё
+    // тело начинается после fm-блока: последняя fm-строка — result_bytes (#2373)
+    let rstart = card.find("result_bytes: ").expect("fm несёт result_bytes");
+    let rline_end = rstart
+        + card[rstart..]
+            .find('\n')
+            .expect("конец строки result_bytes");
     assert_eq!(
-        card[line_end + 2..body_end].len(),
+        card[rline_end + 2..body_end].len(),
         declared,
         "срез тела == заявленному body_bytes: {card}"
     );
@@ -2625,8 +2636,15 @@ async fn task_get_comments_next_window_without_duplicates() {
     let start = second.find("body_bytes: ").expect("fm") + "body_bytes: ".len();
     let line_end = start + second[start..].find('\n').expect("конец строки");
     let declared: usize = second[start..line_end].parse().expect("целое");
+    let rstart = second
+        .find("result_bytes: ")
+        .expect("fm несёт result_bytes");
+    let rline_end = rstart
+        + second[rstart..]
+            .find('\n')
+            .expect("конец строки result_bytes");
     assert_eq!(
-        second[line_end + 2..tail_at].len(),
+        second[rline_end + 2..tail_at].len(),
         declared,
         "тело: {second}"
     );
@@ -2846,7 +2864,12 @@ async fn task_get_body_bytes_counts_utf8_bytes_not_chars_on_astral_emoji() {
     let start = card.find("body_bytes: ").expect("fm несёт body_bytes") + "body_bytes: ".len();
     let line_end = start + card[start..].find('\n').expect("конец строки body_bytes");
     let declared: usize = card[start..line_end].parse().expect("body_bytes — целое");
-    let slice = &card[line_end + 2..];
+    let rstart = card.find("result_bytes: ").expect("fm несёт result_bytes");
+    let rline_end = rstart
+        + card[rstart..]
+            .find('\n')
+            .expect("конец строки result_bytes");
+    let slice = &card[rline_end + 2..];
     assert_ne!(
         slice.chars().count(),
         slice.len(),
@@ -4660,7 +4683,8 @@ async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
     );
 }
 
-/// Строка в Needs attention для проб #1619: вопрос ушёл из Design.
+/// Строка в Needs attention для проб #1619: вопрос ушёл из In Progress
+/// (стадия-источник — единственная точка возврата с ключом владельца).
 async fn needs_attention_task(tools: &ToolHub) -> u64 {
     needs_attention_named(tools, "ответ через чат").await
 }
@@ -4687,9 +4711,9 @@ async fn needs_attention_named(tools: &ToolHub, title: &str) -> u64 {
     n
 }
 
-/// #1619, красный тест: агент держит дословный ответ владельца и не может
-/// вернуть строку в стадию-источник — гард отказывает ребро
-/// Needs attention → Design (инцидент #1607).
+/// #1619: агент держит дословный ответ владельца и возвращает строку
+/// в стадию-источник (In Progress); прочие цели ключ не открывает —
+/// канон #2373: NA резолвит только в источник (инцидент #1607).
 #[tokio::test]
 async fn task_edit_owner_answer_reopens_needs_attention() {
     let (tools, _memory) = hub();
@@ -4699,14 +4723,14 @@ async fn task_edit_owner_answer_reopens_needs_attention() {
         "task_edit",
         json!({
             "number": n,
-            "status": "Design",
+            "status": "In Progress",
             "owner_answer": "владелец: делай так, как в чате",
         }),
     )
     .await
     .expect("ответ владельца открывает возврат в стадию-источник");
     assert!(
-        receipt.contains("Design"),
+        receipt.contains("In Progress"),
         "квитанция подтверждает возврат: {receipt}"
     );
 }
@@ -4756,7 +4780,7 @@ async fn task_edit_owner_answer_retry_outside_needs_attention_is_noted() {
     call(
         &tools,
         "task_edit",
-        json!({ "number": n, "status": "Design", "owner_answer": "владелец: ок" }),
+        json!({ "number": n, "status": "In Progress", "owner_answer": "владелец: ок" }),
     )
     .await
     .expect("первый вызов принят");
@@ -4764,7 +4788,7 @@ async fn task_edit_owner_answer_retry_outside_needs_attention_is_noted() {
     let retry = call(
         &tools,
         "task_edit",
-        json!({ "number": n, "status": "Design", "owner_answer": "владелец: ок" }),
+        json!({ "number": n, "status": "In Progress", "owner_answer": "владелец: ок" }),
     )
     .await
     .expect("повтор после успеха не лжёт");
@@ -4862,8 +4886,8 @@ async fn task_edit_owner_answer_lands_on_carrier() {
         "task_edit",
         json!({
             "number": n,
-            "status": "Design",
-            "owner_answer": "владелец: возвращайся в Design",
+            "status": "In Progress",
+            "owner_answer": "владелец: возвращайся в работу",
         }),
     )
     .await
@@ -4873,7 +4897,9 @@ async fn task_edit_owner_answer_lands_on_carrier() {
         .await
         .expect("card после записи");
     assert!(
-        card.lines().next().is_some_and(|l| l.ends_with("Design")),
+        card.lines()
+            .next()
+            .is_some_and(|l| l.ends_with("In Progress")),
         "task_get видит записанный возврат: {card}"
     );
     let board = memory.read_board("Задачи uwuwu").await.expect("борд");
@@ -4883,19 +4909,23 @@ async fn task_edit_owner_answer_lands_on_carrier() {
         .expect("строка в борде");
     assert_eq!(
         row.status(),
-        uwuwu_domain::Status::Design,
+        uwuwu_domain::Status::InProgress,
         "носитель зафиксировал возврат"
     );
-    // Прежнее ребро NA → InProgress работает и без ответа — новое ребро
-    // не заменило старое.
-    let other = needs_attention_named(&tools, "прежнее ребро без ключа").await;
-    call(
+    // Без ключа возврат из NA запрещён: ключ владельца обязателен
+    // и для ребра в стадию-источник (канон #2373).
+    let other = needs_attention_named(&tools, "ребро без ключа").await;
+    let err = call(
         &tools,
         "task_edit",
         json!({ "number": other, "status": "In Progress" }),
     )
     .await
-    .expect("прежнее ребро без ключа");
+    .expect_err("без ключа NA не отпускает");
+    assert!(
+        err.contains("outside the pipeline canon"),
+        "отказ по канону NA: {err}"
+    );
 }
 
 /// #1648: копия живого вывода task_get с хвостом комментов не несёт ленту
