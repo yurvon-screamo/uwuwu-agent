@@ -69,6 +69,7 @@ fn probe_failing_usecase(
 enum ProbeMode {
     Fail(String),
     Pending,
+    Merged,
 }
 
 struct SwitchableProbe {
@@ -87,6 +88,10 @@ impl PrGateway for SwitchableProbe {
             ProbeMode::Fail(error) => Err(UsecaseError::Pr(error.clone())),
             ProbeMode::Pending => Ok(PrProbe {
                 state: PrState::Pending,
+                url: None,
+            }),
+            ProbeMode::Merged => Ok(PrProbe {
+                state: PrState::Merged,
                 url: None,
             }),
         }
@@ -883,4 +888,74 @@ async fn automerge_probe_episode_post_failure_retries_next_tick() {
         1,
         "след опубликован со второй попытки"
     );
+}
+
+#[test]
+fn automerge_probe_episode_key_multiple_relative_fragments() {
+    // #2382, пин тестера: нормализация работает по всем вхождениям, а не
+    // только по первому; абсолютные факты в любом фрагменте ключ разводят
+    let key = |body: &str| TickUseCase::automerge_probe_episode_key(body);
+    let a = "reset 2026-12-13 15:05 UTC (in ~42 min), зеркало (in ~42 min); Retry-After 300s и Retry-After 300s";
+    let b = "reset 2026-12-13 15:05 UTC (in ~40 min), зеркало (in ~39 min); Retry-After 240s и Retry-After 7s";
+    assert_eq!(key(a), key(b), "все относительные фрагменты вырезаны");
+    let c = "reset 2026-12-13 15:05 UTC (in ~40 min), зеркало 2026-12-13 16:05 UTC (in ~39 min); Retry-After 240s и Retry-After 7s";
+    assert_ne!(
+        key(a),
+        key(c),
+        "абсолютное время второго сброса входит в ключ"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_episode_observe_tick_does_not_close_episode() {
+    // #2382, пин тестера: observe-тик пробу не выполняет и эпизод не
+    // закрывает — тот же отказ после observe молчит по маркеру
+    let (u, board, probe) = switchable_probe_usecase(105, vec![]);
+
+    let _ = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
+    *probe.mode.lock().unwrap() = ProbeMode::Pending;
+    u.run(&plan(Mode::Observe, 7)).await.unwrap();
+    *probe.mode.lock().unwrap() = ProbeMode::Fail(CORE_40.to_string());
+    let _ = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
+
+    assert_eq!(
+        comment_posts(&board, 105),
+        1,
+        "observe не закрывает эпизод: повтор того же reset молчит"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_episode_merged_between_failures_reposts() {
+    // #2382, пин тестера: закрывает эпизод любой Ok пробы, не только
+    // Pending — Merged между двумя одинаковыми отказами даёт второй след
+    let (u, board, probe) = switchable_probe_usecase(106, vec![]);
+
+    let _ = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
+    *probe.mode.lock().unwrap() = ProbeMode::Merged;
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    *probe.mode.lock().unwrap() = ProbeMode::Fail(CORE_40.to_string());
+    let _ = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
+
+    assert_eq!(
+        comment_posts(&board, 106),
+        2,
+        "эпизод закрыт Merged — новый отказ публикуется снова"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_episode_secondary_success_between_failures_reposts() {
+    // #2382, пин тестера: закрытый успехом secondary-эпизод публикуется
+    // снова при том же ключе (секунды Retry-After в ключ не входят)
+    let (u, board, probe) = switchable_probe_usecase(107, vec![]);
+    *probe.mode.lock().unwrap() = ProbeMode::Fail(SECONDARY_300.to_string());
+
+    let _ = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
+    *probe.mode.lock().unwrap() = ProbeMode::Pending;
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    *probe.mode.lock().unwrap() = ProbeMode::Fail(SECONDARY_240.to_string());
+    let _ = u.run(&plan(Mode::Live, 7)).await.unwrap_err();
+
+    assert_eq!(comment_posts(&board, 107), 2, "новый след после успеха");
 }
