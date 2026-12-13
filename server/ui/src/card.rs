@@ -43,44 +43,76 @@ impl App {
     /// Needs attention — в работу (через причину) и закрыть; Review —
     /// вернуть в работу и закрыть; Done — только вернуть в работу.
     /// Стиль кнопок — макет (#2370); удаление — тихой текстовой справа.
+    /// Кнопка удаления/восстановления шапки: обработчик один для
+    /// обеих раскладок ниже (справа RTL и обычный поток).
+    fn header_delete(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        if card.status != "Deleted"
+            && crate::widgets::text_button(
+                ui,
+                RichText::new("Удалить").color(theme::alpha(theme::ERROR, 200)),
+            )
+        {
+            self.reason_modal = ReasonModal {
+                open: true,
+                action: "delete".into(),
+                number: card.number,
+                reason: String::new(),
+            };
+        }
+        if card.status == "Deleted"
+            && crate::widgets::text_button(ui, RichText::new("Восстановить").color(theme::MINT))
+        {
+            self.api.spawn_send(
+                self.tx(),
+                "POST".into(),
+                format!("/api/tasks/{}/restore", card.number),
+                serde_json::json!({}),
+            );
+        }
+    }
+
     fn card_header(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         // Переносимый ряд (#2393): число кнопок зависит от статуса,
         // на узкой ширине ряд шире вьюпорта — без wrap egui срезает
         // край. Влезающий ряд остаётся одной строкой, «Удалить» —
-        // справа на своей строке (RTL ниже).
+        // справа на своей строке. RTL-блок сам не переносится: когда
+        // остаток текущей строки уже кнопки, она уезжает за край и
+        // перекрывает соседа (проба тестера #2393 на 390/470px) —
+        // тогда удаление идёт обычным потоком, и wrap переносит его
+        // на следующую строку. Ширина кнопки меряется тем же
+        // шрифтом, что рисует текстовая кнопка (стиль Body).
         ui.horizontal_wrapped(|ui| {
             let show_close = self.status_primary(ui, card);
             if show_close {
                 self.close_button(ui, card);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if card.status != "Deleted"
-                    && crate::widgets::text_button(
-                        ui,
-                        RichText::new("Удалить").color(theme::alpha(theme::ERROR, 200)),
-                    )
-                {
-                    self.reason_modal = ReasonModal {
-                        open: true,
-                        action: "delete".into(),
-                        number: card.number,
-                        reason: String::new(),
-                    };
-                }
-                if card.status == "Deleted"
-                    && crate::widgets::text_button(
-                        ui,
-                        RichText::new("Восстановить").color(theme::MINT),
-                    )
-                {
-                    self.api.spawn_send(
-                        self.tx(),
-                        "POST".into(),
-                        format!("/api/tasks/{}/restore", card.number),
-                        serde_json::json!({}),
-                    );
-                }
+            let label = if card.status == "Deleted" {
+                "Восстановить"
+            } else {
+                "Удалить"
+            };
+            let font = ui
+                .style()
+                .text_styles
+                .get(&egui::TextStyle::Body)
+                .cloned()
+                .unwrap_or_else(|| egui::FontId::proportional(14.0));
+            let text_w = ui.ctx().fonts_mut(|f| {
+                f.layout_no_wrap(label.to_string(), font, egui::Color32::WHITE)
+                    .size()
+                    .x
             });
+            let need = text_w + ui.spacing().button_padding.x * 2.0 + 4.0;
+            // available_width внутри wrapped — ширина контейнера,
+            // не остаток строки: остаток считаем от курсора.
+            let remaining = ui.max_rect().right() - ui.cursor().min.x;
+            if remaining >= need {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.header_delete(ui, card);
+                });
+            } else {
+                self.header_delete(ui, card);
+            }
         });
     }
 
