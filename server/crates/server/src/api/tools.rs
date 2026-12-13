@@ -1580,10 +1580,13 @@ impl ToolHub {
             .map_err(|e| e.to_string())?;
         // Квитанция несёт database_id для reply_to и html_url (#2270);
         // node_id — верификация доставки внутри юзкейса, в текст не идёт.
+        // Квитанция называет эффективный канал всегда (#2399 ревью):
+        // вывелся ли он из сессии, цели ответа или дефолта.
         let mut receipt = format!("comment posted to #{number} ({size} bytes)");
-        if let Some(c) = channel {
-            receipt.push_str(&format!("; channel: {}", uwuwu_usecase::channel_name(c)));
-        }
+        receipt.push_str(&format!(
+            "; channel: {}",
+            uwuwu_usecase::channel_name(posted.channel)
+        ));
         match posted.database_id {
             Some(id) => receipt.push_str(&format!("; comment_id: {id}")),
             None => receipt.push_str("; comment_id: unavailable"),

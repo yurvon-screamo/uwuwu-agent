@@ -510,6 +510,9 @@ pub struct PostedComment {
     pub node_id: String,
     pub database_id: Option<u64>,
     pub html_url: String,
+    /// Эффективный канал поста (#2399): квитанция называет фактическое
+    /// место записи и при выводе канала из сессии/цели ответа.
+    pub channel: CommentChannel,
 }
 
 /// Одна правка тела в истории (#2270): после-образ тела целиком —

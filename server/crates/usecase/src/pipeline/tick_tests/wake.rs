@@ -48,6 +48,64 @@ async fn wakeup_prompt_routes_to_project_executor() {
     );
 }
 
+/// #2399 ревью: wakeup-доставка фильтрует промпт-хвост по видимым
+/// каналам слота: своя пара (Dev) и пользовательский видны, чужой
+/// парный (Test) в промпт не едет; пробуждение при этом происходит.
+#[tokio::test]
+async fn wakeup_prompt_filters_foreign_pair_channel() {
+    let state = Arc::new(MemState(Mutex::default()));
+    // Метка рождения до комментов: хвост без seen-курсора иначе сжат
+    // до последнего комментария (born_tail).
+    state.mark_spawn("Задачи uwuwu", 441, Slot::Dev, 2000);
+    let mk = |id: &str, channel: crate::ports::CommentChannel, ms: u64, body: &str| CommentRef {
+        actor_kind: String::new(),
+        channel,
+        id: id.into(),
+        database_id: None,
+        created_ms: ms,
+        body: body.into(),
+    };
+    let (u, sessions, _state) = wake_usecase(
+        vec![dev_task(441, "ses_dev_441")],
+        vec![
+            mk(
+                "c-dev",
+                crate::ports::CommentChannel::Dev,
+                3000,
+                "пара разработки",
+            ),
+            mk(
+                "c-test",
+                crate::ports::CommentChannel::Test,
+                4000,
+                "чужая пара тестов",
+            ),
+            mk(
+                "c-user",
+                crate::ports::CommentChannel::User,
+                5000,
+                "вопрос владельца",
+            ),
+        ],
+        Some(1000),
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "видимые комменты будят как прежде");
+    let prompts = sessions.prompts.lock().unwrap();
+    let wake = prompts
+        .iter()
+        .find(|p| p.contains("Wakeup"))
+        .expect("wakeup-промпт доставлен");
+    assert!(wake.contains("пара разработки"), "{wake}");
+    assert!(wake.contains("вопрос владельца"), "{wake}");
+    assert!(
+        !wake.contains("чужая пара тестов"),
+        "чужой парный канал в промпт слота не едет: {wake}"
+    );
+}
+
 #[tokio::test]
 async fn own_comment_of_holding_session_is_not_delivered_and_baseline_stays() {
     // #1204 (self-эхо): агент опубликовал коммент в свой ход, ход закрылся

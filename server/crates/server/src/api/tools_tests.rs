@@ -2799,6 +2799,50 @@ async fn task_comment_channels_filter_and_defaults() {
         .is_err(),
         "мусорный фильтр канала отклоняется"
     );
+    // Гард канала един для наследования (#2399 ревью): ответ числовым
+    // reply_to не увозит пост в чужой парный или системный канал.
+    let foreign = _memory
+        .post_comment_in_channel(
+            number,
+            "чужой парный коммент",
+            uwuwu_usecase::CommentChannel::Test,
+        )
+        .await
+        .expect("чужой коммент напрямую в носитель");
+    let sys = _memory
+        .post_comment(number, "служебный коммент конвейера")
+        .await
+        .expect("системный коммент напрямую в носитель");
+    assert!(
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": "x", "reply_to": foreign.database_id.unwrap().to_string(), "session": session }),
+        )
+        .await
+        .is_err(),
+        "наследование чужого парного канала при известной сессии отклоняется"
+    );
+    assert!(
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": "x", "reply_to": sys.database_id.unwrap().to_string(), "session": session }),
+        )
+        .await
+        .is_err(),
+        "наследование системного канала отклоняется"
+    );
+    assert!(
+        call(
+            &tools,
+            "task_comment",
+            json!({ "number": number, "text": "x", "reply_to": sys.database_id.unwrap().to_string() }),
+        )
+        .await
+        .is_err(),
+        "системный канал запрещён и без сессии"
+    );
 }
 
 /// #2331: кастомный comments_limit без offset — укороченное свежее окно;

@@ -11,12 +11,12 @@
 "server/crates/server/src/api/mcp.rs" = 903
 "server/crates/server/src/api/oauth/support.rs" = 484
 "server/crates/server/src/api/oauth/tests_flow.rs" = 714
-"server/crates/server/src/api/questions_tests.rs" = 463
+"server/crates/server/src/api/questions_tests.rs" = 511
 "server/crates/server/src/api/secrets_tests.rs" = 340
 "server/crates/server/src/api/test_support.rs" = 746
-"server/crates/server/src/api/tools.rs" = 2811
+"server/crates/server/src/api/tools.rs" = 2814
 "server/crates/server/src/api/tools_pins_tests.rs" = 4216
-"server/crates/server/src/api/tools_tests.rs" = 5984
+"server/crates/server/src/api/tools_tests.rs" = 6028
 "server/crates/server/src/api/ui.rs" = 235
 "server/crates/server/src/api/ui_crons.rs" = 273
 "server/crates/server/src/api/ui_repair.rs" = 241
@@ -26,8 +26,8 @@
 "server/crates/server/src/board/fields_goals.rs" = 210
 "server/crates/server/src/board/mod.rs" = 331
 "server/crates/server/src/board/repo.rs" = 217
-"server/crates/server/src/board/repo_repair.rs" = 247
-"server/crates/server/src/board/repo_write.rs" = 215
+"server/crates/server/src/board/repo_repair.rs" = 254
+"server/crates/server/src/board/repo_write.rs" = 216
 "server/crates/server/src/board/repo_write2.rs" = 220
 "server/crates/server/src/config.rs" = 2288
 "server/crates/server/src/diag.rs" = 204
@@ -39,7 +39,7 @@
 "server/crates/server/src/github/prgate.rs" = 436
 "server/crates/server/src/github/prgate_tests.rs" = 466
 "server/crates/server/src/main.rs" = 1492
-"server/crates/server/src/mockhub.rs" = 2103
+"server/crates/server/src/mockhub.rs" = 2104
 "server/crates/server/src/prgate.rs" = 323
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 500
@@ -89,9 +89,9 @@
 "server/crates/usecase/src/fm_guard.rs" = 455
 "server/crates/usecase/src/model_alias_map_tests.rs" = 304
 "server/crates/usecase/src/naming.rs" = 636
-"server/crates/usecase/src/pipeline/actions.rs" = 1433
-"server/crates/usecase/src/pipeline/analyst.rs" = 419
-"server/crates/usecase/src/pipeline/analyst_review.rs" = 334
+"server/crates/usecase/src/pipeline/actions.rs" = 1434
+"server/crates/usecase/src/pipeline/analyst.rs" = 422
+"server/crates/usecase/src/pipeline/analyst_review.rs" = 337
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 252
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 250
@@ -124,15 +124,15 @@
 "server/crates/usecase/src/pipeline/tick_tests/pass_reviewer.rs" = 768
 "server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1603
 "server/crates/usecase/src/pipeline/tick_tests/questions.rs" = 956
-"server/crates/usecase/src/pipeline/tick_tests/reentry.rs" = 1038
+"server/crates/usecase/src/pipeline/tick_tests/reentry.rs" = 1109
 "server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1126
 "server/crates/usecase/src/pipeline/tick_tests/rounds.rs" = 1085
 "server/crates/usecase/src/pipeline/tick_tests/run.rs" = 631
 "server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 800
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1309
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
-"server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1287
-"server/crates/usecase/src/ports.rs" = 1262
+"server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1345
+"server/crates/usecase/src/ports.rs" = 1265
 "server/crates/usecase/src/router.rs" = 232
 "server/crates/usecase/src/router_tests.rs" = 214
 "server/crates/usecase/src/runtime_values_tests.rs" = 246
@@ -148,9 +148,9 @@
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
 "server/crates/usecase/src/tasks/write.rs" = 222
 "server/crates/usecase/src/tasks/write/canon.rs" = 357
-"server/crates/usecase/src/tasks/write/comment.rs" = 212
+"server/crates/usecase/src/tasks/write/comment.rs" = 253
 "server/crates/usecase/src/tasks/write/guards.rs" = 285
-"server/crates/usecase/src/tasks/write_tests.rs" = 2662
+"server/crates/usecase/src/tasks/write_tests.rs" = 2699
 
 [[functions]]
 file = "server/crates/server/src/api/tools.rs"
@@ -312,4 +312,4 @@ lines = 109
 file = "server/crates/usecase/src/tasks/write/comment.rs"
 name = "comment_verified_stateful_channel"
 ordinal = 1
-lines = 129
+lines = 136

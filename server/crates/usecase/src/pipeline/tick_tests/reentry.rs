@@ -197,6 +197,77 @@ async fn test_slot_reentry_keeps_master_session_and_delivers_delta_wake() {
     );
 }
 
+/// #2399 ревью: re-entry дельта тестера режется по видимым каналам
+/// слота Test — тестовая пара и пользовательский канал едут в промпт,
+/// чужой парный (Dev) отрезан даже при свежей активности. Прямой зов
+/// доставки: через тик эту ветку перехватывает wakeup-владение входом.
+#[tokio::test]
+async fn test_reentry_delta_filters_foreign_pair_channel() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let mut t = task(62, Status::Testing);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Test,
+        uwuwu_domain::SessionRef::parse("ses_tester_live").unwrap(),
+    );
+    t.apply_fields(f);
+    let mk = |id: &str, channel: crate::ports::CommentChannel, body: &str| CommentRef {
+        actor_kind: String::new(),
+        channel,
+        id: id.into(),
+        database_id: None,
+        created_ms: 5000,
+        body: body.into(),
+    };
+    let mut fake = FakeSessions::new();
+    fake.idle_reply = true;
+    fake.activity_ms = Some(1000);
+    let (u, _board, sessions, _) = fixture_usecase(
+        vec![t.clone()],
+        vec![
+            mk(
+                "r-test",
+                crate::ports::CommentChannel::Test,
+                "дельта тестовой пары",
+            ),
+            mk(
+                "r-dev",
+                crate::ports::CommentChannel::Dev,
+                "чужой коммент разработки",
+            ),
+            mk(
+                "r-user",
+                crate::ports::CommentChannel::User,
+                "слово владельца",
+            ),
+        ],
+        state,
+        Arc::new(FixedClock),
+        fake,
+    );
+    let policy = plan(Mode::Live, 7).policy;
+    let act = u
+        .deliver_tester_reentry(&board_plan(), &t, "ses_tester_live", 0, policy)
+        .await
+        .expect("re-entry доставка");
+    assert_eq!(
+        act,
+        crate::pipeline::actions::WakeAct::Woke,
+        "re-entry wake доставлен"
+    );
+    let prompts = sessions.prompts.lock().unwrap();
+    let delta = prompts
+        .iter()
+        .find(|p| p.contains("Repeat testing round"))
+        .expect("re-entry промпт");
+    assert!(delta.contains("дельта тестовой пары"), "{delta}");
+    assert!(delta.contains("слово владельца"), "{delta}");
+    assert!(
+        !delta.contains("чужой коммент разработки"),
+        "чужой парный канал отрезан фильтром re-entry: {delta}"
+    );
+}
+
 #[tokio::test]
 async fn test_slot_reentry_with_foreign_comments_wakeup_owns_entry() {
     // Вход с чужим хвостом (#1607, контракт C2): доставкой владеет wakeup —

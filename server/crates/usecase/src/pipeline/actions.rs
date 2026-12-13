@@ -227,7 +227,7 @@ impl TickUseCase {
     /// ход в полёте — доставка на тике после ответа. Err — маркер открыт,
     /// ретрай следующим тиком. Комменты свежее активности сессии (#2003)
     /// едут в промпт, когда seen сдвинулся мимо вердикта само-эхом автора.
-    async fn deliver_tester_reentry(
+    pub(crate) async fn deliver_tester_reentry(
         &self,
         board: &BoardPlan,
         task: &Task,
@@ -1384,7 +1384,8 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
          You are a uwuwu pipeline agent (repo canon). {stage}.\n\
          Methodology: agents/{agent}.md (loaded by opencode as your agent definition).\n\
          Comment channels (#2399): your stage pair channel is «{own_channel}» — verdicts and\n\
-         pair discussion go via task_comment with channel: \"{own_channel}\" (or session: \"{session}\" to resolve it);\n\
+         pair discussion go via task_comment with channel: \"{own_channel}\" passed explicitly\n\
+         (the dev-family session cell resolves to Dev, so Design passes «design» explicitly);\n\
          questions/reports to the owner go to channel: \"user\". Read context with\n\
          task_get(…, comments_channel: \"{own_channel}\") for your pair and comments_channel: \"user\" for the owner thread.\n\
          \n\

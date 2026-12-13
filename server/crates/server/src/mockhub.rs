@@ -778,6 +778,7 @@ impl TaskBoardRepo for MemoryHub {
             Ok(uwuwu_usecase::PostedComment {
                 node_id: id,
                 database_id: Some(database_id),
+                channel,
                 html_url: format!(
                     "https://mock.invalid/issues/{number}#issuecomment-{database_id}"
                 ),

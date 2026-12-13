@@ -53,6 +53,7 @@ impl PostgresBoard {
             node_id,
             database_id: Some(id as u64),
             html_url: String::new(),
+            channel,
         })
     }
 

@@ -137,7 +137,12 @@ impl App {
                                     .find(|c| c.id == rid)
                                     .map(|c| c.channel_name())
                                     .unwrap_or_else(|| "user".to_string()),
-                                None if self.comment_filter != "Все" => {
+                                // Системный канал владельцу запрещён сервером:
+                                // с вкладки «Система» без цели ответа форма
+                                // пишет в пользовательский канал, а не падает.
+                                None if self.comment_filter != "Все"
+                                    && self.comment_filter != "system" =>
+                                {
                                     self.comment_filter.clone()
                                 }
                                 None => "user".to_string(),

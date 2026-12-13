@@ -1,5 +1,22 @@
 use super::*;
 
+/// Громкий отказ гарда канала (#2399): агент пишет только в
+/// пользовательский канал и каналы своей пары; системный зарезервирован.
+fn channel_refused(
+    number: u64,
+    channel: CommentChannel,
+    own: Option<CommentChannel>,
+) -> UsecaseError {
+    UsecaseError::Board(format!(
+        "comment #{number}: channel «{}» is not writable from this session \
+         (own channel: {}) — verdicts go to your stage pair channel, \
+         owner questions to «user»; re-post with an explicit writable channel \
+         or without the reply anchor",
+        crate::naming::channel_name(channel),
+        own.map(crate::naming::channel_name).unwrap_or("unknown"),
+    ))
+}
+
 fn stale_comment_error(number: u64) -> UsecaseError {
     UsecaseError::Board(format!(
         "comment #{number}: the post was not confirmed by reading the carrier feed — \
@@ -60,24 +77,41 @@ impl TaskWriteUseCase {
         Ok(posted)
     }
 
-    /// Канал сессии: слот задачи, чьей текущей сессией является `session`
+    /// Слот сессии: чьей текущей ячейкой является `session`
     /// (task_sessions через issue_fields). Нет сессии/слота — None.
-    async fn session_channel(&self, number: u64, session: Option<&str>) -> Option<CommentChannel> {
+    /// Дев-семья делит ячейку (Design|Dev): приоритет — Dev (сама
+    /// ячейка), иначе каждая сессия разработчика матчилась бы в Design.
+    async fn session_slot(&self, number: u64, session: Option<&str>) -> Option<uwuwu_domain::Slot> {
         let session = session.map(str::trim).filter(|s| !s.is_empty())?;
         let fields = self.board.issue_fields(number).await.ok()?;
-        // Дев-семья делит ячейку сессии (Design|Dev — один носитель):
-        // та же сессия матчится в обоих слотах, приоритет — Dev (сама
-        // ячейка), иначе каждая сессия разработчика уезжала бы в Design.
         let mut slots: Vec<uwuwu_domain::Slot> = uwuwu_domain::Slot::ALL.to_vec();
         slots.sort_by_key(|s| *s != uwuwu_domain::Slot::Dev);
         slots
             .iter()
-            .find(|slot| {
-                fields
-                    .session(**slot)
-                    .is_some_and(|s| s.as_str() == session)
-            })
-            .and_then(|slot| CommentChannel::of_slot(*slot))
+            .copied()
+            .find(|slot| fields.session(*slot).is_some_and(|s| s.as_str() == session))
+    }
+
+    /// Канал сессии по умолчанию: парный канал её слота.
+    async fn session_channel(&self, number: u64, session: Option<&str>) -> Option<CommentChannel> {
+        self.session_slot(number, session)
+            .await
+            .and_then(CommentChannel::of_slot)
+    }
+
+    /// Допустимые парные каналы сессии для гарда записи: дев-семья
+    /// участвует в обеих своих парах (Design и Dev), прочие слоты —
+    /// в своей одной. Аналитическая волна ячейки слота не имеет —
+    /// множество пусто, и запись идёт только явным каналом или
+    /// наследованием цели ответа (см. гард ниже).
+    async fn session_channels(&self, number: u64, session: Option<&str>) -> Vec<CommentChannel> {
+        match self.session_slot(number, session).await {
+            Some(uwuwu_domain::Slot::Design) | Some(uwuwu_domain::Slot::Dev) => {
+                vec![CommentChannel::Design, CommentChannel::Dev]
+            }
+            Some(slot) => CommentChannel::of_slot(slot).into_iter().collect(),
+            None => Vec::new(),
+        }
     }
 
     pub async fn comment_verified_stateful_channel(
@@ -130,25 +164,32 @@ impl TaskWriteUseCase {
         };
         // Канал поста (#2399 UC-4): явный > канал цели reply (тред не
         // переезжает) > канал слота сессии > пользовательский (дефолт
-        // коммуникации с владельцем). Явный чужой парный канал при
-        // известной сессии и системный — громкий отказ до поста.
+        // коммуникации с владельцем). Гард един для явной ветки и
+        // наследования: системный канал запрещён всегда; при известной
+        // сессии допустимы только пользовательский и каналы её пары
+        // (дев-семья — Design и Dev); чужой парный — громкий отказ до
+        // поста, а не молчаливая запись в чужой канал через reply_to.
         let own = self.session_channel(number, session).await;
+        let allowed = self.session_channels(number, session).await;
+        let writable = |ch: CommentChannel| {
+            ch != CommentChannel::System
+                && (allowed.is_empty() || ch == CommentChannel::User || allowed.contains(&ch))
+        };
         let effective = match channel {
             Some(explicit) => {
-                if explicit == CommentChannel::System
-                    || (own.is_some() && !explicit.allows_agent_write(own))
-                {
-                    return Err(UsecaseError::Board(format!(
-                        "comment #{number}: channel «{}» is not writable from this session \
-                         (own channel: {}) — verdicts go to your stage pair channel, \
-                         owner questions to «user»",
-                        crate::naming::channel_name(explicit),
-                        own.map(crate::naming::channel_name).unwrap_or("unknown"),
-                    )));
+                if !writable(explicit) {
+                    return Err(channel_refused(number, explicit, own));
                 }
                 explicit
             }
-            None => reply_channel.or(own).unwrap_or(CommentChannel::User),
+            None => {
+                if let Some(inherited) = reply_channel {
+                    if !writable(inherited) {
+                        return Err(channel_refused(number, inherited, own));
+                    }
+                }
+                reply_channel.or(own).unwrap_or(CommentChannel::User)
+            }
         };
         let body = match &resolved_anchor {
             Some(anchor) => format!("> {anchor}\n\n{text}"),

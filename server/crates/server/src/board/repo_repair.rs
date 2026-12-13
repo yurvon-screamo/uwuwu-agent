@@ -39,8 +39,10 @@ impl PostgresBoard {
         let mut client = self.pool.get().await.map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
-        let mut effective =
-            channel.unwrap_or_else(|| uwuwu_usecase::channel_of_actor_kind(actor_kind));
+        // Приоритет канала един с MCP-путём (#2399 ревью): явный >
+        // канал цели ответа > вывод по актору. Явный канал интерфейса
+        // форма считает сама (цель ответа), расхождения нет.
+        let mut reply_channel = None;
         if let Some(rid) = reply_to {
             let owner_row = tx
                 .query_opt(
@@ -51,8 +53,9 @@ impl PostgresBoard {
                 .map_err(db::map_err)?;
             match owner_row {
                 Some(r) if r.get::<_, i64>("number") == number as i64 => {
-                    effective =
-                        uwuwu_usecase::parse_channel(r.get::<_, String>("channel").as_str());
+                    reply_channel = Some(uwuwu_usecase::parse_channel(
+                        r.get::<_, String>("channel").as_str(),
+                    ));
                 }
                 _ => {
                     return Err(uwuwu_usecase::UsecaseError::Board(format!(
@@ -61,6 +64,9 @@ impl PostgresBoard {
                 }
             }
         }
+        let effective = channel
+            .or(reply_channel)
+            .unwrap_or_else(|| uwuwu_usecase::channel_of_actor_kind(actor_kind));
         let node_id = format!("task-comment-{}", uuid::Uuid::new_v4());
         let row = tx
             .query_one(
@@ -91,6 +97,7 @@ impl PostgresBoard {
             node_id,
             database_id: Some(id as u64),
             html_url: String::new(),
+            channel: effective,
         })
     }
 
