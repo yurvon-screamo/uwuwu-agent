@@ -540,13 +540,15 @@ pub(crate) fn resume_targets() -> Vec<uwuwu_domain::Status> {
         .collect()
 }
 
-/// Стадия-источник из prev_status карточки, если записана (#2409).
+/// Стадия-источник из prev_status карточки, если записана и валидна
+/// как цель возврата (#2409/#2410): prev вне resume-множества
+/// (Done/Deleted) читается как отсутствие источника — пикер
+/// в модалке, зеркаля серверный гард.
 pub(crate) fn prev_of(card: &crate::api::TaskCard) -> Option<uwuwu_domain::Status> {
-    use uwuwu_domain::Status as S;
     card.prev_status
         .as_deref()
         .and_then(status_of)
-        .filter(|p| *p != S::NeedsAttention)
+        .filter(|p| uwuwu_domain::Status::can_resume_after_answer(*p))
 }
 
 /// Легальные цели перехода из текущего статуса (#2373): канон домена
