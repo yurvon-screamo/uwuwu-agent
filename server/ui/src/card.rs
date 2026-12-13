@@ -174,9 +174,14 @@ impl App {
 
     /// Статус в «Параметрах» — только показ пилюлей (#2373): переходы
     /// живут кнопками в шапке карточки, комбо удалено по слову владельца.
-    fn params_status(&self, ui: &mut egui::Ui, card: &crate::api::TaskCard, _label_id: egui::Id) {
+    fn params_status(
+        &self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+        _label_id: egui::Id,
+    ) -> egui::Rect {
         let accent = theme::status_accent(&card.status);
-        crate::widgets::pill(ui, status_label(&card.status), &theme::pill(accent));
+        crate::widgets::pill(ui, status_label(&card.status), &theme::pill(accent)).rect
     }
 
     fn params_patch(&self, card: &crate::api::TaskCard, mut body: serde_json::Value) {
@@ -217,7 +222,7 @@ impl App {
         card: &crate::api::TaskCard,
         cfg: EnumParamCfg,
         current: String,
-    ) {
+    ) -> egui::Rect {
         let mut v = current.clone();
         // Компактное цветное комбо в духе пилюли макета: текст значения
         // тонирован цветом поля (тип/приоритет), ширина — пилюльная.
@@ -266,25 +271,37 @@ impl App {
                     .response
             })
             .inner;
-        resp.labelled_by(cfg.label_id);
+        let rect = resp.labelled_by(cfg.label_id).rect;
         if v != current {
             self.params_patch(card, serde_json::json!({ (cfg.field): v }));
         }
+        rect
     }
 
     /// Строка панели параметров: подпись слева (её id — доступное имя
-    /// значения, #2371), значение справа.
-    fn param_row(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui, egui::Id)) {
+    /// значения, #2371), значение справа; замыкание возвращает
+    /// прямоугольник значения — от его высоты считается шаг строк.
+    fn param_row(
+        ui: &mut egui::Ui,
+        label: &str,
+        value: impl FnOnce(&mut egui::Ui, egui::Id) -> egui::Rect,
+    ) {
+        let top = ui.cursor().min.y;
+        let mut content_h = 0.0f32;
         ui.horizontal(|ui| {
             let lab = ui.label(RichText::new(label).color(theme::TEXT_DIM));
             let lab_id = lab.id;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                value(ui, lab_id);
+                content_h = value(ui, lab_id).height();
             });
         });
-        // Отрицательный шаг (D1 #2425): стек egui добавляет на строку
-        // ~19px сверху дефолтных интервалов; цель — шаг ~26px макета.
-        ui.add_space(-9.0);
+        // Шаг строк (D1 #2425): стек egui отдаёт строке 34px (interact),
+        // цель макета — шаг ~26px, но не уже фактического контента:
+        // многострочная Ветка/PR обязаны раздвигать строки, иначе
+        // налезают друг на друга (пины card_params_geometry, #2425).
+        let used = ui.cursor().min.y - top;
+        let step = (content_h + 6.0).max(26.0);
+        ui.add_space(step - used);
     }
 
     /// Шапка панели параметров: «ПАРАМЕТРЫ» слева, номер задачи справа.
@@ -311,16 +328,21 @@ impl App {
     fn param_yes_no(ui: &mut egui::Ui, label: &str, yes: bool) {
         Self::param_row(ui, label, |ui, _lab| {
             if yes {
-                crate::widgets::pill(ui, "да", &theme::pill(theme::MINT));
+                crate::widgets::pill(ui, "да", &theme::pill(theme::MINT)).rect
             } else {
-                crate::widgets::pill(ui, "нет", &theme::pill_dim());
+                crate::widgets::pill(ui, "нет", &theme::pill_dim()).rect
             }
         });
     }
 
     /// Автомерж: пилюля-переключатель макета (D3 #2421) вместо чекбокса:
     /// клик переключает значение тем же PATCH.
-    fn params_automerge(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard, lab: egui::Id) {
+    fn params_automerge(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+        lab: egui::Id,
+    ) -> egui::Rect {
         let (text, pill) = if card.automerge {
             ("да", theme::pill(theme::MINT))
         } else {
@@ -330,9 +352,23 @@ impl App {
             .fill(pill.bg)
             .stroke(egui::Stroke::new(1.0, pill.border))
             .corner_radius(egui::CornerRadius::same(12));
-        if ui.add(btn).labelled_by(lab).clicked() {
+        // Высота слота строки Параметров (~26px, D1): кнопка дефолтной
+        // высоты 34 налезала на соседей — тот же локальный стиль, что
+        // у комбо-пилюль (interact 20, padding y=2).
+        let resp = ui
+            .scope(|ui| {
+                let st = ui.style_mut();
+                st.spacing.interact_size.y = 20.0;
+                st.spacing.button_padding = egui::vec2(10.0, 2.0);
+                ui.add(btn)
+            })
+            .inner
+            .labelled_by(lab);
+        let rect = resp.rect;
+        if resp.clicked() {
             self.params_patch(card, serde_json::json!({ "automerge": !card.automerge }));
         }
+        rect
     }
 
     /// Строка «Ветка»: моноширинное имя, пустое — прочерк.
@@ -347,8 +383,10 @@ impl App {
                     ))
                     .monospace()
                     .color(theme::SKY),
-                );
-            });
+                )
+                .rect
+            })
+            .inner
         });
     }
 
@@ -364,12 +402,12 @@ impl App {
                 ui.scope(|ui| {
                     ui.set_max_width(320.0);
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                    ui.hyperlink_to(crate::widgets::soft_breaks(pr), pr.clone());
-                });
+                    ui.hyperlink_to(crate::widgets::soft_breaks(pr), pr.clone())
+                        .rect
+                })
+                .inner
             }
-            None => {
-                ui.label(RichText::new("—").color(theme::TEXT_DIM));
-            }
+            None => ui.label(RichText::new("—").color(theme::TEXT_DIM)).rect,
         });
     }
 
@@ -402,7 +440,7 @@ impl App {
                             opts: &KIND_OPTIONS,
                         },
                         card.kind.clone().unwrap_or_else(|| "feature".into()),
-                    );
+                    )
                 });
                 let depth = param_or(&card.depth, "full");
                 // Порядок строк — эталон task_status_* (#2425): Статус,
@@ -419,7 +457,7 @@ impl App {
                             opts: &DEPTH_OPTIONS,
                         },
                         depth.clone(),
-                    );
+                    )
                 });
                 let prio = param_or(&card.priority, "medium");
                 Self::param_row(ui, "Приоритет", |ui, lab| {
@@ -433,7 +471,7 @@ impl App {
                             opts: &PRIORITY_OPTIONS,
                         },
                         prio,
-                    );
+                    )
                 });
                 let cx = param_or(&card.complexity, "regular");
                 Self::param_row(ui, "Сложность", |ui, lab| {
@@ -447,11 +485,11 @@ impl App {
                             opts: &COMPLEXITY_OPTIONS,
                         },
                         cx,
-                    );
+                    )
                 });
                 Self::param_yes_no(ui, "Прямая", card.direct);
                 Self::param_row(ui, "Автомерж", |ui, lab| {
-                    self.params_automerge(ui, card, lab);
+                    self.params_automerge(ui, card, lab)
                 });
                 Self::params_branch(ui, card);
                 Self::params_pr(ui, card);
