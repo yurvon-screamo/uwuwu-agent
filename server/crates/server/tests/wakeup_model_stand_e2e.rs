@@ -193,6 +193,11 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
     set_stale_model(stand.mock_port, &session).await;
     let stale = session_model(&http, stand.mock_port, &session).await;
     assert_eq!(stale["id"], "stale-map", "stale-модель поставлена: {stale}");
+    // Тот же инвариант, что в novariant-тесте ниже: plain-ход спавна мог
+    // ещё не завершить отложенный шаг (updated_ms сдвинется вперёд) —
+    // коммент в это окно срез эха унесёт навсегда. Ждём устоявшейся
+    // активности перед первым комментом.
+    wait_session_activity_settled(&http, stand.mock_port, &session).await;
 
     // 3. Свежий коммент владельца wakeup'ит живую сессию.
     let comment = mcp_call(
@@ -271,6 +276,9 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
     );
 
     // 4. Повторный wakeup: та же модель — второго POST /model нет.
+    // Wakeup-промпт первого раунда — plain-ход с тем же отложенным шагом:
+    // повторный коммент только после устоявшейся активности.
+    wait_session_activity_settled(&http, stand.mock_port, &session).await;
     let before_repeat = captured(&stand.dir, "/model").len();
     let repeat = mcp_call(
         &http,
@@ -359,9 +367,10 @@ async fn wakeup_without_variant_does_not_loop_model_switch() {
         spawned["variant"], "default",
         "живая форма модели без #variant: {spawned}"
     );
-    wait_session_activity_settled(&http, stand.mock_port, &session).await;
-
     for text in ["первый коммент", "второй коммент"] {
+        // Перед каждым комментом: предыдущий wakeup-промпт — plain-ход с
+        // отложенным шагом, активность после него ещё сдвинется.
+        wait_session_activity_settled(&http, stand.mock_port, &session).await;
         let comment = mcp_call(
             &http,
             stand.port,

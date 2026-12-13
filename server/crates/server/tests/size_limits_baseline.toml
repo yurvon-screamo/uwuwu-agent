@@ -73,7 +73,7 @@
 "server/crates/server/tests/stand_harness_contract.rs" = 337
 "server/crates/server/tests/state_pg_contract.rs" = 289
 "server/crates/server/tests/toml_port_bind.rs" = 316
-"server/crates/server/tests/wakeup_model_stand_e2e.rs" = 411
+"server/crates/server/tests/wakeup_model_stand_e2e.rs" = 420
 "server/crates/server/tests/wiki_pg_contract.rs" = 311
 "server/crates/server/tests/wiki_route_pg.rs" = 258
 "server/crates/usecase/src/attachment_guard.rs" = 474
