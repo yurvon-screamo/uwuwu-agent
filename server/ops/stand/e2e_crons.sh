@@ -16,19 +16,21 @@
 # Выход: 0 — ок; 1 — провал с диагнозом. Логи: /tmp/uwuwu-stand-crons-*.log
 set -euo pipefail
 
-cd "$(dirname "$0")/../.."   # server/
+# STAND_DIR до cd: source ниже по относительному dirname $0 после cd указывал в server/server/... и падал (#2434)
+STAND_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$STAND_DIR/../.."   # server/
 # Порты: оверрайды E2E_CRON_PORT_* заданы — как есть; не заданы — свободные
 # из пробы-бинда (гонка параллельных прогонов снята классом, #1304)
 # stand_ports.sh подключается по пути рантайма ($(dirname "$0")) — статически
 # не следует; сам файл валиден отдельно (SC1091 off на этой строке, #1304)
 # shellcheck disable=SC1091
-source "$(dirname "$0")/stand_ports.sh"
+source "$STAND_DIR/stand_ports.sh"
 ports="$(stand_pick_ports 2)"
 read -r PORT_SRV_D PORT_MOCK_D <<<"$ports"
 PORT_MOCK="${E2E_CRON_PORT_MOCK:-$PORT_MOCK_D}"; PORT_SRV="${E2E_CRON_PORT_SRV:-$PORT_SRV_D}"
 TOKEN_FILE="/tmp/uwuwu-stand-token-$PORT_SRV"  # OAuth-токен стенда (#2318): свежий после каждого старта сервера
 # shellcheck disable=SC1091
-source "$(dirname "$0")/stand_config.sh"
+source "$STAND_DIR/stand_config.sh"
 STATE=ops/state.json
 
 LOG_MOCK=/tmp/uwuwu-stand-crons-$PORT_MOCK-mock.log

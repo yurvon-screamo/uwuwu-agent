@@ -25,11 +25,13 @@
 # параллельных прогонов снята классом (#1304; контент #1313 — 22.11)
 set -euo pipefail
 
-cd "$(dirname "$0")/../.."   # server/
+# STAND_DIR до cd: source ниже по относительному dirname $0 после cd указывал в server/server/... и падал (#2434)
+STAND_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$STAND_DIR/../.."   # server/
 # stand_ports.sh подключается по пути рантайма ($(dirname "$0")) — статически
 # не следует; сам файл валиден отдельно (SC1091 off на этой строке, #1304)
 # shellcheck disable=SC1091
-source "$(dirname "$0")/stand_ports.sh"
+source "$STAND_DIR/stand_ports.sh"
 ports="$(stand_pick_ports 3)"
 read -r PORT_A_D PORT_B_D PORT_SRV_D <<<"$ports"
 PORT_A="${PORT_MOCK_A:-$PORT_A_D}"; PORT_B="${PORT_MOCK_B:-$PORT_B_D}"; PORT_SRV="${PORT_SRV:-$PORT_SRV_D}"
@@ -65,7 +67,7 @@ trap cleanup EXIT
 # обязательных секций validate_runtime; секции активации ([quota] и
 # следующие) в конфиг стенда не едут — стенды «без GitHub/LLM».
 # shellcheck disable=SC1091
-source "$(dirname "$0")/stand_config.sh"
+source "$STAND_DIR/stand_config.sh"
 
 mk_config() { # $1 — файл
   cat > "$1" <<EOF
