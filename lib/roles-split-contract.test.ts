@@ -105,6 +105,13 @@ describe("роль дримера: перенос записей по факту
     expect(dreamer).toContain("a model-retyped copy is not a pre-image")
   })
 
+  test("цитата NFT-1: срез дампа программно, никогда не перенабор, без дампа — пометка источника (#2387)", () => {
+    expect(dreamer).toContain("a quote marked «дословно» is cut from the session dump programmatically")
+    expect(dreamer).toContain("a slice of the dump, never retyped")
+    expect(dreamer).toContain("a record from a task body is not a source for a verbatim quote")
+    expect(dreamer).toContain("if no dump exists, mark the quote «по записи в теле задачи»")
+  })
+
   test("carve-out поведенческой сверки: записи тела — TO-BE по замыслу, не «поведение без записи»", () => {
     expect(dreamer).toContain("requirement records there are TO-BE by design and are not a defect")
     expect(canon).toContain("code behavior without a record in the spec or the task body")
