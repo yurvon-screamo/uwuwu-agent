@@ -94,7 +94,7 @@
     Когда пользователь нажимает "В работе"
     Тогда на экране видно "Причина выхода из Needs attention"
     Когда пользователь вставляет файл "shot.png" из буфера
-    Тогда сервер получил запрос "POST /api/attachments?filename=shot.png&project=uwuwu"
+    Тогда сервер получил запрос "POST" "/api/attachments?filename=shot.png&project=uwuwu" с полем "field" равным "reason"
     Когда сервер отвечает на загрузку вложения "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b" с именем "shot.png" для поля "reason"
     Когда пользователь нажимает "Подтвердить"
     Тогда сервер получил запрос "PATCH" "/api/tasks/2403" с полем "attachment_ids" содержащим "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b"
@@ -103,7 +103,7 @@
     Дано фикстура "new-task"
     Когда пользователь вводит "Итог из скриншота:" в поле "Итог"
     Когда пользователь вставляет файл "shot.png" из буфера
-    Тогда сервер получил запрос "POST /api/attachments?filename=shot.png&project=uwuwu"
+    Тогда сервер получил запрос "POST" "/api/attachments?filename=shot.png&project=uwuwu" с полем "field" равным "new_result"
     Когда сервер отвечает на загрузку вложения "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b" с именем "shot.png" для поля "new_result"
     Когда пользователь нажимает "Создать"
     Тогда сервер получил запрос "POST" "/api/projects/uwuwu/tasks" с полем "attachment_ids" содержащим "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b"

@@ -707,6 +707,10 @@ impl App {
 
     fn new_task_button(&mut self, ui: &mut egui::Ui) {
         if crate::widgets::primary_button(ui, "+  Новая задача") {
+            // Свежая модалка — чистый фокус (ревью раунда 3 Low-2): paste
+            // без клика в поле уходит в дефолт «Постановка», не в поле
+            // прошлой сессии.
+            self.attach_focus = None;
             self.new_task.open = true;
         }
         if !self.status_line.is_empty() {
