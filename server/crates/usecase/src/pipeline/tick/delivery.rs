@@ -11,44 +11,37 @@ impl TickUseCase {
     /// (новый отказ и лента). Вырезаются относительные длительности — Core
     /// «(in ~N min)» и Secondary «Retry-After Ns» → «Retry-After».
     pub(crate) fn automerge_probe_episode_key(body: &str) -> String {
+        Self::strip_retry_after(&Self::strip_countdown(body))
+    }
+
+    fn strip_countdown(body: &str) -> String {
         let mut out = String::with_capacity(body.len());
         let mut rest = body;
-        while !rest.is_empty() {
-            let core_at = rest.find(" (in ~");
-            let secondary_at = rest.find("Retry-After ");
-            let next = match (core_at, secondary_at) {
-                (Some(a), Some(b)) => a.min(b),
-                (Some(a), None) => a,
-                (None, Some(b)) => b,
-                (None, None) => {
-                    out.push_str(rest);
-                    break;
-                }
+        while let Some(at) = rest.find(" (in ~") {
+            let Some(end) = rest[at..].find(" min)") else {
+                break;
             };
-            out.push_str(&rest[..next]);
-            let tail = &rest[next..];
-            if let Some(stripped) = tail.strip_prefix(" (in ~") {
-                match stripped.find(" min)") {
-                    Some(end) => rest = &stripped[end + " min)".len()..],
-                    None => {
-                        out.push_str(tail);
-                        break;
-                    }
-                }
-            } else if let Some(stripped) = tail.strip_prefix("Retry-After ") {
-                let digits = stripped.bytes().take_while(|b| b.is_ascii_digit()).count();
-                if digits > 0 && stripped[digits..].starts_with('s') {
-                    out.push_str("Retry-After");
-                    rest = &stripped[digits + 1..];
-                } else {
-                    out.push_str(tail);
-                    break;
-                }
-            } else {
-                out.push_str(tail);
+            out.push_str(&rest[..at]);
+            rest = &rest[at + end + " min)".len()..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    fn strip_retry_after(body: &str) -> String {
+        let mut out = String::with_capacity(body.len());
+        let mut rest = body;
+        while let Some(at) = rest.find("Retry-After ") {
+            let after = &rest[at + "Retry-After ".len()..];
+            let digits = after.bytes().take_while(|b| b.is_ascii_digit()).count();
+            if digits == 0 || !after[digits..].starts_with('s') {
                 break;
             }
+            out.push_str(&rest[..at]);
+            out.push_str("Retry-After");
+            rest = &after[digits + 1..];
         }
+        out.push_str(rest);
         out
     }
 
