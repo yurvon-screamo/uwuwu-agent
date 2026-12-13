@@ -2969,6 +2969,129 @@ async fn task_comment_channels_filter_and_defaults() {
     );
 }
 
+/// #2399 UC-4 (tester): offset/limit окна считаются ВНУТРИ канала —
+/// фильтр применяется до сдвига, total заголовка — честное число
+/// канала, окно за концом канала называет его границы, а не молчит
+/// и не показывает чужой канал.
+#[tokio::test]
+async fn task_get_channel_window_counts_offset_within_channel() {
+    let (tools, _memory) = hub();
+    let (number, _) = create_task(&tools, "t: окно канала", "## П\n\nx.\n").await;
+    // Чередование каналов: dev1, user1, dev2, user2, dev3.
+    for (text, channel) in [
+        ("dev1", Some("dev")),
+        ("user1", None),
+        ("dev2", Some("dev")),
+        ("user2", None),
+        ("dev3", Some("dev")),
+    ] {
+        let mut args = json!({ "number": number, "text": text });
+        if let Some(ch) = channel {
+            args["channel"] = json!(ch);
+        }
+        call(&tools, "task_comment", args)
+            .await
+            .expect("коммент канала");
+    }
+    // offset 1 внутри dev: новейшие dev пропущены, виден dev2, не dev3.
+    let card = call(
+        &tools,
+        "task_get",
+        json!({
+            "number": number,
+            "comments_channel": "dev",
+            "comments_offset": 1,
+            "comments_limit": 1,
+        }),
+    )
+    .await
+    .expect("окно канала со сдвигом");
+    assert!(
+        card.contains("--- comments (shown 1 of 3; channel dev; offset 1) ---"),
+        "заголовок называет канал и его total: {card}"
+    );
+    assert!(card.contains("dev2"), "в окне второй свежий dev: {card}");
+    assert!(
+        !card.contains("dev3"),
+        "новейший dev сдвинут offset: {card}"
+    );
+    assert!(!card.contains("user1") && !card.contains("user2"), "{card}");
+    // offset за концом канала: shown 0 of 3, секция не исчезает.
+    let beyond = call(
+        &tools,
+        "task_get",
+        json!({
+            "number": number,
+            "comments_channel": "dev",
+            "comments_offset": 3,
+            "comments_limit": 2,
+        }),
+    )
+    .await
+    .expect("окно за концом канала");
+    assert!(
+        beyond.contains("--- comments (shown 0 of 3; channel dev; offset 3) ---"),
+        "пустое канальное окно называет границы: {beyond}"
+    );
+}
+
+/// #2399 UC-4 (tester): явный канал старше канала цели ответа —
+/// пост с reply_to на dev-коммент и явным user падает в user
+/// (и наоборот), тред не переезжает молча.
+#[tokio::test]
+async fn task_comment_explicit_channel_overrides_reply_target() {
+    let (tools, _memory) = hub();
+    let (number, _) = create_task(&tools, "t: приоритет канала", "## П\n\nx.\n").await;
+    let dev_receipt = call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "цель dev", "channel": "dev" }),
+    )
+    .await
+    .expect("dev-цель");
+    let dev_id = dev_receipt
+        .split("comment_id: ")
+        .nth(1)
+        .and_then(|s| s.split(|c: char| !c.is_ascii_digit()).next())
+        .expect("comment_id в квитанции")
+        .to_string();
+    let receipt = call(
+        &tools,
+        "task_comment",
+        json!({
+            "number": number,
+            "text": "явный user поверх dev-цели",
+            "reply_to": dev_id,
+            "channel": "user",
+        }),
+    )
+    .await
+    .expect("явный канал принят");
+    assert!(receipt.contains("channel: user"), "{receipt}");
+    let user_card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_channel": "user" }),
+    )
+    .await
+    .expect("карточка user");
+    assert!(
+        user_card.contains("явный user поверх dev-цели"),
+        "{user_card}"
+    );
+    let dev_card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_channel": "dev" }),
+    )
+    .await
+    .expect("карточка dev");
+    assert!(
+        !dev_card.contains("явный user поверх dev-цели"),
+        "{dev_card}"
+    );
+}
+
 /// #2331: кастомный comments_limit без offset — укороченное свежее окно;
 /// offset за концом ленты — заголовок «shown 0 of total», а не тишина.
 #[tokio::test]

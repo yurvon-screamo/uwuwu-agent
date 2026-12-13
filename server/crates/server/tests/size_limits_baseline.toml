@@ -16,7 +16,7 @@
 "server/crates/server/src/api/test_support.rs" = 746
 "server/crates/server/src/api/tools.rs" = 2827
 "server/crates/server/src/api/tools_pins_tests.rs" = 4216
-"server/crates/server/src/api/tools_tests.rs" = 6152
+"server/crates/server/src/api/tools_tests.rs" = 6275
 "server/crates/server/src/api/ui.rs" = 235
 "server/crates/server/src/api/ui_crons.rs" = 273
 "server/crates/server/src/api/ui_repair.rs" = 241
