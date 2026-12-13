@@ -36,6 +36,129 @@ fn job_block<'a>(yaml: &'a str, name: &str) -> &'a str {
     rest
 }
 
+/// Токенное присутствие `--test <stem>`: следующий символ обязан быть
+/// границей токена, иначе префиксный stem (connections внутри
+/// connections_v2) маскирует потерянный бинарь (Low-ревью PR #767).
+fn has_test_token(line: &str, stem: &str) -> bool {
+    let needle = format!("--test {stem}");
+    let mut from = 0;
+    while let Some(rel) = line[from..].find(&needle) {
+        let after = from + rel + needle.len();
+        let boundary = line[after..]
+            .chars()
+            .next()
+            .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+        if boundary {
+            return true;
+        }
+        from = after;
+    }
+    false
+}
+
+/// Имена объявленных [[test]]-таргетов из Cargo.toml: разбор по блокам
+/// без вложенного перебора (qlty nested-control-flow).
+fn declared_test_targets(cargo_toml: &str) -> Vec<String> {
+    let mut in_test_block = false;
+    let mut declared = Vec::new();
+    for line in cargo_toml.lines() {
+        let trimmed = line.trim();
+        if trimmed == "[[test]]" {
+            in_test_block = true;
+            continue;
+        }
+        if trimmed.starts_with('[') {
+            in_test_block = false;
+            continue;
+        }
+        if !in_test_block {
+            continue;
+        }
+        let Some(rest) = trimmed.strip_prefix("name") else {
+            continue;
+        };
+        let Some(value) = rest.split('=').nth(1) else {
+            continue;
+        };
+        let name = value.trim().trim_matches('"');
+        if !name.is_empty() {
+            declared.push(name.to_string());
+        }
+    }
+    declared
+}
+
+fn assert_binary_lists_complete(ui: &str) {
+    // Полнота списков бинарей (#2470): каждый stem tests/*.rs обязан
+    // встречаться ровно в своём шаге — снимковые (snapshot_*, кроме
+    // snapshot_step_contract) в снимковом шаге через snapshot-retry,
+    // прочие в основном контуре; documentation и --lib — тоже там.
+    // Новый снимковый бинарь (напр. snapshot_wiki у #2414) без строки
+    // в снимковом шаге красит этот пин при любом порядке мержа.
+    let main_line = ui
+        .lines()
+        .find(|l| l.contains("cargo test --lib"))
+        .expect("основной контур ui не найден");
+    let snapshot_line = ui
+        .lines()
+        .find(|l| l.contains("bash snapshot-retry.sh cargo test"))
+        .expect("снимковый шаг ui не найден");
+    assert!(
+        has_test_token(main_line, "documentation"),
+        "documentation потерян из основного контура ui"
+    );
+    // Объявленные [[test]]-таргеты вне tests/*.rs (documentation —
+    // harness=false в Cargo.toml) тем же токенным пином: новый
+    // объявленный бинарь без строки в контуре не теряется молча.
+    let declared = declared_test_targets(&ui_file("Cargo.toml"));
+    // Граница токена доказана на паре-префиксе: подстрока без границы
+    // не считается присутствием.
+    assert!(!has_test_token("--test connections_v2", "connections"));
+    assert!(has_test_token("--test connections_v2", "connections_v2"));
+    assert!(has_test_token("--test connections --test x", "connections"));
+
+    for name in &declared {
+        assert!(
+            has_test_token(main_line, name),
+            "объявленный [[test]] {name} потерян из основного контура ui"
+        );
+        assert!(
+            !has_test_token(snapshot_line, name),
+            "объявленный [[test]] {name} лишний в снимковом шаге"
+        );
+    }
+    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut stems: Vec<String> = std::fs::read_dir(&tests_dir)
+        .expect("каталог tests читается")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+        .filter_map(|p| p.file_stem()?.to_str().map(str::to_string))
+        .collect();
+    stems.sort();
+    assert!(!stems.is_empty(), "stems тестов найдены");
+    for stem in &stems {
+        if stem.starts_with("snapshot_") && stem != "snapshot_step_contract" {
+            assert!(
+                has_test_token(snapshot_line, stem),
+                "снимковый бинарь {stem} потерян из снимкового шага"
+            );
+            assert!(
+                !has_test_token(main_line, stem),
+                "снимковый бинарь {stem} дублируется в основном контуре"
+            );
+        } else {
+            assert!(
+                has_test_token(main_line, stem),
+                "тест {stem} потерян из основного контура ui"
+            );
+            assert!(
+                !has_test_token(snapshot_line, stem),
+                "тест {stem} лишний в снимковом шаге"
+            );
+        }
+    }
+}
+
 #[test]
 fn ui_job_triggers_and_commands_are_pinned() {
     let yaml = workflow();
@@ -73,55 +196,7 @@ fn ui_job_triggers_and_commands_are_pinned() {
         .unwrap();
     assert!(target_at < clippy_wasm_at, "targets раньше clippy wasm");
 
-    // Полнота списков бинарей (#2470): каждый stem tests/*.rs обязан
-    // встречаться ровно в своём шаге — снимковые (snapshot_*, кроме
-    // snapshot_step_contract) в снимковом шаге через snapshot-retry,
-    // прочие в основном контуре; documentation и --lib — тоже там.
-    // Новый снимковый бинарь (напр. snapshot_wiki у #2414) без строки
-    // в снимковом шаге красит этот пин при любом порядке мержа.
-    let main_line = ui
-        .lines()
-        .find(|l| l.contains("cargo test --lib"))
-        .expect("основной контур ui не найден");
-    let snapshot_line = ui
-        .lines()
-        .find(|l| l.contains("bash snapshot-retry.sh cargo test"))
-        .expect("снимковый шаг ui не найден");
-    assert!(
-        main_line.contains("--test documentation"),
-        "documentation потерян из основного контура ui"
-    );
-    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut stems: Vec<String> = std::fs::read_dir(&tests_dir)
-        .expect("каталог tests читается")
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
-        .filter_map(|p| p.file_stem()?.to_str().map(str::to_string))
-        .collect();
-    stems.sort();
-    assert!(!stems.is_empty(), "stems тестов найдены");
-    for stem in &stems {
-        let needle = format!("--test {stem}");
-        if stem.starts_with("snapshot_") && stem != "snapshot_step_contract" {
-            assert!(
-                snapshot_line.contains(&needle),
-                "снимковый бинарь {stem} потерян из снимкового шага"
-            );
-            assert!(
-                !main_line.contains(&needle),
-                "снимковый бинарь {stem} дублируется в основном контуре"
-            );
-        } else {
-            assert!(
-                main_line.contains(&needle),
-                "тест {stem} потерян из основного контура ui"
-            );
-            assert!(
-                !snapshot_line.contains(&needle),
-                "тест {stem} лишний в снимковом шаге"
-            );
-        }
-    }
+    assert_binary_lists_complete(ui);
 
     // Сигнатура повтора (#2470): скрипт и стенд держат дословную строку
     // живого CI-лога; пин читает оба файла, расход формы ловится здесь,

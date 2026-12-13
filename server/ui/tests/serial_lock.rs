@@ -38,3 +38,27 @@ fn second_lock_acquire_blocks_until_first_releases() {
     holder.join().expect("поток A завершён");
     waiter.join().expect("поток B завершён");
 }
+
+/// Место вызова (#2470, Low-ревью результата): предыдущий тест пинит
+/// только примитив; удаление захвата из `run_snapshot_by_id` оставило
+/// бы его зелёным. Пин читает живой harness.rs и требует захват внутри
+/// тела `run_snapshot_by_id`.
+#[test]
+fn run_snapshot_by_id_takes_serial_lock() {
+    let harness_path =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/common/harness.rs");
+    let source =
+        std::fs::read_to_string(&harness_path).expect("harness.rs читается из tests/common");
+    let body_at = source
+        .find("pub fn run_snapshot_by_id")
+        .expect("run_snapshot_by_id найден в harness.rs");
+    let after_fn = &source[body_at..];
+    let before_build = after_fn
+        .split("build(size)")
+        .next()
+        .expect("build(size) найден после run_snapshot_by_id");
+    assert!(
+        before_build.contains("snapshot_serial_lock()"),
+        "run_snapshot_by_id не берёт snapshot_serial_lock до build: сериализация потеряна"
+    );
+}

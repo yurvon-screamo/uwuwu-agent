@@ -29,9 +29,11 @@ LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
 
 echo "snapshot-retry: попытка 1/2: $*"
-"$@" > "$LOG" 2>&1
-attempt_code=$?
-cat "$LOG"
+# tee: вывод стримится в CI-лог живьём и параллельно пишется в файл
+# для детекта сигнатуры (при убийстве шага по тайм-ауту уже напечатанное
+# не теряется); код команды — PIPESTATUS[0], не код tee.
+"$@" 2>&1 | tee "$LOG"
+attempt_code=${PIPESTATUS[0]}
 
 if [ "$attempt_code" -eq 0 ]; then
   exit 0
@@ -43,9 +45,8 @@ if ! grep -qF -- "$SIGNATURE" "$LOG"; then
 fi
 
 echo "snapshot-retry: сигнатура SIGSEGV в выводе попытки 1 — повторяю ровно один раз: $*"
-"$@" > "$LOG" 2>&1
-attempt_code=$?
-cat "$LOG"
+"$@" 2>&1 | tee "$LOG"
+attempt_code=${PIPESTATUS[0]}
 
 if [ "$attempt_code" -eq 0 ]; then
   echo "snapshot-retry: попытка 2/2 зелёная"

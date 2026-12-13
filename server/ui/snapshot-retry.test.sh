@@ -87,6 +87,11 @@ bash "$SCRIPT" > "$TMP/out.txt" 2>&1; check "без команды — exit 2" 2
 reset_stub segv_then_ok
 bash "$SCRIPT" bash "$TMP/stub.sh" > "$TMP/out.txt" 2>&1; check "сигнатура, затем зелень — pass" 0 $?
 check_calls "сигнатура, затем зелень — ровно один повтор" 2
+if grep -qF "test result: ok" "$TMP/out.txt"; then
+  echo "PASS: вывод команды стримится в stdout скрипта (tee)"; pass=$((pass + 1))
+else
+  echo "FAIL: вывод команды не проброшен в stdout скрипта"; fail=$((fail + 1))
+fi
 
 reset_stub segv_twice
 bash "$SCRIPT" bash "$TMP/stub.sh" > "$TMP/out.txt" 2>&1; check "сигнатура дважды — fail кодом 101" 101 $?
