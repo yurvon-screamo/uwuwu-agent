@@ -221,6 +221,7 @@ fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobU
                 max_bytes: blob.max_bytes,
                 presign_ttl_secs: blob.presign_ttl_secs,
                 presign_put_ttl_secs: blob.presign_put_ttl_secs,
+                attachment_max_bytes: blob.attachment_max_bytes,
             },
         )));
     }
@@ -235,6 +236,7 @@ fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobU
         presign_ttl_secs: blob.presign_ttl_secs,
         presign_put_ttl_secs: blob.presign_put_ttl_secs,
         put_sign_ttl_secs: blob.put_sign_ttl_secs,
+        attachment_max_bytes: blob.attachment_max_bytes,
     };
     let store = s3::TigrisBlobStore::new(config)?;
     Ok(Arc::new(uwuwu_usecase::BlobUseCase::ready(
@@ -243,6 +245,7 @@ fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobU
             max_bytes: blob.max_bytes,
             presign_ttl_secs: blob.presign_ttl_secs,
             presign_put_ttl_secs: blob.presign_put_ttl_secs,
+            attachment_max_bytes: blob.attachment_max_bytes,
         },
     )))
 }

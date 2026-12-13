@@ -44,6 +44,8 @@ pub struct TigrisConfig {
     pub presign_ttl_secs: u64,
     pub presign_put_ttl_secs: u64,
     pub put_sign_ttl_secs: u64,
+    /// Кап вложений из `[blob] attachment_max_bytes` (#2374).
+    pub attachment_max_bytes: usize,
 }
 
 /// Прод-носитель: приватный бакет Tigris (ACL private). Анонимные
@@ -83,6 +85,7 @@ impl TigrisBlobStore {
                 max_bytes: config.max_bytes,
                 presign_ttl_secs: config.presign_ttl_secs,
                 presign_put_ttl_secs: config.presign_put_ttl_secs,
+                attachment_max_bytes: config.attachment_max_bytes,
             },
             put_sign_ttl_secs: config.put_sign_ttl_secs,
             client: reqwest::Client::new(),
@@ -117,6 +120,10 @@ impl BlobStore for TigrisBlobStore {
     }
 
     async fn get(&self, key: &BlobKey) -> UsecaseResult<Vec<u8>> {
+        self.get_bounded(key, self.limits.max_bytes).await
+    }
+
+    async fn get_bounded(&self, key: &BlobKey, max: usize) -> UsecaseResult<Vec<u8>> {
         let url = self
             .bucket
             .get_object(Some(&self.credentials), key.as_str())
@@ -129,7 +136,46 @@ impl BlobStore for TigrisBlobStore {
             .map_err(|e| UsecaseError::Blob(format!("get {}: {e}", key.as_str())))?
             .error_for_status()
             .map_err(|e| UsecaseError::Blob(format!("get {}: {e}", key.as_str())))?;
-        read_bounded(response, self.limits.max_bytes, key.as_str()).await
+        read_bounded(response, max, key.as_str()).await
+    }
+
+    async fn head(&self, key: &BlobKey) -> UsecaseResult<Option<u64>> {
+        let url = self
+            .bucket
+            .head_object(Some(&self.credentials), key.as_str())
+            .sign(BLOB_GET_SIGN_TTL);
+        let response = self
+            .get_client
+            .head(url)
+            .send()
+            .await
+            .map_err(|e| UsecaseError::Blob(format!("head {}: {e}", key.as_str())))?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let response = response
+            .error_for_status()
+            .map_err(|e| UsecaseError::Blob(format!("head {}: {e}", key.as_str())))?;
+        // HEAD без Content-Length (chunked-фейки) — размер неизвестен:
+        // confirm трактует как отказ чтения под кап, а не как 0.
+        Ok(response.content_length())
+    }
+
+    async fn delete(&self, key: &BlobKey) -> UsecaseResult<()> {
+        let url = self
+            .bucket
+            .delete_object(Some(&self.credentials), key.as_str())
+            .sign(BLOB_GET_SIGN_TTL);
+        let response = self
+            .client
+            .delete(url)
+            .send()
+            .await
+            .map_err(|e| UsecaseError::Blob(format!("delete {}: {e}", key.as_str())))?;
+        response
+            .error_for_status()
+            .map_err(|e| UsecaseError::Blob(format!("delete {}: {e}", key.as_str())))?;
+        Ok(())
     }
 
     fn presign_get_url(&self, key: &BlobKey) -> String {
@@ -181,7 +227,7 @@ async fn read_bounded(
         .is_some_and(|declared| declared as usize > max)
     {
         return Err(UsecaseError::BlobTooBig(format!(
-            "get {key}: declared length over the {max} limit ([blob] max_bytes)"
+            "get {key}: declared length over the {max} limit"
         )));
     }
     let mut bytes = Vec::new();
@@ -192,7 +238,7 @@ async fn read_bounded(
     {
         if bytes.len() + chunk.len() > max {
             return Err(UsecaseError::BlobTooBig(format!(
-                "get {key}: object over the {max} limit ([blob] max_bytes)"
+                "get {key}: object over the {max} limit"
             )));
         }
         bytes.extend_from_slice(&chunk);
@@ -226,6 +272,24 @@ impl BlobStore for MemoryBlobStore {
             .ok_or_else(|| UsecaseError::Blob(format!("get {}: no such object", key.as_str())))
     }
 
+    async fn head(&self, key: &BlobKey) -> UsecaseResult<Option<u64>> {
+        Ok(self
+            .files
+            .lock()
+            .expect("blobs lock")
+            .iter()
+            .find(|(stored, _, _)| stored == key.as_str())
+            .map(|(_, bytes, _)| bytes.len() as u64))
+    }
+
+    async fn delete(&self, key: &BlobKey) -> UsecaseResult<()> {
+        self.files
+            .lock()
+            .expect("blobs lock")
+            .retain(|(stored, _, _)| stored != key.as_str());
+        Ok(())
+    }
+
     fn presign_get_url(&self, key: &BlobKey) -> String {
         format!("memory://{}", key.as_str())
     }
@@ -250,6 +314,7 @@ mod tests {
             presign_ttl_secs: 7 * 24 * 60 * 60,
             presign_put_ttl_secs: 5 * 60,
             put_sign_ttl_secs: 60,
+            attachment_max_bytes: 100 * 1024 * 1024,
         })
         .expect("конфиг валиден")
     }
@@ -266,6 +331,7 @@ mod tests {
             presign_ttl_secs: 7 * 24 * 60 * 60,
             presign_put_ttl_secs: 5 * 60,
             put_sign_ttl_secs: 60,
+            attachment_max_bytes: 100 * 1024 * 1024,
         })
         .expect_err("громкий отказ конфига");
         assert!(err.contains("UWUWU_S3_ENDPOINT"), "{err}");
@@ -412,6 +478,7 @@ mod tests {
             presign_ttl_secs: 7 * 24 * 60 * 60,
             presign_put_ttl_secs: 5 * 60,
             put_sign_ttl_secs: 60,
+            attachment_max_bytes: 100 * 1024 * 1024,
         })
         .expect("конфиг валиден");
         let key = BlobKey::parse("blobs/uwuwu/1292/a1b2c3d4-скрин.png").expect("ключ валиден");

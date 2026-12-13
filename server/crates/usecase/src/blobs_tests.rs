@@ -9,6 +9,7 @@ fn limits() -> BlobLimits {
         max_bytes: 20 * 1024 * 1024,
         presign_ttl_secs: 7 * 24 * 60 * 60,
         presign_put_ttl_secs: 5 * 60,
+        attachment_max_bytes: 100 * 1024 * 1024,
     }
 }
 use crate::error::UsecaseError;
@@ -48,6 +49,22 @@ impl super::BlobStore for RecordingStore {
             .find(|(stored, _)| stored == key.as_str())
             .map(|(_, bytes)| bytes.clone())
             .ok_or_else(|| UsecaseError::Blob(format!("get {}: no such object", key.as_str())))
+    }
+    async fn head(&self, key: &BlobKey) -> crate::error::UsecaseResult<Option<u64>> {
+        Ok(self
+            .puts
+            .lock()
+            .expect("lock")
+            .iter()
+            .find(|(stored, _)| stored == key.as_str())
+            .map(|(_, bytes)| bytes.len() as u64))
+    }
+    async fn delete(&self, key: &BlobKey) -> crate::error::UsecaseResult<()> {
+        self.puts
+            .lock()
+            .expect("lock")
+            .retain(|(stored, _)| stored != key.as_str());
+        Ok(())
     }
     fn presign_get_url(&self, key: &BlobKey) -> String {
         format!("presigned://{}", key.as_str())

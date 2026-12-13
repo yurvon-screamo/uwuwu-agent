@@ -26,6 +26,7 @@ pub(crate) fn blob_limits() -> uwuwu_usecase::BlobLimits {
         max_bytes: 20 * 1024 * 1024,
         presign_ttl_secs: PRESIGN_TTL_SECS,
         presign_put_ttl_secs: 5 * 60,
+        attachment_max_bytes: 100 * 1024 * 1024,
     }
 }
 
@@ -223,7 +224,39 @@ impl BlobHttpFake {
                                 blob_response(StatusCode::OK, None, Vec::new())
                             }
                             ("get", Method::GET) => fetch(&objects, key),
-                            ("s3", Method::GET) | ("s3", Method::HEAD) => {
+                            ("s3", Method::HEAD) => {
+                                let signed =
+                                    uri.query().is_some_and(|q| q.contains("X-Amz-Signature="));
+                                if !signed {
+                                    return blob_response(
+                                        StatusCode::FORBIDDEN,
+                                        Some("application/xml".to_string()),
+                                        Vec::new(),
+                                    );
+                                }
+                                match objects.lock().expect("lock").get(key) {
+                                    Some((bytes, _)) => Response::builder()
+                                        .status(StatusCode::OK)
+                                        .header(header::CONTENT_LENGTH, bytes.len().to_string())
+                                        .body(axum::body::Body::empty())
+                                        .expect("static response"),
+                                    None => blob_response(StatusCode::NOT_FOUND, None, Vec::new()),
+                                }
+                            }
+                            ("s3", Method::DELETE) => {
+                                let signed =
+                                    uri.query().is_some_and(|q| q.contains("X-Amz-Signature="));
+                                if !signed {
+                                    return blob_response(
+                                        StatusCode::FORBIDDEN,
+                                        Some("application/xml".to_string()),
+                                        Vec::new(),
+                                    );
+                                }
+                                objects.lock().expect("lock").remove(key);
+                                blob_response(StatusCode::NO_CONTENT, None, Vec::new())
+                            }
+                            ("s3", Method::GET) => {
                                 let signed =
                                     uri.query().is_some_and(|q| q.contains("X-Amz-Signature="));
                                 if !signed {
@@ -292,6 +325,19 @@ impl uwuwu_usecase::BlobStore for HttpBlobStore {
             })
     }
 
+    async fn head(&self, key: &uwuwu_domain::BlobKey) -> UsecaseResult<Option<u64>> {
+        Ok(self
+            .fake
+            .objects
+            .lock()
+            .expect("lock")
+            .get(key.as_str())
+            .map(|(bytes, _)| bytes.len() as u64))
+    }
+    async fn delete(&self, key: &uwuwu_domain::BlobKey) -> UsecaseResult<()> {
+        self.fake.objects.lock().expect("lock").remove(key.as_str());
+        Ok(())
+    }
     fn presign_get_url(&self, key: &uwuwu_domain::BlobKey) -> String {
         self.fake.agent_get_url(key.as_str())
     }

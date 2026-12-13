@@ -452,6 +452,19 @@ pub struct BlobCfg {
     /// потребитель blob-канал). Дефолт — продовая величина 120.
     #[serde(default = "default_asset_name_max_bytes")]
     pub asset_name_max_bytes: usize,
+    /// Кап нативных вложений (#2374): 100 МиБ по умолчанию — живым
+    /// конфигам без ключа поле не ломает.
+    #[serde(default = "default_attachment_max_bytes")]
+    pub attachment_max_bytes: usize,
+    /// Публичная база вечных URL вложений (#2374), напр.
+    /// `https://agent.uwuwu.net`. Пусто — attach-тулы отказывают громко,
+    /// сервер стартует (safe default плана).
+    #[serde(default)]
+    pub public_base_url: String,
+}
+
+fn default_attachment_max_bytes() -> usize {
+    104_857_600
 }
 
 fn default_asset_name_max_bytes() -> usize {
@@ -977,6 +990,7 @@ impl Config {
             ("max_bytes", b.max_bytes > 0),
             ("put_sign_ttl_secs", b.put_sign_ttl_secs > 0),
             ("asset_name_max_bytes", b.asset_name_max_bytes > 0),
+            ("attachment_max_bytes", b.attachment_max_bytes > 0),
         ] {
             if !ok {
                 return Err(ConfigError::Validation(format!(
