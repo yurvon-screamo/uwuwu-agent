@@ -10,3 +10,10 @@
 
 - Вкладка «Цели» ![goals-desktop](../../snapshots/goals-desktop.png)
 - Вкладка «Расписание» ![schedule-desktop](../../snapshots/schedule-desktop.png)
+
+<!-- references:generated -->
+## Эталоны дизайна
+
+![uwuwu — Цели](../../../../../design/screens/749eadc1a04a4963adaebe674f3ee699/index.png)
+![uwuwu — Расписание](../../../../../design/screens/981be185f7734375a8c894e38a6ccc36/index.png)
+<!-- /references:generated -->

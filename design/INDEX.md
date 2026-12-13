@@ -1,8 +1,8 @@
 # Эталоны Stitch — все экраны
 
-Автосборка `design/sync.py` (проект `3911757777371676503`, синк 2026-12-13T02:56:24.526688+00:00).
+Автосборка `design/sync.py` (проект `3911757777371676503`, синк 2026-12-13T07:23:36.959641+00:00).
 Файл генерируется при каждом запуске скрипта — правки вручную сотрутся.
-Экранов: 43.
+Экранов: 59.
 
 ## uwuwu — Задача #1831
 
@@ -10,8 +10,8 @@
 
 - HTML: [`screens/38a5a34f182140f9b2c8da7ce9acce08/index.html`](screens/38a5a34f182140f9b2c8da7ce9acce08/index.html)
 - Размер ноды: 1280x2475
-- etag ноды: `W/"1797128870900324000"`
-- sha256 HTML: `7c2d66ec530c...`
+- etag ноды: `W/"1797145973795237000"`
+- sha256 HTML: `9a865f93c015...`
 
 ## uwuwu — Доска
 
@@ -40,13 +40,22 @@
 - etag ноды: `W/"1797128872718029000"`
 - sha256 HTML: `f5a7d2a4bd2e...`
 
+## uwuwu — Доска (300px)
+
+![uwuwu — Доска (300px)](screens/board_300/index.png)
+
+- HTML: [`screens/board_300/index.html`](screens/board_300/index.html)
+- Размер ноды: 390x884
+- etag ноды: `W/"1797145973795237000"`
+- sha256 HTML: `ff3abccb43a9...`
+
 ## uwuwu — Доска (Пусто)
 
 ![uwuwu — Доска (Пусто)](screens/board_empty/index.png)
 
 - HTML: [`screens/board_empty/index.html`](screens/board_empty/index.html)
 - Размер ноды: 1280x1024
-- etag ноды: `W/"1797128870428446000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `c7ad466aa147...`
 
 ## uwuwu — Доска (В работе раскрыто)
@@ -58,14 +67,50 @@
 - etag ноды: `W/"1797128869448982000"`
 - sha256 HTML: `a6c6f019bd9b...`
 
+## uwuwu — Доска (Длинные заголовки)
+
+![uwuwu — Доска (Длинные заголовки)](screens/board_long_titles/index.png)
+
+- HTML: [`screens/board_long_titles/index.html`](screens/board_long_titles/index.html)
+- Размер ноды: 1200x900
+- etag ноды: `W/"1797145973795237000"`
+- sha256 HTML: `59b0880d1939...`
+
+## uwuwu — Доска (Длинный токен)
+
+![uwuwu — Доска (Длинный токен)](screens/board_long_token/index.png)
+
+- HTML: [`screens/board_long_token/index.html`](screens/board_long_token/index.html)
+- Размер ноды: 1440x900
+- etag ноды: `W/"1797145973795237000"`
+- sha256 HTML: `6b5772d6cf21...`
+
 ## uwuwu — Доска (Мобильный)
 
 ![uwuwu — Доска (Мобильный)](screens/board_mobile/index.png)
 
 - HTML: [`screens/board_mobile/index.html`](screens/board_mobile/index.html)
 - Размер ноды: 390x884
-- etag ноды: `W/"1797128870660765000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `f3ca7e0bd179...`
+
+## uwuwu — Доска (Планшет)
+
+![uwuwu — Доска (Планшет)](screens/board_tablet/index.png)
+
+- HTML: [`screens/board_tablet/index.html`](screens/board_tablet/index.html)
+- Размер ноды: 700x900
+- etag ноды: `W/"1797145973795237000"`
+- sha256 HTML: `cfb1bbe58699...`
+
+## uwuwu — Новая задача (Ошибка сохранения)
+
+![uwuwu — Новая задача (Ошибка сохранения)](screens/create_task_error/index.png)
+
+- HTML: [`screens/create_task_error/index.html`](screens/create_task_error/index.html)
+- Размер ноды: 1280x1024
+- etag ноды: `W/"1797145977806263000"`
+- sha256 HTML: `868cdd1b442d...`
 
 ## uwuwu — Новая задача
 
@@ -73,8 +118,8 @@
 
 - HTML: [`screens/create_task_modal/index.html`](screens/create_task_modal/index.html)
 - Размер ноды: 1280x1024
-- etag ноды: `W/"1797128870044942000"`
-- sha256 HTML: `7e0511469550...`
+- etag ноды: `W/"1797145973795237000"`
+- sha256 HTML: `7d0a4bddf30b...`
 
 ## uwuwu — Устройства
 
@@ -91,7 +136,7 @@
 
 - HTML: [`screens/devices_disconnect_confirm/index.html`](screens/devices_disconnect_confirm/index.html)
 - Размер ноды: 1280x1024
-- etag ноды: `W/"1797128865602761000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `5c92b56235bf...`
 
 ## uwuwu — Устройства (Пусто)
@@ -100,7 +145,7 @@
 
 - HTML: [`screens/devices_empty/index.html`](screens/devices_empty/index.html)
 - Размер ноды: 1280x1024
-- etag ноды: `W/"1797128865843813000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `507aef9bafe5...`
 
 ## uwuwu — Устройства (Мобильный)
@@ -109,7 +154,7 @@
 
 - HTML: [`screens/devices_mobile/index.html`](screens/devices_mobile/index.html)
 - Размер ноды: 390x884
-- etag ноды: `W/"1797128866080994000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `49e681a38d70...`
 
 ## uwuwu — Подключение устройства (Модалка)
@@ -145,7 +190,7 @@
 
 - HTML: [`screens/docs_mobile/index.html`](screens/docs_mobile/index.html)
 - Размер ноды: 390x1533
-- etag ноды: `W/"1797129277630108000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `fdd60f6a8708...`
 
 ## uwuwu — Документация (Новый документ)
@@ -154,7 +199,7 @@
 
 - HTML: [`screens/docs_new_empty/index.html`](screens/docs_new_empty/index.html)
 - Размер ноды: 1280x1024
-- etag ноды: `W/"1797128874241353000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `171326a216eb...`
 
 ## uwuwu — Опыт
@@ -181,7 +226,7 @@
 
 - HTML: [`screens/experience_mobile/index.html`](screens/experience_mobile/index.html)
 - Размер ноды: 390x1375
-- etag ноды: `W/"1797129221271092000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `f1a0f229e5df...`
 
 ## uwuwu — Опыт (Новый документ)
@@ -190,7 +235,7 @@
 
 - HTML: [`screens/experience_new_empty/index.html`](screens/experience_new_empty/index.html)
 - Размер ноды: 1280x1024
-- etag ноды: `W/"1797128866938661000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `e0200419c542...`
 
 ## uwuwu — Создание и редактирование цели
@@ -208,7 +253,7 @@
 
 - HTML: [`screens/goals_empty/index.html`](screens/goals_empty/index.html)
 - Размер ноды: 1280x1024
-- etag ноды: `W/"1797128872245379000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `174a42950d59...`
 
 ## uwuwu — Цели (Мобильный)
@@ -217,7 +262,7 @@
 
 - HTML: [`screens/goals_mobile/index.html`](screens/goals_mobile/index.html)
 - Размер ноды: 390x884
-- etag ноды: `W/"1797128872472179000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `862ccf228444...`
 
 ## uwuwu — Вход в систему
@@ -244,7 +289,7 @@
 
 - HTML: [`screens/login_mobile/index.html`](screens/login_mobile/index.html)
 - Размер ноды: 390x884
-- etag ноды: `W/"1797128863831121000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `2e6991c68543...`
 
 ## uwuwu — Новый OAuth клиент (Модалка)
@@ -262,7 +307,7 @@
 
 - HTML: [`screens/oauth_client_revoke_confirm/index.html`](screens/oauth_client_revoke_confirm/index.html)
 - Размер ноды: 1280x1024
-- etag ноды: `W/"1797128868218693000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `6d6213094216...`
 
 ## uwuwu — OAuth клиент (Секрет)
@@ -271,7 +316,7 @@
 
 - HTML: [`screens/oauth_client_secret/index.html`](screens/oauth_client_secret/index.html)
 - Размер ноды: 1280x1024
-- etag ноды: `W/"1797128867985572000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `1deea59d44b1...`
 
 ## uwuwu — OAuth клиенты
@@ -289,7 +334,7 @@
 
 - HTML: [`screens/oauth_clients_empty/index.html`](screens/oauth_clients_empty/index.html)
 - Размер ноды: 1280x1024
-- etag ноды: `W/"1797128868433765000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `36545597882d...`
 
 ## uwuwu — OAuth клиенты (Мобильный)
@@ -298,7 +343,7 @@
 
 - HTML: [`screens/oauth_clients_mobile/index.html`](screens/oauth_clients_mobile/index.html)
 - Размер ноды: 390x884
-- etag ноды: `W/"1797128868831696000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `1ad5f69fcab2...`
 
 ## uwuwu — Переключатель проектов
@@ -307,7 +352,7 @@
 
 - HTML: [`screens/project_switcher_open/index.html`](screens/project_switcher_open/index.html)
 - Размер ноды: 1280x1024
-- etag ноды: `W/"1797128869815598000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `3c6080101738...`
 
 ## uwuwu — Проекты
@@ -325,7 +370,7 @@
 
 - HTML: [`screens/projects_empty/index.html`](screens/projects_empty/index.html)
 - Размер ноды: 1280x1024
-- etag ноды: `W/"1797128864674583000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `515b41bad3a7...`
 
 ## uwuwu — Проекты (Мобильный)
@@ -334,7 +379,7 @@
 
 - HTML: [`screens/projects_mobile/index.html`](screens/projects_mobile/index.html)
 - Размер ноды: 390x884
-- etag ноды: `W/"1797128864915580000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `1f4863f6cd8d...`
 
 ## uwuwu — Новый проект (Модалка)
@@ -352,7 +397,7 @@
 
 - HTML: [`screens/schedule_empty/index.html`](screens/schedule_empty/index.html)
 - Размер ноды: 1280x1024
-- etag ноды: `W/"1797128873147949000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `2479197a6c78...`
 
 ## uwuwu — Расписание (Мобильный)
@@ -361,7 +406,7 @@
 
 - HTML: [`screens/schedule_mobile/index.html`](screens/schedule_mobile/index.html)
 - Размер ноды: 390x1173
-- etag ноды: `W/"1797128873362273000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `dff99acb07c5...`
 
 ## uwuwu — Создание и редактирование расписания
@@ -371,7 +416,34 @@
 - HTML: [`screens/schedule_modal/index.html`](screens/schedule_modal/index.html)
 - Размер ноды: 1280x1024
 - etag ноды: `W/"1797128872974601000"`
-- sha256 HTML: `c9f7f8862205...`
+- sha256 HTML: `77019e4b5253...`
+
+## uwuwu — Задача (Причина удаления)
+
+![uwuwu — Задача (Причина удаления)](screens/task_delete_confirm/index.png)
+
+- HTML: [`screens/task_delete_confirm/index.html`](screens/task_delete_confirm/index.html)
+- Размер ноды: 1280x2475
+- etag ноды: `W/"1797146246985994000"`
+- sha256 HTML: `7684aea1f4da...`
+
+## uwuwu — Задача (Удалена / Восстановить)
+
+![uwuwu — Задача (Удалена / Восстановить)](screens/task_deleted/index.png)
+
+- HTML: [`screens/task_deleted/index.html`](screens/task_deleted/index.html)
+- Размер ноды: 1280x2473
+- etag ноды: `W/"1797146246985994000"`
+- sha256 HTML: `dda76c354c17...`
+
+## uwuwu — Задача (Пустое состояние)
+
+![uwuwu — Задача (Пустое состояние)](screens/task_empty/index.png)
+
+- HTML: [`screens/task_empty/index.html`](screens/task_empty/index.html)
+- Размер ноды: 1280x1933
+- etag ноды: `W/"1797146247724218000"`
+- sha256 HTML: `731933feb329...`
 
 ## uwuwu — Задача #1831 (Мобильный)
 
@@ -379,8 +451,26 @@
 
 - HTML: [`screens/task_mobile/index.html`](screens/task_mobile/index.html)
 - Размер ноды: 390x3696
-- etag ноды: `W/"1797128871324202000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `526d9c6fa110...`
+
+## uwuwu — Задача (Мобильный — перенос действий)
+
+![uwuwu — Задача (Мобильный — перенос действий)](screens/task_mobile_actions_wrap/index.png)
+
+- HTML: [`screens/task_mobile_actions_wrap/index.html`](screens/task_mobile_actions_wrap/index.html)
+- Размер ноды: 390x3735
+- etag ноды: `W/"1797146247724218000"`
+- sha256 HTML: `3e85118aa8c1...`
+
+## uwuwu — Задача Needs attention без стадии-источника (пикер стадии)
+
+![uwuwu — Задача Needs attention без стадии-источника (пикер стадии)](screens/task_needs_attention_picker/index.png)
+
+- HTML: [`screens/task_needs_attention_picker/index.html`](screens/task_needs_attention_picker/index.html)
+- Размер ноды: 1440x900
+- etag ноды: `W/"1797145973795237000"`
+- sha256 HTML: `b7df1107b337...`
 
 ## uwuwu — Причина действия
 
@@ -388,5 +478,59 @@
 
 - HTML: [`screens/task_reason_modal/index.html`](screens/task_reason_modal/index.html)
 - Размер ноды: 1280x2475
-- etag ноды: `W/"1797128871107686000"`
+- etag ноды: `W/"1797145973795237000"`
 - sha256 HTML: `42c82b3c34b4...`
+
+## uwuwu — Задача (Ответ на комментарий)
+
+![uwuwu — Задача (Ответ на комментарий)](screens/task_reply_mode/index.png)
+
+- HTML: [`screens/task_reply_mode/index.html`](screens/task_reply_mode/index.html)
+- Размер ноды: 1280x2575
+- etag ноды: `W/"1797146246985994000"`
+- sha256 HTML: `ae35dbdd66c7...`
+
+## uwuwu — Задача (Статус Done)
+
+![uwuwu — Задача (Статус Done)](screens/task_status_done/index.png)
+
+- HTML: [`screens/task_status_done/index.html`](screens/task_status_done/index.html)
+- Размер ноды: 1280x2473
+- etag ноды: `W/"1797146247724218000"`
+- sha256 HTML: `c2e74fa7c83f...`
+
+## uwuwu — Задача (Статус Todo)
+
+![uwuwu — Задача (Статус Todo)](screens/task_status_todo/index.png)
+
+- HTML: [`screens/task_status_todo/index.html`](screens/task_status_todo/index.html)
+- Размер ноды: 1280x2475
+- etag ноды: `W/"1797146247724218000"`
+- sha256 HTML: `d14b9455eb90...`
+
+## uwuwu — Задача (Планшет)
+
+![uwuwu — Задача (Планшет)](screens/task_tablet/index.png)
+
+- HTML: [`screens/task_tablet/index.html`](screens/task_tablet/index.html)
+- Размер ноды: 700x900
+- etag ноды: `W/"1797145973795237000"`
+- sha256 HTML: `b230eef72d1e...`
+
+## uwuwu — Задача (Широкий экран)
+
+![uwuwu — Задача (Широкий экран)](screens/task_wide/index.png)
+
+- HTML: [`screens/task_wide/index.html`](screens/task_wide/index.html)
+- Размер ноды: 2560x1440
+- etag ноды: `W/"1797145973795237000"`
+- sha256 HTML: `99427a4f242e...`
+
+## uwuwu — Топбар (Статус-строка с ошибкой)
+
+![uwuwu — Топбар (Статус-строка с ошибкой)](screens/topbar_status_error/index.png)
+
+- HTML: [`screens/topbar_status_error/index.html`](screens/topbar_status_error/index.html)
+- Размер ноды: 1280x1024
+- etag ноды: `W/"1797145977806263000"`
+- sha256 HTML: `91450672ed3f...`
