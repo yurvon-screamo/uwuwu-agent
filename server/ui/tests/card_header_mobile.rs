@@ -101,6 +101,55 @@ fn mobile_needs_attention_without_prev_header_buttons_inside() {
     );
 }
 
+/// Стандартная мобильная ширина 390px (#2393, тест-круг тестера):
+/// на `8404667b` ряд In Progress здесь не влезал одной строкой, а
+/// вложенный RTL-блок «Удалить» не переносился — кнопка наползала на
+/// «Паузу» и выходила за правый край (right=394.4 при ширине 390),
+/// на снимке тестера тексты обеих кнопок перекрыты у края. Фикс
+/// обязан держать любую ширину, не только 461.
+#[test]
+fn mobile_390_in_progress_header_buttons_inside_and_not_overlapping() {
+    let ui = card_ui(egui::vec2(390.0, 844.0), "In Progress");
+    let viewport = egui::vec2(390.0, 844.0);
+    assert_buttons_inside(
+        &ui,
+        viewport,
+        &[
+            "Ревью плана",
+            "Ревью кода",
+            "Тестирование",
+            "Пауза",
+            "Удалить",
+        ],
+    );
+    let pause = ui.rect_label("Пауза");
+    let delete = ui.rect_label("Удалить");
+    assert!(
+        !pause.intersects(delete),
+        "кнопки «Пауза» и «Удалить» перекрываются: Пауза {pause:?}, Удалить {delete:?}"
+    );
+}
+
+/// Тот же класс на ширине 470px для набора Wait (#2393, тест-круг
+/// тестера): «Удалить» right=475.4 при ширине 470 на `8404667b` —
+/// RTL-блок снова остался на первой строке вместо переноса.
+#[test]
+fn width_470_wait_header_buttons_inside() {
+    let ui = card_ui(egui::vec2(470.0, 900.0), "Wait");
+    assert_buttons_inside(
+        &ui,
+        egui::vec2(470.0, 900.0),
+        &[
+            "Аналитика",
+            "К выполнению",
+            "Дизайн",
+            "В работе",
+            "Закрыть",
+            "Удалить",
+        ],
+    );
+}
+
 #[test]
 fn desktop_in_progress_header_stays_one_row() {
     let ui = card_ui(DESKTOP, "In Progress");
