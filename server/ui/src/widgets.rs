@@ -297,7 +297,9 @@ impl<'a> SoftBreakScanner<'a> {
     }
 
     /// Пункт 6 контракта: явная ссылка с URL-текстом; `]` не потребляется,
-    /// `word` не сбрасывается (факт исходного кода).
+    /// `word` не сбрасывается (факт исходного кода). Зачем (#2443): без
+    /// percent-декода всего видимого текста кириллица в нём оставалась бы
+    /// сырыми %D0-строками; href при этом не трогается.
     fn step_explicit_url_text(&mut self, ch: char) -> bool {
         if self.in_fence || self.in_code || ch != '[' || self.in_link_text {
             return false;
@@ -321,7 +323,10 @@ impl<'a> SoftBreakScanner<'a> {
     }
 
     /// Пункт 7 контракта: длинный path-like plain-токен в явную ссылку
-    /// с фрагмент-href; семантика хвоста — как в пункте 5.
+    /// с фрагмент-href; семантика хвоста — как в пункте 5. Зачем (#2449):
+    /// линковый виджет врапается внутри колонки, plain-текст commonmark
+    /// уезжал влево за панель (скрин владельца #2441); href без схемы —
+    /// фрагмент, потому что токен не обязан быть URL.
     fn step_path_like(&mut self, ch: char) -> bool {
         if !self.token_start_guard() || !ch.is_alphanumeric() {
             return false;
@@ -412,6 +417,7 @@ impl<'a> SoftBreakScanner<'a> {
 pub fn soft_breaks_markdown(md: &str) -> String {
     SoftBreakScanner::new(md).run()
 }
+
 /// Лейбл с Wrap для текста после [`soft_breaks`]: перенос по пробелам
 /// и мягким точкам, без разрыва обычных слов.
 pub fn wrap_label(ui: &mut egui::Ui, text: RichText) -> egui::Response {
