@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use uwuwu_usecase::{PrGateway, PrProbe, PrState};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
+#[derive(Clone)]
 pub struct GhPrGateway {
     token: String,
     http: reqwest::Client,
@@ -226,6 +227,21 @@ impl GhPrGateway {
         let backoff =
             std::time::Duration::from_secs(uwuwu_usecase::runtime_values::gql_backoff_secs());
         self.gate.arm_with_warn(fail, backoff);
+    }
+
+    /// Взведён ли defer-гейт квоты (#2439): Some(()) — пробы закрыты без сети.
+    pub(super) fn gate_deferred(&self) -> Option<()> {
+        self.gate
+            .deferred_state(std::time::Instant::now())
+            .map(|_| ())
+    }
+
+    /// GET под defer-гейтом для соседних зондов (master_ci, uwuwu#2492).
+    pub(super) async fn get_owned(
+        &self,
+        path: &str,
+    ) -> UsecaseResult<(reqwest::StatusCode, Value)> {
+        self.get(path).await
     }
 
     async fn get(&self, path: &str) -> UsecaseResult<(reqwest::StatusCode, Value)> {

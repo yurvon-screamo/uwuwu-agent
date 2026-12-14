@@ -812,6 +812,136 @@ impl PrGateway for FakePrs {
     }
 }
 
+/// Фейк зонда watcher красного master (uwuwu#2492): счётчики вызовов
+/// обоих методов — контракт экономии (head на тик, полный зонд только
+/// при смене sha / истечении окна перепроба Pending).
+pub(super) struct FakeMasterCi {
+    pub(super) head: Mutex<Option<crate::ports::MasterCiHead>>,
+    pub(super) verdict: Mutex<Option<crate::ports::MasterCiVerdict>>,
+    pub(super) head_calls: std::sync::atomic::AtomicUsize,
+    pub(super) probe_calls: std::sync::atomic::AtomicUsize,
+}
+
+impl FakeMasterCi {
+    pub(super) fn new(
+        head: crate::ports::MasterCiHead,
+        verdict: crate::ports::MasterCiVerdict,
+    ) -> Self {
+        Self {
+            head: Mutex::new(Some(head)),
+            verdict: Mutex::new(Some(verdict)),
+            head_calls: std::sync::atomic::AtomicUsize::new(0),
+            probe_calls: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+#[async_trait]
+impl crate::ports::MasterCiProbe for FakeMasterCi {
+    async fn head_sha(
+        &self,
+        _repo: &str,
+        _branch: &str,
+    ) -> UsecaseResult<crate::ports::MasterCiHead> {
+        self.head_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.head.lock().unwrap().clone().unwrap())
+    }
+    async fn master_ci(
+        &self,
+        _repo: &str,
+        _branch: &str,
+        _sha: &str,
+    ) -> UsecaseResult<crate::ports::MasterCiVerdict> {
+        self.probe_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.verdict.lock().unwrap().clone().unwrap())
+    }
+}
+
+/// Фейк writer для watcher (uwuwu#2492): журнал созданных спеков,
+/// настраиваемый отказ create (дубль тайтла / прочий).
+#[derive(Default)]
+pub(super) struct FakeWriter {
+    pub(super) created: Mutex<Vec<crate::tasks::write::NewTask>>,
+    pub(super) create_error: Mutex<Option<String>>,
+    pub(super) next_number: std::sync::atomic::AtomicU64,
+    pub(super) attempts: std::sync::atomic::AtomicUsize,
+}
+
+impl FakeWriter {
+    pub(super) fn new() -> Self {
+        Self {
+            created: Mutex::default(),
+            create_error: Mutex::default(),
+            next_number: std::sync::atomic::AtomicU64::new(4242),
+            attempts: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+#[async_trait]
+impl crate::tasks::write::TaskWriter for FakeWriter {
+    async fn create(
+        &self,
+        _project: &str,
+        spec: crate::tasks::write::NewTask,
+    ) -> UsecaseResult<crate::tasks::write::CreateReceipt> {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
+        if let Some(e) = self.create_error.lock().unwrap().clone() {
+            return Err(UsecaseError::Board(e));
+        }
+        self.created.lock().unwrap().push(spec);
+        Ok(crate::tasks::write::CreateReceipt {
+            number: self.next_number.load(Ordering::SeqCst),
+            status: Status::Analys,
+            url: None,
+        })
+    }
+    async fn edit(
+        &self,
+        _p: &str,
+        _n: u64,
+        _patch: crate::tasks::write::TaskPatch,
+    ) -> UsecaseResult<crate::tasks::write::EditReceipt> {
+        Err(UsecaseError::Board("edit недоступен (мок watcher)".into()))
+    }
+    async fn claim(&self, _n: u64, _s: &str, _slot: Option<Slot>) -> UsecaseResult<()> {
+        Err(UsecaseError::Board("claim недоступен (мок watcher)".into()))
+    }
+    async fn comment(
+        &self,
+        _n: u64,
+        _b: &str,
+        _r: Option<&str>,
+    ) -> UsecaseResult<crate::ports::PostedComment> {
+        Err(UsecaseError::Board(
+            "comment недоступен (мок watcher)".into(),
+        ))
+    }
+    async fn close(&self, _n: u64, _np: bool) -> UsecaseResult<()> {
+        Err(UsecaseError::Board("close недоступен (мок watcher)".into()))
+    }
+    async fn set_body(
+        &self,
+        _p: &str,
+        _n: u64,
+        _b: Option<&str>,
+    ) -> UsecaseResult<crate::tasks::write::BodyWriteReceipt> {
+        Err(UsecaseError::Board(
+            "set_body недоступен (мок watcher)".into(),
+        ))
+    }
+    async fn set_body_section(
+        &self,
+        _p: &str,
+        _n: u64,
+        _w: crate::tasks::write::SectionWrite<'_>,
+    ) -> UsecaseResult<crate::tasks::write::SectionEditReport> {
+        Err(UsecaseError::Board(
+            "set_body_section недоступен (мок watcher)".into(),
+        ))
+    }
+}
+
 pub(crate) struct FixedClock;
 impl Clock for FixedClock {
     fn utc_minute(&self) -> UtcMinute {
@@ -882,6 +1012,9 @@ pub(super) struct MemStateInner {
 
     /// Маркер эпизода отказа автомерж-пробы (#2382): «board:number» → ключ.
     pub(super) probe_episodes: BTreeMap<String, String>,
+
+    /// Маркеры watcher красного master (uwuwu#2492): «board:repo» → маркер.
+    pub(super) master_ci_marks: BTreeMap<String, crate::ports::MasterCiMark>,
 
     /// mark_spawn-журнал: (number, slot, ms) — кулдаун-сценарии (#1163)
     pub(super) spawn_ms: Vec<(u64, Slot, u64)>,
@@ -1185,6 +1318,26 @@ impl TickStateStore for MemState {
         g.class_explained.retain(|num| *num != n);
         if explained {
             g.class_explained.push(n);
+        }
+    }
+    fn master_ci_mark(&self, b: &str, repo: &str) -> Option<crate::ports::MasterCiMark> {
+        self.0
+            .lock()
+            .unwrap()
+            .master_ci_marks
+            .get(&format!("{b}:{repo}"))
+            .cloned()
+    }
+    fn set_master_ci_mark(&self, b: &str, repo: &str, mark: Option<crate::ports::MasterCiMark>) {
+        let key = format!("{b}:{repo}");
+        let mut g = self.0.lock().unwrap();
+        match mark {
+            Some(m) => {
+                g.master_ci_marks.insert(key, m);
+            }
+            None => {
+                g.master_ci_marks.remove(&key);
+            }
         }
     }
     fn automerge_probe_episode(&self, b: &str, n: u64) -> Option<String> {

@@ -147,6 +147,8 @@ async fn dev_spawn_pins_the_developer_agent() {
         )),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.spawns_done, 1);
@@ -393,6 +395,7 @@ fn stage_prompts_spawned_per_slot() {
         repo: "a/c".into(),
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
+        master_ci_applies: false,
     };
     let task = Task::new(7, "t".into(), Status::Design);
     for (slot, marker) in crate::pipeline::actions::STAGE_PROMPTS {
@@ -414,6 +417,7 @@ async fn spawn_prompt_demands_finish_transaction() {
         repo: "a/c".into(),
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
+        master_ci_applies: false,
     };
     let task = Task::new(7, "t".into(), Status::Design);
     let prompt = crate::pipeline::actions::spawn_prompt(&board, &task, Slot::Design, "ses_pin");
@@ -462,6 +466,7 @@ async fn spawn_prompt_test_stage_marker_contract() {
         repo: "a/c".into(),
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
+        master_ci_applies: false,
     };
     let tester_prompt = crate::pipeline::actions::spawn_prompt(
         &board,

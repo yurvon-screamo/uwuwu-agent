@@ -642,6 +642,8 @@ async fn wakeup_held_when_cup_full() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert!(
@@ -725,6 +727,8 @@ async fn wakeup_delivery_occupies_cup_slot() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(
@@ -837,6 +841,8 @@ async fn undelivered_comment_is_not_marked_seen() {
             models: Arc::new(crate::spawn_models::models_fixture()),
             boot_ms: 0,
             quota: None,
+            master_ci: None,
+            writer: None,
         };
         (uc, board, sess, prs)
     };
@@ -937,6 +943,8 @@ async fn undelivered_comment_is_not_marked_seen() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u2.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 1, "коммент доставлен после завершения хода");
@@ -1055,6 +1063,8 @@ async fn multi_comment_tail_delivered_together() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 1);
@@ -1131,6 +1141,8 @@ async fn inflight_comment_delivered_after_agent_reply() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 1, "in-flight коммент доставлен после ответа");
