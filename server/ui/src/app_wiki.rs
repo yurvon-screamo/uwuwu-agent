@@ -137,7 +137,7 @@ impl App {
                                 egui::Layout::left_to_right(egui::Align::Min),
                                 |ui| {
                                     ui.allocate_ui_with_layout(
-                                        egui::vec2(280.0, body_h),
+                                        egui::vec2(220.0, body_h),
                                         egui::Layout::top_down(egui::Align::Min),
                                         |ui| {
                                             Self::wiki_card(ui, |ui| self.wiki_tree_pane(ui, ctx));
@@ -145,7 +145,7 @@ impl App {
                                     );
                                     ui.add_space(16.0);
                                     ui.allocate_ui_with_layout(
-                                        egui::vec2((w - 296.0).max(160.0), body_h),
+                                        egui::vec2((w - 236.0).max(160.0), body_h),
                                         egui::Layout::top_down(egui::Align::Min),
                                         |ui| {
                                             Self::wiki_card(ui, |ui| self.wiki_main_pane(ui, ctx));

@@ -97,7 +97,7 @@ impl App {
                 out.toggled = Some(node.path.clone());
             }
             crate::icons::folder_icon(ui, 16.0);
-            ui.label(RichText::new(&node.name).color(theme::TEXT));
+            widgets::wrap_label(ui, RichText::new(&node.name).color(theme::TEXT));
             if widgets::text_button_named(
                 ui,
                 RichText::new("+").color(theme::MINT),
@@ -133,11 +133,16 @@ impl App {
             } else {
                 theme::TEXT_DIM
             });
-            let btn = egui::Button::new(label)
-                .fill(egui::Color32::TRANSPARENT)
-                .stroke(egui::Stroke::NONE)
-                .corner_radius(egui::CornerRadius::same(4));
-            if ui.add(btn).clicked() && !is_active {
+            // #2525: врап законопротивно Button — иначе длинные заголовки
+            // задают естественную ширину скролла и распирают сайдбар.
+            let resp = ui.add(
+                egui::Label::new(label)
+                    .wrap_mode(egui::TextWrapMode::Wrap)
+                    .sense(egui::Sense::click()),
+            );
+            let clicked = resp.clicked();
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if clicked && !is_active {
                 out.opened = Some(slug.to_string());
             }
         });
@@ -148,7 +153,8 @@ impl App {
                 for att in crate::wiki_links::derived_attachments(body) {
                     ui.horizontal(|ui| {
                         ui.add_space((depth as f32 + 1.0) * 14.0);
-                        ui.label(
+                        widgets::wrap_label(
+                            ui,
                             RichText::new(format!("· {}", att.name))
                                 .size(12.0)
                                 .color(theme::TEXT_DIM),

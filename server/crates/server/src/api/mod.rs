@@ -23,6 +23,7 @@ pub(crate) mod ui_devices_edit;
 pub(crate) mod ui_goals;
 pub(crate) mod ui_projects;
 pub(crate) mod ui_repair;
+pub(crate) mod ui_secrets;
 pub(crate) mod ui_spawn_settings;
 pub(crate) mod ui_wiki;
 pub(crate) mod ui_wiki_fm;
@@ -47,6 +48,12 @@ mod questions_tests;
 
 #[cfg(test)]
 mod secrets_tests;
+
+#[cfg(test)]
+mod ui_secrets_delete_tests;
+
+#[cfg(test)]
+mod ui_secrets_tests;
 
 #[cfg(test)]
 mod tools_pins_tests;
