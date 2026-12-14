@@ -126,13 +126,13 @@ def _rgba_from_gray_alpha(px, i):
 def to_rgba(width, height, channels, palette, px):
     converters = {
         4: lambda i: (px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3]),
-        3: _rgba_from_rgb,
-        2: _rgba_from_gray_alpha,
+        3: lambda i: _rgba_from_rgb(px, i),
+        2: lambda i: _rgba_from_gray_alpha(px, i),
     }
     if channels == 1 and palette is not None:
         converters[1] = lambda i: _rgba_from_palette(px, i, palette)
     elif channels == 1:
-        converters[1] = _rgba_from_gray
+        converters[1] = lambda i: _rgba_from_gray(px, i)
     convert = converters[channels]
     out = bytearray(width * height * 4)
     for i in range(width * height):

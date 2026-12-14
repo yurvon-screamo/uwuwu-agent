@@ -271,6 +271,10 @@ jobs:
       # стабами без GPU до его использования в снимковом шаге ниже.
       - name: snapshot-retry стенд-тест
         run: bash server/ui/snapshot-retry.test.sh
+      # Декодер попксельной дельты (#2508 S0): синтетические PNG по всем
+      # фильтрам строк — без GPU и сети, stdlib-only.
+      - name: snapshot_delta стенд-тест
+        run: python3 server/ui/tests/snapshot_delta_test.py
       # Снимковые бинари изолированы (#2470): ровно один повтор только
       # по сигнатуре SIGSEGV (signal: 11, SIGSEGV), mismatch краснеет
       # с первого раза; --test-threads=1 — второй рубеж после мьютекса
