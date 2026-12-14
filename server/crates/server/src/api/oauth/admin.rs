@@ -333,7 +333,7 @@ async fn patch_connection(
     }
     let (paused, name, scopes) = match parse_patch_body(&body_bytes) {
         Ok(parts) => parts,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let server = match oauth_server(&state) {
         Ok(s) => s,
@@ -356,12 +356,15 @@ async fn patch_connection(
     }
 }
 
+/// Части разобранного тела PATCH (#2531 S5).
+type PatchParts = (Option<bool>, Option<String>, Option<oauth_as::ScopeSet>);
+
 /// Разбор тела PATCH (#2531 S5): только paused/name/scopes; чужие
 /// ключи (client_id/секрет/endpoints) и пустое тело — 400.
-fn parse_patch_body(
-    body_bytes: &[u8],
-) -> Result<(Option<bool>, Option<String>, Option<oauth_as::ScopeSet>), Response> {
-    let bad = |text: &str| err_response(StatusCode::BAD_REQUEST, text);
+/// Ошибка — Box<Response>: размер Err-варианта не триггерит
+/// clippy::result_large_err (паттерн gate()).
+fn parse_patch_body(body_bytes: &[u8]) -> Result<PatchParts, Box<Response>> {
+    let bad = |text: &str| Box::new(err_response(StatusCode::BAD_REQUEST, text));
     let raw: serde_json::Value =
         serde_json::from_slice(body_bytes).map_err(|_| bad("Некорректное тело запроса."))?;
     let obj = raw
