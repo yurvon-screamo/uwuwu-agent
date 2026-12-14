@@ -9,7 +9,7 @@ use crate::error::{UsecaseError, UsecaseResult};
 use async_trait::async_trait;
 use std::collections::HashSet;
 use std::sync::Arc;
-use uwuwu_domain::{SecretKey, SecretValue};
+use uwuwu_domain::{SecretEntry, SecretKey, SecretValue};
 
 /// Носитель секретов: одна таблица `secrets_<project>` на проект.
 #[async_trait]
@@ -21,6 +21,17 @@ pub trait SecretStore: Send + Sync {
     /// Удаление: `true` — ключ был и удалён.
     async fn delete(&self, project: &str, key: &SecretKey) -> UsecaseResult<bool>;
     async fn list_keys(&self, project: &str) -> UsecaseResult<Vec<SecretKey>>;
+    /// Ключи с описаниями (#2507), сортировка по ключу; значения нет.
+    async fn list_entries(&self, project: &str) -> UsecaseResult<Vec<SecretEntry>>;
+    /// Частичная запись (#2507): `None` — поле не трогать; описание
+    /// после trim пустое — очистить. `true` — ключ уже существовал.
+    async fn put_entry(
+        &self,
+        project: &str,
+        key: &SecretKey,
+        value: Option<&SecretValue>,
+        description: Option<&str>,
+    ) -> UsecaseResult<bool>;
     /// Текущие значения всех бакетов — только для редакции экспорта.
     async fn values_snapshot(&self) -> UsecaseResult<Vec<SecretValue>>;
 }
@@ -70,7 +81,7 @@ impl SecretsUseCase {
             SecretsBackend::Missing => Err(UsecaseError::SecretsNotConfigured(
                 "нет секции [secrets] в конфиге сервера".into(),
             )),
-            SecretsBackend::Broken(reason) => Err(UsecaseError::SecretIo(format!(
+            SecretsBackend::Broken(reason) => Err(UsecaseError::SecretsBroken(format!(
                 "store unavailable: {reason}"
             ))),
         }
@@ -98,6 +109,36 @@ impl SecretsUseCase {
     ) -> UsecaseResult<bool> {
         self.project(project)?;
         self.store()?.put(project.trim(), key, value).await
+    }
+
+    /// Записи списка с описаниями (#2507): значений в ответе нет
+    /// по типу `SecretEntry`.
+    pub async fn list_entries(&self, project: &str) -> UsecaseResult<Vec<SecretEntry>> {
+        self.project(project)?;
+        self.store()?.list_entries(project.trim()).await
+    }
+
+    /// Частичная запись (#2507): `value=None` на отсутствующий ключ —
+    /// `SecretAbsent` (проверка существования здесь, до записи);
+    /// `description` — как в порте стора.
+    pub async fn put_entry(
+        &self,
+        project: &str,
+        key: &SecretKey,
+        value: Option<&SecretValue>,
+        description: Option<&str>,
+    ) -> UsecaseResult<bool> {
+        self.project(project)?;
+        let project = project.trim();
+        if value.is_none() && self.store()?.get(project, key).await?.is_none() {
+            return Err(UsecaseError::SecretAbsent(format!(
+                "{project}:{}",
+                key.as_str()
+            )));
+        }
+        self.store()?
+            .put_entry(project, key, value, description)
+            .await
     }
 
     pub async fn get(&self, project: &str, key: &SecretKey) -> UsecaseResult<Option<SecretValue>> {
@@ -219,6 +260,7 @@ mod tests {
     #[derive(Default)]
     struct MemStore {
         data: Mutex<HashMap<(String, String), String>>,
+        meta: Mutex<HashMap<(String, String), String>>,
     }
 
     #[async_trait]
@@ -242,7 +284,62 @@ mod tests {
         }
         async fn delete(&self, project: &str, key: &SecretKey) -> UsecaseResult<bool> {
             let mut map = self.data.lock().expect("mem lock");
-            Ok(map.remove(&(project.into(), key.as_str().into())).is_some())
+            let removed = map.remove(&(project.into(), key.as_str().into())).is_some();
+            self.meta
+                .lock()
+                .expect("mem lock")
+                .remove(&(project.into(), key.as_str().into()));
+            Ok(removed)
+        }
+        async fn list_entries(&self, project: &str) -> UsecaseResult<Vec<SecretEntry>> {
+            let descriptions: Vec<(String, Option<String>)> = self
+                .list_keys(project)
+                .await?
+                .into_iter()
+                .map(|k| {
+                    let d = self
+                        .meta
+                        .lock()
+                        .expect("mem lock")
+                        .get(&(project.into(), k.as_str().into()))
+                        .cloned();
+                    (k.as_str().to_string(), d)
+                })
+                .collect();
+            let mut out: Vec<SecretEntry> = descriptions
+                .into_iter()
+                .filter_map(|(k, description)| {
+                    SecretKey::parse(&k).map(|key| SecretEntry { key, description })
+                })
+                .collect();
+            out.sort();
+            Ok(out)
+        }
+        async fn put_entry(
+            &self,
+            project: &str,
+            key: &SecretKey,
+            value: Option<&SecretValue>,
+            description: Option<&str>,
+        ) -> UsecaseResult<bool> {
+            let id = (project.to_string(), key.as_str().to_string());
+            let existed = self.data.lock().expect("mem lock").contains_key(&id);
+            if let Some(v) = value {
+                self.data
+                    .lock()
+                    .expect("mem lock")
+                    .insert(id.clone(), v.as_str().to_string());
+            }
+            if let Some(d) = description {
+                let mut meta = self.meta.lock().expect("mem lock");
+                let trimmed = d.trim();
+                if trimmed.is_empty() {
+                    meta.remove(&id);
+                } else {
+                    meta.insert(id, trimmed.to_string());
+                }
+            }
+            Ok(existed)
         }
         async fn list_keys(&self, project: &str) -> UsecaseResult<Vec<SecretKey>> {
             let map = self.data.lock().expect("mem lock");
@@ -308,6 +405,54 @@ mod tests {
             uc.get("a", &key("k")).await.unwrap().unwrap().as_str(),
             "va2"
         );
+    }
+
+    /// #2507 срез 1: частичная запись — `value=None` на отсутствующий
+    /// ключ это `SecretAbsent`; на существующий меняет только описание.
+    #[tokio::test]
+    async fn put_entry_partial_semantics() {
+        let uc = SecretsUseCase::ready(Arc::new(MemStore::default()), vec!["uwuwu".into()]);
+        assert!(matches!(
+            uc.put_entry("uwuwu", &key("k"), None, Some("описание"))
+                .await,
+            Err(UsecaseError::SecretAbsent(_))
+        ));
+        let v = SecretValue::new("значение-ловушка".into());
+        assert!(!uc
+            .put_entry("uwuwu", &key("k"), Some(&v), Some(" описание "))
+            .await
+            .unwrap());
+        assert!(uc
+            .put_entry("uwuwu", &key("k"), None, Some("новое"))
+            .await
+            .unwrap());
+        assert_eq!(
+            uc.get("uwuwu", &key("k")).await.unwrap().unwrap().as_str(),
+            "значение-ловушка"
+        );
+        let entries = uc.list_entries("uwuwu").await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].description.as_deref(), Some("новое"));
+        // Пустое описание после trim очищает meta.
+        uc.put_entry("uwuwu", &key("k"), None, Some("  "))
+            .await
+            .unwrap();
+        assert_eq!(uc.list_entries("uwuwu").await.unwrap()[0].description, None);
+    }
+
+    /// #2507: битый бэкенд — отдельный класс `SecretsBroken` (REST 503),
+    /// а не общий `SecretIo`.
+    #[tokio::test]
+    async fn broken_backend_is_secrets_broken() {
+        let uc = SecretsUseCase::broken("redb open: не redb".into(), vec!["uwuwu".into()]);
+        assert!(matches!(
+            uc.get("uwuwu", &key("k")).await,
+            Err(UsecaseError::SecretsBroken(_))
+        ));
+        assert!(matches!(
+            uc.list_entries("uwuwu").await,
+            Err(UsecaseError::SecretsBroken(_))
+        ));
     }
 
     #[test]

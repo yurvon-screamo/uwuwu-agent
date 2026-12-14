@@ -36,6 +36,7 @@ pub(crate) fn blob_limits() -> uwuwu_usecase::BlobLimits {
 #[derive(Default)]
 pub(crate) struct MemSecretStore {
     data: Mutex<HashMap<(String, String), String>>,
+    meta: Mutex<HashMap<(String, String), String>>,
 }
 
 #[async_trait]
@@ -64,9 +65,65 @@ impl uwuwu_usecase::SecretStore for MemSecretStore {
     }
     async fn delete(&self, project: &str, key: &uwuwu_domain::SecretKey) -> UsecaseResult<bool> {
         let mut map = self.data.lock().expect("mem secret lock");
-        Ok(map
+        let removed = map
             .remove(&(project.to_string(), key.as_str().to_string()))
-            .is_some())
+            .is_some();
+        self.meta
+            .lock()
+            .expect("mem secret lock")
+            .remove(&(project.to_string(), key.as_str().to_string()));
+        Ok(removed)
+    }
+    async fn list_entries(&self, project: &str) -> UsecaseResult<Vec<uwuwu_domain::SecretEntry>> {
+        let descriptions: Vec<(String, Option<String>)> = self
+            .list_keys(project)
+            .await?
+            .into_iter()
+            .map(|k| {
+                let d = self
+                    .meta
+                    .lock()
+                    .expect("mem secret lock")
+                    .get(&(project.to_string(), k.as_str().to_string()))
+                    .cloned();
+                (k.as_str().to_string(), d)
+            })
+            .collect();
+        let mut out: Vec<uwuwu_domain::SecretEntry> = descriptions
+            .into_iter()
+            .filter_map(|(k, description)| {
+                uwuwu_domain::SecretKey::parse(&k)
+                    .map(|key| uwuwu_domain::SecretEntry { key, description })
+            })
+            .collect();
+        out.sort();
+        Ok(out)
+    }
+    async fn put_entry(
+        &self,
+        project: &str,
+        key: &uwuwu_domain::SecretKey,
+        value: Option<&uwuwu_domain::SecretValue>,
+        description: Option<&str>,
+    ) -> UsecaseResult<bool> {
+        let id = (project.to_string(), key.as_str().to_string());
+        let existed = self.data.lock().expect("mem secret lock").contains_key(&id);
+        if let Some(v) = value {
+            self.data
+                .lock()
+                .expect("mem secret lock")
+                .insert(id.clone(), v.as_str().to_string());
+        }
+        if let Some(d) = description {
+            let mut meta = self.meta.lock().expect("mem secret lock");
+            let trimmed = d.trim();
+            if trimmed.is_empty() {
+                meta.remove(&id);
+            } else {
+                meta.insert(id, trimmed.to_string());
+            }
+        }
+        Ok(existed)
     }
     async fn list_keys(&self, project: &str) -> UsecaseResult<Vec<uwuwu_domain::SecretKey>> {
         let map = self.data.lock().expect("mem secret lock");
