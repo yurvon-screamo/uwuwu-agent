@@ -196,7 +196,22 @@ async fn list_projects(
             );
         }
     }
-    ok(json!({ "projects": project_rows(&ui.boards, &device_of) }))
+    // Метрики карточек проектов (S4 #2508, К4) — агрегат вынесен в
+    // ui_projects (канон размера файла).
+    let metrics = match super::ui_projects::project_metrics(&ui.pg).await {
+        Ok(m) => m,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    };
+    let mut projects = project_rows(&ui.boards, &device_of);
+    for row in &mut projects {
+        let name = row["name"].as_str().unwrap_or_default().to_string();
+        let m = metrics.get(&name).copied().unwrap_or_default();
+        row["needs_attention_count"] = json!(m.needs_attention);
+        row["in_work_count"] = json!(m.in_work);
+        row["total_count"] = json!(m.total);
+        row["last_activity_ms"] = json!(m.last_activity_ms);
+    }
+    ok(json!({ "projects": projects }))
 }
 
 async fn board_view(

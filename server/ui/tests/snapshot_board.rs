@@ -8,6 +8,18 @@ fn board_empty_state_snapshot() {
     run_snapshot_by_id("board-empty");
 }
 
+/// Объёмный прогон (S5 #2508, L3): доска на 300 задач по всем
+/// статусам рендерится без паники; снимок объёма не пинится —
+/// пиксели скролла презентационного объёма смысла не несут.
+#[test]
+fn board_volume_300_tasks_renders() {
+    let _guard = common::snapshot_serial_lock();
+    let mut ui_test = common::UiTest::new(common::DESKTOP);
+    common::seed_for_screen(ui_test.harness.state_mut(), "board-volume");
+    ui_test.harness.check_accessibility();
+    ui_test.harness.run_steps(5);
+}
+
 /// Мобильная ширина (#2368): группы стеком, карточки читаемы.
 /// Размер 461x998 — kittest zoom по умолчанию ≠1: логические 390pt
 /// на холсте 390px снапшот кропит справа, 461 даёт честную картину.

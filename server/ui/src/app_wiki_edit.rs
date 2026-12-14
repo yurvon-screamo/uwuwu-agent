@@ -77,37 +77,29 @@ impl App {
             return;
         };
         let can_save = !edit.title.trim().is_empty() && !edit.attach.is_busy() && !edit.saving;
-        ui.label(
-            RichText::new(if edit.is_new {
-                "Новый документ"
-            } else {
-                "Редактирование"
-            })
-            .size(15.0)
-            .strong()
-            .color(theme::TEXT),
-        );
-        ui.add_space(6.0);
-        text_field(
-            ui,
-            TextFieldCfg {
-                label: "Заголовок",
-                mono: false,
-                enabled: true,
-                hint: "",
-            },
-            &mut edit.title,
-        );
-        text_field(
-            ui,
-            TextFieldCfg {
-                label: "Путь",
-                mono: true,
-                enabled: true,
-                hint: "",
-            },
-            &mut edit.path,
-        );
+        // Заголовок и путь — в две колонки, лишних подписей нет (S9 #2508).
+        ui.columns(2, |cols| {
+            text_field(
+                &mut cols[0],
+                TextFieldCfg {
+                    label: "Заголовок",
+                    mono: false,
+                    enabled: true,
+                    hint: "",
+                },
+                &mut edit.title,
+            );
+            text_field(
+                &mut cols[1],
+                TextFieldCfg {
+                    label: "Путь",
+                    mono: true,
+                    enabled: true,
+                    hint: "",
+                },
+                &mut edit.path,
+            );
+        });
         crate::fields::field(ui, "Содержимое", |ui, lab| {
             let resp = ui.add(
                 egui::TextEdit::multiline(&mut edit.body)
@@ -129,10 +121,8 @@ impl App {
         ui.add_space(12.0);
         let mut cancel = false;
         let mut save = false;
-        ui.horizontal(|ui| {
-            if widgets::ghost_button(ui, "Отмена") {
-                cancel = true;
-            }
+        // Отмена/Сохранить — в правом нижнем углу (S9 #2508).
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if widgets::primary_button_enabled(
                 ui,
                 "Сохранить",
@@ -141,6 +131,10 @@ impl App {
                 false,
             ) {
                 save = true;
+            }
+            ui.add_space(8.0);
+            if widgets::ghost_button(ui, "Отмена") {
+                cancel = true;
             }
         });
         self.wiki_state_mut(ctx).editing = Some(edit);
@@ -155,11 +149,12 @@ impl App {
         ui.add_space(10.0);
         ui.separator();
         ui.label(
-            RichText::new("Вложения")
-                .size(15.0)
-                .strong()
-                .color(theme::TEXT),
+            RichText::new("ВЛОЖЕНИЯ")
+                .monospace()
+                .size(12.0)
+                .color(theme::TEXT_DIM),
         );
+        ui.add_space(6.0);
         for (_, name, _) in &edit.attach.uploading {
             ui.label(RichText::new(format!("загрузка: {name}")).color(theme::TEXT_DIM));
         }
@@ -169,16 +164,41 @@ impl App {
         let atts = crate::wiki_links::derived_attachments(&edit.body);
         let mut remove: Option<String> = None;
         for att in &atts {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&att.name).color(theme::TEXT));
-                if widgets::text_button_named(
-                    ui,
-                    RichText::new("×").color(theme::TEXT_DIM),
-                    &format!("Снять вложение {}", att.name),
-                ) {
-                    remove = Some(att.snippet.clone());
-                }
-            });
+            // Карточка вложения с рамкой и превью-боксом (S9 #2508).
+            egui::Frame::new()
+                .fill(theme::alpha(theme::SURFACE, 200))
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(4))
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        egui::Frame::new()
+                            .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(4))
+                            .inner_margin(egui::Margin::same(6))
+                            .show(ui, |ui| {
+                                let glyph = if att.image { "IMG" } else { "FILE" };
+                                ui.label(
+                                    RichText::new(glyph)
+                                        .monospace()
+                                        .size(10.0)
+                                        .color(theme::MINT),
+                                );
+                            });
+                        ui.label(RichText::new(&att.name).color(theme::TEXT));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if widgets::text_button_named(
+                                ui,
+                                RichText::new("×").color(theme::TEXT_DIM),
+                                &format!("Снять вложение {}", att.name),
+                            ) {
+                                remove = Some(att.snippet.clone());
+                            }
+                        });
+                    });
+                });
+            ui.add_space(6.0);
         }
         if atts.is_empty() {
             ui.label(RichText::new("Ничего не прикреплено").color(theme::TEXT_DIM));
@@ -271,7 +291,7 @@ impl App {
         crate::wiki::WikiDoc {
             slug: "Projects/uwuwu/Guide/intro".into(),
             title: "Введение в контур".into(),
-            updated: "2026-12-13T10:20:00+09:00".into(),
+            updated: "13.12 10:20".into(),
             body: "# Введение\n\nПервый абзац проектного документа.\n\n![скрин.png](file://tests/fixtures/inline-photo.jpg)\n\n[отчёт](https://example.test/report.pdf)\n".into(),
             blob_sha: "seed-sha".into(),
         }
@@ -350,7 +370,7 @@ impl App {
         let doc = crate::wiki::WikiDoc {
             slug: "Experience/Note".into(),
             title: "Заметка опыта".into(),
-            updated: "2026-12-12T09:00:00+09:00".into(),
+            updated: "12.12 09:00".into(),
             body: "Текст статьи опыта.\n\n[файл](https://example.test/file.pdf)\n".into(),
             blob_sha: "seed-sha".into(),
         };

@@ -283,9 +283,10 @@ impl App {
         self.card = None;
         self.connection_modal = ConnectionModal {
             open: true,
-            name: "Тестовое подключение".into(),
+            name: "Тестовый клиент".into(),
             redirect_uris: "https://example.com/callback".into(),
             scopes: String::new(),
+            secret_ack: false,
         };
         self.registered_secret = None;
     }

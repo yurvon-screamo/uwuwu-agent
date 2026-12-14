@@ -11,6 +11,25 @@ use uwuwu_ui::app::App;
 pub fn seed_for_screen(app: &mut App, screen: &str) {
     match screen {
         "board" => app.debug_seed_board(board_rows()),
+        // Объём (#2508 S5/L3): 300 задач по всем статусам канона —
+        // рендер доски на презентационном объёме без паники.
+        "board-volume" => {
+            const STATUSES: [&str; 15] = [
+                "Draft", "Analys", "Review Analys", "Todo", "Design", "Plan review",
+                "In Progress", "Result review", "Testing", "Testing review", "Review",
+                "Done", "Needs attention", "Wait", "Deleted",
+            ];
+            let rows: Vec<uwuwu_ui::api::TaskRow> = (0..300)
+                .map(|i| {
+                    task_row(
+                        5000 + i as i64,
+                        &format!("Объёмная задача презентации номер {}", i + 1),
+                        STATUSES[i % STATUSES.len()],
+                    )
+                })
+                .collect();
+            app.debug_seed_board(rows)
+        }
         "board-mobile" => app.debug_seed_board(vec![
             task_row(
                 1606,
@@ -101,9 +120,11 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             app.debug_seed_card(card);
         }
         "card-attachments" => {
+            // Привязка показом (C2 раунда 2): shot.png — ссылкой в
+            // постановке, отчёт — ссылкой в итоге, лог — comment_id.
             let mut card = task_card(2374, "Вложения задачи и картинка в постановке");
-            card.statement = "Постановка с вложениями ниже.".into();
-            card.result = "Итог с вложенным отчётом ниже.".into();
+            card.statement = "Постановка с вложениями ниже.\n\n![shot.png](/attachments/3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b)".into();
+            card.result = "Итог с вложенным отчётом ниже.\n\n[отчёт](/attachments/9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d)".into();
             card.attachments = vec![
                 attachment_row(
                     "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b",
@@ -117,6 +138,13 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
                     "очень-длинное-имя-итогового-отчёта-по-задаче-2374-финальная-версия.pdf",
                     "application/pdf",
                     1_572_864,
+                    None,
+                ),
+                attachment_row(
+                    "7d6c5b4a-3e2f-4a1b-9c8d-7e6f5a4b3c2d",
+                    "worker.log",
+                    "text/plain",
+                    12_288,
                     Some(1),
                 ),
             ];
@@ -170,17 +198,46 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             "Needs attention",
         )]),
         // Экраны #2416: общий список проектов, вход, попап переключателя.
-        "projects" => app.debug_open_projects(vec![
-            ProjectRow::new("uwuwu"),
-            ProjectRow {
+        "projects" => {
+            // Метрики сида — от «сейчас» теста: подписи давности
+            // («2 мин назад», «3 ч назад») не дрейфуют между прогонами.
+            let now = uwuwu_ui::api::now_ms();
+            let mut uwuwu = ProjectRow::new("uwuwu");
+            uwuwu.needs_attention_count = 2;
+            uwuwu.in_work_count = 4;
+            uwuwu.total_count = 17;
+            uwuwu.last_activity_ms = Some(now - 90_000);
+            let foilcap = ProjectRow {
                 name: "foilcap".into(),
                 description: "Второй контур фабрики".into(),
                 device: Some("redmi".into()),
-            },
-        ]),
+                needs_attention_count: 0,
+                in_work_count: 2,
+                total_count: 9,
+                last_activity_ms: Some(now - 3 * 3_600_000),
+            };
+            app.debug_open_projects(vec![uwuwu, foilcap])
+        }
         "projects-empty" => app.debug_open_projects(vec![]),
         "projects-error" => {
             app.debug_open_projects_error("HTTP 503: ui unavailable in memory mode")
+        }
+        // Объём (#2508 S7/L3): карточка с тредом на 200 комментариев.
+        "card-volume" => {
+            const ACTORS: [&str; 7] = [
+                "owner", "developer", "design", "analyst", "tester", "plan-reviewer", "system",
+            ];
+            let mut card = task_card(9100, "Объёмный тред презентации");
+            card.comments = (0..200)
+                .map(|i| {
+                    comment_row(
+                        7000 + i as i64,
+                        ACTORS[i % ACTORS.len()],
+                        &format!("Комментарий объёма номер {} в треде задачи.", i + 1),
+                    )
+                })
+                .collect();
+            app.debug_seed_card(card)
         }
         // Вики (#2414): Документация и Опыт.
         "docs-read" => app.debug_seed_wiki_docs(),

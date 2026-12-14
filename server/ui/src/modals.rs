@@ -1,13 +1,13 @@
 //! Модалки (#2370): единым chrome `modal_window`, поля — `labelled_by`.
 
 use super::app::{
-    enum_combo_w, App, ComboCfg, SaveKind, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS,
+    App, ComboCfg, SaveKind, TaskMode, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS,
     PRIORITY_OPTIONS,
 };
-use crate::fields::{
-    enum_field, field, panel_checkbox, text_combo, text_field, EnumFieldCfg, TextFieldCfg,
-};
+use crate::fields::{enum_field, field, text_combo, text_field, EnumFieldCfg, TextFieldCfg};
+use crate::theme;
 use crate::widgets;
+use egui::RichText;
 
 impl App {
     pub(crate) fn modals(&mut self, ctx: &egui::Context) {
@@ -27,16 +27,15 @@ impl App {
         if !self.new_task.open {
             return;
         }
-        // direct/draft несовместимы с не-полной глубиной (#2372).
-        if self.new_task.direct || self.new_task.draft {
+        // Прямой/черновик режимы несовместимы с не-полной глубиной (#2372).
+        if self.new_task.mode != TaskMode::Normal {
             self.new_task.depth = "full".into();
         }
-        let depth_on = !(self.new_task.direct || self.new_task.draft);
-        // Занятость attach-полей блокирует сабмит (ревью Common-1):
+        let depth_on = self.new_task.mode == TaskMode::Normal;
+        // Занятость attach-поля блокирует сабмит (ревью Common-1):
         // иначе ids ещё пуст, а модалка уже закрылась с потерей вложения.
-        let can_create = !self.new_task.title.trim().is_empty()
-            && !self.new_task.attach_statement.is_busy()
-            && !self.new_task.attach_result.is_busy();
+        let can_create =
+            !self.new_task.title.trim().is_empty() && !self.new_task.attach_statement.is_busy();
         let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::NewStatement);
         let outcome = widgets::modal_window(
             ctx,
@@ -99,40 +98,42 @@ impl App {
                         },
                         &mut self.new_task.complexity,
                     );
-                    field(&mut cols[1], "Автомерж", |ui, lab| {
-                        let mut am = if self.new_task.automerge {
-                            "да"
-                        } else {
-                            "нет"
+                    // Автомерж — чекбокс с текстом в строке сложности (S6 #2508,
+                    // Low #2508-ревью): текст у чекбокса, не отдельной подписью.
+                    cols[1].add_space(18.0);
+                    let resp = cols[1]
+                        .checkbox(
+                            &mut self.new_task.automerge,
+                            "Автомерж после прохождения гейтов",
+                        )
+                        .accessible_name("Автомерж");
+                    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                });
+                // Режим постановки — взаимоисключающие радио-карточки (S6 #2508).
+                widgets::field_label(ui, "Режим постановки");
+                ui.add_space(4.0);
+                mode_cards(ui, &mut self.new_task.mode);
+                ui.add_space(12.0);
+                // Кнопка вложения — в шапке секции, не под полем (Low #2508-ревью).
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("ВЛОЖЕНИЯ К ПОСТАНОВКЕ")
+                            .monospace()
+                            .size(11.0)
+                            .color(theme::TEXT_DIM),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if widgets::ghost_button(ui, "Прикрепить файл или картинку")
+                        {
+                            self.attach_focus = Some(crate::attach::AttachTarget::NewStatement);
+                            // tx из готового контекста: self.tx() внутри
+                            // замыкания модалки wasm-сборку не компилирует.
+                            #[cfg(target_arch = "wasm32")]
+                            crate::web_transport::open_file_picker(attach_ctx.tx.clone());
                         }
-                        .to_string();
-                        let w = ui.available_width();
-                        enum_combo_w(
-                            ui,
-                            ComboCfg {
-                                id: "new_task_automerge",
-                                width: w,
-                                label_id: Some(lab),
-                            },
-                            &mut am,
-                            &[("да", "да"), ("нет", "нет")],
-                        );
-                        self.new_task.automerge = am == "да";
                     });
                 });
-                ui.columns(2, |cols| {
-                    panel_checkbox(
-                        &mut cols[0],
-                        &mut self.new_task.direct,
-                        "Прямая задача (сразу в работе)",
-                    );
-                    panel_checkbox(
-                        &mut cols[1],
-                        &mut self.new_task.draft,
-                        "Черновик (вне пайплайна до подъёма владельцем)",
-                    );
-                });
-                ui.add_space(12.0);
+                ui.add_space(4.0);
                 field(ui, "Постановка", |ui, _lab| {
                     crate::attach::attach_field_widget(
                         ui,
@@ -146,27 +147,13 @@ impl App {
                             rows: 5,
                             height: Some(180.0),
                             mono: false,
-                            attach_button: true,
+                            // Кнопка — в шапке секции выше; здесь только поле и чипы.
+                            attach_button: false,
                         },
                     );
                 });
-                field(ui, "Итог", |ui, _lab| {
-                    crate::attach::attach_field_widget(
-                        ui,
-                        &mut self.new_task.result,
-                        &mut self.new_task.attach_result,
-                        &mut self.attach_focus,
-                        crate::attach::AttachTarget::NewResult,
-                        &attach_ctx,
-                        crate::attach::AttachFieldCfg {
-                            hint: "Необязательный итог или ожидаемый результат",
-                            rows: 3,
-                            height: Some(90.0),
-                            mono: false,
-                            attach_button: true,
-                        },
-                    );
-                });
+                // Поля «Итог» при создании нет (S6 #2508): создаётся
+                // пустым, заполняется на карточке задачи.
             },
             |ui, out| {
                 widgets::modal_footer(
@@ -177,6 +164,7 @@ impl App {
                         primary_name: Some("Создать"),
                         primary_enabled: can_create,
                         danger_primary: false,
+                        show_cancel: true,
                     },
                     |_| {},
                 );
@@ -184,9 +172,8 @@ impl App {
         );
         if outcome.primary && can_create {
             self.save_pending = Some(SaveKind::NewTask);
-            let mut payload = serde_json::json!({ "title": self.new_task.title, "statement": self.new_task.statement, "result": self.new_task.result, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge, "direct": self.new_task.direct, "draft": self.new_task.draft });
-            let mut ids = self.new_task.attach_statement.ids();
-            ids.extend(self.new_task.attach_result.ids());
+            let mut payload = serde_json::json!({ "title": self.new_task.title, "statement": self.new_task.statement, "result": self.new_task.result, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge, "direct": self.new_task.mode == TaskMode::Direct, "draft": self.new_task.mode == TaskMode::Draft });
+            let ids = self.new_task.attach_statement.ids();
             if !ids.is_empty() {
                 payload["attachment_ids"] = serde_json::json!(ids);
             }
@@ -262,6 +249,7 @@ impl App {
                         primary_name: None,
                         primary_enabled: !attach_busy,
                         danger_primary: false,
+                        show_cancel: true,
                     },
                     |ui| {
                         if crate::icons::danger_delete_button(ui, id.is_some(), "Удалить цель")
@@ -364,6 +352,7 @@ impl App {
                         primary_name: None,
                         primary_enabled: !attach_busy,
                         danger_primary: false,
+                        show_cancel: true,
                     },
                     |ui| {
                         if crate::icons::danger_delete_button(ui, editing, "Удалить") {
@@ -481,6 +470,20 @@ impl App {
         let title = title.as_str();
         let picker_ready =
             self.reason_modal.action != "status:" || !self.reason_modal.target.is_empty();
+        // Мятное подтверждение NA-пикера — «В работу» (S7 #2508);
+        // доступное имя отличается от кнопки шапки «В работу».
+        let primary_text = if delete {
+            "Удалить задачу"
+        } else if self.reason_modal.action.starts_with("status:") {
+            "В работу"
+        } else {
+            "Подтвердить"
+        };
+        let primary_name = if self.reason_modal.action.starts_with("status:") {
+            Some("Подтвердить выход")
+        } else {
+            None
+        };
         let attach_busy = self.reason_modal.attach.is_busy();
         let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::Reason);
         let outcome = widgets::modal_window(
@@ -494,7 +497,7 @@ impl App {
                 }
                 if delete {
                     let card_title = self.card.as_ref().map(|c| c.title.clone());
-                    Self::reason_delete_card(ui, card_title.as_deref());
+                    Self::reason_delete_card(ui, self.reason_modal.number, card_title.as_deref());
                 }
                 field(
                     ui,
@@ -529,13 +532,10 @@ impl App {
                     widgets::FooterCfg {
                         // E4 #2425: удаление — красная кнопка с именем
                         // действия, прочие причины — mint-подтверждение.
-                        primary_text: if delete {
-                            "Удалить задачу"
-                        } else {
-                            "Подтвердить"
-                        },
-                        primary_name: None,
+                        primary_text,
+                        primary_name,
                         danger_primary: delete,
+                        show_cancel: true,
                         // Пикер без выбранной стадии не подтверждается (#2409);
                         // picker_ready — снимок до отрисовки тела, кнопка
                         // догонит выбранную стадию следующим кадром.
@@ -554,7 +554,7 @@ impl App {
     fn reason_title(&self) -> String {
         match self.reason_modal.action.as_str() {
             "delete" => format!("Удалить задачу №{}", self.reason_modal.number),
-            a if a.starts_with("status:") => "Причина выхода из Needs attention".to_string(),
+            a if a.starts_with("status:") => "Причина выхода из Требует внимания".to_string(),
             _ => "Вернуть в работу".to_string(),
         }
     }
@@ -564,45 +564,112 @@ impl App {
     /// функция с полевым аргументом: тело модалки держит заимствование
     /// `reason_modal.open`, и метод `&mut self` там недоступен.
     fn reason_picker(ui: &mut egui::Ui, target: &mut String) {
-        field(ui, "Стадия возврата", |ui, _lab| {
-            // Рамка списка и радио-маркеры (#2443): голый selectable_label
-            // без выбора неотличим от статичного текста.
-            egui::Frame::new()
-                .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+        // Компактный dropdown стадии-источника (S7 #2508) вместо
+        // списка из девяти радиокнопок. Кастомный попап, а не
+        // ComboBox: egui ComboBox в egui_kittest не открывается
+        // (прецедент попапа переключателя проектов, #2416).
+        field(ui, "Стадия-источник", |ui, lab| {
+            let opts: Vec<(&'static str, &'static str)> = crate::card::resume_targets()
+                .iter()
+                .map(|to| {
+                    let name = crate::card::status_name(*to);
+                    (name, crate::app_board::status_label(name))
+                })
+                .collect();
+            let selected = opts
+                .iter()
+                .find(|(v, _)| *v == target.as_str())
+                .map(|(_, l)| *l)
+                .unwrap_or("Выберите стадию");
+            let open_id = egui::Id::unique("reason_picker_open");
+            let mut open = ui
+                .ctx()
+                .data_mut(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+            // Шеврон пейтером справа от кнопки (L4 раунда 2) вместо глифа ▾.
+            let btn = egui::Button::new(egui::RichText::new(selected))
+                .fill(crate::theme::alpha(crate::theme::FIELD_BG, 242))
                 .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                .corner_radius(egui::CornerRadius::ZERO)
-                .inner_margin(egui::Margin::same(8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    for to in crate::card::resume_targets() {
-                        let name = crate::card::status_name(to);
-                        let selected = *target == name;
-                        let mark = if selected { "●  " } else { "○  " };
-                        let label = format!("{mark}{}", crate::app_board::status_label(name));
-                        let resp = ui.selectable_label(selected, label);
-                        // Доступное имя — чистая подпись стадии: тесты
-                        // кликают пункт по имени «Дизайн» (#2443).
-                        resp.clone()
-                            .accessible_name(crate::app_board::status_label(name));
-                        if resp.clicked() {
-                            *target = name.to_string();
-                        }
+                .corner_radius(egui::CornerRadius::same(4))
+                .min_size(egui::vec2((ui.available_width() - 24.0).max(80.0), 34.0));
+            let resp = ui
+                .horizontal(|ui| {
+                    let resp = ui.add(btn).labelled_by(lab);
+                    crate::icons::chevron_icon(ui, 16.0, false);
+                    resp
+                })
+                .inner;
+            if resp.clicked() {
+                open = !open;
+                ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
+            }
+            if open {
+                let pos = egui::pos2(resp.rect.left(), resp.rect.bottom() + 4.0);
+                let mut chosen: Option<String> = None;
+                let popup = egui::Area::new(egui::Id::unique("reason_picker_popup"))
+                    .fixed_pos(pos)
+                    .order(egui::Order::Foreground)
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::new()
+                            .fill(crate::theme::SURFACE_HIGH)
+                            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(4))
+                            .inner_margin(egui::Margin::same(6))
+                            .show(ui, |ui| {
+                                ui.set_width(resp.rect.width() - 12.0);
+                                ui.vertical(|ui| {
+                                    for (value, label) in &opts {
+                                        if ui.selectable_label(*target == *value, *label).clicked()
+                                        {
+                                            chosen = Some(value.to_string());
+                                        }
+                                    }
+                                });
+                            })
+                            .response
+                            .rect
+                    });
+                if let Some(value) = chosen {
+                    *target = value;
+                    ui.ctx().data_mut(|d| d.insert_temp(open_id, false));
+                } else {
+                    let clicked_outside = ui.ctx().input(|i| {
+                        i.pointer.any_click()
+                            && i.pointer.interact_pos().is_some_and(|pos| {
+                                !popup.inner.contains(pos) && !resp.rect.contains(pos)
+                            })
+                    });
+                    if clicked_outside {
+                        ui.ctx().data_mut(|d| d.insert_temp(open_id, false));
                     }
-                });
+                }
+            }
         });
     }
 
     /// Название удаляемой задачи над причиной (E4 #2421): подпись
     /// контекста без рамки поля ввода (#2443) — read-only заголовок
     /// не должен выглядеть как редактируемый инпут.
-    fn reason_delete_card(ui: &mut egui::Ui, title: Option<&str>) {
+    fn reason_delete_card(ui: &mut egui::Ui, number: i64, title: Option<&str>) {
         if let Some(title) = title {
             crate::widgets::field_label(ui, "Удаляемая задача");
             ui.add_space(4.0);
-            crate::widgets::wrap_label(
-                ui,
-                egui::RichText::new(crate::widgets::soft_breaks(title)).strong(),
-            );
+            // «#N» и название в рамке read-only (S7 #2508).
+            egui::Frame::new()
+                .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(4))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("#{number}"))
+                            .monospace()
+                            .color(crate::theme::TEXT_DIM),
+                    );
+                    crate::widgets::wrap_label(
+                        ui,
+                        egui::RichText::new(crate::widgets::soft_breaks(title)).strong(),
+                    );
+                });
             ui.add_space(12.0);
         }
     }
@@ -656,5 +723,84 @@ impl App {
             }
             self.api.spawn_send(self.tx(), "POST".into(), path, payload);
         }
+    }
+}
+
+/// Радио-карточки режима постановки (S6 #2508): выбранная —
+/// мятная точка и рамка, доступные имена прежних чекбоксов
+/// сохранены для сценарных шагов модалки.
+fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
+    let cards: [(TaskMode, &str, &str, &str); 3] = [
+        (
+            TaskMode::Normal,
+            "Обычная",
+            "полный пайплайн",
+            "Обычная задача",
+        ),
+        (
+            TaskMode::Direct,
+            "Прямая",
+            "сразу в работу",
+            "Прямая задача (сразу в работе)",
+        ),
+        (
+            TaskMode::Draft,
+            "Черновик",
+            "вне пайплайна до подъёма владельцем",
+            "Черновик (вне пайплайна до подъёма владельцем)",
+        ),
+    ];
+    // На узкой модалке карточки стеком: три в ряд шире клампа окна.
+    let narrow = ui.available_width() < 400.0;
+    let mut render = |ui: &mut egui::Ui,
+                      value: &TaskMode,
+                      title: &str,
+                      subtitle: &str,
+                      accessible: &str| {
+        let selected = *mode == *value;
+        let stroke_c = if selected { theme::MINT } else { theme::BORDER };
+        let frame = egui::Frame::new()
+            .fill(theme::alpha(theme::SURFACE_LOW, 190))
+            .stroke(egui::Stroke::new(1.0, stroke_c))
+            .corner_radius(egui::CornerRadius::same(4))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let dot = if selected { "●" } else { "○" };
+                    let dot_c = if selected {
+                        theme::MINT
+                    } else {
+                        theme::TEXT_DIM
+                    };
+                    ui.label(RichText::new(dot).color(dot_c));
+                    let resp = ui
+                        .selectable_label(false, RichText::new(title).strong().color(theme::TEXT))
+                        .accessible_name(accessible);
+                    if resp.clicked() {
+                        *mode = *value;
+                    }
+                });
+                // Подзаголовок переносится по ширине карточки:
+                // иначе длинный текст растягивал окно за кламп (320pt).
+                crate::widgets::wrap_label(
+                    ui,
+                    RichText::new(subtitle).small().color(theme::TEXT_DIM),
+                );
+            });
+        if frame.response.interact(egui::Sense::click()).clicked() {
+            *mode = *value;
+        }
+    };
+    if narrow {
+        for (value, title, subtitle, accessible) in &cards {
+            render(ui, value, title, subtitle, accessible);
+            ui.add_space(6.0);
+        }
+    } else {
+        ui.columns(3, |cols| {
+            for (i, (value, title, subtitle, accessible)) in cards.iter().enumerate() {
+                render(&mut cols[i], value, title, subtitle, accessible);
+            }
+        });
     }
 }

@@ -120,7 +120,19 @@ pub(crate) struct ConnectionModal {
     pub(crate) name: String,
     pub(crate) redirect_uris: String,
     pub(crate) scopes: String,
+    /// Чекбокс «Я скопировал и сохранил секрет клиента» экрана
+    /// секрета (S11 #2508): гейтит «Готово».
+    pub(crate) secret_ack: bool,
 }
+/// Режим постановки новой задачи (S6 #2508): один enum вместо
+/// пары флагов direct/draft; в payload маппится прежними полями.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum TaskMode {
+    Normal,
+    Direct,
+    Draft,
+}
+
 pub(crate) struct NewTaskModal {
     pub(crate) attach_statement: crate::attach::AttachState,
     pub(crate) attach_result: crate::attach::AttachState,
@@ -133,8 +145,7 @@ pub(crate) struct NewTaskModal {
     pub(crate) priority: String,
     pub(crate) complexity: String,
     pub(crate) automerge: bool,
-    pub(crate) direct: bool,
-    pub(crate) draft: bool,
+    pub(crate) mode: TaskMode,
 }
 
 pub(crate) struct GoalModal {
@@ -243,6 +254,7 @@ pub struct App {
     pub(crate) projects_load: ProjectsLoad,
     pub(crate) projects_in_flight: bool,
     pub(crate) login_password: String,
+    pub(crate) login_show_password: bool,
     pub(crate) login_error: Option<String>,
     pub(crate) login_pending: bool,
     pub(crate) project_selector_open: bool,
@@ -280,6 +292,8 @@ pub struct App {
     /// по Done(Ok); Done(Err) оставляет её открытой с вводом целым.
     pub(crate) save_pending: Option<SaveKind>,
     pub(crate) status_line: String,
+    /// Текст ошибки, баннер по которому уже закрыт крестиком (S2 #2508).
+    pub(crate) error_banner_dismissed: String,
     pub(crate) new_task: NewTaskModal,
     pub(crate) goal_modal: GoalModal,
     pub(crate) cron_modal: CronModal,
@@ -320,6 +334,7 @@ impl App {
             projects_load: ProjectsLoad::Loading,
             projects_in_flight: false,
             login_password: String::new(),
+            login_show_password: false,
             login_error: None,
             login_pending: false,
             project_selector_open: false,
@@ -365,6 +380,7 @@ impl App {
                 name: String::new(),
                 redirect_uris: String::new(),
                 scopes: String::new(),
+                secret_ack: false,
             },
             registered_secret: None,
             delete_confirm: None,
@@ -378,6 +394,7 @@ impl App {
             awaiting_comment: false,
             save_pending: None,
             status_line: String::new(),
+            error_banner_dismissed: String::new(),
             new_task: NewTaskModal {
                 attach_statement: Default::default(),
                 attach_result: Default::default(),
@@ -390,8 +407,7 @@ impl App {
                 priority: "medium".into(),
                 complexity: "regular".into(),
                 automerge: true,
-                direct: false,
-                draft: false,
+                mode: TaskMode::Normal,
             },
             goal_modal: GoalModal {
                 attach: Default::default(),
@@ -870,27 +886,36 @@ impl eframe::App for App {
             Screen::Login => self.login_view(ui),
             Screen::Projects => {
                 self.projects_top_bar(ui, Screen::Projects);
+                self.error_banner(ui);
                 self.projects_view(ui);
             }
             Screen::Devices => {
                 self.projects_top_bar(ui, Screen::Devices);
+                self.error_banner(ui);
                 self.devices_view(ui);
                 self.modals(ui.ctx());
             }
             Screen::Connections => {
                 self.projects_top_bar(ui, Screen::Connections);
+                self.error_banner(ui);
                 self.connections_view(ui);
                 self.modals(ui.ctx());
             }
             Screen::Experience => {
                 self.projects_top_bar(ui, Screen::Experience);
+                self.error_banner(ui);
                 self.experience_view(ui);
                 // Модалки вики (#2414 ревью High-1): без этого вызова
                 // подтверждения Опыта не рендерятся вовсе.
                 self.modals(ui.ctx());
             }
             Screen::Workspace => {
-                self.top_bar(ui);
+                // Открытая карточка задачи несёт контекстный топбар
+                // вместо проектного (S7 #2508, card_view).
+                if self.card.is_none() {
+                    self.top_bar(ui);
+                    self.error_banner(ui);
+                }
                 match self.tab {
                     Tab::Board => self.board_view(ui),
                     Tab::Goals => self.goals_view(ui),

@@ -106,27 +106,3 @@ pub(crate) fn enum_field(ui: &mut egui::Ui, cfg: EnumFieldCfg, value: &mut Strin
         });
     });
 }
-
-/// Чекбокс-панель макета (E1 #2425): рамка на две колонки, белый
-/// квадрат вместо тёмного egui — локальный стиль только внутри панели.
-pub(crate) fn panel_checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) {
-    egui::Frame::new()
-        .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-        .corner_radius(egui::CornerRadius::same(6))
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            ui.scope(|ui| {
-                let st = ui.style_mut();
-                for w in [
-                    &mut st.visuals.widgets.inactive,
-                    &mut st.visuals.widgets.hovered,
-                ] {
-                    w.bg_fill = crate::theme::TEXT;
-                    w.weak_bg_fill = crate::theme::TEXT;
-                    w.corner_radius = egui::CornerRadius::same(2);
-                }
-                ui.checkbox(value, label);
-            });
-        });
-}

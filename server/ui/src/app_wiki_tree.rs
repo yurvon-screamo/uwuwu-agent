@@ -23,10 +23,10 @@ impl App {
         let prefix = ctx.prefix(&self.project.clone());
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Структура")
-                    .size(15.0)
-                    .strong()
-                    .color(theme::TEXT),
+                RichText::new("СТРУКТУРА")
+                    .monospace()
+                    .size(12.0)
+                    .color(theme::TEXT_DIM),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::text_button_named(
@@ -51,16 +51,8 @@ impl App {
             0 => {
                 ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
             }
-            1 => {
-                let e = match &self.wiki_state(ctx).load {
-                    WikiLoad::Failed(e) => e.clone(),
-                    _ => String::new(),
-                };
-                ui.label(RichText::new(crate::api::wiki_error_text(&e)).color(theme::ERROR));
-                if widgets::ghost_button(ui, "Повторить") {
-                    self.ensure_wiki_loaded(ctx, true);
-                }
-            }
+            // Load-ошибка дерева — баннер под топбаром (C3 #2508).
+            1 => {}
             _ => {
                 if st.slugs.is_empty() && st.editing.is_none() {
                     ui.label(RichText::new("Документов пока нет").color(theme::TEXT_DIM));
@@ -100,19 +92,12 @@ impl App {
     ) {
         ui.horizontal(|ui| {
             ui.add_space(depth as f32 * 14.0);
-            let mark = if render.collapsed.contains(&node.path) {
-                "▸"
-            } else {
-                "▾"
-            };
-            if widgets::text_button_named(
-                ui,
-                RichText::new(mark).color(theme::TEXT_DIM),
-                &format!("Папка {}", node.name),
-            ) {
+            let expanded = !render.collapsed.contains(&node.path);
+            if crate::icons::chevron_button(ui, expanded, &format!("Папка {}", node.name)) {
                 out.toggled = Some(node.path.clone());
             }
-            ui.label(RichText::new(&node.name).color(theme::TEXT_DIM));
+            crate::icons::folder_icon(ui, 16.0);
+            ui.label(RichText::new(&node.name).color(theme::TEXT));
             if widgets::text_button_named(
                 ui,
                 RichText::new("+").color(theme::MINT),
@@ -135,19 +120,23 @@ impl App {
         let is_active = render.active == Some(slug) || render.draft == Some(slug);
         ui.horizontal(|ui| {
             ui.add_space(depth as f32 * 14.0);
+            // Активный файл — левая мятная полоса 2px (S9 #2508).
+            if is_active {
+                let (bar, _) = ui.allocate_exact_size(egui::vec2(2.0, 16.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(bar, egui::CornerRadius::ZERO, theme::MINT);
+                ui.add_space(4.0);
+            }
+            crate::icons::file_icon(ui, 15.0);
             let label = RichText::new(&node.name).color(if is_active {
                 theme::TEXT
             } else {
                 theme::TEXT_DIM
             });
             let btn = egui::Button::new(label)
-                .fill(if is_active {
-                    theme::SURFACE_HIGHEST
-                } else {
-                    egui::Color32::TRANSPARENT
-                })
+                .fill(egui::Color32::TRANSPARENT)
                 .stroke(egui::Stroke::NONE)
-                .corner_radius(egui::CornerRadius::ZERO);
+                .corner_radius(egui::CornerRadius::same(4));
             if ui.add(btn).clicked() && !is_active {
                 out.opened = Some(slug.to_string());
             }

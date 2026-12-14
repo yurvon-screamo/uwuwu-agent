@@ -97,11 +97,27 @@ pub fn goal_row(id: i64, title: &str, status: &str) -> GoalRow {
     }
 }
 
+/// Сид расписания: русская подпись — как отдал бы сервер (S8-контракт,
+/// Low #2508-ревью): снимок обязан показывать её, не фолбэк-сырьё.
+fn cron_schedule_ru(schedule: &str) -> String {
+    if let Some(time) = schedule.strip_prefix("daily ") {
+        return format!("Каждый день {time}");
+    }
+    if let Some(mins) = schedule.strip_suffix('m') {
+        if mins.chars().all(|c| c.is_ascii_digit()) && !mins.is_empty() {
+            return format!("Каждые {mins} мин");
+        }
+    }
+    schedule.to_string()
+}
+
 pub fn cron_row(name: &str, title: &str, schedule: &str) -> CronRow {
     CronRow {
         name: name.into(),
         title: title.into(),
         schedule: schedule.into(),
+        schedule_ru: cron_schedule_ru(schedule),
+        active: true,
         project: "uwuwu".into(),
         agent: Some("developer".into()),
         last_fire_ms: None,
