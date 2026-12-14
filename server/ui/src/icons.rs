@@ -49,6 +49,52 @@ pub fn icon_button(ui: &mut egui::Ui, delete: bool, name: &str) -> bool {
     clicked
 }
 
+/// Глаз поля пароля экрана входа (S3 #2508): миндаль + зрачок,
+/// скрытое состояние — диагональ. Клик переключает показ.
+pub fn eye_button(ui: &mut egui::Ui, shown: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), Sense::click());
+    let resp = resp.accessible_name("Показать или скрыть пароль");
+    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+    let color = if resp.hovered() { theme::TEXT } else { theme::TEXT_DIM };
+    let stroke = Stroke::new(1.3, color);
+    let p = ui.painter();
+    let c = rect.center();
+    let w = 9.0;
+    let h = 5.5;
+    p.line_segment(
+        [Pos2::new(c.x - w, c.y), Pos2::new(c.x - w * 0.4, c.y - h)],
+        stroke,
+    );
+    p.line_segment(
+        [Pos2::new(c.x - w * 0.4, c.y - h), Pos2::new(c.x + w * 0.4, c.y - h)],
+        stroke,
+    );
+    p.line_segment(
+        [Pos2::new(c.x + w * 0.4, c.y - h), Pos2::new(c.x + w, c.y)],
+        stroke,
+    );
+    p.line_segment(
+        [Pos2::new(c.x + w, c.y), Pos2::new(c.x + w * 0.4, c.y + h)],
+        stroke,
+    );
+    p.line_segment(
+        [Pos2::new(c.x + w * 0.4, c.y + h), Pos2::new(c.x - w * 0.4, c.y + h)],
+        stroke,
+    );
+    p.line_segment(
+        [Pos2::new(c.x - w * 0.4, c.y + h), Pos2::new(c.x - w, c.y)],
+        stroke,
+    );
+    p.circle_stroke(c, 2.6, stroke);
+    if !shown {
+        p.line_segment(
+            [Pos2::new(c.x - w - 1.0, c.y + h + 1.0), Pos2::new(c.x + w + 1.0, c.y - h - 1.0)],
+            stroke,
+        );
+    }
+    resp.clicked()
+}
+
 /// Кнопка выхода эталона (#2508 S2): иконка logout пейтером
 /// (дверь + стрелка наружу) и, на широкой шапке, текст «Выйти»;
 /// компактная форма — только иконка (мобильная первая строка).

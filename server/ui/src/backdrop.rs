@@ -114,12 +114,12 @@ pub fn paint(painter: &Painter, rect: Rect) {
             painter.circle_stroke(
                 center,
                 radius * 0.985,
-                egui::Stroke::new(1.5, theme::alpha(theme::TEXT, 46)),
+                egui::Stroke::new(1.5, theme::alpha(theme::TEXT, 30)),
             );
             painter.circle_stroke(
                 center,
                 radius * 0.82,
-                egui::Stroke::new(1.0, theme::alpha(theme::TEXT, 18)),
+                egui::Stroke::new(1.0, theme::alpha(theme::TEXT, 10)),
             );
         }
     }

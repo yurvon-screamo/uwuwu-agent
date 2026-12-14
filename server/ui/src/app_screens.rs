@@ -10,63 +10,161 @@ use crate::widgets;
 use egui::{RichText, ScrollArea};
 
 impl App {
-    /// Экран входа (#2416): центрированная панель, только пароль
-    /// (под паролем бэкенд знает пароль из env), Enter отправляет.
+    /// Экран входа (#2416, split-screen эталона S3 #2508): левая
+    /// панель surface-container-low с брендом сверху, формой и
+    /// подписью снизу; правая часть — орбы. Только пароль (бэкенд
+    /// знает пароль из env), Enter отправляет. Мобильная ширина:
+    /// тёмный блок формы сверху, орбы ниже.
     pub(crate) fn login_view(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::BG))
             .show(ui, |ui| {
-                crate::backdrop::paint(ui.painter(), ui.max_rect());
-                ui.vertical(|ui| {
-                    ui.add_space((ui.available_height() * 0.28).clamp(16.0, 220.0));
-                    // Центрирование колонки по образцу page_scroll (#2416):
-                    // vertical_centered ширину вложенного vertical не держит.
-                    let w = 360.0f32.min(ui.available_width());
-                    let side = ((ui.available_width() - w) / 2.0).max(0.0);
+                let total = ui.available_width();
+                let wide = total >= 900.0;
+                if wide {
+                    let left_w = (total / 3.0).clamp(320.0, 520.0);
+                    let h = ui.available_height();
                     ui.horizontal_top(|ui| {
-                        ui.add_space(side);
-                        ui.vertical(|ui| {
-                            ui.set_width(w);
-                            widgets::eyebrow(ui, "◈", "UWUWU");
-                            ui.add_space(8.0);
-                            ui.label(RichText::new("Вход").size(28.0).strong().color(theme::TEXT));
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new("Пароль открывает интерфейс.").color(theme::TEXT_DIM),
-                            );
-                            ui.add_space(16.0);
-                            self.login_form(ui);
-                        });
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        let panel = egui::Frame::new()
+                            .fill(theme::SURFACE_LOW)
+                            .inner_margin(egui::Margin::same(32))
+                            .show(ui, |ui| {
+                                ui.set_width(left_w - 64.0);
+                                ui.set_min_height((h - 64.0).max(0.0));
+                                self.login_panel(ui, true);
+                            });
+                        let edge = panel.response.rect.right();
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(edge, panel.response.rect.top()),
+                                egui::pos2(edge, panel.response.rect.bottom()),
+                            ],
+                            egui::Stroke::new(1.0, theme::BORDER),
+                        );
+                        let right_w = (total - left_w).max(0.0);
+                        let (rect, _resp) = ui.allocate_exact_size(
+                            egui::vec2(right_w, h),
+                            egui::Sense::hover(),
+                        );
+                        // Орбы клипятся своей областью: на левую панель не лезут.
+                        let painter = ui.painter().with_clip_rect(rect);
+                        crate::backdrop::paint(&painter, rect);
                     });
-                });
+                } else {
+                    // Мобильная: форма сверху, квадрат орб ниже.
+                    egui::Frame::new()
+                        .fill(theme::SURFACE_LOW)
+                        .inner_margin(egui::Margin::same(24))
+                        .show(ui, |ui| {
+                            self.login_panel(ui, false);
+                        });
+                    let h = ui.available_height().max(160.0);
+                    let (rect, _resp) =
+                        ui.allocate_exact_size(egui::vec2(total, h), egui::Sense::hover());
+                    crate::backdrop::paint(ui.painter(), rect);
+                }
             });
     }
 
-    /// Поле пароля, кнопка и ошибка экрана входа (#2416).
+    /// Содержимое левой панели входа: бренд, форма, подпись контура.
+    fn login_panel(&mut self, ui: &mut egui::Ui, wide: bool) {
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("◈").monospace().size(16.0).color(theme::MINT));
+                ui.label(RichText::new("uwuwu").size(16.0).color(theme::MINT));
+            });
+            if wide {
+                ui.add_space(((ui.available_height() - 320.0) / 2.0).clamp(16.0, 260.0));
+            } else {
+                ui.add_space(28.0);
+            }
+            let w = 320.0f32.min(ui.available_width());
+            let side = ((ui.available_width() - w) / 2.0).max(0.0);
+            ui.horizontal_top(|ui| {
+                ui.add_space(side);
+                ui.vertical(|ui| {
+                    ui.set_width(w);
+                    ui.label(RichText::new("Вход").size(28.0).strong().color(theme::TEXT));
+                    ui.add_space(16.0);
+                    self.login_form(ui);
+                });
+            });
+            if wide {
+                ui.add_space(((ui.available_height() - 24.0) / 2.0).clamp(12.0, 260.0));
+            } else {
+                ui.add_space(28.0);
+            }
+            ui.label(
+                RichText::new("UWUWU // КОНТУР УПРАВЛЕНИЯ")
+                    .monospace()
+                    .size(11.0)
+                    .color(theme::TEXT_DIM),
+            );
+        });
+    }
+
+    /// Поле пароля с глазом, алерт-бокс ошибки и кнопка экрана
+    /// входа (#2416, S3 #2508): красная рамка поля при ошибке,
+    /// «Войти →» / «Повторить вход →» во всю ширину формы.
     fn login_form(&mut self, ui: &mut egui::Ui) {
         let lab = widgets::field_label(ui, "Пароль");
-        let edit = egui::TextEdit::singleline(&mut self.login_password)
-            .password(true)
-            // Приглушённая подсказка (#2443), иначе hint совпадает с
-            // введённым текстом по цвету и читается как значение.
-            .hint_text(egui::RichText::new("Пароль").color(theme::TEXT_DIM))
-            .desired_width(f32::INFINITY);
-        let resp = ui.add(edit).labelled_by(lab.id);
+        let has_error = self.login_error.is_some();
+        let resp = ui
+            .scope(|ui| {
+                if has_error {
+                    // Focus-рамка поля = красная макета (#f87171).
+                    ui.style_mut().visuals.selection.stroke =
+                        egui::Stroke::new(1.0, theme::ERROR);
+                }
+                let w = ui.available_width();
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let edit = egui::TextEdit::singleline(&mut self.login_password)
+                        .password(!self.login_show_password)
+                        // Приглушённая подсказка (#2443), иначе hint совпадает с
+                        // введённым текстом по цвету и читается как значение.
+                        .hint_text(egui::RichText::new("Пароль").color(theme::TEXT_DIM))
+                        .desired_width((w - 34.0).max(40.0));
+                    let resp = ui.add(edit).labelled_by(lab.id);
+                    if crate::icons::eye_button(ui, self.login_show_password) {
+                        self.login_show_password = !self.login_show_password;
+                    }
+                    resp
+                })
+                .inner
+            })
+            .inner;
         let enter = resp.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter));
+        if let Some(err) = &self.login_error {
+            ui.add_space(12.0);
+            egui::Frame::new()
+                .fill(theme::alpha(theme::ERROR, 26))
+                .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 160)))
+                .corner_radius(egui::CornerRadius::same(3))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("(!)").strong().color(theme::ERROR));
+                        ui.label(RichText::new(err.clone()).color(theme::TEXT));
+                    });
+                });
+        }
         ui.add_space(12.0);
         let can = !self.login_password.is_empty() && !self.login_pending;
         let text = if self.login_pending {
             "Вход…"
+        } else if self.login_error.is_some() {
+            "Повторить вход →"
         } else {
-            "Войти"
+            "Войти →"
         };
-        let clicked = widgets::primary_button_enabled(ui, text, can, None, false);
+        // Полная ширина формы (min_size кнопки).
+        let form_w = ui.available_width();
+        let clicked =
+            widgets::primary_button_enabled_wide(ui, text, can, None, false, form_w);
         if clicked || (enter && can) {
             self.submit_login();
-        }
-        if let Some(err) = &self.login_error {
-            ui.add_space(10.0);
-            ui.label(RichText::new(err.clone()).color(theme::ERROR));
         }
     }
 
@@ -119,6 +217,7 @@ impl App {
         self.login_pending = false;
         self.login_error = None;
         self.login_password.clear();
+        self.login_show_password = false;
         self.save_pending = None;
         self.poll_in_flight = false;
         self.projects_in_flight = false;

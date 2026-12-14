@@ -913,6 +913,30 @@ pub fn primary_button_enabled(
     name: Option<&str>,
     danger: bool,
 ) -> bool {
+    primary_button_enabled_sized(ui, text, enabled, name, danger, 0.0)
+}
+
+/// Та же кнопка с заданной минимальной шириной (форма входа — во
+/// всю ширину колонки, S3 #2508).
+pub fn primary_button_enabled_wide(
+    ui: &mut egui::Ui,
+    text: &str,
+    enabled: bool,
+    name: Option<&str>,
+    danger: bool,
+    width: f32,
+) -> bool {
+    primary_button_enabled_sized(ui, text, enabled, name, danger, width)
+}
+
+fn primary_button_enabled_sized(
+    ui: &mut egui::Ui,
+    text: &str,
+    enabled: bool,
+    name: Option<&str>,
+    danger: bool,
+    min_w: f32,
+) -> bool {
     if danger {
         return crate::icons::danger_primary_button(ui, text, name.unwrap_or(text), enabled);
     }
@@ -932,7 +956,7 @@ pub fn primary_button_enabled(
         .fill(fill)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(4))
-        .min_size(egui::vec2(0.0, 34.0));
+        .min_size(egui::vec2(min_w, 34.0));
     let resp = ui.add(btn);
     if enabled {
         primary_hover_glow(ui, &resp);
