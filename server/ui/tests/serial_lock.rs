@@ -39,6 +39,25 @@ fn second_lock_acquire_blocks_until_first_releases() {
     waiter.join().expect("поток B завершён");
 }
 
+/// Толерантность к отравлению (#2470, S1): поток, упавший под
+/// захватом, отравляет статичный мьютекс; следующий захват обязан
+/// восстановиться через `into_inner`, а не паниковать каскадом по
+/// всем остальным снимковым тестам бинаря. Пин ветки `Err(poisoned)`
+/// в `snapshot_serial_lock` (тестер #2470).
+#[test]
+fn poisoned_serial_lock_still_acquires() {
+    let poisoner = std::thread::spawn(|| {
+        let _guard = snapshot_serial_lock();
+        panic!("поток упал под захватом snapshot_serial_lock");
+    });
+    assert!(
+        poisoner.join().is_err(),
+        "поток-отравитель обязан был упасть под захватом"
+    );
+    // Тот же захват после отравления: паника здесь = потеряна толерантность.
+    let _guard = snapshot_serial_lock();
+}
+
 /// Место вызова (#2470, Low-ревью результата): предыдущий тест пинит
 /// только примитив; удаление захвата из `run_snapshot_by_id` оставило
 /// бы его зелёным. Пин читает живой harness.rs и требует захват внутри
