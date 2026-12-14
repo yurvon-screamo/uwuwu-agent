@@ -723,6 +723,21 @@ mod unit {
             pick_bash(None, &cands, false, &|_| false),
             BashPick::Cmd("bash".into())
         );
+        // Края пустых входов: Windows с пустым списком кандидатов — SKIP,
+        // не bare bash; пустой env без кандидатов не-Windows — bare `bash`;
+        // заданный env выигрывает и без кандидатов на Windows.
+        assert!(matches!(
+            pick_bash(None, &[], true, &|_| false),
+            BashPick::Skip(_)
+        ));
+        assert_eq!(
+            pick_bash(Some(""), &[], false, &|_| true),
+            BashPick::Cmd("bash".into())
+        );
+        assert_eq!(
+            pick_bash(Some("/opt/mybash"), &[], true, &|_| false),
+            BashPick::Cmd("/opt/mybash".into())
+        );
     }
 
     #[test]
@@ -736,6 +751,11 @@ mod unit {
             ]
         );
         assert!(git_bash_candidates(None, Some(String::new()), None).is_empty());
+        // Пустая база PF пропускается, PF(x86) на своём месте одна.
+        assert_eq!(
+            git_bash_candidates(Some(String::new()), Some("C:\\PF86".into()), None),
+            vec!["C:\\PF86\\Git\\bin\\bash.exe".to_string()]
+        );
         // Порядок контракта: PF → PF(x86) → LOCALAPPDATA (все три заданы).
         let all = git_bash_candidates(
             Some("C:\\PF".into()),
