@@ -127,6 +127,9 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let edit = egui::TextEdit::singleline(&mut self.login_password)
+                        // #2524: внешний Frame выше — единственная рамка;
+                        // собственный фрейм TextEdit давал «парад рамок».
+                        .frame(egui::Frame::NONE)
                         .password(!self.login_show_password)
                         // Приглушённая подсказка (#2443), иначе hint совпадает с
                         // введённым текстом по цвету и читается как значение.

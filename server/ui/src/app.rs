@@ -389,7 +389,7 @@ impl App {
             comment_attach: Default::default(),
             attach_focus: None,
             attach_seq: 0,
-            comment_filter: "Все".into(),
+            comment_filter: String::new(), // пустой = все каналы (чипа «Все» нет, #2524)
             reply_to: None,
             awaiting_comment: false,
             save_pending: None,

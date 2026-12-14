@@ -575,7 +575,12 @@ impl App {
                 // дереву доступности нужны разные имена.
                 let resp = ui.add(btn).accessible_name(format!("Канал «{label}»"));
                 if resp.clicked() {
-                    this.comment_filter = ch.to_string();
+                    // Повторный клик по активной вкладке — сброс в «все» (#2524).
+                    this.comment_filter = if active {
+                        String::new()
+                    } else {
+                        ch.to_string()
+                    };
                 }
             }
         };

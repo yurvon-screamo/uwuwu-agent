@@ -31,22 +31,19 @@ impl App {
         self.comments_list(ui, card);
     }
 
-    /// Вкладки ленты по каналам (#2399): «Все» + присутствующие каналы
-    /// в каноническом порядке (юзерский канал — первой вкладкой после
-    /// «Все», пары исполнитель+ревьювер — своими вкладками).
+    /// Вкладки ленты по каналам (#2399; чипа «Все» нет с #2524):
+    /// присутствующие каналы в каноническом порядке; повторный клик
+    /// по активной вкладке сбрасывает фильтр (показать все).
     fn comments_tabs(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         let tabs = comment_tab_kinds(card);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
             for f in tabs {
-                let n = if f == "Все" {
-                    card.comments.len()
-                } else {
-                    card.comments
-                        .iter()
-                        .filter(|c| c.channel_name() == f)
-                        .count()
-                };
+                let n = card
+                    .comments
+                    .iter()
+                    .filter(|c| c.channel_name() == f)
+                    .count();
                 let active = self.comment_filter == f;
                 // Вкладка макета: подпись и счётчик отдельным чипом;
                 // активная — залитый блок, неактивная — прозрачная.
@@ -66,7 +63,8 @@ impl App {
                         .stroke(egui::Stroke::NONE)
                         .corner_radius(egui::CornerRadius::same(4));
                     if ui.add(btn).clicked() {
-                        self.comment_filter = f.clone();
+                        // Повторный клик по активной вкладке — сброс в «все».
+                        self.comment_filter = if active { String::new() } else { f.clone() };
                     }
                     crate::widgets::count_chip(ui, &n.to_string(), theme::TEXT_DIM);
                 });
@@ -78,7 +76,7 @@ impl App {
     fn comments_list(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         let mut shown = 0usize;
         for c in &card.comments {
-            if self.comment_filter != "Все" && c.channel_name() != self.comment_filter {
+            if !self.comment_filter.is_empty() && c.channel_name() != self.comment_filter {
                 continue;
             }
             shown += 1;
@@ -271,10 +269,11 @@ impl App {
     }
 }
 
-/// Список вкладок ленты по каналам (#2399): «Все» + присутствующие
-/// каналы в каноническом порядке; каналы вне списка — следом по алфавиту.
+/// Список вкладок ленты по каналам (#2399): присутствующие каналы
+/// в каноническом порядке; каналы вне списка — следом по алфавиту.
+/// («Все» как вкладки нет с #2524: пустой фильтр = все каналы.)
 fn comment_tab_kinds(card: &crate::api::TaskCard) -> Vec<String> {
-    let mut tabs: Vec<String> = vec!["Все".to_string()];
+    let mut tabs: Vec<String> = Vec::new();
     for k in TAB_CHANNELS {
         if card.comments.iter().any(|c| c.channel_name() == *k) {
             tabs.push(k.to_string());
@@ -299,7 +298,6 @@ const TAB_CHANNELS: [&str; 6] = ["user", "analys", "design", "dev", "test", "sys
 /// Подписи вкладок каналов — формулировки макета Stitch.
 pub(crate) fn tab_label(channel: &str) -> &'static str {
     match channel {
-        "Все" => "Все",
         "user" => "Главная",
         "analys" => "Аналитика",
         "design" => "Системный дизайн",
