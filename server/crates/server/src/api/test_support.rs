@@ -3,9 +3,11 @@
 //! поверх MemoryHub-носителя задач. Раньше дублировались байт-в-байт в
 //! обоих тест-файлах (identical-code smell, раунд #1256).
 
+use crate::api::ui::UiState;
 use async_trait::async_trait;
+use axum::body::Body;
 use axum::extract::Path;
-use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
+use axum::http::{header, HeaderMap, Method, Request, StatusCode, Uri};
 use axum::response::Response;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -13,8 +15,9 @@ use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
 use uwuwu_domain::{Slot, Status};
 use uwuwu_usecase::{
-    AgentSessionGateway, DreamerMark, Liveness, SessionInfo, SessionSpec, TaskView,
-    TaskWriteUseCase, TickStateStore, UsecaseResult, WikiRepo,
+    AgentSessionGateway, Clock, CronUseCase, DreamerMark, Liveness, SecretsUseCase, SessionInfo,
+    SessionRouter, SessionSpec, TaskView, TaskWriteUseCase, TickStateStore, UsecaseResult,
+    WikiRepo,
 };
 
 /// [blob] presign_ttl_secs живого носителя (uwuwu#1798).
@@ -1038,4 +1041,108 @@ impl TickStateStore for StubState {
     fn save(&self) -> UsecaseResult<()> {
         Ok(())
     }
+}
+
+/// Стенд REST-пинов секретов (#2507): юзкейс секретов — параметром.
+pub(crate) fn secrets_stand(secrets: Arc<SecretsUseCase>) -> axum::Router {
+    let pool = crate::db::open_pool("postgres://127.0.0.1:1/secrets_ui_tests").expect("lazy pool");
+    let pg = Arc::new(crate::board::PostgresBoard::new(
+        pool,
+        vec![("uwuwu".into(), "Задачи uwuwu".into())],
+    ));
+    let clock: Arc<dyn Clock> = Arc::new(crate::clock::SystemClock);
+    let sessions = Arc::new(SessionRouter::uniform(Arc::new(StubSessions)));
+    let writer = Arc::new(TaskWriteUseCase {
+        board: pg.clone(),
+        fields: pg.clone(),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: clock.clone(),
+        state: Arc::new(StubState),
+    });
+    let crons = Arc::new(CronUseCase::new(
+        Arc::new(StubWiki),
+        sessions.clone(),
+        clock,
+        Arc::new(models_fixture()),
+        Default::default(),
+        7,
+        Arc::new(StubCronState::default()),
+    ));
+    let att = Arc::new(uwuwu_usecase::AttachmentUseCase::ready(
+        Arc::new(crate::s3::MemoryBlobStore::default()),
+        pg.clone(),
+        crate::api::test_support::blob_limits(),
+        "https://example.test".into(),
+    ));
+    let ui_state = Arc::new(UiState {
+        pg,
+        writer,
+        sessions,
+        wiki: Arc::new(StubWiki),
+        crons,
+        attachments: att.clone(),
+        blobs: blob_usecase(),
+        secrets,
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+    });
+    let state = Arc::new(crate::api::http::AppState {
+        mode: "test",
+        wiki_db: None,
+        gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
+        login_password: None,
+        web_login_limiter: Arc::new(crate::api::oauth::IpLimiter::new(
+            10,
+            900_000,
+            Arc::new(crate::clock::SystemClock),
+        )),
+        ui: Some(ui_state),
+        attachments: Some(att),
+        oauth: None,
+    });
+    crate::api::http::router(state)
+}
+
+pub(crate) async fn secrets_call(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    cookie: bool,
+) -> (StatusCode, HeaderMap, Value) {
+    let mut req = Request::builder().method(method).uri(uri);
+    if cookie {
+        req = req.header("cookie", "oc_gate=test-hash");
+    }
+    if body.is_some() {
+        req = req.header("content-type", "application/json");
+    }
+    let res = app
+        .clone()
+        .oneshot(
+            req.body(Body::from(body.map(|b| b.to_string()).unwrap_or_default()))
+                .unwrap(),
+        )
+        .await
+        .expect("service");
+    let status = res.status();
+    let headers = res.headers().clone();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .expect("body");
+    (
+        status,
+        headers,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+pub(crate) async fn secrets_call_ok(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> Value {
+    let (st, _, v) = secrets_call(app, method, uri, body, true).await;
+    assert_eq!(st, StatusCode::OK, "{method} {uri}: {v}");
+    v
 }

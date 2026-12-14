@@ -92,8 +92,13 @@ impl App {
             self.project = p;
             self.card = None;
             self.project_selector_open = false;
+            // Показанные значения старого проекта не живут (#2507).
+            self.revealed.clear();
             self.refresh_board();
             self.refresh_goals();
+            if self.tab == Tab::Secrets {
+                self.load_secrets();
+            }
             return;
         }
         // Клик вне попапа и кнопки закрывает (#2416).
@@ -114,6 +119,7 @@ impl App {
             (Tab::Goals, "Цели"),
             (Tab::Schedule, "Расписание"),
             (Tab::Docs, "Документация"),
+            (Tab::Secrets, "Секреты"),
         ] {
             let active = self.tab == tab;
             let text =
@@ -133,6 +139,7 @@ impl App {
                     Tab::Goals => self.refresh_goals(),
                     Tab::Schedule => self.refresh_crons(),
                     Tab::Docs => {}
+                    Tab::Secrets => self.load_secrets(),
                 }
             }
         }

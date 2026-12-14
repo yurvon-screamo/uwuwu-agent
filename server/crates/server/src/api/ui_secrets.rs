@@ -16,11 +16,14 @@ use uwuwu_usecase::{SecretsUseCase, UsecaseError};
 
 /// Гейт и UI-состояние одним местом: без куки — 401, без UI (memory-
 /// стенд) — 404 «ui unavailable», как у вики и кронов.
-fn ctx(state: &AppState, headers: &HeaderMap) -> Result<Arc<UiState>, axum::response::Response> {
+fn ctx(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Arc<UiState>, Box<axum::response::Response>> {
     if !gate(state, headers) {
-        return Err(err(StatusCode::UNAUTHORIZED, "unauthorized"));
+        return Err(Box::new(err(StatusCode::UNAUTHORIZED, "unauthorized")));
     }
-    ui(state).ok_or_else(|| err(StatusCode::NOT_FOUND, "ui unavailable in memory mode"))
+    ui(state).ok_or_else(|| Box::new(err(StatusCode::NOT_FOUND, "ui unavailable in memory mode")))
 }
 
 /// Маппинг ошибок юзкейса в HTTP (#2507): тексты несут project/key,
@@ -56,7 +59,7 @@ pub(crate) async fn list_secrets(
 ) -> axum::response::Response {
     let ui = match ctx(&state, &headers) {
         Ok(u) => u,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     match ui.secrets.list_entries(&p).await {
         Ok(entries) => ok(json!({
@@ -84,7 +87,7 @@ pub(crate) async fn put_secret(
 ) -> axum::response::Response {
     let ui = match ctx(&state, &headers) {
         Ok(u) => u,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let key = match SecretsUseCase::parse_key(&k) {
         Ok(key) => key,
@@ -127,7 +130,7 @@ pub(crate) async fn delete_secret(
 ) -> axum::response::Response {
     let ui = match ctx(&state, &headers) {
         Ok(u) => u,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let key = match SecretsUseCase::parse_key(&k) {
         Ok(key) => key,
@@ -147,7 +150,7 @@ pub(crate) async fn reveal_secret(
 ) -> axum::response::Response {
     let ui = match ctx(&state, &headers) {
         Ok(u) => u,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let key = match SecretsUseCase::parse_key(&k) {
         Ok(key) => key,
