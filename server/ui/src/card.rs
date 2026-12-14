@@ -557,7 +557,7 @@ impl App {
                 }
             }
         };
-        let mut actions = |ui: &mut egui::Ui, this: &mut Self| {
+        let actions = |ui: &mut egui::Ui, this: &mut Self| {
             let show_close = this.status_primary(ui, card);
             if show_close {
                 this.close_button(ui, card);

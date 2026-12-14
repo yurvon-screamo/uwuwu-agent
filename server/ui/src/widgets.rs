@@ -1182,6 +1182,9 @@ pub struct FooterCfg<'a> {
     pub primary_enabled: bool,
     /// Красное опасное главное действие вместо mint (E4 #2425).
     pub danger_primary: bool,
+    /// Кнопка «Отмена» в футере; у экрана секрета её нет —
+    /// закрытие только крестиком/Escape (S11 #2508).
+    pub show_cancel: bool,
 }
 
 /// Футер модалки: слева — своя зона вызывающего (опасная кнопка),
@@ -1205,7 +1208,7 @@ pub fn modal_footer(
             ) {
                 outcome.primary = true;
             }
-            if ghost_button(ui, "Отмена") {
+            if cfg.show_cancel && ghost_button(ui, "Отмена") {
                 outcome.cancel = true;
             }
         });

@@ -4,7 +4,6 @@
 //! «активен» не рендерятся — таких данных у сервера нет (план #2416).
 
 use super::app::{App, ProjectsLoad, Screen};
-use crate::app_views::content_width;
 use crate::theme;
 use crate::widgets;
 use egui::{RichText, ScrollArea};
@@ -374,7 +373,7 @@ impl App {
     }
 
     /// Шапка глобальных экранов (#2416, #2415, #2414, #2476): ◈ uwuwu,
-    /// пункты «Проекты»/«Устройства»/«Подключения»/«Опыт» с активным
+    /// пункты «Проекты»/«Устройства»/«Опыт»/«OAuth клиенты» с активным
     /// по текущему экрану, «Выйти» справа.
     pub(crate) fn projects_top_bar(&mut self, ui: &mut egui::Ui, current: Screen) {
         egui::Panel::top("projects_top")
@@ -443,7 +442,7 @@ impl App {
         );
     }
 
-    /// Глобальная навигация: Проекты, Устройства, Подключения и Опыт —
+    /// Глобальная навигация: Проекты, Устройства, Опыт, OAuth клиенты —
     /// экраны вне workspace; клик активного пункта ничего не делает.
     fn top_bar_nav(&mut self, ui: &mut egui::Ui, current: Screen) {
         let nav = |ui: &mut egui::Ui, text: &str, active: bool| {
@@ -479,7 +478,7 @@ impl App {
         if nav(ui, "Опыт", current == Screen::Experience) && current != Screen::Experience {
             self.screen = Screen::Experience;
         }
-        if nav(ui, "Подключения", current == Screen::Connections) && current != Screen::Connections
+        if nav(ui, "OAuth клиенты", current == Screen::Connections) && current != Screen::Connections
         {
             self.open_connections();
         }

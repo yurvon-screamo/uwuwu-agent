@@ -5,7 +5,7 @@ use super::app::{
     KIND_OPTIONS, PRIORITY_OPTIONS,
 };
 use crate::fields::{
-    enum_field, field, panel_checkbox, text_combo, text_field, EnumFieldCfg, TextFieldCfg,
+    enum_field, field, text_combo, text_field, EnumFieldCfg, TextFieldCfg,
 };
 use crate::theme;
 use egui::RichText;
@@ -149,7 +149,7 @@ impl App {
                         primary_text: "Создать задачу",
                         primary_name: Some("Создать"),
                         primary_enabled: can_create,
-                        danger_primary: false,
+                        danger_primary: false, show_cancel: true,
                     },
                     |_| {},
                 );
@@ -233,7 +233,7 @@ impl App {
                         primary_text: "Сохранить",
                         primary_name: None,
                         primary_enabled: !attach_busy,
-                        danger_primary: false,
+                        danger_primary: false, show_cancel: true,
                     },
                     |ui| {
                         if crate::icons::danger_delete_button(ui, id.is_some(), "Удалить цель")
@@ -335,7 +335,7 @@ impl App {
                         primary_text: "Сохранить",
                         primary_name: None,
                         primary_enabled: !attach_busy,
-                        danger_primary: false,
+                        danger_primary: false, show_cancel: true,
                     },
                     |ui| {
                         if crate::icons::danger_delete_button(ui, editing, "Удалить") {
@@ -512,6 +512,7 @@ impl App {
                         primary_text,
                         primary_name: None,
                         danger_primary: delete,
+                        show_cancel: true,
                         // Пикер без выбранной стадии не подтверждается (#2409);
                         // picker_ready — снимок до отрисовки тела, кнопка
                         // догонит выбранную стадию следующим кадром.
@@ -551,7 +552,7 @@ impl App {
                 })
                 .collect();
             let w = ui.available_width();
-            super::app::enum_combo_w(
+            enum_combo_w(
                 ui,
                 ComboCfg {
                     id: "reason_target",

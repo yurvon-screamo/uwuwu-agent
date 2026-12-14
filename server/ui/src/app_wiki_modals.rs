@@ -49,7 +49,7 @@ impl App {
                         primary_text: "Удалить",
                         primary_name: Some("Подтвердить удаление"),
                         primary_enabled: true,
-                        danger_primary: true,
+                        danger_primary: true, show_cancel: true,
                     },
                     |_ui| {},
                 );
@@ -103,7 +103,7 @@ impl App {
                         primary_text: "Сбросить",
                         primary_name: Some("Сбросить черновик"),
                         primary_enabled: true,
-                        danger_primary: true,
+                        danger_primary: true, show_cancel: true,
                     },
                     |_ui| {},
                 );

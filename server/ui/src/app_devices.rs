@@ -488,7 +488,7 @@ impl App {
                         },
                         primary_name: None,
                         primary_enabled: can,
-                        danger_primary: false,
+                        danger_primary: false, show_cancel: true,
                     },
                     |_| {},
                 );
@@ -581,7 +581,7 @@ impl App {
                         primary_text: "Отключить",
                         primary_name: None,
                         primary_enabled: confirm_enabled,
-                        danger_primary: true,
+                        danger_primary: true, show_cancel: true,
                     },
                     |_| {},
                 );
@@ -670,7 +670,7 @@ impl App {
                         primary_text: "Сохранить",
                         primary_name: None,
                         primary_enabled: can,
-                        danger_primary: false,
+                        danger_primary: false, show_cancel: true,
                     },
                     |_| {},
                 );

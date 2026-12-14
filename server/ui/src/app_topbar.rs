@@ -145,7 +145,8 @@ impl App {
             .fill(theme::alpha(theme::FIELD_BG, 235))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4));
-        if ui.add(btn).clicked() {
+        // Доступное имя — прежнее «Проекты»: шаги кликают по нему.
+        if ui.add(btn).accessible_name("Проекты").clicked() {
             self.screen = Screen::Projects;
             self.project_selector_open = false;
             self.card = None;

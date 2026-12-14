@@ -789,7 +789,7 @@ pub fn connection_error_text(err: &str) -> String {
             .filter(|e| e != "oauth unavailable")
             .unwrap_or_else(|| "Контур OAuth на этом сервере недоступен.".into()),
         0 => err.to_string(),
-        _ => json_error.unwrap_or_else(|| format!("Ошибка подключений (HTTP {status})")),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка OAuth клиентов (HTTP {status})")),
     }
 }
 

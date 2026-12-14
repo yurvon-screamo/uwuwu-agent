@@ -20,6 +20,8 @@ pub const ON_MINT: Color32 = Color32::from_rgb(0x08, 0x24, 0x19);
 pub const SKY: Color32 = Color32::from_rgb(0x7e, 0xb6, 0xf7);
 pub const LAVENDER: Color32 = Color32::from_rgb(0xc4, 0xa5, 0xf5);
 pub const ERROR: Color32 = Color32::from_rgb(0xf8, 0x71, 0x71);
+/// Янтарь баннера секрета OAuth-клиента (S11 #2508, amber-500 макета).
+pub const AMBER: Color32 = Color32::from_rgb(0xf5, 0x9e, 0x0b);
 pub const SUCCESS: Color32 = Color32::from_rgb(0x4a, 0xde, 0x80);
 
 /// Тот же цвет с заданной альфой (полупрозрачные слои макета).

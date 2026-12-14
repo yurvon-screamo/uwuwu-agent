@@ -150,6 +150,20 @@ pub fn chevron_button(ui: &mut egui::Ui, expanded: bool, name: &str) -> bool {
     resp.clicked()
 }
 
+/// Иконка ключа OAuth-клиента (S11 #2508): кольцо и стержень с
+/// бородкой тонкими штрихами.
+pub fn key_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.5 * unit.max(0.6), theme::MINT);
+    let p = ui.painter();
+    p.circle_stroke(at(7.5, 7.5), 4.2 * unit, stroke);
+    p.line_segment([at(10.5, 10.5), at(20.0, 20.0)], stroke);
+    p.line_segment([at(16.5, 16.5), at(19.5, 13.5)], stroke);
+    p.line_segment([at(18.5, 18.5), at(21.0, 16.0)], stroke);
+}
+
 /// Иконка папки дерева вики (S9 #2508): корпус с язычком сверху
 /// тонкими штрихами, как остальные пейтер-иконки макета.
 pub fn folder_icon(ui: &mut egui::Ui, size: f32) {

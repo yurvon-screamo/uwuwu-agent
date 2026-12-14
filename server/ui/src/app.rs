@@ -120,6 +120,9 @@ pub(crate) struct ConnectionModal {
     pub(crate) name: String,
     pub(crate) redirect_uris: String,
     pub(crate) scopes: String,
+    /// Чекбокс «Я скопировал и сохранил секрет клиента» экрана
+    /// секрета (S11 #2508): гейтит «Готово».
+    pub(crate) secret_ack: bool,
 }
 /// Режим постановки новой задачи (S6 #2508): один enum вместо
 /// пары флагов direct/draft; в payload маппится прежними полями.
@@ -377,6 +380,7 @@ impl App {
                 name: String::new(),
                 redirect_uris: String::new(),
                 scopes: String::new(),
+                secret_ack: false,
             },
             registered_secret: None,
             delete_confirm: None,
