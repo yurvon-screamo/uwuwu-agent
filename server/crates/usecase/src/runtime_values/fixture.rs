@@ -96,5 +96,6 @@ pub fn test_values() -> RuntimeValues {
         questions_enabled: true,
         questions_round_cap: 3,
         questions_ttl_ms: 21_600_000,
+        master_ci_reprobe_ms: 300_000,
     }
 }

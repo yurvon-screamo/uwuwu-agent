@@ -13,6 +13,118 @@ use search::pg_backend::PgSemanticBackend;
 use search::support::{pg_test, FakeWiki, FixedEmbedder};
 use std::sync::Arc;
 
+/// Номер версии из имени файла миграции `V<num>__<name>.sql`
+/// (uwuwu#2492): имя вне формата — паника с именем файла, чтобы дрейф
+/// формата был виден сразу, а не тихим пропуском файла.
+fn parse_migration_version(file_name: &str) -> u32 {
+    let stem = file_name
+        .strip_suffix(".sql")
+        .unwrap_or_else(|| panic!("файл миграции вне формата V<num>__<name>.sql: {file_name}"));
+    let digits = stem
+        .strip_prefix('V')
+        .and_then(|rest| rest.split_once("__"))
+        .map(|(num, name)| {
+            assert!(
+                !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) && !name.is_empty(),
+                "файл миграции вне формата V<num>__<name>.sql: {file_name}"
+            );
+            num
+        })
+        .unwrap_or_else(|| panic!("файл миграции вне формата V<num>__<name>.sql: {file_name}"));
+    digits
+        .parse::<u32>()
+        .unwrap_or_else(|_| panic!("номер версии миграции не парсится: {file_name}"))
+}
+
+/// Исторические разрывы набора, санкционированные происхождением:
+/// V9 перенумерована в V11 коммитом ea0aa411 (каналы коллидировали с
+/// уже применённой V10 вложений), файл V9 на диске отсутствует.
+/// Новые разрывы этим не разрешаются — только названный V9.
+const KNOWN_MIGRATION_GAPS: &[u32] = &[9];
+
+/// Чистая проверка набора версий (uwuwu#2492): без дублей и без разрывов
+/// 1..=max кроме KNOWN_MIGRATION_GAPS. Сообщение называет первую
+/// недостающую/дубльную версию.
+fn assert_contiguous(versions: &[u32]) {
+    assert_contiguous_with_gaps(versions, KNOWN_MIGRATION_GAPS);
+}
+
+fn assert_contiguous_with_gaps(versions: &[u32], allowed_gaps: &[u32]) {
+    let mut sorted: Vec<u32> = versions.to_vec();
+    sorted.sort_unstable();
+    for pair in sorted.windows(2) {
+        assert_ne!(
+            pair[0], pair[1],
+            "дубль версии миграции V{} в наборе",
+            pair[0]
+        );
+    }
+    if let Some(max) = sorted.last().copied() {
+        for expected in 1..=max {
+            if allowed_gaps.contains(&expected) {
+                continue;
+            }
+            assert!(
+                sorted.binary_search(&expected).is_ok(),
+                "разрыв в наборе миграций: не хватает V{expected} (1..=V{max})"
+            );
+        }
+    }
+}
+
+/// Чистая сверка двух списков версий (uwuwu#2492): расхождение называет
+/// обе дельты — файлы без embed и embed без файлов.
+fn assert_versions_equal(fs_versions: &[u32], embedded: &[u32]) {
+    let fs_sorted: Vec<u32> = {
+        let mut v = fs_versions.to_vec();
+        v.sort_unstable();
+        v
+    };
+    let mut emb_sorted = embedded.to_vec();
+    emb_sorted.sort_unstable();
+    let only_fs: Vec<u32> = fs_sorted
+        .iter()
+        .filter(|v| !emb_sorted.contains(v))
+        .copied()
+        .collect();
+    let only_embedded: Vec<u32> = emb_sorted
+        .iter()
+        .filter(|v| !fs_sorted.contains(v))
+        .copied()
+        .collect();
+    assert!(
+        only_fs.is_empty() && only_embedded.is_empty(),
+        "набор файлов миграций расходится со встроенным реестром: \
+         файлы без embed {only_fs:?}, embed без файлов {only_embedded:?} \
+         (stale-embed или файл не подхватился макросом)"
+    );
+}
+
+/// Ожидаемые версии схемы (uwuwu#2492): вывод из файлов `V*.sql` вместо
+/// литеральных пинов — ренамбер на master не красит чужие ветки.
+/// Файловый список обязан совпасть с embed-реестром бинаря.
+fn expected_versions() -> Vec<u32> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut versions = Vec::new();
+    let entries = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("каталог миграций {}: {e}", dir.display()));
+    for entry in entries {
+        let entry = entry.expect("запись каталога миграций");
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".sql") {
+            versions.push(parse_migration_version(&name));
+        }
+    }
+    assert_contiguous(&versions);
+    assert_versions_equal(&versions, &db::migrations::embedded_versions());
+    versions.sort_unstable();
+    versions
+}
+
+fn expected_schema_version() -> i32 {
+    *expected_versions().last().expect("набор миграций пуст") as i32
+}
+
 async fn tables_and_version(pool: &deadpool_postgres::Pool) -> (i64, i32) {
     let client = pool.get().await.expect("client");
     let tables: i64 = client
@@ -42,11 +154,12 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(
         tables, 16,
-        "V1-V13 применились на пустой БД (V11 каналы — ренамбер V9 в ea0aa411, V10 вложения, V12 устройства, V13 маршруты устройств)"
+        "набор таблиц применился на пустой БД (V11 каналы — ренамбер V9 в ea0aa411, V10 вложения, V12 устройства, V13 маршруты устройств)"
     );
     assert_eq!(
-        version, 13,
-        "версия схемы V13 (device_projects + spawn_settings, #2475; V12 devices #2415)"
+        version,
+        expected_schema_version(),
+        "версия схемы выводится из набора файлов V*.sql (uwuwu#2492), не пинится литералом"
     );
 
     db::migrations::migrate(&pg.url)
@@ -151,7 +264,7 @@ async fn parallel_migrations_converge() {
     b.expect("второй прогон под тем же lock");
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(tables, 16);
-    assert_eq!(version, 13);
+    assert_eq!(version, expected_schema_version());
     pg.cleanup().await;
 }
 
@@ -296,4 +409,91 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
         .await;
     assert!(bad.is_err(), "CHECK канала обязан отклонять мусор");
     pg.cleanup().await;
+}
+
+/// Чистые пины вывода ожидаемой версии (uwuwu#2492, Low-2): без PG —
+/// парсер имён, непрерывность и сверка FS ↔ embed ложатся красным
+/// ещё до стенда.
+#[test]
+fn migration_version_parser_pins() {
+    assert_eq!(parse_migration_version("V7__rename_split_columns.sql"), 7);
+    assert_eq!(parse_migration_version("V13__device_routes.sql"), 13);
+}
+
+#[test]
+#[should_panic(expected = "вне формата")]
+fn migration_version_parser_rejects_name_without_separator() {
+    let _ = parse_migration_version("V7.sql");
+}
+
+#[test]
+#[should_panic(expected = "вне формата")]
+fn migration_version_parser_rejects_foreign_name() {
+    let _ = parse_migration_version("notes.sql");
+}
+
+#[test]
+#[should_panic(expected = "не хватает V2")]
+fn contiguous_rejects_gap() {
+    assert_contiguous(&[1, 3, 4]);
+}
+
+#[test]
+#[should_panic(expected = "дубль версии миграции V2")]
+fn contiguous_rejects_duplicate() {
+    assert_contiguous(&[1, 2, 2, 3]);
+}
+
+#[test]
+fn contiguous_accepts_full_range() {
+    assert_contiguous(&[3, 1, 2]);
+}
+
+#[test]
+fn contiguous_accepts_historical_v9_gap() {
+    // Живой набор: V9 перенумерована в V11 (ea0aa411) — санкционированный разрыв.
+    assert_contiguous(&[1, 2, 3, 4, 5, 6, 7, 8, 10, 11]);
+}
+
+#[test]
+#[should_panic(expected = "не хватает V5")]
+fn contiguous_rejects_new_gap_beside_historical() {
+    assert_contiguous_with_gaps(&[1, 2, 3, 4, 6, 7, 8, 10], KNOWN_MIGRATION_GAPS);
+}
+
+#[test]
+#[should_panic(expected = "файлы без embed")]
+fn versions_equal_names_stale_embed_delta() {
+    assert_versions_equal(&[1, 2, 3], &[1, 2]);
+}
+
+#[test]
+#[should_panic(expected = "embed без файлов")]
+fn versions_equal_names_embed_without_file_delta() {
+    assert_versions_equal(&[1, 2], &[1, 2, 3]);
+}
+
+#[test]
+#[should_panic(expected = "вне формата")]
+fn migration_version_parser_rejects_empty_name_segment() {
+    let _ = parse_migration_version("V7__.sql");
+}
+
+#[test]
+#[should_panic(expected = "вне формата")]
+fn migration_version_parser_rejects_lowercase_prefix() {
+    let _ = parse_migration_version("v7__rename.sql");
+}
+
+#[test]
+#[should_panic(expected = "не парсится")]
+fn migration_version_parser_rejects_overflow_version() {
+    let _ = parse_migration_version("V99999999999999999999__huge.sql");
+}
+
+#[test]
+fn live_migration_set_is_contiguous_and_embedded() {
+    let versions = expected_versions();
+    assert!(!versions.is_empty(), "набор миграций пуст");
+    assert_eq!(versions.first(), Some(&1));
 }

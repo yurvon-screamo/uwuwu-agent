@@ -217,6 +217,8 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
             models: Arc::new(crate::spawn_models::models_fixture()),
             boot_ms: 0,
             quota: None,
+            master_ci: None,
+            writer: None,
         }
     };
     let out = build().run(&plan(Mode::Live, 7)).await.unwrap();
@@ -282,6 +284,8 @@ async fn foreign_executor_failure_does_not_blind_project_guard() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -427,6 +431,8 @@ async fn idle_sessions_do_not_hold_cup() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -861,6 +867,8 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     live_busy(&sessions, "ses_a");
     live_busy(&sessions, "ses_x");

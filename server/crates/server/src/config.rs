@@ -219,6 +219,11 @@ pub struct ProjectCfg {
     /// Корень env задач на исполнителе (~/agents-env).
     #[serde(default)]
     pub env_root: Option<String>,
+    /// Watcher красного master применим к доске проекта (uwuwu#2492):
+    /// явный флаг вместо угадывания вендора репозитория. Дефолт false —
+    /// старый конфиг стартует без watcher.
+    #[serde(default)]
+    pub master_ci_watch: bool,
     // Привязка проекта к устройству-исполнителю живёт в реестре
     // устройств (`device_projects`, #2475), не в конфиге.
 }
@@ -359,6 +364,11 @@ pub struct PipelineCfg {
     pub questions_round_cap: u32,
     /// TTL вопроса: исход «ответа нет» и снятие подавления пинга.
     pub questions_ttl_ms: u64,
+    /// Окно перепроба watcher красного master (uwuwu#2492): повторный
+    /// create по Red без задачи — не чаще. Дефолт 300_000 — старый
+    /// прод-конфиг без ключа стартует без изменений.
+    #[serde(default = "default_master_ci_reprobe_ms")]
+    pub master_ci_reprobe_ms: u64,
 }
 
 /// MCP-слой и карточки задач.
@@ -449,6 +459,10 @@ fn default_asset_name_max_bytes() -> usize {
 
 fn default_poll() -> u64 {
     180
+}
+
+fn default_master_ci_reprobe_ms() -> u64 {
+    300_000
 }
 
 fn default_true() -> bool {
@@ -626,6 +640,7 @@ impl Config {
             questions_enabled: self.pipeline.questions_enabled,
             questions_round_cap: self.pipeline.questions_round_cap,
             questions_ttl_ms: self.pipeline.questions_ttl_ms,
+            master_ci_reprobe_ms: self.pipeline.master_ci_reprobe_ms,
         }
     }
 
@@ -671,6 +686,7 @@ impl Config {
             ("cron_late_fire_window_ms", p.cron_late_fire_window_ms > 0),
             ("questions_round_cap", p.questions_round_cap > 0),
             ("questions_ttl_ms", p.questions_ttl_ms > 0),
+            ("master_ci_reprobe_ms", p.master_ci_reprobe_ms > 0),
             ("incident_threshold", p.incident_threshold > 0),
             ("incident_window_ms", p.incident_window_ms > 0),
             ("incident_cooldown_ms", p.incident_cooldown_ms > 0),
@@ -1134,6 +1150,7 @@ impl Config {
                         repo: p.repo.as_deref().unwrap_or_default().trim().to_string(),
                         checkout: p.checkout.as_deref().unwrap_or_default().trim().to_string(),
                         env_root: p.env_root.as_deref().unwrap_or_default().trim().to_string(),
+                        master_ci_applies: p.master_ci_watch,
                     })
                 })
                 .collect(),
@@ -1470,6 +1487,23 @@ env_root = "/tmp/env"
         );
         let err = parse_test_config(&raw).expect_err("старый ключ должен падать");
         assert!(err.to_string().contains("executor"), "{err}");
+    }
+
+    /// uwuwu#2492: старый прод-конфиг без новых ключей стартует —
+    /// watcher инертен (дефолты), деплой: код, затем флаг перезапуском.
+    #[test]
+    fn master_ci_keys_default_to_inert_on_old_config() {
+        let cfg = parse_test_config(&minimal()).expect("старый конфиг парсится без новых ключей");
+        assert_eq!(cfg.pipeline.master_ci_reprobe_ms, 300_000);
+        assert!(
+            cfg.project.iter().all(|p| !p.master_ci_watch),
+            "watcher по умолчанию выключен на всех проектах"
+        );
+        let plan = cfg.to_tick_plan().expect("план тика строится");
+        assert!(
+            plan.boards.iter().all(|b| !b.master_ci_applies),
+            "ни одна доска не применима без явного флага"
+        );
     }
 
     #[test]

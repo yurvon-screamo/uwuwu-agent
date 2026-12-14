@@ -105,3 +105,4 @@ value!(list_limit, usize);
 value!(questions_enabled, bool);
 value!(questions_round_cap, u32);
 value!(questions_ttl_ms, u64);
+value!(master_ci_reprobe_ms, u64);

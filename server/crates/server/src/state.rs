@@ -173,6 +173,10 @@ pub(crate) struct StateFile {
     /// хвост иначе не двигает курсор и Q&A всплывает обычным wakeup.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     addressed: BTreeMap<String, u64>,
+    /// Маркеры watcher красного master (uwuwu#2492):
+    /// «board:repo» → эпизод (sha, вердикт, задача).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    master_ci: BTreeMap<String, uwuwu_usecase::MasterCiMark>,
 }
 
 /// Машинный учёт крона на носителе (срез #1480): SERDE-форма CronRow
@@ -692,6 +696,33 @@ impl TickStateStore for StateStore {
                 .class_conflict = true;
         } else if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
             row.class_conflict = false;
+        }
+    }
+
+    fn master_ci_mark(&self, board: &str, repo: &str) -> Option<uwuwu_usecase::MasterCiMark> {
+        self.state
+            .lock()
+            .expect("state lock")
+            .master_ci
+            .get(&format!("{board}:{repo}"))
+            .cloned()
+    }
+
+    fn set_master_ci_mark(
+        &self,
+        board: &str,
+        repo: &str,
+        mark: Option<uwuwu_usecase::MasterCiMark>,
+    ) {
+        let mut guard = self.state.lock().expect("state lock");
+        let key = format!("{board}:{repo}");
+        match mark {
+            Some(m) => {
+                guard.master_ci.insert(key, m);
+            }
+            None => {
+                guard.master_ci.remove(&key);
+            }
         }
     }
 

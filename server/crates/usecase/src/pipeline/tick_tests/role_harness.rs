@@ -693,6 +693,8 @@ pub(super) fn tick_with_clock(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board, sessions, prs)
 }
@@ -825,6 +827,8 @@ pub(super) fn multi_board_usecase_with_clock(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     }
 }
 
@@ -847,6 +851,7 @@ pub(super) fn two_board_plan(mode: Mode) -> TickPlan {
                 repo: "a/c".into(),
                 checkout: "/tmp/c1".into(),
                 env_root: "/tmp/env".into(),
+                master_ci_applies: false,
             },
             BoardPlan {
                 project: "p2".into(),
@@ -854,6 +859,7 @@ pub(super) fn two_board_plan(mode: Mode) -> TickPlan {
                 repo: "a/c".into(),
                 checkout: "/tmp/c2".into(),
                 env_root: "/tmp/env".into(),
+                master_ci_applies: false,
             },
         ],
     }
@@ -911,6 +917,8 @@ pub(super) fn lost_usecase(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board, sessions)
 }
