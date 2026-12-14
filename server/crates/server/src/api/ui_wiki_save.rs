@@ -74,6 +74,14 @@ pub(crate) async fn prepare_save(
     if is_move && !allowed(ui, move_from.as_deref().expect("is_move")) {
         return Err(Box::new(forbidden()));
     }
+    // Перемещение без sha источника молча стало бы копией: снос
+    // старого документа некому сверить (ревью Low-2) — отказ до записи.
+    if is_move && b.expected_sha.is_none() {
+        return Err(Box::new(super::ui::err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "move_from requires expected_sha of the source document",
+        )));
+    }
     // Перемещение: цель Absent, fm — от исходника; правка: Sha, fm — свой.
     let expected = if is_move {
         ExpectedSha::Absent

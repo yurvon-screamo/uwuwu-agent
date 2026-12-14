@@ -103,11 +103,14 @@ fn parse_link(line: &str, open: usize, image: bool) -> Option<DerivedAttach> {
     } else {
         alt.to_string()
     };
+    // Картинка против файла — по расширению классификатором вложений
+    // (ревью Low-3); синтаксический «!» параметра нужен только сниппету.
+    let is_image = crate::attach::is_image_filename(&name);
     Some(DerivedAttach {
         name,
         url: url.to_string(),
         snippet: line[if image { open - 1 } else { open }..=url_end].to_string(),
-        image,
+        image: is_image,
     })
 }
 

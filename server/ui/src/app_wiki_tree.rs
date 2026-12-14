@@ -1,8 +1,8 @@
 //! Дерево «Структура» вики (#2414).
 use super::app::App;
-use super::app_wiki::WikiCtx;
 use crate::theme;
 use crate::widgets;
+use crate::wiki::WikiCtx;
 use crate::wiki::WikiLoad;
 use egui::RichText;
 use std::collections::BTreeSet;

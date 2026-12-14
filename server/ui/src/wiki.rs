@@ -23,6 +23,34 @@ pub(crate) enum WikiLoad {
     Failed(String),
 }
 
+/// Контекст вики: документация проекта или глобальный опыт.
+/// Едет тегом в каждом канальном ответе (#2414 ревью Common-1):
+/// ответ применяется только к состоянию своего контекста.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WikiCtx {
+    Docs,
+    Experience,
+}
+
+impl WikiCtx {
+    /// Цель вложения этого контекста (#2414 ревью Common-2): пара
+    /// «текст + attach-состояние» и сегмент загрузки — строго свой контекст.
+    pub(crate) fn attach_target(self) -> crate::attach::AttachTarget {
+        match self {
+            WikiCtx::Docs => crate::attach::AttachTarget::WikiDocsBody,
+            WikiCtx::Experience => crate::attach::AttachTarget::WikiExpBody,
+        }
+    }
+
+    /// Префикс стора контекста (`Projects/{p}` или `Experience`).
+    pub fn prefix(self, project: &str) -> String {
+        match self {
+            WikiCtx::Docs => format!("Projects/{project}"),
+            WikiCtx::Experience => "Experience".to_string(),
+        }
+    }
+}
+
 /// Черновик формы правки/создания (инлайн-форма мока).
 pub(crate) struct WikiEdit {
     pub(crate) title: String,

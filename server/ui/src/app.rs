@@ -622,10 +622,10 @@ impl App {
                     self.crons = c;
                     self.poll_in_flight = false;
                 }
-                Msg::WikiList(r) => self.on_wiki_list(r),
-                Msg::WikiDoc(r) => self.on_wiki_doc(r),
-                Msg::WikiSaved(r) => self.on_wiki_saved(r),
-                Msg::WikiDeleted(r) => self.on_wiki_deleted(r),
+                Msg::WikiList(ctx, prefix, r) => self.on_wiki_list(ctx, prefix, r),
+                Msg::WikiDoc(ctx, prefix, slug, r) => self.on_wiki_doc(ctx, prefix, slug, r),
+                Msg::WikiSaved(ctx, prefix, r) => self.on_wiki_saved(ctx, prefix, r),
+                Msg::WikiDeleted(ctx, prefix, r) => self.on_wiki_deleted(ctx, prefix, r),
                 Msg::Devices(d) => self.on_devices_list(d),
                 Msg::DevicesFailed(e) => self.on_devices_failed(e),
                 // Варианты подключений разобраны take_connection_msg выше.
@@ -1044,6 +1044,9 @@ impl eframe::App for App {
             Screen::Experience => {
                 self.projects_top_bar(ui, Screen::Experience);
                 self.experience_view(ui);
+                // Модалки вики (#2414 ревью High-1): без этого вызова
+                // подтверждения Опыта не рендерятся вовсе.
+                self.modals(ui.ctx());
             }
             Screen::Devices => {
                 self.projects_top_bar(ui, Screen::Devices);

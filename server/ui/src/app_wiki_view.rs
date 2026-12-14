@@ -2,10 +2,10 @@
 //! блок производных «Вложений».
 
 use super::app::App;
-use super::app_wiki::WikiCtx;
 use super::app_wiki_tree::{TreeOut, TreeRender};
 use crate::theme;
 use crate::widgets;
+use crate::wiki::WikiCtx;
 use crate::wiki::{normalize_path, tree_from_slugs};
 use egui::RichText;
 use std::collections::BTreeSet;
@@ -41,7 +41,12 @@ impl App {
                     let st = self.wiki_state_mut(ctx);
                     st.doc_error = None;
                     st.doc_loading = true;
-                    self.api.spawn_wiki_doc(self.tx(), slug);
+                    self.api.spawn_wiki_doc(
+                        self.tx(),
+                        ctx,
+                        ctx.prefix(&self.project.clone()),
+                        slug,
+                    );
                 }
             }
             return;
@@ -108,7 +113,9 @@ impl App {
         );
         for att in &atts {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&att.name).color(theme::TEXT));
+                // Картинка подсвечена, файл — обычным текстом (Low-3).
+                let color = if att.image { theme::MINT } else { theme::TEXT };
+                ui.label(RichText::new(&att.name).color(color));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let url = crate::attach::absolute_url(&att.url);
                     if widgets::text_button_named(

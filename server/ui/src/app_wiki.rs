@@ -1,24 +1,8 @@
 //! Вики-экраны (#2414): состояния загрузки, дерево «Структура»,
 //! открытие документов; форма и подтверждения — `app_wiki_edit`.
 
-use super::app::{App, Screen};
-use crate::wiki::{normalize_path, WikiLoad, WikiState};
-
-/// Контекст вики для выбора состояния App.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum WikiCtx {
-    Docs,
-    Experience,
-}
-
-impl WikiCtx {
-    pub(crate) fn prefix(self, project: &str) -> String {
-        match self {
-            WikiCtx::Docs => format!("Projects/{project}"),
-            WikiCtx::Experience => "Experience".to_string(),
-        }
-    }
-}
+use super::app::App;
+use crate::wiki::{normalize_path, WikiCtx, WikiLoad, WikiState};
 
 impl App {
     pub(crate) fn wiki_state(&self, ctx: WikiCtx) -> &WikiState {
@@ -33,16 +17,6 @@ impl App {
             WikiCtx::Experience => &mut self.wiki_exp,
         }
     }
-    /// Какой контекст сейчас на экране (для исходов канальных Msg):
-    /// экран Опыта приоритетнее вкладки, иначе Документация.
-    pub(crate) fn active_wiki_ctx(&self) -> WikiCtx {
-        if self.screen == Screen::Experience {
-            WikiCtx::Experience
-        } else {
-            WikiCtx::Docs
-        }
-    }
-
     /// Загрузка списка префикса контекста, если ключ изменился или
     /// список пустой-с нуля; `force` — перечитание после мутации.
     pub(crate) fn ensure_wiki_loaded(&mut self, ctx: WikiCtx, force: bool) {
@@ -62,7 +36,7 @@ impl App {
         }
         st.load = WikiLoad::Loading;
         st.list_in_flight = true;
-        self.api.spawn_wiki_list(self.tx(), prefix);
+        self.api.spawn_wiki_list(self.tx(), ctx, prefix);
     }
 
     pub(crate) fn refresh_wiki_after_mutation(&mut self, ctx: WikiCtx, pending: Option<String>) {
@@ -86,7 +60,8 @@ impl App {
             st.doc_loading = true;
             st.doc_error = None;
         }
-        self.api.spawn_wiki_doc(self.tx(), slug);
+        self.api
+            .spawn_wiki_doc(self.tx(), ctx, ctx.prefix(&self.project.clone()), slug);
     }
 
     pub(crate) fn wiki_docs_view(&mut self, ui: &mut egui::Ui) {

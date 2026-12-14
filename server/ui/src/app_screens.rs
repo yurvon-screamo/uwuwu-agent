@@ -330,6 +330,16 @@ impl App {
                     if nav(ui, "Опыт", on_experience) && !on_experience {
                         self.screen = Screen::Experience;
                     }
+                    // Статус-строка на глобальных экранах (#2414 ревью High-1):
+                    // предупреждения вики не должны молчать вне workspace.
+                    if !self.status_line.is_empty() {
+                        let color = if self.status_line.starts_with("Ошибка") {
+                            theme::ERROR
+                        } else {
+                            theme::TEXT_DIM
+                        };
+                        ui.label(RichText::new(&self.status_line).color(color));
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let out = egui::Button::new(RichText::new("Выйти").color(theme::TEXT_DIM))
                             .fill(egui::Color32::TRANSPARENT)

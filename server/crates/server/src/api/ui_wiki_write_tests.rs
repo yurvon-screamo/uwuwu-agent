@@ -82,3 +82,24 @@ async fn wiki_create_move_delete() {
     assert_eq!(st, StatusCode::OK, "{v}");
     assert!(wiki.get("Projects/uwuwu/Guide2").is_none());
 }
+
+/// #2414 ревью Low-2: перемещение без expected_sha источника
+/// отказывается до записи (422), а не превращается молча в копию.
+#[tokio::test]
+async fn wiki_move_without_expected_sha_refused_422() {
+    let wiki = Arc::new(MemoryWiki::seeded());
+    let app = stand(wiki.clone());
+    let (st, v) = call(
+        &app,
+        "PUT",
+        "/api/wiki/docs/Projects/uwuwu/Guide2",
+        Some(json!({"title":"Переехал","body":"# Т\n","move_from":"Projects/uwuwu/Guide"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert!(
+        wiki.get("Projects/uwuwu/Guide2").is_none(),
+        "записи не было"
+    );
+    assert!(wiki.get("Projects/uwuwu/Guide").is_some(), "источник цел");
+}

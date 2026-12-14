@@ -2,10 +2,10 @@
 //! инлайн-форма правки/создания, подтверждения chrome `modals`.
 
 use super::app::App;
-use super::app_wiki::WikiCtx;
 use crate::fields::{text_field, TextFieldCfg};
 use crate::theme;
 use crate::widgets;
+use crate::wiki::WikiCtx;
 use crate::wiki::{candidate_slug, normalize_path, WikiEdit};
 use egui::RichText;
 use std::collections::BTreeSet;
@@ -26,6 +26,8 @@ impl App {
         let full = candidate_slug(&taken, &folder_full, "новый-документ");
         let st = self.wiki_state_mut(ctx);
         st.active = None;
+        // Просмотр не должен показывать прежний документ под черновиком.
+        st.doc = None;
         st.editing = Some(WikiEdit {
             title: String::new(),
             path: full,
@@ -116,10 +118,10 @@ impl App {
             let focused = resp.has_focus();
             resp.labelled_by(lab);
             if focused {
-                self.attach_focus = Some(crate::attach::AttachTarget::WikiBody);
+                self.attach_focus = Some(ctx.attach_target());
             }
         });
-        self.wiki_edit_attachments(ui, &mut edit);
+        self.wiki_edit_attachments(ui, ctx, &mut edit);
         if let Some(err) = &edit.error {
             ui.add_space(6.0);
             ui.label(RichText::new(err).color(theme::ERROR));
@@ -149,7 +151,7 @@ impl App {
         }
     }
 
-    fn wiki_edit_attachments(&mut self, ui: &mut egui::Ui, edit: &mut WikiEdit) {
+    fn wiki_edit_attachments(&mut self, ui: &mut egui::Ui, ctx: WikiCtx, edit: &mut WikiEdit) {
         ui.add_space(10.0);
         ui.separator();
         ui.label(
@@ -182,7 +184,7 @@ impl App {
             ui.label(RichText::new("Ничего не прикреплено").color(theme::TEXT_DIM));
         }
         if widgets::ghost_button(ui, "Прикрепить файл или картинку") {
-            self.attach_focus = Some(crate::attach::AttachTarget::WikiBody);
+            self.attach_focus = Some(ctx.attach_target());
             #[cfg(target_arch = "wasm32")]
             crate::web_transport::open_file_picker(self.tx());
         }
@@ -221,7 +223,13 @@ impl App {
             .as_mut()
             .expect("editing")
             .saving = true;
-        self.api.spawn_wiki_save(self.tx(), path, body);
+        self.api.spawn_wiki_save(
+            self.tx(),
+            ctx,
+            ctx.prefix(&self.project.clone()),
+            path,
+            body,
+        );
     }
 
     fn wiki_cancel_edit(&mut self, ctx: WikiCtx) {

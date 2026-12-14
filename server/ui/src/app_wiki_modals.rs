@@ -2,9 +2,9 @@
 //! документа и сброс несохранённого черновика.
 
 use super::app::App;
-use super::app_wiki::WikiCtx;
 use crate::theme;
 use crate::widgets;
+use crate::wiki::WikiCtx;
 use egui::RichText;
 
 impl App {
@@ -64,7 +64,13 @@ impl App {
                 .unwrap_or_default();
             self.wiki_state_mut(ctx).confirm_delete = false;
             if !slug.is_empty() {
-                self.api.spawn_wiki_delete(self.tx(), slug, sha);
+                self.api.spawn_wiki_delete(
+                    self.tx(),
+                    ctx,
+                    ctx.prefix(&self.project.clone()),
+                    slug,
+                    sha,
+                );
             }
         } else if outcome.cancel || !is_open {
             self.wiki_state_mut(ctx).confirm_delete = false;

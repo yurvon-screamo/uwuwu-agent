@@ -88,15 +88,26 @@ pub enum Msg {
     /// Ответ экрана входа (#2416): Err — человеческий текст ошибки
     /// для формы, не статус-строка workspace.
     Login(Result<(), String>),
-    /// Список слагов префикса вики (#2414).
-    WikiList(Result<Vec<String>, String>),
-    /// Документ вики по DTO чтения (#2414).
-    WikiDoc(Result<crate::wiki::WikiDoc, String>),
-    /// Исход сохранения вики (#2414): предупреждение — половинчатое
-    /// перемещение (создано, но старый документ не снесён).
-    WikiSaved(Result<WikiSaveOutcome, String>),
-    /// Исход удаления вики (#2414).
-    WikiDeleted(Result<String, String>),
+    /// Список слагов вики (#2414 ревью Common-1): контекст и префикс
+    /// запроса едут тегом — ответ применяется только к совпадающему
+    /// состоянию, навигация во время запроса картинку не путает.
+    WikiList(crate::wiki::WikiCtx, String, Result<Vec<String>, String>),
+    /// Документ вики (#2414): тег контекста, префикса и слага.
+    WikiDoc(
+        crate::wiki::WikiCtx,
+        String,
+        String,
+        Result<crate::wiki::WikiDoc, String>,
+    ),
+    /// Исход сохранения вики (#2414): тег контекста и префикса;
+    /// предупреждение — половинчатое перемещение.
+    WikiSaved(
+        crate::wiki::WikiCtx,
+        String,
+        Result<WikiSaveOutcome, String>,
+    ),
+    /// Исход удаления вики (#2414): тег контекста и префикса.
+    WikiDeleted(crate::wiki::WikiCtx, String, Result<String, String>),
     /// Выход выполнен (#2416): экран логина, поля очищены.
     LoggedOut,
 }
@@ -115,7 +126,10 @@ pub fn wiki_list_path(prefix: &str) -> String {
 }
 
 pub fn wiki_doc_path(slug: &str) -> String {
-    format!("/api/wiki/docs/{slug}")
+    // Каждый сегмент percent-encoded (ревью Low-1): «?» и «#» в имени
+    // не обрежут путь в wasm-транспорте; разделители-слэши сохранены.
+    let encoded: Vec<String> = slug.split('/').map(percent_encode).collect();
+    format!("/api/wiki/docs/{}", encoded.join("/"))
 }
 
 /// Квитанция загрузки вложения для сниппета в тексте поля (#2374).
@@ -476,25 +490,45 @@ impl Api {
 
     /// Вики-спавны (#2414): мок записывает метод/путь/тело дословно,
     /// ответы тест инжектит каналами Wiki*.
-    pub fn spawn_wiki_list(&self, tx: Sender<Msg>, prefix: String) {
+    pub fn spawn_wiki_list(&self, tx: Sender<Msg>, _ctx: crate::wiki::WikiCtx, prefix: String) {
         if !self.record("GET", wiki_list_path(&prefix), Value::Null) {
             Self::stub(tx);
         }
     }
 
-    pub fn spawn_wiki_doc(&self, tx: Sender<Msg>, slug: String) {
+    pub fn spawn_wiki_doc(
+        &self,
+        tx: Sender<Msg>,
+        _ctx: crate::wiki::WikiCtx,
+        _prefix: String,
+        slug: String,
+    ) {
         if !self.record("GET", wiki_doc_path(&slug), Value::Null) {
             Self::stub(tx);
         }
     }
 
-    pub fn spawn_wiki_save(&self, tx: Sender<Msg>, slug: String, body: Value) {
+    pub fn spawn_wiki_save(
+        &self,
+        tx: Sender<Msg>,
+        _ctx: crate::wiki::WikiCtx,
+        _prefix: String,
+        slug: String,
+        body: Value,
+    ) {
         if !self.record("PUT", wiki_doc_path(&slug), body) {
             Self::stub(tx);
         }
     }
 
-    pub fn spawn_wiki_delete(&self, tx: Sender<Msg>, slug: String, expected_sha: String) {
+    pub fn spawn_wiki_delete(
+        &self,
+        tx: Sender<Msg>,
+        _ctx: crate::wiki::WikiCtx,
+        _prefix: String,
+        slug: String,
+        expected_sha: String,
+    ) {
         let body = serde_json::json!({ "expected_sha": expected_sha });
         if !self.record("DELETE", wiki_doc_path(&slug), body) {
             Self::stub(tx);
@@ -672,7 +706,7 @@ pub fn connection_error_text(err: &str) -> String {
 mod tests {
     use super::{
         device_mutation_error_text, devices_error_text, login_error_text, parse_devices,
-        parse_projects, projects_error_text,
+        parse_projects, projects_error_text, wiki_doc_path,
     };
 
     /// #2416: форма списка на клиенте — имя обязательно, описание
@@ -691,6 +725,20 @@ mod tests {
         assert_eq!(rows[0].name, "uwuwu");
         assert_eq!(rows[1].description, "Второй контур");
         assert_eq!(parse_projects(&serde_json::json!({})).len(), 0);
+    }
+
+    /// #2414 ревью Low-1: сегменты слага кодируются по отдельности,
+    /// разделители и обычные символы не трогаются.
+    #[test]
+    fn wiki_doc_path_encodes_segments() {
+        assert_eq!(
+            wiki_doc_path("Projects/uwuwu/Guide"),
+            "/api/wiki/docs/Projects/uwuwu/Guide"
+        );
+        assert_eq!(
+            wiki_doc_path("Projects/uwuwu/Что? #1"),
+            "/api/wiki/docs/Projects/uwuwu/%D0%A7%D1%82%D0%BE%3F%20%231"
+        );
     }
 
     /// #2416: человеческие тексты ошибок обоих экранов по статусам
