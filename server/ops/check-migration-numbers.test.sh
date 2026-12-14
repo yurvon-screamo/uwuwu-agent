@@ -126,6 +126,30 @@ git -C "$repo" add -A && git -C "$repo" commit -qm "add notes"
 run_gate "$repo"
 check "не-sql файл игнорируется" pass -
 
+# 7. Две новые миграции выше максимума базы проходят обе.
+repo="$(make_repo twoabove)"
+echo "-- a" > "$repo/$MIG_DIR/V11__a.sql"
+echo "-- b" > "$repo/$MIG_DIR/V12__b.sql"
+git -C "$repo" add -A && git -C "$repo" commit -qm "add V11 and V12"
+run_gate "$repo"
+check "V11 и V12 при максимуме базы V10 зелёные" pass -
+
+# 8. Подсказка пропускает номер, уже занятый новой миграцией ветки:
+# база V10, ветка несёт V11 (валидную) и V9 (ниже базы) — свободный номер V12.
+repo="$(make_repo hintskip)"
+echo "-- a" > "$repo/$MIG_DIR/V11__a.sql"
+echo "-- low" > "$repo/$MIG_DIR/V9__low.sql"
+git -C "$repo" add -A && git -C "$repo" commit -qm "add V11 and V9 below base"
+run_gate "$repo"
+check "V9 ниже базы краснеет при занятом V11" fail "V9__low.sql"
+check "подсказка пропускает занятый V11 к V12" fail "следующий свободный номер — V12"
+
+# 9. Базовой ссылки нет (мелкий checkout без fetch) — отказ окружения, не тихий проход.
+repo="$(make_repo nobase)"
+OUT="$(cd "$repo" && bash "$SCRIPT" origin/no-such-base-branch 2>&1)"
+CODE=$?
+check "несуществующая база краснеет с именем ссылки" fail "базовая ссылка не найдена: origin/no-such-base-branch"
+
 if [ "$FAILURES" -ne 0 ]; then
   echo "провалов: $FAILURES" >&2
   exit 1
