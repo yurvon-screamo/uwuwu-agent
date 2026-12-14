@@ -73,6 +73,8 @@ ports="$(stand_pick_ports 3)"
 read -r PORT_SRV_D PORT_MOCK_D MOCK2_PORT_D <<<"$ports"
 PORT_MOCK="${PORT_MOCK:-$PORT_MOCK_D}"; PORT_SRV="${PORT_SRV:-$PORT_SRV_D}"
 MOCK2_PORT="${MOCK2_PORT:-$MOCK2_PORT_D}"
+# #2475: адрес мока — memory-источник маршрутов сервера (env), не конфиг.
+export UWUWU_EXECUTOR_URL="http://127.0.0.1:$PORT_MOCK"
 # config.secrets() валидирует GH_TOKEN безусловно (non_empty_env), хотя
 # observe/live-стенд GitHub не зовёт (моки): без ручки скрипт молча
 # полагается на GH_TOKEN окружения хоста; тут — явная ручка (паттерн
@@ -236,21 +238,12 @@ mode = "live"
 poll_sec = 10
 port = $PORT_SRV
 
-[hub]
-repo = "yurvon-screamo/uwuwu-hub"
-driver = "memory"
-
-[executor]
-name = "local-mock"
-url = "http://127.0.0.1:$PORT_MOCK"
-
 [policy]
 cup = 1
 peak = { enabled = false, start_min = 0, end_min = 0 }
 
 [[project]]
 name = "uwuwu"
-board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/operator/uwuwu-agent"
 env_root = "/home/operator/agents-env"
@@ -334,6 +327,7 @@ CONFIG_MULTI="$RUN_DIR/config-memory-multi.toml"
 sed "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|; s|http://127.0.0.1:8098|http://127.0.0.1:$MOCK2_PORT|" \
   ops/config.memory-multi.toml > "$CONFIG_MULTI"
 stand_append_oauth_section "$CONFIG_MULTI" "$PORT_SRV"
+UWUWU_MEMORY_ROUTES_JSON="[{\"name\":\"mock1\",\"url\":\"http://127.0.0.1:$PORT_MOCK\",\"is_default\":true,\"enabled\":true,\"projects\":[\"uwuwu\"]},{\"name\":\"mock2\",\"url\":\"http://127.0.0.1:$MOCK2_PORT\",\"is_default\":false,\"enabled\":true,\"projects\":[\"game-project-mock\"]}]" \
 UWUWU_SERVER_CONFIG=$CONFIG_MULTI UWUWU_HUB_DRIVER=memory UWUWU_SERVER_MODE=live PORT=$PORT_SRV \
   UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="Задачи uwuwu:$SEED_N:Design;Задачи game-project-mock:2047:Design" \
@@ -653,21 +647,12 @@ mode = "live"
 poll_sec = 10
 port = $PORT_SRV
 
-[hub]
-repo = "yurvon-screamo/uwuwu-hub"
-driver = "memory"
-
-[executor]
-name = "local-mock"
-url = "http://127.0.0.1:$PORT_MOCK"
-
 [policy]
 cup = 1
 peak = { enabled = false, start_min = 0, end_min = 0 }
 
 [[project]]
 name = "uwuwu"
-board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/operator/uwuwu-agent"
 env_root = "/home/operator/agents-env"
@@ -1142,21 +1127,12 @@ env_gc_hours = 1
 env_gc_observe = false
 port = $PORT_SRV
 
-[hub]
-repo = "yurvon-screamo/uwuwu-hub"
-driver = "memory"
-
-[executor]
-name = "local-mock"
-url = "http://127.0.0.1:$PORT_MOCK"
-
 [policy]
 cup = 1
 peak = { enabled = false, start_min = 0, end_min = 0 }
 
 [[project]]
 name = "uwuwu"
-board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/operator/uwuwu-agent"
 env_root = "/home/operator/agents-env"

@@ -28,6 +28,8 @@ source "$STAND_DIR/stand_ports.sh"
 ports="$(stand_pick_ports 2)"
 read -r PORT_SRV_D PORT_MOCK_D <<<"$ports"
 PORT_MOCK="${E2E_CRON_PORT_MOCK:-$PORT_MOCK_D}"; PORT_SRV="${E2E_CRON_PORT_SRV:-$PORT_SRV_D}"
+# #2475: адрес мока — memory-источник маршрутов сервера (env), не конфиг.
+export UWUWU_EXECUTOR_URL="http://127.0.0.1:$PORT_MOCK"
 TOKEN_FILE="/tmp/uwuwu-stand-token-$PORT_SRV"  # OAuth-токен стенда (#2318): свежий после каждого старта сервера
 # shellcheck disable=SC1091
 export GH_TOKEN="${GH_TOKEN:-stand-e2e-dummy}"  # как в e2e.sh/cup/peak: config.secrets() требует непустой (#2434)

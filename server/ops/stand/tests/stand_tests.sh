@@ -214,7 +214,7 @@ if source "$STAND_DIR/stand_config.sh" && stand_append_runtime_sections "$PROBE_
   # обязательной — красит, лишняя (утечка секции активации или мусора) —
   # красит тоже; списки missing/leaked не нужны.
   got="$(grep -oE '^\[[^]]+\]' "$PROBE_CFG" | sed 's/^\[\(.*\)\]$/\1/' | sort)"
-  want="$(printf '%s\n' db executor.model_aliases executor.models search pipeline api github blob | sort)"
+  want="$(printf '%s\n' db search pipeline api github blob | sort)"
   if [ "$got" = "$want" ]; then
     ok "срез стенда: множество секций == allow-list validate_runtime, активации нет"
   else
@@ -231,7 +231,7 @@ PROBE_CFG2="$OUT_DIR/stand_config_guard_probe.toml"
 : > "$PROBE_CFG2"
 # shellcheck disable=SC1091
 if source "$STAND_DIR/stand_config.sh" \
-   && { stand_slice_section "$SERVER_DIR/config.toml" executor.model_aliases >> "$PROBE_CFG2"; \
+   && { stand_slice_section "$SERVER_DIR/config.toml" pipeline >> "$PROBE_CFG2"; \
         stand_slice_section "$SERVER_DIR/config.toml" search >> "$PROBE_CFG2"; } \
    && stand_append_runtime_sections "$PROBE_CFG2"; then
   dups="$(grep -oE '^\[[^]]+\]' "$PROBE_CFG2" | sort | uniq -d)"

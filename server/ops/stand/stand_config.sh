@@ -5,8 +5,9 @@
 # Стенды объявлены «без GitHub/LLM»: конфиг стенда собирается из среза
 # живого прод-конфига (единый источник значений) + локальных оверрайдов
 # стенда. Срез — allow-list: секции, обязательные по validate_runtime
-# (config.rs: db, search, pipeline, api, github, blob), плюс носитель
-# карты моделей ([executor.model_aliases] + [executor.models]). Секции
+# (config.rs: db, search, pipeline, api, github, blob). Карты моделей
+# и маршруты в конфиг больше не едут (#2475): их стенды задают env
+# UWUWU_MEMORY_MODELS_JSON / UWUWU_MEMORY_ROUTES_JSON. Секции
 # активации в срез не едут: [quota] (#1822) требует свой env — без него
 # стенд отказывает старт громко, с экспортированным ключом — ходит на
 # настоящего api.z.ai (живая зависимость, результат зависит от квоты
@@ -36,12 +37,12 @@ stand_append_runtime_sections() { # $1 — файл конфига стенда
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   src="$root/config.toml"
   # Гард #1837: секция, уже живущая в цели (memory-конфиг с #1833 несёт
-  # [executor.model_aliases]/[executor.models]/[search]/[pipeline] сам),
-  # не дописывается — слепое дополнение давало duplicate key и мёртвый
-  # старт сервера. Дописывается только недостающее, по-секционно. Форма
-  # `if ! grep` — не `grep || …`: под set -e зовущего несработавший grep
-  # на последней итерации уронил бы вызов со статусом 1.
-  for sec in db executor.model_aliases executor.models search pipeline api github blob; do
+  # [search]/[pipeline] сам), не дописывается — слепое дополнение давало
+  # duplicate key и мёртвый старт сервера. Дописывается только
+  # недостающее, по-секционно. Форма `if ! grep` — не `grep || …`:
+  # под set -e зовущего несработавший grep на последней итерации уронил
+  # бы вызов со статусом 1.
+  for sec in db search pipeline api github blob; do
     if ! grep -q "^\[$sec\]" "$1"; then
       stand_slice_section "$src" "$sec" >> "$1"
     fi
