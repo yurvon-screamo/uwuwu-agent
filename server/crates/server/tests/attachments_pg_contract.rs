@@ -155,7 +155,6 @@ async fn attachments_gc_candidates_and_guarded_claim() {
         )
         .await
         .expect("backdate");
-
     let candidates = board
         .list_gc_candidates(cutoff_ms, 100)
         .await
@@ -180,7 +179,6 @@ async fn attachments_gc_candidates_and_guarded_claim() {
         !ids.contains(&young_free.id.as_str().to_string()),
         "свежее мимо: {ids:?}"
     );
-
     let claimed = board
         .claim_gc_candidate(&old_free.id, cutoff_ms)
         .await
