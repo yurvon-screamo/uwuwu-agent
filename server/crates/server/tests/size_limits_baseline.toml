@@ -7,7 +7,7 @@
 "server/crates/domain/src/question.rs" = 354
 "server/crates/domain/src/task.rs" = 1788
 "server/crates/server/src/api/collision_tests.rs" = 344
-"server/crates/server/src/api/http.rs" = 436
+"server/crates/server/src/api/http.rs" = 569
 "server/crates/server/src/api/login.rs" = 265
 "server/crates/server/src/api/login_tests.rs" = 366
 "server/crates/server/src/api/mcp.rs" = 903
@@ -28,13 +28,15 @@
 "server/crates/server/src/api/ui_repair_tests.rs" = 326
 "server/crates/server/src/api/web_ui.rs" = 232
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
-"server/crates/server/src/board/fields_goals.rs" = 210
+"server/crates/server/src/board/fields_goals.rs" = 222
 "server/crates/server/src/board/mod.rs" = 335
-"server/crates/server/src/board/repo.rs" = 217
-"server/crates/server/src/board/repo_repair.rs" = 254
-"server/crates/server/src/board/repo_write.rs" = 216
-"server/crates/server/src/board/repo_write2.rs" = 220
+"server/crates/server/src/board/repo.rs" = 221
+"server/crates/server/src/board/repo_read.rs" = 203
+"server/crates/server/src/board/repo_repair.rs" = 268
+"server/crates/server/src/board/repo_write.rs" = 224
+"server/crates/server/src/board/repo_write2.rs" = 230
 "server/crates/server/src/config.rs" = 2004
+"server/crates/server/src/db/mod.rs" = 231
 "server/crates/server/src/diag.rs" = 204
 "server/crates/server/src/executor/budget.rs" = 323
 "server/crates/server/src/executor/opencode_tests.rs" = 1304
@@ -49,13 +51,13 @@
 "server/crates/server/src/prgate.rs" = 323
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 583
-"server/crates/server/src/search/pg_backend.rs" = 576
+"server/crates/server/src/search/pg_backend.rs" = 590
 "server/crates/server/src/search/semantic.rs" = 425
 "server/crates/server/src/secrets.rs" = 308
 "server/crates/server/src/state.rs" = 2650
 "server/crates/server/src/state_pg.rs" = 237
 "server/crates/server/src/task_env_sh_tests.rs" = 622
-"server/crates/server/src/wiki/postgres_wiki.rs" = 301
+"server/crates/server/src/wiki/postgres_wiki.rs" = 303
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 270
 "server/crates/server/tests/board_pg_contract.rs" = 808
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
@@ -65,6 +67,7 @@
 "server/crates/server/tests/config_memory_observe_contract.rs" = 496
 "server/crates/server/tests/config_startup_contract.rs" = 233
 "server/crates/server/tests/cron_stand_e2e.rs" = 272
+"server/crates/server/tests/db_pool_checkout.rs" = 278
 "server/crates/server/tests/dependency_pins.rs" = 322
 "server/crates/server/tests/executor_form_contract.rs" = 528
 "server/crates/server/tests/mcp_2270_stand_e2e.rs" = 954
@@ -82,7 +85,7 @@
 "server/crates/server/tests/toml_port_bind.rs" = 296
 "server/crates/server/tests/wakeup_model_stand_e2e.rs" = 403
 "server/crates/server/tests/wiki_pg_contract.rs" = 311
-"server/crates/server/tests/wiki_route_pg.rs" = 294
+"server/crates/server/tests/wiki_route_pg.rs" = 310
 "server/crates/usecase/src/attachment_guard.rs" = 476
 "server/crates/usecase/src/attachments_tests.rs" = 261
 "server/crates/usecase/src/blobs.rs" = 333
@@ -174,7 +177,7 @@ lines = 575
 file = "server/crates/server/src/board/fields_store.rs"
 name = "store_impl"
 ordinal = 1
-lines = 143
+lines = 145
 
 [[functions]]
 file = "server/crates/server/src/gitea.rs"
