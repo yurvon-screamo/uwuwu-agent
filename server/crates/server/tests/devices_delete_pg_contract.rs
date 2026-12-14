@@ -68,14 +68,15 @@ async fn delete_of_bound_non_default_device_is_refused_until_unbound() {
         .delete_device(id_bound)
         .await
         .expect("delete after unbind"));
-    let routes = board.list_device_routes().await.expect("routes after delete");
+    let routes = board
+        .list_device_routes()
+        .await
+        .expect("routes after delete");
     assert!(
         routes.iter().all(|r| r.name != "route-bound"),
         "удалённое устройство не в маршрутах: {routes:?}"
     );
-    assert!(routes
-        .iter()
-        .any(|r| r.name == "route-def" && r.is_default));
+    assert!(routes.iter().any(|r| r.name == "route-def" && r.is_default));
 
     cleanup(pool, dbname, admin).await;
 }

@@ -726,6 +726,8 @@ async fn fast_track_from_draft_and_todo() {
             clock: Arc::new(SystemClock),
             writer,
         }),
+        prs: None,
+        project_repos: std::collections::HashMap::new(),
         wiki,
         sessions: sessions_router,
         search: Arc::new(SearchUseCase { semantic: None }),
@@ -6324,4 +6326,352 @@ async fn declared_return_form_matches_tool_call_reality() {
         receipt_number(&receipt) > 0,
         "квитанция без номера: {receipt}"
     );
+}
+
+/// Фейк пробы для пина ожидания `pr_status`: всегда Pending
+/// (ревью-раунд 1 Low-2).
+struct PendingPrs {
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl uwuwu_usecase::PrGateway for PendingPrs {
+    async fn probe(
+        &self,
+        _repo: &str,
+        _pr: Option<&str>,
+        _branch: Option<&str>,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::PrProbe> {
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(uwuwu_usecase::PrProbe {
+            state: uwuwu_usecase::PrState::Pending,
+            url: None,
+        })
+    }
+
+    async fn merge(&self, _repo: &str, _pr: &str) -> uwuwu_usecase::UsecaseResult<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn pr_status_pending_wait_exhausts_without_final_sleep() {
+    // Ревью-раунд 1 Low-2: wait_secs=1 меньше TTL кэша (60 с) —
+    // следующий сон в бюджет не влезает: возврат немедленный с
+    // wait_exhausted=true, а не сон до дедлайна с протухшим
+    // probed_at. Старая форма спала остаток (~1 с) перед возвратом.
+    let (base, _mem) = hub();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let tools = Arc::new(ToolHub {
+        tasks: base.tasks.clone(),
+        docs: base.docs.clone(),
+        grep: base.grep.clone(),
+        person: base.person.clone(),
+        writer: base.writer.clone(),
+        wiki: base.wiki.clone(),
+        sessions: base.sessions.clone(),
+        search: base.search.clone(),
+        crons: base.crons.clone(),
+        blobs: base.blobs.clone(),
+        attachments: base.attachments.clone(),
+        secrets: base.secrets.clone(),
+        goals: base.goals.clone(),
+        questions: base.questions.clone(),
+        prs: Some(Arc::new(uwuwu_usecase::CachedPrGateway::new(Arc::new(
+            PendingPrs {
+                calls: calls.clone(),
+            },
+        )))),
+        project_repos: [("uwuwu".to_string(), "o/r".to_string())]
+            .into_iter()
+            .collect(),
+    });
+    let receipt = call(
+        &tools,
+        "task_create",
+        json!({ "title": "t: pr_status wait pin", "project": "uwuwu" }),
+    )
+    .await
+    .expect("task_create отвечает");
+    let number = receipt_number(&receipt);
+    let started = std::time::Instant::now();
+    let text = call(
+        &tools,
+        "pr_status",
+        json!({ "number": number, "project": "uwuwu", "wait_secs": 1 }),
+    )
+    .await
+    .expect("pr_status отвечает");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_millis(900),
+        "финального сна до дедлайна быть не должно: {elapsed:?}"
+    );
+    assert!(text.contains("\"state\":\"pending\""), "{text}");
+    assert!(text.contains("\"wait_exhausted\":true"), "{text}");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn pr_status_without_project_repo_is_loud_refusal() {
+    // #2439: проект без repo в карте хаба — громкий отказ с подсказкой
+    // fallback, не тихая пустота; отказ проверяется до чтения карточки.
+    let (tools, _mem) = hub();
+    let err = call(
+        &tools,
+        "pr_status",
+        json!({ "number": 424242, "project": "uwuwu" }),
+    )
+    .await
+    .expect_err("без repo в карте — отказ");
+    assert!(err.contains("has no repo"), "{err}");
+    assert!(err.contains("fallback"), "{err}");
+}
+
+/// Фейк пробы для пинов ожидания `pr_status` (#2439, раунд тестера):
+/// очередь исходов по порядку вызовов + счётчик внутренних проб.
+struct ScriptedPrs {
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+    outcomes: std::sync::Mutex<std::collections::VecDeque<uwuwu_usecase::PrProbe>>,
+}
+
+impl ScriptedPrs {
+    fn new(outcomes: Vec<uwuwu_usecase::PrProbe>) -> Self {
+        Self {
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            outcomes: std::sync::Mutex::new(outcomes.into()),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl uwuwu_usecase::PrGateway for ScriptedPrs {
+    async fn probe(
+        &self,
+        _repo: &str,
+        _pr: Option<&str>,
+        _branch: Option<&str>,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::PrProbe> {
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut outcomes = self.outcomes.lock().unwrap();
+        Ok(outcomes.pop_front().unwrap_or(uwuwu_usecase::PrProbe {
+            state: uwuwu_usecase::PrState::Pending,
+            url: None,
+        }))
+    }
+
+    async fn merge(&self, _repo: &str, _pr: &str) -> uwuwu_usecase::UsecaseResult<()> {
+        Ok(())
+    }
+}
+
+fn pr_probe_open() -> uwuwu_usecase::PrProbe {
+    uwuwu_usecase::PrProbe {
+        state: uwuwu_usecase::PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            base_fresh: true,
+        },
+        url: Some("https://github.com/o/r/pull/5".into()),
+    }
+}
+
+fn epoch_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// ToolHub с фейковой пробой и строкой проекта uwuwu (repo в карте) —
+/// точка входа пинов ожидания `pr_status` ниже.
+async fn hub_with_scripted_prs(
+    fake: ScriptedPrs,
+) -> (Arc<ToolHub>, u64, Arc<std::sync::atomic::AtomicUsize>) {
+    // Arrange
+    let calls = fake.calls.clone();
+    let (base, _mem) = hub();
+    let tools = Arc::new(ToolHub {
+        tasks: base.tasks.clone(),
+        docs: base.docs.clone(),
+        grep: base.grep.clone(),
+        person: base.person.clone(),
+        writer: base.writer.clone(),
+        wiki: base.wiki.clone(),
+        sessions: base.sessions.clone(),
+        search: base.search.clone(),
+        crons: base.crons.clone(),
+        blobs: base.blobs.clone(),
+        attachments: base.attachments.clone(),
+        secrets: base.secrets.clone(),
+        goals: base.goals.clone(),
+        questions: base.questions.clone(),
+        prs: Some(Arc::new(uwuwu_usecase::CachedPrGateway::new(Arc::new(
+            fake,
+        )))),
+        project_repos: [("uwuwu".to_string(), "o/r".to_string())]
+            .into_iter()
+            .collect(),
+    });
+    let receipt = call(
+        &tools,
+        "task_create",
+        json!({ "title": "t: pr_status deferred wait pin", "project": "uwuwu" }),
+    )
+    .await
+    .expect("task_create отвечает");
+    (tools, receipt_number(&receipt), calls)
+}
+
+#[tokio::test]
+async fn pr_status_deferred_reset_beyond_budget_returns_immediately() {
+    // #2439 (тестер): Deferred с reset за бюджетом wait_secs —
+    // немедленный возврат deferred без сжигания бюджета и без
+    // пометки wait_exhausted; сеть повторно не трогается.
+    // Arrange
+    let reset = epoch_now() + 3600;
+    let fake = ScriptedPrs::new(vec![uwuwu_usecase::PrProbe {
+        state: uwuwu_usecase::PrState::Deferred {
+            reset_epoch: Some(reset),
+            retry_after_secs: None,
+        },
+        url: None,
+    }]);
+    let (tools, number, calls) = hub_with_scripted_prs(fake).await;
+
+    // Act
+    let started = std::time::Instant::now();
+    let text = call(
+        &tools,
+        "pr_status",
+        json!({ "number": number, "project": "uwuwu", "wait_secs": 10 }),
+    )
+    .await
+    .expect("pr_status отвечает");
+    let elapsed = started.elapsed();
+
+    // Assert
+    assert!(text.contains("\"state\":\"deferred\""), "{text}");
+    assert!(
+        text.contains("\"wait_exhausted\":false"),
+        "reset за бюджетом — не исчерпание: {text}"
+    );
+    assert!(text.contains(&format!("\"reset_epoch\":{reset}")), "{text}");
+    assert!(
+        elapsed < std::time::Duration::from_millis(900),
+        "возврат немедленный, сон до reset не сжигается: {elapsed:?}"
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn pr_status_deferred_reset_within_budget_sleeps_and_reprobes() {
+    // #2439 (тестер): Deferred с reset внутри бюджета — сон до
+    // reset и одна перепроба; вердикт отдаётся по свежей пробе.
+    // Arrange
+    let fake = ScriptedPrs::new(vec![
+        uwuwu_usecase::PrProbe {
+            state: uwuwu_usecase::PrState::Deferred {
+                reset_epoch: Some(epoch_now() + 2),
+                retry_after_secs: None,
+            },
+            url: None,
+        },
+        pr_probe_open(),
+    ]);
+    let (tools, number, calls) = hub_with_scripted_prs(fake).await;
+
+    // Act
+    let started = std::time::Instant::now();
+    let text = call(
+        &tools,
+        "pr_status",
+        json!({ "number": number, "project": "uwuwu", "wait_secs": 30 }),
+    )
+    .await
+    .expect("pr_status отвечает");
+    let elapsed = started.elapsed();
+
+    // Assert
+    assert!(text.contains("\"state\":\"open\""), "{text}");
+    assert!(text.contains("\"wait_exhausted\":false"), "{text}");
+    assert!(
+        elapsed >= std::time::Duration::from_millis(900),
+        "тул спал до reset перед перепробой: {elapsed:?}"
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn pr_status_deferred_retry_after_within_budget_sleeps_and_reprobes() {
+    // #2439 (тестер): Deferred с retry_after внутри бюджета — сон
+    // заданные секунды и одна перепроба, как у reset-ветки.
+    // Arrange
+    let fake = ScriptedPrs::new(vec![
+        uwuwu_usecase::PrProbe {
+            state: uwuwu_usecase::PrState::Deferred {
+                reset_epoch: None,
+                retry_after_secs: Some(1),
+            },
+            url: None,
+        },
+        pr_probe_open(),
+    ]);
+    let (tools, number, calls) = hub_with_scripted_prs(fake).await;
+
+    // Act
+    let started = std::time::Instant::now();
+    let text = call(
+        &tools,
+        "pr_status",
+        json!({ "number": number, "project": "uwuwu", "wait_secs": 30 }),
+    )
+    .await
+    .expect("pr_status отвечает");
+    let elapsed = started.elapsed();
+
+    // Assert
+    assert!(text.contains("\"state\":\"open\""), "{text}");
+    assert!(text.contains("\"wait_exhausted\":false"), "{text}");
+    assert!(
+        elapsed >= std::time::Duration::from_millis(900),
+        "тул спал retry_after перед перепробой: {elapsed:?}"
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn pr_status_snapshot_pending_default_returns_without_wait_exhaustion() {
+    // #2439 (тестер): wait_secs по умолчанию 0 — snapshot: Pending
+    // возвращается сразу, одной пробой, без пометки исчерпания.
+    // Arrange
+    let fake = ScriptedPrs::new(vec![uwuwu_usecase::PrProbe {
+        state: uwuwu_usecase::PrState::Pending,
+        url: None,
+    }]);
+    let (tools, number, calls) = hub_with_scripted_prs(fake).await;
+
+    // Act
+    let started = std::time::Instant::now();
+    let text = call(
+        &tools,
+        "pr_status",
+        json!({ "number": number, "project": "uwuwu" }),
+    )
+    .await
+    .expect("pr_status отвечает");
+    let elapsed = started.elapsed();
+
+    // Assert
+    assert!(text.contains("\"state\":\"pending\""), "{text}");
+    assert!(
+        text.contains("\"wait_exhausted\":false"),
+        "snapshot без бюджета — не исчерпание: {text}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_millis(900),
+        "snapshot не спит: {elapsed:?}"
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
 }

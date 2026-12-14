@@ -114,7 +114,7 @@ impl fmt::Display for UsecaseError {
 /// Человекочитаемая длительность retry-after (#1473, срез В): сырые секунды
 /// остаются машинным контрактом, добавка — чтобы агент видел масштаб отказа
 /// («суточный, не мгновенный») без календарной математики и clock-проводки.
-fn humanize_retry_secs(secs: u64) -> String {
+pub fn humanize_retry_secs(secs: u64) -> String {
     let mins = secs / 60;
     if mins < 60 {
         format!("≈{mins} мин")

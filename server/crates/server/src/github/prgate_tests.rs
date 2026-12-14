@@ -395,6 +395,41 @@ fn graphql_contexts_without_nodes_is_empty_and_null_pr_is_error() {
 }
 
 #[tokio::test]
+async fn armed_gate_short_circuits_probe_to_deferred_without_network() {
+    // #2439: взведённый гейт — Deferred на входе probe, сеть не
+    // трогается (токен мёртвый специально: любой сетевой путь упал бы
+    // Err-транспортом, а не Deferred). Последовательный arms-then-probe;
+    // гонка конкурентного arm пином не покрывается (план #2439).
+    let gate = std::sync::Arc::new(crate::gherr::RestDeferGate::new());
+    let now = std::time::Instant::now();
+    let epoch_now = chrono::Utc::now().timestamp();
+    assert!(gate.arm(
+        &crate::gherr::GhFail::Core {
+            reset_epoch: Some(epoch_now + 600),
+        },
+        now,
+        epoch_now,
+        std::time::Duration::from_secs(300),
+    ));
+    let gateway = GhPrGateway::with_gate("dead-token".into(), gate);
+    let probe = gateway
+        .probe(
+            "o/r",
+            Some("https://github.com/o/r/pull/5"),
+            Some("work/task-1"),
+        )
+        .await
+        .expect("взведённый гейт отдаёт Deferred, не Err");
+    assert_eq!(
+        probe.state,
+        PrState::Deferred {
+            reset_epoch: Some(epoch_now + 600),
+            retry_after_secs: None,
+        }
+    );
+}
+
+#[tokio::test]
 #[ignore = "живой read-only прогон: GH_TOKEN + api.github.com; REST pulls → GraphQL required"]
 async fn live_probe_reads_open_pr_through_the_adapter() {
     let token = std::env::var("GH_TOKEN").expect("GH_TOKEN для живого прогона");
