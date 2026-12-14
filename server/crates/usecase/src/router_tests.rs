@@ -446,6 +446,123 @@ async fn export_without_ses_prefix_never_resolves() {
     assert!(!err.contains("ambiguous"), "{err}");
 }
 
+/// Фейковый источник маршрутов реестра (#2475): содержимое правится
+/// между refresh — роутер обязан перечитать снимок без пересоздания.
+struct FakeSource(std::sync::Mutex<Vec<crate::ports::DeviceRoute>>);
+
+#[async_trait::async_trait]
+impl crate::ports::DeviceRouteSource for FakeSource {
+    async fn device_routes(&self) -> UsecaseResult<Vec<crate::ports::DeviceRoute>> {
+        Ok(self.0.lock().expect("fake source").clone())
+    }
+}
+
+fn route(
+    name: &str,
+    url: &str,
+    is_default: bool,
+    enabled: bool,
+    projects: &[&str],
+) -> crate::ports::DeviceRoute {
+    crate::ports::DeviceRoute {
+        name: name.to_string(),
+        url: url.to_string(),
+        is_default,
+        enabled,
+        projects: projects.iter().map(|p| p.to_string()).collect(),
+    }
+}
+
+fn dynamic_router(
+    routes: Vec<crate::ports::DeviceRoute>,
+    factory_calls: Arc<std::sync::atomic::AtomicUsize>,
+) -> (SessionRouter, Arc<FakeSource>) {
+    let source = Arc::new(FakeSource(std::sync::Mutex::new(routes)));
+    let factory: crate::router::GatewayFactory =
+        Arc::new(move |name: &str, _url: &str| -> crate::router::Gateway {
+            factory_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let label: &'static str = match name {
+                "node-a" => "node-a",
+                _ => "node-b",
+            };
+            gw(FakeGw::serving(label, &[]))
+        });
+    (SessionRouter::dynamic(source.clone(), factory), source)
+}
+
+#[tokio::test]
+async fn dynamic_router_routes_by_registry_and_reuses_gateway_until_url_changes() {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (router, source) = dynamic_router(
+        vec![
+            route("node-a", "http://a", true, true, &[]),
+            route("node-b", "http://b", false, true, &["game-project"]),
+        ],
+        calls.clone(),
+    );
+    router.refresh().await.expect("refresh");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(router.project_executor_name("game-project"), "node-b");
+    assert_eq!(router.project_executor_name("uwuwu"), "node-a");
+    let id = router
+        .project("game-project")
+        .create_session(&spec())
+        .await
+        .expect("spawn на привязанное устройство");
+    assert_eq!(id, "ses-on-node-b");
+
+    // Тот же url — гейтвеи переиспользуются (фабрика молчит).
+    router.refresh().await.expect("refresh без изменений");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+    // Смена url — гейтвей node-b пересобирается, node-a не тронут.
+    {
+        let mut routes = source.0.lock().expect("fake source");
+        routes[1].url = "http://b2".to_string();
+    }
+    router.refresh().await.expect("refresh со сменой url");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn dynamic_router_bound_disabled_device_fails_loudly_without_fallback() {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (router, source) = dynamic_router(
+        vec![
+            route("node-a", "http://a", true, true, &[]),
+            route("node-b", "http://b", false, true, &["game-project"]),
+        ],
+        calls,
+    );
+    router.refresh().await.expect("refresh");
+    {
+        let mut routes = source.0.lock().expect("fake source");
+        routes[1].enabled = false;
+    }
+    router
+        .refresh()
+        .await
+        .expect("refresh с выключенным устройством");
+    assert_eq!(router.project_executor_name("game-project"), "node-b");
+    let err = router
+        .project("game-project")
+        .create_session(&spec())
+        .await
+        .expect_err("привязанный проект на выключенное устройство не спавнится");
+    let text = err.to_string();
+    assert!(
+        text.contains("node-b") && text.contains("game-project"),
+        "ошибка называет проект и устройство: {text}"
+    );
+    // Дефолт при этом жив.
+    let id = router
+        .project("uwuwu")
+        .create_session(&spec())
+        .await
+        .expect("дефолт работает");
+    assert_eq!(id, "ses-on-node-a");
+}
+
 fn spec() -> SessionSpec {
     SessionSpec {
         directory: String::new(),

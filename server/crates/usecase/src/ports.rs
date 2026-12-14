@@ -590,6 +590,24 @@ pub struct AssistantReply {
     pub finish: Option<String>,
 }
 
+/// Устройство-исполнитель из реестра (#2475): маршрут спавна живёт
+/// в реестре, не в конфиге сервера. Источник — `DeviceRouteSource`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceRoute {
+    pub name: String,
+    pub url: String,
+    pub is_default: bool,
+    pub enabled: bool,
+    pub projects: Vec<String>,
+}
+
+/// Источник маршрутов реестра устройств для роутера сессий (#2475):
+/// PG-реализация — в сервере, стендовая — одна зашитая запись.
+#[async_trait]
+pub trait DeviceRouteSource: Send + Sync {
+    async fn device_routes(&self) -> UsecaseResult<Vec<DeviceRoute>>;
+}
+
 #[async_trait]
 pub trait AgentSessionGateway: Send + Sync {
     async fn create_session(&self, spec: &SessionSpec) -> UsecaseResult<String>;

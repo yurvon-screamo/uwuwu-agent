@@ -20,7 +20,7 @@ async fn tables_and_version(pool: &deadpool_postgres::Pool) -> (i64, i32) {
             "SELECT count(*) FROM information_schema.tables \
              WHERE table_schema = 'public' AND table_name IN \
              ('wiki_docs','wiki_doc_revisions','db_meta','search_chunks','search_meta',
-              'tasks','task_comments','task_body_revisions','task_sessions','task_events','goals','server_state','attachments','devices')",
+              'tasks','task_comments','task_body_revisions','task_sessions','task_events','goals','server_state','attachments','devices','device_projects','spawn_settings')",
             &[],
         )
         .await
@@ -41,12 +41,12 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
     };
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(
-        tables, 14,
-        "V1-V12 применились на пустой БД (V11 каналы — ренамбер V9 в ea0aa411, V10 вложения, V12 устройства)"
+        tables, 16,
+        "V1-V13 применились на пустой БД (V11 каналы — ренамбер V9 в ea0aa411, V10 вложения, V12 устройства, V13 маршруты устройств)"
     );
     assert_eq!(
-        version, 12,
-        "версия схемы V12 (devices, #2415; каналы V11, attachments V10)"
+        version, 13,
+        "версия схемы V13 (device_projects + spawn_settings, #2475; V12 devices #2415)"
     );
 
     db::migrations::migrate(&pg.url)
@@ -139,7 +139,7 @@ async fn parallel_migrations_converge() {
             .await
             .ok();
         client
-            .execute("DROP TABLE attachments, devices, search_chunks, search_meta, wiki_doc_revisions, wiki_docs, db_meta, task_comments, task_body_revisions, task_sessions, task_events, goals, tasks, server_state CASCADE", &[])
+            .execute("DROP TABLE attachments, device_projects, spawn_settings, devices, search_chunks, search_meta, wiki_doc_revisions, wiki_docs, db_meta, task_comments, task_body_revisions, task_sessions, task_events, goals, tasks, server_state CASCADE", &[])
             .await
             .expect("reset schema");
     }
@@ -150,8 +150,8 @@ async fn parallel_migrations_converge() {
     a.expect("первый прогон");
     b.expect("второй прогон под тем же lock");
     let (tables, version) = tables_and_version(&pg.pool).await;
-    assert_eq!(tables, 14);
-    assert_eq!(version, 12);
+    assert_eq!(tables, 16);
+    assert_eq!(version, 13);
     pg.cleanup().await;
 }
 
@@ -172,10 +172,13 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
             .expect("снять колонку канала (состояние V8)");
         // Refinery требует непрерывной истории: снять надо и V10 вложений,
         // и V11 каналов мастера — иначе удалённая строка посреди истории
-        // divergent. Таблицы вложений и устройств тоже сносим —
-        // V10/V12 пересоздадут.
+        // divergent. Таблицы вложений, устройств и маршрутов тоже сносим —
+        // V10/V12/V13 пересоздадут.
         client
-            .execute("DROP TABLE attachments, devices", &[])
+            .execute(
+                "DROP TABLE attachments, device_projects, spawn_settings, devices",
+                &[],
+            )
             .await
             .expect("снять таблицы вложений и устройств (состояние V8)");
         client

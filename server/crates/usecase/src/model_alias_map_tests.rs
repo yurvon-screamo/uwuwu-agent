@@ -155,7 +155,10 @@ fn unknown_alias_in_assignment_is_loud() {
     let mut assignments = fixture_assignment_raws();
     assignments.insert("tester".into(), "turbo".into());
     let error = from_parts(None, Some(&assignments)).expect_err("алиас unknown");
-    assert!(error.contains("[executor.models].tester"), "{error}");
+    assert!(
+        error.contains("[spawn_settings.assignments].tester"),
+        "{error}"
+    );
     assert!(error.contains("turbo"), "{error}");
 }
 
@@ -165,7 +168,7 @@ fn incomplete_alias_section_names_missing_key() {
     let error = from_parts(Some(&aliases), None).expect_err("нет smart");
     // Имя ключа в кавычках: счётчик «получено ключей 2» и безымённый
     // «нет алиаса smart» этот пин не проходят.
-    assert_eq!(error, "[executor.model_aliases]: нет алиаса 'smart'");
+    assert_eq!(error, "[spawn_settings.aliases]: нет алиаса 'smart'");
 }
 
 #[test]
@@ -189,7 +192,7 @@ fn bad_raw_in_alias_section_names_alias() {
     let mut aliases = fixture_alias_raws();
     aliases.insert("smart".into(), "без-слэша".into());
     let error = from_parts(Some(&aliases), None).expect_err("кривой raw");
-    assert!(error.contains("[executor.model_aliases].smart"), "{error}");
+    assert!(error.contains("[spawn_settings.aliases].smart"), "{error}");
 }
 
 #[test]

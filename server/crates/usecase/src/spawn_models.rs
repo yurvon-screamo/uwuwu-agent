@@ -2,8 +2,8 @@
 //! flash/common/smart, агенты и `default` ссылаются на алиас. Сервер кладёт
 //! модель в тело спавна (`SessionSpec.model`), деф-файлы агентов моделей
 //! не несут. Уровень алиаса доступен в рантайме для сдвига из #1689.
-//! Единственный носитель значений — загруженный и проверенный `Config`
-//! (uwuwu#1798): канон-фолбэков и второго raw-слоя нет.
+//! Носитель значений — `spawn_settings` реестра (#2475, до этого —
+//! `Config`, uwuwu#1798): канон-фолбэков и второго raw-слоя нет.
 
 use crate::model_aliases::{ModelAlias, ModelAliases};
 use crate::naming;
@@ -59,7 +59,7 @@ impl SpawnModels {
         }
     }
 
-    /// Две карты из `[executor]` и провайдер пика из `[pipeline]`.
+    /// Две карты из `spawn_settings` (реестр, #2475) и провайдер пика.
     /// Неполная карта — отказ с именем ключа: неполное состояние невозможно
     /// и здесь, и на старте сервера (uwuwu#1798, контракт 4).
     pub fn from_config(
@@ -73,7 +73,7 @@ impl SpawnModels {
             .map(|(key, value)| {
                 ModelAlias::parse(value)
                     .map(|alias| (key.clone(), alias))
-                    .map_err(|error| format!("[executor.models].{key}: {error}"))
+                    .map_err(|error| format!("[spawn_settings.assignments].{key}: {error}"))
             })
             .collect::<Result<HashMap<String, ModelAlias>, String>>()?;
         for agent in [
@@ -88,11 +88,13 @@ impl SpawnModels {
         ] {
             let key = naming::agent_name(agent);
             if !assignments.contains_key(key) {
-                return Err(format!("[executor.models].{key}: нет назначения"));
+                return Err(format!(
+                    "[spawn_settings.assignments].{key}: нет назначения"
+                ));
             }
         }
         if !assignments.contains_key("default") {
-            return Err("[executor.models].default: нет назначения".to_string());
+            return Err("[spawn_settings.assignments].default: нет назначения".to_string());
         }
         Ok(Self::new(aliases, assignments, peak_provider.to_string()))
     }
@@ -122,8 +124,9 @@ impl SpawnModels {
     }
 
     fn alias_required(&self, key: &str) -> ModelAlias {
-        self.alias_for_key(key)
-            .unwrap_or_else(|| panic!("[executor.models].{key}: нет назначения (uwuwu#1798)"))
+        self.alias_for_key(key).unwrap_or_else(|| {
+            panic!("[spawn_settings.assignments].{key}: нет назначения (uwuwu#1798)")
+        })
     }
 
     pub fn alias_for_agent(&self, agent: Agent) -> ModelAlias {
@@ -177,7 +180,7 @@ impl SpawnModels {
             .cloned()
             .unwrap_or_else(|| {
                 panic!(
-                    "[executor.models].{}: нет назначения",
+                    "[spawn_settings.assignments].{}: нет назначения",
                     naming::agent_name(agent)
                 )
             })
@@ -187,7 +190,7 @@ impl SpawnModels {
     pub fn for_default(&self) -> SpawnModel {
         self.get("default")
             .cloned()
-            .unwrap_or_else(|| panic!("[executor.models].default: нет назначения"))
+            .unwrap_or_else(|| panic!("[spawn_settings.assignments].default: нет назначения"))
     }
 }
 

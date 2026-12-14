@@ -1,12 +1,19 @@
-//! Маршрутизатор сессий «проект → executor» (#1203): per-project гейтвеи,
-//! дефолт — [executor]. Union-скан reachable (#1450): сессии живых
-//! исполнителей + имена отказных — отказ одного не обнуляет зрение
-//! конвейера, его строки держит пер-проектное зрение/слепой hold (#1263).
+//! Маршрутизатор сессий «проект → устройство» (#1203, #2475): маршруты
+//! живут в реестре устройств, не в конфиге сервера. Статический режим
+//! (`new`/`uniform`) — тесты и одноконфигурационный контур;
+//! динамический (`dynamic` + `refresh`) — снимок реестра в памяти,
+//! пересобираемый поллингом источника маршрутов. Union-скан reachable
+//! (#1450): сессии живых исполнителей + имена отказных.
 
 use crate::error::{UsecaseError, UsecaseResult};
-use crate::ports::{AgentSessionGateway, AssistantReply, SessionInfo};
+use crate::ports::AgentSessionGateway;
+use crate::ports::{
+    AssistantReply, DeviceRoute, DeviceRouteSource, Liveness, SessionInfo, SessionSpec,
+};
+use async_trait::async_trait;
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+use uwuwu_domain::{Agent, ModelRef, SpawnModel};
 
 /// Число busy-сессий union-скана — занятые слоты единого капа (#1231).
 pub fn busy_count(list: &[SessionInfo]) -> usize {
@@ -43,12 +50,113 @@ pub fn merge_reachable(
 /// Гейтвей одного исполнителя (OpencodeClient или бюджетный декоратор).
 pub type Gateway = Arc<dyn AgentSessionGateway>;
 
-pub struct SessionRouter {
-    default: Gateway,
+/// Громкая заглушка недоступного устройства (#2475, NFT-3): проект с
+/// привязкой к выключенному/удалённому устройству спавнится в неё и
+/// получает именованную ошибку — молчаливого фолбэка на дефолт нет.
+#[derive(Debug)]
+pub struct UnavailableGateway {
+    reason: String,
+}
+
+impl UnavailableGateway {
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+    fn fail<T>(&self) -> UsecaseResult<T> {
+        Err(UsecaseError::Session(self.reason.clone()))
+    }
+}
+
+#[async_trait]
+impl AgentSessionGateway for UnavailableGateway {
+    async fn create_session(&self, _spec: &SessionSpec) -> UsecaseResult<String> {
+        self.fail()
+    }
+    async fn prompt(&self, _session: &str, _text: &str) -> UsecaseResult<()> {
+        self.fail()
+    }
+    async fn run_command(
+        &self,
+        _session: &str,
+        _name: &str,
+        _args: &str,
+        _budget_ms: u64,
+    ) -> UsecaseResult<()> {
+        self.fail()
+    }
+    async fn liveness(&self, _session: &str) -> Liveness {
+        Liveness::Dead
+    }
+    async fn delete_session(&self, _session: &str) -> UsecaseResult<()> {
+        self.fail()
+    }
+    fn spawn_allowed(&self) -> bool {
+        false
+    }
+    async fn last_activity_ms(&self, _session: &str) -> UsecaseResult<Option<u64>> {
+        self.fail()
+    }
+    async fn last_assistant_reply(&self, _session: &str) -> UsecaseResult<Option<AssistantReply>> {
+        self.fail()
+    }
+    async fn list_sessions(&self) -> UsecaseResult<Vec<SessionInfo>> {
+        self.fail()
+    }
+    async fn export_session(&self, _session: &str) -> UsecaseResult<String> {
+        self.fail()
+    }
+    async fn switch_agent(&self, _session: &str, _agent: Agent) -> UsecaseResult<()> {
+        self.fail()
+    }
+    async fn switch_model(&self, _session: &str, _model: SpawnModel) -> UsecaseResult<bool> {
+        self.fail()
+    }
+    async fn background_busy(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        let _ = session;
+        self.fail()
+    }
+    async fn context_usage_pct(
+        &self,
+        _session: &str,
+        _model: &ModelRef,
+    ) -> UsecaseResult<Option<f64>> {
+        self.fail()
+    }
+}
+
+#[derive(Clone)]
+struct Snapshot {
     default_name: String,
-    /// Все исполнители (дефолт первым) с именами: union-сканы и warn-логи.
+    default: Gateway,
     all: Vec<(String, Gateway)>,
     by_project: HashMap<String, Gateway>,
+    project_device: HashMap<String, String>,
+    urls: HashMap<String, String>,
+}
+
+impl Snapshot {
+    fn blank(reason: &str) -> Self {
+        let stub: Gateway = Arc::new(UnavailableGateway::new(reason.to_string()));
+        Self {
+            default_name: String::new(),
+            default: stub,
+            all: Vec::new(),
+            by_project: HashMap::new(),
+            project_device: HashMap::new(),
+            urls: HashMap::new(),
+        }
+    }
+}
+
+/// Фабрика гейтвея устройства по (имя, url) для динамического режима.
+pub type GatewayFactory = Arc<dyn Fn(&str, &str) -> Gateway + Send + Sync>;
+
+pub struct SessionRouter {
+    snap: RwLock<Snapshot>,
+    source: Option<Arc<dyn DeviceRouteSource>>,
+    factory: Option<GatewayFactory>,
 }
 
 impl SessionRouter {
@@ -66,11 +174,25 @@ impl SessionRouter {
                 all.push((name, gateway));
             }
         }
+        let mut project_device = HashMap::new();
+        for (project, gateway) in &by_project {
+            for (name, g) in &all {
+                if Arc::ptr_eq(g, gateway) {
+                    project_device.insert(project.clone(), name.clone());
+                }
+            }
+        }
         Self {
-            default,
-            default_name: default_name.to_string(),
-            all,
-            by_project,
+            snap: RwLock::new(Snapshot {
+                default_name: default_name.to_string(),
+                default,
+                all,
+                by_project,
+                project_device,
+                urls: HashMap::new(),
+            }),
+            source: None,
+            factory: None,
         }
     }
 
@@ -79,94 +201,131 @@ impl SessionRouter {
         Self::new("default", gateway, Vec::new(), HashMap::new())
     }
 
-    /// Гейтвей исполнителя проекта; неизвестное имя — дефолтный
-    /// (конфиг валидируется на старте, фолбэк — на всякий случай).
-    pub fn project(&self, name: &str) -> &Gateway {
-        self.by_project.get(name).unwrap_or(&self.default)
-    }
-
-    /// Имя исполнителя проекта — ключ пер-проектного зрения тика (#1263):
-    /// гард спавна строки читает список СВОЕГО исполнителя, отказ чужого
-    /// зрение не гасит. Неизвестный проект — дефолтный исполнитель.
-    pub fn project_executor_name(&self, project: &str) -> &str {
-        let gateway = self.project(project);
-        for (name, g) in &self.all {
-            if Arc::ptr_eq(g, gateway) {
-                return name;
-            }
+    /// Динамический роутер по реестру устройств (#2475): снимок пуст
+    /// до первого `refresh` (заглушка с именованной ошибкой спавна);
+    /// свежесть держит вызывающий (фоновый поллинг в сервере).
+    pub fn dynamic(source: Arc<dyn DeviceRouteSource>, factory: GatewayFactory) -> Self {
+        Self {
+            snap: RwLock::new(Snapshot::blank(
+                "реестр устройств ещё не загружен — спавн недоступен",
+            )),
+            source: Some(source),
+            factory: Some(factory),
         }
-        &self.default_name
     }
 
-    /// Гейтвей исполнителя по его имени в `all` (#2271 срез H): нестрочная
-    /// жертва найдена в списке конкретного исполнителя — гасить её обязан
-    /// он, а не дефолт проекта.
+    /// Пересборка снимка из источника маршрутов. Ошибка источника —
+    /// Err вызывающему, прежний снимок сохраняется: доступность важнее
+    /// свежести, а отказ живого гейтвея ловит union-инцидент.
+    pub async fn refresh(&self) -> UsecaseResult<()> {
+        let (Some(source), Some(factory)) = (&self.source, &self.factory) else {
+            return Ok(());
+        };
+        let routes = source.device_routes().await?;
+        let prev = self.snap.read().expect("router snapshot lock").clone();
+        let snap = build_snapshot(&routes, &prev, factory);
+        tracing::info!(
+            event = "devices.snapshot",
+            devices = snap.all.len(),
+            default = %snap.default_name,
+            bound_projects = snap.project_device.len(),
+            "снимок маршрутов реестра устройств пересобран"
+        );
+        *self.snap.write().expect("router snapshot lock") = snap;
+        Ok(())
+    }
+
+    pub fn has_dynamic_source(&self) -> bool {
+        self.source.is_some()
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        self.snap.read().expect("router snapshot lock").clone()
+    }
+
+    /// Гейтвей исполнителя проекта; неизвестное имя — дефолтный.
+    /// Привязанный к недоступному устройству проект получает заглушку
+    /// (NFT-3) — фолбэка на дефолт для него нет.
+    pub fn project(&self, name: &str) -> Gateway {
+        let snap = self.snapshot();
+        let gateway = snap
+            .by_project
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| snap.default.clone());
+        let device = snap
+            .project_device
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| snap.default_name.clone());
+        tracing::debug!(
+            event = "devices.route",
+            project = %name,
+            device = %device,
+            reason = if snap.by_project.contains_key(name) { "bound" } else { "default" },
+            "выбор устройства спавна"
+        );
+        gateway
+    }
+
+    /// Имя исполнителя проекта — ключ пер-проектного зрения тика (#1263).
+    /// Неизвестный проект — дефолтный исполнитель.
+    pub fn project_executor_name(&self, project: &str) -> String {
+        let snap = self.snapshot();
+        snap.project_device
+            .get(project)
+            .cloned()
+            .unwrap_or_else(|| snap.default_name.clone())
+    }
+
+    /// Гейтвей исполнителя по его имени в `all`.
     pub fn gateway_by_executor(&self, name: &str) -> Option<Gateway> {
-        self.all
+        self.snapshot()
+            .all
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, g)| g.clone())
     }
 
     /// Per-executor list: результат каждого исполнителя поимённо (#1263).
-    /// Потребитель с пер-проектным зрением берёт результат своего
-    /// исполнителя; агрегаты (CUP) сами решают union/fallback по набору.
     pub async fn list_sessions_per_executor(
         &self,
     ) -> Vec<(String, UsecaseResult<Vec<SessionInfo>>)> {
-        let mut out = Vec::with_capacity(self.all.len());
-        for (name, gateway) in &self.all {
+        let all = self.snapshot().all;
+        let mut out = Vec::with_capacity(all.len());
+        for (name, gateway) in &all {
             out.push((name.clone(), gateway.list_sessions().await));
         }
         out
     }
 
     /// Дефолтный исполнитель (дример-спавн и прочие внепроектные спавны).
-    pub fn default(&self) -> &Gateway {
-        &self.default
+    pub fn default(&self) -> Gateway {
+        self.snapshot().default
     }
 
     /// Гейтвей по имени исполнителя (#2007): обратная нога вопроса идёт
-    /// шлюзом спрашивающего, а не проектом адресата. Неизвестное имя —
-    /// None (исполнитель убран из конфига).
-    pub fn executor(&self, name: &str) -> Option<&Gateway> {
-        self.all
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, gateway)| gateway)
+    /// шлюзом спрашивающего. Неизвестное имя — None.
+    pub fn executor(&self, name: &str) -> Option<Gateway> {
+        self.gateway_by_executor(name)
     }
 
-    /// Union-скан живых исполнителей (#1450): сессии всех ДОСТУПНЫХ
-    /// исполнителей + имена отказных. Решения по агрегату (CUP,
-    /// alive-гварды) считают по тому, что видно; строки отказного
-    /// исполнителя держит слепой hold (#1263) — спавн к нему невозможен,
-    /// а занятые слоты мертвы вместе с ним. Полный отказ — пустой список,
-    /// все имена в failed.
+    /// Union-скан живых исполнителей (#1450).
     pub async fn list_sessions_reachable(&self) -> (Vec<SessionInfo>, Vec<String>) {
         let per_exec = self.list_sessions_per_executor().await;
         merge_reachable(&per_exec)
     }
 
-    /// Число известных исполнителей — гард «все отказали» у потребителей
-    /// reachable-скана (кроны: файр откладывается, когда файрить некому).
+    /// Число известных исполнителей — гард «все отказали» (#1450).
     pub fn executors_total(&self) -> usize {
-        self.all.len()
+        self.snapshot().all.len()
     }
 
-    /// Экспорт сессии с веером по исполнителям: дефолт → остальные,
-    /// первый успех выигрывает (MCP session_export без привязки к проекту).
-    /// Все исполнители ответили неудачей — Err перечисляет причины КАЖДОГО
-    /// (диагностика: красный дефолт не маскируется «нет сессии» на остальных).
-    ///
-    /// Префиксная ветка (#2429): точный экспорт ведёт себя как раньше
-    /// пословно; только при полном отказе веера вход `ses_` + не меньше
-    /// 8 символов после `ses_` скан-список резолвится в единственный
-    /// живой id. Короткий префикс отказывается без скана (антидамп),
-    /// неоднозначный — со списком id кандидатов, неполный скан не
-    /// выбирает молча.
+    /// Экспорт сессии с веером по исполнителям; префиксная ветка (#2429).
     pub async fn export_session_any(&self, session: &str) -> UsecaseResult<String> {
+        let all = self.snapshot().all;
         let mut failures: Vec<String> = Vec::new();
-        for (name, gateway) in &self.all {
+        for (name, gateway) in &all {
             match gateway.export_session(session).await {
                 Ok(text) => return Ok(text),
                 Err(e) => failures.push(format!("«{name}»: {e}")),
@@ -182,7 +341,7 @@ impl SessionRouter {
             Err(e) => return Err(e),
         };
         let mut failures: Vec<String> = Vec::new();
-        for (name, gateway) in &self.all {
+        for (name, gateway) in &all {
             match gateway.export_session(&full_id).await {
                 Ok(text) => return Ok(text),
                 Err(e) => failures.push(format!("«{name}»: {e}")),
@@ -194,12 +353,7 @@ impl SessionRouter {
         )))
     }
 
-    /// Префиксный резолв после отказа точного веера (#2429): `Ok(Some(id))`
-    /// — единственный кандидат полного скана, `Ok(None)` — вызывающий
-    /// возвращает прежнюю ошибку точного веера (вход без `ses_`, ноль
-    /// кандидатов при полном скане, кандидат равен входу — шаг 5 имеет
-    /// приоритет над неполным сканом, шаг 6), `Err` — именованные отказы
-    /// префиксной ветки (короткий/неоднозначный/неполный скан).
+    /// Префиксный резолв после отказа точного веера (#2429).
     async fn resolve_unique_prefix(&self, session: &str) -> UsecaseResult<Option<String>> {
         let Some(suffix) = session.strip_prefix("ses_") else {
             return Ok(None);
@@ -250,15 +404,10 @@ impl SessionRouter {
         Ok(known.into_iter().next())
     }
 
-    /// Проба живых джобов сессии с веером по исполнителям (#2150): сессия
-    /// живёт на одном из них, остальные отвечают SessionNotFound — первый
-    /// Ok выигрывает. Все ответили Err — Err со списком причин: отказ
-    /// пробы потребитель решает сам (дример — fail-open), но он не
-    /// маскируется под «джобов нет». Та же ручка `background_busy`, что
-    /// и в сталл-детекте, — второй механики не появляется.
+    /// Проба живых джобов сессии с веером по исполнителям (#2150).
     pub async fn background_busy_any(&self, session: &str) -> UsecaseResult<Option<u64>> {
         let mut failures: Vec<String> = Vec::new();
-        for (name, gateway) in &self.all {
+        for (name, gateway) in &self.snapshot().all {
             match gateway.background_busy(session).await {
                 Ok(age) => return Ok(age),
                 Err(e) => failures.push(format!("«{name}»: {e}")),
@@ -270,14 +419,10 @@ impl SessionRouter {
         )))
     }
 
-    /// Маркер running-компакции с веером по исполнителям (#2271, срез B):
-    /// семантика `background_busy_any` — первый Ok выигрывает, все отказы —
-    /// Err со списком причин. Прод-клиент читает голову хвоста журнала
-    /// (limit=1): компакция не головой — проба её не видит, как и у
-    /// сталл-гейта (#1857).
+    /// Маркер running-компакции с веером по исполнителям (#2271).
     pub async fn compaction_running_any(&self, session: &str) -> UsecaseResult<Option<u64>> {
         let mut failures: Vec<String> = Vec::new();
-        for (name, gateway) in &self.all {
+        for (name, gateway) in &self.snapshot().all {
             match gateway.compaction_running_ms(session).await {
                 Ok(started) => return Ok(started),
                 Err(e) => failures.push(format!("«{name}»: {e}")),
@@ -289,15 +434,13 @@ impl SessionRouter {
         )))
     }
 
-    /// Хвост assistant-сообщения с веером по исполнителям (#2150): первый
-    /// Ok выигрывает, все отказы — Err со списком причин. Служит признаку
-    /// «ход с тулой в полёте», который переживает тишину ленты.
+    /// Хвост assistant-сообщения с веером по исполнителям (#2150).
     pub async fn last_assistant_reply_any(
         &self,
         session: &str,
     ) -> UsecaseResult<Option<AssistantReply>> {
         let mut failures: Vec<String> = Vec::new();
-        for (name, gateway) in &self.all {
+        for (name, gateway) in &self.snapshot().all {
             match gateway.last_assistant_reply(session).await {
                 Ok(reply) => return Ok(reply),
                 Err(e) => failures.push(format!("«{name}»: {e}")),
@@ -307,5 +450,88 @@ impl SessionRouter {
             "last_assistant_reply {session} — executors: {}",
             failures.join("; ")
         )))
+    }
+}
+
+/// Сборка снимка из маршрутов реестра (#2475): включённые с адресом —
+/// в `all`; url не изменился — прежний гейтвей (бюджетная обёртка и
+/// клиент переживают пересборку). Привязанный проект недоступного
+/// устройства получает заглушку с именем устройства.
+fn build_snapshot(routes: &[DeviceRoute], prev: &Snapshot, factory: &GatewayFactory) -> Snapshot {
+    let usable: Vec<&DeviceRoute> = routes
+        .iter()
+        .filter(|r| r.enabled && !r.url.trim().is_empty())
+        .collect();
+    if usable.is_empty() {
+        let mut snap = Snapshot::blank(
+            "в реестре устройств нет включённого исполнителя с адресом — спавн недоступен",
+        );
+        for route in routes {
+            for project in &route.projects {
+                snap.by_project.insert(
+                    project.clone(),
+                    Arc::new(UnavailableGateway::new(format!(
+                        "проект «{project}»: привязанное устройство «{}» недоступно \
+                         (выключено, без адреса или удалено) — фолбэка на дефолт нет",
+                        route.name
+                    ))) as Gateway,
+                );
+                snap.project_device
+                    .insert(project.clone(), route.name.clone());
+            }
+        }
+        return snap;
+    }
+    let default_route = usable
+        .iter()
+        .find(|r| r.is_default)
+        .copied()
+        .unwrap_or_else(|| {
+            tracing::warn!(
+                event = "devices.no_default",
+                "в реестре нет устройства по умолчанию — дефолтом взят первый включённый"
+            );
+            usable[0]
+        });
+    let mut all: Vec<(String, Gateway)> = Vec::new();
+    let mut urls: HashMap<String, String> = HashMap::new();
+    let mut gateways: HashMap<String, Gateway> = HashMap::new();
+    for route in &usable {
+        let gateway = match prev.all.iter().find(|(n, _)| n == &route.name) {
+            Some((_, g)) if prev.urls.get(&route.name).is_some_and(|u| u == &route.url) => {
+                g.clone()
+            }
+            _ => factory(&route.name, &route.url),
+        };
+        urls.insert(route.name.clone(), route.url.clone());
+        gateways.insert(route.name.clone(), gateway.clone());
+        all.push((route.name.clone(), gateway));
+    }
+    let default_gateway = gateways
+        .get(&default_route.name)
+        .expect("дефолт собран выше")
+        .clone();
+    let mut by_project: HashMap<String, Gateway> = HashMap::new();
+    let mut project_device: HashMap<String, String> = HashMap::new();
+    for route in routes {
+        for project in &route.projects {
+            project_device.insert(project.clone(), route.name.clone());
+            let gateway = gateways.get(&route.name).cloned().unwrap_or_else(|| {
+                Arc::new(UnavailableGateway::new(format!(
+                    "проект «{project}»: привязанное устройство «{}» недоступно \
+                     (выключено, без адреса или удалено) — фолбэка на дефолт нет",
+                    route.name
+                ))) as Gateway
+            });
+            by_project.insert(project.clone(), gateway);
+        }
+    }
+    Snapshot {
+        default_name: default_route.name.clone(),
+        default: default_gateway,
+        all,
+        by_project,
+        project_device,
+        urls,
     }
 }

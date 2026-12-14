@@ -111,7 +111,7 @@ impl TickUseCase {
             let executor = self.sessions.project_executor_name(&board.project);
             let sightings = scan
                 .sight_by_executor
-                .get(executor)
+                .get(executor.as_str())
                 .and_then(|v| v.as_deref());
             let ctx = RowContext {
                 sightings,

@@ -14,11 +14,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// То, чем один стенд отличается от другого: секции конфига и env сервера.
 pub struct StandOptions<'a> {
-    /// Томл перед `[hub]`: верхнеуровневые ключи (например, `sweep_days`,
-    /// `env_gc_hours`) или секции (например, `[quota]`). Пустая строка —
-    /// дополнительных ключей/секций нет. Верхнеуровневые ключи обязаны
-    /// стоять до первой секции — после `[executor]`/`[hub]` они
-    /// распарсились бы в чужую таблицу. Маркер `{port}` заменяется на
+    /// Томл перед первой секцией: верхнеуровневые ключи (например,
+    /// `sweep_days`, `env_gc_hours`) или секции (например, `[quota]`).
+    /// Пустая строка — дополнительных ключей/секций нет. Верхнеуровневые
+    /// ключи обязаны стоять до первой секции — иначе распарсились бы
+    /// в чужую таблицу. Маркер `{port}` заменяется на
     /// реальный порт стенда — секции типа `[oauth]` (issuer/resource)
     /// обязаны указывать на живой слушатель.
     pub config_extra: &'a str,
@@ -319,21 +319,17 @@ pub async fn spawn_stand_tweaked(
         "[oauth]\nissuer = \"http://127.0.0.1:{port}\"\nresource = \"http://127.0.0.1:{port}/mcp\"\npassword_env = \"UWUWU_OAUTH_LOGIN_PASSWORD\"\n".to_string()
     };
     let config_extra = format!("{}{oauth_cfg}", opts.config_extra);
+    // #2475: маршрута и карт моделей в конфиге больше нет — memory-
+    // источник сервера (устройство mock) берёт адрес мока из env
+    // UWUWU_EXECUTOR_URL ниже, модели — стендовая фикстура.
     let mut config = format!(
         "mode = \"live\"\npoll_sec = 10\nport = {server_port}\n\n\
          {config_extra}\
-         {models}\
          {runtime}\
-         [executor]\nname = \"mock\"\nurl = \"http://127.0.0.1:{executor_port}\"\n\n\
          [policy]\ncup = 2\n\n[policy.peak]\nenabled = false\nstart_min = 360\nend_min = 600\n\n\
          [[project]]\nname = \"stand\"\nrepo = \"e2e/stand\"\n\
          checkout = \"{dir}/checkout\"\nenv_root = \"{dir}\"\n",
         config_extra = config_extra.replace("{port}", &server_port.to_string()),
-        models = if config_extra.contains("[executor.model_aliases]") {
-            ""
-        } else {
-            super::DEFAULT_MODELS
-        },
         runtime = super::RUNTIME_CFG,
         dir = dir.display()
     );
@@ -353,6 +349,10 @@ pub async fn spawn_stand_tweaked(
         .env("UWUWU_OPENCODE_PASSWORD", "e2e")
         .env("GH_TOKEN", "e2e-dummy-token")
         .env("UWUWU_HUB_DRIVER", "memory")
+        .env(
+            "UWUWU_EXECUTOR_URL",
+            format!("http://127.0.0.1:{executor_port}"),
+        )
         .env("RUST_LOG", "info");
     for (name, value) in opts.server_env {
         server_cmd.env(name, value);
