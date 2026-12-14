@@ -521,17 +521,13 @@ impl App {
         rect
     }
 
-    /// Контекстный топбар карточки (S7 #2508): «← Доска» | `#N` |
-    /// вкладки каналов со счётчиками; действия по статусу справа.
-    /// true — нажат возврат на доску. Широкая ширина — одна строка;
-    /// узкая — возврат и действия первой строкой, вкладки второй
-    /// (вложенные horizontal-группы в скролле страницу не врапят).
+    /// Контекстный топбар карточки (S7 #2508): «← Доска» | `#N`;
+    /// действия по статусу справа. true — нажат возврат на доску.
+    /// Табы каналов здесь НЕ рисуем (#2528): фильтр комментариев живёт
+    /// только в секции комментариев (comments_tabs) — дубль из топбара
+    /// удалён по слову владельца.
     fn card_context_bar(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> bool {
         let mut back = false;
-        let mut channels: Vec<&str> = vec!["user", "design", "dev", "test", "analys"];
-        if card.comments.iter().any(|c| c.channel_name() == "system") {
-            channels.push("system");
-        }
         let mut back_btn = |ui: &mut egui::Ui, this: &mut Self| {
             if crate::widgets::text_button_named(
                 ui,
@@ -548,42 +544,6 @@ impl App {
                     .color(theme::TEXT),
             );
         };
-        let tabs = |ui: &mut egui::Ui, this: &mut Self| {
-            for ch in &channels {
-                let n = card
-                    .comments
-                    .iter()
-                    .filter(|c| c.channel_name() == *ch)
-                    .count();
-                let active = this.comment_filter == *ch;
-                let label = crate::comments::tab_label(ch);
-                let btn =
-                    egui::Button::new(RichText::new(format!("{label} {n}")).color(if active {
-                        theme::TEXT
-                    } else {
-                        theme::TEXT_DIM
-                    }))
-                    .fill(if active {
-                        theme::SURFACE_HIGHEST
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    })
-                    .stroke(egui::Stroke::NONE)
-                    .corner_radius(egui::CornerRadius::same(4));
-                // Доступное имя с префиксом: подписи каналов совпадают
-                // с подписями статусных кнопок («Тестирование») —
-                // дереву доступности нужны разные имена.
-                let resp = ui.add(btn).accessible_name(format!("Канал «{label}»"));
-                if resp.clicked() {
-                    // Повторный клик по активной вкладке — сброс в «все» (#2524).
-                    this.comment_filter = if active {
-                        String::new()
-                    } else {
-                        ch.to_string()
-                    };
-                }
-            }
-        };
         let actions = |ui: &mut egui::Ui, this: &mut Self| {
             let show_close = this.status_primary(ui, card);
             if show_close {
@@ -594,8 +554,6 @@ impl App {
         if ui.available_width() >= 1150.0 {
             ui.horizontal(|ui| {
                 back_btn(ui, self);
-                ui.separator();
-                tabs(ui, self);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     actions(ui, self);
                 });
@@ -604,10 +562,6 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 back_btn(ui, self);
                 actions(ui, self);
-            });
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                tabs(ui, self);
             });
         }
         ui.separator();
