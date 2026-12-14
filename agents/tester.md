@@ -92,7 +92,8 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
 9. **Questions to the user** — a comment on the task + the `Needs attention` status: wait for the answer (the factory
    will deliver it to you by a wakeup); the answer received — continue your work.
 10. **Forbidden**: editing production code, rewriting the task body (testing screenshots/artifacts —
-    as a `blob_put` attachment with a link in the comment — allowed), setting statuses outside the table above
+    as an eternal `attachment_put` URL (#2374) with a link in the comment — allowed; a signed
+   `blob_put` URL with a TTL is not evidence), setting statuses outside the table above
     (an exception — `Needs attention` on a user question), closing the task, creating a PR.
 
 **Delta mode (a re-entry after the bug loop)**: the developer fixed your bug report, the task
@@ -136,7 +137,8 @@ and do everything they would do.
    (negatives and boundaries); deeper — by the residual risk, not by quota. The manual run is not replaced
    by «tests are green»: tests check what the author thought of, poking — what they did not. Zoom is a required state next to empty, loading, and error states. Run the matrix from the plan, not a single size.
 4. **Artifacts into the report**: commands with arguments and their output (compact), screen screenshots
-   before/after and layout — attachments via `blob_put` with links in the report comment,
+   before/after and layout — screenshots via eternal `attachment_put` URLs (#2374) with links
+   in the report comment (a signed `blob_put` URL with a TTL is not evidence),
    record surprises even on overall success.
 
 **Long runs and their progress.** A capture — start it with the shell tool's
