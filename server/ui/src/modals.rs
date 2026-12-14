@@ -453,13 +453,19 @@ impl App {
         let title = title.as_str();
         let picker_ready =
             self.reason_modal.action != "status:" || !self.reason_modal.target.is_empty();
-        // Мятное подтверждение NA-пикера — «В работу» (S7 #2508).
+        // Мятное подтверждение NA-пикера — «В работу» (S7 #2508);
+        // доступное имя отличается от кнопки шапки «В работу».
         let primary_text = if delete {
             "Удалить задачу"
         } else if self.reason_modal.action.starts_with("status:") {
             "В работу"
         } else {
             "Подтвердить"
+        };
+        let primary_name = if self.reason_modal.action.starts_with("status:") {
+            Some("Подтвердить выход")
+        } else {
+            None
         };
         let attach_busy = self.reason_modal.attach.is_busy();
         let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::Reason);
@@ -510,7 +516,7 @@ impl App {
                         // E4 #2425: удаление — красная кнопка с именем
                         // действия, прочие причины — mint-подтверждение.
                         primary_text,
-                        primary_name: None,
+                        primary_name,
                         danger_primary: delete,
                         show_cancel: true,
                         // Пикер без выбранной стадии не подтверждается (#2409);
@@ -541,8 +547,10 @@ impl App {
     /// функция с полевым аргументом: тело модалки держит заимствование
     /// `reason_modal.open`, и метод `&mut self` там недоступен.
     fn reason_picker(ui: &mut egui::Ui, target: &mut String) {
-        // Компактный комбобокс стадии-источника (S7 #2508) вместо
-        // списка из девяти радиокнопок.
+        // Компактный dropdown стадии-источника (S7 #2508) вместо
+        // списка из девяти радиокнопок. Кастомный попап, а не
+        // ComboBox: egui ComboBox в egui_kittest не открывается
+        // (прецедент попапа переключателя проектов, #2416).
         field(ui, "Стадия-источник", |ui, lab| {
             let opts: Vec<(&'static str, &'static str)> = crate::card::resume_targets()
                 .iter()
@@ -551,17 +559,66 @@ impl App {
                     (name, crate::app_board::status_label(name))
                 })
                 .collect();
-            let w = ui.available_width();
-            enum_combo_w(
-                ui,
-                ComboCfg {
-                    id: "reason_target",
-                    width: w,
-                    label_id: Some(lab),
-                },
-                target,
-                &opts,
-            );
+            let selected = opts
+                .iter()
+                .find(|(v, _)| *v == target.as_str())
+                .map(|(_, l)| *l)
+                .unwrap_or("Выберите стадию");
+            let open_id = egui::Id::new("reason_picker_open");
+            let mut open = ui.ctx().data_mut(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+            let btn = egui::Button::new(egui::RichText::new(format!("{selected} ▾")))
+                .fill(crate::theme::alpha(crate::theme::FIELD_BG, 242))
+                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(4))
+                .min_size(egui::vec2(ui.available_width(), 34.0));
+            let resp = ui.add(btn).labelled_by(lab);
+            if resp.clicked() {
+                open = !open;
+                ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
+            }
+            if open {
+                let pos = egui::pos2(resp.rect.left(), resp.rect.bottom() + 4.0);
+                let mut chosen: Option<String> = None;
+                let popup = egui::Area::new(egui::Id::unique("reason_picker_popup"))
+                    .fixed_pos(pos)
+                    .order(egui::Order::Foreground)
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::new()
+                            .fill(crate::theme::SURFACE_HIGH)
+                            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(4))
+                            .inner_margin(egui::Margin::same(6))
+                            .show(ui, |ui| {
+                                ui.set_width(resp.rect.width() - 12.0);
+                                ui.vertical(|ui| {
+                                    for (value, label) in &opts {
+                                        if ui
+                                            .selectable_label(*target == *value, *label)
+                                            .clicked()
+                                        {
+                                            chosen = Some(value.to_string());
+                                        }
+                                    }
+                                });
+                            })
+                            .response
+                            .rect
+                    });
+                if let Some(value) = chosen {
+                    *target = value;
+                    ui.ctx().data_mut(|d| d.insert_temp(open_id, false));
+                } else {
+                    let clicked_outside = ui.ctx().input(|i| {
+                        i.pointer.any_click()
+                            && i.pointer.interact_pos().is_some_and(|pos| {
+                                !popup.inner.contains(pos) && !resp.rect.contains(pos)
+                            })
+                    });
+                    if clicked_outside {
+                        ui.ctx().data_mut(|d| d.insert_temp(open_id, false));
+                    }
+                }
+            }
         });
     }
 

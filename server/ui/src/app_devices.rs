@@ -227,24 +227,32 @@ impl App {
 
     fn device_row(&self, ui: &mut egui::Ui, d: &DeviceRow, now_ms: i64) -> DeviceAction {
         let mut action = DeviceAction::None;
-        egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 175))
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::same(16))
-            .show(ui, |ui| {
-                // Карточка — 100% доступной ширины на любой ширине (S10 #2508).
-                ui.set_width(ui.available_width());
+        // Карточка — 100% доступной ширины на любой ширине (S10 #2508):
+        // allocation с точной шириной (set_width внутри фрейма
+        // растягивал карточку на весь рост колонки скролла).
+        let w = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(w, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                egui::Frame::new()
+                    .fill(theme::alpha(theme::SURFACE_LOW, 175))
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(4))
+                    .inner_margin(egui::Margin::same(16))
+                    .show(ui, |ui| {
                 // Узкая ширина — мобильная раскладка макета: имя и
                 // пилюля переносятся внутри карточки, время и иконки
                 // — своей строкой; длинные значения не вылезают за
                 // экран (#2415 приёмка, состояние devices-mobile-long).
-                if ui.available_width() < 620.0 {
-                    self.device_row_narrow(ui, d, now_ms, &mut action);
-                } else {
-                    self.device_row_wide(ui, d, now_ms, &mut action);
-                }
-            });
+                        if ui.available_width() < 620.0 {
+                            self.device_row_narrow(ui, d, now_ms, &mut action);
+                        } else {
+                            self.device_row_wide(ui, d, now_ms, &mut action);
+                        }
+                    });
+            },
+        );
         ui.add_space(10.0);
         action
     }

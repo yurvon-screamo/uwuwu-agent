@@ -151,17 +151,18 @@ impl App {
         }
         ui.add_space(12.0);
         let can = !self.login_password.is_empty() && !self.login_pending;
-        let text = if self.login_pending {
-            "Вход…"
+        let (text, name) = if self.login_pending {
+            ("Вход…", "Войти")
         } else if self.login_error.is_some() {
-            "Повторить вход →"
+            ("Повторить вход →", "Повторить вход")
         } else {
-            "Войти →"
+            ("Войти →", "Войти")
         };
-        // Полная ширина формы (min_size кнопки).
+        // Полная ширина формы (min_size кнопки); доступное имя без
+        // стрелки — шаги кликают по «Войти».
         let form_w = ui.available_width();
         let clicked =
-            widgets::primary_button_enabled_wide(ui, text, can, None, false, form_w);
+            widgets::primary_button_enabled_wide(ui, text, can, Some(name), false, form_w);
         if clicked || (enter && can) {
             self.submit_login();
         }

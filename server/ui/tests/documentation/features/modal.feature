@@ -96,18 +96,18 @@
     Когда пользователь вставляет файл "shot.png" из буфера
     Тогда сервер получил запрос "POST" "/api/attachments?filename=shot.png&project=uwuwu" с полем "field" равным "reason"
     Когда сервер отвечает на загрузку вложения "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b" с именем "shot.png" для поля "reason"
-    Когда пользователь нажимает "Подтвердить"
+    Когда пользователь нажимает "Подтвердить выход"
     Тогда сервер получил запрос "PATCH" "/api/tasks/2403" с полем "attachment_ids" содержащим "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b"
 
-  Сценарий: вставка в поле «Итог» новой задачи уходит именно в итог
+  Сценарий: вставка в поле «Постановка» новой задачи уходит в постановку
     Дано фикстура "new-task"
-    Когда пользователь вводит "Итог из скриншота:" в поле "Итог"
+    Когда пользователь вводит "Постановка из скриншота:" в поле "Постановка"
     Когда пользователь вставляет файл "shot.png" из буфера
-    Тогда сервер получил запрос "POST" "/api/attachments?filename=shot.png&project=uwuwu" с полем "field" равным "new_result"
-    Когда сервер отвечает на загрузку вложения "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b" с именем "shot.png" для поля "new_result"
+    Тогда сервер получил запрос "POST" "/api/attachments?filename=shot.png&project=uwuwu" с полем "field" равным "new_statement"
+    Когда сервер отвечает на загрузку вложения "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b" с именем "shot.png" для поля "new_statement"
     Когда пользователь нажимает "Создать"
     Тогда сервер получил запрос "POST" "/api/projects/uwuwu/tasks" с полем "attachment_ids" содержащим "3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b"
-    И сервер получил запрос "POST" "/api/projects/uwuwu/tasks" с полем "result" содержащим "![shot.png](https://example.test/attachments/3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b)"
+    И сервер получил запрос "POST" "/api/projects/uwuwu/tasks" с полем "statement" содержащим "![shot.png](https://example.test/attachments/3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a5b)"
 
   Сценарий: вложение в причине удаления уходит с DELETE и линковкой
     Дано фикстура "card"

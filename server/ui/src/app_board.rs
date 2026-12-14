@@ -587,7 +587,7 @@ impl App {
         // колонок — следующая выглядывает из-под края. Планшетная зона
         // (C4 #2421, эталон board_tablet): две колонки сеткой стеком.
         if ui.available_width() < 560.0 {
-            let col_w = (ui.available_width() * 0.85).clamp(220.0, 340.0);
+            let col_w = (ui.available_width() * 0.85).clamp(140.0, 340.0);
             return self.board_detail_scroll(ui, columns_data, detail, col_w);
         }
         if ui.available_width() < 900.0 {
