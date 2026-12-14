@@ -11,6 +11,25 @@ use uwuwu_ui::app::App;
 pub fn seed_for_screen(app: &mut App, screen: &str) {
     match screen {
         "board" => app.debug_seed_board(board_rows()),
+        // Объём (#2508 S5/L3): 300 задач по всем статусам канона —
+        // рендер доски на презентационном объёме без паники.
+        "board-volume" => {
+            const STATUSES: [&str; 15] = [
+                "Draft", "Analys", "Review Analys", "Todo", "Design", "Plan review",
+                "In Progress", "Result review", "Testing", "Testing review", "Review",
+                "Done", "Needs attention", "Wait", "Deleted",
+            ];
+            let rows: Vec<uwuwu_ui::api::TaskRow> = (0..300)
+                .map(|i| {
+                    task_row(
+                        5000 + i as i64,
+                        &format!("Объёмная задача презентации номер {}", i + 1),
+                        STATUSES[i % STATUSES.len()],
+                    )
+                })
+                .collect();
+            app.debug_seed_board(rows)
+        }
         "board-mobile" => app.debug_seed_board(vec![
             task_row(
                 1606,
