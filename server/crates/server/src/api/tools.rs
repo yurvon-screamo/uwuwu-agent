@@ -1481,11 +1481,10 @@ impl ToolHub {
             // session_gone успешным JSON (Err провоцировал бы пробы
             // дримера по исполнителям), неизвестна = прежний отказ.
             Err(e) if matches!(e, UsecaseError::SessionNotFound(_)) => {
-                match self.session_gone_verdict(&session).await {
-                    Ok(Some(verdict)) => return ok_text(verdict),
-                    Ok(None) => return Err(e.to_string()),
-                    Err(loud) => return Err(loud),
-                }
+                return self.session_gone_verdict(&session).await.map_or_else(
+                    |loud| Err(loud),
+                    |verdict| verdict.map_or_else(|| Err(e.to_string()), ok_text),
+                );
             }
             Err(e) => return Err(e.to_string()),
         };

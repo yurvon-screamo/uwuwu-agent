@@ -298,18 +298,24 @@ async fn export_zero_executors_stays_session() {
     );
 }
 
-/// #2496 срез 1: префикс разрешён в живой полный id, повторный веер по
-/// нему весь not-found — typed с агрегатом полного id.
-#[tokio::test]
-async fn export_resolved_prefix_all_not_found_is_typed() {
+/// #2496 срез 1: префикс разрешён в живой полный id (node-a держит его
+/// в списке, экспорт — not-found), повторный веер по нему отказывает
+/// с классом `b_miss` на node-b — общий вход двух пинов ниже.
+async fn resolved_prefix_export_err(b_miss: MissKind) -> crate::error::UsecaseError {
     let mut a = FakeGw::serving("node-a", &["ses_aaaaaaaa111"]);
     a.exports.clear();
     a.miss = MissKind::NotFound;
-    let router = two(a, FakeGw::missing("node-b", MissKind::NotFound));
-    let err = router
+    two(a, FakeGw::missing("node-b", b_miss))
         .export_session_any("ses_aaaaaaaa")
         .await
-        .expect_err("повторный веер весь 404 — typed");
+        .expect_err("повторный веер отказал")
+}
+
+/// #2496 срез 1: повторный веер по разрешённому id весь not-found —
+/// typed с агрегатом полного id.
+#[tokio::test]
+async fn export_resolved_prefix_all_not_found_is_typed() {
+    let err = resolved_prefix_export_err(MissKind::NotFound).await;
     assert!(
         matches!(err, crate::error::UsecaseError::SessionNotFound(_)),
         "{err:?}"
@@ -321,14 +327,7 @@ async fn export_resolved_prefix_all_not_found_is_typed() {
 /// прежний Session с агрегатом полного id.
 #[tokio::test]
 async fn export_resolved_prefix_mixed_stays_session() {
-    let mut a = FakeGw::serving("node-a", &["ses_aaaaaaaa111"]);
-    a.exports.clear();
-    a.miss = MissKind::NotFound;
-    let router = two(a, FakeGw::missing("node-b", MissKind::Transport));
-    let err = router
-        .export_session_any("ses_aaaaaaaa")
-        .await
-        .expect_err("повторный веер смешанный — Session");
+    let err = resolved_prefix_export_err(MissKind::Transport).await;
     assert!(
         matches!(err, crate::error::UsecaseError::Session(_)),
         "{err:?}"

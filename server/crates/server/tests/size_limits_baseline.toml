@@ -18,7 +18,7 @@
 "server/crates/server/src/api/questions_tests.rs" = 511
 "server/crates/server/src/api/secrets_tests.rs" = 346
 "server/crates/server/src/api/test_support.rs" = 915
-"server/crates/server/src/api/tools.rs" = 3404
+"server/crates/server/src/api/tools.rs" = 3403
 "server/crates/server/src/api/tools_pins_tests.rs" = 4374
 "server/crates/server/src/api/tools_tests.rs" = 6677
 "server/crates/server/src/api/ui.rs" = 374
@@ -141,7 +141,7 @@
 "server/crates/usecase/src/ports.rs" = 1331
 "server/crates/usecase/src/pr_cache.rs" = 345
 "server/crates/usecase/src/router.rs" = 593
-"server/crates/usecase/src/router_tests.rs" = 760
+"server/crates/usecase/src/router_tests.rs" = 759
 "server/crates/usecase/src/runtime_values_tests.rs" = 246
 "server/crates/usecase/src/secrets.rs" = 327
 "server/crates/usecase/src/spawn_model_tests.rs" = 593
