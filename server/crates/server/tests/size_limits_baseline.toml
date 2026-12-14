@@ -8,11 +8,11 @@
 "server/crates/domain/src/task.rs" = 1788
 "server/crates/server/src/api/collision_tests.rs" = 344
 "server/crates/server/src/api/http.rs" = 589
-"server/crates/server/src/api/login.rs" = 265
-"server/crates/server/src/api/login_tests.rs" = 366
+"server/crates/server/src/api/login.rs" = 271
+"server/crates/server/src/api/login_tests.rs" = 404
 "server/crates/server/src/api/mcp.rs" = 903
-"server/crates/server/src/api/oauth/admin.rs" = 323
-"server/crates/server/src/api/oauth/admin_tests.rs" = 362
+"server/crates/server/src/api/oauth/admin.rs" = 424
+"server/crates/server/src/api/oauth/admin_tests.rs" = 460
 "server/crates/server/src/api/oauth/support.rs" = 484
 "server/crates/server/src/api/oauth/tests_flow.rs" = 714
 "server/crates/server/src/api/public_docs_tests.rs" = 270

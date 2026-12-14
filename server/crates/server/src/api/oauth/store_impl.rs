@@ -22,6 +22,27 @@ impl Storage for FileClientStore {
     }
 
     async fn get_client(&self, client_id: &ClientId) -> Result<Option<Arc<Client>>, StorageError> {
+        // Пауза (#2531 S5): поставленный на паузу клиент протоколу не
+        // виден — authorize и выдача/обновление токенов библиотеки
+        // идут через get_client. Уже выданные токены живут в
+        // get_token и паузой не трогаются (отзыв — delete_client).
+        let paused = match read_clients(&self.path) {
+            Ok(file) => file
+                .clients
+                .get(client_id.as_str())
+                .map(|row| row.paused)
+                .unwrap_or(false),
+            // Битый файл на живом чтении — громко в журнал, но клиент
+            // из памяти не прячем (контракт стора: чтение с уликой,
+            // отказ — только запись).
+            Err(e) => {
+                let _ = logged(e);
+                false
+            }
+        };
+        if paused {
+            return Ok(None);
+        }
         self.inner.get_client(client_id).await
     }
 
@@ -101,16 +122,17 @@ impl Storage for FileClientStore {
             .put_client(filled.clone())
             .await
             .map_err(logged)?;
-        let authorized = file
+        let (authorized, paused) = file
             .clients
             .get(filled.client_id.as_str())
-            .map(|row| row.authorized)
-            .unwrap_or(false);
+            .map(|row| (row.authorized, row.paused))
+            .unwrap_or((false, false));
         file.clients.insert(
             filled.client_id.as_str().to_string(),
             ClientRow {
                 client: filled,
                 authorized,
+                paused,
                 updated_ms: self.clock.now_ms(),
             },
         );

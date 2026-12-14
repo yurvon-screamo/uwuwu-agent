@@ -60,6 +60,9 @@ pub(crate) struct WikiEdit {
     pub(crate) expected_sha: Option<String>,
     pub(crate) move_from: Option<String>,
     pub(crate) is_new: bool,
+    /// Новый документ открывается просмотром пустого документа
+    /// эталона (#2531 S7), а не формой: карандаш переключает в форму.
+    pub(crate) viewing_new: bool,
     pub(crate) attach: crate::attach::AttachState,
     pub(crate) error: Option<String>,
     pub(crate) saving: bool,

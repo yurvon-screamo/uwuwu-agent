@@ -116,9 +116,9 @@ fn assert_header_branch(ui: &UiTest, width: f32, btn: &str, chip: &str, same_row
 
 #[test]
 fn schedule_header_button_threshold_both_sides() {
-    // Порог «Расписания» — 362px (проба S8 #2508: plain-счётчик и
-    // длинная подпись «+ Новое расписание» сдвинули порог с 327).
-    for (width, same_row) in [(361.0, false), (363.0, true)] {
+    // Порог «Расписания» — 385px (проба #2531: мобильные поля px-4
+    // страницы и кегль заголовка 24 сдвинули порог с 362).
+    for (width, same_row) in [(384.0, false), (386.0, true)] {
         let ui = schedule_ui(egui::vec2(width, 900.0), vec![seeded_cron()]);
         assert_header_branch(&ui, width, "＋ Расписание", "1 задача", same_row);
     }
@@ -126,9 +126,8 @@ fn schedule_header_button_threshold_both_sides() {
 
 #[test]
 fn goals_header_button_threshold_both_sides() {
-    // Порог «Целей» — 223px: видимый текст другой, порог другой
-    // (проба S8 #2508 после plain-счётчика: было 242px).
-    for (width, same_row) in [(222.0, false), (224.0, true)] {
+    // Порог «Целей» — 252px (проба #2531, см. расписание выше).
+    for (width, same_row) in [(251.0, false), (253.0, true)] {
         let mut ui = UiTest::new(egui::vec2(width, 900.0));
         ui.seed(|app| app.debug_seed_goals(vec![goal_row(1, "Цель-", "open")]));
         ui.settle();

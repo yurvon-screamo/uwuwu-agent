@@ -14,7 +14,7 @@ use egui::RichText;
 
 /// Карточка значения экрана секрета (S11 #2508): подпись, значение
 /// в рамке и кнопка копирования в буфер обмена.
-fn secret_field(ui: &mut egui::Ui, label: &str, value: &str) {
+fn secret_field(ui: &mut egui::Ui, label: &str, value: &str, value_color: egui::Color32) {
     widgets::field_label(ui, label);
     ui.add_space(4.0);
     egui::Frame::new()
@@ -23,17 +23,39 @@ fn secret_field(ui: &mut egui::Ui, label: &str, value: &str) {
         .corner_radius(egui::CornerRadius::same(4))
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                widgets::wrap_label(
-                    ui,
-                    egui::RichText::new(widgets::soft_breaks(value)).monospace(),
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                // Значение переносится внутри рамки (мягкие разрывы):
+                // раньше длинный секрет распирал окно модалки шире
+                // запрошенного — шапка и сепаратор обрывались на 60%.
+                let w = (ui.available_width() - 92.0).max(80.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(w, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        widgets::wrap_label(
+                            ui,
+                            egui::RichText::new(widgets::soft_breaks(value))
+                                .monospace()
+                                .color(value_color),
+                        );
+                    },
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::text_button_named(
-                        ui,
-                        egui::RichText::new("Копировать").color(crate::theme::MINT),
-                        &format!("Копировать {label}"),
-                    ) {
+                    let btn = egui::Button::new(
+                        egui::RichText::new("Копировать")
+                            .monospace()
+                            .size(11.0)
+                            .color(crate::theme::TEXT_DIM),
+                    )
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(3));
+                    if ui
+                        .add(btn)
+                        .accessible_name(format!("Копировать {label}"))
+                        .clicked()
+                    {
                         ui.ctx().copy_text(value.to_string());
                     }
                 });
@@ -48,6 +70,14 @@ fn scopes_text(c: &ConnectionRow) -> String {
         &c.allowed_scopes
     };
     scopes.join(" ")
+}
+
+/// Действие строки OAuth-списка (#2531 S8).
+enum ConnAction {
+    None,
+    TogglePause,
+    Edit,
+    Delete,
 }
 
 fn display_name(c: &ConnectionRow) -> String {
@@ -121,15 +151,23 @@ impl App {
         // на ширине 540 снимок расходится между адаптерами по краю.
         if ui.available_width() < 620.0 {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("OAuth клиенты").size(26.0).strong());
-                ui.label(RichText::new(&count_text).color(theme::TEXT_DIM));
+                widgets::glitch_title(ui, "OAuth клиенты", 26.0, theme::TEXT);
+                if self.connections.is_empty() {
+                    widgets::count_chip(ui, &count_text, theme::TEXT_DIM);
+                } else {
+                    ui.label(RichText::new(&count_text).color(theme::TEXT_DIM));
+                }
             });
             ui.add_space(8.0);
             clicked = widgets::primary_button_named(ui, "+  Новый клиент", "＋ OAuth клиент");
         } else {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("OAuth клиенты").size(26.0).strong());
-                ui.label(RichText::new(&count_text).color(theme::TEXT_DIM));
+                widgets::glitch_title(ui, "OAuth клиенты", 26.0, theme::TEXT);
+                if self.connections.is_empty() {
+                    widgets::count_chip(ui, &count_text, theme::TEXT_DIM);
+                } else {
+                    ui.label(RichText::new(&count_text).color(theme::TEXT_DIM));
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     clicked =
                         widgets::primary_button_named(ui, "+  Новый клиент", "＋ OAuth клиент");
@@ -142,6 +180,7 @@ impl App {
         if clicked {
             self.connection_modal = ConnectionModal {
                 open: true,
+                editing_id: None,
                 name: String::new(),
                 redirect_uris: String::new(),
                 scopes: String::new(),
@@ -163,12 +202,7 @@ impl App {
             ConnectionsLoad::Loaded => {
                 if self.connections.is_empty() {
                     ui.add_space(24.0);
-                    widgets::empty_state(
-                        ui,
-                        "◈",
-                        "Нет OAuth клиентов",
-                        "Зарегистрируйте первого кнопкой выше.",
-                    );
+                    self.connections_empty(ui);
                 } else {
                     self.connections_list(ui);
                 }
@@ -179,11 +213,45 @@ impl App {
     fn connections_list(&mut self, ui: &mut egui::Ui) {
         let rows = self.connections.clone();
         let mut delete: Option<(String, String)> = None;
-        // Скролл страницы уже держит page_scroll; строки идут подряд.
+        let mut patch: Option<(String, serde_json::Value)> = None;
+        let mut edit: Option<ConnectionRow> = None;
         for c in &rows {
-            if self.connection_row(ui, c) {
-                delete = Some((c.client_id.clone(), display_name(c)));
+            match self.connection_row(ui, c) {
+                ConnAction::Delete => delete = Some((c.client_id.clone(), display_name(c))),
+                ConnAction::TogglePause => {
+                    patch = Some((
+                        c.client_id.clone(),
+                        serde_json::json!({ "paused": !c.paused }),
+                    ));
+                }
+                ConnAction::Edit => edit = Some(c.clone()),
+                ConnAction::None => {}
             }
+        }
+        if let Some((client_id, body)) = patch {
+            self.save_pending = Some(SaveKind::ConnectionPatch);
+            self.api.spawn_send(
+                self.tx(),
+                "PATCH".into(),
+                format!(
+                    "/api/oauth-clients/{}",
+                    crate::api::percent_encode(&client_id)
+                ),
+                body,
+            );
+        }
+        if let Some(c) = edit {
+            // Редактирование (#2531 S5): та же модалка, предзаполненная
+            // именем; доступ — фиксированный scope эталона (read-only).
+            self.connection_modal = ConnectionModal {
+                open: true,
+                editing_id: Some(c.client_id.clone()),
+                name: c.name.clone(),
+                redirect_uris: String::new(),
+                scopes: scopes_text(&c),
+                secret_ack: false,
+            };
+            self.connection_error = None;
         }
         if let Some(pair) = delete {
             self.delete_confirm = Some(pair);
@@ -191,86 +259,170 @@ impl App {
         }
     }
 
-    /// Строка подключения; true — нажата корзина (подтверждение
-    /// удаления открывает список после прохода по строкам).
-    fn connection_row(&mut self, ui: &mut egui::Ui, c: &ConnectionRow) -> bool {
-        let mut del_clicked = false;
+    /// Пустое состояние эталона (#2531 S8): ключ в компактном
+    /// квадрате и «+ Новый клиент» внутри карточки.
+    fn connections_empty(&mut self, ui: &mut egui::Ui) {
         egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 175))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::same(16))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+            .inner_margin(egui::Margin::same(24))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    crate::icons::key_icon(ui, 20.0);
-                    let name = display_name(c);
-                    widgets::wrap_label(ui, RichText::new(widgets::soft_breaks(&name)).strong());
-                    // Статус plain-текстом с точкой (S11 #2508): паузы
-                    // у домена нет (К3) — только факт авторизации.
-                    let (label, color) = if c.authorized {
-                        ("активен", theme::MINT)
-                    } else {
-                        ("отключён", theme::TEXT_DIM)
-                    };
-                    ui.label(RichText::new("•").color(color));
-                    ui.label(RichText::new(label).color(color));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::icons::icon_button(
-                            ui,
-                            true,
-                            &format!("Удалить OAuth клиент: {name}"),
-                        ) {
-                            del_clicked = true;
-                        }
-                    });
-                });
-                ui.add_space(8.0);
-                for uri in &c.redirect_uris {
-                    widgets::wrap_label(
-                        ui,
-                        RichText::new(widgets::soft_breaks(uri))
-                            .monospace()
-                            .size(12.0)
-                            .color(theme::MINT),
-                    );
-                }
-                let scopes = scopes_text(c);
-                if !scopes.is_empty() {
-                    ui.add_space(4.0);
-                    widgets::wrap_label(
-                        ui,
-                        RichText::new(widgets::soft_breaks(&scopes)).color(theme::TEXT_DIM),
-                    );
-                }
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Обновлено:").color(theme::TEXT_DIM));
+                ui.set_width(ui.available_width());
+                ui.vertical_centered(|ui| {
+                    egui::Frame::new()
+                        .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.set_width(20.0);
+                            crate::icons::key_icon(ui, 20.0);
+                        });
+                    ui.add_space(12.0);
+                    ui.label(theme::heading("Нет OAuth клиентов", 18.0, theme::TEXT));
+                    ui.add_space(6.0);
                     ui.label(
-                        RichText::new(widgets::fmt_dt(c.updated_ms as i64))
-                            .monospace()
-                            .color(theme::TEXT),
-                    );
-                });
-                ui.add_space(4.0);
-                // Видимый client_id с копированием в буфер обмена (S11 #2508).
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(c.client_id.clone())
-                            .monospace()
-                            .size(12.0)
+                        RichText::new("Зарегистрируйте первого кнопкой ниже.")
                             .color(theme::TEXT_DIM),
                     );
-                    if crate::widgets::text_button_named(
-                        ui,
-                        RichText::new("Копировать").color(theme::MINT),
-                        &format!("Копировать client_id: {}", c.client_id),
-                    ) {
-                        ui.ctx().copy_text(c.client_id.clone());
+                    ui.add_space(16.0);
+                    if widgets::primary_button_named(ui, "+ Новый клиент", "＋ OAuth клиент")
+                    {
+                        self.connection_modal = ConnectionModal {
+                            open: true,
+                            editing_id: None,
+                            name: String::new(),
+                            redirect_uris: String::new(),
+                            scopes: String::new(),
+                            secret_ack: false,
+                        };
+                        self.registered_secret = None;
+                        self.connection_error = None;
                     }
                 });
             });
+    }
+
+    /// Строка подключения по эталону (#2531 S8): ключ+имя+статус,
+    /// справа время и ⏸/▶ ✎ | 🗑; вторая строка — чип client_id со
+    /// scope голубым. Callback в карточку не выводится.
+    fn connection_row(&mut self, ui: &mut egui::Ui, c: &ConnectionRow) -> ConnAction {
+        let mut action = ConnAction::None;
+        let frame = egui::Frame::new()
+            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .corner_radius(egui::CornerRadius::same(4))
+            .inner_margin(egui::Margin::symmetric(16, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let name = display_name(c);
+                let (label, color) = if c.paused {
+                    ("на паузе", theme::TEXT_DIM)
+                } else if c.authorized {
+                    ("активен", theme::MINT)
+                } else {
+                    ("отключён", theme::TEXT_DIM)
+                };
+                let key_color = if c.authorized && !c.paused {
+                    theme::MINT
+                } else {
+                    theme::TEXT_DIM
+                };
+                ui.horizontal(|ui| {
+                    crate::icons::key_icon_colored(ui, 18.0, key_color);
+                    ui.add_space(2.0);
+                    widgets::wrap_label(
+                        ui,
+                        theme::heading(&widgets::soft_breaks(&name), 15.0, theme::TEXT),
+                    );
+                    ui.label(RichText::new("•").size(11.0).color(color));
+                    ui.label(RichText::new(label).monospace().size(11.0).color(color));
+                    // Ряд действий фиксированной аллокацией (#2531 S2-ревью):
+                    // время | пауза ✎ | 🗑 слева направо по построению —
+                    // без ручного RTL-порядка следования вызовов.
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(85.0, 20.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                let pause_name = if c.paused {
+                                    format!("Возобновить OAuth клиент: {name}")
+                                } else {
+                                    format!("Приостановить OAuth клиент: {name}")
+                                };
+                                if crate::icons::pause_button(ui, c.paused, &pause_name) {
+                                    action = ConnAction::TogglePause;
+                                }
+                                let (edit, delete) = widgets::icon_actions(
+                                    ui,
+                                    &format!("Редактировать OAuth клиент: {name}"),
+                                    &format!("Удалить OAuth клиент: {name}"),
+                                );
+                                if edit {
+                                    action = ConnAction::Edit;
+                                } else if delete {
+                                    action = ConnAction::Delete;
+                                }
+                            },
+                        );
+                        ui.add_space(10.0);
+                        if let Some(rel) =
+                            crate::api::relative_ru(c.updated_ms as i64, crate::api::now_ms())
+                        {
+                            ui.label(
+                                RichText::new(rel)
+                                    .monospace()
+                                    .size(12.0)
+                                    .color(theme::TEXT_DIM),
+                            );
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    // Чип client_id с копированием (S8).
+                    egui::Frame::new()
+                        .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .corner_radius(egui::CornerRadius::same(3))
+                        .inner_margin(egui::Margin::symmetric(8, 2))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(widgets::soft_breaks(&c.client_id))
+                                        .monospace()
+                                        .size(11.0)
+                                        .color(theme::TEXT_DIM),
+                                );
+                                if crate::icons::copy_icon_button(
+                                    ui,
+                                    &format!("Копировать client_id: {}", c.client_id),
+                                ) {
+                                    ui.ctx().copy_text(c.client_id.clone());
+                                }
+                            });
+                        });
+                    let scopes = scopes_text(c);
+                    if !scopes.is_empty() {
+                        ui.label(
+                            RichText::new(widgets::soft_breaks(&scopes))
+                                .monospace()
+                                .size(12.0)
+                                .color(theme::SKY),
+                        );
+                    }
+                });
+            });
+        widgets::cyber_hover(
+            ui,
+            frame.response.rect,
+            frame.response.id,
+            frame.response.hovered(),
+        );
         ui.add_space(10.0);
-        del_clicked
+        action
     }
     pub(crate) fn connection_register_modal(&mut self, ctx: &egui::Context) {
         if !self.connection_modal.open {
@@ -280,15 +432,21 @@ impl App {
             self.connection_registered_modal(ctx);
             return;
         }
-        let can_register = !self
-            .connection_modal
-            .redirect_uris
-            .lines()
-            .all(|l| l.trim().is_empty())
-            && self.save_pending.is_none();
+        let editing = self.connection_modal.editing_id.is_some();
+        // Регистрация без поля переадресации (#2531 S8): эталон поля
+        // не имеет; живой DCR требует хоть один URI — уходит
+        // loopback по умолчанию (агенты регистрируются своим DCR
+        // со своим callback; отклонение — в отчёте S8).
+        let can_register =
+            !self.connection_modal.name.trim().is_empty() && self.save_pending.is_none();
+        let title = if editing {
+            "Редактировать OAuth клиент"
+        } else {
+            "Новый OAuth клиент"
+        };
         let outcome = widgets::modal_window(
             ctx,
-            "Новый OAuth клиент",
+            title,
             &mut self.connection_modal.open,
             560.0,
             |ui, _out| {
@@ -306,50 +464,47 @@ impl App {
                     },
                     &mut self.connection_modal.name,
                 );
-                // Доступ — read-only: единственный скоуп tool:write
-                // уходит в payload фиксированно (S11 #2508).
+                // Доступ — read-only на всю ширину (#2531 S8):
+                // tool:write голубой слева, «Единственный доступ»
+                // приглушённо справа (justify-between эталона).
                 field(ui, "Доступ", |ui, lab| {
                     egui::Frame::new()
                         .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
                         .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(4))
+                        .corner_radius(egui::CornerRadius::same(3))
                         .inner_margin(egui::Margin::symmetric(10, 8))
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new("tool:write")
                                         .monospace()
-                                        .color(crate::theme::MINT),
+                                        .color(crate::theme::SKY),
                                 )
                                 .labelled_by(lab);
-                                ui.label(
-                                    egui::RichText::new("Единственный доступ")
-                                        .color(crate::theme::TEXT_DIM),
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            egui::RichText::new("Единственный доступ")
+                                                .color(crate::theme::TEXT_DIM),
+                                        );
+                                    },
                                 );
                             });
                         });
                 });
-                field(
-                    ui,
-                    "Адреса переадресации (по одному в строке)",
-                    |ui, lab| {
-                        ui.add(
-                            egui::TextEdit::multiline(&mut self.connection_modal.redirect_uris)
-                                .font(egui::FontId::monospace(13.0))
-                                .hint_text("https://example.com/callback")
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(2),
-                        )
-                        .labelled_by(lab);
-                    },
-                );
             },
             |ui, out| {
                 widgets::modal_footer(
                     ui,
                     out,
                     widgets::FooterCfg {
-                        primary_text: "Зарегистрировать",
+                        primary_text: if editing {
+                            "Сохранить"
+                        } else {
+                            "Зарегистрировать"
+                        },
                         primary_name: None,
                         primary_enabled: can_register,
                         danger_primary: false,
@@ -360,23 +515,34 @@ impl App {
             },
         );
         if outcome.primary && can_register {
-            self.save_pending = Some(SaveKind::Connection);
-            self.connection_error = None;
-            let uris: Vec<String> = self
-                .connection_modal
-                .redirect_uris
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect();
-            let mut payload = serde_json::json!({ "redirect_uris": uris });
             let name = self.connection_modal.name.trim().to_string();
-            if !name.is_empty() {
-                payload["name"] = serde_json::json!(name);
+            if let Some(client_id) = self.connection_modal.editing_id.clone() {
+                // Правка (#2531 S5): только имя (scope в модалке —
+                // фиксированный read-only эталона); пауза — кнопкой
+                // строки списка, не отсюда.
+                self.save_pending = Some(SaveKind::ConnectionPatch);
+                self.connection_error = None;
+                self.api.spawn_send(
+                    self.tx(),
+                    "PATCH".into(),
+                    format!(
+                        "/api/oauth-clients/{}",
+                        crate::api::percent_encode(&client_id)
+                    ),
+                    serde_json::json!({ "name": name }),
+                );
+            } else {
+                self.save_pending = Some(SaveKind::Connection);
+                self.connection_error = None;
+                let mut payload = serde_json::json!({
+                    "redirect_uris": ["http://127.0.0.1/callback"],
+                });
+                if !name.is_empty() {
+                    payload["name"] = serde_json::json!(name);
+                }
+                payload["scopes"] = serde_json::json!("tool:write");
+                self.api.spawn_register_connection(self.tx(), payload);
             }
-            // Единственный доступ эталона: фиксированный скоуп.
-            payload["scopes"] = serde_json::json!("tool:write");
-            self.api.spawn_register_connection(self.tx(), payload);
         }
         if !self.connection_modal.open {
             self.connection_error = None;
@@ -389,13 +555,16 @@ impl App {
         let (client_id, client_secret) = self.registered_secret.clone().unwrap_or_default();
         let acked = self.connection_modal.secret_ack;
         let mut open = self.connection_modal.open;
+        let mut done_clicked = false;
         let outcome = widgets::modal_window(
             ctx,
-            "OAuth клиент зарегистрирован",
+            "OAuth клиент создан",
             &mut open,
             560.0,
             |ui, _out| {
-                // Янтарный баннер предупреждения (S11 #2508).
+                // Янтарный баннер (#2531 S8): иконка и текст янтарные,
+                // текст переносится (раньше одна строка распирала
+                // окно шире запрошенного и шапка обрывалась).
                 egui::Frame::new()
                     .fill(crate::theme::alpha(crate::theme::AMBER, 26))
                     .stroke(egui::Stroke::new(
@@ -405,53 +574,59 @@ impl App {
                     .corner_radius(egui::CornerRadius::same(4))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new("⚠")
-                                    .strong()
-                                    .color(crate::theme::AMBER),
-                            );
-                            ui.label(
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_top(|ui| {
+                            crate::icons::warning_icon_colored(ui, 16.0, crate::theme::AMBER);
+                            ui.add_space(2.0);
+                            widgets::wrap_label(
+                                ui,
                                 egui::RichText::new(
                                     "Секрет показывается один раз — скопируйте и сохраните его сейчас, восстановить его позже будет невозможно.",
                                 )
-                                .color(crate::theme::TEXT),
+                                .color(crate::theme::AMBER),
                             );
                         });
                     });
                 ui.add_space(12.0);
-                secret_field(ui, "CLIENT_ID", &client_id);
+                secret_field(ui, "CLIENT ID", &client_id, crate::theme::TEXT);
                 ui.add_space(8.0);
-                secret_field(ui, "CLIENT_SECRET", &client_secret);
+                secret_field(ui, "CLIENT SECRET", &client_secret, crate::theme::MINT);
                 ui.add_space(12.0);
-                ui.checkbox(
+                widgets::checkbox_row(
+                    ui,
                     &mut self.connection_modal.secret_ack,
+                    "Я скопировал и сохранил секрет клиента",
                     "Я скопировал и сохранил секрет клиента",
                 );
             },
-            |ui, out| {
-                widgets::modal_footer(
-                    ui,
-                    out,
-                    widgets::FooterCfg {
-                        primary_text: "Готово",
-                        primary_name: None,
-                        // «Готово» недоступна до чекбокса (S11 #2508).
-                        primary_enabled: acked,
-                        danger_primary: false,
-                        show_cancel: false,
-                    },
-                    |_| {},
-                );
+            |ui, _out| {
+                // «Готово» приглушённо-мятная (S8): своя кнопка вместо
+                // ярко-мятной primary эталона регистрации.
+                ui.separator();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let alpha = if acked { 150u8 } else { 95u8 };
+                    let btn = egui::Button::new(
+                        egui::RichText::new("Готово").color(crate::theme::ON_MINT),
+                    )
+                    .fill(crate::theme::alpha(crate::theme::MINT, alpha))
+                    .stroke(egui::Stroke::NONE)
+                    .corner_radius(egui::CornerRadius::same(4))
+                    .min_size(egui::vec2(0.0, 34.0));
+                    if ui.add(btn).clicked() && acked {
+                        done_clicked = true;
+                    }
+                });
             },
         );
+        let _ = outcome;
         self.connection_modal.open = open;
-        if outcome.primary || !open {
+        if done_clicked || !open {
             self.connection_modal.open = false;
             self.registered_secret = None;
             self.connection_modal.name.clear();
             self.connection_modal.redirect_uris.clear();
             self.connection_modal.scopes.clear();
+            self.connection_modal.editing_id = None;
             self.connection_error = None;
         }
     }
@@ -463,7 +638,7 @@ impl App {
         let mut open = true;
         let outcome = widgets::modal_window(
             ctx,
-            "⚠ Отозвать OAuth клиент",
+            "⚠ Отозвать OAuth клиент?",
             &mut open,
             480.0,
             |ui, _out| {
@@ -471,29 +646,58 @@ impl App {
                     ui.label(egui::RichText::new(err.clone()).color(crate::theme::ERROR));
                     ui.add_space(12.0);
                 }
-                // Бокс с именем и client_id (S11 #2508).
+                // Плашка клиента на всю ширину одной строкой (#2531 S8):
+                // имя слева, client_id справа моноширинно.
                 egui::Frame::new()
                     .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
                     .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(4))
-                    .inner_margin(egui::Margin::same(12))
+                    .inner_margin(egui::Margin::symmetric(12, 10))
                     .show(ui, |ui| {
-                        ui.label(egui::RichText::new(widgets::soft_breaks(&name)).strong());
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new(client_id.clone())
-                                .monospace()
-                                .size(12.0)
-                                .color(crate::theme::TEXT_DIM),
-                        );
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(theme::heading(
+                                &widgets::soft_breaks(&name),
+                                14.0,
+                                crate::theme::TEXT,
+                            ));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(widgets::soft_breaks(&client_id))
+                                            .monospace()
+                                            .size(12.0)
+                                            .color(crate::theme::TEXT_DIM),
+                                    );
+                                },
+                            );
+                        });
                     });
                 ui.add_space(10.0);
-                ui.label(
-                    egui::RichText::new(
-                        "Все токены этого клиента будут аннулированы, и MCP-агент немедленно потеряет доступ.",
-                    )
-                    .color(crate::theme::TEXT_DIM),
+                // Предупреждение эталона: scope голубой в тексте (S8).
+                let mut job = egui::text::LayoutJob::default();
+                let mut push = |text: &str, color: egui::Color32| {
+                    use egui::text::{ByteIndex, LayoutSection};
+                    let start = job.text.len();
+                    job.text.push_str(text);
+                    job.sections.push(LayoutSection {
+                        leading_space: 0.0,
+                        byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
+                        format: egui::TextFormat {
+                            font_id: egui::FontId::proportional(14.0),
+                            color,
+                            ..Default::default()
+                        },
+                    });
+                };
+                push(
+                    "Все токены этого клиента будут аннулированы, и MCP-агент немедленно потеряет доступ ",
+                    crate::theme::TEXT_DIM,
                 );
+                push("tool:write", crate::theme::SKY);
+                push(".", crate::theme::TEXT_DIM);
+                ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Wrap));
             },
             |ui, out| {
                 widgets::modal_footer(

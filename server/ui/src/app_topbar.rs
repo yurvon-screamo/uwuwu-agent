@@ -27,7 +27,7 @@ fn project_label(name: &str) -> egui::text::LayoutJob {
     // Имя проекта — как есть, без капса (S2 #2508).
     push(&mut job, name, theme::MINT);
     // Кастомный попап (#2416) рисует шеврон сам — ComboBox больше нет.
-    push(&mut job, " ▾", theme::TEXT_DIM);
+    push(&mut job, " ⌄", theme::TEXT_DIM);
     job
 }
 
@@ -40,6 +40,10 @@ impl App {
         // рамка, поля кнопки меньше дефолтных (scoped-стиль, #2370).
         ui.scope(|ui| {
             let style = ui.style_mut();
+            // Открытый попап: у триггера активная мятная рамка (S3).
+            if self.project_selector_open {
+                style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, theme::MINT);
+            }
             style.visuals.widgets.inactive.bg_fill = theme::alpha(theme::FIELD_BG, 235);
             style.visuals.widgets.inactive.weak_bg_fill = theme::alpha(theme::FIELD_BG, 235);
             style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, theme::BORDER);
@@ -114,6 +118,38 @@ impl App {
         }
     }
 
+    /// Одна вкладка топбара: кнопка + активация с перечитыванием
+    /// экрана (общая точка обычной и равномерной строк, #2531).
+    fn tab_btn(&mut self, ui: &mut egui::Ui, tab: Tab, name: &str, size: f32) {
+        let active = self.tab == tab;
+        let text = RichText::new(name).size(size).color(if active {
+            theme::TEXT
+        } else {
+            theme::TEXT_DIM
+        });
+        // Truncate: подпись не переносится посреди слова ни на
+        // самой узкой ячейке (обрезается эллипсисом в крайнем случае).
+        let btn = egui::Button::new(text)
+            .truncate()
+            .fill(if active {
+                theme::SURFACE_HIGH
+            } else {
+                egui::Color32::TRANSPARENT
+            })
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(egui::CornerRadius::same(4));
+        if ui.add(btn).clicked() {
+            self.tab = tab;
+            match tab {
+                Tab::Board => self.refresh_board(),
+                Tab::Goals => self.refresh_goals(),
+                Tab::Schedule => self.refresh_crons(),
+                Tab::Docs => {}
+                Tab::Secrets => self.load_secrets(),
+            }
+        }
+    }
+
     fn tabs_row(&mut self, ui: &mut egui::Ui) {
         for (tab, name) in [
             (Tab::Board, "Доска"),
@@ -122,33 +158,29 @@ impl App {
             (Tab::Docs, "Документация"),
             (Tab::Secrets, "Секреты"),
         ] {
-            let active = self.tab == tab;
-            let text =
-                RichText::new(name).color(if active { theme::TEXT } else { theme::TEXT_DIM });
-            let btn = egui::Button::new(text)
-                .fill(if active {
-                    theme::SURFACE_HIGHEST
-                } else {
-                    egui::Color32::TRANSPARENT
-                })
-                .stroke(egui::Stroke::NONE)
-                .corner_radius(egui::CornerRadius::same(4));
-            if ui.add(btn).clicked() {
-                self.tab = tab;
-                match tab {
-                    Tab::Board => self.refresh_board(),
-                    Tab::Goals => self.refresh_goals(),
-                    Tab::Schedule => self.refresh_crons(),
-                    Tab::Docs => {}
-                    Tab::Secrets => self.load_secrets(),
-                }
-            }
+            self.tab_btn(ui, tab, name, 14.0);
         }
     }
 
     /// Кнопка возврата на общий список проектов (#2416): рамка и
     /// стрелка макета «← Проекты» (S2 #2508).
     fn projects_button(&mut self, ui: &mut egui::Ui) {
+        // Узкая ширина (#2531 S2): компактная квадратная «←» вместо
+        // полной текстовой — эталон мобильного топбара.
+        if ui.available_width() < 620.0 {
+            let btn = egui::Button::new(RichText::new("←").color(theme::TEXT))
+                .fill(theme::alpha(theme::FIELD_BG, 235))
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(4))
+                .min_size(egui::vec2(34.0, 34.0));
+            if ui.add(btn).accessible_name("Проекты").clicked() {
+                self.screen = Screen::Projects;
+                self.project_selector_open = false;
+                self.card = None;
+                self.refresh_projects();
+            }
+            return;
+        }
         let btn = egui::Button::new(RichText::new("← Проекты").color(theme::TEXT))
             .fill(theme::alpha(theme::FIELD_BG, 235))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -160,6 +192,41 @@ impl App {
             self.card = None;
             self.refresh_projects();
         }
+    }
+
+    /// Вкладки равномерной строкой на всю ширину (мобильный топбар).
+    /// Ячейки пропорциональны длинам подписей (Low 1 ревью раунда 2):
+    /// равные 1/5 на 300px обрезали «Документацию» эллипсисом, а
+    /// пропорциональные дают длинным подписям их ширину без переноса.
+    fn tabs_row_spread(&mut self, ui: &mut egui::Ui) {
+        let total = ui.available_width();
+        // Нулевые горизонтальные паддинги вкладок: с дефолтными
+        // «Документация» в ячейку 1/5 не влезала и переносилась
+        // посреди слова (Common 2 ревью S1-раунда).
+        ui.scope(|ui| {
+            ui.style_mut().spacing.button_padding.x = 1.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for (tab, name, weight) in [
+                    (Tab::Board, "Доска", 4.0),
+                    (Tab::Goals, "Цели", 4.0),
+                    (Tab::Schedule, "Расписание", 10.0),
+                    (Tab::Docs, "Документация", 12.0),
+                    (Tab::Secrets, "Секреты", 7.0),
+                ] {
+                    let cell = total * weight / 37.0;
+                    // Единый кегль ряда по ОБЩЕЙ ширине (Low ревью раунда 3):
+                    // смешанный размер по ячейкам давал «Доска»/«Цели»
+                    // мельче длинных подписей в одном ряду.
+                    let size = if total < 340.0 { 10.0 } else { 12.5 };
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(cell, 0.0),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| self.tab_btn(ui, tab, name, size),
+                    );
+                }
+            });
+        });
     }
 
     fn new_task_button(&mut self, ui: &mut egui::Ui) {
@@ -246,21 +313,32 @@ impl App {
                                 },
                             );
                         });
-                        // Вторая строка — вкладки целиком (#2414): «Документация»
-                        // не выталкивает кнопку действия за экран.
-                        ui.horizontal_wrapped(|ui| {
-                            self.tabs_row(ui);
-                        });
+                        ui.separator();
+                        // Вторая строка — вкладки равномерно по ширине
+                        // (#2531 S2, эталон мобильного топбара).
+                        self.tabs_row_spread(ui);
                     });
                     return;
                 }
-                ui.horizontal(|ui| {
-                    self.projects_button(ui);
-                    self.project_combo(ui);
-                    ui.separator();
-                    ui.horizontal_wrapped(|ui| self.tabs_row(ui));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.new_task_button(ui);
+                // Планшетный диапазон (700px, #2531 S3): компактные
+                // вкладки в одну строку — «+ Новая задача» больше
+                // не наезжает на «Документацию».
+                let compact = ui.available_width() < 900.0;
+                ui.scope(|ui| {
+                    if compact {
+                        let st = ui.style_mut();
+                        st.spacing.button_padding = egui::vec2(6.0, 5.0);
+                        st.text_styles
+                            .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+                    }
+                    ui.horizontal(|ui| {
+                        self.projects_button(ui);
+                        self.project_combo(ui);
+                        ui.separator();
+                        ui.horizontal_wrapped(|ui| self.tabs_row(ui));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            self.new_task_button(ui);
+                        });
                     });
                 });
             });
@@ -275,7 +353,7 @@ fn popup_items(ui: &mut egui::Ui, names: &[String], current: &str) -> Option<Str
     for p in names {
         let is_current = p == current;
         let fill = if is_current {
-            theme::SURFACE_HIGHEST
+            theme::SURFACE_HIGH
         } else {
             egui::Color32::TRANSPARENT
         };
@@ -289,7 +367,7 @@ fn popup_items(ui: &mut egui::Ui, names: &[String], current: &str) -> Option<Str
                 ui.horizontal(|ui| {
                     let item = egui::RichText::new(format!("◈ {p}"))
                         .monospace()
-                        .color(theme::TEXT);
+                        .color(if is_current { theme::MINT } else { theme::TEXT });
                     label_clicked = ui.selectable_label(false, item).clicked();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if is_current {

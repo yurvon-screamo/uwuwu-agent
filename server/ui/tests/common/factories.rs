@@ -35,7 +35,11 @@ pub fn connection_row(client_id: &str, name: &str, authorized: bool) -> Connecti
         default_scopes: vec!["mcp:tools".into()],
         grant_types: vec!["authorization_code".into(), "refresh_token".into()],
         authorized,
-        updated_ms: 1_700_000_000_000,
+        paused: false,
+        // Относительно «сейчас» (#2531 S8): карточка показывает
+        // относительное время эталона — фиксированная дата 2023
+        // давала дрейф снимка по дням.
+        updated_ms: (uwuwu_ui::api::now_ms() - 240_000) as u64,
     }
 }
 

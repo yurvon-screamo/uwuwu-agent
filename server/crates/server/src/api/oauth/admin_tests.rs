@@ -360,3 +360,101 @@ async fn admin_oauth_unavailable_is_404_behind_gate() {
         assert_eq!(res.status(), want, "{m} {u} cookie={cookie}");
     }
 }
+
+/// #2531 S5: PATCH паузы/имени/scope — тем же гейтом; пауза видна и
+/// в DTO списка, и протоколу (get_client → None); чужие ключи тела
+/// (client_id/секрет) — 400; несуществующий клиент — 404.
+#[tokio::test]
+async fn admin_patch_pause_name_scopes() {
+    use oauth_as::Storage;
+    let holder = crate::api::oauth::support::test_dir("admin-patch-2531");
+    let (app, state) = stand(&holder.path().join("state.json")).await;
+    let res = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            "/api/oauth-clients",
+            true,
+            Some(r#"{"name":"Тест","redirect_uris":["https://example.com/cb"]}"#),
+        ))
+        .await
+        .unwrap();
+    let (_, v) = body_json(res).await;
+    let client_id = v["client_id"].as_str().unwrap().to_string();
+    let uri = format!("/api/oauth-clients/{client_id}");
+
+    // Без куки — 401 до тела.
+    let res = app
+        .clone()
+        .oneshot(req("PATCH", &uri, false, Some(r#"{"paused":true}"#)))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    // Чужие ключи — 400.
+    for bad in [
+        r#"{"client_id":"other"}"#,
+        r#"{"client_secret":"x"}"#,
+        r#"{"redirect_uris":["https://evil.example/cb"]}"#,
+        r#"{}"#,
+        r#"{"name":"  "}"#,
+        r#"{"scopes":[]}"#,
+    ] {
+        let res = app
+            .clone()
+            .oneshot(req("PATCH", &uri, true, Some(bad)))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+    // Несуществующий клиент — 404.
+    let res = app
+        .clone()
+        .oneshot(req(
+            "PATCH",
+            "/api/oauth-clients/nope",
+            true,
+            Some(r#"{"paused":true}"#),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+    // Пауза + переименование + scope одним PATCH.
+    let res = app
+        .clone()
+        .oneshot(req(
+            "PATCH",
+            &uri,
+            true,
+            Some(r#"{"paused":true,"name":"На паузе","scopes":["mcp:tools"]}"#),
+        ))
+        .await
+        .unwrap();
+    let (status, v) = body_json(res).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["paused"], true, "{v}");
+    assert_eq!(v["name"], "На паузе", "{v}");
+
+    // Протокол паузу видит: get_client пуст, хотя строка в реестре есть.
+    let server = state.oauth.clone().expect("oauth");
+    let cid = oauth_as::ClientId::new(&client_id);
+    assert!(
+        server.store().get_client(&cid).await.unwrap().is_none(),
+        "paused-клиент не виден протоколу"
+    );
+    let rows = server.store().list_clients().await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].paused);
+
+    // Снятие паузы возвращает клиента протоколу.
+    let res = app
+        .clone()
+        .oneshot(req("PATCH", &uri, true, Some(r#"{"paused":false}"#)))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(
+        server.store().get_client(&cid).await.unwrap().is_some(),
+        "снятая пауза возвращает клиента"
+    );
+}
