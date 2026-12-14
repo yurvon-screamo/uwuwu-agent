@@ -13,6 +13,16 @@ struct FakeGw {
     name: &'static str,
     list: Option<Vec<SessionInfo>>,
     exports: HashMap<String, String>,
+    /// Класс отказа экспорта отсутствующей сессии (#2496): Session —
+    /// прежний; NotFound — typed dead-session; Transport — отказ связи.
+    miss: MissKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MissKind {
+    Session,
+    NotFound,
+    Transport,
 }
 
 impl FakeGw {
@@ -38,6 +48,7 @@ impl FakeGw {
                 .iter()
                 .map(|id| ((*id).to_string(), format!("export-of-{id}")))
                 .collect(),
+            miss: MissKind::Session,
         }
     }
 
@@ -46,6 +57,17 @@ impl FakeGw {
             name,
             list: None,
             exports: HashMap::new(),
+            miss: MissKind::Session,
+        }
+    }
+
+    /// Живой список пуст, экспорт любого id — заданный класс отказа (#2496).
+    fn missing(name: &'static str, miss: MissKind) -> Self {
+        Self {
+            name,
+            list: Some(vec![]),
+            exports: HashMap::new(),
+            miss,
         }
     }
 }
@@ -83,10 +105,18 @@ impl AgentSessionGateway for FakeGw {
         }
     }
     async fn export_session(&self, s: &str) -> UsecaseResult<String> {
-        self.exports
-            .get(s)
-            .cloned()
-            .ok_or_else(|| crate::error::UsecaseError::Session("нет сессии".into()))
+        match self.exports.get(s).cloned() {
+            Some(text) => Ok(text),
+            None => Err(match self.miss {
+                MissKind::Session => crate::error::UsecaseError::Session("нет сессии".into()),
+                MissKind::NotFound => {
+                    crate::error::UsecaseError::SessionNotFound(format!("export {s}: HTTP 404"))
+                }
+                MissKind::Transport => {
+                    crate::error::UsecaseError::ExecutorTransport("соединение оборвано".into())
+                }
+            }),
+        }
     }
 }
 
@@ -199,6 +229,116 @@ async fn export_fails_when_session_nowhere_found() {
         err.contains("«node-a»") && err.contains("«node-b»"),
         "{err}"
     );
+}
+
+/// #2496 срез 1 + Low ревью-раунда: весь веер ответил SessionNotFound —
+/// typed возврат с прежним исполнительским агрегатом в тексте, а tracked-
+/// вариант отдаёт имена снимка именно этого веера (вердикт не переснимает
+/// роутер после lookup).
+#[tokio::test]
+async fn export_all_not_found_is_typed_session_not_found() {
+    let router = two(
+        FakeGw::missing("node-a", MissKind::NotFound),
+        FakeGw::missing("node-b", MissKind::NotFound),
+    );
+    let (result, names) = router.export_session_any_tracked("ses_zzzzzzzz").await;
+    let err = result.expect_err("all-404 — typed");
+    assert!(
+        matches!(err, crate::error::UsecaseError::SessionNotFound(_)),
+        "{err:?}"
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("«node-a»") && text.contains("«node-b»"),
+        "{text}"
+    );
+    assert_eq!(names, vec!["node-a".to_string(), "node-b".to_string()]);
+    // Плоский API — та же семантика без tracked-кортежа.
+    let err = router
+        .export_session_any("ses_zzzzzzzz")
+        .await
+        .expect_err("all-404 — typed");
+    assert!(
+        matches!(err, crate::error::UsecaseError::SessionNotFound(_)),
+        "{err:?}"
+    );
+}
+
+/// #2496 Low-1: смешанный точный веер (404 + транспортный отказ) без
+/// живых кандидатов префикса — прежний Session, НЕ typed: lookup и
+/// вердикт по такому отказу выдумывались бы.
+#[tokio::test]
+async fn export_mixed_exact_fan_without_candidates_stays_session() {
+    let router = two(
+        FakeGw::missing("node-a", MissKind::NotFound),
+        FakeGw::missing("node-b", MissKind::Transport),
+    );
+    let err = router
+        .export_session_any("ses_zzzzzzzz")
+        .await
+        .expect_err("смешанный веер — отказ");
+    assert!(
+        matches!(err, crate::error::UsecaseError::Session(_)),
+        "{err:?}"
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("«node-a»") && text.contains("«node-b»"),
+        "{text}"
+    );
+}
+
+/// #2496 Low-1: ноль исполнителей в снимке — прежний Session (пустой
+/// веер вакуумно «весь not-found», вердикт из него выдумывать нельзя).
+#[tokio::test]
+async fn export_zero_executors_stays_session() {
+    let source: Arc<dyn crate::ports::DeviceRouteSource> = Arc::new(FakeSource(Default::default()));
+    let router = SessionRouter::dynamic(source, Arc::new(|_, _| gw(FakeGw::failing("stub"))));
+    let err = router
+        .export_session_any("ses_zzzzzzzz")
+        .await
+        .expect_err("ноль исполнителей — отказ");
+    assert!(
+        matches!(err, crate::error::UsecaseError::Session(_)),
+        "{err:?}"
+    );
+}
+
+/// #2496 срез 1: префикс разрешён в живой полный id (node-a держит его
+/// в списке, экспорт — not-found), повторный веер по нему отказывает
+/// с классом `b_miss` на node-b — общий вход двух пинов ниже.
+async fn resolved_prefix_export_err(b_miss: MissKind) -> crate::error::UsecaseError {
+    let mut a = FakeGw::serving("node-a", &["ses_aaaaaaaa111"]);
+    a.exports.clear();
+    a.miss = MissKind::NotFound;
+    two(a, FakeGw::missing("node-b", b_miss))
+        .export_session_any("ses_aaaaaaaa")
+        .await
+        .expect_err("повторный веер отказал")
+}
+
+/// #2496 срез 1: повторный веер по разрешённому id весь not-found —
+/// typed с агрегатом полного id.
+#[tokio::test]
+async fn export_resolved_prefix_all_not_found_is_typed() {
+    let err = resolved_prefix_export_err(MissKind::NotFound).await;
+    assert!(
+        matches!(err, crate::error::UsecaseError::SessionNotFound(_)),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("ses_aaaaaaaa111"), "{err}");
+}
+
+/// #2496 срез 1: повторный веер по разрешённому id смешанный —
+/// прежний Session с агрегатом полного id.
+#[tokio::test]
+async fn export_resolved_prefix_mixed_stays_session() {
+    let err = resolved_prefix_export_err(MissKind::Transport).await;
+    assert!(
+        matches!(err, crate::error::UsecaseError::Session(_)),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("ses_aaaaaaaa111"), "{err}");
 }
 
 fn two(a: FakeGw, b: FakeGw) -> SessionRouter {

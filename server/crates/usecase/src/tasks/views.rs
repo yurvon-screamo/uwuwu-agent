@@ -2,7 +2,7 @@
 //! портов без мутаций. Презентация (MCP) зовёт только их.
 
 use crate::error::ViewError;
-use crate::ports::{CommentChannel, IssueView, RowRef, TaskBoardRepo, WikiRepo};
+use crate::ports::{CommentChannel, IssueView, RowRef, SessionOwner, TaskBoardRepo, WikiRepo};
 use std::sync::Arc;
 use uwuwu_domain::Task;
 
@@ -209,6 +209,16 @@ impl TaskView {
             comments_offset: offset,
             comments_channel: channel,
         })
+    }
+
+    /// Владельцы сессии по id/префиксу (#2496): проброс порта для
+    /// вердикта session_export; различие точного/префиксного матча и
+    /// выбор новейшей строки — вызывающий (API-слой тула).
+    pub async fn session_owner_by_id_or_prefix(
+        &self,
+        session: &str,
+    ) -> Result<Vec<SessionOwner>, ViewError> {
+        Ok(self.board.session_owner_by_id_or_prefix(session).await?)
     }
 
     /// Дельта тела (#2270): порт истории → рендер блока. Границы
